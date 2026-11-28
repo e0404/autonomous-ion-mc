@@ -640,6 +640,7 @@ class _Reference:
         self.end_ctrl_sum = np.zeros((n, 3))
         self.trace: list[list[float]] = []
         self.h_base = h0
+        self.h_end = h1
         n_chan_cols = channel_columns(self.eff)
         counter_rows = alloc_zeros("counter_rows", (n, len(self.counter_names)), np.int32)
         n_nuc_t = len(NUCLEAR_TALLY_NAMES) if self.nuc is not None else 0
@@ -652,8 +653,8 @@ class _Reference:
         group_size = self.eff.influence_group_size or 1
         accs: list[BeamletAccumulation] = []
         if bs is not None and self.infl_grid >= 0:
-            if (h0, h1) != (0, self.offsets_list[-1]):
-                raise ValueError("an influence run transports the whole history range")
+            if h0 not in self.offsets_list or h1 not in self.offsets_list:
+                raise ValueError("an influence run transports whole beamlets (aligned range)")
         for h in range(h0, h1):
             j = 0
             if bs is not None:
@@ -742,7 +743,9 @@ class _Reference:
         assert self.infl is not None and self.beamlet_set is not None
         b = self.n_batches
         j0 = group * group_size
-        for j in range(j0, min(j0 + group_size, self.beamlet_set.n_beamlets)):
+        offs = self.offsets_list
+        j_lo, j_hi = offs.index(self.h_base), offs.index(self.h_end)  # beamlets of the range
+        for j in range(max(j0, j_lo), min(j0 + group_size, j_hi)):
             local = j - j0
             accs.append(BeamletAccumulation.from_dense(j, self.infl[local * b : (local + 1) * b]))
         self.infl.fill(0)

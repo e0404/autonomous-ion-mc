@@ -1211,6 +1211,8 @@ def save(
     deletes nothing: a write that fails after its temporary directory exists leaves it as
     ``<path>.failed-<token>`` and says so in a note of the exception (decision 0045 amendment
     A-5)."""
+    if not isinstance(result, Result):
+        raise TypeError(f"only a Result can be saved, not {type(result).__name__}")
     _check_writable_version(result, schema_version)
     dest = Path(path)
     parent = dest.parent

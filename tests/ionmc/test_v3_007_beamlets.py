@@ -1054,6 +1054,14 @@ ALLOWLIST: dict[Event, tuple[str, int]] = {
     ("results.py", "_lookup_plan", _PROJ): (ENV, 1),
     # V3-007 S5: the schema-1.1 persistence readers (beamlet table, per-beamlet arrays)
     ("results.py", "_beamlet_arrays", "<alias-passed>"): (PER, 1),
+    ("simulation.py", "Simulation.influence_columns", "<alias-passed>"): (PER, 1),  # S6b
+    ("simulation.py", "Simulation.influence_columns", "<bare>"): (PER, 1),  # S6b
+    ("simulation.py", "Simulation.influence_columns", "<root>:cfg.source"): (PER, 1),  # S6b
+    ("simulation.py", "Simulation.influence_columns", "beamlets"): (PER, 2),  # S6b
+    ("simulation.py", "Simulation.influence_columns", "n_beamlets"): (PER, 1),  # S6b
+    ("simulation.py", "Simulation.influence_columns", "offsets"): (PER, 1),  # S6b
+    ("simulation.py", "_columns_refusals", "<bare>"): (PER, 1),  # S6b
+    ("simulation.py", "_columns_refusals", "<root>:cfg.source"): (PER, 1),  # S6b
     ("results.py", "_beamlet_arrays", "<root>:cfg.source"): (PER, 1),
     ("results.py", "_beamlet_arrays", "beamlets"): (PER, 2),
     ("results.py", "_beamlet_arrays", "n_beamlets"): (PER, 2),
@@ -1087,9 +1095,8 @@ ALLOWLIST: dict[Event, tuple[str, int]] = {
     ("transport/reference.py", "_Reference._flush_group", "<alias-passed>"): (PER, 1),
     ("transport/reference.py", "_Reference._flush_group", "<field>:_Reference.beamlet_set"): (
         PER,
-        2,
+        1,
     ),
-    ("transport/reference.py", "_Reference._flush_group", "n_beamlets"): (PER, 1),
     ("transport/reference.py", "_Reference.run_range", "<alias-passed>"): (
         PER,
         3,
@@ -1338,7 +1345,7 @@ def test_beam2_audit_inventory_equals_the_allowlist() -> None:
 def test_beam2_inventory_size_is_pinned() -> None:
     """Decision 0046 quotes the inventory size (occurrences counted per key)."""
     got = (len(ALLOWLIST), sum(n for _c, n in ALLOWLIST.values()))
-    assert got == (231, 364)  # S6a fix 2 (writer schema option)
+    assert got == (238, 371)  # S6b: Simulation.influence_columns (beamlet columns)
 
 
 def test_beam2_a_duplicate_occurrence_in_the_repository_fails_naming_the_scope() -> None:

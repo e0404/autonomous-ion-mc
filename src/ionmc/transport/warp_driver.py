@@ -282,11 +282,14 @@ class WarpContext:
             raise ValueError(f"histories [{h0}, {h1}) outside the beamlet offsets {offs[-1]}")
         if self.infl_grid < 0:
             return [(h0, h1, 0)]
-        if (h0, h1) != (0, offs[-1]):
-            raise ValueError("an influence run transports the whole history range")
+        if h0 not in offs or h1 not in offs:
+            raise ValueError("an influence run transports whole beamlets (aligned range)")
         g = self.eff.influence_group_size or 1
-        j_n = len(offs) - 1
-        return [(offs[j0], offs[min(j0 + g, j_n)], j0) for j0 in range(0, j_n, g)]
+        j_lo, j_hi = offs.index(h0), offs.index(h1)  # the beamlets of the range
+        return [
+            (offs[max(j0, j_lo)], offs[min(j0 + g, j_hi)], j0)
+            for j0 in range((j_lo // g) * g, j_hi, g)
+        ]
 
     def run_range(self, h0: int, h1: int) -> PartialTransport:
         eff = self.eff
@@ -428,8 +431,8 @@ class WarpContext:
                     note_alloc("influence_host", host)
                 else:
                     track("influence_view", host)  # lifetime control of the CPU view
-                j_end = min(j0 + group_size, len(boffs) - 1)
-                for j in range(j0, j_end):  # sparsify right away (plan B.3)
+                j_first, j_end = boffs.index(g_lo), boffs.index(g_hi)  # beamlets of this launch
+                for j in range(j_first, j_end):  # sparsify right away (plan B.3)
                     loc = j - j0
                     blk = host[loc * n_b : (loc + 1) * n_b]
                     accs.append(BeamletAccumulation.from_dense(j, blk))

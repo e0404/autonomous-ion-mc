@@ -14,11 +14,12 @@ result) unless ``RunOptions.allow_invalid_result`` is set, in which case the ret
 from __future__ import annotations
 
 import copy
+import dataclasses
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 from numpy.typing import NDArray
@@ -42,7 +43,8 @@ from ionmc.config import (
     validate,
 )
 from ionmc.environment import describe_environment
-from ionmc.errors import TransportLimitError
+from ionmc.errors import TransportLimitError, UnsupportedCombinationError
+from ionmc.influence import InfluenceMatrix
 from ionmc.lookup import AXES as LOOKUP_AXES
 from ionmc.lookup import AXIS_SPACINGS as LOOKUP_AXIS_SPACINGS
 from ionmc.physics.exact_omega import (
@@ -64,6 +66,7 @@ from ionmc.scoring import (
     reduce_ratio,
     voxel_mass_g,
 )
+from ionmc.sources import BeamletSet
 from ionmc.species import REGISTRY, producible
 from ionmc.transport.channels import (
     CLASS_LOCAL,
@@ -77,8 +80,15 @@ from ionmc.transport.channels import (
     MAX_SPECTRUM_BINS,
     PIECE_COUNT_NAME,
 )
-from ionmc.transport.run import run_transport
-from ionmc.transport.tally import NUCLEAR_TALLY_NAMES, BeamletRaw, ChannelRaw, RawTransport
+from ionmc.transport.run import run_range, run_transport
+from ionmc.transport.tally import (
+    NUCLEAR_TALLY_NAMES,
+    BeamletAccumulation,
+    BeamletBalance,
+    BeamletRaw,
+    ChannelRaw,
+    RawTransport,
+)
 
 
 @dataclass(frozen=True)
@@ -760,6 +770,66 @@ def _capabilities_base() -> dict[str, Any]:
     }
 
 
+# Fields of the effective configuration that ``Simulation.influence_columns`` honours (plan B.10,
+# A-4 item 1). Every other field of ``SimulationConfig``, ``RunOptions`` and ``DiagnosticsOptions``
+# is refused when it differs from its default, so a diagnostic or tally field added later cannot
+# be silently discarded: the allowlist test fails until the field is honoured or refused here.
+COLUMNS_HONOURED_CONFIG = frozenset(  # ``diagnostics``: honoured as a container, fields below
+    {"source", "geometry", "scoring", "physics", "run", "influence", "diagnostics"}
+)
+COLUMNS_HONOURED_RUN = frozenset(
+    {
+        "backend", "precision", "seed", "n_histories", "n_batches", "cpu_workers", "max_steps",
+        "worker_timeout_s", "memory_budget_bytes", "chunk_histories",
+    }
+)  # fmt: skip
+COLUMNS_HONOURED_DIAGNOSTICS: frozenset[str] = frozenset()
+
+
+def _columns_refusals(cfg: SimulationConfig) -> list[str]:
+    """Why ``influence_columns`` refuses ``cfg`` (empty: accepted); enumerated from the dataclass
+    fields, not from a list of known diagnostics."""
+    out: list[str] = []
+    if not isinstance(cfg.source, BeamletSet):
+        out.append("the source is not a BeamletSet (a pencil source has no columns)")
+    if cfg.influence is None:
+        out.append("InfluenceOptions are required")
+    for owner, obj, honoured in (
+        ("SimulationConfig", cfg, COLUMNS_HONOURED_CONFIG),
+        ("RunOptions", cfg.run, COLUMNS_HONOURED_RUN),
+        ("DiagnosticsOptions", cfg.diagnostics, COLUMNS_HONOURED_DIAGNOSTICS),
+    ):
+        for f in dataclasses.fields(obj):
+            if f.name in honoured:
+                continue
+            default = (
+                f.default
+                if f.default is not dataclasses.MISSING
+                else cast(Any, f.default_factory)()
+            )
+            if getattr(obj, f.name) != default:
+                out.append(f"{owner}.{f.name} is set and not honoured by influence_columns")
+    return out
+
+
+@dataclass(frozen=True, eq=False)
+class ColumnSet:
+    """Diagnostic influence columns of named beamlets (``Simulation.influence_columns``); NOT a
+    :class:`Result` (no composite grids, no statistics, no traces; it cannot be saved).
+
+    ``beamlet_ids`` are the original beamlet ids in the requested order and ``offsets`` the
+    configured offsets ``s_j`` of those beamlets; ``influence`` holds their columns (column k is
+    beamlet ``beamlet_ids[k]``) with batch values, std, nnz and the discarded accounting;
+    ``balances`` the per-beamlet energy balances (original ids) and ``counters`` the summed
+    transport counters (all invalidating counters are zero in a returned set)."""
+
+    beamlet_ids: tuple[int, ...]
+    offsets: NDArray[np.int64]
+    influence: InfluenceMatrix
+    balances: tuple[BeamletBalance, ...]
+    counters: TransportCounters
+
+
 class Simulation:
     """A validated simulation. Construction raises before any transport if the request is
     unsupported (``UnsupportedCombinationError`` / ``BackendUnavailableError``)."""
@@ -808,6 +878,66 @@ class Simulation:
                 result,
             )
         return result
+
+    def influence_columns(self, beamlets: Sequence[int]) -> ColumnSet:
+        """Re-transport the named beamlets with their ORIGINAL history offsets (bit-identical
+        streams and batch assignment) on the cached device context and return their influence
+        columns (plan B.10). Refused (``UnsupportedCombinationError``) for a pencil source, without
+        ``InfluenceOptions``, for any diagnostic/tally request, ``allow_invalid_result`` and an
+        invalid subset; raises ``TransportLimitError`` unconditionally if any invalidating counter
+        is nonzero."""
+        cfg = self.config
+        why = _columns_refusals(cfg)
+        if why:
+            raise UnsupportedCombinationError("influence_columns refused: " + "; ".join(why))
+        bs, infl = cfg.source, cfg.influence
+        assert isinstance(bs, BeamletSet) and infl is not None
+        n_j = bs.n_beamlets
+        ids: list[int] = []
+        for x in beamlets:
+            if isinstance(x, bool) or not isinstance(x, int | np.integer):
+                raise UnsupportedCombinationError(f"beamlet id {x!r} is not an integer")
+            if not 0 <= int(x) < n_j:
+                raise UnsupportedCombinationError(f"beamlet id {int(x)} outside [0, {n_j})")
+            ids.append(int(x))
+        if not ids or len(set(ids)) != len(ids):
+            raise UnsupportedCombinationError("the beamlet subset is empty or has duplicates")
+        eff = self.effective
+        offs = bs.offsets()
+        accs: list[BeamletAccumulation] = []
+        bals: list[BeamletBalance] = []
+        for k, j in enumerate(ids):
+            part = run_range(eff, int(offs[j]), int(offs[j + 1]), self._device_context)
+            raw = part.beamlets
+            assert raw is not None and len(raw.accumulations) == 1 and len(raw.balances) == 1
+            bals.append(raw.balances[0])
+            accs.append(dataclasses.replace(raw.accumulations[0], beamlet_id=k))  # column k
+        total = {k: sum(b.counters[k] for b in bals) for k in bals[0].counters}
+        counters: TransportCounters
+        if eff.nuclear is not None:
+            counters = NuclearTransportCounters(**total)
+        elif eff.is_ion:
+            counters = IonTransportCounters(**total)
+        else:
+            counters = TransportCounters(**total)
+        if counters.any_nonzero:
+            nonzero = {k: v for k, v in counters.as_dict().items() if v}
+            raise TransportLimitError(
+                f"transport limits violated {nonzero}; no ColumnSet is returned"
+            )
+        grid = next(g for g in cfg.scoring if g.name == infl.grid)
+        sub = BeamletRaw(offs, eff.influence_group_size, tuple(bals), tuple(accs), infl.grid)
+        matrix = InfluenceMatrix.from_accumulation(
+            sub,
+            grid_shape=grid.shape,
+            mass_g=voxel_mass_g(grid, eff.geometry),
+            n_batches=cfg.run.n_batches,
+            threshold_rel=infl.threshold_rel,
+            persist_batches=infl.persist_batches,
+            weights=[bs.beamlets[j].weight for j in ids],
+            labels=[bs.beamlets[j].label for j in ids],
+        )
+        return ColumnSet(tuple(ids), offs[ids].copy(), matrix, tuple(bals), counters)
 
 
 def _compile_seconds(raw: RawTransport) -> float:
