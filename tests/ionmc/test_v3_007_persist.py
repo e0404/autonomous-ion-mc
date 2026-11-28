@@ -285,12 +285,7 @@ def test_per1_round_trip_cases(made: dict[str, Case], key: str) -> None:
 def test_per1_warp_cpu_float64_round_trip(tmp_path: Path) -> None:
     cfg = _gen().config()
     cfg = dataclasses.replace(cfg, run=dataclasses.replace(cfg.run, backend="warp-cpu"))
-    try:
-        res = Simulation(cfg).run()
-    except Exception as exc:  # noqa: BLE001
-        if "arp" in type(exc).__name__ or "ackend" in type(exc).__name__:
-            pytest.skip(f"warp-cpu unavailable: {exc}")
-        raise
+    res = Simulation(cfg).run()  # any execution error fails (warp-cpu is mandatory in CI)
     loaded = roundtrip(res, tmp_path / "b")
     assert loaded.doc["run"]["backend"] == "warp-cpu" and loaded.doc["kind"] == "influence"
 
@@ -818,12 +813,7 @@ def test_per10_j4096_warp_cpu_round_trip_under_default_budgets(
 
     j = frozen11.MAX_BEAMLETS
     cfg = _per10_cfg(j, precision)
-    try:
-        res = Simulation(cfg).run()
-    except Exception as exc:  # noqa: BLE001
-        if "arp" in type(exc).__name__ or "ackend" in type(exc).__name__:
-            pytest.skip(f"warp-cpu unavailable: {exc}")
-        raise
+    res = Simulation(cfg).run()  # any execution error fails (warp-cpu is mandatory in CI)
     dest = save(res, tmp_path / "b")
     loaded = load(dest)  # default budgets
     assert len(loaded.doc["beamlets"]["rows"]) == j
@@ -850,14 +840,14 @@ def test_per10_j4096_warp_cpu_round_trip_under_default_budgets(
 
 
 def _closure_controls(bundle: Path, tmp_path: Path, rel: float) -> None:
-    """An accumulator-row error: beamlet 0 gains ``rel`` x its deposit as outside energy while
+    """An accumulator-row error: beamlet 0 gains ``rel`` x its deposit as quantization energy while
     beamlet 1 loses it (every sum identity and the composite stay intact), so only the per-beamlet
     closure can detect it; and the permuted columns with the balances unchanged."""
 
     def off_by_one(a: dict[str, np.ndarray[Any, Any]], d: dict[str, Any]) -> None:
         delta = rel * float(a["beamlet__deposited_mev"][0])
-        a["beamlet__outside_mev"][0, 0] += delta
-        a["beamlet__outside_mev"][1, 0] -= delta
+        a["beamlet__quantization_mev"][0, 0] += delta  # signed: outside is non-negative
+        a["beamlet__quantization_mev"][1, 0] -= delta
 
     with pytest.raises(ResultFormatError, match="INF-7"):
         load(mutate(bundle, tmp_path / "off", off_by_one))
@@ -913,12 +903,10 @@ def test_minimal_beamlet_report_and_plot_gate(made: dict[str, Case]) -> None:
 def nuc_case(tmp_path_factory: pytest.TempPathFactory) -> Case:
     from test_nuclear_transport_loop import _table_id
 
-    try:
-        tid = _table_id()
-    except Exception as exc:  # noqa: BLE001
-        pytest.skip(f"no built nuclear table: {exc}")
-    if not tid:
-        pytest.skip("no built nuclear table")
+    # the only admissible skip: the table is detected absent BEFORE running (``_table_id`` skips,
+    # or fails under IONMC_REQUIRE_DATA=1); any later exception is a failure
+    tid = _table_id()
+    assert tid, "empty nuclear table id"
     base = _cfg((20, 20))
     ph = dataclasses.replace(base.physics, nuclear=True, nuclear_table_id=tid)
     beams = tuple(
@@ -930,10 +918,7 @@ def nuc_case(tmp_path_factory: pytest.TempPathFactory) -> Case:
         run=dataclasses.replace(base.run, seed=70001, n_batches=2), influence=None,
     )  # fmt: skip
     cfg = dataclasses.replace(cfg, influence=InfluenceOptions("dose"))
-    try:
-        res = Simulation(cfg).run()
-    except Exception as exc:  # noqa: BLE001
-        pytest.skip(f"nuclear beamlet run unavailable: {exc}")
+    res = Simulation(cfg).run()
     d = tmp_path_factory.mktemp("nuc") / "bundle"
     return Case(res, d, roundtrip(res, d))
 
@@ -1004,3 +989,41 @@ def test_s5fix1_closure_float64_keeps_1e_12(made: dict[str, Case], tmp_path: Pat
     float32 tolerance 1e-6) still fails; the permuted columns fail too."""
     assert made["base"].loaded.doc["run"]["precision"] == "float64"
     _closure_controls(made["base"].bundle, tmp_path, 1e-9)
+
+
+# ---- S5 fix 2 (Codex REVIEW-bdf404d5) ---------------------------------------------------------
+
+
+def test_s5fix2_negative_beamlet_outside_energy_fails_to_load(
+    made: dict[str, Case], tmp_path: Path
+) -> None:
+    """Energy outside a grid is non-negative per beamlet; moving outside energy from beamlet 1 to
+    beamlet 0 until beamlet 1 is negative keeps the composite sum and every digest valid."""
+    a = made["base"].loaded.arrays["beamlet__outside_mev"]
+    assert bool(np.all(a >= 0.0))  # positive control: the honest bundle loads (fixture)
+
+    def move(arr: dict[str, np.ndarray[Any, Any]], d: dict[str, Any]) -> None:
+        delta = float(arr["beamlet__outside_mev"][1, 0]) + 1.0
+        arr["beamlet__outside_mev"][0, 0] += delta
+        arr["beamlet__outside_mev"][1, 0] -= delta
+
+    with pytest.raises(ResultFormatError, match=r"beamlet 1: beamlet__outside_mev"):
+        load(mutate(made["base"].bundle, tmp_path / "neg", move))
+
+
+def test_s5fix2_float32_rinf_closure_and_controls(tmp_path: Path) -> None:
+    """R-INF on warp-cpu float32 (A-9): the closure residual is above the float64 tolerance
+    and below the float32 one; the off-by-one and permuted-column controls fail at 1e-4."""
+    cfg = _cfg((100,) * 4, weights=(1.5, 0.0, 2.0, 0.5))
+    cfg = dataclasses.replace(
+        cfg, run=dataclasses.replace(cfg.run, backend="warp-cpu", precision="float32")
+    )
+    res = Simulation(cfg).run()
+    loaded = roundtrip(res, tmp_path / "b")
+    a = loaded.arrays
+    dep = a["beamlet__deposited_mev"]
+    closure = a["beamlet__in_grid_mev"] + a["beamlet__outside_mev"][:, 0]
+    closure = closure + a["beamlet__quantization_mev"][:, 0]
+    resid = float((np.abs(closure - dep) / np.maximum(1.0, dep)).max())
+    assert 1e-12 < resid < 1e-6
+    _closure_controls(tmp_path / "b", tmp_path, 1e-4)

@@ -143,7 +143,7 @@ performance targets.
     > 0 (A-3 item 4: at τ = 0 the fraction is exactly 0 for every column with positive in-grid energy); the report
     distinguishes only "defined" from "undefined (no deposition in the influence grid)" and prints
     that string and "undefined (no entries)" (median relative uncertainty); the
-    per-beamlet energy balance still closes (outside the grid / escaped). The closure tolerance (INF-7, tier-1 binding PER-4) is rel 1e-12 for `run.precision` float64 and rel 1e-6 for float32 (A-9). **Composite identity under a
+    per-beamlet energy balance still closes (outside the grid / escaped). The closure tolerance (INF-7, tier-1 binding PER-4) is rel 1e-12 for `run.precision` float64 and rel 1e-6 for float32 (A-9, mechanism rewritten 2026-11-28). **Composite identity under a
     threshold (A-4 item 3):** `Σ_j (n_j/N)·(kept_j + discarded_j)` = composite in-grid energy (rel 1e-9), with
     `kept_j` = Σ_v column_j energy and `discarded_j` the per-beamlet discarded energy; per-beamlet quantities are
     per primary of beamlet j and carry the weight n_j/N only inside this composite sum.
@@ -398,7 +398,7 @@ reduction, before the next readback and before the group copy, and MEM-1 observe
 8·G·B·V_inf)` is exact for an implementation that honours the release rule and a lingering copy fails the audit.
 Not a clinical claim.
 
-**Amendment A-9 (2026-11-28, S5 fix 1, before any LV/HR INF-7 result; Codex REVIEW-fde35081 round).** The per-beamlet closure INF-7 compares two independent accountings: the exact integer influence quanta (plus outside and quantization terms) and the per-history tally rows, which a float32 backend accumulates in float32 inside the kernel. The closure is therefore exact to rel 1e-12 only for float64 runs; for float32 runs the float32 accumulation of the tally rows bounds the residual (observed 4e-9 relative at J = 4 096, n_j = 2 on warp-cpu f32). INF-7 and its tier-1 binding (PER-4) use rel 1e-12 for precision float64 and rel 1e-6 for precision float32, read from `run.precision`; the negative controls (accumulator row off by one, columns permuted) must still fail at both tolerances; the integer identities INF-2(a) and INF-3 stay bitwise. No row outcome changes; the HR tier (warp-cuda f32) inherits the float32 tolerance. Not a clinical claim.
+**Amendment A-9 (2026-11-28, S5 fix 1; mechanism and bound rewritten in S5 fix 2, 2026-11-28, Codex REVIEW-bdf404d5).** The per-beamlet closure INF-7 compares the exact integer influence quanta (plus outside and quantization terms) with the per-history tally rows. CORRECTED 2026-11-28: the S5-fix-1 sentence "a float32 backend accumulates the tally rows in float32" was wrong. Verified in the code: `tally_rows` is allocated `wp.float64` (`warp_driver.py:324`), declared `wp.array2d(dtype=wp.float64)` in every kernel function, and `deposit_voxel` (`kernels.py:312-321`) converts `de` to float64, forms one int64 quantum `n` that feeds both the grid accumulator and the influence accumulator (same value, one writer path), and adds the float64 remainder `d64 - n*q_mev` to the quantization row; the quantization term is float64 in both precisions (|Q_j|/D_j about 1e-10 and unchanged between precisions). Measured per-beamlet closure residual |in_grid + outside + quantization - deposited| / max(1, deposited) on warp-cpu (min/median/max): PER-10 (J = 4 096, n_j = 2) float32 3.1e-13 / 6.7e-10 / 3.9e-9, float64 0 / 1.9e-16 / 9.4e-16; R-INF float32 1.8e-11 / 9.6e-11 / 3.2e-10, float64 0 / 0 / 1.8e-16; R-INF-Z float32 1.7e-11 / 1.7e-10 / 3.1e-10, float64 max 1.8e-16; 1 mm grid, axis direction, float32 9.2e-12 / 1.2e-10 / 2.5e-10, float64 max 1.8e-16; 1 mm grid, tilted direction (0.6, 0, 0.8), float32 7.4e-11 / 1.9e-10 / 2.9e-10, float64 max 1.5e-16. The signed residual averages to about zero (random sign) and does not grow with the number of voxel pieces (4 mm vs 1 mm grid). Mechanism (inferred from the code and these measurements; the kernel was not instrumented): the step energy is apportioned over the voxel pieces with the ramp weight, whose normalisation uses the float32 step length `s_act = leg1 + leg2` (`kernels.py:1292`) and float32 piece lengths (`remaining = remaining - piece`, float32 `seg_piece`), while the deposited row holds the exact step deposit; the weights over the pieces therefore sum to 1 within the float32 rounding of the step geometry, not within float64. Derived bound: per step the in-grid share differs from the deposit by at most kappa * (1 + n_p) * 2^-24 of the step deposit (kappa = s_max / s_mean of the stopping-power ramp, about 1; n_p = voxel pieces of the step), hence |residual_j| / D_j <= kappa * (1 + n_p,max) * 2^-24 for coherent signs (about 3.6e-7 for n_p,max = 5); the observed residuals are 2 to 3 orders below this because the signs are random and average as 1/sqrt(steps). The composite identity holds for the same reason: it averages over all N histories (rel 1e-9). INF-7 and its tier-1 binding (PER-4) therefore use rel 1e-12 for precision float64 and rel 1e-6 for precision float32 (read from `run.precision`), a safety factor of about 3 over the coherent bound at n_p,max = 5 and of 250 over the largest measurement; a run with n_p,max much larger than 5 would need the bound re-derived. The negative controls (accumulator row off by one, columns permuted) are applied at 1e-4 (100 x the float32 tolerance) and must fail for float32 and float64; the integer identities INF-2(a) and INF-3 stay bitwise. The HR tier (warp-cuda f32) inherits the float32 tolerance. No row outcome changes. Not a clinical claim.
 
 **Clarification note (2026-11-25, S1 commit).** Diagnostics (trace histories, track end positions, escape
 records) are refused together with `InfluenceOptions` in every entry point of V3-007 (`validate`, so also `run()`,
@@ -582,8 +582,10 @@ outside the influence grid (zero-deposition column), used by SPA-3, PER-1, PER-4
 | REG-5 | V3-006 rows stay green (the OUT-4 control moved to "1.2" by dated note) | exact | CI |
 | DOC-1 | Results-format 1.1 page checked against schema constants; configuration reference lists every new key; docs build `--strict` | exact | CI |
 
-CI budget: every CI row uses ≤ 4 beamlets × ≤ 200 histories on python/warp-cpu (ESTIMATE: < 4 min added); heavy rows
-are LV/HR only.
+CI budget: every CI row uses ≤ 4 beamlets × ≤ 200 histories on python/warp-cpu (ESTIMATE: < 4 min added), with ONE
+exception, PER-10 (2026-11-28, S5 fix 2): J = 4 096 × 2 histories on warp-cpu for both precisions, measured (`--durations`,
+warp-cpu, after kernel cache) 3.8 s (float32) and 2.4 s (float64) per save/load/verify round trip, inside the CI budget;
+heavy rows are LV/HR only.
 
 ## E. Independent review items
 
@@ -674,3 +676,6 @@ None. Cache-backed CAP-1 rows use datasets already cached; no download.
 - 2026-11-28 (S5 fix 1, Codex REVIEW-fde35081; see Amendment A-9 after A-8): INF-7 and its PER-4 binding use rel 1e-12 for
   float64 and rel 1e-6 for float32 runs (prospective; no float32 INF-7 result existed). Rows INF-7, PER-4 and §B.5
   updated. Not a clinical claim.
+- 2026-11-28 (S5 fix 2, Codex REVIEW-bdf404d5): A-9 premise corrected (the tally rows are float64; the float32 residual is the
+  step-geometry rounding of the in-grid apportioning, derived bound and five measured configurations in A-9); tolerances
+  unchanged (1e-12 float64, 1e-6 float32). PER-10 CI-budget exception stated. Not a clinical claim.

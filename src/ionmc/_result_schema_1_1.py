@@ -128,5 +128,5 @@ RTOL_DERIVED = 1e-12
 RTOL_BATCH = 1e-9
 # per-beamlet closure INF-7 (plan Amendment A-9): by run.precision
 RTOL_INF7 = 1e-12  # float64
-RTOL_INF7_F32 = 1e-6  # float32: the kernel accumulates the tally rows in float32
+RTOL_INF7_F32 = 1e-6  # float32: step-geometry rounding of the apportioning (A-9)
 RTOL_COMPOSITE = 1e-9

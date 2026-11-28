@@ -2841,6 +2841,13 @@ def _check_beamlet_bundle(
     _need(out_a.shape == (n_beams, n_g) and qua_a.shape == (n_beams, n_g)
           and bool(np.all(np.isfinite(out_a) & np.isfinite(qua_a))),
           "beamlet__outside_mev / quantization_mev: expected finite [J, grids] values")  # fmt: skip
+    # energy deposited outside a scoring grid is non-negative (the composite balance enforces it)
+    bad = np.argwhere(out_a < 0.0)
+    if bad.size:
+        jb, gb = (int(x) for x in bad[0])
+        raise _fail(
+            f"beamlet {jb}: beamlet__outside_mev[grid {gb}] = {out_a[jb, gb]:.6g} is negative"
+        )
 
     def sums_equal(name: str, got: float, ref: float) -> None:
         _need(
