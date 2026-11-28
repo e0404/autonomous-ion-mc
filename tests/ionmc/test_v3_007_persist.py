@@ -1,0 +1,826 @@
+"""Rows OUT-0-INF, PER-1..PER-10 (CI parts), WGT-1 (bundle part) and REG-5 of plan v3-007 (step S5):
+``ionmc.result`` schema 1.1, the persisted influence bundle (writer, reader tier 1 and 2, golden
+fixture, minimal beamlet report). Python backend, at most 4 beamlets x 400 histories (CI cost),
+one warp-cpu float64 case. Fixed small seeds, not evidence. Not a clinical claim."""
+
+from __future__ import annotations
+
+import copy
+import dataclasses
+import hashlib
+import importlib.util
+import json
+import os
+import resource
+import shutil
+import subprocess
+import sys
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any, NamedTuple
+
+import numpy as np
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_v3_007_influence as inf7  # noqa: E402
+
+from ionmc import _result_schema_1_1 as frozen11  # noqa: E402
+from ionmc import configio, report, results  # noqa: E402
+from ionmc.config import InfluenceOptions  # noqa: E402
+from ionmc.configio import array_content_sha256  # noqa: E402
+from ionmc.errors import UnsupportedCombinationError  # noqa: E402
+from ionmc.results import ResultFormatError, load, save  # noqa: E402
+from ionmc.scoring import ScoringGrid  # noqa: E402
+from ionmc.simulation import Result, Simulation  # noqa: E402
+from ionmc.sources import Beamlet, BeamletSet  # noqa: E402
+
+DATA = Path(__file__).resolve().parent / "data"
+GOLDEN11 = DATA / "v3_007" / "golden"
+GOLDEN10 = DATA / "v3_006" / "golden"
+SRC = Path(__file__).resolve().parents[2] / "src"
+GRID_S = ScoringGrid((-30.0, -30.0, 0.0), (4.0, 4.0, 4.0), (15, 15, 50))
+GRID_ZS = ScoringGrid((-30.0, -30.0, 0.0), (4.0, 4.0, 4.0), (5, 15, 50))  # x in [-30, -10]
+PER_ENTRY = frozen11.INFLUENCE_PER_ENTRY
+
+
+def _cfg(ns: tuple[int, ...], tau: float = 0.0, persist: bool = True, **kw: Any) -> Any:
+    kw.setdefault("grid", GRID_S)
+    c = inf7.make_cfg(ns, **kw)
+    return dataclasses.replace(
+        c, influence=InfluenceOptions("dose", threshold_rel=tau, persist_batches=persist)
+    )
+
+
+def _gen() -> Any:
+    spec = importlib.util.spec_from_file_location("gen11", DATA / "v3_007" / "gen_golden.py")
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class Case(NamedTuple):
+    result: Result
+    bundle: Path
+    loaded: results.LoadedResult
+
+
+def roundtrip(res: Result, dest: Path) -> results.LoadedResult:
+    """PER-1: ``load(save(r))``: arrays bitwise (dtype included), JSON equal."""
+    save(res, dest)
+    loaded = load(dest)
+    arrays = results._collect_arrays(res, True)
+    assert {a.name for a in arrays} == set(loaded.arrays)
+    for a in arrays:
+        got = loaded.arrays[a.name]
+        assert got.dtype == a.data.dtype and got.shape == a.data.shape, a.name
+        assert np.array_equal(got, a.data, equal_nan=True), a.name
+    want = results.build_document(res, None, arrays, True, str(dest))
+    want["files"] = loaded.doc["files"]
+    assert results.canonical_bytes(want) == results.canonical_bytes(loaded.doc)
+    return loaded
+
+
+@pytest.fixture(scope="module")
+def made(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Case]:
+    runs: dict[str, Result] = {
+        # R-INF: stored weights, derived N (n_histories None), tau = 0, batches persisted
+        "base": Simulation(_cfg((100,) * 4, weights=(1.5, 0.0, 2.0, 0.5))).run(),
+        # unequal n_j, tau = 1e-2, batches persisted
+        "uneq": Simulation(_cfg((100, 200, 100, 200), tau=1e-2)).run(),
+        # batches not persisted
+        "off": Simulation(_cfg((100, 100), persist=False, pos=inf7.POS[:2])).run(),
+        # R-INF-Z: a zero-deposition column at tau = 0 and 0.1
+        "z0": Simulation(
+            _cfg((100, 100), pos=((-20.0, 0.0), (10.0, 0.0)), grid=GRID_ZS, sigma_lat=0.0)
+        ).run(),
+        "z1": Simulation(
+            _cfg((100, 100), tau=0.1, pos=((-20.0, 0.0), (10.0, 0.0)), grid=GRID_ZS, sigma_lat=0.0)
+        ).run(),
+        "tiny": Simulation(_gen().config()).run(),
+        "tinyc": Simulation(dataclasses.replace(_gen().config(), influence=None)).run(),
+    }
+    out = {}
+    for k, r in runs.items():
+        d = tmp_path_factory.mktemp(k) / "bundle"
+        out[k] = Case(r, d, roundtrip(r, d))
+    return out
+
+
+# ---- mutation helpers -------------------------------------------------------------------------
+
+
+def mutate_doc(src: Path, dst: Path, fn: Callable[[dict[str, Any]], None]) -> Path:
+    shutil.copytree(src, dst)
+    d = json.loads((dst / "result.json").read_text(encoding="utf-8"))
+    fn(d)
+    (dst / "result.json").write_bytes(results.canonical_bytes(d))
+    return dst
+
+
+def mutate(
+    src: Path, dst: Path, fn: Callable[[dict[str, np.ndarray[Any, Any]], dict[str, Any]], None]
+) -> Path:
+    """Edit arrays (and the document) and recompute every digest: the defect is then caught only
+    by a semantic tier-1 binding, never by a hash."""
+    loaded = load(src)
+    d = copy.deepcopy(loaded.doc)
+    arrays = {k: np.array(v) for k, v in loaded.arrays.items()}
+    fn(arrays, d)
+    d["arrays"] = [e for e in d["arrays"] if e["name"] in arrays]
+    arrs = []
+    for e in d["arrays"]:
+        a = arrays[e["name"]]
+        e["shape"], e["dtype"], e["content_sha256"] = (
+            list(a.shape),
+            a.dtype.str,
+            array_content_sha256(a),
+        )
+        arrs.append(results._Arr(e["name"], a, tuple(e["axes"]), e["grid"], e["units"],
+                                 e["definition"], e["origin"]))  # fmt: skip
+    shutil.copytree(src, dst)
+    results.write_npz(dst / "arrays.npz", arrs)
+    sha, size = results._sha256_path(dst / "arrays.npz")
+    d["files"]["arrays.npz"] = {"sha256": sha, "size": size}
+    (dst / "result.json").write_bytes(results.canonical_bytes(d))
+    return dst
+
+
+def resolve(doc: Any, pointer: str) -> Any:
+    cur = doc
+    for part in pointer.strip("/").split("/"):
+        cur = cur[int(part)] if isinstance(cur, list) else cur[part]
+    return cur
+
+
+# ---- OUT-0-INF ------------------------------------------------------------------------------
+
+
+def test_out0_inf_clause_map_every_clause_resolves(made: dict[str, Case]) -> None:
+    """V2-OUTPUT: "Influence matrices must retain geometry, beamlet mapping, units, history and
+    normalization metadata" (+ threshold, discarded accounting, uncertainty definition)."""
+    c = made["uneq"]
+    doc, arrays = c.loaded.doc, c.loaded.arrays
+    clauses: dict[str, tuple[list[str], list[str]]] = {
+        "geometry": (
+            [
+                "/effective/geometry/origin_mm",
+                "/requested/geometry",
+                "/influence/shape",
+                "/effective/scoring/0/spacing_mm",
+            ],
+            ["grid__dose__mass_g"],
+        ),
+        "beamlet mapping: offsets": (["/beamlets/offsets"], ["beamlet__offsets"]),
+        "beamlet mapping: parameters": (
+            [
+                "/beamlets/rows/0/position_mm",
+                "/beamlets/rows/0/kinetic_energy_mev",
+                "/beamlets/table_sha256",
+            ],
+            ["beamlet__direction"],
+        ),
+        "beamlet mapping: labels": (
+            ["/beamlets/rows/0/label", "/effective/source/beamlets_sha256"],
+            [],
+        ),
+        "units": (["/influence/units", "/units/dose"], ["influence__dose_gy"]),
+        "histories per beamlet": (
+            ["/beamlets/rows/1/n_histories", "/run/n_histories"],
+            ["beamlet__histories"],
+        ),
+        "normalisation": (["/influence/normalisation", "/statistics/normalisation"], []),
+        "threshold": (["/influence/threshold_rel", "/requested/influence/threshold_rel"], []),
+        "discarded accounting": (
+            ["/influence/discarded/total_count"],
+            [
+                "influence__discarded_energy_mev",
+                "influence__discarded_count",
+                "influence__discarded_fraction",
+                "influence__discarded_fraction_defined",
+            ],
+        ),
+        "uncertainty definition": (
+            ["/statistics/uncertainty"],
+            ["influence__energy_std_mev", "influence__dose_std_gy", "influence__batch_energy_mev"],
+        ),
+        "balance per beamlet": (
+            [],
+            [
+                "beamlet__initial_mev",
+                "beamlet__in_grid_mev",
+                "beamlet__quantization_mev",
+                "beamlet__closure_residual_mev",
+            ],
+        ),
+    }
+    assert doc["kind"] == "influence" and doc["schema_version"] == "1.1"
+    for clause, (pointers, names) in clauses.items():
+        for ptr in pointers:
+            assert resolve(doc, ptr) is not None or ptr.endswith("label"), (clause, ptr)
+        for n in names:
+            assert n in arrays, (clause, n)
+    assert resolve(doc, "/influence/units") == "MeV and Gy per primary of beamlet j"
+    assert resolve(doc, "/influence/normalisation") == "per primary of beamlet j"
+
+
+# ---- PER-1 ------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("key", ["base", "uneq", "off", "z0", "z1", "tiny", "tinyc"])
+def test_per1_round_trip_cases(made: dict[str, Case], key: str) -> None:
+    c = made[key]  # the fixture already asserted bitwise arrays and equal JSON
+    doc = c.loaded.doc
+    assert doc["schema_version"] == "1.1"
+    assert doc["kind"] == ("transport" if key == "tinyc" else "influence")
+    if key == "tinyc":  # a composite run: no influence block, no influence array, same beamlets
+        assert "influence" not in doc and "beamlets" in doc
+        assert not [n for n in c.loaded.arrays if n.startswith("influence__")]
+        assert "beamlet__initial_mev" in c.loaded.arrays
+        return
+    m = results._influence_matrix(c.result)
+    for k in (
+        "indptr",
+        "voxel",
+        "energy_mev",
+        "dose_gy",
+        "dose_std_gy",
+        "n_nonzero_batches",
+        "discarded_count",
+        "in_grid_energy_mev",
+        "weights",
+        "weights_defined",
+    ):
+        assert np.array_equal(
+            c.loaded.arrays[
+                f"influence__{k}" if k not in ("weights", "weights_defined") else f"beamlet__{k}"
+            ],
+            getattr(m, k),
+            equal_nan=True,
+        ), k
+    assert doc["influence"]["threshold_rel"] == (
+        0.1 if key == "z1" else 1e-2 if key == "uneq" else 0.0
+    )
+    if key == "off":
+        assert doc["influence"]["batches"]["status"] == "not-persisted"
+        assert "influence__batch_energy_mev" not in c.loaded.arrays
+    else:
+        assert doc["influence"]["batches"] == {"status": "persisted"}
+        assert c.loaded.arrays["influence__batch_energy_mev"].shape[0] == 4
+    if key in ("base", "uneq", "off"):  # derived N = sum of the beamlet histories
+        assert doc["requested"]["run"]["n_histories"] is None
+        assert doc["run"]["n_histories"] == sum(
+            r["n_histories"] for r in doc["requested"]["source"]["beamlets"]
+        )
+    if key == "base":
+        assert c.loaded.arrays["beamlet__weights"].tolist() == [1.5, 0.0, 2.0, 0.5]
+    if key in ("z0", "z1"):  # a zero-deposition column
+        ptr = c.loaded.arrays["influence__indptr"]
+        assert ptr[2] == ptr[1]
+        assert not bool(c.loaded.arrays["influence__discarded_fraction_defined"][1])
+        assert np.isnan(c.loaded.arrays["influence__discarded_fraction"][1])
+
+
+def test_per1_warp_cpu_float64_round_trip(tmp_path: Path) -> None:
+    cfg = _gen().config()
+    cfg = dataclasses.replace(cfg, run=dataclasses.replace(cfg.run, backend="warp-cpu"))
+    try:
+        res = Simulation(cfg).run()
+    except Exception as exc:  # noqa: BLE001
+        if "arp" in type(exc).__name__ or "ackend" in type(exc).__name__:
+            pytest.skip(f"warp-cpu unavailable: {exc}")
+        raise
+    loaded = roundtrip(res, tmp_path / "b")
+    assert loaded.doc["run"]["backend"] == "warp-cpu" and loaded.doc["kind"] == "influence"
+
+
+def test_writer_refuses_a_beamlet_result_without_per_beamlet_output(
+    made: dict[str, Case], tmp_path: Path
+) -> None:
+    res = dataclasses.replace(made["tiny"].result, beamlet_raw=None)
+    with pytest.raises(ResultFormatError, match="one balance per beamlet"):
+        save(res, tmp_path / "b")
+    assert not (tmp_path / "b").exists()
+
+
+# ---- PER-2 (CI part) --------------------------------------------------------------------------
+
+_CHILD = r"""
+import hashlib, json, sys, zipfile
+sys.path.insert(0, sys.argv[1])
+import numpy as np
+from ionmc import results
+from ionmc.configio import array_content_sha256
+loaded = results.load(sys.argv[2])
+doc = loaded.doc
+for name, rec in doc["files"].items():
+    assert hashlib.sha256(open(sys.argv[2] + "/" + name, "rb").read()).hexdigest() == rec["sha256"]
+with zipfile.ZipFile(sys.argv[2] + "/arrays.npz") as zf:
+    for e in doc["arrays"]:
+        with zf.open(e["name"] + ".npy") as fh:
+            a = np.lib.format.read_array(fh, allow_pickle=False)
+        assert array_content_sha256(a) == e["content_sha256"], e["name"]
+print("DUMP:" + json.dumps(results.canonical_bytes(loaded.dump()).decode("utf-8")))
+"""
+
+
+def test_per2_clean_process_round_trip(made: dict[str, Case]) -> None:
+    c = made["uneq"]
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
+    env.update(IONMC_SINGLE_PROCESS="1", OMP_NUM_THREADS="1")
+    p = subprocess.run([sys.executable, "-I", "-c", _CHILD, str(SRC), str(c.bundle)],
+                       capture_output=True, text=True, timeout=300, env=env, check=False,
+                       cwd=c.bundle)  # fmt: skip
+    assert p.returncode == 0, p.stderr[-2000:]
+    lines = [ln for ln in p.stdout.splitlines() if ln.startswith("DUMP:")]
+    assert len(lines) == 1
+    assert json.loads(lines[0][5:]) == results.canonical_bytes(c.loaded.dump()).decode("utf-8")
+
+
+# ---- PER-3 ------------------------------------------------------------------------------------
+
+
+def _assemble(golden: Path, dst: Path) -> Path:
+    shutil.copytree(golden, dst, ignore=shutil.ignore_patterns("arrays"))
+    doc = json.loads((dst / "result.json").read_text(encoding="utf-8"))
+    arrs = []
+    for e in doc["arrays"]:
+        a = np.load(golden / "arrays" / f"{e['name']}.npy", allow_pickle=False)
+        arrs.append(results._Arr(e["name"], a, tuple(e["axes"]), e["grid"], e["units"],
+                                 e["definition"], e["origin"]))  # fmt: skip
+    results.write_npz(dst / "arrays.npz", arrs, 0)
+    sha, size = results._sha256_path(dst / "arrays.npz")
+    if doc["files"]["arrays.npz"] != {"sha256": sha, "size": size}:
+        doc["files"]["arrays.npz"] = {"sha256": sha, "size": size}
+        (dst / "result.json").write_bytes(results.canonical_bytes(doc))
+    return dst
+
+
+def test_per3_golden_1_1_loads_and_regenerates_its_report(tmp_path: Path) -> None:
+    b = _assemble(GOLDEN11, tmp_path / "g11")
+    loaded = load(b)
+    assert loaded.doc["schema_version"] == "1.1" and loaded.doc["kind"] == "influence"
+    assert loaded.doc["beamlets"]["n_beamlets"] == 2 and loaded.doc["influence"]["shape"] == [
+        2,
+        2,
+        2,
+    ]
+    assert loaded.doc["influence"]["threshold_rel"] == 0.0
+    out = report.regenerate_report(b)
+    assert sorted(out) == ["report.md"]
+    assert out["report.md"] == (GOLDEN11 / "report.md").read_bytes()
+    assert not list(GOLDEN11.rglob("*.npz"))  # no committed archive
+    assert sum(p.stat().st_size for p in GOLDEN11.rglob("*") if p.is_file()) < 200_000
+    text = out["report.md"].decode("utf-8")
+    assert text.endswith("Not a clinical claim.\n") and "spot-a" in text and "spot-b" in text
+
+
+def test_per3_frozen_1_0_golden_still_loads_and_regenerates(tmp_path: Path) -> None:
+    b = _assemble(GOLDEN10, tmp_path / "g10")
+    loaded = load(b)
+    assert loaded.doc["schema_version"] == "1.0" and loaded.doc["kind"] == "transport"
+    for name, data in report.regenerate_report(b).items():
+        assert data == (GOLDEN10 / name).read_bytes()
+
+
+@pytest.mark.parametrize(
+    ("edit", "needle"),
+    [
+        (lambda d: d.update(schema_version="1.2"), "unknown schema_version"),
+        (lambda d: d.update(schema_version="2.0"), "unknown schema_version"),
+        (lambda d: d.update(schema_version="1.0"), "requires schema_version 1.1"),  # influence kind
+    ],
+)
+def test_per3_versions_and_kind_refused(
+    made: dict[str, Case], tmp_path: Path, edit: Callable[[dict[str, Any]], None], needle: str
+) -> None:
+    with pytest.raises(ResultFormatError, match=needle):
+        load(mutate_doc(made["tiny"].bundle, tmp_path / "b", edit))
+
+
+def test_per3_other_kind_version_combinations_refused(
+    made: dict[str, Case], tmp_path: Path
+) -> None:
+    def pencil_1_1(d: dict[str, Any]) -> None:
+        d["requested"]["source"] = {
+            "type": "pencil",
+            **{k: v for k, v in d["requested"]["source"].items() if k != "type"},
+        }
+
+    with pytest.raises(ResultFormatError):
+        load(mutate_doc(made["tiny"].bundle, tmp_path / "a", pencil_1_1))
+    with pytest.raises(ResultFormatError, match="unknown kind"):
+        load(mutate_doc(made["tiny"].bundle, tmp_path / "b", lambda d: d.update(kind="x")))
+    with pytest.raises(ResultFormatError, match="influence block present"):
+        load(
+            mutate_doc(
+                made["tinyc"].bundle, tmp_path / "c", lambda d: d.update(influence={"grid": "dose"})
+            )
+        )
+
+
+# ---- PER-4 ------------------------------------------------------------------------------------
+
+
+def _swap_columns(a: dict[str, np.ndarray[Any, Any]], d: dict[str, Any]) -> None:
+    ptr = a["influence__indptr"]
+    n = len(ptr) - 1
+    cols = [np.arange(int(ptr[j]), int(ptr[j + 1])) for j in range(n)]
+    order = [1, 0, *range(2, n)]
+    idx = np.concatenate([cols[j] for j in order])
+    for k in PER_ENTRY:
+        a[f"influence__{k}"] = a[f"influence__{k}"][idx]
+    a["influence__batch_energy_mev"] = np.ascontiguousarray(
+        a["influence__batch_energy_mev"][:, idx]
+    )
+    a["influence__indptr"] = np.concatenate([[0], np.cumsum([len(cols[j]) for j in order])]).astype(
+        np.int64
+    )
+
+
+def _swap_columns_and_discards(a: dict[str, np.ndarray[Any, Any]], d: dict[str, Any]) -> None:
+    """Swap columns 0 and 1 AND their per-beamlet discarded arrays; the balances stay."""
+    _swap_columns(a, d)
+    for k in frozen11.INFLUENCE_PER_BEAMLET:
+        v = a[f"influence__{k}"]
+        v[[0, 1]] = v[[1, 0]]
+
+
+def _set(
+    name: str, index: Any, value: Any
+) -> Callable[[dict[str, np.ndarray[Any, Any]], dict[str, Any]], None]:
+    def f(a: dict[str, np.ndarray[Any, Any]], d: dict[str, Any]) -> None:
+        a[name][index] = value
+
+    return f
+
+
+def _scale(name: str, index: Any, factor: float) -> Callable[..., None]:
+    def f(a: dict[str, np.ndarray[Any, Any]], d: dict[str, Any]) -> None:
+        a[name][index] *= factor
+
+    return f
+
+
+def _short(a: dict[str, np.ndarray[Any, Any]], d: dict[str, Any]) -> None:
+    a["influence__dose_gy"] = a["influence__dose_gy"][:-1]
+
+
+def _nnz_edit(a: dict[str, np.ndarray[Any, Any]], d: dict[str, Any]) -> None:
+    a["influence__indptr"][-1] -= 1
+
+
+ARRAY_CONTROLS: list[tuple[str, Callable[..., None], str]] = [
+    (
+        "indptr-non-monotone",
+        lambda a, d: a["influence__indptr"].__setitem__(2, a["influence__indptr"][1] - 1),
+        "not monotone",
+    ),
+    ("indptr-not-nnz", _nnz_edit, "end at nnz"),
+    ("voxel-out-of-range", _set("influence__voxel", 0, 90_000), "outside the influence grid"),
+    (
+        "voxel-unsorted",
+        lambda a, d: a["influence__voxel"].__setitem__(slice(0, 2), a["influence__voxel"][[1, 0]]),
+        "strictly increasing",
+    ),
+    (
+        "voxel-duplicate",
+        lambda a, d: a["influence__voxel"].__setitem__(1, a["influence__voxel"][0]),
+        "strictly increasing",
+    ),
+    ("unequal-nnz-lengths", _short, "unequal lengths"),
+    (
+        "negative-std",
+        _set("influence__energy_std_mev", 0, -1.0),
+        "negative or non-finite standard error",
+    ),
+    (
+        "batch-values-mean",
+        _scale("influence__batch_energy_mev", (slice(None), 0), 1.5),
+        "batch mean",
+    ),
+    ("discarded-count", _set("influence__discarded_count", 0, 3), "discarded accounting"),
+    ("discarded-fraction", _set("influence__discarded_fraction", 0, 0.5), "discarded accounting"),
+    ("columns-swapped", _swap_columns, "INF-7"),
+    ("offsets-array", _scale("beamlet__offsets", 1, 2), "beamlet__offsets"),
+    ("weights-nan", _set("beamlet__weights", 0, np.nan), "weights"),
+    (
+        "balance-initial",
+        _scale("beamlet__initial_mev", 0, 1.1),
+        "closure_residual|sum to the composite",
+    ),
+    ("in-grid-balance", _scale("beamlet__in_grid_mev", 0, 1.001), "INF-7"),
+]
+
+
+@pytest.mark.parametrize(
+    ("name", "fn", "needle"), ARRAY_CONTROLS, ids=[c[0] for c in ARRAY_CONTROLS]
+)
+def test_per4_array_control(
+    made: dict[str, Case], tmp_path: Path, name: str, fn: Any, needle: str
+) -> None:
+    with pytest.raises(ResultFormatError, match=needle):
+        load(mutate(made["base"].bundle, tmp_path / "b", fn))
+
+
+def _label(d: dict[str, Any]) -> None:
+    d["requested"]["source"]["beamlets"][0]["label"] = "<img src=x>"
+    d["beamlets"]["rows"][0]["label"] = "<img src=x>"
+    d["input_manifest"]["config_sha256"] = configio.sha256_canonical(d["requested"])
+
+
+def _weight(value: Any) -> Callable[[dict[str, Any]], None]:
+    def f(d: dict[str, Any]) -> None:
+        d["requested"]["source"]["beamlets"][0]["weight"] = value
+        d["beamlets"]["rows"][0]["weight"] = value
+        d["input_manifest"]["config_sha256"] = configio.sha256_canonical(d["requested"])
+
+    return f
+
+
+def _row_energy(d: dict[str, Any]) -> None:
+    d["beamlets"]["rows"][0]["kinetic_energy_mev"] += 1.0
+
+
+def _offsets(d: dict[str, Any]) -> None:
+    d["beamlets"]["offsets"][1] += 1
+
+
+DOC_CONTROLS: list[tuple[str, Callable[[dict[str, Any]], None], str]] = [
+    ("beamlet-table-not-requested", _row_energy, "beamlets.rows differ"),
+    ("offsets-not-cumulative", _offsets, "offsets"),
+    ("influence-block-missing", lambda d: d.pop("influence"), "influence block is missing"),
+    ("beamlets-block-missing", lambda d: d.pop("beamlets"), "beamlets block is missing"),
+    ("label-grammar", _label, "label"),
+    ("weight-negative", _weight(-1.0), "weight"),
+    ("weight-string", _weight("NaN"), "weight"),
+    ("nnz-summary", lambda d: d["influence"].update(nnz=1), "nnz"),
+    ("discarded-summary", lambda d: d["influence"]["discarded"].update(total_count=9), "discarded"),
+    (
+        "threshold-not-requested",
+        lambda d: d["influence"].update(threshold_rel=0.5),
+        "threshold_rel",
+    ),
+]
+
+
+@pytest.mark.parametrize(("name", "fn", "needle"), DOC_CONTROLS, ids=[c[0] for c in DOC_CONTROLS])
+def test_per4_document_control(
+    made: dict[str, Case], tmp_path: Path, name: str, fn: Any, needle: str
+) -> None:
+    with pytest.raises(ResultFormatError, match=needle):
+        load(mutate_doc(made["base"].bundle, tmp_path / "b", fn))
+
+
+def test_per4_thresholded_unequal_n_j_bundle_discards_per_beamlet_and_loads(
+    made: dict[str, Case], tmp_path: Path
+) -> None:
+    """tau = 1e-2 and n_j = (100, 200, 100, 200): every beamlet drops entries (A-5 item 4), the
+    honest bundle satisfies the n_j/N weighted composite identity, a column swap fails."""
+    c = made["uneq"]
+    a = c.loaded.arrays
+    assert c.loaded.doc["influence"]["threshold_rel"] == 1e-2
+    assert a["beamlet__histories"].tolist() == [100, 200, 100, 200]
+    assert bool(np.all(a["influence__discarded_count"] >= 1))
+    assert bool(np.all(a["influence__discarded_energy_mev"] > 0.0))
+    assert bool(np.all(a["influence__discarded_fraction_defined"]))
+    by = results._check_catalogue(c.loaded.doc)
+    n_j = a["beamlet__histories"]
+    ig = a["influence__in_grid_energy_mev"]
+    results._check_composite_identity(c.loaded.doc, a, by, n_j, ig)  # honest: passes
+    with pytest.raises(ResultFormatError, match="composite identity"):
+        results._check_composite_identity(c.loaded.doc, a, by, np.ones(4, dtype=np.int64), ig)
+    with pytest.raises(ResultFormatError, match="composite identity"):
+        results._check_composite_identity(c.loaded.doc, a, by, n_j, ig * (1.0 + 1e-6))
+    with pytest.raises(ResultFormatError, match="INF-7"):  # discards swapped too: balances bind
+        load(mutate(c.bundle, tmp_path / "s", _swap_columns_and_discards))
+    with pytest.raises(ResultFormatError, match="discarded dose"):  # discarded-accounting binding
+        load(mutate(c.bundle, tmp_path / "t", _swap_columns))
+
+
+def test_per4_zero_column_controls(made: dict[str, Case], tmp_path: Path) -> None:
+    for key in ("z0", "z1"):
+        a = made[key].loaded.arrays
+        assert a["influence__discarded_count"][1] == 0
+    with pytest.raises(ResultFormatError, match="zero column with a nonzero discarded count"):
+        load(mutate(made["z1"].bundle, tmp_path / "a", _set("influence__discarded_count", 1, 1)))
+    with pytest.raises(ResultFormatError, match="zero column with a defined discarded fraction"):
+        load(
+            mutate(
+                made["z0"].bundle,
+                tmp_path / "b",
+                _set("influence__discarded_fraction_defined", 1, True),
+            )
+        )
+    with pytest.raises(ResultFormatError, match="zero column with in-grid energy"):
+        load(
+            mutate(made["z0"].bundle, tmp_path / "c", _set("influence__in_grid_energy_mev", 1, 1.0))
+        )
+
+
+def test_per4_masked_weight_must_be_zero_in_the_bundle(
+    made: dict[str, Case], tmp_path: Path
+) -> None:
+    with pytest.raises(ResultFormatError, match="masked"):
+        load(mutate(made["off"].bundle, tmp_path / "b", _set("beamlet__weights", 0, 2.0)))
+    assert not made["off"].loaded.arrays["beamlet__weights_defined"].any()
+
+
+# ---- PER-5 ------------------------------------------------------------------------------------
+
+
+def test_per5_budgets_refuse_before_allocation(made: dict[str, Case], tmp_path: Path) -> None:
+    def huge(name: str, shape: list[int]) -> Callable[[dict[str, Any]], None]:
+        def f(d: dict[str, Any]) -> None:
+            for e in d["arrays"]:
+                if e["name"] == name:
+                    e["shape"] = shape
+
+        return f
+
+    before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    with pytest.raises(ResultFormatError, match="influence__voxel.*max_array_bytes"):
+        load(mutate_doc(made["base"].bundle, tmp_path / "a", huge("influence__voxel", [2**40])))
+    with pytest.raises(ResultFormatError, match="influence__batch_energy_mev.*max_array_bytes"):
+        load(
+            mutate_doc(
+                made["base"].bundle, tmp_path / "b", huge("influence__batch_energy_mev", [4, 2**36])
+            )
+        )
+    assert resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - before < 64 * 1024  # KiB
+    with pytest.raises(ResultFormatError, match="max_array_bytes"):
+        load(made["base"].bundle, max_array_bytes=1000)
+    load(made["base"].bundle)  # positive control at the default budgets
+
+
+# ---- PER-6 (CI) -------------------------------------------------------------------------------
+
+
+def test_per6_reproduction_from_the_bundle(made: dict[str, Case], tmp_path: Path) -> None:
+    c = made["tiny"]
+    cfg = configio.from_dict(copy.deepcopy(c.loaded.doc["requested"]))
+    again = load(save(Simulation(cfg).run(), tmp_path / "again"))
+    assert set(again.arrays) == set(c.loaded.arrays)
+    for n, a in c.loaded.arrays.items():
+        assert array_content_sha256(again.arrays[n]) == array_content_sha256(a), n
+    assert [e["content_sha256"] for e in again.doc["arrays"]] == [
+        e["content_sha256"] for e in c.loaded.doc["arrays"]
+    ]
+
+
+# ---- PER-7 ------------------------------------------------------------------------------------
+
+
+def test_per7_verify_effective_rederives_a_beamlet_bundle(
+    made: dict[str, Case], tmp_path: Path
+) -> None:
+    for key in ("base", "tinyc"):
+        rep = results.verify_effective(made[key].bundle)
+        assert rep.ok and rep.status == "reproduced", rep.differences
+
+    def other_threshold(d: dict[str, Any]) -> None:
+        d["effective"]["influence"]["group_size"] += 1
+
+    with pytest.raises(ResultFormatError):  # tier 1 already binds the effective influence record
+        load(mutate_doc(made["base"].bundle, tmp_path / "b", other_threshold))
+    d = copy.deepcopy(made["base"].loaded.doc)
+    d["effective"]["max_steps"] += 1
+    mod = dataclasses.replace(made["base"].loaded, doc=d)
+    assert not results.verify_effective(mod).ok
+
+
+# ---- PER-8 ------------------------------------------------------------------------------------
+
+
+def test_per8_no_table_values_allowlist_extended_only_by_the_two_prefixes(
+    made: dict[str, Case],
+) -> None:
+    prefixes = {n.split("__")[0] for n in made["base"].loaded.arrays}
+    assert prefixes <= {"grid", "geometry", "influence", "beamlet"}
+    entries = made["base"].loaded.doc["arrays"]
+    results.check_allowlist(entries)
+    for name, origin in (
+        ("influence__stopping_table", {"kind": "influence", "array": "stopping_table"}),
+        ("beamlet__table_values", {"kind": "beamlet", "array": "table_values"}),
+        ("table__stopping", {"kind": "influence", "array": "voxel"}),
+        ("influence__energy_mev", {"kind": "grid", "array": "energy_mev"}),
+    ):
+        bad = [{"name": name, "origin": origin, "units": "MeV"}]
+        with pytest.raises(ResultFormatError, match="allowlist"):
+            results.check_allowlist(bad)
+    row_keys = set(made["base"].loaded.doc["beamlets"]["rows"][0])
+    assert row_keys == {
+        "position_mm",
+        "direction",
+        "kinetic_energy_mev",
+        "energy_sigma_mev",
+        "lateral_sigma_mm",
+        "n_histories",
+        "weight",
+        "label",
+    }
+
+
+# ---- PER-9 ------------------------------------------------------------------------------------
+
+
+def test_per9_honoured_influence_request_leaves_arrays_and_absence_leaves_none(
+    made: dict[str, Case], tmp_path: Path
+) -> None:
+    inf_arrays = results._collect_arrays(made["tiny"].result, True)
+    cfg = made["tiny"].result.requested_config
+    results._honoured_influence(cfg, inf_arrays)  # positive control
+    with pytest.raises(ResultFormatError, match="influence arrays"):
+        results._honoured_influence(cfg, [a for a in inf_arrays if a.name != "influence__voxel"])
+    ccfg = made["tinyc"].result.requested_config
+    with pytest.raises(ResultFormatError, match="influence arrays"):
+        results._honoured_influence(ccfg, inf_arrays)
+
+    # reader: arrays dropped, or the request edited away while the arrays stay
+    def drop(a: dict[str, np.ndarray[Any, Any]], d: dict[str, Any]) -> None:
+        del a["influence__sparse"]
+
+    with pytest.raises(ResultFormatError, match="array inventory differs"):
+        load(mutate(made["tiny"].bundle, tmp_path / "a", drop))
+
+    def unrequest(d: dict[str, Any]) -> None:
+        d["requested"]["influence"] = None
+        d["kind"] = "transport"
+        d["input_manifest"]["config_sha256"] = configio.sha256_canonical(d["requested"])
+
+    with pytest.raises(ResultFormatError, match="influence"):
+        load(mutate_doc(made["tiny"].bundle, tmp_path / "b", unrequest))
+    assert not [n for n in made["tinyc"].loaded.arrays if n.startswith("influence__")]
+
+
+# ---- PER-10 (analytic JSON size; no J = 4 096 transport in CI) -------------------------------
+
+
+def test_per10_limit_json_size_is_computed_analytically_with_64_character_labels() -> None:
+    j = frozen11.MAX_BEAMLETS
+    beams = tuple(
+        Beamlet((float(i % 64), float(i // 64), -5.0), (0.0, 0.0, 1.0), 100.123456789 + i / 7.0,
+                0.5, 3.0, 2, 1.0 + i / 3.0, f"L{i:063d}") for i in range(j))  # fmt: skip
+    base = inf7.make_cfg((2, 2))
+    cfg = dataclasses.replace(
+        base,
+        source=BeamletSet(base.source.projectile, beams),
+        run=dataclasses.replace(base.run, n_batches=2),
+    )
+    req = configio.to_dict(cfg)
+    doc = {"requested": req, "beamlets": results._beamlets_block(cfg, req)}
+    data = results.canonical_bytes(doc)
+    rest = (
+        512 * 1024
+    )  # every other block of a bundle (effective, provenance, catalogue) is far smaller
+    assert len(data) + rest < results.MAX_JSON_BYTES
+    results.prescan_json(data, results.MAX_JSON_TOKENS, results.MAX_JSON_DEPTH)
+    assert len(req["source"]["beamlets"][0]["label"]) == 64
+    row = {
+        "requested": {"source": {"beamlets": [req["source"]["beamlets"][0]] * (j + 1)}},
+        "run": {"n_batches": 2},
+    }  # J + 1 refused
+    with pytest.raises(ResultFormatError, match="more than"):
+        results._beamlet_rows(row)
+
+
+# ---- WGT-1 (bundle part), report, writer gate -------------------------------------------------
+
+
+def test_wgt1_bundle_weights_are_metadata_and_nan_fails_to_load(
+    made: dict[str, Case], tmp_path: Path
+) -> None:
+    a = made["base"].loaded.arrays
+    assert (
+        a["beamlet__weights"].tolist() == [1.5, 0.0, 2.0, 0.5]
+        and a["beamlet__weights_defined"].all()
+    )
+    assert made["base"].loaded.doc["beamlets"]["rows"][0]["weight"] == 1.5
+    with pytest.raises(ResultFormatError):
+        load(mutate(made["base"].bundle, tmp_path / "b", _set("beamlet__weights", 2, np.nan)))
+    with pytest.raises(ResultFormatError):
+        load(
+            mutate(made["base"].bundle, tmp_path / "c", _set("beamlet__weights_defined", 1, False))
+        )
+
+
+def test_minimal_beamlet_report_and_plot_gate(made: dict[str, Case]) -> None:
+    c = made["tiny"]
+    assert sorted(c.loaded.doc["files"]) == ["arrays.npz", "report.md"]
+    text = (c.bundle / "report.md").read_text(encoding="utf-8")
+    assert text.endswith("Not a clinical claim.\n")
+    for needle in (
+        "## Identity",
+        "## Beamlet set",
+        "## Influence matrix",
+        "spot-a",
+        "undefined",
+        "profile axis taken from beamlet 0",
+        "csc-by-beamlet",
+    ):
+        assert needle in text, needle
+    assert hashlib.sha256(text.encode()).hexdigest() == c.loaded.doc["files"]["report.md"]["sha256"]
+    assert report.regenerate_report(c.bundle)["report.md"] == text.encode()
+    with pytest.raises(UnsupportedCombinationError, match="V3-007 S6"):
+        report.render_plots(c.loaded.doc, c.loaded.arrays)

@@ -214,8 +214,9 @@ def _missing_key(d: dict[str, Any]) -> None:
     del d["run"]["seed"]
 
 
-def _v11(d: dict[str, Any]) -> None:
-    d["schema_version"] = "1.1"
+# V3-006 OUT-4 unknown-version control moved "1.1" -> "1.2" (dated note in plan v3-006; V3-007 S5)
+def _v12(d: dict[str, Any]) -> None:
+    d["schema_version"] = "1.2"
 
 
 def _v20(d: dict[str, Any]) -> None:
@@ -233,7 +234,7 @@ def _missing_hash(d: dict[str, Any]) -> None:
         (_unknown_nested, "unknown field"),
         (_unknown_entry, "unknown field"),
         (_missing_key, "missing required"),
-        (_v11, "unknown schema_version"),
+        (_v12, "unknown schema_version"),
         (_v20, "unknown schema_version"),
         (_missing_hash, "unexpected entry"),
     ],

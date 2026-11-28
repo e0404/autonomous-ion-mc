@@ -374,9 +374,13 @@ def test_spa4_stored_weights_validated_at_assembly_and_construction(bad: float) 
     w[1] = bad
     with pytest.raises(ValueError, match="stored weight of beamlet 1"):
         dataclasses.replace(ok, weights=w)  # refused before plan_dose can see it
-    # undefined entries are not checked
+    # a masked (undefined) entry must carry exactly 0.0 (S5, Codex REVIEW-f2b4174f)
     d = np.array([True, False, True])
-    assert dataclasses.replace(ok, weights=w, weights_defined=d).weights_defined.sum() == 2
+    with pytest.raises(ValueError, match="masked"):
+        dataclasses.replace(ok, weights=w, weights_defined=d)
+    w0 = np.ones(3)
+    w0[1] = 0.0
+    assert dataclasses.replace(ok, weights=w0, weights_defined=d).weights_defined.sum() == 2
 
 
 def test_discarded_fraction_defined_must_be_finite_and_in_unit_interval() -> None:

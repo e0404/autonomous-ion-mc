@@ -1052,9 +1052,28 @@ ALLOWLIST: dict[Event, tuple[str, int]] = {
     ("configio.py", "to_dict", "beamlets"): (PER, 1),
     ("configio.py", "to_dict", _PROJ): (ENV, 2),  # 2 occurrences
     ("results.py", "_lookup_plan", _PROJ): (ENV, 1),
-    # V3-007 S1 fix 4: isinstance(result.requested_config.source, BeamletSet) persistence gate
-    ("results.py", "build_document", "<bare>"): (S1, 1),  # refused until S5
-    ("results.py", "save", "<bare>"): (S1, 1),
+    # V3-007 S5: the schema-1.1 persistence readers (beamlet table, per-beamlet arrays)
+    ("results.py", "_beamlet_arrays", "<alias-passed>"): (PER, 1),
+    ("results.py", "_beamlet_arrays", "<root>:cfg.source"): (PER, 1),
+    ("results.py", "_beamlet_arrays", "beamlets"): (PER, 2),
+    ("results.py", "_beamlet_arrays", "n_beamlets"): (PER, 2),
+    ("results.py", "_beamlet_arrays", "offsets"): (PER, 1),
+    ("results.py", "_beamlet_arrays", "unit_directions"): (PER, 1),
+    ("results.py", "_beamlets_block", "<root>:cfg.source"): (PER, 1),
+    ("results.py", "_beamlets_block", "canonical_sha256"): (PER, 1),
+    ("results.py", "_beamlets_block", "n_beamlets"): (PER, 1),
+    ("results.py", "_beamlets_block", "n_histories_total"): (PER, 1),
+    ("results.py", "_beamlets_block", "offsets"): (PER, 1),
+    ("results.py", "_collect_arrays", "<bare>"): (PER, 1),
+    ("results.py", "_collect_arrays", "<root>:result.requested_config.source"): (PER, 1),
+    ("results.py", "_honoured_influence", "<bare>"): (PER, 1),
+    ("results.py", "_honoured_influence", "<root>:cfg.source"): (PER, 1),
+    ("results.py", "_influence_matrix", "<bare>"): (PER, 1),
+    ("results.py", "_influence_matrix", "<root>:cfg.source"): (PER, 3),
+    ("results.py", "_influence_matrix", "beamlets"): (PER, 2),
+    ("results.py", "build_document", "<root>:cfg.source"): (PER, 3),
+    ("results.py", "build_document", "<bare>"): (PER, 2),
+    ("results.py", "build_document", "beamlets"): (PER, 1),
     ("transport/reference.py", "_Reference.__init__", _PROJ): (ENV, 4),  # 4 occurrences
     # V3-007 S2: the beamlet-set handle (offsets, directions) and the per-beamlet sampling reads
     ("transport/reference.py", "_Reference.__init__", "<alias-passed>"): (PER, 3),  # 3 occurrences
@@ -1170,8 +1189,6 @@ ALLOWLIST: dict[Event, tuple[str, int]] = {
     ("results.py", "_lookup_plan", "<root>:cfg.source"): (ENV, 1),
     ("results.py", "_material_def", "<bare>"): (NOT, 1),
     ("results.py", "_material_def", "<root>:m.source"): (NOT, 1),
-    ("results.py", "build_document", "<root>:result.requested_config.source"): (S1, 1),
-    ("results.py", "save", "<root>:result.requested_config.source"): (S1, 1),
     ("transport/reference.py", "_Reference.__init__", "<root>:cfg.source"): (
         ENV,
         5,
@@ -1311,7 +1328,8 @@ def test_beam2_audit_inventory_equals_the_allowlist() -> None:
 
 def test_beam2_inventory_size_is_pinned() -> None:
     """Decision 0046 quotes the inventory size (occurrences counted per key)."""
-    assert (len(ALLOWLIST), sum(n for _c, n in ALLOWLIST.values())) == (206, 327)
+    got = (len(ALLOWLIST), sum(n for _c, n in ALLOWLIST.values()))
+    assert got == (223, 352)  # S5
 
 
 def test_beam2_a_duplicate_occurrence_in_the_repository_fails_naming_the_scope() -> None:

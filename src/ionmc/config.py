@@ -125,13 +125,11 @@ INFLUENCE_THRESHOLD_BOUNDS = (0.0, 1.0)
 BEAMLET_TRANSPORT_BACKENDS: tuple[str, ...] = ("python", "warp-cpu", "warp-cuda")
 """Backends that transport a ``BeamletSet`` (V3-007 S3: the python reference backend and both
 Warp backends; nuclear beamlet runs on Warp stay refused by the V3-005B rule)."""
-BEAMLET_PERSISTENCE_AVAILABLE = False
-"""TEMPORARY (V3-007 S1): the beamlet-set result bundle (schema 1.1 writer/reader, influence arrays)
-is S5 work. Until then ``results.build_document``/``results.save`` and
-``report.render_all``/``report.regenerate_report`` refuse a beamlet-set result with
-"result bundles of a beamlet set are not yet available (V3-007 S5)" instead of crashing on the
-pencil-only ``unit_direction``/energy fields. TODO(V3-007 S5): remove this switch and the guards
-once plan rows PER-1..PER-10 pass."""
+BEAMLET_PERSISTENCE_AVAILABLE = True
+"""V3-007 S5: the beamlet-set result bundle (schema 1.1 writer/reader, ``beamlet__*`` and
+``influence__*`` arrays, ``ionmc.report`` beamlet renderer) exists. The switch of S1, which made
+``results.build_document``/``results.save`` and ``report.render_all`` refuse a beamlet-set result,
+is lifted; the constant stays as the declared capability (``contract``, S1 round-trip test)."""
 INFLUENCE_GROUP_ORIGIN_MEMORY = "memory-budget"
 """Reconciliation rule name of an automatic ``InfluenceOptions.group_size``."""
 

@@ -48,12 +48,12 @@ from typing import Any
 import numpy as np
 
 from ionmc import _result_schema_1_0 as frozen
+from ionmc import _result_schema_1_1 as frozen11
 from ionmc import _result_shapes as shapes
-from ionmc import config as config_mod
 from ionmc import contract
 from ionmc import provenance as prov
 from ionmc import report as report_mod
-from ionmc.config import validate
+from ionmc.config import SimulationConfig, validate
 from ionmc.configio import (
     ConfigError,
     DatasetError,
@@ -68,6 +68,7 @@ from ionmc.configio import (
 )
 from ionmc.errors import UnsupportedCombinationError
 from ionmc.geometry import VoxelGeometry
+from ionmc.influence import InfluenceMatrix
 from ionmc.lookup import LookupTable
 from ionmc.physics.stopping_models import (
     DATASET_OF,
@@ -92,7 +93,14 @@ from ionmc.simulation import (
     TransportCounters,
     _channel_sums,
 )
-from ionmc.sources import BeamletSet
+from ionmc.sources import (
+    CANONICAL_TABLE_COLUMNS,
+    Beamlet,
+    BeamletSet,
+    canonical_table_of,
+    canonical_table_sha256,
+    envelope_of,
+)
 from ionmc.species import producible, species_by_name
 from ionmc.transport.channels import (
     CLASS_LOCAL,
@@ -107,9 +115,11 @@ from ionmc.transport.channels import (
 )
 
 SCHEMA = "ionmc.result"
-SCHEMA_VERSION = "1.0"
-KNOWN_VERSIONS = ("1.0",)
+SCHEMA_VERSION = "1.0"  # written for every pencil run (byte-identical to V3-006)
+SCHEMA_VERSION_BEAMLETS = frozen11.SCHEMA_VERSION  # written for every beamlet run (V3-007 S5)
+KNOWN_VERSIONS = ("1.0", "1.1")
 KIND = "transport"
+KIND_INFLUENCE = frozen11.KIND_INFLUENCE
 
 MAX_TOTAL_BYTES = 8 * 2**30
 MAX_ARRAY_BYTES = 4 * 2**30
@@ -309,6 +319,10 @@ def _member_pattern(origin: Mapping[str, Any]) -> re.Pattern[str] | None:
         return re.compile(rf"geometry__{re.escape(arr)}")
     if kind == "diagnostic" and (arr in DIAGNOSTIC_ARRAYS or arr.startswith("trace_")):
         return re.compile(rf"diag__{re.escape(arr)}")
+    if kind == "influence" and arr in frozen11.INFLUENCE_ARRAYS:
+        return re.compile(rf"influence__{re.escape(arr)}")
+    if kind == "beamlet" and (arr in frozen11.BEAMLET_ARRAYS or arr in frozen.NUCLEAR_TALLY_NAMES):
+        return re.compile(rf"beamlet__{re.escape(arr)}")
     return None
 
 
@@ -320,6 +334,8 @@ def _trace_columns() -> tuple[str, ...]:
 
 def _unit_ok(units: str, origin: Mapping[str, Any]) -> bool:
     if units in UNIT_VOCABULARY:
+        return True
+    if units in frozen11.EXTRA_UNITS and origin.get("kind") in frozen11.ORIGIN_KINDS:
         return True
     q = origin.get("quantity")
     return bool(
@@ -504,6 +520,95 @@ def _collect_arrays(result: Result, persist_batches: bool) -> list[_Arr]:
                 )
             )
     out.extend(_diagnostic_arrays(result))
+    if isinstance(result.requested_config.source, BeamletSet):
+        out.extend(_beamlet_arrays(result))
+    return out
+
+
+def _bl_arr(prefix: str, base: str, data: Any, table: Mapping[str, Any]) -> _Arr:
+    dtype, units, axes, definition = table[base]
+    a = np.ascontiguousarray(data, dtype=np.dtype(dtype))
+    kind = "influence" if prefix == "influence" else "beamlet"
+    origin = {"kind": kind, "array": base}
+    return _Arr(f"{prefix}__{base}", a, axes, None, units, definition, origin)
+
+
+def _influence_matrix(result: Result) -> InfluenceMatrix:
+    """The canonical CSC matrix of a beamlet run with ``InfluenceOptions`` (from the sparse exact
+    accumulations of ``result.beamlet_raw``, plan section B.4/B.5)."""
+    cfg = result.requested_config
+    inf, raw = cfg.influence, result.beamlet_raw
+    assert inf is not None and isinstance(cfg.source, BeamletSet)
+    if raw is None or not raw.accumulations:
+        raise _fail("influence was requested but the result carries no influence accumulations")
+    g = next((x for x in result.grids if x.name == inf.grid), None)
+    if g is None:
+        raise _fail(f"influence grid {inf.grid!r} is not a scoring grid of the result")
+    return InfluenceMatrix.from_accumulation(
+        raw,
+        grid_shape=g.energy_mev.shape,
+        mass_g=g.mass_g,
+        n_batches=result.n_batches,
+        threshold_rel=inf.threshold_rel,
+        persist_batches=inf.persist_batches,
+        weights=[b.weight for b in cfg.source.beamlets],
+        labels=[b.label for b in cfg.source.beamlets],
+    )
+
+
+def _beamlet_arrays(result: Result) -> list[_Arr]:
+    """``beamlet__*`` (table-derived arrays and per-beamlet balances) and, with influence,
+    ``influence__*`` arrays of a beamlet run (schema 1.1)."""
+    cfg = result.requested_config
+    bs = cfg.source
+    assert isinstance(bs, BeamletSet)
+    raw = result.beamlet_raw
+    if raw is None or len(raw.balances) != bs.n_beamlets:
+        raise _fail("a beamlet run must carry one balance per beamlet (result.beamlet_raw)")
+    inf = cfg.influence
+    n_grids = len(cfg.scoring)
+    bal = raw.balances
+    t = frozen11.BEAMLET_ARRAYS
+    w = [b.weight for b in bs.beamlets]
+    cols: dict[str, Any] = {
+        "direction": bs.unit_directions(),
+        "offsets": bs.offsets(),
+        "histories": np.array([b.n_histories for b in bs.beamlets], dtype=np.int64),
+        "weights": np.array([0.0 if x is None else float(x) for x in w], dtype=np.float64),
+        "weights_defined": np.array([x is not None for x in w], dtype=bool),
+        "initial_mev": [b.tallies["initial"] for b in bal],
+        "deposited_mev": [b.deposited_mev for b in bal],
+        "cutoff_mev": [b.tallies["cutoff"] for b in bal],
+        "escaped_mev": [b.tallies["escaped"] for b in bal],
+        "truncated_mev": [b.tallies["truncated"] for b in bal],
+        "unaccounted_mev": [b.tallies["unaccounted"] for b in bal],
+        "closure_residual_mev": [b.closure_residual_mev for b in bal],
+        "outside_mev": [list(b.outside_mev) for b in bal],
+        "quantization_mev": [list(b.quantization_mev) or [0.0] * n_grids for b in bal],
+    }
+    out: list[_Arr] = []
+    for base, data in cols.items():
+        shape = (bs.n_beamlets, n_grids) if base in frozen11.BEAMLET_PER_GRID else None
+        a = np.asarray(data, dtype=np.dtype(t[base][0]))
+        out.append(_bl_arr("beamlet", base, a.reshape(shape) if shape else a, t))
+    if inf is not None:
+        ing = [b.in_grid_mev for b in bal]
+        if any(x is None for x in ing):
+            raise _fail("influence was requested but a beamlet balance has no in-grid energy")
+        out.append(_bl_arr("beamlet", "in_grid_mev", ing, t))
+    if cfg.physics.nuclear:
+        nuc_t = {n: frozen11.nuclear_entry(n) for n in frozen.NUCLEAR_TALLY_NAMES}
+        for n in frozen.NUCLEAR_TALLY_NAMES:
+            out.append(_bl_arr("beamlet", n, [b.tallies[n] for b in bal], nuc_t))
+    if inf is not None:
+        m = _influence_matrix(result)
+        ti = frozen11.INFLUENCE_ARRAYS
+        for base in ti:
+            if base == "batch_energy_mev":
+                if m.batch_energy_mev is not None:
+                    out.append(_bl_arr("influence", base, m.batch_energy_mev, ti))
+                continue
+            out.append(_bl_arr("influence", base, getattr(m, base), ti))
     return out
 
 
@@ -677,13 +782,68 @@ def _snap_or(result: Result, key: str, fallback: Callable[[], dict[str, Any]]) -
     return copy.deepcopy(dict(snap)) if isinstance(snap, Mapping) else fallback()
 
 
-def _refuse_beamlet_bundle(is_beamlet: bool) -> None:
-    """Fail-closed gate (V3-007 S1): beamlet-set bundles are S5 work (see
-    ``config.BEAMLET_PERSISTENCE_AVAILABLE``)."""
-    if is_beamlet and not config_mod.BEAMLET_PERSISTENCE_AVAILABLE:
-        raise UnsupportedCombinationError(
-            "result bundles of a beamlet set are not yet available (V3-007 S5)"
-        )
+def _discarded_summary(
+    count: np.ndarray[Any, Any], frac: np.ndarray[Any, Any], defined: np.ndarray[Any, Any]
+) -> dict[str, Any]:
+    """The ``influence.discarded`` summary (per-beamlet arrays: ``influence__discarded_*``)."""
+    mf = float(np.max(frac[defined])) if bool(defined.any()) else None
+    return {
+        "n_beamlets_with_discards": int((count > 0).sum()),
+        "total_count": int(count.sum()),
+        "max_fraction": _scalar(mf, "1", "no beamlet has in-grid energy"),
+        "per_beamlet": "influence__discarded_* arrays (NaN fraction where the mask is false)",
+    }
+
+
+def _batches_record(persisted: bool) -> dict[str, str]:
+    if persisted:
+        return {"status": "persisted"}
+    return {"status": "not-persisted", "reason": "user option persist_batches=false"}
+
+
+def _beamlets_block(cfg: Any, requested: Mapping[str, Any]) -> dict[str, Any]:
+    bs = cfg.source
+    return {
+        "n_beamlets": bs.n_beamlets,
+        "n_histories_total": bs.n_histories_total,
+        "offsets": [int(x) for x in bs.offsets()],
+        "table_sha256": bs.canonical_sha256(),
+        "table_columns": list(CANONICAL_TABLE_COLUMNS),
+        "unit_direction_status": frozen11.UNIT_DIRECTION_STATUS,
+        "profile_axis_source": frozen11.BEAMLET_PROFILE_AXIS_TEXT,
+        "balances": frozen11.BEAMLET_BALANCE_TEXT,
+        "rows": copy.deepcopy(requested["source"]["beamlets"]),
+    }
+
+
+def _influence_block(
+    result: Result, summary: Mapping[str, Any], arrays: list[_Arr]
+) -> dict[str, Any]:
+    cfg = result.requested_config
+    inf = cfg.influence
+    assert inf is not None
+    g = next(x for x in cfg.scoring if x.name == inf.grid)
+    by = {a.origin["array"]: a.data for a in arrays if a.origin["kind"] == "influence"}
+    es = summary["influence"]
+    return {
+        "grid": inf.grid,
+        "shape": [int(n) for n in g.shape],
+        "n_voxels": int(np.prod(g.shape)),
+        "representation": frozen11.REPRESENTATION,
+        "units": frozen11.INFLUENCE_UNITS,
+        "normalisation": frozen11.INFLUENCE_NORMALISATION,
+        "threshold_rel": inf.threshold_rel,
+        "group_size": es["group_size"],
+        "group_size_origin": es["group_size_origin"],
+        "persist_batches": inf.persist_batches,
+        "batches": _batches_record("batch_energy_mev" in by),
+        "n_batches": result.n_batches,
+        "nnz": int(by["voxel"].shape[0]),
+        "discarded": _discarded_summary(
+            by["discarded_count"], by["discarded_fraction"], by["discarded_fraction_defined"]
+        ),
+        "mass_source": frozen11.INFLUENCE_MASS_SOURCE,
+    }
 
 
 def build_document(
@@ -694,7 +854,6 @@ def build_document(
     output_path: str,
 ) -> dict[str, Any]:
     """The result.json document without the ``files`` block."""
-    _refuse_beamlet_bundle(isinstance(result.requested_config.source, BeamletSet))
     eff = result.effective_config
     summary = _snapshot(result).get("effective_summary") or eff.summary()
     cfg = result.requested_config
@@ -719,10 +878,15 @@ def build_document(
          tuple(int(n) for n in a.data.shape))
         for a in arrays
     )  # fmt: skip
-    return {
+    is_bl = isinstance(cfg.source, BeamletSet)
+    if isinstance(cfg.source, BeamletSet):
+        axis_dir = cfg.source.beamlets[0].unit_direction()  # profile axis from beamlet 0 (B.8)
+    else:
+        axis_dir = summary["unit_direction"]
+    doc: dict[str, Any] = {
         "schema": SCHEMA,
-        "schema_version": SCHEMA_VERSION,
-        "kind": KIND,
+        "schema_version": SCHEMA_VERSION_BEAMLETS if is_bl else SCHEMA_VERSION,
+        "kind": KIND_INFLUENCE if cfg.influence is not None else KIND,
         "valid": bool(result.valid),
         "requested": requested,
         "input_manifest": manifest_dict,
@@ -734,7 +898,7 @@ def build_document(
                 "density_g_cm3": by_origin.get(("geometry", "density_g_cm3")),
             },
             "grid_convention": GRID_CONVENTION,
-            "profile_axis": _profile_axis(summary["unit_direction"]),
+            "profile_axis": _profile_axis(axis_dir),
             "resolutions": [r.to_dict() for r in contract.reconcile(requested, summary, evidence)],
             "resolutions_status": "computed: contract.reconcile(requested, effective)",
             "lookup_plan": _lookup_plan(result),
@@ -782,6 +946,11 @@ def build_document(
         "units": dict(UNITS_TABLE),
         "arrays": [a.entry() for a in sorted(arrays, key=lambda x: x.name)],
     }
+    if is_bl:
+        doc["beamlets"] = _beamlets_block(cfg, requested)
+        if cfg.influence is not None:
+            doc["influence"] = _influence_block(result, summary, arrays)
+    return doc
 
 
 # ---------------------------------------------------------------------------------------------
@@ -815,11 +984,27 @@ def _honoured_extras(result: Result, arrays: list[_Arr]) -> None:
             raise _fail(f"array of tally {o['name']!r} on grid {o['grid']!r} was never requested")
 
 
+def _honoured_influence(cfg: SimulationConfig, arrays: list[_Arr]) -> None:
+    """PER-9, writer side: influence requested => every influence array is present (the batch
+    array iff ``persist_batches``); no influence request => no influence array; a beamlet run has
+    its ``beamlet__*`` arrays and a pencil run none."""
+    have = {a.origin["array"] for a in arrays if a.origin["kind"] == "influence"}
+    want = set(frozen11.INFLUENCE_ARRAYS) if cfg.influence is not None else set()
+    if cfg.influence is not None and not cfg.influence.persist_batches:
+        want.discard("batch_energy_mev")
+    if have != want:
+        raise _fail(f"influence arrays {sorted(have)} differ from the request {sorted(want)}")
+    has_bl = any(a.origin["kind"] == "beamlet" for a in arrays)
+    if has_bl != isinstance(cfg.source, BeamletSet):
+        raise _fail("beamlet arrays present iff the source is a beamlet set")
+
+
 def _honoured(result: Result, arrays: list[_Arr]) -> None:
     """Every requested feature left its trace (decision 0045 section 4 item 4): tally arrays for
     every request, nuclear tallies iff nuclear, trace arrays iff requested. A missing trace is an
     error, never a thinner bundle."""
     cfg = result.requested_config
+    _honoured_influence(cfg, arrays)
     req = to_dict(cfg)
     plan_q = {q["name"]: q for q in derive_channel_plan(req, [lk.name for lk in cfg.lookups])[1]}
     ents: dict[tuple[Any, Any], dict[str, _Arr]] = {}
@@ -910,6 +1095,11 @@ def _check_honoured(doc: dict[str, Any]) -> None:
             _honoured_trace_count(d["trace_histories"], eff["n_histories"], ends)
     except ResultFormatError as exc:
         raise _fail(str(exc)) from exc
+    kinds = {o["kind"] for o in origins}
+    _need(("influence" in kinds) == (rq.get("influence") is not None),
+          "influence arrays presence disagrees with the request (PER-9)")  # fmt: skip
+    _need(("beamlet" in kinds) == _is_beamlet_doc(doc),
+          "beamlet arrays presence disagrees with the source type")  # fmt: skip
     nuc = bool(rq["physics"]["nuclear"])
     _need(("nuclear" in eff) == nuc, "effective.nuclear presence disagrees with requested")
     _need(("nuclear_mev" in doc["accounting"]["energy_balance"]) == nuc,
@@ -991,7 +1181,6 @@ def save(
     deletes nothing: a write that fails after its temporary directory exists leaves it as
     ``<path>.failed-<token>`` and says so in a note of the exception (decision 0045 amendment
     A-5)."""
-    _refuse_beamlet_bundle(isinstance(result.requested_config.source, BeamletSet))
     dest = Path(path)
     parent = dest.parent
     if not parent.is_dir():
@@ -1529,11 +1718,12 @@ def _schema(value: Any, spec: Any, path: str) -> None:
         raise _fail(str(exc)) from exc
 
 
-def _check_effective(eff: dict[str, Any]) -> None:
+def _check_effective(eff: dict[str, Any], beamlets: bool = False) -> None:
     """``effective`` against the declared schema of ``EffectiveConfig.summary()`` (every nested
-    field typed; exact integers, finite numbers, list lengths)."""
+    field typed; exact integers, finite numbers, list lengths; the beamlet-set variant for a
+    schema-1.1 document)."""
     try:
-        shapes.check_effective(eff)
+        shapes.check_effective(eff, beamlets)
     except shapes.SchemaError as exc:
         raise _fail(str(exc)) from exc
 
@@ -1665,8 +1855,9 @@ def _check_run_binding(doc: dict[str, Any]) -> None:
     for pl, rl in zip(d["lookups"], rq.get("lookups", []), strict=True):
         _need(pl["units"] == rl.get("units") and pl["content_sha256"] == rl["content_sha256"],
               "provenance.data.lookups disagrees with requested.lookups")  # fmt: skip
-    _need(doc["effective_extra"]["profile_axis"] == _profile_axis(eff["unit_direction"]),
-          "effective_extra.profile_axis disagrees with the source direction")  # fmt: skip
+    if not _is_beamlet_doc(doc):  # a beamlet set: bound in _check_beamlet_source (beamlet 0)
+        _need(doc["effective_extra"]["profile_axis"] == _profile_axis(eff["unit_direction"]),
+              "effective_extra.profile_axis disagrees with the source direction")  # fmt: skip
     _need(doc["accounting"]["valid"] == doc["valid"], "accounting.valid disagrees with valid")
 
 
@@ -1675,6 +1866,30 @@ _PHYSICS_BOUND = (
     "max_step_mm max_energy_loss_fraction range_alpha range_rho_f_mm short_step_fraction "
     "truncated_hinge_diagnostic e_cut_ion_mev_per_u end_of_range_model"
 ).split()
+
+
+def _check_pencil_source(doc: dict[str, Any]) -> None:
+    eff, rq = doc["effective"], doc["requested"]
+    src, rs = eff["source"], rq["source"]
+    rp = rs["projectile"]
+    if isinstance(rp, str):
+        rz, ra, rmass = frozen.PROJECTILES[rp]
+        want = {"projectile": rp, "z": rz, "a": ra, "mass_mev": rmass}
+    else:
+        want = {
+            k: rp[{"projectile": "name"}.get(k, k)] for k in ("projectile", "z", "a", "mass_mev")
+        }
+    for k, v in want.items():
+        _bind(src[k] == v, f"effective.source.{k}")
+    for k in ("position_mm", "kinetic_energy_mev", "energy_sigma_mev", "lateral_sigma_mm"):
+        _bind(src[k] == rs[k], f"effective.source.{k}")
+    _need(src["kinetic_energy_mev"] > 0 and src["energy_sigma_mev"] >= 0, "source energies")
+    _need(src["lateral_sigma_mm"] >= 0 and src["z"] >= 1 and src["a"] >= 1, "source values")
+    d, rd = eff["unit_direction"], rs["direction"]
+    nrm = math.sqrt(sum(float(c) ** 2 for c in rd))
+    _need(nrm > 0, "requested.source.direction is zero")
+    _need(all(abs(a - float(b) / nrm) <= 1e-9 for a, b in zip(d, rd, strict=True)),
+          "effective.unit_direction is not the normalised requested direction")  # fmt: skip
 
 
 def _check_effective_binding(doc: dict[str, Any]) -> None:
@@ -1697,26 +1912,10 @@ def _check_effective_binding(doc: dict[str, Any]) -> None:
         _need(ph[k] > 0, f"effective.physics.{k} must be positive")
     _need(0 < ph["max_energy_loss_fraction"] <= 1, "max_energy_loss_fraction must be in (0, 1]")
     # source
-    src, rs = eff["source"], rq["source"]
-    rp = rs["projectile"]
-    if isinstance(rp, str):
-        rz, ra, rmass = frozen.PROJECTILES[rp]
-        want = {"projectile": rp, "z": rz, "a": ra, "mass_mev": rmass}
+    if _is_beamlet_doc(doc):
+        _check_beamlet_source(doc)
     else:
-        want = {
-            k: rp[{"projectile": "name"}.get(k, k)] for k in ("projectile", "z", "a", "mass_mev")
-        }
-    for k, v in want.items():
-        _bind(src[k] == v, f"effective.source.{k}")
-    for k in ("position_mm", "kinetic_energy_mev", "energy_sigma_mev", "lateral_sigma_mm"):
-        _bind(src[k] == rs[k], f"effective.source.{k}")
-    _need(src["kinetic_energy_mev"] > 0 and src["energy_sigma_mev"] >= 0, "source energies")
-    _need(src["lateral_sigma_mm"] >= 0 and src["z"] >= 1 and src["a"] >= 1, "source values")
-    d, rd = eff["unit_direction"], rs["direction"]
-    nrm = math.sqrt(sum(float(c) ** 2 for c in rd))
-    _need(nrm > 0, "requested.source.direction is zero")
-    _need(all(abs(a - float(b) / nrm) <= 1e-9 for a, b in zip(d, rd, strict=True)),
-          "effective.unit_direction is not the normalised requested direction")  # fmt: skip
+        _check_pencil_source(doc)
     # geometry and materials
     geo, rg = eff["geometry"], rq["geometry"]
     if rg["type"] == "voxel":
@@ -1790,6 +1989,15 @@ def _check_material_rule(doc: dict[str, Any], names: list[str], rule: str) -> No
         _need(ok, f"material {n!r} is outside the material rule of the stopping model")
 
 
+def _source_top(eff: Mapping[str, Any]) -> float:
+    """Upper end of the source energy interval: ``E0 + 6 sigma_E`` of a pencil source, the
+    envelope ``e_cap`` (``max_j (E_j + 6 sigma_j)``) of a beamlet set."""
+    src = eff["source"]
+    if "envelope" in src:
+        return float(src["envelope"]["e_cap_mev"])
+    return float(src["kinetic_energy_mev"] + 6.0 * src["energy_sigma_mev"])
+
+
 def _check_stopping_pins(doc: dict[str, Any]) -> None:
     """Registry-backed check of the COMPLETE derivable identity of ``effective.stopping`` (specs
     are immutable): version, kind, spec hash, interpolation, range start, decision, domain,
@@ -1845,7 +2053,7 @@ def _check_stopping_pins(doc: dict[str, Any]) -> None:
             _need(sp in window, f"stopping model {mid!r} does not support projectile {sp!r}")
         # the source interval [E_cut, E0 + 6 sigma_E] lies inside the window (config validation)
         a_src = eff["source"]["a"]
-        top = eff["source"]["kinetic_energy_mev"] + 6.0 * eff["source"]["energy_sigma_mev"]
+        top = _source_top(eff)
         _need(eff["physics"]["e_cut_effective_mev"] / a_src
               >= frozen.REGISTERED_E_MIN_PER_U * (1.0 - 1e-12)
               and top / a_src <= window[proj] * (1.0 + 1e-12),
@@ -2244,14 +2452,49 @@ def _check_lookup_plan(doc: dict[str, Any], got: list[dict[str, Any]]) -> None:
     _need(tl["bounds"].get("f_max") == want, "effective.tallies.bounds.f_max is not the maximum")
 
 
+_TOP_OPTIONAL = ("beamlets", "influence")  # schema 1.1, beamlet-set sources only
+
+
+def _is_beamlet_doc(doc: Mapping[str, Any]) -> bool:
+    rq = doc.get("requested")
+    src = rq.get("source") if isinstance(rq, dict) else None
+    return isinstance(src, dict) and src.get("type") == "beamlets"
+
+
+def _check_version_and_kind(doc: dict[str, Any]) -> None:
+    """Schema 1.0 and 1.1 are known ('1.2', '2.0' are refused); ``kind = "influence"`` and the
+    optional blocks exist only in 1.1 and only for a beamlet-set source (PER-3, PER-4)."""
+    version, kind, is_bl = doc["schema_version"], doc["kind"], _is_beamlet_doc(doc)
+    if version not in KNOWN_VERSIONS:
+        raise _fail(f"unknown schema_version {version!r}; known: {KNOWN_VERSIONS}")
+    if kind not in (KIND, KIND_INFLUENCE):
+        raise _fail(f"unknown kind {kind!r}")
+    if version == SCHEMA_VERSION:
+        if kind != KIND:
+            raise _fail(f"kind {kind!r} requires schema_version {SCHEMA_VERSION_BEAMLETS}")
+        if is_bl:
+            raise _fail(f"a beamlet-set bundle requires schema_version {SCHEMA_VERSION_BEAMLETS}")
+        extra = [k for k in _TOP_OPTIONAL if k in doc]
+        if extra:
+            raise _fail(f"block(s) {extra} are not part of schema {SCHEMA_VERSION}")
+        return
+    if not is_bl:
+        raise _fail(f"schema {version} bundles are written for beamlet-set sources only")
+    _need("beamlets" in doc, "beamlets block is missing (schema 1.1)")
+    inf = doc["requested"].get("influence")
+    _need((kind == KIND_INFLUENCE) == (inf is not None),
+          "kind disagrees with requested.influence")  # fmt: skip
+    if kind == KIND_INFLUENCE:
+        _need("influence" in doc, "influence block is missing for kind 'influence'")
+    else:
+        _need("influence" not in doc, "influence block present for kind 'transport'")
+
+
 def _check_structure(doc: Any) -> None:
-    _keys(doc, _TOP, "result.json")
+    _keys(doc, _TOP, "result.json", _TOP_OPTIONAL)
     if doc["schema"] != SCHEMA:
         raise _fail(f"schema {doc['schema']!r} is not {SCHEMA!r}")
-    if doc["schema_version"] not in KNOWN_VERSIONS:
-        raise _fail(f"unknown schema_version {doc['schema_version']!r}; known: {KNOWN_VERSIONS}")
-    if doc["kind"] != KIND:
-        raise _fail(f"unknown kind {doc['kind']!r}")
+    _check_version_and_kind(doc)
     if not isinstance(doc["valid"], bool):
         raise _fail("valid must be a boolean")
     _check_run(_keys(doc["run"], _RUN, "run"))
@@ -2272,7 +2515,7 @@ def _check_structure(doc: Any) -> None:
         validate_dict_structure(doc["requested"])
     except ConfigError as exc:
         raise _fail(f"requested: {exc}") from exc
-    _check_effective(doc["effective"])
+    _check_effective(doc["effective"], _is_beamlet_doc(doc))
     _check_provenance(doc["provenance"])
     _check_run_binding(doc)
     _check_effective_binding(doc)
@@ -2365,6 +2608,388 @@ def _check_manifest_binding(doc: dict[str, Any]) -> None:
     for f in files:
         if isinstance(f["sha256"], str):
             _need(f["role"] in refs, f"manifest file {f['role']!r} is not referenced")
+
+
+# ---------------------------------------------------------------------------------------------
+# schema 1.1: beamlet sets and influence matrices (tier 1 bindings, plan V3-007 PER-4)
+
+
+def _beamlet_rows(doc: Mapping[str, Any]) -> list[Beamlet]:
+    """The beamlets of ``requested.source`` re-validated by the schema-1.1 rules: construction
+    (types, finiteness, nonzero direction), label grammar and uniqueness (A-5 item 3), the weight
+    domain (WGT-1: ``None`` or a finite float >= 0), ``n_j`` a positive multiple of ``B``,
+    ``1 <= J <= 4096`` and ``sum n_j <= 2**32``."""
+    rows = doc["requested"]["source"].get("beamlets")
+    _need(isinstance(rows, list) and bool(rows), "requested beamlet table is empty")
+    _need(len(rows) <= frozen11.MAX_BEAMLETS, f"more than {frozen11.MAX_BEAMLETS} beamlets")
+    nb = doc["run"]["n_batches"]
+    pat = re.compile(frozen11.LABEL_PATTERN)
+    out: list[Beamlet] = []
+    seen: set[str] = set()
+    for i, r in enumerate(rows):
+        try:
+            b = Beamlet(
+                position_mm=tuple(r["position_mm"]), direction=tuple(r["direction"]),
+                kinetic_energy_mev=r["kinetic_energy_mev"], energy_sigma_mev=r["energy_sigma_mev"],
+                lateral_sigma_mm=r["lateral_sigma_mm"], n_histories=r["n_histories"],
+                weight=r["weight"], label=r["label"],
+            )  # fmt: skip
+        except (ConfigError, UnsupportedCombinationError, ValueError, TypeError, KeyError) as exc:
+            raise _fail(f"requested beamlet {i} is invalid: {exc}") from exc
+        w = b.weight
+        _need(w is None or (isinstance(w, int | float) and not isinstance(w, bool)
+                            and math.isfinite(w) and w >= 0.0),
+              f"stored weight of beamlet {i} must be None or finite >= 0 (WGT-1)")  # fmt: skip
+        if b.label is not None:
+            _need(pat.fullmatch(b.label) is not None,
+                  f"label of beamlet {i} violates the label grammar")  # fmt: skip
+            _need(b.label not in seen, f"label {b.label!r} of beamlet {i} is not unique")
+            seen.add(b.label)
+        _need(b.n_histories >= nb and b.n_histories % nb == 0,
+              f"n_histories of beamlet {i} is not a positive multiple of n_batches")  # fmt: skip
+        out.append(b)
+    _need(sum(b.n_histories for b in out) <= frozen11.MAX_HISTORIES_TOTAL,
+          "the beamlet histories exceed 2**32")  # fmt: skip
+    return out
+
+
+def _check_beamlet_blocks_shape(doc: dict[str, Any]) -> None:
+    b = _keys(doc["beamlets"], list(frozen11.DOC_BEAMLETS_KEYS), "beamlets")
+    _need(_is_int(b["n_beamlets"]) and _is_int(b["n_histories_total"]), "beamlets: integer counts")
+    _need(isinstance(b["offsets"], list) and all(_is_int(x) for x in b["offsets"]),
+          "beamlets.offsets: expected a list of integers")  # fmt: skip
+    _need(isinstance(b["rows"], list) and isinstance(b["table_columns"], list),
+          "beamlets: rows and table_columns must be lists")  # fmt: skip
+    _need(isinstance(b["table_sha256"], str) and _hex(b["table_sha256"]),
+          "beamlets.table_sha256 is malformed")  # fmt: skip
+    if "influence" not in doc:
+        return
+    i = _keys(doc["influence"], list(frozen11.DOC_INFLUENCE_KEYS), "influence")
+    _need(isinstance(i["grid"], str) and isinstance(i["shape"], list)
+          and len(i["shape"]) == 3 and all(_is_int(n) for n in i["shape"]),
+          "influence.grid / shape malformed")  # fmt: skip
+    for k in ("n_voxels", "n_batches", "nnz"):
+        _need(_is_int(i[k]) and i[k] >= 0, f"influence.{k}: expected a non-negative integer")
+    _need(_is_num(i["threshold_rel"]) and isinstance(i["persist_batches"], bool),
+          "influence.threshold_rel / persist_batches malformed")  # fmt: skip
+    _need(i["group_size"] is None or _is_int(i["group_size"]), "influence.group_size malformed")
+    bt = i["batches"]
+    _need(isinstance(bt, dict) and bt.get("status") in ("persisted", "not-persisted"),
+          "influence.batches: status must be persisted or not-persisted")  # fmt: skip
+    _need(isinstance(i["discarded"], dict), "influence.discarded: expected an object")
+
+
+def _check_beamlet_source(doc: dict[str, Any]) -> None:
+    """Bind the schema-1.1 ``effective.source``, ``beamlets`` and ``influence`` blocks to the
+    requested beamlet table (``requested.source`` is the single source of truth)."""
+    eff, rq, run = doc["effective"], doc["requested"], doc["run"]
+    rs = rq["source"]
+    beams = _beamlet_rows(doc)
+    n = [b.n_histories for b in beams]
+    total = sum(n)
+    _check_beamlet_blocks_shape(doc)
+    _need(rq["run"]["n_histories"] in (None, total),
+          "requested.run.n_histories differs from the sum of the beamlet histories")  # fmt: skip
+    _need(run["n_histories"] == total, "run.n_histories differs from the sum of the beamlet "
+          "histories")  # fmt: skip
+    rp = rs["projectile"]
+    if isinstance(rp, str):
+        rz, ra, rmass = frozen.PROJECTILES[rp]
+        want: dict[str, Any] = {"projectile": rp, "z": rz, "a": ra, "mass_mev": rmass}
+    else:
+        keys = ("projectile", "z", "a", "mass_mev")
+        want = {k: rp[{"projectile": "name"}.get(k, k)] for k in keys}
+    table = canonical_table_of(beams)
+    sha = canonical_table_sha256(table, [b.label for b in beams])
+    want |= {
+        "type": "beamlets", "n_beamlets": len(beams), "n_histories_total": total,
+        "envelope": envelope_of(beams).to_dict(), "beamlets_sha256": sha,
+    }  # fmt: skip
+    for k, v in want.items():
+        _bind(canonical_bytes(eff["source"][k]) == canonical_bytes(v), f"effective.source.{k}")
+    _need(eff["unit_direction"] is None
+          and eff["unit_direction_status"] == frozen11.UNIT_DIRECTION_STATUS,
+          "effective.unit_direction must be null with the status "
+          f"{frozen11.UNIT_DIRECTION_STATUS!r}")  # fmt: skip
+    _need(doc["effective_extra"]["profile_axis"] == _profile_axis(beams[0].unit_direction()),
+          "effective_extra.profile_axis disagrees with the direction of beamlet 0")  # fmt: skip
+    b = doc["beamlets"]
+    offsets = [0]
+    for x in n:
+        offsets.append(offsets[-1] + x)
+    expect = {
+        "n_beamlets": len(beams), "n_histories_total": total, "offsets": offsets,
+        "table_sha256": sha, "table_columns": list(CANONICAL_TABLE_COLUMNS),
+        "unit_direction_status": frozen11.UNIT_DIRECTION_STATUS,
+        "profile_axis_source": frozen11.BEAMLET_PROFILE_AXIS_TEXT,
+        "balances": frozen11.BEAMLET_BALANCE_TEXT,
+    }  # fmt: skip
+    for k, v in expect.items():
+        _need(b[k] == v, f"beamlets.{k} disagrees with the requested beamlet table"
+              f"{' (offsets are not the cumulative n_j)' if k == 'offsets' else ''}")  # fmt: skip
+    _need(canonical_bytes(b["rows"]) == canonical_bytes(rs["beamlets"]),
+          "beamlets.rows differ from requested.source.beamlets (the beamlet table must equal "
+          "the request)")  # fmt: skip
+    if "influence" not in doc:
+        return
+    inf, rinf = doc["influence"], rq["influence"]
+    sc = {g["name"]: g for g in eff["scoring"]}
+    _need(inf["grid"] == rinf["grid"] and inf["grid"] in sc,
+          "influence.grid is not the requested scoring grid")  # fmt: skip
+    shp = list(sc[inf["grid"]]["shape"])
+    ein = eff["influence"]
+    _need(ein is not None, "effective.influence is null although influence was requested")
+    expect_i: dict[str, Any] = {
+        "shape": shp, "n_voxels": shp[0] * shp[1] * shp[2],
+        "representation": frozen11.REPRESENTATION, "units": frozen11.INFLUENCE_UNITS,
+        "normalisation": frozen11.INFLUENCE_NORMALISATION,
+        "mass_source": frozen11.INFLUENCE_MASS_SOURCE,
+        "threshold_rel": rinf["threshold_rel"], "persist_batches": rinf["persist_batches"],
+        "group_size": ein["group_size"], "group_size_origin": ein["group_size_origin"],
+        "n_batches": run["n_batches"],
+    }  # fmt: skip
+    for k, v in expect_i.items():
+        _need(canonical_bytes(inf[k]) == canonical_bytes(v),
+              f"influence.{k} disagrees with the request and effective configuration")  # fmt: skip
+    _need(0.0 <= inf["threshold_rel"] < 1.0, "influence.threshold_rel outside [0, 1)")
+    persisted = inf["batches"] == _batches_record(True)
+    _need(persisted == bool(rinf["persist_batches"])
+          and (persisted or inf["batches"] == _batches_record(False)),
+          "influence.batches disagrees with persist_batches")  # fmt: skip
+
+
+def _bl(arrays: Mapping[str, np.ndarray[Any, Any]], by: Mapping[Any, str],
+        kind: str, base: str) -> np.ndarray[Any, Any]:  # fmt: skip
+    return arrays[by[(kind, None, None, base)]]
+
+
+def _rel_ok(a: Any, b: Any, rtol: float) -> Any:
+    """``|a - b| <= rtol max(|a|, |b|)`` elementwise (exact when both are zero)."""
+    a, b = np.asarray(a, dtype=np.float64), np.asarray(b, dtype=np.float64)
+    return np.abs(a - b) <= rtol * np.maximum(np.abs(a), np.abs(b))
+
+
+def _check_beamlet_bundle(
+    doc: dict[str, Any], arrays: dict[str, np.ndarray[Any, Any]], by: Mapping[Any, str]
+) -> None:
+    """Array-level tier-1 bindings of a schema-1.1 bundle: the table-derived ``beamlet__*``
+    arrays, the per-beamlet balances (closure, sum = composite balance) and, for
+    ``kind = "influence"``, the CSC arrays (``_check_influence_arrays``)."""
+    beams = _beamlet_rows(doc)
+    n_j = np.array([b.n_histories for b in beams], dtype=np.int64)
+    n_beams = len(beams)
+
+    def a(base: str) -> np.ndarray[Any, Any]:
+        return _bl(arrays, by, "beamlet", base)
+
+    _close(a("direction"), np.array([b.unit_direction() for b in beams]).reshape(-1, 3),
+           frozen11.RTOL_DERIVED, "beamlet__direction")  # fmt: skip
+    _need(np.array_equal(a("offsets"), np.concatenate([[0], np.cumsum(n_j)])),
+          "beamlet__offsets differ from the cumulative histories of the beamlet table")  # fmt: skip
+    _need(np.array_equal(a("histories"), n_j), "beamlet__histories differ from the beamlet table")
+    w = [b.weight for b in beams]
+    defined = np.array([x is not None for x in w], dtype=bool)
+    wd, wv = a("weights_defined").astype(bool), a("weights")
+    _need(bool(np.all(wv[~wd] == 0.0)),
+          "a masked (undefined) stored weight must be exactly zero (beamlet__weights)")  # fmt: skip
+    _need(np.array_equal(wd, defined)
+          and np.array_equal(wv, np.array([0.0 if x is None else float(x) for x in w])),
+          "beamlet__weights / weights_defined differ from the beamlet table")  # fmt: skip
+    eb = doc["accounting"]["energy_balance"]
+    nuclear = bool(doc["requested"]["physics"]["nuclear"])
+    s = {k: np.asarray(a(k), dtype=np.float64)
+         for k in frozen11.BEAMLET_SCALARS}  # fmt: skip
+    for k, v in s.items():
+        _need(v.shape == (n_beams,) and bool(np.all(np.isfinite(v))),
+              f"beamlet__{k}: expected {n_beams} finite values")  # fmt: skip
+    for k in ("initial_mev", "deposited_mev", "cutoff_mev", "escaped_mev", "truncated_mev",
+              "unaccounted_mev"):  # fmt: skip
+        _need(bool(np.all(s[k] >= 0.0)), f"beamlet__{k} must be non-negative")
+    nuc_other: Any = np.zeros(n_beams)
+    nuc: dict[str, np.ndarray[Any, Any]] = {}
+    if nuclear:
+        nuc = {k: np.asarray(a(k), dtype=np.float64) for k in frozen.NUCLEAR_TALLY_NAMES}
+        nuc_other = sum(nuc[k] for k in ("nuclear_escaped_neutron", "nuclear_escaped_gamma",
+                                         "nuclear_binding", "nuclear_imbalance"))  # fmt: skip
+    resid = (s["initial_mev"] - s["deposited_mev"] - s["escaped_mev"] - s["truncated_mev"]
+             - s["unaccounted_mev"] - nuc_other)  # fmt: skip
+    tol = 1e-9 * np.maximum(1.0, np.abs(s["initial_mev"]))
+    _need(bool(np.all(np.abs(resid - s["closure_residual_mev"]) <= tol)),
+          "beamlet balance: closure_residual_mev disagrees with the energy identity")  # fmt: skip
+    out_a, qua_a = a("outside_mev"), a("quantization_mev")
+    n_g = len(doc["effective"]["scoring"])
+    _need(out_a.shape == (n_beams, n_g) and qua_a.shape == (n_beams, n_g)
+          and bool(np.all(np.isfinite(out_a) & np.isfinite(qua_a))),
+          "beamlet__outside_mev / quantization_mev: expected finite [J, grids] values")  # fmt: skip
+
+    def sums_equal(name: str, got: float, ref: float) -> None:
+        _need(
+            abs(got - ref) <= 1e-9 * max(1.0, abs(ref)),
+            f"the per-beamlet {name} do not sum to the composite energy balance",
+        )
+
+    sums_equal("initial_mev", math.fsum(s["initial_mev"]), eb["initial_mev"])
+    sums_equal("cutoff_mev", math.fsum(s["cutoff_mev"]), eb["cutoff_mev"])
+    sums_equal("escaped_mev", math.fsum(s["escaped_mev"]), eb["escaped_mev"])
+    sums_equal("truncated_mev", math.fsum(s["truncated_mev"]), eb["truncated_mev"])
+    sums_equal("unaccounted_mev", math.fsum(s["unaccounted_mev"]), eb["unaccounted_mev"])
+    local = eb["nuclear_mev"]["nuclear_local"] if nuclear else 0.0
+    sums_equal("deposited_mev", math.fsum(s["deposited_mev"]),
+               eb["step_deposit_mev"] + eb["cutoff_mev"] + local)  # fmt: skip
+    for gi in range(n_g):
+        sums_equal(f"outside_mev[{gi}]", math.fsum(out_a[:, gi]), eb["outside_mev"][gi])
+        if eb["quantization_mev"]:
+            sums_equal(f"quantization_mev[{gi}]", math.fsum(qua_a[:, gi]),
+                       eb["quantization_mev"][gi])  # fmt: skip
+    if "influence" in doc:
+        _check_influence_arrays(doc, arrays, by, n_j, s["deposited_mev"], out_a, qua_a)
+
+
+def _check_influence_arrays(
+    doc: dict[str, Any],
+    arrays: dict[str, np.ndarray[Any, Any]],
+    by: Mapping[Any, str],
+    n_j: np.ndarray[Any, Any],
+    deposited: np.ndarray[Any, Any],
+    outside: np.ndarray[Any, Any],
+    quant: np.ndarray[Any, Any],
+) -> None:
+    inf, nb = doc["influence"], doc["run"]["n_batches"]
+    gname = inf["grid"]
+    gnames = [g["name"] for g in doc["effective"]["scoring"]]
+    gi = gnames.index(gname)
+    n_vox, tau = int(inf["n_voxels"]), float(inf["threshold_rel"])
+    n_beams = int(n_j.shape[0])
+
+    def g(base: str) -> np.ndarray[Any, Any]:
+        return _bl(arrays, by, "influence", base)
+
+    ptr, voxel = g("indptr"), g("voxel")
+    nnz = int(voxel.shape[0])
+    entry = {k: g(k) for k in frozen11.INFLUENCE_PER_ENTRY}
+    _need(all(v.ndim == 1 and v.shape[0] == nnz for v in entry.values()),
+          "the per-entry influence arrays have unequal lengths")  # fmt: skip
+    _need(ptr.shape == (n_beams + 1,), "influence__indptr must have length J + 1")
+    _need(int(ptr[0]) == 0 and int(ptr[-1]) == nnz,
+          f"influence__indptr must start at 0 and end at nnz = {nnz}")  # fmt: skip
+    _need(bool(np.all(np.diff(ptr) >= 0)), "influence__indptr is not monotone non-decreasing")
+    _need(inf["nnz"] == nnz, "influence.nnz disagrees with the arrays")
+    if nnz:
+        _need(int(voxel.min()) >= 0 and int(voxel.max()) < n_vox,
+              "influence__voxel holds an index outside the influence grid")  # fmt: skip
+        exempt = np.zeros(max(nnz - 1, 0), dtype=bool)
+        starts = ptr[1:-1]
+        exempt[starts[(starts > 0) & (starts < nnz)] - 1] = True
+        _need(bool(np.all((np.diff(voxel) > 0) | exempt)),
+              "influence__voxel is not strictly increasing within a column "
+              "(unsorted or duplicate indices)")  # fmt: skip
+    en, es, dose, dstd = (entry[k] for k in ("energy_mev", "energy_std_mev", "dose_gy",
+                                             "dose_std_gy"))  # fmt: skip
+    nz = entry["n_nonzero_batches"]
+    _need(bool(np.all(np.isfinite(es)) and np.all(es >= 0.0)),
+          "influence__energy_std_mev: negative or non-finite standard error")  # fmt: skip
+    _need(bool(np.all(np.isfinite(en)) and np.all(en >= 0.0)),
+          "influence__energy_mev must be finite and non-negative")  # fmt: skip
+    mass = arrays[by[("grid", gname, None, "mass_g")]].reshape(-1)
+    mv = mass[voxel]
+    pos = mv > 0.0
+    with np.errstate(divide="ignore", invalid="ignore"):
+        scale = np.where(pos, frozen.MEV_PER_G_TO_GY / np.where(pos, mv, 1.0), np.nan)
+    _close(dose, np.where(pos, en * scale, np.nan), frozen11.RTOL_DERIVED, "influence__dose_gy")
+    _close(dstd, np.where(pos, es * scale, np.nan), frozen11.RTOL_DERIVED, "influence__dose_std_gy")
+    _need(bool(np.all(dstd[pos] >= 0.0)), "influence__dose_std_gy must be non-negative")
+    dmask = (en > 0.0) & pos
+    _need(np.array_equal(entry["defined"].astype(bool), dmask), "influence__defined")
+    _need(bool(np.all((nz >= 0) & (nz <= nb))) and np.array_equal(nz > 0, en > 0.0),
+          "influence__n_nonzero_batches disagrees with the energy or leaves [0, B]")  # fmt: skip
+    _need(np.array_equal(entry["sparse"].astype(bool), dmask & (nz < 0.5 * nb)),
+          "influence__sparse")  # fmt: skip
+    if tau == 0.0:
+        _need(bool(np.all(en > 0.0)), "explicit zero entries are not allowed at threshold 0")
+    if inf["batches"]["status"] == "persisted":
+        x = g("batch_energy_mev")
+        _need(x.shape == (nb, nnz), "influence__batch_energy_mev must have shape [B, nnz]")
+        mean = x.mean(axis=0)
+        sem = np.sqrt(((x - mean) ** 2).sum(axis=0) / (nb * (nb - 1)))
+        _close(mean, en, frozen11.RTOL_BATCH, "influence batch mean (energy_mev)")
+        _close(sem, es, frozen11.RTOL_BATCH, "influence batch standard error (energy_std_mev)")
+        _need(np.array_equal((x > 0).sum(axis=0), nz),
+              "influence__n_nonzero_batches disagrees with the batch values")  # fmt: skip
+    # ---- discarded accounting (decision 0046 section 4) and zero columns
+    cnt, de, df = g("discarded_count"), g("discarded_energy_mev"), g("discarded_fraction")
+    dd = g("discarded_fraction_defined").astype(bool)
+    dmax, dvar, ig = g("discarded_max_dose_gy"), g("discarded_var_gy2"), g("in_grid_energy_mev")
+    for k, v in (("discarded_energy_mev", de), ("discarded_max_dose_gy", dmax),
+                 ("discarded_var_gy2", dvar), ("in_grid_energy_mev", ig)):  # fmt: skip
+        _need(bool(np.all(np.isfinite(v)) and np.all(v >= 0.0)),
+              f"influence__{k} must be finite and non-negative")  # fmt: skip
+    col_n = np.diff(ptr)
+    zero = col_n == 0
+    _need(bool(np.all(cnt[zero] == 0) and np.all(de[zero] == 0.0)),
+          "zero column with a nonzero discarded count")  # fmt: skip
+    _need(not bool(np.any(dd[zero])), "zero column with a defined discarded fraction")
+    _need(bool(np.all(ig[zero] == 0.0)) and not bool(np.any((ig > 0.0) & zero)),
+          "zero column with in-grid energy")  # fmt: skip
+    _need(bool(np.all(cnt >= 0)), "discarded accounting: negative discarded_count")
+    _need(np.array_equal(cnt == 0, de == 0.0),
+          "discarded accounting: discarded_count and discarded_energy_mev disagree")  # fmt: skip
+    _need(bool(np.all(dmax[cnt == 0] == 0.0) and np.all(dvar[cnt == 0] == 0.0)),
+          "discarded accounting: a column without discards has max dose or variance")  # fmt: skip
+    if tau == 0.0:
+        _need(not bool(np.any(cnt)), "discarded accounting: entries discarded at threshold 0")
+    _need(np.array_equal(dd, ig > 0.0),
+          "discarded accounting: discarded_fraction_defined vs the in-grid energy")  # fmt: skip
+    _need(bool(np.all(np.isnan(df[~dd]))),
+          "discarded accounting: discarded_fraction must be NaN where undefined")  # fmt: skip
+    if dd.any():
+        fr = df[dd]
+        _need(bool(np.all(np.isfinite(fr) & (fr >= 0.0) & (fr <= 1.0))),
+              "discarded accounting: discarded_fraction must lie in [0, 1]")  # fmt: skip
+        _need(bool(np.all(_rel_ok(fr, de[dd] / ig[dd], frozen11.RTOL_DERIVED))),
+              "discarded accounting: discarded_fraction differs from discarded energy / "
+              "in-grid energy")  # fmt: skip
+    if tau > 0.0:
+        for j in np.flatnonzero(cnt > 0):
+            sl = slice(int(ptr[j]), int(ptr[j + 1]))
+            d_j = dose[sl][np.isfinite(dose[sl])]
+            top = float(d_j.max()) if d_j.size else 0.0
+            _need(float(dmax[j]) <= tau * top * (1.0 + 1e-9),
+                  f"discarded accounting: a discarded dose of beamlet {int(j)} exceeds the "
+                  "threshold")  # fmt: skip
+    _need(canonical_bytes(inf["discarded"]) == canonical_bytes(_discarded_summary(cnt, df, dd)),
+          "influence.discarded summary disagrees with the arrays")  # fmt: skip
+    # ---- INF-7: kept + discarded energy is what the beamlet deposited in the grid
+    kept = np.array([math.fsum(en[int(ptr[j]) : int(ptr[j + 1])]) for j in range(n_beams)])
+    total = kept + de
+    _need(bool(np.all(_rel_ok(ig, total, frozen11.RTOL_INF7))),
+          "INF-7: in_grid_energy_mev differs from the column energy plus the discarded energy "
+          "(columns do not belong to their beamlets)")  # fmt: skip
+    in_grid = _bl(arrays, by, "beamlet", "in_grid_mev")
+    _need(bool(np.all(_rel_ok(in_grid, ig * n_j, frozen11.RTOL_INF7))),
+          "INF-7: beamlet__in_grid_mev differs from the column energy times n_j")  # fmt: skip
+    inf7 = in_grid + outside[:, gi] + quant[:, gi]
+    _need(bool(np.all(np.abs(inf7 - deposited) <= frozen11.RTOL_INF7 * np.maximum(
+        1.0, np.abs(deposited)))),
+          "INF-7: in-grid energy + outside + quantization differs from the deposited energy "
+          "of a beamlet")  # fmt: skip
+    _check_composite_identity(doc, arrays, by, n_j, total)
+
+
+def _check_composite_identity(
+    doc: dict[str, Any],
+    arrays: Mapping[str, np.ndarray[Any, Any]],
+    by: Mapping[Any, str],
+    n_j: np.ndarray[Any, Any],
+    kept_plus_discarded: np.ndarray[Any, Any],
+) -> None:
+    """Thresholded composite identity (plan A-4 item 3): ``sum_j (n_j/N) (kept_j + discarded_j)``
+    equals the composite in-grid energy per primary of the influence grid (rel 1e-9)."""
+    n_tot = float(n_j.sum())
+    lhs = math.fsum((n_j.astype(np.float64) / n_tot * kept_plus_discarded).tolist())
+    rhs = float(np.sum(arrays[by[("grid", doc["influence"]["grid"], None, "energy_mev")]]))
+    _need(abs(lhs - rhs) <= frozen11.RTOL_COMPOSITE * max(abs(lhs), abs(rhs)),
+          "composite identity: sum_j (n_j/N)(kept_j + discarded_j) differs from the composite "
+          f"in-grid energy ({lhs!r} vs {rhs!r})")  # fmt: skip
 
 
 # ---------------------------------------------------------------------------------------------
@@ -2598,7 +3223,44 @@ def _expected_catalogue(doc: dict[str, Any], gs: dict[str, str]) -> dict[tuple[A
         exp[("diagnostic", None, None, k)] = _Expect(
             f"diag__{k}", set(_ALLOWED_DTYPES), None, None, DIAGNOSTIC_ARRAYS.get(k, ("1", ""))[0]
         )
+    if _is_beamlet_doc(doc):
+        _expected_beamlet_arrays(doc, exp)
     return exp
+
+
+def _expected_beamlet_arrays(doc: dict[str, Any], exp: dict[tuple[Any, ...], _Expect]) -> None:
+    """``beamlet__*`` (always) and ``influence__*`` (``kind = "influence"``) of a schema-1.1
+    bundle. The per-entry arrays have the free length nnz: their shapes are bound by
+    ``_check_influence_arrays`` (PER-4: equal lengths, ``indptr[J] = nnz``)."""
+    rq = doc["requested"]
+    n_j, n_g = len(rq["source"]["beamlets"]), len(doc["effective"]["scoring"])
+    has_inf = "influence" in doc
+    dims = {"beamlet": n_j, "beamlet_ptr": n_j + 1, "component": 3, "grid": n_g}
+
+    def shape(axes: tuple[str, ...]) -> list[int] | None:
+        return [dims[a] for a in axes] if all(a in dims for a in axes) else None
+
+    for base, (dt, units, axes, defn) in frozen11.BEAMLET_ARRAYS.items():
+        if base in frozen11.BEAMLET_INFLUENCE_ONLY and not has_inf:
+            continue
+        exp[("beamlet", None, None, base)] = _Expect(
+            f"beamlet__{base}", {dt}, shape(axes), list(axes), units, definition=defn
+        )
+    if rq["physics"]["nuclear"]:
+        for n in frozen.NUCLEAR_TALLY_NAMES:
+            dt, units, axes, defn = frozen11.nuclear_entry(n)
+            exp[("beamlet", None, None, n)] = _Expect(
+                f"beamlet__{n}", {dt}, shape(axes), list(axes), units, definition=defn
+            )
+    if not has_inf:
+        return
+    persisted = doc["influence"]["batches"]["status"] == "persisted"
+    for base, (dt, units, axes, defn) in frozen11.INFLUENCE_ARRAYS.items():
+        if base == "batch_energy_mev" and not persisted:
+            continue
+        exp[("influence", None, None, base)] = _Expect(
+            f"influence__{base}", {dt}, shape(axes), list(axes), units, definition=defn
+        )
 
 
 def _grid_meta(g: Mapping[str, Any]) -> tuple[Any, ...]:
@@ -3350,6 +4012,8 @@ def _check_invariants(doc: dict[str, Any], arrays: dict[str, np.ndarray[Any, Any
             f"statistics.grids[{n!r}].n_sparse_voxels differs",
         )
     _check_array_invariants(doc, arrays, by)
+    if _is_beamlet_doc(doc):
+        _check_beamlet_bundle(doc, arrays, by)
     geo = {
         role: arrays[by[("geometry", None, None, base)]]
         for role, base in (("material_index", "material_index"), ("density", "density_g_cm3"))

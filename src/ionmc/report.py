@@ -194,6 +194,12 @@ def _lateral_axis(axis: int) -> int:
 def render_plots(doc: Doc, arrays: Arrays) -> dict[str, str]:
     """``{"plots/<safe>.svg": svg text}`` for every grid (depth dose with a 1-sigma band,
     depth-integrated energy, one lateral profile at the depth of maximum) and every LET tally."""
+    if _is_beamlet(doc):
+        from ionmc.errors import UnsupportedCombinationError
+
+        raise UnsupportedCombinationError(
+            "plots of a beamlet-set result are not available yet (V3-007 S6)"
+        )
     axis = int(doc["effective_extra"]["profile_axis"])
     lat = _lateral_axis(axis)
     ax_name, lat_name = _AXES[axis], _AXES[lat]
@@ -337,8 +343,14 @@ def _source_geometry(doc: Doc) -> list[str]:
     eff, extra, man = doc["effective"], doc["effective_extra"], doc["input_manifest"]
     src = eff["source"]
     out = ["## Source, geometry and materials", ""]
-    out.append("- source: " + ", ".join(f"{k} = {_f(src[k])}" for k in sorted(src)))
-    out.append(f"- source unit direction: {_f(eff['unit_direction'])}")
+    bl = _is_beamlet(doc)
+    out.append(("- source (beamlet set): " if bl else "- source: ")
+               + ", ".join(f"{k} = {_f(src[k])}" for k in sorted(src)))  # fmt: skip
+    if bl:
+        out.append(f"- source unit direction: {_f(eff['unit_direction_status'])} "
+                   "(per-beamlet directions: array beamlet__direction)")  # fmt: skip
+    else:
+        out.append(f"- source unit direction: {_f(eff['unit_direction'])}")
     geo = eff["geometry"]
     out.append(
         f"- geometry: origin {_f(geo['origin_mm'])} mm, spacing {_f(geo['spacing_mm'])} mm, shape "
@@ -349,7 +361,11 @@ def _source_geometry(doc: Doc) -> list[str]:
     pa = int(extra["profile_axis"])
     out.append(
         f"- profile axis: {pa} ({_AXES[pa]}), the grid axis of the largest absolute component "
-        "of the source unit direction"
+        + (
+            "of the unit direction of beamlet 0 (profile axis taken from beamlet 0)"
+            if bl
+            else "of the source unit direction"
+        )
     )
     for s in eff["scoring"]:
         out.append(
@@ -594,21 +610,66 @@ def render_report(doc: Doc, arrays: Arrays) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _refuse_beamlet_doc(doc: Doc) -> None:
-    """Fail-closed gate (V3-007 S1): beamlet-set documents are S5 work."""
-    from ionmc import config as config_mod
-    from ionmc.errors import UnsupportedCombinationError
-
+def _is_beamlet(doc: Doc) -> bool:
     src = doc.get("requested", {}).get("source", {}) if isinstance(doc, Mapping) else {}
-    if src.get("type") == "beamlets" and not config_mod.BEAMLET_PERSISTENCE_AVAILABLE:
-        raise UnsupportedCombinationError(
-            "result bundles of a beamlet set are not yet available (V3-007 S5)"
-        )
+    return isinstance(src, Mapping) and src.get("type") == "beamlets"
+
+
+def _beamlets(doc: Doc, arrays: Arrays) -> list[str]:
+    """Beamlet table and influence summary (V3-007 S5 minimal renderer; S6 adds the plots and the
+    uncertainty columns)."""
+    b = doc["beamlets"]
+    out = ["## Beamlet set", ""]
+    out.append(f"- beamlets: {b['n_beamlets']}; histories in total: {b['n_histories_total']}")
+    out.append(f"- canonical table sha256: {b['table_sha256']}")
+    out.append(f"- unit direction status: {_txt(b['unit_direction_status'])}")
+    out.append(f"- history offsets (first 5): {_f(b['offsets'][:5])}")
+    inf = doc.get("influence")
+    ptr = _find(doc, arrays, "influence", None, "indptr") if inf else None
+    frac = _find(doc, arrays, "influence", None, "discarded_fraction") if inf else None
+    fdef = _find(doc, arrays, "influence", None, "discarded_fraction_defined") if inf else None
+    head = ["id", "label", "E MeV", "position mm", "n_histories", "weight"]
+    if inf:
+        head += ["nnz", "discarded fraction"]
+    rows = []
+    for j, r in enumerate(b["rows"]):
+        weight = "undefined" if r["weight"] is None else _f(r["weight"])
+        row: list[Any] = [j, r["label"] or "-", _f(r["kinetic_energy_mev"]),
+                          _f(r["position_mm"]), r["n_histories"], weight]  # fmt: skip
+        if inf and ptr is not None and frac is not None and fdef is not None:
+            row += [int(ptr[j + 1] - ptr[j]),
+                    _f(float(frac[j])) if bool(fdef[j])
+                    else "undefined (no deposition in the influence grid)"]  # fmt: skip
+        rows.append(row)
+    out += ["", *_table(head, rows), ""]
+    if inf:
+        out += ["## Influence matrix", ""]
+        for k in ("grid", "shape", "representation", "units", "normalisation", "threshold_rel",
+                  "group_size", "group_size_origin", "persist_batches", "batches", "nnz",
+                  "discarded", "mass_source"):  # fmt: skip
+            out.append(f"- {k}: {_txt(_f(inf[k]))}")
+        out.append("")
+    return out
+
+
+def render_beamlet_report(doc: Doc, arrays: Arrays) -> str:
+    """The Markdown report of a schema-1.1 beamlet bundle; the last line is "Not a clinical
+    claim."."""
+    lines: list[str] = ["# ionmc result report", ""]
+    for part in (_identity(doc), _validity(doc), _requested_effective(doc),
+                 _source_geometry(doc), _beamlets(doc, arrays), _physics(doc), _data(doc),
+                 _run(doc), _statistics(doc), _grids(doc, arrays), _accounting(doc),
+                 _missing(doc)):  # fmt: skip
+        lines += part
+    lines += [LAST_LINE]
+    return "\n".join(lines) + "\n"
 
 
 def render_all(doc: Doc, arrays: Arrays) -> dict[str, str]:
-    """Every derived file of a bundle: ``report.md`` and ``plots/*.svg``."""
-    _refuse_beamlet_doc(doc)
+    """Every derived file of a bundle: ``report.md`` and ``plots/*.svg``. A beamlet bundle gets
+    the minimal report only; its plots are V3-007 S6 (``render_plots`` refuses naming S6)."""
+    if _is_beamlet(doc):
+        return {"report.md": render_beamlet_report(doc, arrays)}
     return {"report.md": render_report(doc, arrays), **render_plots(doc, arrays)}
 
 

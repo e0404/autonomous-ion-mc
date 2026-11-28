@@ -203,6 +203,8 @@ class InfluenceMatrix:
         fr = self.discarded_fraction[~undefined]
         _check(bool(np.all(np.isfinite(fr) & (fr >= 0.0) & (fr <= 1.0))),
                "discarded_fraction must be finite and within [0, 1] where defined")  # fmt: skip
+        _check(bool(np.all(self.weights[~self.weights_defined] == 0.0)),
+               "a masked (undefined) stored weight must be exactly 0.0")  # fmt: skip
         for jj in np.flatnonzero(self.weights_defined):
             w = float(self.weights[jj])
             _check(

@@ -431,14 +431,61 @@ PROVENANCE_MODELS = rec(
 )
 
 
-def check_effective(eff: Any) -> None:
-    """Raise :class:`SchemaError` unless ``eff`` conforms to the declared summary schema."""
+# beamlet-set variant of the effective summary (schema 1.1): the source block is the beamlet-set
+# summary, ``unit_direction`` is null with ``unit_direction_status`` and an ``influence`` key
+EFFECTIVE_BEAMLETS: dict[str, Spec] = {
+    **EFFECTIVE,
+    "unit_direction": opt(_VEC3),
+    "source": rec(
+        {
+            "type": "str",
+            "projectile": "str",
+            "z": "int",
+            "a": "int",
+            "mass_mev": "num",
+            "n_beamlets": "int",
+            "n_histories_total": "int",
+            "envelope": rec(
+                {
+                    "e_lo_mev": "num",
+                    "e_hi_mev": "num",
+                    "e_cap_mev": "num",
+                    "e0_min_mev": "num",
+                    "e0_max_mev": "num",
+                    "sigma_e_max_mev": "num",
+                    "sigma_lat_max_mm": "num",
+                }
+            ),
+            "beamlets_sha256": "str",
+        }
+    ),
+    "unit_direction_status": "str",
+    "influence": opt(
+        rec(
+            {
+                "grid": "str",
+                "n_voxels": "int",
+                "threshold_rel": "num",
+                "persist_batches": "bool",
+                "group_size": opt("int"),
+                "group_size_origin": "str",
+                "normalisation": "str",
+            }
+        )
+    ),
+}
+
+
+def check_effective(eff: Any, beamlets: bool = False) -> None:
+    """Raise :class:`SchemaError` unless ``eff`` conforms to the declared summary schema (the
+    beamlet-set variant when ``beamlets``)."""
+    spec_all = EFFECTIVE_BEAMLETS if beamlets else EFFECTIVE
     if not isinstance(eff, dict):
         raise SchemaError("effective: expected an object")
-    extra = sorted(set(eff) - set(EFFECTIVE))
+    extra = sorted(set(eff) - set(spec_all))
     if extra:
         raise SchemaError(f"effective: unknown field(s) {extra}")
-    for k, spec in EFFECTIVE.items():
+    for k, spec in spec_all.items():
         if k not in eff:
             if k in EFFECTIVE_OPTIONAL:
                 continue

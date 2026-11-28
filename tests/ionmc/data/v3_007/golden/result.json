@@ -1,0 +1,1924 @@
+{
+  "accounting": {
+    "channel_counters": {
+      "lookup_out_of_domain": 0,
+      "path_bound_exceeded": 0
+    },
+    "counters": {
+      "accumulator_overflow": 0,
+      "energy_inversion": 0,
+      "genealogy_overflow": 0,
+      "queue_overflow": 0,
+      "scoring_pieces_overflow": 0,
+      "source_energy_out_of_range": 0,
+      "stall": 0,
+      "step_truncation": 0,
+      "straggling_rejection": 0
+    },
+    "energy_balance": {
+      "closure_residual_mev": 0.0,
+      "cutoff_mev": 25.70990239766796,
+      "escaped_mev": 59.717941756674136,
+      "in_grid_mev": [
+        177.67654674779624
+      ],
+      "initial_mev": 335.58435748588556,
+      "outside_mev": [
+        98.18986897249077
+      ],
+      "quantization_mev": [
+        8.924411190841357e-09
+      ],
+      "step_deposit_mev": 250.15651333154347,
+      "truncated_mev": 0.0,
+      "unaccounted_mev": 0.0
+    },
+    "reasons": [],
+    "valid": true
+  },
+  "arrays": [
+    {
+      "axes": [
+        "beamlet"
+      ],
+      "content_sha256": "831d0934af3c52771063ca60a46d1725d98081db4316bedf68a42f1a4e47e4f7",
+      "definition": "initial minus every destination",
+      "dtype": "<f8",
+      "grid": null,
+      "name": "beamlet__closure_residual_mev",
+      "origin": {
+        "array": "closure_residual_mev",
+        "kind": "beamlet"
+      },
+      "shape": [
+        2
+      ],
+      "units": "MeV"
+    },
+    {
+      "axes": [
+        "beamlet"
+      ],
+      "content_sha256": "3030c34f7db6f9e0d9e7732c77df997892fbda791e067b413102e9248f20e6f9",
+      "definition": "energy below the cutoff deposited at the end",
+      "dtype": "<f8",
+      "grid": null,
+      "name": "beamlet__cutoff_mev",
+      "origin": {
+        "array": "cutoff_mev",
+        "kind": "beamlet"
+      },
+      "shape": [
+        2
+      ],
+      "units": "MeV"
+    },
+    {
+      "axes": [
+        "beamlet"
+      ],
+      "content_sha256": "58c7d85e7e76b10dc6a3e49761cae72cdf91791528e0ffe9da81cae77f090e35",
+      "definition": "step deposit + cutoff (+ nuclear local)",
+      "dtype": "<f8",
+      "grid": null,
+      "name": "beamlet__deposited_mev",
+      "origin": {
+        "array": "deposited_mev",
+        "kind": "beamlet"
+      },
+      "shape": [
+        2
+      ],
+      "units": "MeV"
+    },
+    {
+      "axes": [
+        "beamlet",
+        "component"
+      ],
+      "content_sha256": "ab604d266a8812c07562fe612184b11374df5b5074104c19e00d8d0fb2bbb589",
+      "definition": "unit direction of the beamlet",
+      "dtype": "<f8",
+      "grid": null,
+      "name": "beamlet__direction",
+      "origin": {
+        "array": "direction",
+        "kind": "beamlet"
+      },
+      "shape": [
+        2,
+        3
+      ],
+      "units": "1"
+    },
+    {
+      "axes": [
+        "beamlet"
+      ],
+      "content_sha256": "d1a2ea327858e3a9644665acbbc35b91fca12120a40647bdc594f2e027e7d1ab",
+      "definition": "energy escaping the world",
+      "dtype": "<f8",
+      "grid": null,
+      "name": "beamlet__escaped_mev",
+      "origin": {
+        "array": "escaped_mev",
+        "kind": "beamlet"
+      },
+      "shape": [
+        2
+      ],
+      "units": "MeV"
+    },
+    {
+      "axes": [
+        "beamlet"
+      ],
+      "content_sha256": "cefa5b404745bae1a2acf9cc58027601745497963dee2911e0b7a163072d31db",
+      "definition": "histories n_j of the beamlet",
+      "dtype": "<i8",
+      "grid": null,
+      "name": "beamlet__histories",
+      "origin": {
+        "array": "histories",
+        "kind": "beamlet"
+      },
+      "shape": [
+        2
+      ],
+      "units": "count"
+    },
+    {
+      "axes": [
+        "beamlet"
+      ],
+      "content_sha256": "7cb57d48cd40ff79c7d8121fd9d14a7c853800d7c254b583de06b7e8d32b29a0",
+      "definition": "energy in the influence grid (quanta)",
+      "dtype": "<f8",
+      "grid": null,
+      "name": "beamlet__in_grid_mev",
+      "origin": {
+        "array": "in_grid_mev",
+        "kind": "beamlet"
+      },
+      "shape": [
+        2
+      ],
+      "units": "MeV"
+    },
+    {
+      "axes": [
+        "beamlet"
+      ],
+      "content_sha256": "ae0e0bbe8822c08742db23ac033885201e1d9a0b1b730e7a18433d472b5e7586",
+      "definition": "initial kinetic energy of the primaries",
+      "dtype": "<f8",
+      "grid": null,
+      "name": "beamlet__initial_mev",
+      "origin": {
+        "array": "initial_mev",
+        "kind": "beamlet"
+      },
+      "shape": [
+        2
+      ],
+      "units": "MeV"
+    },
+    {
+      "axes": [
+        "beamlet_ptr"
+      ],
+      "content_sha256": "cc2380f23467084418e821f13c9aa18c3b492db019f4857ee3a509b8d6abe596",
+      "definition": "history offsets s_j, length J + 1",
+      "dtype": "<i8",
+      "grid": null,
+      "name": "beamlet__offsets",
+      "origin": {
+        "array": "offsets",
+        "kind": "beamlet"
+      },
+      "shape": [
+        3
+      ],
+      "units": "count"
+    },
+    {
+      "axes": [
+        "beamlet",
+        "grid"
+      ],
+      "content_sha256": "7c6f475d34e78e0cf9ccbf8a8445f01f70f31800e715b9f3ab257096faea838a",
+      "definition": "energy deposited outside, per grid",
+      "dtype": "<f8",
+      "grid": null,
+      "name": "beamlet__outside_mev",
+      "origin": {
+        "array": "outside_mev",
+        "kind": "beamlet"
+      },
+      "shape": [
+        2,
+        1
+      ],
+      "units": "MeV"
+    },
+    {
+      "axes": [
+        "beamlet",
+        "grid"
+      ],
+      "content_sha256": "87b44437dc0acd8659b82e15c82dc00813e767d0b28a661480c289c0c93ba12c",
+      "definition": "quantization residual, per grid",
+      "dtype": "<f8",
+      "grid": null,
+      "name": "beamlet__quantization_mev",
+      "origin": {
+        "array": "quantization_mev",
+        "kind": "beamlet"
+      },
+      "shape": [
+        2,
+        1
+      ],
+      "units": "MeV"
+    },
+    {
+      "axes": [
+        "beamlet"
+      ],
+      "content_sha256": "831d0934af3c52771063ca60a46d1725d98081db4316bedf68a42f1a4e47e4f7",
+      "definition": "energy of truncated tracks",
+      "dtype": "<f8",
+      "grid": null,
+      "name": "beamlet__truncated_mev",
+      "origin": {
+        "array": "truncated_mev",
+        "kind": "beamlet"
+      },
+      "shape": [
+        2
+      ],
+      "units": "MeV"
+    },
+    {
+      "axes": [
+        "beamlet"
+      ],
+      "content_sha256": "831d0934af3c52771063ca60a46d1725d98081db4316bedf68a42f1a4e47e4f7",
+      "definition": "energy unaccounted",
+      "dtype": "<f8",
+      "grid": null,
+      "name": "beamlet__unaccounted_mev",
+      "origin": {
+        "array": "unaccounted_mev",
+        "kind": "beamlet"
+      },
+      "shape": [
+        2
+      ],
+      "units": "MeV"
+    },
+    {
+      "axes": [
+        "beamlet"
+      ],
+      "content_sha256": "508c3cc25e0f2f2b83c37d55a3ec270ba7ce85ae1e0d8dab186fa7d910fe0e67",
+      "definition": "stored planning weight (0.0 where undefined)",
+      "dtype": "<f8",
+      "grid": null,
+      "name": "beamlet__weights",
+      "origin": {
+        "array": "weights",
+        "kind": "beamlet"
+      },
+      "shape": [
+        2
+      ],
+      "units": "count"
+    },
+    {
+      "axes": [
+        "beamlet"
+      ],
+      "content_sha256": "0cf4d30eb7688d5309f07c7bf6b545984a3e7849300b8d60d80380f066903fc2",
+      "definition": "the beamlet has a stored weight",
+      "dtype": "|b1",
+      "grid": null,
+      "name": "beamlet__weights_defined",
+      "origin": {
+        "array": "weights_defined",
+        "kind": "beamlet"
+      },
+      "shape": [
+        2
+      ],
+      "units": "bool"
+    },
+    {
+      "axes": [
+        "x",
+        "y",
+        "z"
+      ],
+      "content_sha256": "e7e10cbf3fd69c45ff3f739c9e3c514e05960d41a7382e2ae9c11afa1e097223",
+      "definition": "index of the voxel material in the geometry material list",
+      "dtype": "<i4",
+      "grid": null,
+      "name": "geometry__material_index",
+      "origin": {
+        "array": "material_index",
+        "kind": "geometry"
+      },
+      "shape": [
+        1,
+        1,
+        1
+      ],
+      "units": "1"
+    },
+    {
+      "axes": [
+        "batch",
+        "x",
+        "y",
+        "z"
+      ],
+      "content_sha256": "eb473cec623ae35fe5aa081ee63f6e38804b743c0db99cfcd39f80de864f3c15",
+      "definition": "per-batch energy estimates E_b / (N/B)",
+      "dtype": "<f8",
+      "grid": "dose",
+      "name": "grid__dose__batch_energy_mev",
+      "origin": {
+        "array": "batch_energy_mev",
+        "grid": "dose",
+        "kind": "grid"
+      },
+      "shape": [
+        4,
+        2,
+        2,
+        2
+      ],
+      "units": "MeV"
+    },
+    {
+      "axes": [
+        "x",
+        "y",
+        "z"
+      ],
+      "content_sha256": "e2967278b92ff8c19966d08848e8699f842bd6c0409918a54360d9d5b7ba40bc",
+      "definition": "positive mean energy and positive voxel mass",
+      "dtype": "|b1",
+      "grid": "dose",
+      "name": "grid__dose__defined_mask",
+      "origin": {
+        "array": "defined_mask",
+        "grid": "dose",
+        "kind": "grid"
+      },
+      "shape": [
+        2,
+        2,
+        2
+      ],
+      "units": "bool"
+    },
+    {
+      "axes": [
+        "x",
+        "y",
+        "z"
+      ],
+      "content_sha256": "312edddb8ea9bb9037bb4a2f41fda05b1e4e86f4869194cadccb48c0ba22f444",
+      "definition": "dose per primary history (NaN where the voxel mass is 0)",
+      "dtype": "<f8",
+      "grid": "dose",
+      "name": "grid__dose__dose_gy",
+      "origin": {
+        "array": "dose_gy",
+        "grid": "dose",
+        "kind": "grid"
+      },
+      "shape": [
+        2,
+        2,
+        2
+      ],
+      "units": "Gy"
+    },
+    {
+      "axes": [
+        "x",
+        "y",
+        "z"
+      ],
+      "content_sha256": "41e967daa1df4096cc8bb4672ba2c15f302a7d8b11cdcb001cba135463cb02cc",
+      "definition": "standard error of the mean of dose_gy",
+      "dtype": "<f8",
+      "grid": "dose",
+      "name": "grid__dose__dose_std_gy",
+      "origin": {
+        "array": "dose_std_gy",
+        "grid": "dose",
+        "kind": "grid"
+      },
+      "shape": [
+        2,
+        2,
+        2
+      ],
+      "units": "Gy"
+    },
+    {
+      "axes": [
+        "x",
+        "y",
+        "z"
+      ],
+      "content_sha256": "15c729e790767a53328a3f51d5acc619d2de1c85b510c41d4de878f59e9aa22a",
+      "definition": "mean deposited energy per primary history",
+      "dtype": "<f8",
+      "grid": "dose",
+      "name": "grid__dose__energy_mev",
+      "origin": {
+        "array": "energy_mev",
+        "grid": "dose",
+        "kind": "grid"
+      },
+      "shape": [
+        2,
+        2,
+        2
+      ],
+      "units": "MeV"
+    },
+    {
+      "axes": [
+        "x",
+        "y",
+        "z"
+      ],
+      "content_sha256": "6d69be078059fa09fdd4a4b4ae41b60da24062de15af222d01ed3ae1148eb84f",
+      "definition": "standard error of the mean of energy_mev (batch statistics)",
+      "dtype": "<f8",
+      "grid": "dose",
+      "name": "grid__dose__energy_std_mev",
+      "origin": {
+        "array": "energy_std_mev",
+        "grid": "dose",
+        "kind": "grid"
+      },
+      "shape": [
+        2,
+        2,
+        2
+      ],
+      "units": "MeV"
+    },
+    {
+      "axes": [
+        "x",
+        "y",
+        "z"
+      ],
+      "content_sha256": "9392d8f36626eb8656b312cad7cda2c713fe73d93bf640d5cda124d2fb6dfe29",
+      "definition": "exact voxel mass",
+      "dtype": "<f8",
+      "grid": "dose",
+      "name": "grid__dose__mass_g",
+      "origin": {
+        "array": "mass_g",
+        "grid": "dose",
+        "kind": "grid"
+      },
+      "shape": [
+        2,
+        2,
+        2
+      ],
+      "units": "g"
+    },
+    {
+      "axes": [
+        "x",
+        "y",
+        "z"
+      ],
+      "content_sha256": "70e690cf82d4300af50abd3172af6633bccb08aa243dbecdd285f3a19f8c8b7f",
+      "definition": "batches with a nonzero sum",
+      "dtype": "<i4",
+      "grid": "dose",
+      "name": "grid__dose__n_nonzero_batches",
+      "origin": {
+        "array": "n_nonzero_batches",
+        "grid": "dose",
+        "kind": "grid"
+      },
+      "shape": [
+        2,
+        2,
+        2
+      ],
+      "units": "count"
+    },
+    {
+      "axes": [
+        "x",
+        "y",
+        "z"
+      ],
+      "content_sha256": "d7f174f003107ddc33565521e11bb880d8c18dec75e905add42f9bc4a0d7384b",
+      "definition": "std / mean (NaN where the mean is 0)",
+      "dtype": "<f8",
+      "grid": "dose",
+      "name": "grid__dose__relative_uncertainty",
+      "origin": {
+        "array": "relative_uncertainty",
+        "grid": "dose",
+        "kind": "grid"
+      },
+      "shape": [
+        2,
+        2,
+        2
+      ],
+      "units": "1"
+    },
+    {
+      "axes": [
+        "x",
+        "y",
+        "z"
+      ],
+      "content_sha256": "49bf3256a84f24ba5885d624c07d185e49c77c2517bd67b076aa723bbc5f3a67",
+      "definition": "defined voxels with fewer than B/2 nonzero batches",
+      "dtype": "|b1",
+      "grid": "dose",
+      "name": "grid__dose__sparse_mask",
+      "origin": {
+        "array": "sparse_mask",
+        "grid": "dose",
+        "kind": "grid"
+      },
+      "shape": [
+        2,
+        2,
+        2
+      ],
+      "units": "bool"
+    },
+    {
+      "axes": [
+        "batch",
+        "entry"
+      ],
+      "content_sha256": "32c0d06ab39b40867ebdc58e76fdcf024e66825d84b37834c0e8786e67908c36",
+      "definition": "per-batch energy estimates per primary of beamlet j",
+      "dtype": "<f8",
+      "grid": null,
+      "name": "influence__batch_energy_mev",
+      "origin": {
+        "array": "batch_energy_mev",
+        "kind": "influence"
+      },
+      "shape": [
+        4,
+        4
+      ],
+      "units": "MeV"
+    },
+    {
+      "axes": [
+        "entry"
+      ],
+      "content_sha256": "c0b6fb4187f5a88b44d15f96e4fd6a80edbc7e30fa6ae78dfbdcaba6d5785069",
+      "definition": "positive mean energy and positive voxel mass",
+      "dtype": "|b1",
+      "grid": null,
+      "name": "influence__defined",
+      "origin": {
+        "array": "defined",
+        "kind": "influence"
+      },
+      "shape": [
+        4
+      ],
+      "units": "bool"
+    },
+    {
+      "axes": [
+        "beamlet"
+      ],
+      "content_sha256": "cd0934d0e3e8da0269cbd415bd7f657c9f5d4650033f16dd1b45f49a1ac91108",
+      "definition": "entries dropped by the threshold",
+      "dtype": "<i8",
+      "grid": null,
+      "name": "influence__discarded_count",
+      "origin": {
+        "array": "discarded_count",
+        "kind": "influence"
+      },
+      "shape": [
+        2
+      ],
+      "units": "count"
+    },
+    {
+      "axes": [
+        "beamlet"
+      ],
+      "content_sha256": "831d0934af3c52771063ca60a46d1725d98081db4316bedf68a42f1a4e47e4f7",
+      "definition": "in-grid energy dropped by the threshold, per primary",
+      "dtype": "<f8",
+      "grid": null,
+      "name": "influence__discarded_energy_mev",
+      "origin": {
+        "array": "discarded_energy_mev",
+        "kind": "influence"
+      },
+      "shape": [
+        2
+      ],
+      "units": "MeV"
+    },
+    {
+      "axes": [
+        "beamlet"
+      ],
+      "content_sha256": "831d0934af3c52771063ca60a46d1725d98081db4316bedf68a42f1a4e47e4f7",
+      "definition": "discarded energy / in-grid energy (NaN where undefined)",
+      "dtype": "<f8",
+      "grid": null,
+      "name": "influence__discarded_fraction",
+      "origin": {
+        "array": "discarded_fraction",
+        "kind": "influence"
+      },
+      "shape": [
+        2
+      ],
+      "units": "1"
+    },
+    {
+      "axes": [
+        "beamlet"
+      ],
+      "content_sha256": "925d7781d703d46cf945f7608f69f40a5f36982e1074e3b82c6929047f3da381",
+      "definition": "in-grid energy of the beamlet is positive",
+      "dtype": "|b1",
+      "grid": null,
+      "name": "influence__discarded_fraction_defined",
+      "origin": {
+        "array": "discarded_fraction_defined",
+        "kind": "influence"
+      },
+      "shape": [
+        2
+      ],
+      "units": "bool"
+    },
+    {
+      "axes": [
+        "beamlet"
+      ],
+      "content_sha256": "831d0934af3c52771063ca60a46d1725d98081db4316bedf68a42f1a4e47e4f7",
+      "definition": "largest dropped dose per primary",
+      "dtype": "<f8",
+      "grid": null,
+      "name": "influence__discarded_max_dose_gy",
+      "origin": {
+        "array": "discarded_max_dose_gy",
+        "kind": "influence"
+      },
+      "shape": [
+        2
+      ],
+      "units": "Gy"
+    },
+    {
+      "axes": [
+        "beamlet"
+      ],
+      "content_sha256": "831d0934af3c52771063ca60a46d1725d98081db4316bedf68a42f1a4e47e4f7",
+      "definition": "sum of the variances of the means of the dropped entries",
+      "dtype": "<f8",
+      "grid": null,
+      "name": "influence__discarded_var_gy2",
+      "origin": {
+        "array": "discarded_var_gy2",
+        "kind": "influence"
+      },
+      "shape": [
+        2
+      ],
+      "units": "Gy^2"
+    },
+    {
+      "axes": [
+        "entry"
+      ],
+      "content_sha256": "b0f5912adcb36dd4eacb2e8204adb47f4a17ba3da0fab7eca6442a28309307df",
+      "definition": "dose per primary of beamlet j (NaN where mass is 0)",
+      "dtype": "<f8",
+      "grid": null,
+      "name": "influence__dose_gy",
+      "origin": {
+        "array": "dose_gy",
+        "kind": "influence"
+      },
+      "shape": [
+        4
+      ],
+      "units": "Gy"
+    },
+    {
+      "axes": [
+        "entry"
+      ],
+      "content_sha256": "11f2928d4155cad1bc80bdf15621fe81319f868dbe99418a86af415f47851c55",
+      "definition": "standard error of the mean of dose_gy",
+      "dtype": "<f8",
+      "grid": null,
+      "name": "influence__dose_std_gy",
+      "origin": {
+        "array": "dose_std_gy",
+        "kind": "influence"
+      },
+      "shape": [
+        4
+      ],
+      "units": "Gy"
+    },
+    {
+      "axes": [
+        "entry"
+      ],
+      "content_sha256": "6ae2217878bf4ab9aaf0798330771b623a3cc8738bf080855f202fad9b6aa63c",
+      "definition": "mean deposited energy per primary of beamlet j",
+      "dtype": "<f8",
+      "grid": null,
+      "name": "influence__energy_mev",
+      "origin": {
+        "array": "energy_mev",
+        "kind": "influence"
+      },
+      "shape": [
+        4
+      ],
+      "units": "MeV"
+    },
+    {
+      "axes": [
+        "entry"
+      ],
+      "content_sha256": "b18413c48822f07bc4e898e541a968d190efc9f32c49cbacee1674d92da3d88c",
+      "definition": "standard error of the mean of energy_mev",
+      "dtype": "<f8",
+      "grid": null,
+      "name": "influence__energy_std_mev",
+      "origin": {
+        "array": "energy_std_mev",
+        "kind": "influence"
+      },
+      "shape": [
+        4
+      ],
+      "units": "MeV"
+    },
+    {
+      "axes": [
+        "beamlet"
+      ],
+      "content_sha256": "3492ba911111df3f3e8f72f59ff99418556ca8a1f7910deb61e3c1f3c8e5e1a7",
+      "definition": "kept plus discarded in-grid energy, per primary",
+      "dtype": "<f8",
+      "grid": null,
+      "name": "influence__in_grid_energy_mev",
+      "origin": {
+        "array": "in_grid_energy_mev",
+        "kind": "influence"
+      },
+      "shape": [
+        2
+      ],
+      "units": "MeV"
+    },
+    {
+      "axes": [
+        "beamlet_ptr"
+      ],
+      "content_sha256": "5359d1727f4838f46c8ab385fd7a21ab830870fd0a588650e2af33586c8b0266",
+      "definition": "CSC column pointer, length J + 1, last = nnz",
+      "dtype": "<i8",
+      "grid": null,
+      "name": "influence__indptr",
+      "origin": {
+        "array": "indptr",
+        "kind": "influence"
+      },
+      "shape": [
+        3
+      ],
+      "units": "count"
+    },
+    {
+      "axes": [
+        "entry"
+      ],
+      "content_sha256": "a857d3f93901d36e48f3547912ab139be6f2a4e0361284a49376b64b6c48e7a7",
+      "definition": "batches with a nonzero sum",
+      "dtype": "<i4",
+      "grid": null,
+      "name": "influence__n_nonzero_batches",
+      "origin": {
+        "array": "n_nonzero_batches",
+        "kind": "influence"
+      },
+      "shape": [
+        4
+      ],
+      "units": "count"
+    },
+    {
+      "axes": [
+        "entry"
+      ],
+      "content_sha256": "c0a559d3b25b252100478f9298c90dc61e9b2655483d403c9888c7829a7ad92f",
+      "definition": "defined entries with fewer than B/2 nonzero batches",
+      "dtype": "|b1",
+      "grid": null,
+      "name": "influence__sparse",
+      "origin": {
+        "array": "sparse",
+        "kind": "influence"
+      },
+      "shape": [
+        4
+      ],
+      "units": "bool"
+    },
+    {
+      "axes": [
+        "entry"
+      ],
+      "content_sha256": "5c219c77a6d98e340c9ccec9849055d4776a46597d1e1d0621371adb6da71ddf",
+      "definition": "flat C-order voxel index of the influence grid, sorted",
+      "dtype": "<i8",
+      "grid": null,
+      "name": "influence__voxel",
+      "origin": {
+        "array": "voxel",
+        "kind": "influence"
+      },
+      "shape": [
+        4
+      ],
+      "units": "1"
+    }
+  ],
+  "beamlets": {
+    "balances": "totals over the n_j histories of the beamlet [MeV]; outside and quantization per scoring grid",
+    "n_beamlets": 2,
+    "n_histories_total": 16,
+    "offsets": [
+      0,
+      8,
+      16
+    ],
+    "profile_axis_source": "profile axis taken from beamlet 0",
+    "rows": [
+      {
+        "direction": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "energy_sigma_mev": 0.2,
+        "kinetic_energy_mev": 20.0,
+        "label": "spot-a",
+        "lateral_sigma_mm": 0.5,
+        "n_histories": 8,
+        "position_mm": [
+          -1.0,
+          -1.0,
+          -5.0
+        ],
+        "weight": 1.5
+      },
+      {
+        "direction": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "energy_sigma_mev": 0.2,
+        "kinetic_energy_mev": 22.0,
+        "label": "spot-b",
+        "lateral_sigma_mm": 0.5,
+        "n_histories": 8,
+        "position_mm": [
+          1.0,
+          1.0,
+          -5.0
+        ],
+        "weight": null
+      }
+    ],
+    "table_columns": [
+      "position_x_mm",
+      "position_y_mm",
+      "position_z_mm",
+      "unit_direction_x",
+      "unit_direction_y",
+      "unit_direction_z",
+      "kinetic_energy_mev",
+      "energy_sigma_mev",
+      "lateral_sigma_mm",
+      "n_histories",
+      "has_weight",
+      "weight"
+    ],
+    "table_sha256": "c5fb062258c8e3707d6fc90506ec473179a312486fdd52325ee1a63a9b35c924",
+    "unit_direction_status": "not-applicable: beamlets"
+  },
+  "effective": {
+    "backend": "python",
+    "chunk_histories": 262144,
+    "cpu_workers": 1,
+    "geometry": {
+      "materials": [
+        "water"
+      ],
+      "origin_mm": [
+        -2.0,
+        -2.0,
+        0.0
+      ],
+      "shape": [
+        1,
+        1,
+        1
+      ],
+      "spacing_mm": [
+        4.0,
+        4.0,
+        8.0
+      ],
+      "z_exit_mm": null
+    },
+    "influence": {
+      "grid": "dose",
+      "group_size": 2,
+      "group_size_origin": "memory-budget",
+      "n_voxels": 8,
+      "normalisation": "per primary of beamlet j",
+      "persist_batches": true,
+      "threshold_rel": 0.0
+    },
+    "max_steps": 1012,
+    "max_steps_origin": "computed",
+    "mcs_mapping": {
+      "depth_fractions": [],
+      "fdm_domain_edge_mev": 300.0,
+      "fdm_extrapolated": false,
+      "mapping": "none (proton f_dM)",
+      "p1v1_eq_kinetic_energy_hi_mev": null,
+      "p1v1_eq_kinetic_energy_mev": null,
+      "proton_table_edge_mev": 4000.0
+    },
+    "n_batches": 4,
+    "n_histories": 16,
+    "physics": {
+      "delta_electrons": "local",
+      "e_cut_effective_mev": 2.0,
+      "e_cut_ion_mev_per_u": 2.0,
+      "e_cut_mev": 2.0,
+      "end_of_range_model": "default",
+      "end_of_range_model_effective": "point_v1",
+      "ls_effective": "off",
+      "ls_requested": "off",
+      "max_energy_loss_fraction": 0.02,
+      "max_rejection_attempts": 64,
+      "max_step_mm": 1.0,
+      "mcs_model": "differential_moliere",
+      "multiple_scattering": true,
+      "nuclear": false,
+      "range_alpha": 0.2,
+      "range_rho_f_mm": 0.1,
+      "scattering_E_s_mev": 15.0,
+      "short_step_fraction": 0.01,
+      "straggling": true,
+      "straggling_model": "bohr_gamma_v1",
+      "truncated_hinge_diagnostic": false
+    },
+    "precision": "float64",
+    "production": false,
+    "rng": {
+      "counter": "(history, genealogy id, block, purpose)",
+      "generator": "philox4x32-10",
+      "key": "seed low/high 32 bits",
+      "u01": "((w >> 8) + 0.5) * 2**-24"
+    },
+    "scattering_length_g_cm2": [
+      46.88050454803533
+    ],
+    "scoring": [
+      {
+        "name": "dose",
+        "origin_mm": [
+          -2.0,
+          -2.0,
+          0.0
+        ],
+        "shape": [
+          2,
+          2,
+          2
+        ],
+        "spacing_mm": [
+          2.0,
+          2.0,
+          2.0
+        ]
+      }
+    ],
+    "scoring_pieces": 7,
+    "seed": 11,
+    "source": {
+      "a": 1,
+      "beamlets_sha256": "c5fb062258c8e3707d6fc90506ec473179a312486fdd52325ee1a63a9b35c924",
+      "envelope": {
+        "e0_max_mev": 22.0,
+        "e0_min_mev": 20.0,
+        "e_cap_mev": 23.2,
+        "e_hi_mev": 23.2,
+        "e_lo_mev": 18.8,
+        "sigma_e_max_mev": 0.2,
+        "sigma_lat_max_mm": 0.5
+      },
+      "mass_mev": 938.27208816,
+      "n_beamlets": 2,
+      "n_histories_total": 16,
+      "projectile": "proton",
+      "type": "beamlets",
+      "z": 1
+    },
+    "stopping": {
+      "cache_dir": null,
+      "circular_rows": [],
+      "content_sha256": null,
+      "data_declared": [],
+      "data_used": [],
+      "decision": "0044",
+      "domain": {
+        "e_max_per_u": {
+          "alpha": 500.0,
+          "carbon12": 500.0,
+          "deuteron": 500.0,
+          "oxygen16": 500.0,
+          "proton": 500.0
+        },
+        "e_min_per_u": {
+          "alpha": 1.0,
+          "carbon12": 1.0,
+          "deuteron": 1.0,
+          "oxygen16": 1.0,
+          "proton": 1.0
+        },
+        "material_rule": "any ionmc.materials material (evidence: liquid water only)",
+        "species": [
+          "alpha",
+          "carbon12",
+          "deuteron",
+          "oxygen16",
+          "proton"
+        ]
+      },
+      "evidence_at_run": [
+        {
+          "graded_at_sha": null,
+          "plan": "validation/plans/v3-008-acceptance.md",
+          "row": null,
+          "spec_sha256": "3aa2d5b987c77afb228f4c015e579be7c9935fbbf1cfdb6accda44ccd9b9cc26",
+          "status": "as-graded:0043"
+        }
+      ],
+      "interpolation": "analytic on a log grid; range exact-loglog-quadrature-v1",
+      "kind": "analytic",
+      "model_id_effective": "bethe-ionmc-v1",
+      "model_id_requested": "bethe-ionmc-v1",
+      "options": {
+        "barkas": true,
+        "bloch": true,
+        "class": "BetheStoppingSource",
+        "effective_charge": true,
+        "effective_charge_model": "barkas-125",
+        "i_value": "material",
+        "ls": "off",
+        "ls_effective": "off",
+        "ls_requested": "off",
+        "mott": true,
+        "points_per_decade": 200,
+        "shell": true,
+        "source_name": "bethe"
+      },
+      "range_construction": "exact-loglog-quadrature-v1",
+      "range_start": "constant-S approximation a*E_min/S(E_min)",
+      "selected_by": "stopping_model",
+      "spec_sha256": "3aa2d5b987c77afb228f4c015e579be7c9935fbbf1cfdb6accda44ccd9b9cc26",
+      "species_transported": [
+        "proton"
+      ],
+      "version": "1"
+    },
+    "tables": {
+      "materials": [
+        {
+          "I_eV_effective": 78.0,
+          "I_eV_requested": 78.0,
+          "content_sha256": null,
+          "dataset_id": null,
+          "e_max_mev": 500.0,
+          "e_min_mev": 1.0,
+          "material": "water",
+          "material_sha256": "a31084e702cb614a25836280707ea4062973c9845c22e6848235b9a5bf58889f",
+          "metadata": {
+            "I_eV": 78.0,
+            "material": "water",
+            "material_density_g_cm3": 1.0,
+            "material_mass_fractions": {
+              "H": 0.11189834407236524,
+              "O": 0.8881016559276347
+            },
+            "material_source": "G4NistMaterialBuilder v11.4.2: G4_WATER; I and Sternheimer parameters as cited in module docstring",
+            "options": {
+              "barkas": true,
+              "bloch": true,
+              "effective_charge": true,
+              "mott": true,
+              "shell": true
+            },
+            "projectile": "proton",
+            "range_construction": "exact-loglog-quadrature-v1",
+            "source": "bethe",
+            "start_range": "constant-S approximation a*E_min/S(E_min)"
+          },
+          "projectile": "proton",
+          "range_construction": "exact-loglog-quadrature-v1",
+          "source": "bethe",
+          "source_sha256": null
+        }
+      ],
+      "n_e": 541,
+      "n_r": 3596,
+      "sha256": "fb18e5e56087c86425c6cddc6b99464e2df4339ab885643157f58e57691916e9",
+      "stopping_source": "bethe"
+    },
+    "tallies": null,
+    "unit_direction": null,
+    "unit_direction_status": "not-applicable: beamlets"
+  },
+  "effective_extra": {
+    "geometry_arrays": {
+      "density_g_cm3": null,
+      "material_index": "geometry__material_index"
+    },
+    "grid_convention": "origin = corner of voxel (0,0,0); C order [ix, iy, iz]; lengths in mm (decision 0037)",
+    "lookup_plan": [],
+    "materials": [
+      {
+        "I_eV_effective": 78.0,
+        "I_eV_requested": 78.0,
+        "density_g_cm3": 1.0,
+        "mass_fractions": {
+          "H": 0.11189834407236524,
+          "O": 0.8881016559276347
+        },
+        "name": "water",
+        "source": "G4NistMaterialBuilder v11.4.2: G4_WATER; I and Sternheimer parameters as cited in module docstring",
+        "sternheimer": {
+          "a": 0.09116,
+          "cbar": 3.5017,
+          "m": 3.4773,
+          "x0": 0.24,
+          "x1": 2.8004
+        }
+      }
+    ],
+    "profile_axis": 2,
+    "resolutions": [
+      {
+        "class": "derived",
+        "effective": [
+          "/geometry/origin_mm",
+          "/geometry/spacing_mm",
+          "/geometry/shape",
+          "/geometry/materials",
+          "/geometry/z_exit_mm"
+        ],
+        "reason": "",
+        "requested": [
+          "geometry"
+        ],
+        "row": "geometry-box",
+        "rule": "box-to-voxel"
+      },
+      {
+        "class": "equal",
+        "effective": [
+          "/scoring"
+        ],
+        "reason": "",
+        "requested": [
+          "scoring"
+        ],
+        "row": "scoring",
+        "rule": "equal"
+      },
+      {
+        "class": "equal",
+        "effective": [
+          "/stopping/model_id_requested",
+          "/stopping/model_id_effective"
+        ],
+        "reason": "",
+        "requested": [
+          "physics.stopping_model",
+          "physics.stopping"
+        ],
+        "row": "stopping-model",
+        "rule": "equal"
+      },
+      {
+        "class": "derived",
+        "effective": [
+          "/stopping/species_transported",
+          "/tables/materials"
+        ],
+        "reason": "",
+        "requested": [
+          "physics.nuclear",
+          "tallies"
+        ],
+        "row": "stopping-identity",
+        "rule": "deuteron-and-water-row"
+      },
+      {
+        "class": "derived",
+        "effective": [
+          "/physics/ls_requested",
+          "/physics/ls_effective"
+        ],
+        "reason": "",
+        "requested": [
+          "physics.stopping.options.ls"
+        ],
+        "row": "ls",
+        "rule": "ls-z1-off"
+      },
+      {
+        "class": "equal",
+        "effective": [
+          "/physics/nuclear",
+          "/physics/straggling",
+          "/physics/multiple_scattering",
+          "/physics/delta_electrons"
+        ],
+        "reason": "",
+        "requested": [
+          "physics.nuclear",
+          "physics.straggling",
+          "physics.multiple_scattering",
+          "physics.delta_electrons"
+        ],
+        "row": "physics-flags",
+        "rule": "equal"
+      },
+      {
+        "class": "equal",
+        "effective": [
+          "/physics/straggling_model"
+        ],
+        "reason": "",
+        "requested": [
+          "physics.straggling_model"
+        ],
+        "row": "straggling-model",
+        "rule": "equal"
+      },
+      {
+        "class": "equal",
+        "effective": [
+          "/physics/mcs_model"
+        ],
+        "reason": "",
+        "requested": [
+          "physics.mcs_model"
+        ],
+        "row": "mcs-model",
+        "rule": "equal"
+      },
+      {
+        "class": "unused",
+        "effective": [],
+        "reason": "",
+        "requested": [
+          "physics.mcs_mapping_eval"
+        ],
+        "row": "mcs-mapping",
+        "rule": "proton-has-no-mapping"
+      },
+      {
+        "class": "equal",
+        "effective": [
+          "/physics/e_cut_effective_mev"
+        ],
+        "reason": "",
+        "requested": [
+          "physics.e_cut_mev"
+        ],
+        "row": "e-cut",
+        "rule": "equal"
+      },
+      {
+        "class": "unused",
+        "effective": [],
+        "reason": "",
+        "requested": [
+          "physics.e_cut_ion_mev_per_u"
+        ],
+        "row": "e-cut-ion",
+        "rule": "proton-uses-total"
+      },
+      {
+        "class": "unused",
+        "effective": [],
+        "reason": "",
+        "requested": [
+          "physics.e_cut_deuteron_mev",
+          "physics.nuclear_table_id"
+        ],
+        "row": "nuclear-options",
+        "rule": "nuclear-off"
+      },
+      {
+        "class": "derived",
+        "effective": [
+          "/physics/end_of_range_model_effective"
+        ],
+        "reason": "",
+        "requested": [
+          "physics.end_of_range_model"
+        ],
+        "row": "end-of-range",
+        "rule": "default-by-z"
+      },
+      {
+        "class": "equal",
+        "effective": [
+          "/physics/max_step_mm",
+          "/physics/max_energy_loss_fraction",
+          "/physics/range_alpha",
+          "/physics/range_rho_f_mm",
+          "/physics/short_step_fraction",
+          "/physics/truncated_hinge_diagnostic"
+        ],
+        "reason": "",
+        "requested": [
+          "physics.max_step_mm",
+          "physics.max_energy_loss_fraction",
+          "physics.range_alpha",
+          "physics.range_rho_f_mm",
+          "physics.short_step_fraction",
+          "physics.truncated_hinge_diagnostic"
+        ],
+        "row": "physics-numerics",
+        "rule": "equal"
+      },
+      {
+        "class": "equal",
+        "effective": [
+          "/backend",
+          "/precision",
+          "/seed",
+          "/n_batches",
+          "/cpu_workers",
+          "/production"
+        ],
+        "reason": "",
+        "requested": [
+          "run.backend",
+          "run.precision",
+          "run.seed",
+          "run.n_batches",
+          "run.cpu_workers"
+        ],
+        "row": "run",
+        "rule": "equal"
+      },
+      {
+        "class": "derived",
+        "effective": [
+          "/max_steps",
+          "/max_steps_origin"
+        ],
+        "reason": "",
+        "requested": [
+          "run.max_steps"
+        ],
+        "row": "max-steps",
+        "rule": "computed"
+      },
+      {
+        "class": "unused",
+        "effective": [
+          "/chunk_histories"
+        ],
+        "reason": "",
+        "requested": [
+          "run.chunk_histories"
+        ],
+        "row": "chunk",
+        "rule": "python-backend"
+      },
+      {
+        "class": "requested-only",
+        "effective": [],
+        "reason": "",
+        "requested": [
+          "run.allow_invalid_result",
+          "run.worker_timeout_s",
+          "run.memory_budget_bytes"
+        ],
+        "row": "run-only",
+        "rule": "execution-option"
+      },
+      {
+        "class": "equal",
+        "effective": [],
+        "reason": "",
+        "requested": [
+          "diagnostics"
+        ],
+        "row": "diagnostics",
+        "rule": "arrays-present"
+      },
+      {
+        "class": "equal",
+        "effective": [],
+        "reason": "",
+        "requested": [
+          "tallies"
+        ],
+        "row": "tallies",
+        "rule": "in-channel-plan"
+      },
+      {
+        "class": "equal",
+        "effective": [],
+        "reason": "",
+        "requested": [
+          "lookups"
+        ],
+        "row": "lookups",
+        "rule": "in-channel-plan"
+      },
+      {
+        "class": "equal",
+        "effective": [
+          "/source/type",
+          "/source/projectile",
+          "/source/z",
+          "/source/a",
+          "/source/mass_mev",
+          "/source/n_beamlets",
+          "/source/n_histories_total",
+          "/source/envelope",
+          "/source/beamlets_sha256"
+        ],
+        "reason": "",
+        "requested": [
+          "source.type",
+          "source.projectile",
+          "source.beamlets[*].position_mm",
+          "source.beamlets[*].kinetic_energy_mev",
+          "source.beamlets[*].energy_sigma_mev",
+          "source.beamlets[*].lateral_sigma_mm",
+          "source.beamlets[*].n_histories",
+          "source.beamlets[*].weight",
+          "source.beamlets[*].label"
+        ],
+        "row": "beamlet-set",
+        "rule": "equal"
+      },
+      {
+        "class": "equal",
+        "effective": [
+          "/unit_direction",
+          "/unit_direction_status"
+        ],
+        "reason": "",
+        "requested": [
+          "source.beamlets[*].direction"
+        ],
+        "row": "beamlet-direction",
+        "rule": "not-applicable"
+      },
+      {
+        "class": "derived",
+        "effective": [
+          "/n_histories",
+          "/source/n_histories_total"
+        ],
+        "reason": "",
+        "requested": [
+          "run.n_histories"
+        ],
+        "row": "beamlet-histories",
+        "rule": "sum-of-beamlets"
+      },
+      {
+        "class": "equal",
+        "effective": [
+          "/influence/grid",
+          "/influence/n_voxels",
+          "/influence/threshold_rel",
+          "/influence/persist_batches"
+        ],
+        "reason": "",
+        "requested": [
+          "influence.grid",
+          "influence.threshold_rel",
+          "influence.persist_batches"
+        ],
+        "row": "influence",
+        "rule": "equal"
+      },
+      {
+        "class": "derived",
+        "effective": [
+          "/influence/group_size",
+          "/influence/group_size_origin"
+        ],
+        "reason": "",
+        "requested": [
+          "influence.group_size"
+        ],
+        "row": "influence-group",
+        "rule": "memory-budget"
+      }
+    ],
+    "resolutions_status": "computed: contract.reconcile(requested, effective)"
+  },
+  "files": {
+    "arrays.npz": {
+      "sha256": "16c797579485bd1cbf58085a4ed293cfa83e7f8b2508692ea912a9c6e47d782b",
+      "size": 12749
+    },
+    "report.md": {
+      "sha256": "30829d33c1fce07a8e6c64479265483a92ec55a7ed070251112a32ccd52dbc8d",
+      "size": 12092
+    }
+  },
+  "influence": {
+    "batches": {
+      "status": "persisted"
+    },
+    "discarded": {
+      "max_fraction": {
+        "units": "1",
+        "value": 0.0
+      },
+      "n_beamlets_with_discards": 0,
+      "per_beamlet": "influence__discarded_* arrays (NaN fraction where the mask is false)",
+      "total_count": 0
+    },
+    "grid": "dose",
+    "group_size": 2,
+    "group_size_origin": "memory-budget",
+    "mass_source": "ionmc.scoring.voxel_mass_g (exact overlap integral of the geometry density)",
+    "n_batches": 4,
+    "n_voxels": 8,
+    "nnz": 4,
+    "normalisation": "per primary of beamlet j",
+    "persist_batches": true,
+    "representation": "csc-by-beamlet",
+    "shape": [
+      2,
+      2,
+      2
+    ],
+    "threshold_rel": 0.0,
+    "units": "MeV and Gy per primary of beamlet j"
+  },
+  "input_manifest": {
+    "base_dir": {
+      "reason": "constructed in process",
+      "status": "unavailable"
+    },
+    "config_file": {
+      "reason": "constructed in process",
+      "status": "unavailable"
+    },
+    "config_sha256": "4a0a2f075e8cdd022cfea682adf64015557eb593b4995afd4d0ac498d3ef6612",
+    "files": [],
+    "source": "api"
+  },
+  "kind": "influence",
+  "provenance": {
+    "code": {
+      "git_commit": null,
+      "git_dirty": null,
+      "ionmc_version": "0.1.0.dev0",
+      "package_tree_oid": "0123456789abcdef0123456789abcdef01234567",
+      "reason": "synthetic golden fixture: not produced by a code version",
+      "source": "unavailable",
+      "status": "unknown"
+    },
+    "data": {
+      "lookups": [],
+      "nuclear": null,
+      "stopping_content_sha256": null,
+      "stopping_data_used": [],
+      "table_materials": [
+        {
+          "I_eV_effective": 78.0,
+          "I_eV_requested": 78.0,
+          "content_sha256": null,
+          "dataset_id": null,
+          "e_max_mev": 500.0,
+          "e_min_mev": 1.0,
+          "material": "water",
+          "material_sha256": "a31084e702cb614a25836280707ea4062973c9845c22e6848235b9a5bf58889f",
+          "metadata": {
+            "I_eV": 78.0,
+            "material": "water",
+            "material_density_g_cm3": 1.0,
+            "material_mass_fractions": {
+              "H": 0.11189834407236524,
+              "O": 0.8881016559276347
+            },
+            "material_source": "G4NistMaterialBuilder v11.4.2: G4_WATER; I and Sternheimer parameters as cited in module docstring",
+            "options": {
+              "barkas": true,
+              "bloch": true,
+              "effective_charge": true,
+              "mott": true,
+              "shell": true
+            },
+            "projectile": "proton",
+            "range_construction": "exact-loglog-quadrature-v1",
+            "source": "bethe",
+            "start_range": "constant-S approximation a*E_min/S(E_min)"
+          },
+          "projectile": "proton",
+          "range_construction": "exact-loglog-quadrature-v1",
+          "source": "bethe",
+          "source_sha256": null
+        }
+      ],
+      "table_sha256": "fb18e5e56087c86425c6cddc6b99464e2df4339ab885643157f58e57691916e9",
+      "table_stopping_source": "bethe"
+    },
+    "environment": {
+      "numpy_version": "0",
+      "platform": "synthetic-golden-fixture",
+      "python_version": "3.12.0",
+      "warp_devices": [],
+      "warp_error": null,
+      "warp_version": null
+    },
+    "models": {
+      "delta_electrons": "local",
+      "end_of_range_model": "point_v1",
+      "evidence_at_run": [
+        {
+          "graded_at_sha": null,
+          "plan": "validation/plans/v3-008-acceptance.md",
+          "row": null,
+          "spec_sha256": "3aa2d5b987c77afb228f4c015e579be7c9935fbbf1cfdb6accda44ccd9b9cc26",
+          "status": "as-graded:0043"
+        }
+      ],
+      "mcs_model": "differential_moliere",
+      "nuclear_table_id": null,
+      "stopping_model_id_effective": "bethe-ionmc-v1",
+      "stopping_spec_sha256": "3aa2d5b987c77afb228f4c015e579be7c9935fbbf1cfdb6accda44ccd9b9cc26",
+      "stopping_version": "1",
+      "straggling_model": "bohr_gamma_v1"
+    }
+  },
+  "requested": {
+    "diagnostics": {
+      "escape_records": false,
+      "trace_histories": 0,
+      "track_end_positions": false
+    },
+    "geometry": {
+      "lower_mm": [
+        -2.0,
+        -2.0,
+        0.0
+      ],
+      "material": "water",
+      "size_mm": [
+        4.0,
+        4.0,
+        8.0
+      ],
+      "type": "box"
+    },
+    "influence": {
+      "grid": "dose",
+      "group_size": null,
+      "persist_batches": true,
+      "threshold_rel": 0.0
+    },
+    "lookups": [],
+    "materials": [
+      {
+        "name": "water"
+      }
+    ],
+    "physics": {
+      "delta_electrons": "local",
+      "e_cut_deuteron_mev": 4.0,
+      "e_cut_ion_mev_per_u": 2.0,
+      "e_cut_mev": 2.0,
+      "end_of_range_model": "default",
+      "max_energy_loss_fraction": 0.02,
+      "max_step_mm": 1.0,
+      "mcs_mapping_eval": "table",
+      "mcs_model": "differential_moliere",
+      "multiple_scattering": true,
+      "nuclear": false,
+      "nuclear_table_id": null,
+      "range_alpha": 0.2,
+      "range_rho_f_mm": 0.1,
+      "short_step_fraction": 0.01,
+      "stopping_model": "bethe-ionmc-v1",
+      "straggling": true,
+      "straggling_model": "bohr_gamma_v1",
+      "truncated_hinge_diagnostic": false
+    },
+    "run": {
+      "allow_invalid_result": false,
+      "backend": "python",
+      "chunk_histories": 262144,
+      "cpu_workers": 1,
+      "max_steps": null,
+      "memory_budget_bytes": 2147483648,
+      "n_batches": 4,
+      "n_histories": null,
+      "precision": "float64",
+      "seed": 11,
+      "worker_timeout_s": null
+    },
+    "schema": "ionmc.config",
+    "schema_version": "1.0",
+    "scoring": [
+      {
+        "name": "dose",
+        "origin_mm": [
+          -2.0,
+          -2.0,
+          0.0
+        ],
+        "shape": [
+          2,
+          2,
+          2
+        ],
+        "spacing_mm": [
+          2.0,
+          2.0,
+          2.0
+        ]
+      }
+    ],
+    "source": {
+      "beamlets": [
+        {
+          "direction": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "energy_sigma_mev": 0.2,
+          "kinetic_energy_mev": 20.0,
+          "label": "spot-a",
+          "lateral_sigma_mm": 0.5,
+          "n_histories": 8,
+          "position_mm": [
+            -1.0,
+            -1.0,
+            -5.0
+          ],
+          "weight": 1.5
+        },
+        {
+          "direction": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "energy_sigma_mev": 0.2,
+          "kinetic_energy_mev": 22.0,
+          "label": "spot-b",
+          "lateral_sigma_mm": 0.5,
+          "n_histories": 8,
+          "position_mm": [
+            1.0,
+            1.0,
+            -5.0
+          ],
+          "weight": null
+        }
+      ],
+      "projectile": "proton",
+      "type": "beamlets"
+    },
+    "tallies": []
+  },
+  "run": {
+    "backend": "python",
+    "cache_dir": null,
+    "cache_dir_source": "not-used",
+    "chunk_histories": 262144,
+    "cpu_workers": 1,
+    "device": "python (float64)",
+    "histories_per_batch": 4,
+    "n_batches": 4,
+    "n_histories": 16,
+    "output_path": "golden",
+    "precision": "float64",
+    "production": false,
+    "rng": {
+      "counter": "(history, genealogy id, block, purpose)",
+      "generator": "philox4x32-10",
+      "key": "seed low/high 32 bits",
+      "u01": "((w >> 8) + 0.5) * 2**-24"
+    },
+    "seed": 11,
+    "timings": {
+      "deterministic": false,
+      "values_s": {
+        "total": 0.1
+      }
+    }
+  },
+  "schema": "ionmc.result",
+  "schema_version": "1.1",
+  "statistics": {
+    "batch_arrays": {
+      "status": "persisted"
+    },
+    "defined_mask": "positive mean energy and positive voxel mass",
+    "grids": [
+      {
+        "dose_max_gy": {
+          "units": "Gy",
+          "value": 7.36784034899121e-08
+        },
+        "energy_total_mev": {
+          "units": "MeV",
+          "value": 11.104784171737265
+        },
+        "low_batch_count": true,
+        "n_defined_voxels": 4,
+        "n_sparse_voxels": 0,
+        "name": "dose",
+        "relative_uncertainty_max": {
+          "units": "1",
+          "value": 0.19641344201713584
+        },
+        "shape": [
+          2,
+          2,
+          2
+        ],
+        "valid": true
+      }
+    ],
+    "normalisation": "per primary history",
+    "quantity_batch_arrays": {
+      "reason": "the result has no tally quantities",
+      "status": "not-persisted"
+    },
+    "sparse_mask": "defined voxels with fewer than B/2 nonzero batches",
+    "uncertainty": "batch standard error of the mean over B batches (history h in batch h mod B); ratio quantities by the delta method (decision 0040)"
+  },
+  "units": {
+    "counts": "count",
+    "density": "g/cm3",
+    "dimensionless": "1",
+    "dose": "Gy",
+    "energy": "MeV",
+    "fluence": "mm^-2",
+    "length": "mm",
+    "let": "keV/um",
+    "mask": "bool",
+    "mass": "g"
+  },
+  "valid": true
+}
