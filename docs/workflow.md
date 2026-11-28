@@ -124,7 +124,7 @@ with tier 1 alone.
 
 A beamlet set is run, verified and read like any configuration; the new parts are the `[source] type = "beamlets"`
 table, the optional `[influence]` table and the planning helpers. The tables are defined in the
-[configuration reference](configuration/index.md#sourcebeamlets); the arrays and blocks in the
+[configuration reference](configuration/index.md#beamlet-sources); the arrays and blocks in the
 [format reference](results/format.md#schema-11-influence-bundles).
 
 ```toml
@@ -161,7 +161,11 @@ Load the bundle and form plan dose and uncertainty. SciPy is not a dependency; t
 wrapped without a copy (see
 [reading an influence bundle with SciPy](results/format.md#reading-an-influence-bundle-with-scipy)).
 `ionmc.InfluenceMatrix` is the numpy-only container of the same matrix (the writer builds it from the exact sparse
-accumulations of the run, and `Simulation.influence_columns` returns one); its methods
+accumulations of the run, and `Simulation.influence_columns` returns one). `InfluenceMatrix.from_loaded(loaded)`
+rebuilds it exactly from a loaded `kind = "influence"` bundle (`results.load`): the `influence__*` arrays, the
+`beamlet__histories`, `beamlet__weights` and `beamlet__weights_defined` arrays, the labels of
+`requested.source.beamlets` and the `influence` block; the arrays are the read-only arrays of the loaded result (no
+copy), and any other bundle kind is refused with `UnsupportedCombinationError`. Its methods
 `plan_dose(weights=None)` and `plan_uncertainty(weights=None)` use the stored beamlet weights when `weights` is
 `None` (an undefined stored weight is an error) or an explicit finite non-negative vector of length J.
 `plan_dose` is the sum of `x_j D[:, j]` in Gy; `plan_uncertainty` is `sqrt(sum_j x_j^2 sigma_vj^2)` without a
@@ -169,13 +173,15 @@ covariance term, because the beamlets use disjoint counter ranges and are indepe
 threshold are excluded from both; the omitted variance of column j is `influence__discarded_var_gy2[j]`.
 
 ```python
+BUNDLE = "results/beamlets"  # a directory written by `ionmc run` (kind = "influence")
 import numpy as np
-from ionmc import results
+from ionmc import InfluenceMatrix, results
 
-loaded = results.load("results/beamlets")          # tier 1; raises ResultFormatError on any defect
-a, doc = loaded.arrays, loaded.doc
-n_vox, n_j = doc["influence"]["n_voxels"], doc["beamlets"]["n_beamlets"]
-x = a["influence__weights"]                       # stored planning weights; influence__weights_defined marks them
+loaded = results.load(BUNDLE)  # tier 1; raises ResultFormatError on any defect
+m = InfluenceMatrix.from_loaded(loaded)  # the persisted matrix, bitwise
+weights = np.ones(m.n_beamlets)  # explicit planning weights (or the stored m.weights)
+dose = m.plan_dose(weights)  # Gy per voxel of the influence grid, length m.n_voxels
+sigma = m.plan_uncertainty(weights)  # Gy, independent beamlets, no covariance term
 ```
 
 The configuration is reconstructed from the bundle as for a pencil run (section 8), from `requested`: for a derived

@@ -124,14 +124,16 @@ with the bundle written.
 ## Beamlet runs and influence bundles
 
 The commands are the same for a beamlet source (`[source] type = "beamlets"`, see the
-[configuration reference](configuration/index.md#sourcebeamlets)); the exit codes are unchanged. The bundle has
+[configuration reference](configuration/index.md#beamlet-sources)); the exit codes are unchanged. The bundle has
 `kind = "influence"` when the configuration has an `[influence]` table and `kind = "transport"` otherwise (a
 composite spot-list run); both are schema 1.1 ([format](results/format.md#schema-11-influence-bundles)).
 
 - `ionmc check` on a beamlet configuration prints the effective summary. When `[run] n_histories` is absent it is
   derived as the sum of the beamlet histories
   ([configuration](configuration/index.md#run-n_histories-for-a-beamlet-source)).
-- `ionmc run` writes the bundle with the arrays `influence__*` and `beamlet__*`, the beamlet report and the plots
+- `ionmc run` writes the bundle with the `beamlet__*` arrays (always) and, when the configuration has an
+  `[influence]` table, also the `influence__*` arrays (a composite beamlet run without `[influence]` writes only
+  `beamlet__*`), the beamlet report and the plots
   below. The previous-bundle and `valid = false` rules are those of [run](#run).
 - `ionmc verify DIR` applies tier 1, including the tier-1 bindings of the influence arrays (the CSC structure, the
   per-beamlet energy closure and the thresholded composite identity, see
@@ -160,7 +162,7 @@ A malformed spot file is a `ConfigError` and exits 2 with `error: ConfigError: .
 file differs from the one in the configuration; the file is larger than 1 MiB or has more than 4 097 lines; a symbolic
 link or a file that is not a regular file; the file changed while it was read; not valid UTF-8;
 `line 1: the header must be exactly` followed by the fixed header of the
-[configuration reference](configuration/index.md#sourcebeamlets);
+[configuration reference](configuration/index.md#beamlet-sources);
 `line N: carriage returns are not allowed`; `line N: empty line`; a wrong field count or an invalid beamlet.
 
 ### Capability refusals (exit 4)

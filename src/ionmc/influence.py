@@ -39,13 +39,17 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from numpy.typing import NDArray
 
+from ionmc.errors import UnsupportedCombinationError
 from ionmc.scoring import MEV_PER_G_TO_GY, reduce_batches
 from ionmc.transport.tally import QUANTUM_MEV, BeamletRaw
+
+if TYPE_CHECKING:
+    from ionmc.results import LoadedResult
 
 __all__ = ["InfluenceMatrix"]
 
@@ -359,6 +363,61 @@ class InfluenceMatrix:
             threshold_rel=float(threshold_rel),
             n_batches=int(n_batches),
             batches="persisted" if persist_batches else "not-persisted",
+        )
+
+    @classmethod
+    def from_loaded(cls, loaded: LoadedResult) -> InfluenceMatrix:
+        """Rehydrate the matrix of a loaded ``kind = "influence"`` bundle (schema 1.1), exactly.
+
+        Every field is the persisted value: the ``influence__*`` arrays (CSC structure, energies,
+        doses, standard errors, batch values when ``influence.batches.status`` is ``persisted``
+        else None with ``batches = "not-persisted"``, the discarded accounting including the NaN
+        fraction and its mask, the in-grid energy), ``beamlet__histories`` and
+        ``beamlet__weights`` / ``beamlet__weights_defined`` (a masked weight is exactly 0.0), the
+        labels of ``requested.source.beamlets`` and the ``influence`` block (grid, shape,
+        ``threshold_rel``, ``n_batches``). The arrays are the read-only arrays of ``loaded`` (no
+        copy); the constructor re-checks the canonical form. Refuses any other document kind with
+        ``UnsupportedCombinationError``."""
+        doc, arr = loaded.doc, loaded.arrays
+        kind = doc.get("kind")
+        if kind != "influence" or "influence" not in doc:
+            raise UnsupportedCombinationError(
+                f"InfluenceMatrix.from_loaded needs a bundle of kind 'influence', got kind={kind!r}"
+            )
+        blk = doc["influence"]
+
+        def i(name: str) -> Any:
+            return arr[f"influence__{name}"]
+
+        persisted = blk["batches"]["status"] == "persisted"
+        shape = blk["shape"]
+        return cls(
+            grid_name=str(blk["grid"]),
+            grid_shape=(int(shape[0]), int(shape[1]), int(shape[2])),
+            indptr=i("indptr"),
+            voxel=i("voxel"),
+            energy_mev=i("energy_mev"),
+            energy_std_mev=i("energy_std_mev"),
+            dose_gy=i("dose_gy"),
+            dose_std_gy=i("dose_std_gy"),
+            n_nonzero_batches=i("n_nonzero_batches"),
+            defined=i("defined"),
+            sparse=i("sparse"),
+            batch_energy_mev=i("batch_energy_mev") if persisted else None,
+            discarded_energy_mev=i("discarded_energy_mev"),
+            discarded_fraction=i("discarded_fraction"),
+            discarded_fraction_defined=i("discarded_fraction_defined"),
+            discarded_count=i("discarded_count"),
+            discarded_max_dose_gy=i("discarded_max_dose_gy"),
+            discarded_var_gy2=i("discarded_var_gy2"),
+            in_grid_energy_mev=i("in_grid_energy_mev"),
+            histories_per_beamlet=arr["beamlet__histories"],
+            weights=arr["beamlet__weights"],
+            weights_defined=arr["beamlet__weights_defined"],
+            labels=tuple(b["label"] for b in doc["requested"]["source"]["beamlets"]),
+            threshold_rel=float(blk["threshold_rel"]),
+            n_batches=int(blk["n_batches"]),
+            batches="persisted" if persisted else "not-persisted",
         )
 
     @classmethod

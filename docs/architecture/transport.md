@@ -659,7 +659,7 @@ compares them: discrete columns exactly, continuous columns within rtol = atol =
 
 A `BeamletSet` (`ionmc.sources`: `Beamlet`, `BeamletSet`) is a composite source of J beamlets with
 history counts `n_j`; `InfluenceOptions` (`ionmc.config`) asks for the dose influence matrix on one scoring grid
-(decision 0046). The user-facing tables are in the [configuration reference](../configuration/index.md#sourcebeamlets),
+(decision 0046). The user-facing tables are in the [configuration reference](../configuration/index.md#beamlet-sources),
 the bundle in the [format reference](../results/format.md#schema-11-influence-bundles).
 
 - **Beamlet id.** The beamlet of history `h` is found by bisection on the offsets `s_j = sum_(i<j) n_i`:

@@ -396,3 +396,53 @@ def test_discarded_fraction_defined_must_be_finite_and_in_unit_interval() -> Non
     )
     assert good.discarded_fraction_defined.all()
     assert not m.discarded_fraction_defined.any() and np.isnan(m.discarded_fraction).all()
+
+
+# ---- from_loaded: public rehydration of a persisted bundle ------------------------------
+
+_FIELDS = tuple(f.name for f in dataclasses.fields(InfluenceMatrix))
+
+
+def _same(a: Any, b: Any, name: str) -> None:
+    if isinstance(a, np.ndarray):
+        assert isinstance(b, np.ndarray) and a.dtype == b.dtype and a.shape == b.shape, name
+        assert a.tobytes() == b.tobytes(), name  # bitwise, NaN included
+    else:
+        assert a == b and type(a) is type(b), name
+
+
+@pytest.mark.parametrize(
+    ("tau", "persist"), [(0.0, True), (1e-2, True), (0.0, False), (1e-2, False)]
+)
+def test_from_loaded_equals_the_in_memory_matrix_bitwise(
+    base: Result, tmp_path: Any, tau: float, persist: bool
+) -> None:
+    from ionmc import results
+
+    cfg = dataclasses.replace(
+        base.requested_config,
+        influence=InfluenceOptions("dose", threshold_rel=tau, persist_batches=persist),
+    )
+    res = Simulation(cfg).run()
+    results.save(res, tmp_path / "b")
+    loaded = results.load(tmp_path / "b")
+    got = InfluenceMatrix.from_loaded(loaded)
+    want = build(res, tau, persist)
+    for name in _FIELDS:
+        _same(getattr(got, name), getattr(want, name), name)
+    assert (got.batch_energy_mev is None) == (not persist)
+    w = np.array([1.5, 0.25, 2.0, 0.5])[: want.n_beamlets]
+    assert got.plan_dose(w).tobytes() == want.plan_dose(w).tobytes()
+    assert got.plan_uncertainty(w).tobytes() == want.plan_uncertainty(w).tobytes()
+    # zero-copy: the arrays are the loaded (read-only) arrays themselves
+    assert got.voxel is loaded.arrays["influence__voxel"]
+
+
+def test_from_loaded_refuses_a_bundle_without_influence(base: Result, tmp_path: Any) -> None:
+    from ionmc import results
+    from ionmc.errors import UnsupportedCombinationError
+
+    res = Simulation(dataclasses.replace(base.requested_config, influence=None)).run()
+    results.save(res, tmp_path / "t")
+    with pytest.raises(UnsupportedCombinationError, match="kind"):
+        InfluenceMatrix.from_loaded(results.load(tmp_path / "t"))
