@@ -6,9 +6,10 @@ Run from the repository root with the project environment::
 
 It transports a tiny beamlet set (2 beamlets x 8 histories, python backend, float64, a 2 x 2 x 2
 influence grid, threshold 0) and stores the resulting ``ionmc.result/1.1`` bundle (``kind =
-"influence"``) as ``golden/``: ``result.json``, ``report.md`` and ``arrays/<member>.npy`` (one
-small file per catalogue array). The compressed ``arrays.npz`` is NOT committed: the test assembles
-it with ``ionmc.results.write_npz`` from the ``.npy`` files (the pattern of V3-006). The bundle is
+"influence"``) as ``golden/``: ``result.json``, ``report.md``, ``plots/*.svg`` and
+``arrays/<member>.npy`` (one small file per catalogue array). The compressed
+``arrays.npz`` is NOT committed: the test assembles it with
+``ionmc.results.write_npz`` from the ``.npy`` files (the pattern of V3-006). The bundle is
 written with ``zlib_level = 0`` and fixed synthetic code and environment records, so a
 regeneration on another machine gives the same bytes. Not a clinical claim.
 """
@@ -96,6 +97,8 @@ def build(out: Path = OUT) -> Path:
             out.mkdir(parents=True)
             for name in ("result.json", "report.md"):
                 shutil.copyfile(bundle / name, out / name)
+            if (bundle / "plots").is_dir():  # the S6 per-beamlet and grid plots
+                shutil.copytree(bundle / "plots", out / "plots")
             (out / "arrays").mkdir()
             with zipfile.ZipFile(bundle / "arrays.npz") as zf:
                 for info in zf.infolist():

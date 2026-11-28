@@ -194,12 +194,8 @@ def _lateral_axis(axis: int) -> int:
 def render_plots(doc: Doc, arrays: Arrays) -> dict[str, str]:
     """``{"plots/<safe>.svg": svg text}`` for every grid (depth dose with a 1-sigma band,
     depth-integrated energy, one lateral profile at the depth of maximum) and every LET tally."""
-    if _is_beamlet(doc):
-        from ionmc.errors import UnsupportedCombinationError
-
-        raise UnsupportedCombinationError(
-            "plots of a beamlet-set result are not available yet (V3-007 S6)"
-        )
+    bl = _is_beamlet(doc)
+    bl_note = "; profile axis taken from beamlet 0" if bl else ""
     axis = int(doc["effective_extra"]["profile_axis"])
     lat = _lateral_axis(axis)
     ax_name, lat_name = _AXES[axis], _AXES[lat]
@@ -235,8 +231,9 @@ def render_plots(doc: Doc, arrays: Arrays) -> dict[str, str]:
         s = np.where(defined, std, np.nan)
         d_line = _line_through(d, where, axis)
         s_line = _line_through(s, where, axis)
+        cap = f"{loc}; band = +-1 standard error{bl_note}"
         fig = svg.Figure(f"Depth dose profile, grid {g}", f"{ax_name} (mm), profile axis",
-                         "dose per history (Gy)", f"{loc}; band = +-1 standard error")  # fmt: skip
+                         "dose per history (Gy)", cap)  # fmt: skip
         fig.band(z, d_line - s_line, d_line + s_line)  # the actual +-1 SE band, never clipped
         fig.line("dose", z, d_line)
         put(f"dose__{gs}", fig.render())
@@ -245,14 +242,14 @@ def render_plots(doc: Doc, arrays: Arrays) -> dict[str, str]:
         e_prof = np.asarray(energy, dtype=np.float64).sum(axis=others)
         fig = svg.Figure(f"Depth-integrated energy profile, grid {g}",
                          f"{ax_name} (mm), profile axis", "energy per history (MeV)",
-                         "sum over the two lateral axes")  # fmt: skip
+                         f"sum over the two lateral axes{bl_note}")  # fmt: skip
         fig.line("energy", z, e_prof)
         put(f"energy__{gs}", fig.render())
 
         y = _coords(sc, lat)
         l_d = _line_through(d, where, lat)
         l_s = _line_through(s, where, lat)
-        note = f"along {lat_name} at the depth of maximum dose; band = +-1 standard error"
+        note = f"along {lat_name} at the depth of maximum dose; band = +-1 standard error{bl_note}"
         fig = svg.Figure(
             f"Lateral dose profile, grid {g}", f"{lat_name} (mm)", "dose per history (Gy)", note
         )
@@ -279,7 +276,31 @@ def render_plots(doc: Doc, arrays: Arrays) -> dict[str, str]:
             )
             fig.line(str(o["quantity"]), z, _line_through(vals, where, axis))
             put(f"let__{gs}__{_quantity_safe(doc, g, qi)}", fig.render())
+    if bl and doc.get("influence"):
+        _beamlet_plots(doc, arrays, put)
     return out
+
+
+def _beamlet_plots(doc: Doc, arrays: Arrays, put: Any) -> None:
+    """Per-beamlet nnz and discarded fraction against the beamlet index (V3-007 S6); an undefined
+    fraction (no deposition in the influence grid) is a gap, as the caption says."""
+    ptr = _find(doc, arrays, "influence", None, "indptr")
+    frac = _find(doc, arrays, "influence", None, "discarded_fraction")
+    fdef = _find(doc, arrays, "influence", None, "discarded_fraction_defined")
+    if ptr is None or frac is None or fdef is None:
+        return
+    idx = np.arange(len(ptr) - 1, dtype=np.float64)
+    nnz = np.diff(np.asarray(ptr, dtype=np.int64)).astype(np.float64)
+    fig = svg.Figure("Stored entries per beamlet", "beamlet index", "entries (nnz)",
+                     "column length of the influence matrix")  # fmt: skip
+    fig.line("nnz", idx, nnz)
+    put("influence_nnz", fig.render())
+    y = np.where(np.asarray(fdef, dtype=bool), np.asarray(frac, dtype=np.float64), np.nan)
+    gap_note = "undefined fractions (no deposition in the influence grid) are gaps"
+    fig = svg.Figure("Discarded fraction per beamlet", "beamlet index", "discarded fraction",
+                     gap_note)  # fmt: skip
+    fig.line("discarded fraction", idx, y)
+    put("influence_discarded_fraction", fig.render())
 
 
 # ---------------------------------------------------------------------------------------------
@@ -615,9 +636,27 @@ def _is_beamlet(doc: Doc) -> bool:
     return isinstance(src, Mapping) and src.get("type") == "beamlets"
 
 
+UNDEFINED_FRACTION = "undefined (no deposition in the influence grid)"
+UNDEFINED_UNCERTAINTY = "undefined (no entries)"
+MEDIAN_UNC_HEADER = "median relative uncertainty (entries >= 50 % of max)"
+
+
+def _median_relative_uncertainty(
+    dose: np.ndarray[Any, Any], std: np.ndarray[Any, Any], defined: np.ndarray[Any, Any]
+) -> float | None:
+    """Median of std / dose over the defined entries of one column whose dose is at least 50 %
+    of the column maximum; None when the column has no such entry."""
+    ok = np.asarray(defined, dtype=bool) & np.isfinite(dose) & (dose > 0.0)
+    if not bool(ok.any()):
+        return None
+    top = float(np.max(dose[ok]))
+    sel = ok & (dose >= 0.5 * top)
+    return float(np.median(std[sel] / dose[sel]))
+
+
 def _beamlets(doc: Doc, arrays: Arrays) -> list[str]:
-    """Beamlet table and influence summary (V3-007 S5 minimal renderer; S6 adds the plots and the
-    uncertainty columns)."""
+    """Beamlet table, threshold line and discarded summary of a schema-1.1 beamlet bundle (V3-007
+    S5 and S6)."""
     b = doc["beamlets"]
     out = ["## Beamlet set", ""]
     out.append(f"- beamlets: {b['n_beamlets']}; histories in total: {b['n_histories_total']}")
@@ -628,22 +667,46 @@ def _beamlets(doc: Doc, arrays: Arrays) -> list[str]:
     ptr = _find(doc, arrays, "influence", None, "indptr") if inf else None
     frac = _find(doc, arrays, "influence", None, "discarded_fraction") if inf else None
     fdef = _find(doc, arrays, "influence", None, "discarded_fraction_defined") if inf else None
+    dose = _find(doc, arrays, "influence", None, "dose_gy") if inf else None
+    dstd = _find(doc, arrays, "influence", None, "dose_std_gy") if inf else None
+    defd = _find(doc, arrays, "influence", None, "defined") if inf else None
     head = ["id", "label", "E MeV", "position mm", "n_histories", "weight"]
     if inf:
-        head += ["nnz", "discarded fraction"]
+        head += [
+            "nnz",
+            "discarded fraction",
+            "median relative uncertainty (entries >= 50 % of max)",
+        ]
     rows = []
     for j, r in enumerate(b["rows"]):
         weight = "undefined" if r["weight"] is None else _f(r["weight"])
         row: list[Any] = [j, r["label"] or "-", _f(r["kinetic_energy_mev"]),
                           _f(r["position_mm"]), r["n_histories"], weight]  # fmt: skip
         if inf and ptr is not None and frac is not None and fdef is not None:
-            row += [int(ptr[j + 1] - ptr[j]),
-                    _f(float(frac[j])) if bool(fdef[j])
-                    else "undefined (no deposition in the influence grid)"]  # fmt: skip
+            lo, hi = int(ptr[j]), int(ptr[j + 1])
+            med = None
+            if dose is not None and dstd is not None and defd is not None:
+                med = _median_relative_uncertainty(dose[lo:hi], dstd[lo:hi], defd[lo:hi])
+            row += [hi - lo,
+                    _f(float(frac[j])) if bool(fdef[j]) else UNDEFINED_FRACTION,
+                    UNDEFINED_UNCERTAINTY if med is None else _f(med)]  # fmt: skip
         rows.append(row)
     out += ["", *_table(head, rows), ""]
     if inf:
         out += ["## Influence matrix", ""]
+        out.append(
+            f"- threshold line: threshold_rel = {_f(inf['threshold_rel'])}: entries with a dose "
+            "below threshold_rel times the column maximum dose are dropped from each column "
+            "(0 keeps every nonzero entry); dropped entries are accounted per beamlet"
+        )
+        d = inf["discarded"]
+        mf = d["max_fraction"]
+        top = _f(mf) if mf.get("value") is None else _f(mf["value"])
+        out.append(
+            f"- discarded summary: beamlets with discards {_f(d['n_beamlets_with_discards'])}, "
+            f"discarded entries in total {_f(d['total_count'])}, "
+            f"largest discarded fraction {top}"
+        )
         for k in ("grid", "shape", "representation", "units", "normalisation", "threshold_rel",
                   "group_size", "group_size_origin", "persist_batches", "batches", "nnz",
                   "discarded", "mass_source"):  # fmt: skip
@@ -666,10 +729,10 @@ def render_beamlet_report(doc: Doc, arrays: Arrays) -> str:
 
 
 def render_all(doc: Doc, arrays: Arrays) -> dict[str, str]:
-    """Every derived file of a bundle: ``report.md`` and ``plots/*.svg``. A beamlet bundle gets
-    the minimal report only; its plots are V3-007 S6 (``render_plots`` refuses naming S6)."""
+    """Every derived file of a bundle: ``report.md`` and ``plots/*.svg`` (a beamlet bundle has the
+    beamlet report and, with an influence matrix, the two per-beamlet plots as well)."""
     if _is_beamlet(doc):
-        return {"report.md": render_beamlet_report(doc, arrays)}
+        return {"report.md": render_beamlet_report(doc, arrays), **render_plots(doc, arrays)}
     return {"report.md": render_report(doc, arrays), **render_plots(doc, arrays)}
 
 

@@ -55,6 +55,7 @@ from ionmc import provenance as prov
 from ionmc import report as report_mod
 from ionmc.config import SimulationConfig, validate
 from ionmc.configio import (
+    SPOTS_ROLE,
     ConfigError,
     DatasetError,
     InputManifest,
@@ -63,6 +64,7 @@ from ionmc.configio import (
     manifest_for_api_config,
     reader_item_sha256s,
     sha256_canonical,
+    spots_item_sha256,
     to_dict,
     validate_dict_structure,
 )
@@ -2601,8 +2603,21 @@ def _check_manifest_binding(doc: dict[str, Any]) -> None:
     files = m["files"]
     roles = [f["role"] for f in files]
     _need(len(set(roles)) == len(roles), "input_manifest.files repeats a role")
+    implied = sorted(r for r, _ in recs)
+    if SPOTS_ROLE in roles:  # a spot file (V3-007 S6): only a beamlet source, bound by its table
+        _need(
+            req["source"].get("type") == "beamlets",
+            "input_manifest has a spots entry but the requested source is not a beamlet set",
+        )
+        sf = next(f for f in files if f["role"] == SPOTS_ROLE)
+        beams = _beamlet_rows(doc)
+        table_sha = canonical_table_sha256(canonical_table_of(beams), [b.label for b in beams])
+        _need(
+            sf["content_sha256"] == table_sha, "spots entry: content digest differs from the table"
+        )
+        implied = sorted([*implied, SPOTS_ROLE])
     _need(
-        sorted(roles) == sorted(r for r, _ in recs),
+        sorted(roles) == implied,
         f"input_manifest roles {sorted(roles)} differ from the roles implied by requested",
     )
     by_role = {f["role"]: f for f in files}
@@ -2624,7 +2639,7 @@ def _check_manifest_binding(doc: dict[str, Any]) -> None:
             )
     refs = [r["ref"] for _, r in recs if "ref" in r]
     for f in files:
-        if isinstance(f["sha256"], str):
+        if isinstance(f["sha256"], str) and f["role"] != SPOTS_ROLE:
             _need(f["role"] in refs, f"manifest file {f['role']!r} is not referenced")
 
 
@@ -4080,6 +4095,8 @@ def _check_invariants(doc: dict[str, Any], arrays: dict[str, np.ndarray[Any, Any
         doc["requested"], geo, doc["provenance"]["data"]["lookups"], _frozen_material_dict
     )
     for f in doc["input_manifest"]["files"]:
+        if f["role"] == SPOTS_ROLE:  # bound to the beamlet table by _check_manifest_binding
+            items[SPOTS_ROLE] = spots_item_sha256(f["content_sha256"])
         _need(
             items.get(f["role"]) == f["item_sha256"],
             f"manifest item_sha256 of {f['role']!r} differs",

@@ -44,6 +44,7 @@ No environment variable overrides a physics or run field. Floats must be finite;
 | `kinetic_energy_mev` | float | yes | | mean kinetic energy, MeV |
 | `energy_sigma_mev` | float | no | 0.0 | Gaussian energy spread, MeV |
 | `lateral_sigma_mm` | float | no | 0.0 | Gaussian lateral spread, mm |
+| `spots` | table `{file, sha256}` | no | | with `type = "beamlets"` only, exclusive with inline `[[source.beamlets]]`: a CSV spot file (fixed header `x_mm,y_mm,z_mm,dx,dy,dz,kinetic_energy_mev,energy_sigma_mev,lateral_sigma_mm,n_histories,weight,label`; at most 1 MiB and 4 097 lines; recorded in the input manifest as role `spots`; full documentation in V3-007 step S7). Not a clinical claim. |
 
 ## Inline projectile definition
 

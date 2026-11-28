@@ -1575,9 +1575,29 @@
       "sha256": "16c797579485bd1cbf58085a4ed293cfa83e7f8b2508692ea912a9c6e47d782b",
       "size": 12749
     },
+    "plots/dose__dose.svg": {
+      "sha256": "51910d52c297d3d8207e24f88f62718b306fc94a0fe85c3c29895dc920b4ca6b",
+      "size": 2471
+    },
+    "plots/energy__dose.svg": {
+      "sha256": "3eb5d8098bad0d03b0624ccb6e5f788a0f1792c2cd04be5601b9927b2e5135f6",
+      "size": 2535
+    },
+    "plots/influence_discarded_fraction.svg": {
+      "sha256": "22c46b091993f345defb7dc73e5ab5fdd7c882951d127b40096b9ca6fb4b59f1",
+      "size": 2553
+    },
+    "plots/influence_nnz.svg": {
+      "sha256": "cb8b312e354fd461ccfa89fd30f29642f947761bd539a2c2f582c3dd7feeab23",
+      "size": 2494
+    },
+    "plots/lateral__dose.svg": {
+      "sha256": "ce16ca53a31a8b4c3bf9be24767d23bc2744ad5e144a9fc4850ccef5baad5986",
+      "size": 2606
+    },
     "report.md": {
-      "sha256": "30829d33c1fce07a8e6c64479265483a92ec55a7ed070251112a32ccd52dbc8d",
-      "size": 12092
+      "sha256": "fd785b92791656d64f5de28149b3ab498a631aaed7bb82358937926035e4e995",
+      "size": 12489
     }
   },
   "influence": {

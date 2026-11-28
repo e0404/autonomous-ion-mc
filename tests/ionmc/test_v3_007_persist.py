@@ -365,8 +365,10 @@ def test_per3_golden_1_1_loads_and_regenerates_its_report(tmp_path: Path) -> Non
     ]
     assert loaded.doc["influence"]["threshold_rel"] == 0.0
     out = report.regenerate_report(b)
-    assert sorted(out) == ["report.md"]
-    assert out["report.md"] == (GOLDEN11 / "report.md").read_bytes()
+    want = ["report.md", *sorted(f"plots/{p.name}" for p in (GOLDEN11 / "plots").glob("*.svg"))]
+    assert sorted(out) == sorted(want) and len(want) > 1  # S6: report plus the SVG plots
+    for name in want:
+        assert out[name] == (GOLDEN11 / name).read_bytes(), name
     assert not list(GOLDEN11.rglob("*.npz"))  # no committed archive
     assert sum(p.stat().st_size for p in GOLDEN11.rglob("*") if p.is_file()) < 200_000
     text = out["report.md"].decode("utf-8")
@@ -889,9 +891,12 @@ def test_wgt1_bundle_weights_are_metadata_and_nan_fails_to_load(
         )
 
 
-def test_minimal_beamlet_report_and_plot_gate(made: dict[str, Case]) -> None:
+def test_beamlet_report_and_plots_are_written_and_regenerate(made: dict[str, Case]) -> None:
     c = made["tiny"]
-    assert sorted(c.loaded.doc["files"]) == ["arrays.npz", "report.md"]
+    files = sorted(c.loaded.doc["files"])
+    assert "plots/dose__dose.svg" in files
+    assert "plots/influence_nnz.svg" in files
+    assert "plots/influence_discarded_fraction.svg" in files and "report.md" in files
     text = (c.bundle / "report.md").read_text(encoding="utf-8")
     assert text.endswith("Not a clinical claim.\n")
     for needle in (
@@ -905,9 +910,12 @@ def test_minimal_beamlet_report_and_plot_gate(made: dict[str, Case]) -> None:
     ):
         assert needle in text, needle
     assert hashlib.sha256(text.encode()).hexdigest() == c.loaded.doc["files"]["report.md"]["sha256"]
-    assert report.regenerate_report(c.bundle)["report.md"] == text.encode()
-    with pytest.raises(UnsupportedCombinationError, match="V3-007 S6"):
-        report.render_plots(c.loaded.doc, c.loaded.arrays)
+    again = report.regenerate_report(c.bundle)
+    assert again["report.md"] == text.encode()
+    assert set(again) == {n for n in c.loaded.doc["files"] if n != "arrays.npz"}
+    assert set(report.render_plots(c.loaded.doc, c.loaded.arrays)) == {
+        n for n in files if n.startswith("plots/")
+    }
 
 
 # ---- S5 fix 1 (Codex REVIEW-fde35081) ---------------------------------------------------------

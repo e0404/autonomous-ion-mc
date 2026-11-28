@@ -1159,6 +1159,13 @@ ALLOWLIST: dict[Event, tuple[str, int]] = {
     ("configio.py", "_material_dict", "<bare>"): (NOT, 1),
     ("configio.py", "_material_dict", "<root>:m.source"): (NOT, 1),
     ("configio.py", "to_dict", "<root>:config.source"): (PER, 1),
+    # V3-007 S6a: the spot-file manifest entry binds the canonical beamlet table (per-beamlet)
+    ("configio.py", "InputManifest.verify", "<bare>"): (PER, 2),  # 2 occurrences
+    ("configio.py", "InputManifest.verify", "<root>:config.source"): (PER, 2),  # 2 occurrences
+    ("configio.py", "load_toml_full", "<bare>"): (PER, 2),  # 2 occurrences
+    ("configio.py", "load_toml_full", "<root>:config.source"): (PER, 2),  # 2 occurrences
+    ("configio.py", "spots_items", "<param>:spots_items.source"): (PER, 1),
+    ("configio.py", "spots_items", "canonical_sha256"): (PER, 1),
     ("lookup.py", "LookupTable.provenance", "<bare>"): (NOT, 1),
     ("lookup.py", "LookupTable.provenance", "<root>:self.source"): (NOT, 1),
     ("materials.py", "Material.with_I", "<bare>"): (NOT, 1),
@@ -1329,7 +1336,7 @@ def test_beam2_audit_inventory_equals_the_allowlist() -> None:
 def test_beam2_inventory_size_is_pinned() -> None:
     """Decision 0046 quotes the inventory size (occurrences counted per key)."""
     got = (len(ALLOWLIST), sum(n for _c, n in ALLOWLIST.values()))
-    assert got == (223, 352)  # S5
+    assert got == (229, 362)  # S6a
 
 
 def test_beam2_a_duplicate_occurrence_in_the_repository_fails_naming_the_scope() -> None:

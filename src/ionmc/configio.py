@@ -47,10 +47,13 @@ nuclear loaders exactly as for an API configuration).
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import io
 import json
+import os
 import re
+import stat
 import tomllib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, fields, replace
@@ -60,6 +63,7 @@ from typing import Any
 import numpy as np
 
 from ionmc.config import (
+    BEAMLET_LABEL_PATTERN,
     DiagnosticsOptions,
     InfluenceOptions,
     PhysicsOptions,
@@ -520,6 +524,29 @@ def reader_item_sha256s(
     return out
 
 
+SPOTS_ROLE = "spots"
+SPOTS_HEADER = (
+    "x_mm", "y_mm", "z_mm", "dx", "dy", "dz", "kinetic_energy_mev", "energy_sigma_mev",
+    "lateral_sigma_mm", "n_histories", "weight", "label",
+)  # fmt: skip
+MAX_SPOT_FILE_BYTES = 1 << 20  # plan V3-007 section B.9: 1 MiB
+MAX_SPOT_LINES = 4097  # the header plus at most 4096 beamlets
+
+
+def spots_item_sha256(table_sha256: str) -> str:
+    """Item digest of the ``spots`` manifest entry: the role, the fixed header and the canonical
+    beamlet-table digest (the content digest of the entry)."""
+    return sha256_canonical(
+        {"role": SPOTS_ROLE, "header": list(SPOTS_HEADER), "table_sha256": table_sha256}
+    )
+
+
+def spots_items(source: BeamletSet) -> tuple[str, str]:
+    """(content_sha256, item_sha256) of the ``spots`` entry of the beamlet set ``source``."""
+    content = source.canonical_sha256()
+    return content, spots_item_sha256(content)
+
+
 def _config_items(config: SimulationConfig) -> dict[str, tuple[str, str]]:
     """Role -> (content_sha256, item_sha256) of every array of the configuration."""
     out: dict[str, tuple[str, str]] = {}
@@ -778,6 +805,8 @@ class InputManifest:
                         f"(sha256 {now}, recorded {f.sha256})",
                     )
             cur = items.get(f.role)
+            if f.role == SPOTS_ROLE and isinstance(config.source, BeamletSet):
+                cur = spots_items(config.source)
             if cur is None:
                 raise ConfigError(kp, "the configuration has no array of this role")
             if cur[0] != f.content_sha256:
@@ -792,7 +821,7 @@ class InputManifest:
                     "an item field of the configuration (provenance, geometry description) "
                     "differs from the manifest entry's item digest",
                 )
-            if f.path is not None and not f.role.startswith("lookup:"):
+            if f.path is not None and not f.role.startswith("lookup:") and f.role != SPOTS_ROLE:
                 self._check_geometry_file(f, config, kp)
             if f.path is not None and f.role.startswith("lookup:"):
                 try:
@@ -1116,6 +1145,7 @@ class _Built:
 
     files: list[tuple[str, str, str]]
     output: OutputOptions
+    spots: tuple[str, str, int] | None = None  # (path, sha256, bytes) of a spot file
 
 
 def _geometry_from(
@@ -1344,18 +1374,189 @@ def _read_beamlet(t: Mapping[str, Any], kp: str) -> dict[str, Any]:
     return _read(t, kp, BEAMLET_FIELDS)
 
 
-def _source_from(v: Any, built: _Built | None = None) -> PencilBeamSource | BeamletSet:
+def _open_spot_file(path: str) -> int:
+    """Open the spot file on ONE descriptor: no symbolic link followed, read-only, close-on-exec
+    (a separate function so a test can interpose between the open and the read)."""
+    return os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+
+
+def _read_spot_bytes(fd: int, size: int) -> bytes:
+    """Exactly ``size`` bytes of the open file (the V3-006 ``results._read_exact`` pattern)."""
+    from ionmc.results import ResultFormatError, _read_exact  # noqa: PLC0415
+
+    try:
+        return _read_exact(fd, size)
+    except ResultFormatError as exc:
+        raise ConfigError("source.spots", "spot file shrank while it was being read") from exc
+
+
+def _spot_bytes(path: str, expected_sha256: str, kp: str) -> bytes:
+    """The bytes of the spot file, bound to one descriptor (plan V3-007 B.9 and A-2/A-3):
+    open without following links; ``fstat`` regular and <= 1 MiB BEFORE any read; read exactly
+    ``st_size`` bytes from that descriptor; a second ``fstat`` must show the same size and inode;
+    sha256 over those bytes against ``expected_sha256``; at most 4097 lines."""
+    name = Path(path).name
+    try:
+        fd = _open_spot_file(path)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise ConfigError(
+                f"{kp}.file", f"spot file {name!r} is a symbolic link (refused)"
+            ) from exc
+        raise ConfigError(f"{kp}.file", f"cannot read spot file {name!r}: {exc}") from exc
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise ConfigError(f"{kp}.file", f"spot file {name!r} is not a regular file")
+        if st.st_size > MAX_SPOT_FILE_BYTES:
+            raise ConfigError(
+                f"{kp}.file",
+                f"spot file {name!r} has {st.st_size} bytes, above the bound of "
+                f"{MAX_SPOT_FILE_BYTES} bytes (1 MiB)",
+            )
+        raw = _read_spot_bytes(fd, st.st_size)
+        st2 = os.fstat(fd)
+        if (st2.st_size, st2.st_ino) != (st.st_size, st.st_ino):
+            raise ConfigError(f"{kp}.file", "spot file changed while being read")
+    except OSError as exc:
+        raise ConfigError(f"{kp}.file", f"cannot read spot file {name!r}: {exc}") from exc
+    finally:
+        os.close(fd)
+    got = hashlib.sha256(raw).hexdigest()
+    if got != expected_sha256:
+        raise ConfigError(
+            f"{kp}.sha256", f"spot file {name!r} has sha256 {got}, expected {expected_sha256}"
+        )
+    n_lines = len(raw.splitlines())
+    if n_lines > MAX_SPOT_LINES:
+        raise ConfigError(
+            f"{kp}.file",
+            f"spot file {name!r} has {n_lines} lines, above the bound of {MAX_SPOT_LINES} "
+            "(header plus 4096 beamlets)",
+        )
+    return raw
+
+
+def read_spot_file(
+    path: str, expected_sha256: str, kp: str = "source.spots"
+) -> tuple[tuple[Beamlet, ...], int]:
+    """Parse a spot file: (beamlets, number of bytes read). CSV with the fixed header
+    :data:`SPOTS_HEADER`, one beamlet per line; an empty ``weight`` or ``label`` is None. Every
+    defect is a ``ConfigError`` naming the line."""
+    raw = _spot_bytes(path, expected_sha256, kp)
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ConfigError(f"{kp}.file", f"spot file is not valid UTF-8: {exc}") from exc
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()  # the final newline
+    if not lines or lines[0] != ",".join(SPOTS_HEADER):
+        raise ConfigError(
+            f"{kp}.file", f"line 1: the header must be exactly {','.join(SPOTS_HEADER)}"
+        )
+    for i, line in enumerate(lines[1:], start=2):
+        if "\r" in line:
+            raise ConfigError(f"{kp}.file", f"line {i}: carriage returns are not allowed")
+        if line.strip() == "":
+            raise ConfigError(f"{kp}.file", f"line {i}: empty line")
+        if line.count(",") != len(SPOTS_HEADER) - 1:
+            raise ConfigError(
+                f"{kp}.file", f"line {i}: expected {len(SPOTS_HEADER)} comma-separated fields"
+            )
+    if len(lines) < 2:
+        raise ConfigError(f"{kp}.file", "no beamlet rows after the header")
+    table = np.loadtxt(
+        io.BytesIO(raw), delimiter=",", skiprows=1, dtype=str, comments=None, ndmin=2,
+        encoding="utf-8",
+    )  # fmt: skip
+    pattern = re.compile(BEAMLET_LABEL_PATTERN)
+    out: list[Beamlet] = []
+    for k, row in enumerate(table):
+        ln = k + 2
+        f = [str(c).strip() for c in row]
+        try:
+            n_hist = int(f[9])
+            label = f[11] if f[11] != "" else None
+            if label is not None and pattern.fullmatch(label) is None:
+                raise ConfigError(
+                    f"{kp}.file",
+                    f"line {ln}: label {label!r} does not match {BEAMLET_LABEL_PATTERN}",
+                )
+            out.append(
+                Beamlet(
+                    position_mm=(float(f[0]), float(f[1]), float(f[2])),
+                    direction=(float(f[3]), float(f[4]), float(f[5])),
+                    kinetic_energy_mev=float(f[6]),
+                    energy_sigma_mev=float(f[7]),
+                    lateral_sigma_mm=float(f[8]),
+                    n_histories=n_hist,
+                    weight=float(f[10]) if f[10] != "" else None,
+                    label=label,
+                )
+            )
+        except ConfigError:
+            raise
+        except (ValueError, TypeError, UnsupportedCombinationError) as exc:
+            raise ConfigError(f"{kp}.file", f"line {ln}: {exc}") from exc
+    return tuple(out), len(raw)
+
+
+def _spots_path(file: str, base_dir: Path | None, kp: str) -> str:
+    p = Path(file)
+    if not p.is_absolute():
+        if base_dir is None:
+            raise ConfigError(f"{kp}.file", "a relative path needs a base_dir")
+        p = base_dir / p
+    return str(p)
+
+
+def _spots_from(
+    tbl: Mapping[str, Any], base_dir: Path | None, built: _Built | None
+) -> tuple[Beamlet, ...]:
+    kp = "source.spots"
+    if "beamlets" in tbl:
+        raise ConfigError(
+            "source.spots", "exclusive with inline [[source.beamlets]]; give one of the two"
+        )
+    for k in tbl:
+        if k not in ("type", "projectile", "spots"):
+            raise ConfigError(
+                f"source.{k}",
+                "unknown key for type 'beamlets' (valid keys: type, projectile, beamlets, spots)",
+            )
+    t = _table(tbl["spots"], kp)
+    kw = _read(t, kp, {"file": (_str, True), "sha256": (_str, True)})
+    sha = _normalise_sha(kw["sha256"], f"{kp}.sha256")
+    path = _spots_path(kw["file"], base_dir, kp)
+    beamlets, size = read_spot_file(path, sha, kp)
+    if built is not None:
+        built.spots = (path, sha, size)
+    return beamlets
+
+
+def _source_from(
+    v: Any, built: _Built | None = None, base_dir: Path | None = None
+) -> PencilBeamSource | BeamletSet:
     tbl = _table(v, "source")
     kind = tbl.get("type", "pencil")
     if kind not in SOURCE_TYPES:
         raise ConfigError("source.type", f"must be one of {SOURCE_TYPES}, got {kind!r}")
     if kind == "beamlets":
-        proj, rows = _beamlets_table(tbl)
-        projectile = _projectile_from(proj, "source.projectile")
-        beamlets = tuple(
-            _construct(Beamlet, f"source.beamlets[{i}]", _read_beamlet(t, f"source.beamlets[{i}]"))
-            for i, t in enumerate(rows)
-        )
+        if "spots" in tbl:
+            if "projectile" not in tbl:
+                raise ConfigError("source.projectile", "required key is missing")
+            projectile = _projectile_from(tbl["projectile"], "source.projectile")
+            beamlets = _spots_from(tbl, base_dir, built)
+        else:
+            proj, rows = _beamlets_table(tbl)
+            projectile = _projectile_from(proj, "source.projectile")
+            beamlets = tuple(
+                _construct(
+                    Beamlet, f"source.beamlets[{i}]", _read_beamlet(t, f"source.beamlets[{i}]")
+                )
+                for i, t in enumerate(rows)
+            )
         made: BeamletSet = _construct(
             BeamletSet, "source", {"projectile": projectile, "beamlets": beamlets}
         )
@@ -1391,7 +1592,7 @@ def _from_dict(
         if mat.name in mats:
             raise ConfigError(f"materials[{i}].name", f"duplicate material name {mat.name!r}")
         mats[mat.name] = mat
-    source = _source_from(top["source"], built)
+    source = _source_from(top["source"], built, base_dir)
     geometry = _geometry_from(top["geometry"], mats, manifest, base_dir, built, arrays)
     scoring = tuple(
         _construct(ScoringGrid, f"scoring[{i}]", _read(t, f"scoring[{i}]", SCORING_FIELDS))
@@ -1625,6 +1826,11 @@ def load_toml_full(path: str | Path) -> LoadedConfig:
         InputFile(role, p, sha, items[role][0], items[role][1], Path(p).stat().st_size)
         for role, p, sha in built.files
     )
+    if built.spots is not None and isinstance(config.source, BeamletSet):
+        content, item = spots_items(config.source)
+        files += (
+            InputFile(SPOTS_ROLE, built.spots[0], built.spots[1], content, item, built.spots[2]),
+        )
     manifest = _finish_manifest(
         "toml", str(base), ConfigFileRecord(str(resolved), file_sha), files, config
     )

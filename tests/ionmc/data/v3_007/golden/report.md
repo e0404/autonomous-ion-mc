@@ -73,13 +73,15 @@ Materials:
 - unit direction status: not-applicable: beamlets
 - history offsets (first 5): [0, 8, 16]
 
-| id | label | E MeV | position mm | n_histories | weight | nnz | discarded fraction |
-|---|---|---|---|---|---|---|---|
-| 0 | spot-a | 20 | [-1, -1, -5] | 8 | 1.5 | 2 | 0 |
-| 1 | spot-b | 22 | [1, 1, -5] | 8 | undefined | 2 | 0 |
+| id | label | E MeV | position mm | n_histories | weight | nnz | discarded fraction | median relative uncertainty (entries >= 50 % of max) |
+|---|---|---|---|---|---|---|---|---|
+| 0 | spot-a | 20 | [-1, -1, -5] | 8 | 1.5 | 2 | 0 | 0.195932 |
+| 1 | spot-b | 22 | [1, 1, -5] | 8 | undefined | 2 | 0 | 0.0171266 |
 
 ## Influence matrix
 
+- threshold line: threshold_rel = 0: entries with a dose below threshold_rel times the column maximum dose are dropped from each column (0 keeps every nonzero entry); dropped entries are accounted per beamlet
+- discarded summary: beamlets with discards 0, discarded entries in total 0, largest discarded fraction 0
 - grid: dose
 - shape: [2, 2, 2]
 - representation: csc-by-beamlet
