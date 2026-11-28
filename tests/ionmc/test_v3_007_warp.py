@@ -348,3 +348,26 @@ def test_retained_output_scaling_control_on_warp_cpu() -> None:
         with record_allocations() as rec:
             runs[g] = (tr(scaling_cfg(g, "warp-cpu")), rec)
     check_retained_scaling(runs, "influence")
+
+
+def test_opt_in_kernel_timing_is_off_by_default_and_bitwise_neutral(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """S8 fix 2: ``IONMC_WARP_KERNEL_TIMING=1`` wraps every launch in a synchronised timer and
+    accumulates ``CONTEXT_STATS["kernel_seconds"]``; off, the key is absent and the dose is the
+    same bitwise."""
+    monkeypatch.delenv("IONMC_WARP_KERNEL_TIMING", raising=False)
+    wd.CONTEXT_STATS.pop("kernel_seconds", None)
+    off = Simulation(on_warp(lowe(8, g=2))).run()
+    assert "kernel_seconds" not in wd.CONTEXT_STATS
+    monkeypatch.setenv("IONMC_WARP_KERNEL_TIMING", "1")
+    on = Simulation(on_warp(lowe(8, g=2))).run()
+    kernel = wd.CONTEXT_STATS["kernel_seconds"]
+    assert 0.0 < kernel <= on.timings["transport"]
+    assert "kernel" not in on.timings  # driver instrumentation only; not in the bundle timings
+    assert on.counters == off.counters
+    assert on.beamlet_raw is not None and off.beamlet_raw is not None
+    for x, y in zip(on.beamlet_raw.accumulations, off.beamlet_raw.accumulations, strict=True):
+        assert same_cells(x, y)
+    for ga, gb in zip(on.grids, off.grids, strict=True):
+        assert np.array_equal(ga.batch_energy_mev, gb.batch_energy_mev)

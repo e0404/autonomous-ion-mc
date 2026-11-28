@@ -26,6 +26,7 @@ from __future__ import annotations
 import bisect
 import ctypes
 import math
+import os
 import time
 from typing import Any
 
@@ -105,7 +106,13 @@ def load_kernel(eff: EffectiveConfig, device: str) -> tuple[Any, float, int | No
 
 CONTEXT_STATS = {"builds": 0, "table_uploads": 0, "geometry_uploads": 0}
 """Instrumented counters of the device context (V3-007 REUSE-1): a second run on the same
-``Simulation`` leaves them unchanged."""
+``Simulation`` leaves them unchanged.
+
+Opt-in kernel timing (V3-007 S8 fix 2): with the environment variable ``IONMC_WARP_KERNEL_TIMING=1``
+set when a context is created, every transport kernel launch is wrapped in a synchronised
+``wp.ScopedTimer`` and its elapsed seconds accumulate in ``CONTEXT_STATS["kernel_seconds"]`` (the
+key is absent otherwise). This is NOT part of the persisted bundle timings (the driver-level
+instrumentation only). Off by default: no extra synchronisation, identical launches."""
 
 
 class WarpContext:
@@ -115,6 +122,7 @@ class WarpContext:
         cfg = eff.requested
         self.eff, self.device = eff, device
         self._runs = 0
+        self.time_kernels = os.environ.get("IONMC_WARP_KERNEL_TIMING") == "1"
         self.real = real = wp.float32 if eff.precision == "float32" else wp.float64
         np_real = np.float32 if eff.precision == "float32" else np.float64
         self.kernel, self.compile_s, self.registers = load_kernel(eff, device)
@@ -368,22 +376,26 @@ class WarpContext:
                 tally_rows.zero_()
                 counter_rows.zero_()
                 ctl.h0 = wp.uint32(c0)
-                wp.launch(
-                    self.kernel,
-                    dim=n,
-                    inputs=[
-                        ctl, self.arr_mat, self.arr_dens, t.ln_s_mass, t.r_mass, t.f_mass, t.d_f,
-                        t.ln_e_of_r, t.ln_e0, t.inv_dln_e, t.ln_r0, t.inv_dln_r, t.z_over_a,
-                        t.inv_rho_xs, *self.map_arrays,
-                        self.arr_gorigin, self.arr_gspacing, self.arr_ginv, self.arr_gshape,
-                        self.arr_goff,
-                        self.b_off, self.b_e0, self.b_sigma_e, self.b_sigma_lat, self.b_pos,
-                        self.b_dir,
-                        edep, infl, tally_rows, counter_rows, end_state, end_code, trace_i,
-                        trace_f, trace_n, chan,
-                    ],
-                    device=device,
-                )  # fmt: skip
+                inputs = [
+                    ctl, self.arr_mat, self.arr_dens, t.ln_s_mass, t.r_mass, t.f_mass, t.d_f,
+                    t.ln_e_of_r, t.ln_e0, t.inv_dln_e, t.ln_r0, t.inv_dln_r, t.z_over_a,
+                    t.inv_rho_xs, *self.map_arrays,
+                    self.arr_gorigin, self.arr_gspacing, self.arr_ginv, self.arr_gshape,
+                    self.arr_goff,
+                    self.b_off, self.b_e0, self.b_sigma_e, self.b_sigma_lat, self.b_pos,
+                    self.b_dir,
+                    edep, infl, tally_rows, counter_rows, end_state, end_code, trace_i,
+                    trace_f, trace_n, chan,
+                ]  # fmt: skip
+                if self.time_kernels:  # opt-in: synchronised per-launch kernel seconds
+                    with wp.ScopedTimer("kernel", print=False, synchronize=True) as kt:
+                        wp.launch(self.kernel, dim=n, inputs=inputs, device=device)
+                    CONTEXT_STATS["kernel_seconds"] = (
+                        CONTEXT_STATS.get("kernel_seconds", 0.0) + kt.elapsed / 1000.0
+                    )
+                else:
+                    wp.launch(self.kernel, dim=n, inputs=inputs, device=device)
+                del inputs  # no lingering reference to the buffers released below (MEM-1)
                 trows_full = tally_rows.numpy()  # synchronises; a host copy on CUDA only
                 crows_full = counter_rows.numpy()
                 if is_cuda:  # payload class (iv): the chunk's host rows (released below)

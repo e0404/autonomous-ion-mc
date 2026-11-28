@@ -287,20 +287,96 @@ def test_par3_integer_quanta_reconstruction_and_union_comparison() -> None:
     assert drv.par3_quanta_compare(a, b)["verdict"] == "not computable"
 
 
+def _perf_child_doc(kernel: float | None = 4.0) -> dict[str, float | None]:
+    return {"wall_seconds": 10.0, "transport_seconds": 6.0, "save_seconds": 0.5,
+            "assembly_seconds": 0.5, "compile_seconds": 0.25,
+            "gpu_kernel_seconds": kernel}  # fmt: skip
+
+
+def _perf_rec(**over: object) -> dict[str, object]:
+    meas = {"host_peak_mib": 500.0, "gpu_peak_mib": 900}
+    cold = {"wall_s": 30.0, "child": {"compile_seconds": 20.0}}
+    m = drv.perf_metrics(_perf_child_doc(), meas, cold, 1_000_000, 4096)
+    rec: dict[str, object] = {"exit_code": 0, "cold_exit_code": 0, "bundle_verified": True,
+                              "metrics": m}  # fmt: skip
+    rec.update(over)
+    return rec
+
+
 def test_perf_metrics_cover_performance_json_and_never_guess() -> None:
     import json as _json
 
     want = _json.loads((SCRIPTS.parents[2] / "experiment/v3/performance.json").read_text())
-    rec = {"wall_s": 10.0, "host_peak_mib": 500.0, "gpu_peak_mib": None, "cold_start_s": 30.0}
-    t = {"setup": 1.0, "compile": 2.0, "transport": 6.0, "reduce": 0.5, "total": 9.0}
-    m = drv.perf_metrics(rec, t, 1_000_000)
+    meas = {"host_peak_mib": 500.0, "gpu_peak_mib": None}
+    cold = {"wall_s": 30.0, "child": {"compile_seconds": 20.0}}
+    m = drv.perf_metrics(_perf_child_doc(), meas, cold, 1_000_000, 4096)
     assert set(want["metrics"]) <= set(m)
-    assert m["histories_per_second"] == 100000.0 and m["host_seconds"] == 1.5
-    assert m["compilation_seconds"] == 2.0 and m["cold_start_seconds"] == 30.0
-    assert m["outside_timed_seconds"] == 1.0
+    assert m["histories_per_second"] == 1_000_000 / 6.0 and m["host_seconds"] == 6.0
+    assert m["gpu_kernel_seconds"] == 4.0 and m["save_seconds"] == 0.5
+    assert m["compilation_seconds"] == 20.0 and m["compilation_seconds_warm"] == 0.25
+    assert m["cold_start_seconds"] == 30.0 and m["bundle_bytes"] == 4096
     nulls = {k for k, v in m.items() if v is None}
-    assert nulls == {"gpu_kernel_seconds", "save_seconds", "gpu_peak_mib"}
-    assert nulls <= set(m["null_reasons"])  # every null carries its reason
+    assert nulls == {"gpu_peak_mib"} and nulls <= set(m["null_reasons"])
+    assert set(drv.REQUIRED_METRICS) <= set(m["definitions"]) | {"bundle_bytes"}
+    nk = drv.perf_metrics(_perf_child_doc(None), meas, None, 1_000_000, 4096)
+    nulls = {k for k, v in nk.items() if v is None}
+    assert {"gpu_kernel_seconds", "host_seconds", "cold_start_seconds",
+            "compilation_seconds"} <= nulls  # fmt: skip
+    assert nulls <= set(nk["null_reasons"])  # every null carries its reason
+
+
+def test_perf_missing_rules() -> None:
+    assert drv.perf_missing(_perf_rec()) == []
+    assert drv.perf_missing(_perf_rec(cold_exit_code=1)) == ["cold child failed"]
+    assert drv.perf_missing(_perf_rec(bundle_verified=False)) == ["bundle not verified"]
+    rec = _perf_rec()
+    rec["metrics"] = {**rec["metrics"], "gpu_peak_mib": None}  # type: ignore[dict-item]
+    assert drv.perf_missing(rec) == ["null metric gpu_peak_mib"]
+
+
+def _fake_perf(tmp: Path, monkeypatch: pytest.MonkeyPatch, **over: object) -> None:
+    def perf_case(k: int, out: Path, cache: Path, timeout: float = 0.0,
+                  partial: bool = False) -> Path:  # fmt: skip
+        rec = {**_perf_rec(**over), "partial": partial}
+        rec["missing"] = drv.perf_missing(rec)
+        p = out / f"perf-r9k{k}.json"
+        p.write_text(json.dumps(rec))
+        return p
+
+    monkeypatch.setattr(drv, "_gpu_name", lambda: None)
+    monkeypatch.setattr(drv, "perf_case", perf_case)
+
+
+def _host3(tmp: Path, repeats: int, allow: bool = False) -> tuple[int, dict[str, object]]:
+    code = 0
+    try:
+        drv.cmd_host(tmp, tmp / "c", "abc", "def", "3", repeats, allow)
+    except SystemExit as exc:
+        code = int(exc.code or 0)
+    return code, json.loads((tmp / "host-summary-part3.json").read_text())
+
+
+def test_host_part3_pass_partial_and_fail_rules(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fake_perf(tmp_path, monkeypatch)
+    (tmp_path / "a").mkdir()
+    code, rec = _host3(tmp_path / "a", 3)
+    assert code == 0 and rec["verdict"] == "PASS" and rec["partial"] is False
+    (tmp_path / "b").mkdir()
+    code, rec = _host3(tmp_path / "b", 2, allow=True)  # two repeats: recorded, never PASS
+    assert code == 3 and rec["verdict"] == "PARTIAL" and rec["partial"] is True
+    for tag, over in (("c", {"cold_exit_code": 1}), ("d", {"bundle_verified": False})):
+        (tmp_path / tag).mkdir()
+        _fake_perf(tmp_path, monkeypatch, **over)
+        code, rec = _host3(tmp_path / tag, 3)
+        assert code == 1 and rec["verdict"] == "FAIL" and rec["failures"]
+    (tmp_path / "e").mkdir()
+    null = _perf_rec()
+    null["metrics"] = {**null["metrics"], "host_peak_mib": None}  # type: ignore[dict-item]
+    _fake_perf(tmp_path, monkeypatch, metrics=null["metrics"])
+    code, rec = _host3(tmp_path / "e", 3)
+    assert code == 1 and rec["verdict"] == "FAIL"  # a null required metric fails
 
 
 def test_a9_persisted_backend_is_parsed_from_the_test_output(tmp_path: Path) -> None:

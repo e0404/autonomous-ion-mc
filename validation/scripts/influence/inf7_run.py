@@ -34,6 +34,8 @@ from typing import Any
 
 import numpy as np
 
+#: process start of a driver child (taken before the heavy imports below): PERF ``wall_seconds``
+T_START = time.perf_counter()
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "results"))
@@ -697,61 +699,139 @@ def _measured_child(argv: Sequence[str], cwd: Path, log: Path, cache_dir: Path, 
             "gpu_baseline_mib": base}  # fmt: skip
 
 
-#: why a metric of experiment/v3/performance.json may be null in a PERF record (never a guess)
-NULL_REASONS = {
-    "gpu_kernel_seconds": "the driver has no synchronised per-launch kernel timer; the chunk-loop "
-    "wall time (transport_seconds, including host copies) is recorded instead",
-    "save_seconds": "saving happens inside the ionmc run child and is not timed separately; "
-    "outside_timed_seconds = wall - timings.total (process start, imports, save)",
-}
+#: metrics that must be non-null in a PASSING PERF record (never a guess; a null is a FAIL)
+REQUIRED_METRICS = (
+    "wall_seconds", "histories_per_second", "cold_start_seconds", "compilation_seconds",
+    "host_seconds", "gpu_kernel_seconds", "gpu_peak_mib", "host_peak_mib", "save_seconds",
+    "bundle_bytes",
+)  # fmt: skip
+PERF_DEFINITIONS = {
+    "wall_seconds": "child process wall: time.perf_counter() at the driver module start to the "
+    "end of the child's work (interpreter start-up excluded)",
+    "transport_seconds": "Simulation.run timings['transport'] (setup to end of the chunk loop)",
+    "assembly_seconds": "Simulation.run timings['reduce'] (result assembly after transport)",
+    "save_seconds": "the results.save call alone",
+    "histories_per_second": "histories / transport_seconds",
+    "cold_start_seconds": "process wall of the cold child (fresh empty WARP_CACHE_PATH)",
+    "compilation_seconds": "timings['compile'] of the COLD child (warp compile of a fresh cache); "
+    "compilation_seconds_warm is the measured (warm) run's",
+    "gpu_kernel_seconds": "CONTEXT_STATS['kernel_seconds']: sum of the synchronised "
+    "wp.ScopedTimer seconds of every transport launch (IONMC_WARP_KERNEL_TIMING=1)",
+    "host_seconds": "wall_seconds - gpu_kernel_seconds",
+    "host_peak_mib": "wait4 ru_maxrss of the measured child",
+    "gpu_peak_mib": "nvidia-smi memory.used sampled every 0.25 s minus the idle baseline",
+}  # fmt: skip
+
+
+def _perf_child(cfg: Path, out: Path, result_json: Path) -> int:
+    """A PERF child: the configuration of ``ionmc run`` built and run through the API with explicit
+    timers; writes ``result_json`` (the child's metrics) after the saved bundle loads cleanly."""
+    from ionmc import configio, results
+    from ionmc.simulation import Simulation
+    from ionmc.transport import warp_driver
+
+    loaded = configio.load_toml_full(cfg)
+    configio.verify_datasets(loaded.config)
+    sim = Simulation(loaded.config)
+    result = sim.run()
+    t0 = time.perf_counter()
+    results.save(result, out, manifest=loaded.manifest,
+                 persist_batches=loaded.output.persist_batches)  # fmt: skip
+    save_s = time.perf_counter() - t0
+    results.load(out)  # verified before the metrics are accepted (outside the timers)
+    t = result.timings
+    wall = time.perf_counter() - T_START
+    kernel = warp_driver.CONTEXT_STATS.get("kernel_seconds")
+    doc = {"wall_seconds": wall, "transport_seconds": t["transport"], "save_seconds": save_s,
+           "assembly_seconds": t["reduce"], "compile_seconds": t["compile"],
+           "gpu_kernel_seconds": kernel, "bundle_verified": True,
+           "timings": dict(t)}  # fmt: skip
+    result_json.write_text(json.dumps(doc, sort_keys=True) + "\n", encoding="utf-8")
+    return 0
 
 
 def perf_metrics(
-    rec: Mapping[str, Any], timings: Mapping[str, float], n_hist: int
-) -> dict[str, Any]:
-    """The metrics of experiment/v3/performance.json from one measured run (None with a reason in
-    ``null_reasons`` where the driver cannot measure them)."""
-    wall = float(rec["wall_s"])
-    total = float(timings["total"])
+    child: Mapping[str, Any], meas: Mapping[str, Any], cold: Mapping[str, Any] | None,
+    n_hist: int, bundle_bytes: int | None,
+) -> dict[str, Any]:  # fmt: skip
+    """The metrics of experiment/v3/performance.json of one measured run: ``child`` is the warm
+    child's JSON, ``meas`` its ``_measured_child`` record, ``cold`` the cold child's record
+    (``{"wall_s", "child"}``) or None when it failed. Unmeasurable values stay None with a reason
+    in ``null_reasons`` (never a guess); definitions in ``definitions``."""
+    transport = float(child["transport_seconds"])
+    kernel = child.get("gpu_kernel_seconds")
+    wall = float(child["wall_seconds"])
     m: dict[str, Any] = {
         "wall_seconds": round(wall, 3),
-        "histories_per_second": n_hist / wall if wall > 0 else None,
-        "cold_start_seconds": rec.get("cold_start_s"),
-        "compilation_seconds": float(timings["compile"]),
-        "host_seconds": float(timings["setup"]) + float(timings["reduce"]),
-        "gpu_kernel_seconds": None,
-        "gpu_peak_mib": rec.get("gpu_peak_mib"),
-        "host_peak_mib": rec["host_peak_mib"],
-        "transport_seconds": float(timings["transport"]),
-        "assembly_seconds": float(timings["reduce"]),
-        "save_seconds": None,
-        "outside_timed_seconds": round(wall - total, 3),
+        "histories_per_second": n_hist / transport if transport > 0 else None,
+        "cold_start_seconds": round(float(cold["wall_s"]), 3) if cold else None,
+        "compilation_seconds": float(cold["child"]["compile_seconds"]) if cold else None,
+        "compilation_seconds_warm": float(child["compile_seconds"]),
+        "host_seconds": wall - float(kernel) if kernel is not None else None,
+        "gpu_kernel_seconds": float(kernel) if kernel is not None else None,
+        "gpu_peak_mib": meas.get("gpu_peak_mib"),
+        "host_peak_mib": meas.get("host_peak_mib"),
+        "transport_seconds": transport,
+        "assembly_seconds": float(child["assembly_seconds"]),
+        "save_seconds": float(child["save_seconds"]),
+        "bundle_bytes": bundle_bytes,
     }
-    reasons = {k: NULL_REASONS[k] for k in ("gpu_kernel_seconds", "save_seconds")}
-    if m["gpu_peak_mib"] is None:
-        reasons["gpu_peak_mib"] = "no readable GPU (nvidia-smi) for this run"
-    if m["cold_start_seconds"] is None:
-        reasons["cold_start_seconds"] = "the cold-start child failed"
-    m["null_reasons"] = reasons
+    reasons = {
+        "cold_start_seconds": "the cold-start child failed",
+        "compilation_seconds": "the cold-start child failed",
+        "gpu_kernel_seconds": "no synchronised kernel timing was recorded",
+        "host_seconds": "no synchronised kernel timing was recorded",
+        "gpu_peak_mib": "no readable GPU (nvidia-smi) for this run",
+        "host_peak_mib": "no wait4 resident-set measurement",
+        "histories_per_second": "transport_seconds is not positive",
+        "bundle_bytes": "no bundle was written",
+    }  # fmt: skip
+    m["null_reasons"] = {k: r for k, r in reasons.items() if m.get(k) is None}
+    m["definitions"] = PERF_DEFINITIONS
     return m
+
+
+def perf_missing(rec: Mapping[str, Any]) -> list[str]:
+    """Why a PERF record cannot PASS (empty iff it can): failed children, an unverified bundle
+    or any null required metric."""
+    bad: list[str] = []
+    if rec.get("exit_code") != 0:
+        bad.append("measured child failed")
+    if rec.get("cold_exit_code") != 0:
+        bad.append("cold child failed")
+    if not rec.get("bundle_verified"):
+        bad.append("bundle not verified")
+    m = rec.get("metrics") or {}
+    bad += [f"null metric {k}" for k in REQUIRED_METRICS if m.get(k) is None]
+    return bad
 
 
 def perf_case(k: int, out: Path, cache_dir: Path, timeout: float = 5400.0,
               partial: bool = False) -> Path:  # fmt: skip
-    """One r = 9 PERF run: a recorded measurement, no pass/fail (rows PERF-1, PERF-2). A cold-start
-    child (fresh process, empty Warp kernel cache) precedes the measured run."""
+    """One r = 9 PERF run: a recorded measurement (rows PERF-1, PERF-2). A cold-start child (fresh
+    process, empty Warp kernel cache) precedes the measured run; both are driver-internal Python
+    children (``_perf-child``) so every metric is measured, see ``PERF_DEFINITIONS``."""
     repeat, mode = cases.perf_decode(k)
     j, nb, g = cases.PERF_MODES[mode]
     path = Path(out) / f"perf-r9k{k}.json"
     name = f"r9k{k}"
     cases.write_config(9, k, out / "cfg", cache_dir, name=name)
-    run_argv = [sys.executable, "-c", o6.MAIN, "run", f"cfg/{name}.toml", "--out"]
+
+    def child_argv(tag: str) -> list[str]:
+        return [sys.executable, str(Path(__file__).resolve()), "_perf-child", "--cfg",
+                f"cfg/{name}.toml", "--out", tag, "--result", f"{tag}.perf.json"]  # fmt: skip
+
+    kt = {"IONMC_WARP_KERNEL_TIMING": "1"}
     cold_dir = out / f"warp-cold-{name}"
-    cold = _measured_child([*run_argv, f"{name}-cold"], out, out / "logs" / f"{name}-cold.log",
-                           cache_dir, timeout, {"WARP_CACHE_PATH": str(cold_dir)})  # fmt: skip
+    cold = _measured_child(child_argv(f"{name}-cold"), out, out / "logs" / f"{name}-cold.log",
+                           cache_dir, timeout, {**kt, "WARP_CACHE_PATH": str(cold_dir)})  # fmt: skip # noqa: E501
     shutil.rmtree(cold_dir, ignore_errors=True)
     shutil.rmtree(out / f"{name}-cold", ignore_errors=True)
-    meas = _measured_child([*run_argv, name], out, out / "logs" / f"{name}.log", cache_dir, timeout)
+    cold_file = out / f"{name}-cold.perf.json"
+    cold_child = (json.loads(cold_file.read_text(encoding="utf-8"))
+                  if cold["code"] == 0 and cold_file.is_file() else None)  # fmt: skip
+    meas = _measured_child(child_argv(name), out, out / "logs" / f"{name}.log", cache_dir,
+                           timeout, kt)  # fmt: skip
     code, wall = meas["code"], meas["wall_s"]
     rec: dict[str, Any] = {
         "label": PERF_LABEL + (" (partial: fewer than the evidence repeats)" if partial else ""),
@@ -765,21 +845,24 @@ def perf_case(k: int, out: Path, cache_dir: Path, timeout: float = 5400.0,
         "group_size": g or "auto",
         "histories_per_beamlet": 10000,
         "exit_code": code,
-        "cold_exit_code": cold["code"],
+        "cold_exit_code": cold["code"] if cold_child else (cold["code"] or 1),
         "wall_s": round(wall, 3),
         "gpu": _gpu_name(),
         "gating": False,
-        "cold_start_s": round(cold["wall_s"], 3) if cold["code"] == 0 else None,
         "host_peak_mib": round(meas["host_peak_mib"], 1),
         "gpu_peak_mib": meas["gpu_peak_mib"],
         "gpu_peak_source": "nvidia-smi memory.used sampled every 0.25 s minus the idle baseline "
         f"({meas['gpu_baseline_mib']} MiB); host peak: wait4 ru_maxrss of the child",
     }
     bundle = out / name
-    if code == 0 and (bundle / "result.json").is_file():
+    child_file = out / f"{name}.perf.json"
+    if code == 0 and (bundle / "result.json").is_file() and child_file.is_file():
+        child = json.loads(child_file.read_text(encoding="utf-8"))
         doc = o6._load_doc(bundle)
+        rec["bundle_verified"] = bool(child.get("bundle_verified"))
         rec["timings_s"] = doc["run"].get("timings")
-        rec["metrics"] = perf_metrics(rec, doc["run"]["timings"]["values_s"], j * 10000)
+        cold_rec = {"wall_s": cold["wall_s"], "child": cold_child} if cold_child else None
+        rec["metrics"] = perf_metrics(child, meas, cold_rec, j * 10000, _dir_bytes(bundle))
         rec["bundle_bytes"] = _dir_bytes(bundle)
         rec["scoring_pieces"] = doc["effective"].get("scoring_pieces")
         rec["influence_nnz"] = doc.get("influence", {}).get("nnz")
@@ -792,10 +875,11 @@ def perf_case(k: int, out: Path, cache_dir: Path, timeout: float = 5400.0,
         else:  # keep result.json and the code block (provenance); drop only the arrays
             for f in bundle.rglob("*.npz"):
                 f.unlink()
+    rec["missing"] = perf_missing(rec)
     text = json.dumps(rec, indent=1, sort_keys=True) + "\n"
     o6.check_summary_text(text, _p_values(out, cache_dir))
     path.write_text(text, encoding="utf-8")
-    o6._result(f"PERF-r9k{k}", code == 0, path)
+    o6._result(f"PERF-r9k{k}", not rec["missing"], path)
     return path
 
 
@@ -956,7 +1040,7 @@ def host_part3(out: Path, cache_dir: Path, repeats: int, rows: dict[str, dict[st
                 p = perf_case(k, out, cache_dir, partial=partial)
                 rec = json.loads(p.read_text(encoding="utf-8"))
                 done.append(p.name)
-                return rec["exit_code"] == 0 and "metrics" in rec, {"file": p.name}
+                return not rec["missing"], {"file": p.name, "missing": rec["missing"]}
 
             _row(rows, f"PERF-r9k{k}", one)
     return {"perf_records": done, "label": PERF_LABEL + (" (partial)" if partial else "")}
@@ -995,12 +1079,18 @@ def cmd_host(out: Path, cache_dir: Path, sha: str, tree_oid: str | None, part: s
         rec["part3"] = host_part3(out, cache_dir, repeats, rows, partial)
         expected += expected_part3(repeats)
     failures = host_outcome(rows, expected)
+    verdict = (
+        "FAIL" if failures else ("PARTIAL" if rec["partial"] else "PASS")
+    )  # never PASS if partial
     rec.update({"expected_rows": expected, "rows": rows, "failures": failures,
-                "verdict": "FAIL" if failures else "PASS"})  # fmt: skip
+                "verdict": verdict})  # fmt: skip
     path = out / ("host-summary.json" if part == "all" else f"host-summary-part{part}.json")
     text = json.dumps(rec, indent=1, sort_keys=True) + "\n"
     o6.check_summary_text(text, _p_values(out, cache_dir))
     path.write_text(text, encoding="utf-8")
+    if verdict == "PARTIAL":  # recorded rows only: never a PASS (exit code 3)
+        print(f"RESULT HOST-{part.upper()} PARTIAL {path}", flush=True)
+        raise SystemExit(3)
     o6._result("HOST-" + part.upper(), not failures, path)
     if failures:
         raise SystemExit(1)
@@ -1051,6 +1141,10 @@ def build_parser() -> argparse.ArgumentParser:
     rc.add_argument("--bundle", required=True)
     rc.add_argument("--out", required=True)
     rc.add_argument("--cache-dir", required=True)
+    pc = sub.add_parser("_perf-child")
+    pc.add_argument("--cfg", required=True)
+    pc.add_argument("--out", required=True)
+    pc.add_argument("--result", required=True)
     mc = sub.add_parser("_mem1-child")
     mc.add_argument("--backend", required=True)
     mc.add_argument("--out", required=True)
@@ -1086,6 +1180,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
     elif a.command == "_reproduce-child":
         return _reproduce_child(Path(a.bundle), Path(a.out))
+    elif a.command == "_perf-child":
+        return _perf_child(Path(a.cfg), Path(a.out), Path(a.result))
     else:
         return _mem1_child(a.backend, Path(a.out), Path(a.cache_dir))
     return 0
