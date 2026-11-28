@@ -537,6 +537,22 @@ A-5 were applied prospectively; no tolerance or row definition changed after a r
 format, the two verification tiers, the capability contract, the reports and the CLI are implemented as decided;
 the writer deletes nothing (A-5). Not a clinical claim.
 
+## Later observation (2026-11-28; V3-007 S5 fix 4, Codex REVIEW-bf08048c): the float32 grid-level identity
+
+The tier-1 binding of the per-grid identity `in_grid + quantization + outside = deposits` (§2 `accounting.energy_balance`,
+`results._check_energy_structure`, relative tolerance 1e-9 on sums) held on every V3-006 configuration (float64 by
+construction; the float32 HR rows at the default step bound, `scoring_pieces` = 7). An adversarial V3-007 control
+(warp-cpu float32, 200 MeV protons along (1, 1, 1)/√3, `max_step_mm` 30 on a 0.5 mm grid, `scoring_pieces` = 184)
+measured a relative residual of about 2.8e-9 and FAILED the 1e-9 binding. The mechanism is the float32 rounding of the
+step geometry in the ramp apportioning of the step energy over the voxel pieces (`kernels.py`: `s_act = leg1 + leg2`
+and `remaining = remaining - piece`; the tally rows are float64), the same residual that V3-007 Amendment A-9 bounds per
+beamlet by `|1 − Σ w_i| ≤ c (2 n_p + m) 2⁻²⁴` per step (c = 2, m = 2); a grid total is a weighted mean of the per-step
+errors and never exceeds the largest. Prospective change (the first float32 bundle above n_p = 7 was that control; no
+earlier outcome is re-graded): for `run.precision` float32 the tolerance of this one identity is
+`max(1e-9, S c (2 n_p + m) 2⁻²⁴)` with S = 2 and `n_p = effective.scoring_pieces` (refused above
+`MAX_SCORING_PIECES`); float64 keeps 1e-9; every other accounting identity keeps 1e-9. The failure is preserved here and
+in V3-007 plan Amendment A-9 (S5 fix 4 text). Not a clinical claim.
+
 ## Amendment A-1 (2026-11-23; after Codex REVIEW-982a8c25 of 9e1eda65): the reader's binding contract, enumerated
 
 The clause "cross-field invariants" of §1 is replaced by the following enumerated contract (a prospective amendment:

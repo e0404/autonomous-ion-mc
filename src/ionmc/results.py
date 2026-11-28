@@ -2188,6 +2188,15 @@ def _check_energy_structure(doc: dict[str, Any]) -> None:
     _need(abs(resid) <= tol, "energy_balance: closure_residual_mev disagrees with identity")
     grid_total = eb["step_deposit_mev"] + eb["cutoff_mev"] + local
     gtol = 1e-9 * max(1.0, abs(grid_total))
+    if doc.get("run", {}).get("precision") == "float32":
+        # the same float32 step-geometry rounding of the apportioning as INF-7 (plan A-9): the
+        # grid-level closure is a weighted mean of the per-step errors, so the float32 bound of
+        # the bundle's own n_p applies (never below the float64 tolerance)
+        try:
+            f32_rtol = frozen11.rtol_inf7("float32", doc["effective"].get("scoring_pieces"))
+        except ValueError as exc:
+            raise _fail(f"energy_balance: {exc}") from exc
+        gtol = max(gtol, f32_rtol * max(1.0, abs(grid_total)))
     for i in range(n):
         quant = eb["quantization_mev"][i] if eb["quantization_mev"] else 0.0
         _need(eb["in_grid_mev"][i] >= 0 and eb["outside_mev"][i] >= 0,

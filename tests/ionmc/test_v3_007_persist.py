@@ -914,24 +914,22 @@ def test_minimal_beamlet_report_and_plot_gate(made: dict[str, Case]) -> None:
 
 
 def _nuclear_table_id() -> str:
-    """Id of the newest cached nuclear table carrying the path-bound terms. Skips ONLY on the
-    explicit not-cached outcome (no candidate file, or ``NuclearTableMissingError`` from the
-    loader); IONMC_REQUIRE_DATA=1 never skips; any other error propagates."""
+    """Id of the newest cached nuclear table carrying the path-bound terms. Skips ONLY when no
+    current-generation candidate exists (no sidecar with builder_version == BUILDER_VERSION);
+    IONMC_REQUIRE_DATA=1 never skips; every error of loading a discovered candidate propagates."""
     from ionmc.data import cache
-    from ionmc.nuclear.tables import BUILDER_VERSION, NuclearTable, NuclearTableMissingError
+    from ionmc.nuclear.tables import BUILDER_VERSION, NuclearTable
 
     cdir = cache.resolve_cache_dir(None)
     found: list[tuple[bool, str]] = []
     for p in sorted((cdir / "derived").glob("nuclear-proton-*.json")):
         tid = p.stem.removeprefix("nuclear-proton-")
-        # sidecars of earlier builder generations are retained evidence, not candidates; every
-        # candidate of the current builder is loaded strictly (any load error fails the test)
+        # sidecars of earlier builder generations are retained evidence, not candidates; once a
+        # current-generation candidate is discovered, ANY error of loading it (including
+        # NuclearTableMissingError of a missing paired file) propagates and fails the test
         if json.loads(p.read_text(encoding="utf-8")).get("builder_version") != BUILDER_VERSION:
             continue
-        try:
-            info = NuclearTable.load(None, tid).info
-        except NuclearTableMissingError:
-            continue  # the registry's explicit "not cached" outcome
+        info = NuclearTable.load(None, tid).info
         if "transport_path_bound_terms" in info:
             found.append((info["options"]["diagnostic_nodes_mev"] is None, tid))
     if found:
@@ -941,11 +939,13 @@ def _nuclear_table_id() -> str:
     pytest.skip("nuclear table not cached (IONMC_CACHE_DIR)")
 
 
-def test_s5fix3_nuclear_fixture_skips_only_on_not_cached(
+def test_s5fix3_nuclear_fixture_skips_only_without_candidate(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Controls of the fixture: a loading error propagates (the fixture would FAIL); the explicit
-    not-cached error skips; under IONMC_REQUIRE_DATA=1 the missing table fails, never skips."""
+    """Controls of the fixture: a discovered current-generation candidate whose paired file is
+    missing (NuclearTableMissingError) or corrupt RAISES (the fixture would FAIL); no candidate
+    (empty cache, or only an earlier builder generation) skips; under IONMC_REQUIRE_DATA=1 the
+    absence of a candidate fails, never skips."""
     from ionmc.nuclear.tables import (
         BUILDER_VERSION,
         NuclearTable,
@@ -955,34 +955,40 @@ def test_s5fix3_nuclear_fixture_skips_only_on_not_cached(
 
     derived = tmp_path / "derived"
     derived.mkdir()
-    (derived / "nuclear-proton-deadbeef.json").write_text(
-        json.dumps({"builder_version": BUILDER_VERSION})
-    )
     monkeypatch.setenv("IONMC_CACHE_DIR", str(tmp_path))
-
-    def corrupt(cls: Any, cache_dir: Any, table_id: str) -> Any:
-        raise NuclearTableError("corrupt table")
-
-    def missing(cls: Any, cache_dir: Any, table_id: str) -> Any:
-        raise NuclearTableMissingError("not cached")
-
-    monkeypatch.setattr(NuclearTable, "load", classmethod(corrupt))
-    with pytest.raises(NuclearTableError, match="corrupt"):
-        _nuclear_table_id()
-    monkeypatch.setattr(NuclearTable, "load", classmethod(missing))
     monkeypatch.delenv("IONMC_REQUIRE_DATA", raising=False)
+    # no candidate: empty cache, then a sidecar of an earlier builder generation
+    with pytest.raises(pytest.skip.Exception):
+        _nuclear_table_id()
+    (derived / "nuclear-proton-old.json").write_text(json.dumps({"builder_version": "old-gen"}))
     with pytest.raises(pytest.skip.Exception):
         _nuclear_table_id()
     monkeypatch.setenv("IONMC_REQUIRE_DATA", "1")
     with pytest.raises(pytest.fail.Exception, match="no cached nuclear table"):
         _nuclear_table_id()
+    monkeypatch.delenv("IONMC_REQUIRE_DATA")
+    # a current-generation candidate (its npz absent / the loader failing) never skips
+    (derived / "nuclear-proton-deadbeef.json").write_text(
+        json.dumps({"builder_version": BUILDER_VERSION})
+    )
+    with pytest.raises(NuclearTableMissingError):  # the real loader: paired file missing
+        _nuclear_table_id()
+
+    def corrupt(cls: Any, cache_dir: Any, table_id: str) -> Any:
+        raise NuclearTableError("corrupt table")
+
+    monkeypatch.setattr(NuclearTable, "load", classmethod(corrupt))
+    with pytest.raises(NuclearTableError, match="corrupt"):
+        _nuclear_table_id()
+    monkeypatch.setenv("IONMC_REQUIRE_DATA", "1")
+    with pytest.raises(NuclearTableError, match="corrupt"):
+        _nuclear_table_id()
 
 
 @pytest.fixture(scope="module")
 def nuc_case(tmp_path_factory: pytest.TempPathFactory) -> Case:
-    # the only admissible skip: the registry's explicit not-cached outcome
-    # (``NuclearTableMissingError``); it fails under IONMC_REQUIRE_DATA=1 and every other
-    # exception (discovery, loading, corruption, staleness) propagates
+    # the only admissible skip: no current-generation candidate exists in the cache; it fails
+    # under IONMC_REQUIRE_DATA=1 and every error of loading a discovered candidate propagates
     tid = _nuclear_table_id()
     assert tid, "empty nuclear table id"
     base = _cfg((20, 20))
@@ -1113,21 +1119,60 @@ def test_s5fix2_float32_rinf_closure_and_controls(tmp_path: Path) -> None:
 
 
 def test_s5fix3_rtol_inf7_formula_and_refusals() -> None:
-    """rtol = 1e-12 (float64), 3 kappa (1 + n_p) 2^-24 (float32); unknown inputs are refused."""
-    assert frozen11.INF7_KAPPA == 1.0 and frozen11.INF7_SAFETY == 3.0
+    """rtol = 1e-12 (float64), S c (2 n_p + m) 2^-24 (float32, A-9 current rule: S = 2, c = 2,
+    m = 2); unknown inputs and an n_p above the frozen maximum are refused."""
+    from ionmc.config import MAX_SCORING_PIECES
+
+    assert (frozen11.INF7_SAFETY, frozen11.INF7_RAMP_FACTOR, frozen11.INF7_ROUNDINGS) == (
+        2.0, 2.0, 2,
+    )  # fmt: skip
+    assert MAX_SCORING_PIECES == 4096  # the frozen maximum of config.py
     assert frozen11.rtol_inf7("float64", 5) == frozen11.rtol_inf7("float64", 4096) == 1e-12
-    for n_p, want in ((5, 1.07e-6), (100, 1.81e-5), (4096, 7.33e-4)):
-        assert frozen11.rtol_inf7("float32", n_p) == pytest.approx(want, rel=1e-2)
-    for prec, n_p in (("float16", 5), (None, 5), ("float32", None), ("float32", 0),
-                      ("float32", 1.5), ("float32", True)):  # fmt: skip
+    for n_p, want in ((5, 2.86e-6), (7, 3.815e-6), (100, 4.82e-5), (4096, 1.954e-3)):
+        assert frozen11.rtol_inf7("float32", n_p) == pytest.approx(want, rel=1e-3)
+        assert frozen11.rtol_inf7("float32", n_p) == 4.0 * (2 * n_p + 2) * 2.0**-24
+    bad_inputs: list[tuple[Any, Any]] = [
+        ("float16", 5), (None, 5), ("float32", None), ("float32", 0), ("float32", 1.5),
+        ("float32", True), ("float32", MAX_SCORING_PIECES + 1), ("float64", 10**9),
+    ]  # fmt: skip
+    for prec, bad in bad_inputs:
         with pytest.raises(ValueError):
-            frozen11.rtol_inf7(prec, n_p)
+            frozen11.rtol_inf7(prec, bad)
+
+
+def _f32_cfg(
+    grid: ScoringGrid, max_step_mm: float, direction: tuple[float, float, float],
+    energy_mev: float, pos: tuple[tuple[float, float], ...], n_hist: int,
+) -> Any:  # fmt: skip
+    """warp-cpu float32 two-beamlet configuration with the given grid, step bound and direction."""
+    cfg = inf7.make_cfg((n_hist,) * len(pos), pos=pos, grid=grid)
+    assert isinstance(cfg.source, BeamletSet)
+    beams = tuple(
+        dataclasses.replace(b, kinetic_energy_mev=energy_mev, direction=direction)
+        for b in cfg.source.beamlets
+    )
+    return dataclasses.replace(
+        cfg,
+        source=BeamletSet(cfg.source.projectile, beams),
+        physics=dataclasses.replace(cfg.physics, max_step_mm=max_step_mm),
+        run=dataclasses.replace(cfg.run, backend="warp-cpu", precision="float32", n_batches=2),
+    )
+
+
+def _resid_max(loaded: results.LoadedResult) -> float:
+    a = loaded.arrays
+    dep = a["beamlet__deposited_mev"]
+    closure = a["beamlet__in_grid_mev"] + a["beamlet__outside_mev"][:, 0]
+    closure = closure + a["beamlet__quantization_mev"][:, 0]
+    return float((np.abs(closure - dep) / np.maximum(1.0, dep)).max())
 
 
 def test_s5fix3_boundary_control_max_scoring_pieces_float32(tmp_path: Path) -> None:
-    """CI boundary control: warp-cpu float32 at the MAXIMUM admissible scoring_pieces (4 096:
-    spacing 1 mm, max_step 1 364 mm), 2 beamlets x 8 histories. The bundle saves and loads at its
-    formula tolerance (7.3e-4); a shift of 100 x that tolerance and permuted columns still fail."""
+    """CI control of the persisted MAXIMUM n_p = 4 096 (the tolerance formula's input), NOT a
+    high-crossing transport (1 mm spacing, max_step 1 364 mm: a step crosses at most the 60 voxels
+    of the box). The bundle saves and loads at its formula tolerance (1.95e-3); a shift of 100 x
+    that tolerance and permuted columns still fail; n_p above the frozen maximum (4 097, 10^9;
+    every digest recomputed) is refused by ``load`` naming ``effective.scoring_pieces``."""
     from ionmc.config import MAX_SCORING_PIECES
 
     cfg = inf7.make_cfg(
@@ -1142,15 +1187,44 @@ def test_s5fix3_boundary_control_max_scoring_pieces_float32(tmp_path: Path) -> N
     loaded = roundtrip(Simulation(cfg).run(), tmp_path / "b")
     assert loaded.doc["effective"]["scoring_pieces"] == MAX_SCORING_PIECES == 4096
     tol = _tol(loaded)
-    assert tol == pytest.approx(3.0 * 4097 * 2.0**-24)
-    a = loaded.arrays
-    dep = a["beamlet__deposited_mev"]
-    closure = a["beamlet__in_grid_mev"] + a["beamlet__outside_mev"][:, 0]
-    closure = closure + a["beamlet__quantization_mev"][:, 0]
-    resid = float((np.abs(closure - dep) / np.maximum(1.0, dep)).max())
+    assert tol == pytest.approx(4.0 * (2 * 4096 + 2) * 2.0**-24)
+    resid = _resid_max(loaded)
     print("boundary control residual max:", resid, "tolerance:", tol)
     assert resid < tol
     _closure_controls(tmp_path / "b", tmp_path, loaded)
+    for n, bad in enumerate((MAX_SCORING_PIECES + 1, 10**9)):
+
+        def cap(a: dict[str, np.ndarray[Any, Any]], d: dict[str, Any], bad: int = bad) -> None:
+            d["effective"]["scoring_pieces"] = bad
+
+        with pytest.raises(ResultFormatError, match="effective.scoring_pieces"):
+            load(mutate(tmp_path / "b", tmp_path / f"cap{n}", cap))
+
+
+def test_s5fix4_high_crossing_float32_control(tmp_path: Path) -> None:
+    """CI adversarial control: 200 MeV protons along (1, 1, 1)/sqrt(3) with max_step 30 mm on a
+    0.5 mm influence grid: n_p = 3 ceil(30 / 0.5) + 4 = 184 persisted and about
+    30 (|ux| + |uy| + |uz|) / 0.5 = 104 plane crossings per full-length leg (estimated from the
+    step bound and the spacing; the step length is limited by max_step in mid-flight, no per-step
+    counter is exposed). 2 beamlets x 4 histories. The residual lies within the formula at n_p =
+    184; the same beams on a 30 mm grid (n_p = 7, at most 2 crossings per leg) are the reference
+    for the scaling (printed, not asserted: both are random-sign sums over few steps)."""
+    c = 1.0 / 3.0**0.5
+    pos = ((-5.0, -5.0), (-3.0, -5.0))
+    fine = ScoringGrid((-5.0, -5.0, 0.0), (0.5, 0.5, 0.5), (80, 80, 120))
+    coarse = ScoringGrid((-5.0, -5.0, 0.0), (30.0, 30.0, 30.0), (3, 3, 3))
+    out = {}
+    for name, grid, n_want in (("fine", fine, 184), ("coarse", coarse, 7)):
+        cfg = _f32_cfg(grid, 30.0, (c, c, c), 200.0, pos, 4)
+        loaded = roundtrip(Simulation(cfg).run(), tmp_path / name)
+        n_p = loaded.doc["effective"]["scoring_pieces"]
+        assert n_p == n_want
+        resid, tol = _resid_max(loaded), _tol(loaded)
+        print(f"S5fix4 {name}: n_p={n_p} residual max {resid:.3e} tolerance {tol:.3e}")
+        assert resid < tol
+        out[name] = resid
+    ratio = out["fine"] / out["coarse"] if out["coarse"] > 0 else float("inf")
+    print(f"S5fix4 residual ratio fine(n_p=184) / coarse(n_p=7): {ratio:.3g}")
 
 
 @pytest.mark.skipif(

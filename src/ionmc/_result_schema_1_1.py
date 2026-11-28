@@ -128,30 +128,48 @@ RTOL_DERIVED = 1e-12
 RTOL_BATCH = 1e-9
 # per-beamlet closure INF-7 (plan Amendment A-9): by run.precision
 RTOL_INF7 = 1e-12  # float64
-# float32 (plan Amendment A-9): |closure residual| / deposited <= kappa (1 + n_p) 2^-24 per beamlet
-# for coherent rounding signs, kappa = s_max / s_mean of the stopping-power ramp (about 1, which
-# gives the 3.6e-7 of A-9 at n_p = 5), n_p the voxel pieces of one leg; the tolerance carries the
-# safety factor 3. n_p is the bundle's own persisted ``effective.scoring_pieces``.
-INF7_KAPPA = 1.0
-INF7_SAFETY = 3.0
+# float32 (plan Amendment A-9, current rule of S5 fix 4). Per step, the in-grid apportioning
+# weights telescope in float64 over the path coordinates of the pieces, ``sum_i w_i = W(t_end,1) -
+# W(leg1) + W(leg1 + t_end,2) - W(s_act)`` with the ramp integral W (W(0) = 0, W(s_act) = 1) and
+# |dW/dt| <= rho / s_act, rho = 2 max(s_start, s_end) / (s_start + s_end) <= 2 (INF7_RAMP_FACTOR c).
+# The only float32 roundings are (a) s_act = fl(leg1 + leg2) (kernels.py ``s_act = leg1 + leg2``:
+# 1 rounding, <= 2^-24 s_act) and (b) ``remaining = remaining - piece`` of each piece of each leg
+# (kernels.py ``deposit_leg``; the last piece takes ``remaining`` itself, so the float32 errors of
+# the DDA distances move energy between voxels but never leave the telescoping sum): <= 2^-24 of
+# the leg length per subtraction, <= n_p pieces per leg, the two legs together <= 2 n_p
+# subtractions of size <= 2^-24 s_act (1 + 2^-24). Hence
+#   |1 - sum_i w_i| <= c (2 n_p + m) 2^-24 per step   (m = 2: the s_act rounding and the float64
+# path sums and weights, which are below 1e-15). The per-beamlet relative residual is
+# sum_s E_s eps_s / sum_s E_s <= max_s eps_s (a weighted mean never exceeds the largest term), so
+# the same bound holds for the beamlet. The tolerance carries the safety factor S = 2.
+# n_p is the bundle's own persisted ``effective.scoring_pieces``, at most MAX_SCORING_PIECES.
+INF7_RAMP_FACTOR = 2.0  # c
+INF7_ROUNDINGS = 2  # m
+INF7_SAFETY = 2.0  # S
 _EPS_F32 = 2.0**-24
 
 
 def rtol_inf7(precision: object, scoring_pieces: object) -> float:
-    """INF-7 closure tolerance: 1e-12 for float64, ``3 kappa (1 + n_p) 2^-24`` for float32.
+    """INF-7 closure tolerance: 1e-12 for float64, ``S c (2 n_p + m) 2^-24`` for float32.
 
-    Refuses an unknown precision and a missing or non-positive integer ``scoring_pieces``."""
+    Refuses an unknown precision and a missing, non-positive or above-maximum
+    (``ionmc.config.MAX_SCORING_PIECES``) integer ``scoring_pieces``."""
+    from ionmc.config import MAX_SCORING_PIECES  # frozen supported maximum (never retyped)
+
     if precision not in ("float64", "float32"):
         raise ValueError(f"run.precision {precision!r}: expected float64 or float32")
     if (
         isinstance(scoring_pieces, bool)
         or not isinstance(scoring_pieces, int)
-        or scoring_pieces < 1
+        or not 1 <= scoring_pieces <= MAX_SCORING_PIECES
     ):
-        raise ValueError(f"effective.scoring_pieces {scoring_pieces!r}: expected an integer >= 1")
+        raise ValueError(
+            f"effective.scoring_pieces {scoring_pieces!r}: expected an integer in "
+            f"[1, {MAX_SCORING_PIECES}]"
+        )
     if precision == "float64":
         return RTOL_INF7
-    return INF7_SAFETY * INF7_KAPPA * (1 + scoring_pieces) * _EPS_F32
+    return INF7_SAFETY * INF7_RAMP_FACTOR * (2 * scoring_pieces + INF7_ROUNDINGS) * _EPS_F32
 
 
 RTOL_COMPOSITE = 1e-9
