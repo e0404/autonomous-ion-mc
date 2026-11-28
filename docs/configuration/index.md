@@ -29,7 +29,7 @@ its cached dataset) and `nuclear_box.toml` (nuclear interactions; needs a built 
 | `diagnostics` | table | no | optional diagnostic records |
 | `tallies` | array of tables | no | extra scored quantities |
 | `lookups` | array of tables | no | user lookup tables |
-| `influence` | table | no | dose influence matrix request of a `[source] type = "beamlets"` run (decision 0046; keys `grid`, `threshold_rel`, `group_size`, `persist_batches`; documented in full by V3-007 step S7) |
+| `influence` | table | no | dose influence matrix request of a `[source] type = "beamlets"` run (decision 0046; beamlet sources only), see `[influence]` |
 | `output` | table | no | where and what to persist |
 
 No environment variable overrides a physics or run field. Floats must be finite; a boolean is never accepted where a number is expected.
@@ -44,7 +44,126 @@ No environment variable overrides a physics or run field. Floats must be finite;
 | `kinetic_energy_mev` | float | yes | | mean kinetic energy, MeV |
 | `energy_sigma_mev` | float | no | 0.0 | Gaussian energy spread, MeV |
 | `lateral_sigma_mm` | float | no | 0.0 | Gaussian lateral spread, mm |
-| `spots` | table `{file, sha256}` | no | | with `type = "beamlets"` only, exclusive with inline `[[source.beamlets]]`: a CSV spot file (fixed header `x_mm,y_mm,z_mm,dx,dy,dz,kinetic_energy_mev,energy_sigma_mev,lateral_sigma_mm,n_histories,weight,label`; at most 1 MiB and 4 097 lines; recorded in the input manifest as role `spots`; full documentation in V3-007 step S7). Not a clinical claim. |
+| `type` | string | no | pencil | `pencil` (this table) or `beamlets` (see [Beamlet sources](#beamlet-sources)) |
+| `spots` | table `{file, sha256}` | no | | with `type = "beamlets"` only, exclusive with inline `[[source.beamlets]]`: a CSV spot file, see [Spot file](#spot-file) |
+
+## Beamlet sources
+
+`[source] type = "beamlets"` (V3-007, decision 0046) replaces the single pencil beam by a list of beamlets (a spot
+list) of one projectile. `type` is `pencil` (the default, the keys of the table above) or `beamlets`. A beamlet
+source has the keys `type`, `projectile` (a registered name or inline definition, as above: one projectile per set)
+and exactly one of the inline rows `[[source.beamlets]]` or the file form `spots` (below); any other key of
+`[source]` is an error naming it. At least 1 and at most 4096 beamlets are allowed. Beamlet j owns the history indices
+`[s_j, s_j + n_j)` with `s_j` the sum of the earlier `n_i`, in list order (decision 0037; no counter is ever reused
+across beamlets). The `weight` of a beamlet is metadata for the planning helpers and never changes sampling or
+results.
+
+## [[source.beamlets]]
+
+One table per beamlet. A beamlet carries no `projectile`: a set with mixed projectiles is refused.
+
+| Key | Type | Required | Default | Meaning |
+|---|---|---|---|---|
+| `position_mm` | 3 floats | yes | | start position of the beamlet, mm |
+| `direction` | 3 floats | yes | | direction; normalised per beamlet (recorded as a derived value) |
+| `kinetic_energy_mev` | float | yes | | mean kinetic energy, MeV |
+| `energy_sigma_mev` | float | no | 0.0 | Gaussian energy spread, MeV (the pencil source rules apply to each beamlet) |
+| `lateral_sigma_mm` | float | no | 0.0 | Gaussian lateral spread, mm |
+| `n_histories` | integer | yes | | histories of this beamlet: at least `n_batches` and a multiple of `n_batches` |
+| `weight` | float or absent | no | none | planning weight (the number of primaries the beamlet delivers in the plan): finite and at least 0 |
+| `label` | string or absent | no | none | name matching `^[A-Za-z0-9_.-]{1,64}$`, unique within the set |
+
+The label grammar and the weight domain are checked when the configuration is built and again by the results
+reader. The sum of the `n_histories` must not exceed 2^32 (decision 0037); every beamlet must lie within the
+energy domain of the projectile with the same limits as a pencil source (checked per beamlet, not on the
+envelope).
+
+## Spot file
+
+`spots = { file = "spots.csv", sha256 = "..." }` in `[source]` reads the beamlets from a CSV file instead of inline
+rows (exclusive with `[[source.beamlets]]`). Both keys (`file` and `sha256`) are required; a relative `file`
+resolves against the
+directory of the config file, and the sha256 is mandatory like that of every referenced file. The header line is
+fixed and exact, and each of the following lines is one beamlet with the same meaning and rules as the inline keys
+(an empty `weight` or `label` is none):
+
+```text
+x_mm,y_mm,z_mm,dx,dy,dz,kinetic_energy_mev,energy_sigma_mev,lateral_sigma_mm,n_histories,weight,label
+```
+
+The columns are `x_mm`, `y_mm`, `z_mm` (the position), `dx`, `dy`, `dz` (the direction), `kinetic_energy_mev`,
+`energy_sigma_mev`, `lateral_sigma_mm`, `n_histories`, `weight` and `label`. The read is bound to one file
+descriptor: the file is opened without following links (a symbolic link is refused), `fstat` must report a regular
+file of at most 1 MiB (`MAX_SPOT_FILE_BYTES` = 1048576) before any byte is read, exactly `st_size` bytes are read
+from that descriptor, and a second `fstat` must show the same size and inode (a change gives "spot file changed
+while being read"). The sha256 is computed over those bytes, which are at most 4 097 lines (`MAX_SPOT_LINES`: the
+header plus 4096 beamlets). Carriage returns, empty lines, a wrong field count, a wrong header, non-UTF-8 text and
+every invalid beamlet are refused naming the line. Every defect is a `ConfigError` (exit code 2). The file is
+recorded in the input manifest as role `spots`, with its resolved path and sha256, and the beamlets enter
+`requested` as inline records, so a bundle reconstructs without the file.
+
+## [influence]
+
+An optional table; it requests the dose influence matrix of a beamlet run and is refused for a pencil source. It
+turns the kind of the bundle into `influence` (see the [format](../results/format.md#schema-11-influence-bundles)).
+
+| Key | Type | Required | Default | Meaning |
+|---|---|---|---|---|
+| `grid` | string | yes | | name of a `[[scoring]]` grid: the influence grid, with its voxels as the matrix rows |
+| `threshold_rel` | float | no | 0.0 | relative threshold tau in [0, 1): per beamlet, entries with `dose < tau * column maximum` are dropped and accounted; 0 is lossless |
+| `group_size` | integer or absent | no | derived | beamlets transported per accumulator group G, with 1 <= G <= J; absent: the largest G that fits `run.memory_budget_bytes`, recorded as effective |
+| `persist_batches` | bool | no | true | keep the per-batch values of every stored entry; `false` is recorded explicitly as `not-persisted` |
+
+Fail-closed rules (an `UnsupportedCombinationError` before any transport, exit code 4):
+
+- influence together with any `[[tallies]]` or `[[lookups]]` (beamlet-resolved tally channels are not implemented);
+- influence with a pencil source, `persist_batches` without influence, an unknown influence grid and a `threshold_rel`
+  outside [0, 1);
+- beamlets with `cpu_workers` above 1 (one process only);
+- mixed projectiles, and an `n_histories` of a beamlet that is not a multiple of `n_batches`;
+- beamlets together with `nuclear = true` on a Warp backend (that combination is refused until V3-005B; the python
+  backend supports nuclear interactions for beamlets);
+- influence together with any diagnostic (`track_end_positions`, `escape_records`, `trace_histories`);
+- an explicit `group_size` outside [1, J] or above the allocation bound below, and a derived G that does not fit even
+  at G = 1.
+
+A spot list without `[influence]` is a composite run (kind `transport`, with the `beamlets` block and the per-beamlet
+balances, and no matrix).
+
+### The allocation rule is a payload budget
+
+For a beamlet run, `[run] memory_budget_bytes` bounds the **accumulator payload** of the run, which is exactly these
+arrays and nothing else:
+
+1. the grid accumulators of all scoring grids, 8 bytes times `n_batches` times the voxels;
+2. the influence accumulators, 8 bytes times G times `n_batches` times the influence-grid voxels (on the device for
+   Warp, on the host for python);
+3. the per-history tally rows (8 bytes per float64 element) and counter rows (4 bytes per int32 element) held at one
+   time: one launch chunk on the Warp backends, the whole history range on python;
+4. on warp-cuda only, the host copies of the current chunk's rows and of the current group's influence accumulators
+   made during readback (the larger of the two phases).
+
+Automatic G is the largest value in [1, J] whose estimate fits; if G = 1 does not fit, the run is refused before any
+allocation, naming the budget and the estimate at G = 1. The per-beamlet arrays are bit-identical for every G and every
+chunk size, because the accumulation is in integers. The same estimate function is used by `validate` and by the
+memory audit (row MEM-1). Pencil configurations keep the earlier check (`B` times the voxels times 8 bytes times
+`cpu_workers`).
+
+The rule **does not bound**: the geometry, tables, grid descriptors, the per-beamlet parameter and offset arrays and
+dummy arrays; the end-state arrays of the python path and the end-phase copies of the Warp path; reduction temporaries;
+diagnostic arrays (diagnostics are refused with influence); the retained sparse output of earlier groups and the
+assembled result (bounded when written, by the reader budgets `MAX_ARRAY_BYTES` and `MAX_TOTAL_BYTES` of the
+[format](../results/format.md#reader-budgets)); Python object overhead; and the Warp kernel and module cache.
+Automatic G
+is therefore a payload rule, not a guarantee about process RSS.
+
+## `[run] n_histories` for a beamlet source
+
+For a beamlet source `[run] n_histories` is optional: when it is absent the run uses N, the sum of the beamlet
+`n_histories` (a derived value, `sum-of-beamlets`); when it is present and equal to N it is accepted; present and
+different is a `ConfigError`. The API refuses a mismatch with an `UnsupportedCombinationError` naming both values.
+In `requested` the derived case is `null`, and `run.n_histories` and `effective` carry N. For a pencil source
+`n_histories` stays required.
 
 ## Inline projectile definition
 
@@ -152,13 +271,13 @@ A user stopping object exists only in the API.
 | `backend` | string | yes | | `python`, `warp-cpu` or `warp-cuda` |
 | `precision` | string | yes | | `float32` or `float64` |
 | `seed` | integer | yes | | 64-bit unsigned random seed |
-| `n_histories` | integer | yes | | primary histories |
+| `n_histories` | integer | yes (pencil); no (beamlets) | | primary histories; for a beamlet source optional, derived as the sum of the beamlet counts (see below) |
 | `n_batches` | integer | no | 20 | interleaved batches (history h is in batch h mod B) |
 | `cpu_workers` | integer | no | 1 | worker processes (python and warp-cpu only) |
 | `max_steps` | integer | no | computed | per-history step bound; the computed bound is recorded |
 | `allow_invalid_result` | bool | no | false | write a result that hit a transport limit, marked `valid = false` |
 | `worker_timeout_s` | float | no | none | worker timeout, s |
-| `memory_budget_bytes` | integer | no | 2147483648 | bound of the energy accumulators |
+| `memory_budget_bytes` | integer | no | 2147483648 | bound of the energy accumulators; for a beamlet source the accumulator payload budget below |
 | `chunk_histories` | integer | no | 262144 | histories per Warp launch (power of two, at least 1024) |
 
 ## [diagnostics]
@@ -217,7 +336,10 @@ summary. The reconciliation table gives every requested field one row and one cl
 here, recorded with the reason) or **requested-only** (an execution option without an effective
 counterpart). Any difference outside the table raises `UnsupportedCombinationError` before transport.
 The table is `ionmc.contract.RECONCILIATION_TABLE`; each run records the outcome of every row in
-`effective_extra.resolutions`.
+`effective_extra.resolutions`. A beamlet request takes every row except `source` and `direction`, which the rows
+`beamlet-set` and
+`beamlet-direction` replace, plus the rows `beamlet-histories`, `influence` and `influence-group`
+(`ionmc.contract.BEAMLET_ROWS`, V3-007).
 
 | Row id | Requested fields | Class and rule |
 |---|---|---|
@@ -245,6 +367,11 @@ The table is `ionmc.contract.RECONCILIATION_TABLE`; each run records the outcome
 | `diagnostics` | `diagnostics` | equal `arrays-present` |
 | `tallies` | `tallies` | equal `in-channel-plan` |
 | `lookups` | `lookups` | equal `in-channel-plan` |
+| `beamlet-set` | `source.type`, `source.projectile`, `source.beamlets[*].position_mm`, `source.beamlets[*].kinetic_energy_mev`, `source.beamlets[*].energy_sigma_mev`, `source.beamlets[*].lateral_sigma_mm`, `source.beamlets[*].n_histories`, `source.beamlets[*].weight`, `source.beamlets[*].label` | equal `equal` |
+| `beamlet-direction` | `source.beamlets[*].direction` | equal `not-applicable`; derived `normalise-per-beamlet` |
+| `beamlet-histories` | `run.n_histories` | equal `sum-equal`; derived `sum-of-beamlets` |
+| `influence` | `influence.grid`, `influence.threshold_rel`, `influence.persist_batches` | equal `equal`; unused `no-influence` |
+| `influence-group` | `influence.group_size` | equal `equal`; derived `memory-budget`; unused `no-influence` |
 
 A feature that was requested but has no effective implementation object (tallies without a channel plan,
 nuclear without a nuclear setup, lookups without lookup channels, multiple scattering without a scattering

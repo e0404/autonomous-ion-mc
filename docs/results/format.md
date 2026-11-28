@@ -1,11 +1,13 @@
 # Results format reference
 
-Schema `ionmc.result`. The writer emits version `1.1` for every run since V3-007 (kind `transport`, or
-`influence` for a beamlet run with influence options); version `1.0` bundles written by V3-006 stay
-readable and strict. A reader accepts exactly the versions it knows; a MINOR change adds optional
-blocks and a MAJOR change breaks the format. The constants
-below are those of `ionmc.results`; the documentation test `tests/ionmc/test_v3_006_docs.py`
-checks this page against them. See the [overview](index.md) for the concepts.
+Schema `ionmc.result`. The writer emits version `1.1` for every run since V3-007: kind `transport` for a pencil run
+and for a beamlet run without influence options, kind `influence` for a beamlet run with `[influence]` (see
+[Schema 1.1](#schema-11-influence-bundles)). Version `1.0` bundles written by V3-006 stay readable and strict.
+A reader accepts exactly the versions it knows; a MINOR change adds optional blocks and a MAJOR change breaks the
+format. `save(..., schema_version="1.0")` exists for float64 pencil runs only (the V3-006 golden generator). The
+constants below are those of `ionmc.results` and of the frozen schema modules; the documentation tests
+`tests/ionmc/test_v3_006_docs.py` and `tests/ionmc/test_v3_007_docs.py` check this page against them. See the
+[overview](index.md) for the concepts.
 
 ## `result.json`
 
@@ -16,7 +18,7 @@ final newline. Top-level keys:
 |---|---|
 | `schema` | `ionmc.result` |
 | `schema_version` | `1.1` (written since V3-007; `1.0` bundles of V3-006 stay readable) |
-| `kind` | `transport` (`influence` is reserved) |
+| `kind` | `transport` (a pencil run, or a beamlet run without `[influence]`) or `influence` (a beamlet run with `[influence]`) |
 | `valid` | whether the run produced a valid result |
 | `requested` | canonical JSON of the configuration as given |
 | `input_manifest` | the config file and every referenced file by resolved path and sha256, `base_dir`, `source` (`toml` or `api`) |
@@ -183,6 +185,219 @@ excluded from the tier-2 comparison when only placeholder tables are available:
 `effective.tallies.bounds.f_max`, `effective.tallies.lookups[*].content_sha256` and
 `effective_extra.lookup_plan[*].f_max`.
 
+## Schema 1.1 — influence bundles
+
+Version `1.1` is a MINOR change of `1.0` (decision 0045: a MINOR change adds optional blocks and arrays and
+never changes the meaning of an existing one). It adds, for a run of a `BeamletSet` source only, the document
+blocks `beamlets` and `influence` and the arrays `beamlet__*` and `influence__*`. The writer emits `1.1` for
+every run; a `1.1` pencil document has `kind = "transport"` and none of the optional blocks. A reader accepts
+`1.0` and `1.1`, each under its own frozen rules. `save(..., schema_version="1.0")` exists for float64 pencil runs
+only (the V3-006 golden generator uses it); `ionmc run` always writes `1.1`.
+
+| `kind` | When it applies | Blocks and arrays |
+|---|---|---|
+| `transport` | a pencil run, and a beamlet run without `[influence]` (a composite run) | no `influence` block; for a beamlet run the `beamlets` block and the `beamlet__*` arrays |
+| `influence` | a beamlet run with `[influence]` | the `beamlets` and `influence` blocks, the `beamlet__*` and the `influence__*` arrays (all required) |
+
+`kind = "influence"` is refused in a `1.0` document, and the `influence` block never exists without it. The
+constants of this section are those of the frozen schema module `ionmc._result_schema_1_1` (the reader never
+takes a rule from the live engine); the test `tests/ionmc/test_v3_007_docs.py` checks the page against them.
+
+### The `beamlets` block
+
+Present for every beamlet run (`transport` or `influence`).
+
+| Key | Content |
+|---|---|
+| `n_beamlets` | J, between 1 and `MAX_BEAMLETS` = 4096 |
+| `n_histories_total` | N = sum of the `n_j`, at most `MAX_HISTORIES_TOTAL` = 4294967296 (2^32) |
+| `offsets` | history offsets `s_j`, length J + 1: beamlet j owns the history indices `[s_j, s_j + n_j)` |
+| `table_sha256` | digest of the canonical beamlet table (positions, unit directions, energies, spreads, `n_histories`, weights, labels) |
+| `table_columns` | the column names of that canonical table |
+| `unit_direction_status` | `not-applicable: beamlets`: `effective.unit_direction` is `null`, the directions are in `beamlet__direction` |
+| `profile_axis_source` | `profile axis taken from beamlet 0`: the report and `effective_extra.profile_axis` use beamlet 0 |
+| `balances` | the statement that the `beamlet__*` energies are totals over the `n_j` histories of the beamlet |
+| `rows` | the beamlet records of `requested.source.beamlets`, byte for byte |
+
+### The `influence` block
+
+Present only for `kind = "influence"`.
+
+| Key | Content |
+|---|---|
+| `grid` | name of the influence grid (a scoring grid) |
+| `shape` | its `[nx, ny, nz]` |
+| `n_voxels` | the number of voxels of the grid, the row count of the matrix |
+| `representation` | `csc-by-beamlet` |
+| `units` | `MeV and Gy per primary of beamlet j` |
+| `normalisation` | `per primary of beamlet j` |
+| `threshold_rel` | the requested threshold tau (0 is lossless) |
+| `group_size` | the effective beamlet group size G |
+| `group_size_origin` | `requested` or `memory-budget` (derived from `run.memory_budget_bytes`) |
+| `persist_batches` | the requested option |
+| `batches` | `{"status": "persisted"}` (the default) or `{"status": "not-persisted", "reason": "user option persist_batches=false"}`: never silent |
+| `n_batches` | B |
+| `nnz` | the number of stored entries |
+| `discarded` | `n_beamlets_with_discards`, `total_count`, `max_fraction` (a scalar record, with a reason when no beamlet has in-grid energy) and a pointer to the per-beamlet arrays |
+| `mass_source` | `ionmc.scoring.voxel_mass_g (exact overlap integral of the geometry density)` |
+
+### Arrays `influence__<name>`
+
+The influence matrix is stored in the canonical compressed-sparse-column (CSC) form by beamlet: column j is the
+influence of beamlet j on the voxels of the influence grid, in **MeV and Gy per primary of beamlet j** (never
+weighted by `n_j / N`). Entry arrays have the length nnz; the origin kind is `influence` and `grid` is `null`.
+
+| Name | dtype | Shape | Units | Definition |
+|---|---|---|---|---|
+| `influence__indptr` | `<i8` | J + 1 | count | column pointer; `indptr[0] = 0`, non-decreasing, `indptr[J] = nnz` |
+| `influence__voxel` | `<i8` | nnz | 1 | flat C-order voxel index of the influence grid; strictly increasing within a column |
+| `influence__energy_mev` | `<f8` | nnz | MeV | mean deposited energy per primary of beamlet j |
+| `influence__energy_std_mev` | `<f8` | nnz | MeV | standard error of the mean of the energy |
+| `influence__dose_gy` | `<f8` | nnz | Gy | dose per primary of beamlet j (NaN where the voxel mass is 0) |
+| `influence__dose_std_gy` | `<f8` | nnz | Gy | standard error of the mean of the dose |
+| `influence__n_nonzero_batches` | `<i4` | nnz | count | batches with a nonzero sum |
+| `influence__defined` | `\|b1` | nnz | bool | positive mean energy and positive voxel mass |
+| `influence__sparse` | `\|b1` | nnz | bool | defined entries with fewer than B/2 nonzero batches |
+| `influence__batch_energy_mev` | `<f8` | B, nnz | MeV | per-batch energy estimates per primary of beamlet j; only with persisted batches |
+| `influence__discarded_energy_mev` | `<f8` | J | MeV | in-grid energy dropped by the threshold, per primary |
+| `influence__discarded_fraction` | `<f8` | J | 1 | discarded energy / in-grid energy (NaN where undefined) |
+| `influence__discarded_fraction_defined` | `\|b1` | J | bool | the in-grid energy of the beamlet is positive |
+| `influence__discarded_count` | `<i8` | J | count | entries dropped by the threshold |
+| `influence__discarded_max_dose_gy` | `<f8` | J | Gy | largest dropped dose per primary |
+| `influence__discarded_var_gy2` | `<f8` | J | Gy^2 | sum of the variances of the means of the dropped entries |
+| `influence__in_grid_energy_mev` | `<f8` | J | MeV | kept plus discarded in-grid energy, per primary |
+
+`Gy^2` is admitted as a unit for these origin kinds only. The CSC convention is canonical: within a column
+the voxel indices are strictly increasing (no duplicates), and at tau = 0 the matrix is lossless, so that every
+voxel with a nonzero integer accumulator is stored and no entry is an explicit zero. With `persist_batches = false`
+the array `influence__batch_energy_mev` is absent and the block records `not-persisted`; the standard errors are
+then protected by the file hashes only.
+
+#### Thresholding and the discarded accounting
+
+A user threshold tau in (0, 1) drops, per beamlet, the entries with `dose_gy < tau * max_v dose_gy[:, j]`. There
+is no statistical (relative-uncertainty) threshold, which would bias the estimate. The discarded energy, count,
+largest dose and variance sum of every column, and its in-grid energy, are persisted per beamlet, so
+nothing is dropped silently. A transported beamlet without deposition in the influence grid (outside, or not
+intersecting) is legal: it has `nnz = 0` in its column, no threshold applies, and its discarded energy, count,
+largest dose and variance sum are 0. Its discarded **fraction is undefined**: it is stored as `NaN` with
+`influence__discarded_fraction_defined` false (never as 0), at tau = 0 and at every tau > 0. At tau = 0 the
+fraction is exactly 0 for every column with positive in-grid energy. The report prints the two strings
+`undefined (no deposition in the influence grid)` (the fraction) and `undefined (no entries)` (the median relative
+uncertainty of a column without entries) and distinguishes only "defined" from "undefined" for the fraction.
+
+`plan_uncertainty` excludes the dropped entries. The persisted `influence__discarded_var_gy2` quantifies that
+omission: it is the sum of the variances of the means of the dropped entries of the column, and the discarded
+variance is not added to the planning variance by the helper. Beamlets use disjoint counter ranges and are
+statistically independent, so for plan weights x the variance of voxel v is the sum over j of `x_j^2` times the
+squared standard error of entry (v, j); no cross-beamlet covariance is persisted or needed.
+
+### Arrays `beamlet__<name>`
+
+One row per beamlet (length J unless stated); the energy balances are totals over the `n_j` histories of the
+beamlet, in MeV (not per primary). The origin kind is `beamlet`.
+
+| Name | dtype | Shape | Units | Definition |
+|---|---|---|---|---|
+| `beamlet__direction` | `<f8` | J, 3 | 1 | unit direction of the beamlet |
+| `beamlet__offsets` | `<i8` | J + 1 | count | history offsets `s_j` |
+| `beamlet__histories` | `<i8` | J | count | histories `n_j` of the beamlet |
+| `beamlet__weights` | `<f8` | J | count | stored planning weight (0.0 where undefined) |
+| `beamlet__weights_defined` | `\|b1` | J | bool | the beamlet has a stored weight |
+| `beamlet__initial_mev` | `<f8` | J | MeV | initial kinetic energy of the primaries |
+| `beamlet__deposited_mev` | `<f8` | J | MeV | step deposit plus cutoff (plus nuclear local) |
+| `beamlet__cutoff_mev` | `<f8` | J | MeV | energy below the cutoff deposited at the end |
+| `beamlet__escaped_mev` | `<f8` | J | MeV | energy escaping the world |
+| `beamlet__truncated_mev` | `<f8` | J | MeV | energy of truncated tracks |
+| `beamlet__unaccounted_mev` | `<f8` | J | MeV | energy unaccounted |
+| `beamlet__closure_residual_mev` | `<f8` | J | MeV | initial minus every destination |
+| `beamlet__in_grid_mev` | `<f8` | J | MeV | energy in the influence grid (influence runs only) |
+| `beamlet__outside_mev` | `<f8` | J, grids | MeV | energy deposited outside each scoring grid |
+| `beamlet__quantization_mev` | `<f8` | J, grids | MeV | quantization residual of each scoring grid |
+
+A nuclear run on the python backend adds `beamlet__<n>` (`<f8`, J, MeV) for each of the nuclear tallies
+`nuclear_local`, `nuclear_alpha_local`, `nuclear_escaped_neutron` and `nuclear_escaped_gamma`, which sum to the
+composite nuclear balance. The weight of a beamlet is metadata for `plan_dose` and `plan_uncertainty`; it never
+changes sampling, columns or statistics, and a weight change changes `requested` and `config_sha256` but not one
+array.
+
+### What tier 1 binds for `1.1`
+
+`load` binds the new blocks and arrays from `result.json` and `arrays.npz` alone, each with a `ResultFormatError`
+naming the defect:
+
+- the beamlet table, `offsets` (the cumulative sum of the `n_j`), the digest and the `effective.source` block are
+  recomputed from `requested.source.beamlets` (the single source of truth); the table is checked again with the
+  rules of the writer: each record by construction (types, finiteness, nonzero direction), the **label grammar**
+  `^[A-Za-z0-9_.-]{1,64}$` (`LABEL_PATTERN`) with unique labels, the **weight domain** (`null` or a finite number
+  of at least 0), every `n_j` a positive multiple of `n_batches`, 1 <= J <= 4096 and N <= 2^32;
+- `requested.run.n_histories` is `null` for a beamlet run whose count was derived (the TOML file left
+  `[run] n_histories` out) or equal to N; `run.n_histories` and `effective` always carry N. A requested count that
+  differs from N is refused, and the derived `null` is a valid, reconstructible representation (see the
+  [workflow](../workflow.md));
+- the CSC structure: `indptr` starts at 0, is non-decreasing and ends at nnz; `voxel` is in `[0, n_voxels)` and
+  strictly increasing within each column; all entry arrays have the length nnz; standard errors are finite and
+  non-negative; masks, `n_nonzero_batches` and `dose` follow from the energy, the persisted voxel mass and the
+  batch values (relative tolerance `RTOL_DERIVED` = 1e-12 for the derived values, `RTOL_BATCH` = 1e-9 for the
+  means and standard errors recomputed from `influence__batch_energy_mev`); no explicit zero entry at tau = 0;
+- the discarded accounting: counts are non-negative and not above the voxels left over, count and energy agree,
+  a column without discards has no largest dose or variance, nothing is discarded at tau = 0, and a column without
+  entries has no discarded count and an undefined fraction (NaN and mask, PER-4);
+- **INF-7**, the per-beamlet closure: for every beamlet, the in-grid energy (the column energy times `n_j`) plus
+  `beamlet__outside_mev` plus `beamlet__quantization_mev` equals `beamlet__deposited_mev`, and
+  `influence__in_grid_energy_mev` equals the column energy plus the discarded energy. The relative tolerance is
+  `RTOL_INF7` = 1e-12 for `run.precision` float64 and `S c (2 n_p + m) 2^-24` for float32 (S = 2, c = 2, m = 2)
+  with `n_p` the bundle's own `effective.scoring_pieces`, at most `MAX_SCORING_PIECES` = 4096 (2.86e-6 at
+  `n_p` = 5, 4.82e-5 at 100, 1.954e-3 at 4096; Amendment A-9). An unknown precision or an `n_p` outside
+  [1, 4096] is refused. The tolerance grows with `n_p`, so the check loses discriminating power for
+  configurations with very many scoring pieces per step;
+- the thresholded **composite identity**: the sum over j of `(n_j / N) (kept_j + discarded_j)` equals the composite
+  in-grid energy per primary of the influence grid (relative tolerance `RTOL_COMPOSITE` = 1e-9), where `kept_j`
+  is the energy sum of column j and `discarded_j` its discarded energy; the weight `n_j / N` appears only in this
+  composite sum, never in the stored per-beamlet quantities;
+- the per-beamlet balances sum to the composite energy balance (and the nuclear tallies to the composite nuclear
+  balance).
+
+The float32 rule for grid-level identities is that of Amendment A-9: for a `1.1` bundle with `run.precision`
+float32 the identity `in_grid + quantization + outside = deposits` of every scoring grid uses
+`max(1e-9, rtol_f32(n_p))`, the float32 rounding of the apportioning weights of one step being the same
+mechanism. Float64 keeps 1e-9, and every other accounting identity keeps 1e-9.
+
+**Known limitation of schema `1.0`.** A `1.0` bundle keeps the frozen 1e-9 for every precision, so that no
+historical bundle changes its outcome. A float32 pencil bundle written as `1.0` whose grid-level residual exceeds
+1e-9 therefore fails its own `load`. This is reached with few steps (little averaging of the random-sign per-step
+rounding): measured on a 200 MeV warp-cpu float32 pencil run along (1, 1, 1)/sqrt(3) in a 30 mm grid, with
+`max_step_mm` 30 the residual is 1.44e-9 for 16 histories (fails) and 6.1e-10 for 128 histories (loads); with
+`max_step_mm` 5 it is at most 1.7e-10. Since V3-007 the writer emits `1.1` for every run, and the same bundle
+written as `1.1` loads; only a bundle rewritten to `1.0` still fails.
+
+### Reader budgets for `1.1`
+
+The budgets of the [section above](#reader-budgets) apply unchanged: no array exceeds `MAX_ARRAY_BYTES` or
+`MAX_NDIM` (the largest, `influence__batch_energy_mev`, has two dimensions), the sum stays within
+`MAX_TOTAL_BYTES`, and `result.json` (which carries the `beamlets.rows` and the same records in `requested`)
+stays within `MAX_JSON_BYTES` and `MAX_JSON_TOKENS`: a set at the limit of 4096 beamlets with 64-character labels
+fits within the defaults. The bound of 4096 beamlets, of 2^32 histories and of the scoring pieces are fixed
+constants of the schema module and not options.
+
+### Reading an influence bundle with SciPy
+
+SciPy is not a dependency of IonMC. The arrays are already in CSC form, so a user with SciPy can wrap them without
+a copy:
+
+```python
+import scipy.sparse as sp
+from ionmc import results
+
+loaded = results.load("run.ionmc")
+a = loaded.arrays
+shape = (loaded.doc["influence"]["n_voxels"], loaded.doc["beamlets"]["n_beamlets"])
+dose = sp.csc_matrix((a["influence__dose_gy"], a["influence__voxel"], a["influence__indptr"]), shape=shape)
+```
+
+`ionmc.InfluenceMatrix` offers the same product in numpy only (`matvec`, `rmatvec`, `to_dense`, `plan_dose`,
+`plan_uncertainty`) for tests and small grids.
+
 ## Writing
 
 `save(result, path, manifest=None, persist_batches=True, overwrite=False)` writes into a temporary
@@ -195,6 +410,8 @@ directory is kept as `<path>.failed-<token>` and the exception carries a note na
 CLI prints. A result with `valid = false` is written only when the run allowed it. Without the
 required rename primitives (Linux `renameat2`) the write fails closed.
 
-The keyword `schema_version` defaults to `"1.1"`; `"1.0"` is admitted only for a float64 pencil run (it reproduces the V3-006 document byte for byte; the V3-006 golden fixture generator uses it). Any other value, or `"1.0"` for a beamlet-set or float32 run, raises `UnsupportedCombinationError`; the command line keeps the default.
+The keyword `schema_version` defaults to `"1.1"`; `"1.0"` is admitted only for a float64 pencil run (it reproduces
+the V3-006 document byte for byte; the V3-006 golden fixture generator uses it). Any other value, or `"1.0"` for a
+beamlet-set or float32 run, raises `UnsupportedCombinationError`; the command line keeps the default.
 
 Not a clinical claim.
