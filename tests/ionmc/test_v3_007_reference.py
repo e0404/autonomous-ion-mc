@@ -100,8 +100,9 @@ def check_retained_scaling(runs: dict[int, tuple[RawTransport, Any]], dense_tag:
     """Retained-output scaling control. The retained sparse accumulations are outside the MEM-1
     payload class (plan A-5), so MEM-1 itself is unchanged; this control bounds them separately:
     (a) sum_j nbytes <= 8 (B + 1) sum_j nnz + 1 kB and <= 1/20 of the dense J B V_inf 8 bytes,
-    (b) the dense group copy of every group is released before the next group's allocation
-    (A-8 lifetime) and (c) G = 1 and G = J give bitwise identical sparse accumulations."""
+    (b) one dense group accumulator per run (zeroed after each group, released at the end;
+    weak-reference lifetime control: no view outlives the release, A-8)
+    and (c) G = 1 and G = J give bitwise identical sparse accumulations."""
     v_inf, j_n, b = 80_000, 4, 4
     accs = {g: beamlets_of(r).accumulations for g, (r, _) in runs.items()}
     for g, acc in accs.items():
@@ -115,11 +116,14 @@ def check_retained_scaling(runs: dict[int, tuple[RawTransport, Any]], dense_tag:
         assert all(np.all(a.batch_quanta.sum(axis=0) != 0) for a in acc)
     for g, (_, rec) in runs.items():
         evs = [(k, t) for k, t, _ in rec.events if t == dense_tag]
-        n_groups = -(-j_n // g)
-        assert evs == [("alloc", dense_tag), ("release", dense_tag)] * n_groups, g
-        # the release of a group's copy precedes the next group's allocation (event order)
-        order = [(k, t) for k, t, _ in rec.events if t in (dense_tag,)]
-        assert order[0::2] == [("alloc", dense_tag)] * n_groups
+        # zero-and-reuse (plan B.3): ONE dense group accumulator per run, released at the end
+        assert evs == [("alloc", dense_tag), ("release", dense_tag)], g
+        sizes = [n for k, t, n in rec.events if t == dense_tag and k == "alloc"]
+        assert sizes == [g * b * v_inf * 8], g  # never two dense accumulators alive
+        # lifetime control: the weak references of the dense buffer and of every host copy or view
+        # are dead after the run (a lingering view would keep the buffer alive past its release)
+        assert any(t == dense_tag for t, _ in rec.refs)
+        rec.assert_freed()
     for x, y in zip(accs[1], accs[j_n], strict=True):
         assert same_cells(x, y)
 
@@ -453,6 +457,7 @@ def test_mem1_python_measured_peak_matches_the_estimate(g: int, nuclear: bool) -
     kinds = {(k, t) for k, t, _ in rec.events}
     assert {("alloc", "tally_rows"), ("release", "tally_rows"), ("release", "influence")} <= kinds
     assert rec.live_bytes == 8 * 4 * GRID.n_voxels  # only the grid accumulators stay live
+    rec.assert_freed()
 
 
 def test_mem1_group_j_on_the_r_inf_run_and_a_lingering_array_fails_the_audit(

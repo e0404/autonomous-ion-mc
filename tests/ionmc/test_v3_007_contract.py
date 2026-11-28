@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -457,15 +459,46 @@ def test_reg2_pencil_summary_and_request_are_byte_identical_to_3f3736a6() -> Non
     if os.environ.get("IONMC_LV_TIER") == "1":
         assert got == GOLDEN
     else:
-        from test_v3_006_report import _foreign_differences
-
         base = json.loads(_REG2_FIXTURE.read_text())
         assert set(base) == set(got) == set(GOLDEN)
         for name, c in fixed.fixed_configs().items():
             assert got[name][1] == GOLDEN[name][1], name  # the request never varies
             cur = json.loads(json.dumps(validate(c).summary(), sort_keys=True, default=str))
-            foreign = _foreign_differences({"effective": base[name]}, {"effective": cur})
+            foreign = _reg2_foreign_differences({"effective": base[name]}, {"effective": cur})
             assert foreign == [], (name, foreign)
+
+
+# The V3-006 CI tolerance rule lists the table-derived leaves of a proton summary. The V3-007
+# fixed set also holds an ion configuration whose multiple-scattering mapping table (pv_eq/pv,
+# root-solved from the stopping tables) carries its own table-derived leaves: its digest and the
+# root-solved numbers (CI run 46152495668 at d55baf51: 1e-12 .. 4e-10 relative on the hosted
+# runner). They are masked with the same semantics (digest exempt, numbers within 1e-9).
+_MCS_DIGEST_LEAF = re.compile(r"/effective/mcs_mapping/table/sha256")
+_MCS_NUMERIC_LEAF = re.compile(
+    r"/effective/mcs_mapping/p1v1_eq_kinetic_energy_mev"
+    r"|/effective/mcs_mapping/table/bracket_half_width_per_material/\d+"
+    r"|/effective/mcs_mapping/table/interp_estimate(_per_material/\d+)?"
+)
+
+
+def _reg2_foreign_differences(a: Any, b: Any) -> list[str]:
+    from test_v3_006_report import _foreign_differences, _pointer_get
+
+    out: list[str] = []
+    for item in _foreign_differences(a, b):
+        ptr = item.split(" (", 1)[0]
+        if _MCS_DIGEST_LEAF.fullmatch(ptr):
+            continue
+        x, y = _pointer_get(a, ptr), _pointer_get(b, ptr)
+        if (
+            _MCS_NUMERIC_LEAF.fullmatch(ptr)
+            and isinstance(x, int | float)
+            and isinstance(y, int | float)
+            and math.isclose(x, y, rel_tol=1e-9, abs_tol=0.0)
+        ):
+            continue
+        out.append(item)
+    return out
     for c in fixed.fixed_configs().values():
         s = validate(c).summary()
         assert "influence" not in s and "unit_direction_status" not in s

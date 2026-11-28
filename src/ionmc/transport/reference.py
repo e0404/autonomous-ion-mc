@@ -659,13 +659,14 @@ class _Reference:
             if bs is not None:
                 j = self._beamlet_id(h)
                 if self.infl_grid >= 0:
-                    if self.infl is not None and j // group_size != group:
-                        self._flush_group(group, group_size, accs)  # consecutive beamlet ranges
-                    if self.infl is None:  # a fresh dense accumulator per group
-                        group = j // group_size
+                    if self.infl is None:  # the one dense group accumulator of the run (plan B.3)
                         v_inf = self.grids[self.infl_grid].n_voxels
                         shape = (group_size * self.n_batches, v_inf)
                         self.infl = alloc_zeros("influence", shape, np.int64)
+                        group = j // group_size
+                    elif j // group_size != group:
+                        self._flush_group(group, group_size, accs)  # consecutive beamlet ranges
+                        group = j // group_size
                     self.infl_row = self._influence_row(j - group * group_size, h % self.n_batches)
             # per-history accumulators: a row depends on this history alone
             self.tallies = dict.fromkeys(TALLY_NAMES, 0.0)
@@ -694,6 +695,8 @@ class _Reference:
         if bs is not None:
             if self.infl is not None:
                 self._flush_group(group, group_size, accs)
+                release("influence", self.infl)  # the end of the run, after the last group
+                self.infl = None
             beamlets = self._beamlet_raw(h0, h1, tally_rows, counter_rows, accs)
         diagnostics = None
         if self.want_diag:
@@ -734,15 +737,15 @@ class _Reference:
 
     def _flush_group(self, group: int, group_size: int, accs: list[BeamletAccumulation]) -> None:
         """Reduce the accumulators of the finished group to one raw result per beamlet, then zero
-        them (the next group reuses the same rows)."""
+        them (the next group reuses the same buffer; it is released once, at the end of the run).
+        ``from_dense`` copies the kept cells, so no view of the dense buffer outlives this call."""
         assert self.infl is not None and self.beamlet_set is not None
         b = self.n_batches
         j0 = group * group_size
         for j in range(j0, min(j0 + group_size, self.beamlet_set.n_beamlets)):
             local = j - j0
             accs.append(BeamletAccumulation.from_dense(j, self.infl[local * b : (local + 1) * b]))
-        release("influence", self.infl)  # A-8: the dense group copy dies before the next group
-        self.infl = None
+        self.infl.fill(0)
 
     def _beamlet_raw(
         self,

@@ -270,6 +270,7 @@ def test_mem1_warp_cpu_measured_peak_matches_the_estimate(precision: str, g: int
     kinds = {(k, t) for k, t, _ in rec.events}
     assert {("alloc", "tally_rows"), ("release", "tally_rows"), ("release", "influence")} <= kinds
     assert rec.live_bytes == 8 * 4 * GRID.n_voxels  # only the grid accumulators stay live
+    rec.assert_freed()  # weak-reference control: the wrapper and every host view are dead
 
 
 def test_mem1_warp_cpu_ion_run() -> None:

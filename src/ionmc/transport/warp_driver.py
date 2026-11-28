@@ -35,7 +35,7 @@ import warp as wp
 from ionmc.config import RESIDUAL_SUBSTEPS, EffectiveConfig
 from ionmc.sources import BeamletSet, PencilBeamSource
 from ionmc.species import species_of_projectile
-from ionmc.transport.alloc import alloc_device_zeros, note_alloc, release
+from ionmc.transport.alloc import alloc_device_zeros, note_alloc, release, track
 from ionmc.transport.channel_device import empty_channel_data, make_channel_data
 from ionmc.transport.funcs import BIG_LENGTH_MM
 from ionmc.transport.kernels import make_kernel_support, make_transport_kernel
@@ -359,8 +359,6 @@ class WarpContext:
         t_loop = time.perf_counter()
         for g_lo, g_hi, j0 in groups:
             ctl.j0 = j0
-            if self.infl_grid >= 0 and infl is None:  # the previous group's copy was released
-                infl = alloc_device_zeros("influence", (group_size * n_b, v_inf), wp.int64, device)
             for c0 in range(g_lo, g_hi, chunk):
                 n = min(chunk, g_hi - c0)
                 t_c = time.perf_counter()
@@ -428,17 +426,22 @@ class WarpContext:
                 host = infl.numpy()  # CUDA: the one device->host copy; CPU: a view
                 if is_cuda:
                     note_alloc("influence_host", host)
+                else:
+                    track("influence_view", host)  # lifetime control of the CPU view
                 j_end = min(j0 + group_size, len(boffs) - 1)
                 for j in range(j0, j_end):  # sparsify right away (plan B.3)
                     loc = j - j0
                     blk = host[loc * n_b : (loc + 1) * n_b]
                     accs.append(BeamletAccumulation.from_dense(j, blk))
+                    del blk  # no view of the dense buffer may outlive its group (or its release)
                 if is_cuda:
                     release("influence_host", host)
                 del host
-                release("influence", infl)  # A-8: the dense group copy dies before the next group
-                infl = None
+                infl.zero_()  # zero-and-reuse: one dense group accumulator per run (plan B.3)
         loop_s = time.perf_counter() - t_loop
+        if self.infl_grid >= 0:
+            release("influence", infl)  # the end of the run, after the last group
+        infl = None
 
         beamlets_raw = None
         if bs is not None:
