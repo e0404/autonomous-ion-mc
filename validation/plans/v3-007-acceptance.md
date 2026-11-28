@@ -689,3 +689,13 @@ None. Cache-backed CAP-1 rows use datasets already cached; no download.
 - 2026-11-28 (S5 fix 5, Codex REVIEW-df4de08a): maximum `scoring_pieces` frozen in the schema modules and enforced in the common tier-1 binding for every bundle; discriminating high-crossing control with consistent mutation controls (A-9, S5 fix 5 text); rows INF-7, PER-4 and §B.5 quote the current formula. Not a clinical claim.
 - 2026-11-28 (S6a fix 1, Codex REVIEW-3ba84f81): the float32 grid-level relaxation is a schema-1.1 rule; schema 1.0 keeps 1e-9 (A-9 S6a fix 1 text; decision 0045 known limitation; CI negative control). Not a clinical claim.
 - 2026-11-28 (S6a fix 2, Codex REVIEW-ae1b5d8f): the writer emits schema 1.1 for every run; a pencil 1.1 document is admitted; schema 1.0 stays readable and strict (A-9 S6a fix 2 text; decisions 0045 and 0046 amended). Not a clinical claim.
+- 2026-11-28 (S7 status; documentation, ledger and status, no row outcomes; rows are scored at S8): commits and Codex
+  review ids of S1 to S7a on this branch. S1 3afaf7d2, fixes 0f05a2af (REVIEW-f1c83a51), 58ae1a67 (REVIEW-d828fd70),
+  4cc35194 (REVIEW-2b383901), c729fccb (REVIEW-83a61bda), 1cbfbb4c (REVIEW-4b94cdf9), dea49a8a (REVIEW-ff3e6af2),
+  636aea95 (REVIEW-b817f319), e3f43a34 (REVIEW-6efc01b9), 145eef10 (REVIEW-58b975c5). S2 472a843b, fix 3b9a411f
+  (REVIEW-b795ade2). S3 3e53a838, fixes d55baf51 (REVIEW-86aa0ae0), fb15d1d3 (REVIEW-a13bb566). S4 0d20bcc3, fix
+  72381ac9 (REVIEW-42ee2be8). S5 6c5cb087, fixes 4013f4dc (REVIEW-fde35081), 0d54bfbf (REVIEW-bdf404d5), ba142b70
+  (REVIEW-d50c3f73), dea6a775 (REVIEW-bf08048c), 6604728a (REVIEW-df4de08a). S6a 1b87e547, fixes 2565f1e4
+  (REVIEW-3ba84f81), bfa41b10 (REVIEW-ae1b5d8f). S6b 5bc9a96c, fix 0268190c (REVIEW-14ca14e1). S7a c9196ed2
+  (REVIEW-5fcfa51d, two minors addressed in S7b). S7b: cli.md, workflow.md, architecture/transport.md, format.md
+  global declarations, requirement ledger. Not a clinical claim.

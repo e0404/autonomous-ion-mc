@@ -40,7 +40,8 @@ adds around it. `cache_dir_source` is one of `explicit`, `IONMC_CACHE_DIR`, `def
 Each entry of `arrays` has the fields `name`, `dtype`, `shape`, `axes`, `grid` (the scoring grid name or
 `null`), `units`, `definition`, `content_sha256` and `origin`. `content_sha256` is the sha256 of
 `dtype.str | shape | C-order bytes`, independent of compression. `origin` has `kind`
-(`grid`, `quantity`, `geometry` or `diagnostic`) and the keys that locate the array (`array`,
+(`grid`, `quantity`, `geometry` or `diagnostic`; in schema 1.1 also `influence` and `beamlet`, see
+[schema 1.1](#schema-11-influence-bundles)) and the keys that locate the array (`array`,
 `grid`, `name`, `quantity`, `index`). Array order is C order `[ix, iy, iz]`; the grid origin is the
 corner of voxel (0,0,0); lengths are in mm. An `.npz` member is named like the array plus `.npy`.
 
@@ -121,7 +122,8 @@ set plus the entries `MeV/mm` and `channel-unit`.
 | mask | `bool` |
 
 The full unit vocabulary is `MeV`, `Gy`, `g`, `mm`, `mm^-2`, `keV/um`, `MeV/mm`, `g/cm3`, `1`,
-`bool`, `count` and `channel-unit`.
+`bool`, `count` and `channel-unit`. Schema 1.1 adds `Gy^2`, admitted for the `influence` and `beamlet` origin
+kinds only, and the `influence` array units `MeV and Gy per primary of beamlet j`.
 
 ## Reader budgets
 

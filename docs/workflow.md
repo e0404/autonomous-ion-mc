@@ -120,6 +120,82 @@ After the data have been fetched, `ionmc check`, `ionmc run`, `ionmc verify`, `i
 `ionmc data fetch ID --offline` need no network. A bundle can be moved to another machine and read there
 with tier 1 alone.
 
+## 10. A beamlet run and its influence matrix
+
+A beamlet set is run, verified and read like any configuration; the new parts are the `[source] type = "beamlets"`
+table, the optional `[influence]` table and the planning helpers. The tables are defined in the
+[configuration reference](configuration/index.md#sourcebeamlets); the arrays and blocks in the
+[format reference](results/format.md#schema-11-influence-bundles).
+
+```toml
+[source]
+type = "beamlets"
+projectile = "proton"
+
+[[source.beamlets]]
+position_mm = [0.0, 0.0, -50.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 100.0
+n_histories = 2000
+weight = 1.0e6
+label = "spot-a"
+
+# ... one [[source.beamlets]] table per beamlet (or spots = { file = "spots.csv", sha256 = "..." })
+
+[influence]
+grid = "dose"
+threshold_rel = 0.0
+```
+
+(Only the beamlet and influence tables are shown; geometry, scoring, physics and run tables are as in a pencil
+configuration. `[run] n_histories` may be left out: it is then derived as the sum of the beamlet histories.)
+
+```bash
+ionmc check beamlets.toml                      # refusals (exit 4) and the effective configuration
+ionmc run beamlets.toml --out results/beamlets # writes result.json, arrays.npz, report.md, plots/*.svg
+ionmc verify results/beamlets                  # tier 1: CSC structure, per-beamlet closure, thresholded identity
+ionmc report results/beamlets                  # beamlet table, threshold line, discarded summary
+```
+
+Load the bundle and form plan dose and uncertainty. SciPy is not a dependency; the arrays are CSC and can be
+wrapped without a copy (see
+[reading an influence bundle with SciPy](results/format.md#reading-an-influence-bundle-with-scipy)).
+`ionmc.InfluenceMatrix` is the numpy-only container of the same matrix (the writer builds it from the exact sparse
+accumulations of the run, and `Simulation.influence_columns` returns one); its methods
+`plan_dose(weights=None)` and `plan_uncertainty(weights=None)` use the stored beamlet weights when `weights` is
+`None` (an undefined stored weight is an error) or an explicit finite non-negative vector of length J.
+`plan_dose` is the sum of `x_j D[:, j]` in Gy; `plan_uncertainty` is `sqrt(sum_j x_j^2 sigma_vj^2)` without a
+covariance term, because the beamlets use disjoint counter ranges and are independent. Entries dropped by a
+threshold are excluded from both; the omitted variance of column j is `influence__discarded_var_gy2[j]`.
+
+```python
+import numpy as np
+from ionmc import results
+
+loaded = results.load("results/beamlets")          # tier 1; raises ResultFormatError on any defect
+a, doc = loaded.arrays, loaded.doc
+n_vox, n_j = doc["influence"]["n_voxels"], doc["beamlets"]["n_beamlets"]
+x = a["influence__weights"]                       # stored planning weights; influence__weights_defined marks them
+```
+
+The configuration is reconstructed from the bundle as for a pencil run (section 8), from `requested`: for a derived
+history count `requested.run.n_histories` is `null` and the count is the sum of the persisted per-beamlet
+`n_histories` (`beamlets.n_histories_total`); the reader checks that identity.
+
+### Diagnostic columns: `Simulation.influence_columns`
+
+`Simulation.influence_columns(beamlets)` re-transports the named beamlets only, with their original history offsets,
+so that their columns are bit-identical to those of the full run (same random streams and batch assignment), and
+returns a `ColumnSet`: `beamlet_ids` (original ids, requested order), `offsets`, `influence` (an `InfluenceMatrix` whose
+column k is beamlet `beamlet_ids[k]`), `balances` and `counters`. It is for inspecting a few columns of a configuration
+without running the whole set. It is **not** a `Result`: no composite grids, no statistics, no traces, it cannot be
+saved, and no bundle is written. It is refused (`UnsupportedCombinationError`) for a pencil source, without
+`[influence]`, with `allow_invalid_result`, with any field of the configuration that it does not honour set away from
+its default, for a reassigned `Simulation.config`, and for an invalid subset (empty, duplicate, non-integer or
+out-of-range ids); it raises `TransportLimitError` if any invalidating transport counter is nonzero.
+It reuses the device
+context of the `Simulation`, so a second call does not rebuild the kernel, tables or geometry on the device.
+
 ## What the capability contract refuses
 
 `ionmc capabilities` declares what the engine supports; the declaration is derived from the rules the
