@@ -1,0 +1,32 @@
+RESULT RUN-r0k0 PASS /home/wahln/aiprojects/ion-mc-worktrees/v3-007/validation/generated/inf7-lv1/r0k0.summary.json
+RESULT RUN-r1k0 PASS /home/wahln/aiprojects/ion-mc-worktrees/v3-007/validation/generated/inf7-lv1/r1k0.summary.json
+RESULT RUN-r2k0 PASS /home/wahln/aiprojects/ion-mc-worktrees/v3-007/validation/generated/inf7-lv1/r2k0.summary.json
+RESULT CLI-5-LV PASS /home/wahln/aiprojects/ion-mc-worktrees/v3-007/validation/generated/inf7-lv1/compare-lv.json
+RESULT PAR-1-LV PASS /home/wahln/aiprojects/ion-mc-worktrees/v3-007/validation/generated/inf7-lv1/compare-lv.json
+RESULT RUN-r4k0 PASS /home/wahln/aiprojects/ion-mc-worktrees/v3-007/validation/generated/inf7-lv1/r4k0.summary.json
+RESULT RUN-r4k1 PASS /home/wahln/aiprojects/ion-mc-worktrees/v3-007/validation/generated/inf7-lv1/r4k1.summary.json
+RESULT RUN-r4k2 PASS /home/wahln/aiprojects/ion-mc-worktrees/v3-007/validation/generated/inf7-lv1/r4k2.summary.json
+RESULT UNC-2 PASS /home/wahln/aiprojects/ion-mc-worktrees/v3-007/validation/generated/inf7-lv1/coverage-UNC-2.json
+RESULT RUN-r6k0 PASS /home/wahln/aiprojects/ion-mc-worktrees/v3-007/validation/generated/inf7-lv1/r6k0.summary.json
+RESULT RUN-r6k1 PASS /home/wahln/aiprojects/ion-mc-worktrees/v3-007/validation/generated/inf7-lv1/r6k1.summary.json
+RESULT RUN-r6k2 PASS /home/wahln/aiprojects/ion-mc-worktrees/v3-007/validation/generated/inf7-lv1/r6k2.summary.json
+RESULT UNC-3 PASS /home/wahln/aiprojects/ion-mc-worktrees/v3-007/validation/generated/inf7-lv1/scaling-UNC-3.json
+RESULT RUN-r7k0 PASS /home/wahln/aiprojects/ion-mc-worktrees/v3-007/validation/generated/inf7-lv1/r7k0.summary.json
+RESULT RUN-r8k0 PASS /home/wahln/aiprojects/ion-mc-worktrees/v3-007/validation/generated/inf7-lv1/r8k0.summary.json
+RESULT RUN-r11k0 PASS /home/wahln/aiprojects/ion-mc-worktrees/v3-007/validation/generated/inf7-lv1/r11k0.summary.json
+RESULT PER-6 PASS /home/wahln/aiprojects/ion-mc-worktrees/v3-007/validation/generated/inf7-lv1/repro/reproduce-r11k0.json
+RESULT PER-2 PASS /home/wahln/aiprojects/ion-mc-worktrees/v3-007/validation/generated/inf7-lv1/clean-process-r0k0.json
+RESULT PER-2 PASS /home/wahln/aiprojects/ion-mc-worktrees/v3-007/validation/generated/inf7-lv1/clean-process-r1k0.json
+RESULT PER-2 PASS /home/wahln/aiprojects/ion-mc-worktrees/v3-007/validation/generated/inf7-lv1/clean-process-r2k0.json
+LOGDIR /home/wahln/.local/share/ionmc-experiment/experiment-v3/telemetry/test-logs/20261128T214445Z-inf7-lv-cap1 exit=0
+.................................                                        [100%]
+33 passed in 19.84s
+LOGDIR /home/wahln/.local/share/ionmc-experiment/experiment-v3/telemetry/test-logs/20261128T214505Z-inf7-lv-mem1 exit=0
+........                                                                 [100%]
+8 passed, 10 deselected in 0.74s
+LOGDIR /home/wahln/.local/share/ionmc-experiment/experiment-v3/telemetry/test-logs/20261128T214507Z-inf7-lv-reg1 exit=0
+.....                                                                    [100%]
+5 passed in 1.20s
+LOGDIR /home/wahln/.local/share/ionmc-experiment/experiment-v3/telemetry/test-logs/20261128T214508Z-inf7-lv-a9 exit=0
+.                                                                        [100%]
+1 passed, 71 deselected in 1.90s

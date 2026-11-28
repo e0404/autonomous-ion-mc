@@ -1,0 +1,14 @@
+{
+ "counts": {
+  "passed": 5
+ },
+ "exit_code": 0,
+ "targets": [
+  "tests/ionmc/test_transport_diagnostic.py::test_default_trace_is_unchanged_from_the_stored_baseline",
+  "tests/ionmc/test_run_suite.py::test_a16_has_no_recorded_exception_and_the_baseline_is_the_v3_003d_merge",
+  "tests/ionmc/test_run_suite.py::test_a16_gate_accepts_the_intended_change_and_rejects_everything_else",
+  "tests/ionmc/test_scoring_transport.py::test_a16_tallies_do_not_change_the_qualified_outputs",
+  "tests/ionmc/test_stopping_models.py::test_id_def_default_table_identity_equals_the_base_commit"
+ ],
+ "zero_skip_ok": true
+}

@@ -1,0 +1,10 @@
+{
+ "counts": {
+  "passed": 33
+ },
+ "exit_code": 0,
+ "targets": [
+  "tests/ionmc/test_v3_007_contract.py"
+ ],
+ "zero_skip_ok": true
+}

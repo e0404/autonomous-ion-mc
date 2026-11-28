@@ -265,4 +265,25 @@ verdicts as graded; single-process directive and diagnostic rules; V3-005B and V
 
 ## Later validation outcome
 
-(to be filled after S8)
+2026-11-28 (orchestrator, after steps S0 to S8; plan `validation/plans/v3-007-acceptance.md`, its dated notes and
+`validation/results/results-format/v3-007/`): every row of the plan has a recorded outcome; every gating row is PASS and
+PERF-1 and PERF-2 are recorded measurements without a target (EM-only, not the performance.json influence workload).
+CI rows: the GitHub CI tests job at 7b79878d (verified by the orchestrator before the evidence commit). LV rows at
+the clean commit dc6c8809 (earlier sets at 0fca7598 and d2425c43 superseded): RUN-r0 to r2, r4, r6, r7, r8, r11, CLI-5-LV,
+PAR-1-LV (max |z| 0.97), UNC-2 (J_used 16, nu 38, the power control fails as required), UNC-3 (median ratio 0.458),
+PER-2 x3, PER-6, CAP-1-LV (33 passed), MEM-1 warp-cpu (8 passed), REG-1 (5 passed) and the A-9 high-crossing float32
+control (1 passed). HR rows in the controlled host runs at 7b79878d: RUN-20261128T220447Z-e1186f04 (part 1, HOST-1),
+RUN-20261128T215646Z-39598676 (part 2, HOST-2: CAP-1-HR 33 passed, REG-1-HR 5 passed, A-9 control on warp-cuda,
+MEM-1-HR peak equal to the estimate at G = 1, 2, 4) and RUN-20261128T215733Z-476e91a9 (part 3, HOST-3: PERF). RUN-r3
+on warp-cuda, CLI-5-HR, PAR-1-HR, PAR-2-HR (max |z| 1.01), UNC-2-HR, PAR-2 coverage, PROV-7, PER-2 x3 and CLI-4-HR
+PASS; PAR-3 (same seed, float32 device arithmetic differs: 54.4 % of 147 540 cells equal) is report-only and recorded.
+Recorded failures, both driver defects and both preserved: the first CLI-5-LV attempt at 9ddf795d (the driver allowed
+list omitted the sparse-pattern pointers, clarified by the plan note of 2026-11-28; the criterion is unchanged) and the
+first HOST-2 attempt at dc6c8809 (RUN-20261128T215257Z-ddd3488c: the MEM-1 child wrote its record to a relative path;
+no MEM-1 verdict). Amendments A-1 to A-9 were applied prospectively; no tolerance or row definition changed after a
+result was observed. The writer emits schema 1.1 for every run and schema 1.0 stays readable and strict (S6a fix 2,
+Codex REVIEW-ae1b5d8f). The float32 grid-level identity finding (A-9; decision 0045, later observation of 2026-11-28)
+is carried by the schema-1.1 tolerance `max(1e-9, S c (2 n_p + m) 2^-24)`. PERF observations as recorded, without
+targets: the CUDA kernel time is about 1 s of a 12 s wall at B = 20 (100 beamlets x 10 000 histories), the wall is
+dominated by host work (sparsification, assembly, `save`), the sequential mode G = 1 doubles the kernel time at an equal
+wall, and the wall scales with B through the persisted batch arrays (4.7 s at B = 2, 18.8 s at B = 40). Not a clinical claim.

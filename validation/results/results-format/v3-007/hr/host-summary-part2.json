@@ -1,0 +1,41 @@
+{
+ "expected_rows": [
+  "CAP-1-HR",
+  "REG-1-HR",
+  "A9-HR",
+  "MEM-1-HR"
+ ],
+ "failures": [],
+ "gpu": "NVIDIA RTX A6000, 621.14",
+ "part": "2",
+ "part2": {},
+ "partial": false,
+ "rows": {
+  "A9-HR": {
+   "outcome": "PASS",
+   "persisted": {
+    "backend": "warp-cuda",
+    "bundles": "2",
+    "device": "cuda:0"
+   },
+   "zero_skip_rule": true
+  },
+  "CAP-1-HR": {
+   "outcome": "PASS",
+   "zero_skip_rule": true
+  },
+  "MEM-1-HR": {
+   "exit_code": 0,
+   "outcome": "PASS",
+   "record": "mem1-warp-cuda.json"
+  },
+  "REG-1-HR": {
+   "outcome": "PASS",
+   "zero_skip_rule": true
+  }
+ },
+ "schema": "ionmc.inf7-host-summary/1",
+ "sha": "7b79878d4a2489977e2004baffee803254a1aab5",
+ "tree_oid": "3845bd83165b96cb12f23394069cff76ab6533db",
+ "verdict": "PASS"
+}

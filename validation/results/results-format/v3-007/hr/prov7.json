@@ -1,0 +1,11 @@
+{
+ "bundle_code": {
+  "git_commit": "7b79878d4a2489977e2004baffee803254a1aab5",
+  "git_dirty": false,
+  "package_tree_oid": "3845bd83165b96cb12f23394069cff76ab6533db",
+  "source": "git",
+  "status": "ok"
+ },
+ "failures": [],
+ "verdict": "PASS"
+}

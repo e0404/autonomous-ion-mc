@@ -477,7 +477,7 @@ rule; REG-4: no bundle in Git).
 | S5 | schema 1.1: writer/reader/tier-1 bindings/tier-2 re-derivation, golden 1.1 fixture, v3-006 OUT-4 control moved | PER-1, PER-3..PER-10, OUT-0-INF, REG-5 |
 | S6 | CLI/TOML/spot file, report rows and SVGs, `Simulation` reuse and the `influence_columns` diagnostic API | CLI-1..CLI-3, REUSE-1 (CI part), INF-4 |
 | S7 | docs (results format 1.1, configuration, CLI, workflow, architecture/transport beamlet section), ledger notes incl. SHOULD coverage section | DOC-1, docs build `--strict` |
-| S8 | LV/HR evidence driver `validation/scripts/influence/inf7_run.py` (pattern of `out6_run.py`), one heavy job at a time | PER-2, PAR-1..PAR-3, UNC-2, UNC-3, CLI-4, CLI-5, CAP-1-LV/HR, MEM-1 (LV warp-cpu, HR warp-cuda), the A-9 high-crossing float32 control (HR warp-cuda, S5 fix 4), REG-1-HR, PERF-1, PERF-2 |
+| S8 | LV/HR evidence driver `validation/scripts/influence/inf7_run.py` (pattern of `out6_run.py`), one heavy job at a time; commits: driver 9ddf795d, fixes 0fca7598 (REVIEW-9f9c3f45), d2425c43 (REVIEW-d047b379), dc6c8809 (REVIEW-f5eede07), 7b79878d (driver path bug, no review) | PER-2, PAR-1..PAR-3, UNC-2, UNC-3, CLI-4, CLI-5, CAP-1-LV/HR, MEM-1 (LV warp-cpu, HR warp-cuda), the A-9 high-crossing float32 control (HR warp-cuda, S5 fix 4), REG-1-HR, PERF-1, PERF-2 |
 
 ### Discriminating rows (defined before implementation; all gating unless marked *measurement*)
 
@@ -707,3 +707,38 @@ names these pointers explicitly; the first attempt's FAIL record is preserved in
 - S8 driver fix 1 (2026-11-28, Codex REVIEW-9f9c3f45 and the first LV attempt): A9-HR on CUDA, PERF metrics of
   performance.json, fail-closed host driver, CAP-1 LV/HR crossing, PAR-3 integer quanta, CLI-5 sparse pointers, narrow
   REG-1 argv. No criterion changed. Not a clinical claim.
+
+- 2026-11-28 (S8 status; row outcomes as recorded; every file is relative to
+  `validation/results/results-format/v3-007/`, READMEs `README.md` (LV) and `hr/README.md` (HR); no criterion, tolerance or
+  row definition changed after a result was observed). Commits and Codex review ids of S8: driver 9ddf795d, fixes
+  0fca7598 (REVIEW-9f9c3f45), d2425c43 (REVIEW-d047b379), dc6c8809 (REVIEW-f5eede07), 7b79878d (driver path bug, no
+  review). CI rows (S1 to S7): CI run at 7b79878d green (the orchestrator verifies this before the evidence commit).
+  LV tier at the clean commit dc6c8809 (`package_tree_oid` 3845bd83 in every summary; earlier sets at 0fca7598 and
+  d2425c43 superseded, every row PASS): RUN-r0, r1, r2 (`lv/r{0,1,2}k0.summary.json`) PASS x3; PER-2
+  (`lv/clean-process-r{0,1,2}k0.json`) PASS x3; CLI-5-LV and PAR-1-LV (`lv/compare-lv.json`, max |z| 0.97 <= 4) PASS,
+  PASS; RUN-r4 k0, k1, k2 and RUN-r6 k0, k1, k2, RUN-r7, RUN-r8 (`lv/r4k*`, `lv/r6k*`, `lv/r7k0`, `lv/r8k0`
+  summaries) PASS; UNC-2 (`lv/coverage-UNC-2.json`, J_used 16, nu 38, power control fails as required) PASS; UNC-3
+  (`lv/scaling-UNC-3.json`, median ratio 0.458 in [0.45, 0.55]) PASS; RUN-r11 and PER-6 (`lv/r11k0.summary.json`,
+  `lv/repro/reproduce-r11k0.json`, requested_equal and arrays_equal true) PASS, PASS; pytest rows (logged runner,
+  zero skips, telemetry labels `inf7-lv-cap1`, `inf7-lv-mem1`, `inf7-lv-reg1`, `inf7-lv-a9`): CAP-1-LV 33 passed,
+  MEM-1 (LV warp-cpu) 8 passed, REG-1 5 passed, A-9 high-crossing float32 control 1 passed, all PASS. HR tier in
+  host-runner runs at 7b79878d (signed records `hr/host-records/`, signer host-runner; RTX A6000, cuda:0): part 1
+  RUN-20261128T220447Z-e1186f04 HOST-1 PASS (RUN-r0 to r5, r10; earlier part-1 run RUN-20261128T214933Z-6a119610 at
+  dc6c8809 superseded, identical digests), part 2 RUN-20261128T215646Z-39598676 HOST-2 PASS, part 3
+  RUN-20261128T215733Z-476e91a9 HOST-3 PASS; RUN-r3 on warp-cuda float32 (`hr/r3k0.summary.json`) PASS; CLI-5-HR,
+  PAR-1-HR, PAR-2-HR (`hr/compare-hr.json`; max |z| 1.01 <= 4) PASS x3; PAR-3 (same seed, warp-cpu f32 vs warp-cuda
+  f32, 54.4 % of 147 540 cells equal) report-only, recorded; UNC-2-HR (`hr/coverage-UNC-2-HR.json`) PASS and PAR-2
+  entry-wise coverage (`hr/coverage-PAR-2.json`) PASS; PROV-7 (`hr/prov7.json`) PASS; PER-2 on three backends
+  (`hr/clean-process-r{0,1,3}k0.json`) PASS x3; CLI-4-HR (`hr/r10k0.summary.json`) PASS; CAP-1-HR
+  (`hr/pytest-CAP-1-HR.json`, 33 passed, 0 skipped), REG-1-HR (5 passed, 0 skipped), A-9 high-crossing control on
+  warp-cuda (1 passed, persisted backend warp-cuda, device cuda:0) PASS x3; MEM-1-HR (`hr/mem1-warp-cuda.json`, G in
+  {1, 2, 4}, peak 21.6 / 36.0 / 64.8 MB equal to the estimate) PASS. PERF-1 and PERF-2 (`hr/perf-r9k<K>.json`, 21
+  records, 3 repeats x 7 modes, every metric of performance.json measured, `kernel_timing_method` cuda-events): recorded
+  (measurement, no pass/fail, no target). Recorded failures, preserved: CLI-5-LV first attempt at 9ddf795d
+  (`lv/attempt-1-9ddf795d/compare-lv.json`, FAIL on ten pointers: the driver allowed list omitted the sparse-pattern
+  pointers `/influence/nnz` and the nine nnz-sized `influence__*` shapes; clarified above on 2026-11-28; recorded
+  failure, driver, preserved, not re-graded); HOST-2 first attempt at dc6c8809 (RUN-20261128T215257Z-ddd3488c,
+  `hr/attempt-1-part2-dc6c8809/`, exit 1: the MEM-1 child crashed writing its record to a relative path, a driver path
+  bug, no MEM-1 verdict produced; recorded failure, driver, preserved). Rows with no record (NOT EXECUTED): none. The
+  V3-013 prediction file re-derived on the host differs from the committed one only in the `src/ionmc` tree pin (note
+  of 2026-11-28 in the V3-013 plan). Tests of the records: `tests/ionmc/test_v3_007_evidence.py`. Not a clinical claim.

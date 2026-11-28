@@ -1,0 +1,83 @@
+{
+ "bundle_bytes": 59411083,
+ "bundle_verified": true,
+ "code": {
+  "git_commit": "7b79878d4a2489977e2004baffee803254a1aab5",
+  "git_dirty": false,
+  "ionmc_version": "0.1.0.dev0",
+  "package_tree_oid": "3845bd83165b96cb12f23394069cff76ab6533db",
+  "reason": "",
+  "source": "git",
+  "status": "ok"
+ },
+ "cold_cache": {
+  "entries_after": 5,
+  "entries_before": 0,
+  "path": "warp-cold-r9k24-9yi8p0uw"
+ },
+ "cold_exit_code": 0,
+ "exit_code": 0,
+ "gating": false,
+ "gpu": "NVIDIA RTX A6000, 621.14",
+ "gpu_peak_mib": 1416,
+ "gpu_peak_source": "nvidia-smi memory.used sampled every 0.25 s minus the idle baseline (2712 MiB); host peak: wait4 ru_maxrss of the child",
+ "group_size": "auto",
+ "histories_per_beamlet": 10000,
+ "host_peak_mib": 1389.9,
+ "influence_nnz": 653278,
+ "k": 24,
+ "label": "not the performance.json influence workload (nuclear unavailable on Warp until V3-005B)",
+ "metrics": {
+  "assembly_seconds": 0.05932020198088139,
+  "bundle_bytes": 59411083,
+  "child_internal_wall_seconds": 8.38010359701002,
+  "cold_start_seconds": 9.47,
+  "compilation_seconds": 0.7289964729570784,
+  "compilation_seconds_warm": 0.11182049696799368,
+  "definitions": {
+   "assembly_seconds": "Simulation.run timings['reduce'] (result assembly after transport)",
+   "cold_start_seconds": "process wall of the cold child (fresh empty WARP_CACHE_PATH)",
+   "compilation_seconds": "timings['compile'] of the COLD child (warp compile of a fresh cache); compilation_seconds_warm is the measured (warm) run's",
+   "gpu_kernel_seconds": "CONTEXT_STATS['kernel_seconds']: sum of the CUDA-event (wp.Event, enable_timing) elapsed seconds of every transport launch (IONMC_WARP_KERNEL_TIMING=1)",
+   "gpu_peak_mib": "nvidia-smi memory.used sampled every 0.25 s minus the idle baseline",
+   "histories_per_second": "histories / wall_seconds (end-to-end wall throughput)",
+   "host_peak_mib": "wait4 ru_maxrss of the measured child",
+   "host_seconds": "external wall_seconds - gpu_kernel_seconds",
+   "kernel_timing_method": "CONTEXT_STATS['kernel_timing_method']; a PERF row requires 'cuda-events' ('cpu-synchronized-wall' is the cpu-device fallback)",
+   "save_seconds": "the results.save call alone",
+   "transport_histories_per_second": "histories / transport_seconds (diagnostic)",
+   "transport_seconds": "Simulation.run timings['transport'] (setup to end of the chunk loop)",
+   "wall_seconds": "externally measured process wall of the measured child (parent time.perf_counter() around Popen/wait4, interpreter start-up included)"
+  },
+  "gpu_kernel_seconds": 0.8667791213989259,
+  "gpu_peak_mib": 1416,
+  "histories_per_second": 116121.84880410736,
+  "host_peak_mib": 1389.859375,
+  "host_seconds": 7.744864684642758,
+  "kernel_timing_method": "cuda-events",
+  "null_reasons": {},
+  "save_seconds": 2.701198327005841,
+  "transport_histories_per_second": 236834.75447406952,
+  "transport_seconds": 4.222353269986343,
+  "wall_seconds": 8.612
+ },
+ "missing": [],
+ "mode": 4,
+ "n_batches": 10,
+ "n_beamlets": 100,
+ "partial": false,
+ "r": 9,
+ "repeat": 2,
+ "scoring_pieces": 7,
+ "timings_s": {
+  "deterministic": false,
+  "values_s": {
+   "compile": 0.11182049696799368,
+   "reduce": 0.05932020198088139,
+   "setup": 0.24337189603829756,
+   "total": 4.525045368005522,
+   "transport": 4.222353269986343
+  }
+ },
+ "wall_s": 8.612
+}
