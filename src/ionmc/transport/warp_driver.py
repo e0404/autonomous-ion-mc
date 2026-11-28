@@ -359,6 +359,8 @@ class WarpContext:
         t_loop = time.perf_counter()
         for g_lo, g_hi, j0 in groups:
             ctl.j0 = j0
+            if self.infl_grid >= 0 and infl is None:  # the previous group's copy was released
+                infl = alloc_device_zeros("influence", (group_size * n_b, v_inf), wp.int64, device)
             for c0 in range(g_lo, g_hi, chunk):
                 n = min(chunk, g_hi - c0)
                 t_c = time.perf_counter()
@@ -423,19 +425,19 @@ class WarpContext:
                     release("counter_rows_host", crows_full)
                 del trows_full, crows_full
             if self.infl_grid >= 0:  # one device->host copy per group, then the host reduction
-                host = infl.numpy()
+                host = infl.numpy()  # CUDA: the one device->host copy; CPU: a view
                 if is_cuda:
                     note_alloc("influence_host", host)
                 j_end = min(j0 + group_size, len(boffs) - 1)
-                for j in range(j0, j_end):
+                for j in range(j0, j_end):  # sparsify right away (plan B.3)
                     loc = j - j0
-                    accs.append(
-                        BeamletAccumulation(j, host[loc * n_b : (loc + 1) * n_b].astype(np.int64))
-                    )
+                    blk = host[loc * n_b : (loc + 1) * n_b]
+                    accs.append(BeamletAccumulation.from_dense(j, blk))
                 if is_cuda:
                     release("influence_host", host)
                 del host
-                infl.zero_()
+                release("influence", infl)  # A-8: the dense group copy dies before the next group
+                infl = None
         loop_s = time.perf_counter() - t_loop
 
         beamlets_raw = None
@@ -443,8 +445,6 @@ class WarpContext:
             beamlets_raw = self._beamlet_raw(b_comps, b_counters, accs, n_cols)
         release("tally_rows", tally_rows)
         release("counter_rows", counter_rows)
-        if self.infl_grid >= 0:
-            release("influence", infl)
 
         edep_all = edep.numpy().astype(np.int64)
         edep_grids = [edep_all[:, o : o + s].copy() for o, s in zip(offsets, sizes, strict=True)]

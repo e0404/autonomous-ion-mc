@@ -196,13 +196,41 @@ class BeamletBalance:
 
 @dataclass(frozen=True)
 class BeamletAccumulation:
-    """Raw per-beamlet influence data (the hand-over to the CSC conversion, V3-007 S4): the int64
-    accumulators ``batch_quanta[B, V_inf]`` (quanta of ``QUANTUM_MEV``, row = batch ``h mod B``)
-    of beamlet ``beamlet_id`` over the flat C-order voxels of the influence grid. They hold the
-    integer sums of exactly the ``n_j`` histories of the beamlet (per-batch ``n_j / B``)."""
+    """Sparse exact per-beamlet influence data of beamlet ``beamlet_id`` (the hand-over to the CSC
+    conversion, V3-007 S4, which builds the CSC directly from these cells).
+
+    ``voxel`` (int64 ``[nnz]``) are the sorted flat C-order indices of the influence-grid cells
+    that hold a nonzero integer in any batch; ``batch_quanta`` (int64 ``[B, nnz]``, quanta of
+    ``QUANTUM_MEV``, row = batch ``h mod B``) holds the per-batch integer sums of exactly the
+    ``n_j`` histories of the beamlet in those cells. Cells outside ``voxel`` are exactly zero, so
+    nothing is lost (also at threshold 0). Retained host memory is ``8 (B + 1) nnz`` bytes per
+    beamlet instead of the dense ``8 B V_inf`` (plan section B.3); the backends convert each
+    beamlet right after its group's reduction and drop the dense group copy."""
 
     beamlet_id: int
+    voxel: NDArray[np.int64]
     batch_quanta: NDArray[np.int64]
+
+    @classmethod
+    def from_dense(cls, beamlet_id: int, dense: NDArray[np.int64]) -> BeamletAccumulation:
+        """Sparsify one beamlet's dense ``int64[B, V_inf]`` accumulators (copies the kept cells)."""
+        voxel = np.flatnonzero(np.any(dense != 0, axis=0)).astype(np.int64)
+        return cls(beamlet_id, voxel, np.ascontiguousarray(dense[:, voxel], dtype=np.int64))
+
+    def dense(self, v_inf: int) -> NDArray[np.int64]:
+        """The dense ``int64[B, V_inf]`` accumulators (tests and diagnostics only)."""
+        out = np.zeros((self.batch_quanta.shape[0], v_inf), dtype=np.int64)
+        out[:, self.voxel] = self.batch_quanta
+        return out
+
+    @property
+    def nnz(self) -> int:
+        return int(self.voxel.shape[0])
+
+    @property
+    def nbytes(self) -> int:
+        """Bytes held by the retained arrays."""
+        return int(self.voxel.nbytes + self.batch_quanta.nbytes)
 
 
 @dataclass

@@ -654,16 +654,18 @@ class _Reference:
         if bs is not None and self.infl_grid >= 0:
             if (h0, h1) != (0, self.offsets_list[-1]):
                 raise ValueError("an influence run transports the whole history range")
-            v_inf = self.grids[self.infl_grid].n_voxels
-            self.infl = alloc_zeros("influence", (group_size * self.n_batches, v_inf), np.int64)
         for h in range(h0, h1):
             j = 0
             if bs is not None:
                 j = self._beamlet_id(h)
-                if self.infl is not None:
-                    if j // group_size != group:  # groups are consecutive beamlet ranges
-                        self._flush_group(group, group_size, accs)
+                if self.infl_grid >= 0:
+                    if self.infl is not None and j // group_size != group:
+                        self._flush_group(group, group_size, accs)  # consecutive beamlet ranges
+                    if self.infl is None:  # a fresh dense accumulator per group
                         group = j // group_size
+                        v_inf = self.grids[self.infl_grid].n_voxels
+                        shape = (group_size * self.n_batches, v_inf)
+                        self.infl = alloc_zeros("influence", shape, np.int64)
                     self.infl_row = self._influence_row(j - group * group_size, h % self.n_batches)
             # per-history accumulators: a row depends on this history alone
             self.tallies = dict.fromkeys(TALLY_NAMES, 0.0)
@@ -692,8 +694,6 @@ class _Reference:
         if bs is not None:
             if self.infl is not None:
                 self._flush_group(group, group_size, accs)
-                release("influence", self.infl)
-                self.infl = None
             beamlets = self._beamlet_raw(h0, h1, tally_rows, counter_rows, accs)
         diagnostics = None
         if self.want_diag:
@@ -740,8 +740,9 @@ class _Reference:
         j0 = group * group_size
         for j in range(j0, min(j0 + group_size, self.beamlet_set.n_beamlets)):
             local = j - j0
-            accs.append(BeamletAccumulation(j, self.infl[local * b : (local + 1) * b].copy()))
-        self.infl.fill(0)
+            accs.append(BeamletAccumulation.from_dense(j, self.infl[local * b : (local + 1) * b]))
+        release("influence", self.infl)  # A-8: the dense group copy dies before the next group
+        self.infl = None
 
     def _beamlet_raw(
         self,

@@ -22,10 +22,14 @@ from test_v3_007_reference import (  # noqa: E402
     BOX,
     GRID,
     POS,
+    V_INF,
     beamlets_of,
+    check_retained_scaling,
     closure_errors,
     quanta,
     rinf,
+    same_cells,
+    scaling_cfg,
     sum_columns,
 )
 
@@ -114,7 +118,7 @@ def test_inf1_one_beamlet_equals_the_pencil_run_bitwise_on_warp_cpu(precision: s
     assert rp.outside_mev == rb.outside_mev and rp.quantization_mev == rb.quantization_mev
     assert rp.quantization_mev == rb.quantization_mev
     bl = beamlets_of(rb)
-    col = bl.accumulations[0].batch_quanta
+    col = bl.accumulations[0].dense(V_INF)
     assert np.array_equal(col, quanta(rp))  # the column at tau = 0 is the composite grid
     assert np.array_equal(
         np.flatnonzero(col.sum(axis=0)), np.flatnonzero(rp.edep_mev[0].sum(axis=0))
@@ -133,7 +137,7 @@ def test_inf2_composite_identity_on_warp_cpu(inf_runs: dict[str, RawTransport]) 
     n_total = 800
     comp = raw.edep_mev[0].sum(axis=0) / n_total  # (b) per primary, relative 1e-12
     cols = sum(
-        (200 / n_total) * (a.batch_quanta.sum(axis=0) * QUANTUM_MEV / 200) for a in bl.accumulations
+        (200 / n_total) * (a.dense(V_INF).sum(axis=0) * QUANTUM_MEV / 200) for a in bl.accumulations
     )
     nz = comp > 0
     assert np.all(np.abs(cols[nz] - comp[nz]) <= 1e-12 * comp[nz])
@@ -146,10 +150,7 @@ def test_warp_cpu_equals_the_python_reference_on_the_r_inf_run(
     inf_runs: dict[str, RawTransport],
 ) -> None:
     w, p = beamlets_of(inf_runs["warp"]), beamlets_of(inf_runs["python"])
-    assert all(
-        np.array_equal(a.batch_quanta, b.batch_quanta)
-        for a, b in zip(w.accumulations, p.accumulations, strict=True)
-    )
+    assert all(same_cells(a, b) for a, b in zip(w.accumulations, p.accumulations, strict=True))
     assert [x.n_histories for x in w.balances] == [x.n_histories for x in p.balances]
     for x, y in zip(w.balances, p.balances, strict=True):
         assert x.tallies == y.tallies and x.outside_mev == y.outside_mev
@@ -165,7 +166,8 @@ def test_inf7_per_beamlet_closure_and_negative_controls_on_warp_cpu(
         assert abs(x.closure_residual_mev) < 1e-9 * x.tallies["initial"]
     a = bl.accumulations  # control 1: columns permuted
     perm = tuple(
-        BeamletAccumulation(a[i].beamlet_id, a[(i + 1) % 4].batch_quanta) for i in range(4)
+        BeamletAccumulation(a[i].beamlet_id, a[(i + 1) % 4].voxel, a[(i + 1) % 4].batch_quanta)
+        for i in range(4)
     )
     assert min(closure_errors(dataclasses.replace(bl, accumulations=perm))) > 1e-6
     # control 2: the influence row of the kernel off by one (group base j0 + 1 in the launch only):
@@ -201,9 +203,7 @@ def test_inf3_chunk_and_group_invariance_on_warp_cpu() -> None:
                 continue
             rb = beamlets_of(ref)
             for x, y in zip(bl.accumulations, rb.accumulations, strict=True):
-                assert x.beamlet_id == y.beamlet_id and np.array_equal(
-                    x.batch_quanta, y.batch_quanta
-                )
+                assert x.beamlet_id == y.beamlet_id and same_cells(x, y)
             assert bl.balances == rb.balances
             assert np.array_equal(raw.edep_mev[0], ref.edep_mev[0])
             assert raw.tallies == ref.tallies and raw.counters == ref.counters
@@ -334,6 +334,16 @@ def test_reuse1_second_run_builds_and_uploads_nothing(monkeypatch: pytest.Monkey
         a, b = res.beamlet_raw, first.beamlet_raw
         assert a.balances == b.balances
         for x, y in zip(a.accumulations, b.accumulations, strict=True):
-            assert np.array_equal(x.batch_quanta, y.batch_quanta)
+            assert same_cells(x, y)
         assert res.counters == first.counters
     assert isinstance(first.beamlet_raw, BeamletRaw)
+
+
+def test_retained_output_scaling_control_on_warp_cpu() -> None:
+    """Sparse retained accumulations on warp-cpu (see ``check_retained_scaling``; the retained
+    output is outside the MEM-1 class by A-5, MEM-1 is unchanged)."""
+    runs: dict[int, tuple[RawTransport, Any]] = {}
+    for g in (1, 4):
+        with record_allocations() as rec:
+            runs[g] = (tr(scaling_cfg(g, "warp-cpu")), rec)
+    check_retained_scaling(runs, "influence")

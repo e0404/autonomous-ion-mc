@@ -46,6 +46,8 @@ BETHE = "bethe-ionmc-v1"
 GRID = ScoringGrid((-30.0, -30.0, 0.0), (2.0, 2.0, 2.0), (30, 30, 100))
 BOX = BoxPhantom((-30.0, -30.0, 0.0), (60.0, 60.0, 200.0), WATER)
 _DEFAULT_INFLUENCE = InfluenceOptions("dose")
+V_INF = 30 * 30 * 100  # voxels of GRID (the influence grid of the R-INF variants)
+SCALE_GRID = ScoringGrid((-20.0, -20.0, 0.0), (1.0, 1.0, 1.0), (40, 40, 50))  # 80 000 voxels
 POS = ((-10.0, 0.0), (10.0, 0.0), (0.0, -10.0), (0.0, 10.0))
 
 
@@ -73,6 +75,63 @@ def rinf(
     return SimulationConfig(BeamletSet(PROTON, bs), BOX, (GRID,), ph, run, influence=influence)
 
 
+def same_cells(x: BeamletAccumulation, y: BeamletAccumulation) -> bool:
+    """Two sparse accumulations are identical: same cells and the same exact integers."""
+    return (
+        x.beamlet_id == y.beamlet_id
+        and np.array_equal(x.voxel, y.voxel)
+        and np.array_equal(x.batch_quanta, y.batch_quanta)
+    )
+
+
+def scaling_cfg(g: int, backend: str = "python") -> SimulationConfig:
+    """Retained-output scaling control: 4 beamlets x 200 histories (low energy, cheap) on an
+    80 000-voxel influence grid, group size ``g``."""
+    c = rinf(
+        n=200,
+        influence=InfluenceOptions("dose", group_size=g),
+        energies=(20.0, 24.0, 28.0, 32.0),
+    )
+    c = dataclasses.replace(c, scoring=(SCALE_GRID,))
+    return dataclasses.replace(c, run=dataclasses.replace(c.run, backend=backend))
+
+
+def check_retained_scaling(runs: dict[int, tuple[RawTransport, Any]], dense_tag: str) -> None:
+    """Retained-output scaling control. The retained sparse accumulations are outside the MEM-1
+    payload class (plan A-5), so MEM-1 itself is unchanged; this control bounds them separately:
+    (a) sum_j nbytes <= 8 (B + 1) sum_j nnz + 1 kB and <= 1/20 of the dense J B V_inf 8 bytes,
+    (b) the dense group copy of every group is released before the next group's allocation
+    (A-8 lifetime) and (c) G = 1 and G = J give bitwise identical sparse accumulations."""
+    v_inf, j_n, b = 80_000, 4, 4
+    accs = {g: beamlets_of(r).accumulations for g, (r, _) in runs.items()}
+    for g, acc in accs.items():
+        assert [a.beamlet_id for a in acc] == list(range(j_n))
+        total = sum(a.nbytes for a in acc)
+        nnz = sum(a.nnz for a in acc)
+        assert nnz > 0 and total <= 8 * (b + 1) * nnz + 1024, g
+        assert total <= (j_n * b * v_inf * 8) // 20, (g, total)
+        assert all(a.voxel.dtype == np.int64 and a.batch_quanta.dtype == np.int64 for a in acc)
+        assert all(np.all(np.diff(a.voxel) > 0) for a in acc)
+        assert all(np.all(a.batch_quanta.sum(axis=0) != 0) for a in acc)
+    for g, (_, rec) in runs.items():
+        evs = [(k, t) for k, t, _ in rec.events if t == dense_tag]
+        n_groups = -(-j_n // g)
+        assert evs == [("alloc", dense_tag), ("release", dense_tag)] * n_groups, g
+        # the release of a group's copy precedes the next group's allocation (event order)
+        order = [(k, t) for k, t, _ in rec.events if t in (dense_tag,)]
+        assert order[0::2] == [("alloc", dense_tag)] * n_groups
+    for x, y in zip(accs[1], accs[j_n], strict=True):
+        assert same_cells(x, y)
+
+
+def test_retained_output_scaling_control() -> None:
+    runs: dict[int, tuple[RawTransport, Any]] = {}
+    for g in (1, 4):
+        with record_allocations() as rec:
+            runs[g] = (transport(scaling_cfg(g)), rec)
+    check_retained_scaling(runs, "influence")
+
+
 def transport(c: SimulationConfig) -> RawTransport:
     return run_transport(validate(c))
 
@@ -88,7 +147,7 @@ def beamlets_of(raw: RawTransport) -> BeamletRaw:
 
 
 def sum_columns(bl: BeamletRaw) -> np.ndarray:
-    return sum(a.batch_quanta for a in bl.accumulations)  # type: ignore[no-any-return]
+    return sum(a.dense(V_INF) for a in bl.accumulations)  # type: ignore[no-any-return]
 
 
 def closure_errors(bl: BeamletRaw, grid: int = 0) -> list[float]:
@@ -198,7 +257,7 @@ def test_inf1_one_beamlet_equals_the_pencil_run_bitwise() -> None:
     assert rp.tallies == rb.tallies and rp.counters == rb.counters
     assert rp.outside_mev == rb.outside_mev and rp.quantization_mev == rb.quantization_mev
     bl = beamlets_of(rb)
-    col = bl.accumulations[0].batch_quanta
+    col = bl.accumulations[0].dense(V_INF)
     assert np.array_equal(col, quanta(rp))
     assert np.array_equal(
         np.flatnonzero(col.sum(axis=0)), np.flatnonzero(rp.edep_mev[0].sum(axis=0))
@@ -213,12 +272,12 @@ def test_inf2_composite_identity(inst: dict[str, Any], composite: RawTransport) 
     raw = inst["raw"]
     bl = beamlets_of(raw)
     assert [a.beamlet_id for a in bl.accumulations] == [0, 1, 2, 3]
-    assert all(a.batch_quanta.shape == (4, 90000) for a in bl.accumulations)
+    assert all(a.dense(V_INF).shape == (4, V_INF) for a in bl.accumulations)
     assert np.array_equal(sum_columns(bl), quanta(composite))  # (a)
     n_total = 800
     comp = raw.edep_mev[0].sum(axis=0) / n_total  # (b) per primary
     cols = sum(
-        (200 / n_total) * (a.batch_quanta.sum(axis=0) * QUANTUM_MEV / 200) for a in bl.accumulations
+        (200 / n_total) * (a.dense(V_INF).sum(axis=0) * QUANTUM_MEV / 200) for a in bl.accumulations
     )
     nz = comp > 0
     assert np.all(np.abs(cols[nz] - comp[nz]) <= 1e-12 * comp[nz])
@@ -236,7 +295,8 @@ def test_inf7_per_beamlet_closure_and_negative_controls(inst: dict[str, Any]) ->
     # columns permuted: the identity must fail
     a = bl.accumulations
     perm = tuple(
-        BeamletAccumulation(a[i].beamlet_id, a[(i + 1) % 4].batch_quanta) for i in range(4)
+        BeamletAccumulation(a[i].beamlet_id, a[(i + 1) % 4].voxel, a[(i + 1) % 4].batch_quanta)
+        for i in range(4)
     )
     bad = dataclasses.replace(bl, accumulations=perm)
     assert min(closure_errors(bad)) > 1e-6
@@ -327,7 +387,7 @@ def test_inf_group_size_does_not_change_columns() -> None:
     b = beamlets_of(transport(_small(influence=InfluenceOptions("dose", group_size=3))))
     assert (a.group_size, b.group_size) == (1, 3)
     for x, y in zip(a.accumulations, b.accumulations, strict=True):
-        assert x.beamlet_id == y.beamlet_id and np.array_equal(x.batch_quanta, y.batch_quanta)
+        assert x.beamlet_id == y.beamlet_id and same_cells(x, y)
     assert a.balances == b.balances
 
 
