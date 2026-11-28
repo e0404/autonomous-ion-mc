@@ -28,7 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_v3_007_influence as inf7  # noqa: E402
 
 from ionmc import _result_schema_1_1 as frozen11  # noqa: E402
-from ionmc import configio, report, results  # noqa: E402
+from ionmc import config, configio, report, results  # noqa: E402
 from ionmc.config import InfluenceOptions  # noqa: E402
 from ionmc.configio import array_content_sha256  # noqa: E402
 from ionmc.errors import UnsupportedCombinationError  # noqa: E402
@@ -1154,8 +1154,10 @@ def test_s5fix3_rtol_inf7_formula_and_refusals() -> None:
 def _f32_cfg(
     grid: ScoringGrid, max_step_mm: float, direction: tuple[float, float, float],
     energy_mev: float, pos: tuple[tuple[float, float], ...], n_hist: int,
+    backend: str = "warp-cpu",
 ) -> Any:  # fmt: skip
-    """warp-cpu float32 two-beamlet configuration with the given grid, step bound and direction."""
+    """float32 two-beamlet configuration (``backend``, default warp-cpu) with the given grid, step
+    bound and direction."""
     cfg = inf7.make_cfg((n_hist,) * len(pos), pos=pos, grid=grid)
     assert isinstance(cfg.source, BeamletSet)
     beams = tuple(
@@ -1166,7 +1168,7 @@ def _f32_cfg(
         cfg,
         source=BeamletSet(cfg.source.projectile, beams),
         physics=dataclasses.replace(cfg.physics, max_step_mm=max_step_mm),
-        run=dataclasses.replace(cfg.run, backend="warp-cpu", precision="float32", n_batches=2),
+        run=dataclasses.replace(cfg.run, backend=backend, precision="float32", n_batches=2),
     )
 
 
@@ -1277,7 +1279,18 @@ def _shift_in_grid(rel: float) -> Callable[[dict[str, np.ndarray[Any, Any]], dic
     return edit
 
 
-def test_s5fix4_high_crossing_float32_control(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "backend",
+    [
+        "warp-cpu",
+        pytest.param(
+            "warp-cuda",
+            marks=pytest.mark.skipif(not config.cuda_available(), reason="no CUDA device"),
+            id="cuda",
+        ),
+    ],
+)
+def test_s5fix4_high_crossing_float32_control(tmp_path: Path, backend: str) -> None:
     """CI ADVERSARIAL control (not a graded row): 200 MeV protons along (1, 1, 1)/sqrt(3) with
     max_step 60 mm on a 0.25 mm influence grid: n_p = 3 ceil(60 / 0.25) + 4 = 724 persisted and
     about 60 (|ux| + |uy| + |uz|) / 0.25 = 415 plane crossings per full-length leg (estimated from
@@ -1297,8 +1310,12 @@ def test_s5fix4_high_crossing_float32_control(tmp_path: Path) -> None:
     out = {}
     bundles = {}
     for name, grid, ms, n_want in (("fine", fine, 60.0, 724), ("coarse", coarse, 30.0, 7)):
-        cfg = _f32_cfg(grid, ms, (c, c, c), 200.0, pos, 16)
+        cfg = _f32_cfg(grid, ms, (c, c, c), 200.0, pos, 16, backend)
         loaded = roundtrip(Simulation(cfg).run(), tmp_path / name)
+        assert loaded.doc["run"]["backend"] == backend  # the LOADED bundle, not the request
+        dev = loaded.doc["run"]["device"]
+        assert ("cuda" in dev.lower()) == (backend == "warp-cuda"), dev
+        print(f"A9-PERSISTED {name} backend={loaded.doc['run']['backend']} device={dev!r}")
         n_p = loaded.doc["effective"]["scoring_pieces"]
         assert n_p == n_want
         resid, tol = _resid_max(loaded), _tol(loaded)
@@ -1319,7 +1336,7 @@ def test_s5fix4_high_crossing_float32_control(tmp_path: Path) -> None:
     with pytest.raises(ResultFormatError, match="in_grid \\+ quantization \\+ outside"):
         load(mutate(fine_b, tmp_path / "m_fail", _shift_in_grid(2.0 * rtol)))
     # float64 twin of the coarse configuration: the 1e-9 tolerance applies
-    base = _f32_cfg(coarse, 30.0, (c, c, c), 200.0, pos, 16)
+    base = _f32_cfg(coarse, 30.0, (c, c, c), 200.0, pos, 16)  # warp-cpu: the 1e-9 twin is CPU
     cfg64 = dataclasses.replace(
         base, influence=None, run=dataclasses.replace(base.run, precision="float64")
     )  # no influence: the per-beamlet INF-7 (1e-12) is not what this control exercises

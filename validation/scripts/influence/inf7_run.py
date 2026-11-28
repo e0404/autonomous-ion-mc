@@ -20,11 +20,14 @@ import argparse
 import dataclasses
 import json
 import math
+import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -53,7 +56,8 @@ CLI5_CASES = {
     2: ("warp-cpu", "float32"),
     3: ("warp-cuda", "float32"),
 }
-HIGH_CROSSING = "tests/ionmc/test_v3_007_persist.py::test_s5fix4_high_crossing_float32_control"
+#: A9-HR: the high-crossing control parametrised on the backend; the HR target selects the CUDA id
+HIGH_CROSSING = ["tests/ionmc/test_v3_007_persist.py", "-k", "high_crossing and cuda", "-s"]
 CONTRACT = "tests/ionmc/test_v3_007_contract.py"
 
 # the canonical dump of a loaded bundle (the same text runs in the parent and in the clean child)
@@ -222,15 +226,34 @@ _ALLOWED = (
 )
 
 
+def sparse_pointers(docs: Sequence[Mapping[str, Any]]) -> list[str]:
+    """The pointers allowed to differ because the sparsity pattern is array content (CLI-5).
+
+    ``/influence/nnz`` and ``/arrays/<i>/shape/<axis>`` of every ``influence__*`` array of any of
+    the documents whose axis length equals that document's nnz (the index set is derived from the
+    array names; no other shape is allowed). The deposited voxel set differs by backend arithmetic.
+    """
+    out = {"/influence/nnz"}
+    for doc in docs:
+        nnz = doc.get("influence", {}).get("nnz")
+        for i, a in enumerate(doc.get("arrays", [])):
+            if str(a.get("name", "")).startswith("influence__"):
+                out |= {f"/arrays/{i}/shape/{ax}" for ax, n in enumerate(a["shape"]) if n == nnz}
+    return sorted(out)
+
+
 def compare_docs(docs: Sequence[dict[str, Any]]) -> dict[str, Any]:
     """Pointers differing between ``docs[0]`` and each later document; which are not allowed."""
+    sparse = set(sparse_pointers(docs))
     pairs, bad_total = [], 0
     for i, doc in enumerate(docs[1:], start=1):
         diff = o6.differing_pointers(o6._by_row(docs[0]), o6._by_row(doc))
-        bad = [p for p in diff if not any(a.match(p) for a in _ALLOWED)]
+        bad = [p for p in diff if p not in sparse and not any(a.match(p) for a in _ALLOWED)]
         bad_total += len(bad)
-        pairs.append({"pair": [0, i], "differing_pointers": diff, "not_allowed": bad})
-    return {"verdict": "FAIL" if bad_total else "PASS", "pairs": pairs}
+        pairs.append({"pair": [0, i], "differing_pointers": diff, "not_allowed": bad,
+                      "allowed_sparse": [p for p in diff if p in sparse]})  # fmt: skip
+    return {"verdict": "FAIL" if bad_total else "PASS", "pairs": pairs,
+            "allowed_sparse_pointers": sorted(sparse)}  # fmt: skip
 
 
 def compare_identity_failures(sms: Sequence[Mapping[str, Any]], tier: str) -> list[str]:
@@ -271,27 +294,58 @@ def par_energy(a: Mapping[str, Any], b: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def par3_report(a: Mapping[str, Any], b: Mapping[str, Any], pa: Path, pb: Path) -> dict[str, Any]:
-    """Report-only PAR-3: the same-seed integer-quantum energies of two backends, per beamlet."""
-    from ionmc import results
-    from ionmc.influence import InfluenceMatrix
+def persisted_quanta(m: Any, j: int) -> tuple[Any, Any]:
+    """Beamlet ``j``: (sorted voxels, int64[B, nnz_j] per-batch quanta) of the persisted cells.
+
+    ``quanta[b, k] = rint(batch_energy_mev[b, k] * n_{j,b} / QUANTUM_MEV)`` with ``n_{j,b} =
+    n_j / B`` the histories of beamlet j in each batch (the writer requires ``n_j mod B == 0``).
+    """
     from ionmc.transport.tally import QUANTUM_MEV
 
-    ma, mb = (InfluenceMatrix.from_loaded(results.load(p)) for p in (pa, pb))
-    rows = []
+    s = m.column(j)
+    hpb = int(m.histories_per_beamlet[j]) // int(m.n_batches)
+    q = np.rint(m.batch_energy_mev[:, s] * hpb / QUANTUM_MEV).astype(np.int64)
+    order = np.argsort(m.voxel[s], kind="stable")
+    return m.voxel[s][order], q[:, order]
+
+
+def par3_quanta_compare(ma: Any, mb: Any) -> dict[str, Any]:
+    """Cell-by-cell comparison of the persisted int64 quanta on the sparse union of two bundles
+    (a cell absent from one bundle is zero quanta there). Report-only (row PAR-3)."""
+    if ma.batch_energy_mev is None or mb.batch_energy_mev is None:
+        return {"verdict": "not computable", "reason": "per-batch values are not persisted"}
+    if ma.n_beamlets != mb.n_beamlets or ma.n_batches != mb.n_batches:
+        return {"verdict": "not computable", "reason": "beamlet or batch counts differ"}
+    rows, cells, equal, max_d = [], 0, 0, 0
     for j in range(ma.n_beamlets):
-        sa, sb = ma.column(j), mb.column(j)
-        va, vb = ma.voxel[sa], mb.voxel[sb]
-        common, ia, ib = np.intersect1d(va, vb, return_indices=True)
-        qa = np.rint(ma.energy_mev[sa][ia] / QUANTUM_MEV)
-        qb = np.rint(mb.energy_mev[sb][ib] / QUANTUM_MEV)
-        rows.append({
-            "entries_a": int(va.size), "entries_b": int(vb.size), "common": int(common.size),
-            "equal_quanta": int(np.sum(qa == qb)),
-            "max_abs_quanta_difference": float(np.max(np.abs(qa - qb))) if common.size else 0.0,
-        })  # fmt: skip
-    return {"report_only": True, "gating": False, "beamlets": rows,
-            "same_seed": a["seed"] == b["seed"]}  # fmt: skip
+        va, qa = persisted_quanta(ma, j)
+        vb, qb = persisted_quanta(mb, j)
+        u = np.union1d(va, vb)
+        fa = np.zeros((qa.shape[0], u.size), dtype=np.int64)
+        fb = np.zeros_like(fa)
+        fa[:, np.searchsorted(u, va)] = qa
+        fb[:, np.searchsorted(u, vb)] = qb
+        d = np.abs(fa - fb)
+        rows.append({"union": int(u.size), "only_a": int(np.setdiff1d(va, vb).size),
+                     "only_b": int(np.setdiff1d(vb, va).size),
+                     "equal_cells": int(np.sum(d == 0)),
+                     "max_abs_delta_quanta": int(d.max()) if d.size else 0})  # fmt: skip
+        cells += int(d.size)
+        equal += int(np.sum(d == 0))
+        max_d = max(max_d, rows[-1]["max_abs_delta_quanta"])
+    return {"cells": cells, "equal_int64_cells": equal,
+            "fraction_equal": (equal / cells) if cells else None,
+            "max_abs_delta_quanta": max_d, "beamlets": rows}  # fmt: skip
+
+
+def par3_report(a: Mapping[str, Any], b: Mapping[str, Any], pa: Path, pb: Path) -> dict[str, Any]:
+    """Report-only PAR-3: the same-seed persisted integer quanta of two backends, cell by cell."""
+    from ionmc import results
+    from ionmc.influence import InfluenceMatrix
+
+    ma, mb = (InfluenceMatrix.from_loaded(results.load(p)) for p in (pa, pb))
+    return {"report_only": True, "gating": False, "same_seed": a["seed"] == b["seed"],
+            "quanta": par3_quanta_compare(ma, mb)}  # fmt: skip
 
 
 def cmd_compare(summaries: Sequence[Path], tier: str, out: Path | None = None) -> Path:
@@ -596,19 +650,112 @@ def _gpu_name() -> str | None:
         return None
 
 
-def perf_case(k: int, out: Path, cache_dir: Path, timeout: float = 5400.0) -> Path:
-    """One r = 9 PERF run: a recorded measurement, no pass/fail (rows PERF-1, PERF-2)."""
+def _gpu_used_mib() -> int | None:
+    """Device memory in use (nvidia-smi ``memory.used``), or None without a readable GPU."""
+    try:
+        res = subprocess.run(["nvidia-smi", "--query-gpu=memory.used",
+                              "--format=csv,noheader,nounits"], capture_output=True, text=True,
+                             timeout=10, check=False)  # fmt: skip
+        return int(res.stdout.split()[0])
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        return None
+
+
+def _measured_child(argv: Sequence[str], cwd: Path, log: Path, cache_dir: Path, timeout: float,
+                    extra_env: Mapping[str, str] | None = None) -> dict[str, Any]:  # fmt: skip
+    """Run one child; its wall time, its own peak resident set (``wait4`` ``ru_maxrss``, KiB on
+    Linux) and the peak of the sampled device memory in use (``nvidia-smi``, 0.25 s, minus the
+    idle baseline; None without a GPU)."""
+    env = {**o6._env(cache_dir), **(extra_env or {})}
+    base = _gpu_used_mib()
+    peak: list[int] = []
+    stop = threading.Event()
+
+    def sample() -> None:
+        while not stop.wait(0.25):
+            v = _gpu_used_mib()
+            if v is not None:
+                peak.append(v)
+
+    t0 = time.monotonic()
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with open(log, "ab") as fh:
+        proc = subprocess.Popen(list(argv), cwd=cwd, env=env, stdout=fh,  # noqa: S603
+                                stderr=subprocess.STDOUT)  # fmt: skip
+        timer = threading.Timer(timeout, proc.kill)
+        timer.start()
+        thread = threading.Thread(target=sample, daemon=True)
+        thread.start()
+        _, status, ru = os.wait4(proc.pid, 0)
+        timer.cancel()
+        stop.set()
+        thread.join()
+        proc.returncode = os.waitstatus_to_exitcode(status)
+    return {"code": proc.returncode, "wall_s": time.monotonic() - t0,
+            "host_peak_mib": ru.ru_maxrss / 1024.0,
+            "gpu_peak_mib": (max(max(peak) - base, 0) if peak and base is not None else None),
+            "gpu_baseline_mib": base}  # fmt: skip
+
+
+#: why a metric of experiment/v3/performance.json may be null in a PERF record (never a guess)
+NULL_REASONS = {
+    "gpu_kernel_seconds": "the driver has no synchronised per-launch kernel timer; the chunk-loop "
+    "wall time (transport_seconds, including host copies) is recorded instead",
+    "save_seconds": "saving happens inside the ionmc run child and is not timed separately; "
+    "outside_timed_seconds = wall - timings.total (process start, imports, save)",
+}
+
+
+def perf_metrics(
+    rec: Mapping[str, Any], timings: Mapping[str, float], n_hist: int
+) -> dict[str, Any]:
+    """The metrics of experiment/v3/performance.json from one measured run (None with a reason in
+    ``null_reasons`` where the driver cannot measure them)."""
+    wall = float(rec["wall_s"])
+    total = float(timings["total"])
+    m: dict[str, Any] = {
+        "wall_seconds": round(wall, 3),
+        "histories_per_second": n_hist / wall if wall > 0 else None,
+        "cold_start_seconds": rec.get("cold_start_s"),
+        "compilation_seconds": float(timings["compile"]),
+        "host_seconds": float(timings["setup"]) + float(timings["reduce"]),
+        "gpu_kernel_seconds": None,
+        "gpu_peak_mib": rec.get("gpu_peak_mib"),
+        "host_peak_mib": rec["host_peak_mib"],
+        "transport_seconds": float(timings["transport"]),
+        "assembly_seconds": float(timings["reduce"]),
+        "save_seconds": None,
+        "outside_timed_seconds": round(wall - total, 3),
+    }
+    reasons = {k: NULL_REASONS[k] for k in ("gpu_kernel_seconds", "save_seconds")}
+    if m["gpu_peak_mib"] is None:
+        reasons["gpu_peak_mib"] = "no readable GPU (nvidia-smi) for this run"
+    if m["cold_start_seconds"] is None:
+        reasons["cold_start_seconds"] = "the cold-start child failed"
+    m["null_reasons"] = reasons
+    return m
+
+
+def perf_case(k: int, out: Path, cache_dir: Path, timeout: float = 5400.0,
+              partial: bool = False) -> Path:  # fmt: skip
+    """One r = 9 PERF run: a recorded measurement, no pass/fail (rows PERF-1, PERF-2). A cold-start
+    child (fresh process, empty Warp kernel cache) precedes the measured run."""
     repeat, mode = cases.perf_decode(k)
     j, nb, g = cases.PERF_MODES[mode]
     path = Path(out) / f"perf-r9k{k}.json"
     name = f"r9k{k}"
     cases.write_config(9, k, out / "cfg", cache_dir, name=name)
-    code, wall = o6._child(
-        [sys.executable, "-c", o6.MAIN, "run", f"cfg/{name}.toml", "--out", name],
-        out, out, cache_dir, timeout,
-    )  # fmt: skip
+    run_argv = [sys.executable, "-c", o6.MAIN, "run", f"cfg/{name}.toml", "--out"]
+    cold_dir = out / f"warp-cold-{name}"
+    cold = _measured_child([*run_argv, f"{name}-cold"], out, out / "logs" / f"{name}-cold.log",
+                           cache_dir, timeout, {"WARP_CACHE_PATH": str(cold_dir)})  # fmt: skip
+    shutil.rmtree(cold_dir, ignore_errors=True)
+    shutil.rmtree(out / f"{name}-cold", ignore_errors=True)
+    meas = _measured_child([*run_argv, name], out, out / "logs" / f"{name}.log", cache_dir, timeout)
+    code, wall = meas["code"], meas["wall_s"]
     rec: dict[str, Any] = {
-        "label": PERF_LABEL,
+        "label": PERF_LABEL + (" (partial: fewer than the evidence repeats)" if partial else ""),
+        "partial": partial,
         "r": 9,
         "k": k,
         "repeat": repeat,
@@ -618,24 +765,33 @@ def perf_case(k: int, out: Path, cache_dir: Path, timeout: float = 5400.0) -> Pa
         "group_size": g or "auto",
         "histories_per_beamlet": 10000,
         "exit_code": code,
+        "cold_exit_code": cold["code"],
         "wall_s": round(wall, 3),
         "gpu": _gpu_name(),
         "gating": False,
+        "cold_start_s": round(cold["wall_s"], 3) if cold["code"] == 0 else None,
+        "host_peak_mib": round(meas["host_peak_mib"], 1),
+        "gpu_peak_mib": meas["gpu_peak_mib"],
+        "gpu_peak_source": "nvidia-smi memory.used sampled every 0.25 s minus the idle baseline "
+        f"({meas['gpu_baseline_mib']} MiB); host peak: wait4 ru_maxrss of the child",
     }
     bundle = out / name
     if code == 0 and (bundle / "result.json").is_file():
         doc = o6._load_doc(bundle)
         rec["timings_s"] = doc["run"].get("timings")
+        rec["metrics"] = perf_metrics(rec, doc["run"]["timings"]["values_s"], j * 10000)
         rec["bundle_bytes"] = _dir_bytes(bundle)
         rec["scoring_pieces"] = doc["effective"].get("scoring_pieces")
         rec["influence_nnz"] = doc.get("influence", {}).get("nnz")
+        rec["code"] = build_summary(bundle, 9, k, "", {"run": code}, {"run": wall}).get("code")
         if repeat == 0:  # one tier-1 verify per mode; later repeats are timing-only
             vc, vd = o6._child(
                 [sys.executable, "-I", "-c", o6.CLEAN_MAIN, o6._package_parent(), "verify", name],
                 out, out, cache_dir, timeout)  # fmt: skip
             rec["verify_exit_code"], rec["verify_s"] = vc, round(vd, 3)
-        else:
-            shutil.rmtree(bundle)
+        else:  # keep result.json and the code block (provenance); drop only the arrays
+            for f in bundle.rglob("*.npz"):
+                f.unlink()
     text = json.dumps(rec, indent=1, sort_keys=True) + "\n"
     o6.check_summary_text(text, _p_values(out, cache_dir))
     path.write_text(text, encoding="utf-8")
@@ -652,6 +808,42 @@ HOST_PART1 = (
     (10, 0, "", {}), (4, 0, "", {}), (5, 0, "", {}), (5, 1, "", {}), (5, 2, "", {}),
 )  # fmt: skip
 
+#: the fixed expected rows of each host part (a missing row is a failure)
+EXPECTED_PART1 = (
+    *(f"RUN-r{r}k{k}{tag}" for r, k, tag, _ in HOST_PART1),
+    "CLI-5-HR", "PAR-1-HR", "PAR-2-HR", "PAR-3-HR", "UNC-2-HR", "PAR-2-COV", "PROV-7",
+    "CLEAN-r0k0", "CLEAN-r1k0", "CLEAN-r3k0", "CLI-4-HR",
+)  # fmt: skip
+EXPECTED_PART2 = ("CAP-1-HR", "REG-1-HR", "A9-HR", "MEM-1-HR")
+
+
+def expected_part3(repeats: int) -> tuple[str, ...]:
+    return tuple(f"PERF-r9k{repeat * 10 + mode}" for repeat in range(repeats)
+                 for mode in cases.PERF_MODES)  # fmt: skip
+
+
+def _row(rows: dict[str, dict[str, Any]], name: str, fn: Any) -> None:
+    """Run ``fn() -> (ok, detail)``; any failure, exception or SystemExit is a FAIL row."""
+    try:
+        ok, detail = fn()
+    except (Exception, SystemExit) as exc:  # noqa: BLE001 - recorded, never swallowed silently
+        ok, detail = False, {"error": f"{type(exc).__name__}: {exc}"[:300]}
+    rows[name] = {"outcome": "PASS" if ok else "FAIL", **detail}
+
+
+def _verdict_of(path: Path, key: str | None = None) -> tuple[bool, dict[str, Any]]:
+    rec = json.loads(path.read_text(encoding="utf-8"))
+    if key is not None:
+        rec = rec["par"][key]
+    v = rec.get("verdict", "PASS")  # PAR-3 is report-only: no verdict key means recorded
+    return v == "PASS", {"verdict": v, "file": path.name}
+
+
+def _run_ok(path: Path) -> tuple[bool, dict[str, Any]]:
+    sm = json.loads(path.read_text(encoding="utf-8"))
+    ok = all(c == 0 for c in sm["exit_codes"].values()) and "bundle_error" not in sm
+    return ok, {"exit_codes": sm["exit_codes"], "file": path.name}
+
 
 def _pytest_row(row: str, targets: list[str], out: Path, cache_dir: Path) -> bool:
     code, ok, counts = o6._pytest(targets, row, out, cache_dir, 3000)
@@ -661,67 +853,157 @@ def _pytest_row(row: str, targets: list[str], out: Path, cache_dir: Path) -> boo
     return ok
 
 
-def host_part1(out: Path, cache_dir: Path, sha: str, tree_oid: str) -> dict[str, Any]:
+def a9_persisted(out: Path) -> dict[str, str] | None:
+    """The persisted backend and device the A9-HR test printed (read from the loaded bundle)."""
+    try:
+        text = (out / "logs" / "pytest-A9_HR.log").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    hits = re.findall(r"A9-PERSISTED (\w+) backend=(\S+) device='([^']*)'", text)
+    if not hits:
+        return None
+    return {"backend": hits[-1][1], "device": hits[-1][2], "bundles": str(len(hits))}
+
+
+def host_part1(out: Path, cache_dir: Path, sha: str, tree_oid: str,
+               rows: dict[str, dict[str, Any]]) -> dict[str, Any]:  # fmt: skip
     paths: dict[str, Path] = {}
     for r, k, tag, kw in HOST_PART1:
-        paths[f"r{r}k{k}{tag}"] = run_case(r, k, out, cache_dir, tag=tag, **kw)
-    main = [paths[f"r{r}k0"] for r in (0, 1, 2, 3)]
-    cmp_path = cmd_compare([*main, paths["r3k0-cpu"]], "hr", out / "compare-hr.json")
-    cmd_coverage(paths["r5k2"], paths["r5k0"], paths["r5k1"], LEVEL_MARGIN, "UNC-2-HR",
-                 out / "coverage-UNC-2-HR.json")  # fmt: skip
-    cmd_coverage(paths["r5k2"], paths["r4k0"], paths["r5k0"], LEVEL_MARGIN, "PAR-2-COV",
-                 out / "coverage-PAR-2.json")  # fmt: skip
-    prov = o6.cmd_prov7(paths["r3k0"], sha, tree_oid, out / "prov7.json")
+        key = f"r{r}k{k}{tag}"
+
+        def one(r: int = r, k: int = k, tag: str = tag, kw: dict[str, Any] = kw,
+                key: str = key) -> tuple[bool, dict[str, Any]]:  # fmt: skip
+            paths[key] = run_case(r, k, out, cache_dir, tag=tag, **kw)
+            return _run_ok(paths[key])
+
+        _row(rows, f"RUN-{key}", one)
+    have = lambda *ks: all(x in paths for x in ks)  # noqa: E731
+    cmp_path: list[Path] = []
+
+    def compare() -> tuple[bool, dict[str, Any]]:
+        main = [paths[f"r{r}k0"] for r in (0, 1, 2, 3)]
+        cmp_path.append(cmd_compare([*main, paths["r3k0-cpu"]], "hr", out / "compare-hr.json"))
+        return _verdict_of(cmp_path[0])
+
+    if have("r0k0", "r1k0", "r2k0", "r3k0", "r3k0-cpu"):
+        _row(rows, "CLI-5-HR", compare)
+    for row in ("PAR-1-HR", "PAR-2-HR", "PAR-3-HR"):
+        if cmp_path:
+            _row(rows, row, lambda row=row: _verdict_of(cmp_path[0], row[:5]))
+    if have("r5k0", "r5k1", "r5k2"):
+        _row(rows, "UNC-2-HR", lambda: _verdict_of(cmd_coverage(
+            paths["r5k2"], paths["r5k0"], paths["r5k1"], LEVEL_MARGIN, "UNC-2-HR",
+            out / "coverage-UNC-2-HR.json")))  # fmt: skip
+    if have("r4k0", "r5k0", "r5k2"):
+        _row(rows, "PAR-2-COV", lambda: _verdict_of(cmd_coverage(
+            paths["r5k2"], paths["r4k0"], paths["r5k0"], LEVEL_MARGIN, "PAR-2-COV",
+            out / "coverage-PAR-2.json")))  # fmt: skip
+    if have("r3k0"):
+        _row(rows, "PROV-7", lambda: _verdict_of(o6.cmd_prov7(
+            paths["r3k0"], sha, tree_oid, out / "prov7.json")))  # fmt: skip
     for key in ("r0k0", "r1k0", "r3k0"):
-        cmd_clean_process(o6._bundle_of(paths[key]), out)
-    cli4 = json.loads(paths["r10k0"].read_text(encoding="utf-8"))
-    o6._result("CLI-4-HR", all(c == 0 for c in cli4["exit_codes"].values()), paths["r10k0"])
-    return {"cases": {n: str(p.name) for n, p in paths.items()}, "compare": cmp_path.name,
-            "prov7": prov.name}  # fmt: skip
+        if key in paths:
+            _row(rows, f"CLEAN-{key}", lambda key=key: _verdict_of(
+                cmd_clean_process(o6._bundle_of(paths[key]), out)))  # fmt: skip
+    if have("r10k0"):
+
+        def cli4() -> tuple[bool, dict[str, Any]]:
+            c = json.loads(paths["r10k0"].read_text(encoding="utf-8"))
+            ok = bool(c["exit_codes"]) and all(v == 0 for v in c["exit_codes"].values())
+            o6._result("CLI-4-HR", ok, paths["r10k0"])
+            return ok, {"exit_codes": c["exit_codes"]}
+
+        _row(rows, "CLI-4-HR", cli4)
+    return {"cases": {n: p.name for n, p in paths.items()}}
 
 
-def host_part2(out: Path, cache_dir: Path) -> dict[str, Any]:
-    ok: dict[str, bool] = {}
-    ok["CAP-1-HR"] = _pytest_row("CAP-1-HR", [CONTRACT], out, cache_dir)
-    ok["REG-1-HR"] = _pytest_row("REG-1-HR", [o6.TRACE_TEST, *o6.REG1_TESTS], out, cache_dir)
-    ok["A9-HR"] = _pytest_row("A9-HR", [HIGH_CROSSING], out, cache_dir)  # warp-cuda control
-    mem = out / "mem1-warp-cuda.json"
-    code, _ = o6._child(
-        [sys.executable, str(Path(__file__).resolve()), "_mem1-child", "--backend", "warp-cuda",
-         "--out", str(mem), "--cache-dir", str(cache_dir)], out, out, cache_dir, 1800,
-        "mem1-cuda.log")  # fmt: skip
-    ok["MEM-1-HR"] = code == 0
-    o6._result("MEM-1-HR", code == 0, mem)
-    return {"zero_skip_and_exit_ok": ok}
+def host_part2(out: Path, cache_dir: Path, rows: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    def py(row: str, targets: list[str]) -> tuple[bool, dict[str, Any]]:
+        return _pytest_row(row, targets, out, cache_dir), {"zero_skip_rule": True}
+
+    _row(rows, "CAP-1-HR", lambda: py("CAP-1-HR", [CONTRACT]))
+    _row(rows, "REG-1-HR", lambda: py("REG-1-HR", [o6.TRACE_TEST, *o6.REG1_TESTS]))
+
+    def a9() -> tuple[bool, dict[str, Any]]:
+        ok, d = py("A9-HR", list(HIGH_CROSSING))  # the warp-cuda control
+        persisted = a9_persisted(out)
+        d["persisted"] = persisted  # read from the LOADED bundle by the test
+        return ok and persisted is not None and persisted["backend"] == "warp-cuda", d
+
+    _row(rows, "A9-HR", a9)
+
+    def mem1() -> tuple[bool, dict[str, Any]]:
+        mem = out / "mem1-warp-cuda.json"
+        code, _ = o6._child(
+            [sys.executable, str(Path(__file__).resolve()), "_mem1-child", "--backend",
+             "warp-cuda", "--out", str(mem), "--cache-dir", str(cache_dir)], out, out, cache_dir,
+            1800, "mem1-cuda.log")  # fmt: skip
+        o6._result("MEM-1-HR", code == 0, mem)
+        return code == 0, {"exit_code": code}
+
+    _row(rows, "MEM-1-HR", mem1)
+    return {}
 
 
-def host_part3(out: Path, cache_dir: Path, repeats: int) -> dict[str, Any]:
+def host_part3(out: Path, cache_dir: Path, repeats: int, rows: dict[str, dict[str, Any]],
+               partial: bool = False) -> dict[str, Any]:  # fmt: skip
     done = []
     for rep in range(repeats):
         for mode in cases.PERF_MODES:
-            done.append(perf_case(cases.perf_k(rep, mode), out, cache_dir).name)
-    return {"perf_records": done, "label": PERF_LABEL}
+            k = cases.perf_k(rep, mode)
+
+            def one(k: int = k) -> tuple[bool, dict[str, Any]]:
+                p = perf_case(k, out, cache_dir, partial=partial)
+                rec = json.loads(p.read_text(encoding="utf-8"))
+                done.append(p.name)
+                return rec["exit_code"] == 0 and "metrics" in rec, {"file": p.name}
+
+            _row(rows, f"PERF-r9k{k}", one)
+    return {"perf_records": done, "label": PERF_LABEL + (" (partial)" if partial else "")}
+
+
+def host_outcome(rows: Mapping[str, Mapping[str, Any]], expected: Sequence[str]) -> list[str]:
+    """Every failed or missing expected row (empty iff the host part passed)."""
+    return [f"{n}: {rows[n]['outcome'] if n in rows else 'MISSING'}" for n in expected
+            if n not in rows or rows[n]["outcome"] != "PASS"]  # fmt: skip
 
 
 def cmd_host(out: Path, cache_dir: Path, sha: str, tree_oid: str | None, part: str,
-             repeats: int) -> Path:  # fmt: skip
+             repeats: int, allow_partial: bool = False) -> Path:  # fmt: skip
     if not tree_oid:
         raise SystemExit("host needs a non-empty --tree-oid")
+    if repeats < 1:
+        raise SystemExit("--repeats must be at least 1")
+    partial = repeats != cases.PERF_REPEATS
+    if partial and not allow_partial and part in ("3", "all"):
+        raise SystemExit(f"the evidence setting is exactly --repeats {cases.PERF_REPEATS}; "
+                         "fewer needs --allow-partial (the record is then labelled partial)")  # noqa: E501 # fmt: skip
     o6._EXTRA_ENV.update({"IONMC_REQUIRE_DATA": "1", "IONMC_LV_TIER": "1"})
     out.mkdir(parents=True, exist_ok=True)
+    rows: dict[str, dict[str, Any]] = {}
+    expected: list[str] = []
     rec: dict[str, Any] = {"schema": "ionmc.inf7-host-summary/1", "sha": sha, "part": part,
-                           "tree_oid": tree_oid, "gpu": _gpu_name()}  # fmt: skip
+                           "tree_oid": tree_oid, "gpu": _gpu_name(),
+                           "partial": partial and part in ("3", "all")}  # fmt: skip
     if part in ("1", "all"):
-        rec["part1"] = host_part1(out, cache_dir, sha, tree_oid)
+        rec["part1"] = host_part1(out, cache_dir, sha, tree_oid, rows)
+        expected += EXPECTED_PART1
     if part in ("2", "all"):
-        rec["part2"] = host_part2(out, cache_dir)
+        rec["part2"] = host_part2(out, cache_dir, rows)
+        expected += EXPECTED_PART2
     if part in ("3", "all"):
-        rec["part3"] = host_part3(out, cache_dir, repeats)
+        rec["part3"] = host_part3(out, cache_dir, repeats, rows, partial)
+        expected += expected_part3(repeats)
+    failures = host_outcome(rows, expected)
+    rec.update({"expected_rows": expected, "rows": rows, "failures": failures,
+                "verdict": "FAIL" if failures else "PASS"})  # fmt: skip
     path = out / ("host-summary.json" if part == "all" else f"host-summary-part{part}.json")
     text = json.dumps(rec, indent=1, sort_keys=True) + "\n"
     o6.check_summary_text(text, _p_values(out, cache_dir))
     path.write_text(text, encoding="utf-8")
-    o6._result("HOST-" + part.upper(), True, path)
+    o6._result("HOST-" + part.upper(), not failures, path)
+    if failures:
+        raise SystemExit(1)
     return path
 
 
@@ -764,6 +1046,7 @@ def build_parser() -> argparse.ArgumentParser:
     h.add_argument("--tree-oid", required=True)
     h.add_argument("--part", choices=["1", "2", "3", "all"], default="all")
     h.add_argument("--repeats", type=int, default=cases.PERF_REPEATS)
+    h.add_argument("--allow-partial", action="store_true")
     rc = sub.add_parser("_reproduce-child")
     rc.add_argument("--bundle", required=True)
     rc.add_argument("--out", required=True)
@@ -798,7 +1081,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     elif a.command == "clean-process":
         cmd_clean_process(Path(a.bundle))
     elif a.command == "host":
-        cmd_host(Path(a.out), Path(a.cache_dir), a.sha, a.tree_oid, a.part, a.repeats)
+        cmd_host(
+            Path(a.out), Path(a.cache_dir), a.sha, a.tree_oid, a.part, a.repeats, a.allow_partial
+        )
     elif a.command == "_reproduce-child":
         return _reproduce_child(Path(a.bundle), Path(a.out))
     else:

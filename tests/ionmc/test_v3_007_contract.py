@@ -639,3 +639,36 @@ def test_s1fix7_beamlet_leaves_are_each_owned_by_exactly_one_row(gate_open: None
         assert "source.beamlets" not in {p for _r, p in claimed}
     pencil = [r for r in contract.RECONCILIATION_TABLE if r.id in ("source", "direction")]
     assert all("[*]" not in p for r in pencil for p in r.requested)
+
+
+# ---- CAP-1 LV / HR: the cache-backed tabulated sweep crossed with source kind x influence ------
+
+
+@pytest.mark.skipif(os.environ.get("IONMC_LV_TIER") != "1", reason="LV tier (IONMC_LV_TIER=1)")
+def test_cap1_lv_hr_cache_backed_sweep_crossed_with_source_kind_and_influence() -> None:
+    """Row CAP-1 LV (tabulated, cache-backed) and HR (the warp-cuda cells, evaluated whenever a
+    CUDA device is present and otherwise declared and enforced as unavailable). A missing cache
+    object FAILS (never skips); declared == enforced; zero third outcomes."""
+    v6._require_datasets("nist-pstar-water-2005", "geant4-icru90-stopping-11.4.2")
+    tid = v6._nuclear_table_id_or_none()
+    if tid is None:
+        pytest.fail("a built nuclear table is required for the cache-backed matrix")
+    m = v6.cap1b_matrix(tid, sources=("pencil", "beamlets"), influence=(False, True))
+    out = contract.sweep(m)
+    assert len(out) == m.size()
+    assert _bad(out) == []  # zero third outcomes, zero disagreements
+    assert not [o for o in out if o.verdict == "not-evaluated"]
+    counts = contract.summarise(out)
+    cuda = [o for o in out if o.backend == "warp-cuda"]
+    print("CAP-1 LV/HR cells", len(out), counts, "cuda cells", len(cuda),
+          "cuda available", config.cuda_available())  # fmt: skip
+    assert {o.source for o in out} == {"pencil", "beamlets"}
+    assert {o.influence for o in out} == {False, True}
+    assert any(o.source == "beamlets" and o.influence and o.actual == contract.OK for o in out)
+    if config.cuda_available():  # HR: the device cells are evaluated, none unavailable
+        assert cuda and not [o for o in cuda if o.actual == contract.UNAVAILABLE]
+        assert any(o.actual == contract.OK for o in cuda)
+    else:  # CPU-only host: declared unavailable == enforced unavailable
+        assert all(
+            o.actual == contract.UNAVAILABLE for o in cuda if o.declared == contract.UNAVAILABLE
+        )

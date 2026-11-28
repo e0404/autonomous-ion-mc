@@ -699,3 +699,11 @@ None. Cache-backed CAP-1 rows use datasets already cached; no download.
   (REVIEW-3ba84f81), bfa41b10 (REVIEW-ae1b5d8f). S6b 5bc9a96c, fix 0268190c (REVIEW-14ca14e1). S7a c9196ed2
   (REVIEW-5fcfa51d, two minors addressed in S7b). S7b: cli.md, workflow.md, architecture/transport.md, format.md
   global declarations, requirement ledger. Not a clinical claim.
+
+CLI-5 clarification (2026-11-28, first LV attempt at 9ddf795d FAILED on `/influence/nnz` and the nnz-sized
+`influence__*` shapes): for the sparse CSC arrays the sparsity pattern is array content; the driver's allowed list
+names these pointers explicitly; the first attempt's FAIL record is preserved in the evidence. Not a clinical claim.
+
+- S8 driver fix 1 (2026-11-28, Codex REVIEW-9f9c3f45 and the first LV attempt): A9-HR on CUDA, PERF metrics of
+  performance.json, fail-closed host driver, CAP-1 LV/HR crossing, PAR-3 integer quanta, CLI-5 sparse pointers, narrow
+  REG-1 argv. No criterion changed. Not a clinical claim.

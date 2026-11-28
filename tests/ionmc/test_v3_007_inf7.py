@@ -226,3 +226,115 @@ def test_mem1_child_on_warp_cpu(tmp_path: Path) -> None:
     assert drv._mem1_child("warp-cpu", tmp_path / "mem1.json", cache) == 0
     rec = json.loads((tmp_path / "mem1.json").read_text(encoding="utf-8"))
     assert rec["verdict"] == "PASS" and [g["g"] for g in rec["groups"]] == [1, 2, 4]
+
+
+# ---- S8 fix 1: sparse pointers, PAR-3 quanta, PERF metrics, host fail-closed, A9 persisted ----
+
+
+def _doc(nnz: int, n_vox: int = 7) -> dict[str, Any]:
+    arrays = [{"name": "beamlet__histories", "shape": [2]},
+              {"name": "influence__voxel", "shape": [nnz]},
+              {"name": "influence__indptr", "shape": [3]},
+              {"name": "influence__batch_energy_mev", "shape": [4, nnz]}]  # fmt: skip
+    return {"influence": {"nnz": nnz, "n_voxels": n_vox}, "arrays": arrays,
+            "effective_extra": {"resolutions": []}}  # fmt: skip
+
+
+def test_cli5_sparse_pointers_are_explicit_and_nothing_else_is_allowed() -> None:
+    a, b = _doc(10), _doc(12)
+    sp = drv.sparse_pointers([a, b])
+    assert sp == ["/arrays/1/shape/0", "/arrays/3/shape/1", "/influence/nnz"]
+    d = drv.compare_docs([a, b])
+    assert d["verdict"] == "PASS" and d["allowed_sparse_pointers"] == sp
+    assert d["pairs"][0]["allowed_sparse"] == sp and d["pairs"][0]["not_allowed"] == []
+    c = _doc(12)
+    c["arrays"][0]["shape"] = [3]  # a non-influence array shape is NOT allowed to differ
+    assert drv.compare_docs([a, c])["pairs"][0]["not_allowed"] == ["/arrays/0/shape/0"]
+    e = _doc(12)
+    e["arrays"][2]["shape"] = [4]  # the indptr (not nnz-sized) is not allowed to differ
+    assert drv.compare_docs([a, e])["pairs"][0]["not_allowed"] == ["/arrays/2/shape/0"]
+
+
+class _M:
+    """A synthetic persisted influence matrix: columns, voxels, per-primary batch energies."""
+
+    def __init__(self, cols: list[tuple[list[int], list[list[int]]]], hpb: int, b: int) -> None:
+        from ionmc.transport.tally import QUANTUM_MEV
+
+        self.n_beamlets, self.n_batches = len(cols), b
+        self.histories_per_beamlet = np.full(len(cols), hpb * b, dtype=np.int64)
+        self.indptr = np.cumsum([0] + [len(v) for v, _ in cols])
+        self.voxel = np.array([x for v, _ in cols for x in v], dtype=np.int64)
+        q = np.concatenate([np.array(qs, dtype=np.int64).reshape(b, -1) for _, qs in cols], axis=1)
+        self.batch_energy_mev = q * QUANTUM_MEV / hpb
+
+    def column(self, j: int) -> slice:
+        return slice(int(self.indptr[j]), int(self.indptr[j + 1]))
+
+
+def test_par3_integer_quanta_reconstruction_and_union_comparison() -> None:
+    a = _M([([1, 3], [[5, 7], [6, 8]])], hpb=4, b=2)
+    b = _M([([1, 2], [[5, 9], [6, 9]])], hpb=4, b=2)  # voxel 1 equal, 2 only b, 3 only a
+    v, q = drv.persisted_quanta(a, 0)
+    assert list(v) == [1, 3] and q.tolist() == [[5, 7], [6, 8]]  # exact int64 round trip
+    r = drv.par3_quanta_compare(a, b)
+    assert r["cells"] == 6 and r["equal_int64_cells"] == 2  # voxel 1 in both batches
+    assert r["max_abs_delta_quanta"] == 9 and r["fraction_equal"] == pytest.approx(2 / 6)
+    assert r["beamlets"][0]["only_a"] == 1 and r["beamlets"][0]["only_b"] == 1
+    same = drv.par3_quanta_compare(a, a)
+    assert same["fraction_equal"] == 1.0 and same["max_abs_delta_quanta"] == 0
+    a.batch_energy_mev = None
+    assert drv.par3_quanta_compare(a, b)["verdict"] == "not computable"
+
+
+def test_perf_metrics_cover_performance_json_and_never_guess() -> None:
+    import json as _json
+
+    want = _json.loads((SCRIPTS.parents[2] / "experiment/v3/performance.json").read_text())
+    rec = {"wall_s": 10.0, "host_peak_mib": 500.0, "gpu_peak_mib": None, "cold_start_s": 30.0}
+    t = {"setup": 1.0, "compile": 2.0, "transport": 6.0, "reduce": 0.5, "total": 9.0}
+    m = drv.perf_metrics(rec, t, 1_000_000)
+    assert set(want["metrics"]) <= set(m)
+    assert m["histories_per_second"] == 100000.0 and m["host_seconds"] == 1.5
+    assert m["compilation_seconds"] == 2.0 and m["cold_start_seconds"] == 30.0
+    assert m["outside_timed_seconds"] == 1.0
+    nulls = {k for k, v in m.items() if v is None}
+    assert nulls == {"gpu_kernel_seconds", "save_seconds", "gpu_peak_mib"}
+    assert nulls <= set(m["null_reasons"])  # every null carries its reason
+
+
+def test_a9_persisted_backend_is_parsed_from_the_test_output(tmp_path: Path) -> None:
+    assert drv.a9_persisted(tmp_path) is None
+    (tmp_path / "logs").mkdir()
+    (tmp_path / "logs" / "pytest-A9_HR.log").write_text(
+        "A9-PERSISTED fine backend=warp-cuda device='cuda:0'\n"
+        "A9-PERSISTED coarse backend=warp-cuda device='cuda:0'\n"
+    )
+    assert drv.a9_persisted(tmp_path) == {"backend": "warp-cuda", "device": "cuda:0",
+                                          "bundles": "2"}  # fmt: skip
+    assert "high_crossing and cuda" in drv.HIGH_CROSSING and "-s" in drv.HIGH_CROSSING
+
+
+def test_host_fails_closed_on_a_failed_row_and_refuses_bad_repeats(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(drv, "_gpu_name", lambda: None)
+    monkeypatch.setattr(drv.o6, "_child", lambda *a, **k: (0, 0.0))
+    monkeypatch.setattr(drv, "_pytest_row", lambda row, t, o, c: row != "REG-1-HR")  # injected
+    with pytest.raises(SystemExit) as ei:
+        drv.cmd_host(tmp_path, tmp_path / "c", "abc", "def", "2", 3)
+    assert ei.value.code == 1
+    rec = json.loads((tmp_path / "host-summary-part2.json").read_text())
+    assert rec["verdict"] == "FAIL" and rec["expected_rows"] == list(drv.EXPECTED_PART2)
+    assert set(rec["rows"]) == set(drv.EXPECTED_PART2)  # every expected row is listed
+    assert (
+        rec["rows"]["REG-1-HR"]["outcome"] == "FAIL"
+        and rec["rows"]["MEM-1-HR"]["outcome"] == "PASS"
+    )
+    assert rec["rows"]["A9-HR"]["outcome"] == "FAIL"  # no persisted backend was printed
+    assert "RESULT HOST-2 FAIL" in capsys.readouterr().out
+    assert drv.host_outcome({"A": {"outcome": "PASS"}}, ["A", "B"]) == ["B: MISSING"]
+    for repeats, allow in ((0, True), (-1, False), (2, False)):
+        with pytest.raises(SystemExit):
+            drv.cmd_host(tmp_path, tmp_path / "c", "abc", "def", "3", repeats, allow)
+    assert len(drv.expected_part3(3)) == 3 * len(cases.PERF_MODES)
