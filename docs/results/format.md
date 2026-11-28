@@ -162,9 +162,10 @@ with an index suffix on collisions. The mapping name to member is recorded in th
 records (the per-channel `f_max` of a lookup tally only through the lookup digests); material definitions
 and `mass_g` from the persisted density; the stopping identity block against the registry; every
 effective field that does not depend on tables, lookups or a user stopping object, through the
-reconciliation table; the accounting identities (relative tolerance 1e-9; for `run.precision` float32 the
-per-grid identity `in_grid + quantization + outside = deposits` uses `max(1e-9, rtol_f32(n_p))` with the
-float32 bound of V3-007 plan Amendment A-9, `n_p = effective.scoring_pieces`, since 2026-11-28); and the array invariants
+reconciliation table; the accounting identities (relative tolerance 1e-9; for schema 1.1 bundles with
+`run.precision` float32 the per-grid identity `in_grid + quantization + outside = deposits` uses
+`max(1e-9, rtol_f32(n_p))` with the float32 bound of V3-007 plan Amendment A-9, `n_p = effective.scoring_pieces`,
+since 2026-11-28; schema 1.0 keeps 1e-9 for every precision); and the array invariants
 (dose from energy and mass, masks from `n_nonzero_batches`, means and standard errors from the batch
 arrays with relative tolerance 1e-9).
 

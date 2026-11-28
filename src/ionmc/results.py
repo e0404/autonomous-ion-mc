@@ -2199,10 +2199,15 @@ def _check_energy_structure(doc: dict[str, Any]) -> None:
     _need(abs(resid) <= tol, "energy_balance: closure_residual_mev disagrees with identity")
     grid_total = eb["step_deposit_mev"] + eb["cutoff_mev"] + local
     gtol = 1e-9 * max(1.0, abs(grid_total))
-    if doc.get("run", {}).get("precision") == "float32":
-        # the same float32 step-geometry rounding of the apportioning as INF-7 (plan A-9): the
-        # grid-level closure is a weighted mean of the per-step errors, so the float32 bound of
-        # the bundle's own n_p applies (never below the float64 tolerance)
+    if (
+        doc.get("schema_version") == SCHEMA_VERSION_BEAMLETS
+        and doc.get("run", {}).get("precision") == "float32"
+    ):
+        # schema 1.1 ONLY (schema 1.0 keeps its frozen 1e-9 for every precision: version
+        # stability of the V3-006 contract; decision 0045 later observation): the same float32
+        # step-geometry rounding of the apportioning as INF-7 (plan A-9): the grid-level closure
+        # is a weighted mean of the per-step errors, so the float32 bound of the bundle's own n_p
+        # applies (never below the float64 tolerance)
         try:
             f32_rtol = frozen11.rtol_inf7("float32", doc["effective"].get("scoring_pieces"))
         except ValueError as exc:

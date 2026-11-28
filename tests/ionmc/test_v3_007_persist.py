@@ -35,7 +35,7 @@ from ionmc.errors import UnsupportedCombinationError  # noqa: E402
 from ionmc.results import ResultFormatError, load, save  # noqa: E402
 from ionmc.scoring import ScoringGrid  # noqa: E402
 from ionmc.simulation import Result, Simulation  # noqa: E402
-from ionmc.sources import Beamlet, BeamletSet  # noqa: E402
+from ionmc.sources import Beamlet, BeamletSet, PencilBeamSource  # noqa: E402
 
 DATA = Path(__file__).resolve().parent / "data"
 GOLDEN11 = DATA / "v3_007" / "golden"
@@ -1330,6 +1330,53 @@ def test_s5fix4_high_crossing_float32_control(tmp_path: Path) -> None:
         load(mutate(tmp_path / "twin", tmp_path / "m_twin", _shift_in_grid(5e-9)))
     ratio = out["fine"] / out["coarse"] if out["coarse"] > 0 else float("inf")
     print(f"S5fix5 beamlet residual ratio fine(n_p=724) / coarse(n_p=7): {ratio:.3g}")
+
+
+def _shift_outside_1_0(
+    rel: float,
+) -> Callable[[dict[str, np.ndarray[Any, Any]], dict[str, Any]], None]:
+    """Schema-1.0 twin of ``_shift_in_grid``: a pencil bundle has no per-beamlet arrays, so the
+    grid-level identity of grid 0 is broken through the composite ``outside_mev[0]`` alone."""
+
+    def edit(a: dict[str, np.ndarray[Any, Any]], d: dict[str, Any]) -> None:
+        eb = d["accounting"]["energy_balance"]
+        total = eb["step_deposit_mev"] + eb["cutoff_mev"]
+        quant = eb["quantization_mev"][0] if eb["quantization_mev"] else 0.0
+        signed = eb["in_grid_mev"][0] + quant + eb["outside_mev"][0] - total
+        delta = (1.0 if signed >= 0 else -1.0) * rel * max(1.0, abs(total))
+        assert eb["outside_mev"][0] + delta >= 0.0
+        eb["outside_mev"][0] += delta
+
+    return edit
+
+
+def test_s6afix1_schema_1_0_float32_keeps_the_frozen_1e_9(tmp_path: Path) -> None:
+    """Version stability (Codex REVIEW-3ba84f81): the float32 relaxation of the grid-level
+    identity is a schema-1.1 rule; a schema-1.0 bundle (every pencil run) keeps the frozen 1e-9
+    for every precision. Control: a warp-cpu float32 PENCIL run (schema 1.0, 200 MeV, the default
+    max_step 1 mm, n_p = 7; measured residual about 1e-10) loads; the same bundle with the
+    identity shifted by a relative 5e-9 (digests recomputed) FAILS ``load`` naming the identity,
+    although 5e-9 is far below rtol_f32(7) (which would admit it under the schema-1.1 rule).
+    Known limitation (decision 0045, measured by the logged probe s6a-fix1-probe2): the same
+    pencil run with max_step 30 mm and 16 histories has a residual of 1.44e-9 and FAILS its own
+    tier-1 verification (6.1e-10 with 128 histories: few steps average the rounding less)."""
+    c = 1.0 / 3.0**0.5
+    coarse = ScoringGrid((-5.0, -5.0, 0.0), (30.0, 30.0, 30.0), (3, 3, 3))
+    base = _f32_cfg(coarse, 1.0, (c, c, c), 200.0, ((-5.0, -5.0),), 16)  # the default step bound
+    assert isinstance(base.source, BeamletSet)
+    pencil = PencilBeamSource(base.source.projectile, (-5.0, -5.0, 0.0), (c, c, c), 200.0)
+    cfg = dataclasses.replace(
+        base, source=pencil, influence=None,
+        run=dataclasses.replace(base.run, n_histories=16),  # a pencil source needs it explicit
+    )  # fmt: skip
+    loaded = roundtrip(Simulation(cfg).run(), tmp_path / "p10")
+    assert loaded.doc["schema_version"] == "1.0"
+    assert loaded.doc["run"]["precision"] == "float32"
+    n_p = loaded.doc["effective"]["scoring_pieces"]
+    assert 5e-9 < frozen11.rtol_inf7("float32", n_p)  # the 1.1 rule would admit the shift
+    print(f"S6afix1 schema-1.0 float32 grid-level residual {_grid_resid(loaded.doc):.3e}")
+    with pytest.raises(ResultFormatError, match="in_grid \\+ quantization \\+ outside"):
+        load(mutate(tmp_path / "p10", tmp_path / "p10_shift", _shift_outside_1_0(5e-9)))
 
 
 @pytest.mark.skipif(

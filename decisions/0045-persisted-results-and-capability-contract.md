@@ -552,10 +552,19 @@ step geometry in the ramp apportioning of the step energy over the voxel pieces 
 and `remaining = remaining - piece`; the tally rows are float64), the same residual that V3-007 Amendment A-9 bounds per
 beamlet by `|1 − Σ w_i| ≤ c (2 n_p + m) 2⁻²⁴` per step (c = 2, m = 2); a grid total is a weighted mean of the per-step
 errors and never exceeds the largest. Prospective change (the first float32 bundle above n_p = 7 was that control; no
-earlier outcome is re-graded): for `run.precision` float32 the tolerance of this one identity is
-`max(1e-9, S c (2 n_p + m) 2⁻²⁴)` with S = 2 and `n_p = effective.scoring_pieces` (refused above
-`MAX_SCORING_PIECES`); float64 keeps 1e-9; every other accounting identity keeps 1e-9. The failure is preserved here and
-in V3-007 plan Amendment A-9 (S5 fix 4 text). Not a clinical claim.
+earlier outcome is re-graded): for SCHEMA 1.1 bundles with `run.precision` float32 the tolerance of this one identity
+is `max(1e-9, S c (2 n_p + m) 2⁻²⁴)` with S = 2 and `n_p = effective.scoring_pieces` (refused above
+`MAX_SCORING_PIECES`); float64 keeps 1e-9; every other accounting identity keeps 1e-9. Version stability (2026-11-28,
+V3-007 S6a fix 1, Codex REVIEW-3ba84f81): schema 1.0 (every pencil run; byte-identical to V3-006) keeps the frozen 1e-9
+for every precision, so that no historical 1.0 bundle changes its tier-1 outcome; the KNOWN LIMITATION is therefore that a
+schema-1.0 float32 pencil bundle whose grid-level residual exceeds 1e-9 fails its own tier-1 verification; this is
+reached with FEW STEPS (little averaging of the random-sign per-step rounding), not only with many pieces: measured on a
+200 MeV warp-cpu float32 pencil run along (1, 1, 1)/√3 in a 30 mm grid (logged probe s6a-fix1-probe2, 2026-11-28):
+`max_step_mm` 30 with 16 histories 1.44e-9 (fails), with 128 histories 6.1e-10 (loads); `max_step_mm` 5 at most
+1.7e-10; the default `max_step_mm` 1 at most 1.3e-10 (loads). Lifting it needs a schema bump for pencil runs (outside
+V3-007, which freezes the 1.0 byte identity in REG-2/OUT-4). Negative control: a schema-1.0 warp-cpu float32 pencil
+bundle at the default step bound shifted by 5e-9 fails `load` (`test_s6afix1_schema_1_0_float32_keeps_the_frozen_1e_9`). The failure is preserved here and in V3-007
+plan Amendment A-9 (S5 fix 4 text). Not a clinical claim.
 
 ## Amendment A-1 (2026-11-23; after Codex REVIEW-982a8c25 of 9e1eda65): the reader's binding contract, enumerated
 
