@@ -3001,9 +3001,12 @@ def _check_influence_arrays(
     _need(bool(np.all(_rel_ok(in_grid, ig * n_j, frozen11.RTOL_INF7))),
           "INF-7: beamlet__in_grid_mev differs from the column energy times n_j")  # fmt: skip
     inf7 = in_grid + outside[:, gi] + quant[:, gi]
-    prec = doc["run"]["precision"]
-    _need(prec in ("float64", "float32"), f"run.precision {prec!r}: expected float64 or float32")
-    rtol = frozen11.RTOL_INF7 if prec == "float64" else frozen11.RTOL_INF7_F32
+    try:
+        rtol = frozen11.rtol_inf7(
+            doc["run"].get("precision"), doc["effective"].get("scoring_pieces")
+        )
+    except ValueError as exc:
+        raise _fail(f"INF-7: {exc}") from exc
     _need(bool(np.all(np.abs(inf7 - deposited) <= rtol * np.maximum(
         1.0, np.abs(deposited)))),
           "INF-7: in-grid energy + outside + quantization differs from the deposited energy "

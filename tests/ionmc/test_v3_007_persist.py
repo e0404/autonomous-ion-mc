@@ -1,7 +1,9 @@
 """Rows OUT-0-INF, PER-1..PER-10 (CI parts), WGT-1 (bundle part) and REG-5 of plan v3-007 (step S5):
 ``ionmc.result`` schema 1.1, the persisted influence bundle (writer, reader tier 1 and 2, golden
-fixture, minimal beamlet report). Python backend, at most 4 beamlets x 400 histories (CI cost),
-one warp-cpu float64 case. Fixed small seeds, not evidence. Not a clinical claim."""
+fixture, minimal beamlet report). Python backend, at most 4 beamlets x 600 histories (CI cost),
+plus the warp-cpu cases: PER-10 (J = 4 096 x 2 histories, float32 and float64), the float32 and
+float64 closure controls and the maximum-scoring_pieces boundary control (plan section D, CI budget
+sentence). Fixed small seeds, not evidence. Not a clinical claim."""
 
 from __future__ import annotations
 
@@ -783,7 +785,8 @@ def test_per10_limit_json_size_is_computed_analytically_with_64_character_labels
 def _per10_cfg(j: int, precision: str = "float32") -> Any:
     """J beamlets, n_j = B = 2, 64-character labels, a small box and influence grid, warp-cpu.
 
-    float32 is the frozen row; its closure holds at 1e-6 (Amendment A-9), float64 at 1e-12."""
+    float32 is the frozen row; its closure holds at the n_p-dependent tolerance (Amendment A-9),
+    float64 at 1e-12."""
     from ionmc.config import PhysicsOptions, RunOptions, SimulationConfig
     from ionmc.geometry import BoxPhantom
     from ionmc.materials import WATER
@@ -835,14 +838,25 @@ def test_per10_j4096_warp_cpu_round_trip_under_default_budgets(
         closure = closure + a["beamlet__quantization_mev"][:, 0]
         resid = np.abs(closure - dep) / np.maximum(1.0, dep)
         print("per10 f32 closure residual max (relative):", float(resid.max()))
-        assert 1e-12 < float(resid.max()) < 1e-6  # above the f64 tolerance, below the f32 one
-        _closure_controls(dest, tmp_path, 1e-4)  # 100 x the f32 tolerance
+        tol = _tol(loaded)
+        assert 1e-12 < float(resid.max()) < tol  # above the f64 tolerance, below the f32 one
+        _closure_controls(dest, tmp_path, loaded)
 
 
-def _closure_controls(bundle: Path, tmp_path: Path, rel: float) -> None:
-    """An accumulator-row error: beamlet 0 gains ``rel`` x its deposit as quantization energy while
-    beamlet 1 loses it (every sum identity and the composite stay intact), so only the per-beamlet
-    closure can detect it; and the permuted columns with the balances unchanged."""
+def _tol(loaded: results.LoadedResult) -> float:
+    """INF-7 tolerance of the bundle under test: from its persisted precision and n_p (A-9)."""
+    return frozen11.rtol_inf7(
+        loaded.doc["run"]["precision"], loaded.doc["effective"]["scoring_pieces"]
+    )
+
+
+def _closure_controls(bundle: Path, tmp_path: Path, loaded: results.LoadedResult) -> None:
+    """An accumulator-row error: beamlet 0 gains 100 x the bundle's INF-7 tolerance times its
+    deposit as quantization energy while beamlet 1 loses it (every sum identity and the composite
+    stay intact), so only the per-beamlet closure can detect it; and the permuted columns with the
+    balances unchanged. The shift is sized relative to the tolerance because the tolerance grows
+    with the bundle's n_p (A-9)."""
+    rel = 100.0 * _tol(loaded)
 
     def off_by_one(a: dict[str, np.ndarray[Any, Any]], d: dict[str, Any]) -> None:
         delta = rel * float(a["beamlet__deposited_mev"][0])
@@ -899,13 +913,77 @@ def test_minimal_beamlet_report_and_plot_gate(made: dict[str, Case]) -> None:
 # ---- S5 fix 1 (Codex REVIEW-fde35081) ---------------------------------------------------------
 
 
+def _nuclear_table_id() -> str:
+    """Id of the newest cached nuclear table carrying the path-bound terms. Skips ONLY on the
+    explicit not-cached outcome (no candidate file, or ``NuclearTableMissingError`` from the
+    loader); IONMC_REQUIRE_DATA=1 never skips; any other error propagates."""
+    from ionmc.data import cache
+    from ionmc.nuclear.tables import BUILDER_VERSION, NuclearTable, NuclearTableMissingError
+
+    cdir = cache.resolve_cache_dir(None)
+    found: list[tuple[bool, str]] = []
+    for p in sorted((cdir / "derived").glob("nuclear-proton-*.json")):
+        tid = p.stem.removeprefix("nuclear-proton-")
+        # sidecars of earlier builder generations are retained evidence, not candidates; every
+        # candidate of the current builder is loaded strictly (any load error fails the test)
+        if json.loads(p.read_text(encoding="utf-8")).get("builder_version") != BUILDER_VERSION:
+            continue
+        try:
+            info = NuclearTable.load(None, tid).info
+        except NuclearTableMissingError:
+            continue  # the registry's explicit "not cached" outcome
+        if "transport_path_bound_terms" in info:
+            found.append((info["options"]["diagnostic_nodes_mev"] is None, tid))
+    if found:
+        return max(found)[1]
+    if os.environ.get("IONMC_REQUIRE_DATA") == "1":
+        pytest.fail("no cached nuclear table (IONMC_REQUIRE_DATA=1)")
+    pytest.skip("nuclear table not cached (IONMC_CACHE_DIR)")
+
+
+def test_s5fix3_nuclear_fixture_skips_only_on_not_cached(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Controls of the fixture: a loading error propagates (the fixture would FAIL); the explicit
+    not-cached error skips; under IONMC_REQUIRE_DATA=1 the missing table fails, never skips."""
+    from ionmc.nuclear.tables import (
+        BUILDER_VERSION,
+        NuclearTable,
+        NuclearTableError,
+        NuclearTableMissingError,
+    )
+
+    derived = tmp_path / "derived"
+    derived.mkdir()
+    (derived / "nuclear-proton-deadbeef.json").write_text(
+        json.dumps({"builder_version": BUILDER_VERSION})
+    )
+    monkeypatch.setenv("IONMC_CACHE_DIR", str(tmp_path))
+
+    def corrupt(cls: Any, cache_dir: Any, table_id: str) -> Any:
+        raise NuclearTableError("corrupt table")
+
+    def missing(cls: Any, cache_dir: Any, table_id: str) -> Any:
+        raise NuclearTableMissingError("not cached")
+
+    monkeypatch.setattr(NuclearTable, "load", classmethod(corrupt))
+    with pytest.raises(NuclearTableError, match="corrupt"):
+        _nuclear_table_id()
+    monkeypatch.setattr(NuclearTable, "load", classmethod(missing))
+    monkeypatch.delenv("IONMC_REQUIRE_DATA", raising=False)
+    with pytest.raises(pytest.skip.Exception):
+        _nuclear_table_id()
+    monkeypatch.setenv("IONMC_REQUIRE_DATA", "1")
+    with pytest.raises(pytest.fail.Exception, match="no cached nuclear table"):
+        _nuclear_table_id()
+
+
 @pytest.fixture(scope="module")
 def nuc_case(tmp_path_factory: pytest.TempPathFactory) -> Case:
-    from test_nuclear_transport_loop import _table_id
-
-    # the only admissible skip: the table is detected absent BEFORE running (``_table_id`` skips,
-    # or fails under IONMC_REQUIRE_DATA=1); any later exception is a failure
-    tid = _table_id()
+    # the only admissible skip: the registry's explicit not-cached outcome
+    # (``NuclearTableMissingError``); it fails under IONMC_REQUIRE_DATA=1 and every other
+    # exception (discovery, loading, corruption, staleness) propagates
+    tid = _nuclear_table_id()
     assert tid, "empty nuclear table id"
     base = _cfg((20, 20))
     ph = dataclasses.replace(base.physics, nuclear=True, nuclear_table_id=tid)
@@ -985,10 +1063,11 @@ def test_s5fix1_discarded_count_bound_and_overflow_safe_summary(
 
 
 def test_s5fix1_closure_float64_keeps_1e_12(made: dict[str, Case], tmp_path: Path) -> None:
-    """A-9: a float64 bundle keeps rel 1e-12: a 1e-9 accumulator-row error (invisible at the
-    float32 tolerance 1e-6) still fails; the permuted columns fail too."""
+    """A-9: a float64 bundle keeps rel 1e-12: a 1e-10 (100 x tol) accumulator-row error, invisible
+    at any float32 tolerance, still fails; the permuted columns fail too."""
     assert made["base"].loaded.doc["run"]["precision"] == "float64"
-    _closure_controls(made["base"].bundle, tmp_path, 1e-9)
+    assert _tol(made["base"].loaded) == 1e-12
+    _closure_controls(made["base"].bundle, tmp_path, made["base"].loaded)
 
 
 # ---- S5 fix 2 (Codex REVIEW-bdf404d5) ---------------------------------------------------------
@@ -1013,7 +1092,8 @@ def test_s5fix2_negative_beamlet_outside_energy_fails_to_load(
 
 def test_s5fix2_float32_rinf_closure_and_controls(tmp_path: Path) -> None:
     """R-INF on warp-cpu float32 (A-9): the closure residual is above the float64 tolerance
-    and below the float32 one; the off-by-one and permuted-column controls fail at 1e-4."""
+    and below the float32 one; the off-by-one (100 x tolerance) and permuted-column controls
+    fail."""
     cfg = _cfg((100,) * 4, weights=(1.5, 0.0, 2.0, 0.5))
     cfg = dataclasses.replace(
         cfg, run=dataclasses.replace(cfg.run, backend="warp-cpu", precision="float32")
@@ -1025,5 +1105,90 @@ def test_s5fix2_float32_rinf_closure_and_controls(tmp_path: Path) -> None:
     closure = a["beamlet__in_grid_mev"] + a["beamlet__outside_mev"][:, 0]
     closure = closure + a["beamlet__quantization_mev"][:, 0]
     resid = float((np.abs(closure - dep) / np.maximum(1.0, dep)).max())
-    assert 1e-12 < resid < 1e-6
-    _closure_controls(tmp_path / "b", tmp_path, 1e-4)
+    assert 1e-12 < resid < _tol(loaded)
+    _closure_controls(tmp_path / "b", tmp_path, loaded)
+
+
+# ---- S5 fix 3 (Codex REVIEW-d50c3f73): the float32 tolerance follows the bundle's n_p ------------
+
+
+def test_s5fix3_rtol_inf7_formula_and_refusals() -> None:
+    """rtol = 1e-12 (float64), 3 kappa (1 + n_p) 2^-24 (float32); unknown inputs are refused."""
+    assert frozen11.INF7_KAPPA == 1.0 and frozen11.INF7_SAFETY == 3.0
+    assert frozen11.rtol_inf7("float64", 5) == frozen11.rtol_inf7("float64", 4096) == 1e-12
+    for n_p, want in ((5, 1.07e-6), (100, 1.81e-5), (4096, 7.33e-4)):
+        assert frozen11.rtol_inf7("float32", n_p) == pytest.approx(want, rel=1e-2)
+    for prec, n_p in (("float16", 5), (None, 5), ("float32", None), ("float32", 0),
+                      ("float32", 1.5), ("float32", True)):  # fmt: skip
+        with pytest.raises(ValueError):
+            frozen11.rtol_inf7(prec, n_p)
+
+
+def test_s5fix3_boundary_control_max_scoring_pieces_float32(tmp_path: Path) -> None:
+    """CI boundary control: warp-cpu float32 at the MAXIMUM admissible scoring_pieces (4 096:
+    spacing 1 mm, max_step 1 364 mm), 2 beamlets x 8 histories. The bundle saves and loads at its
+    formula tolerance (7.3e-4); a shift of 100 x that tolerance and permuted columns still fail."""
+    from ionmc.config import MAX_SCORING_PIECES
+
+    cfg = inf7.make_cfg(
+        (8, 8), pos=((-3.0, 0.0), (3.0, 0.0)),
+        grid=ScoringGrid((-6.0, -6.0, 0.0), (1.0, 1.0, 1.0), (12, 12, 30)),
+    )  # fmt: skip
+    cfg = dataclasses.replace(
+        cfg,
+        physics=dataclasses.replace(cfg.physics, max_step_mm=1364.0),
+        run=dataclasses.replace(cfg.run, backend="warp-cpu", precision="float32", n_batches=2),
+    )
+    loaded = roundtrip(Simulation(cfg).run(), tmp_path / "b")
+    assert loaded.doc["effective"]["scoring_pieces"] == MAX_SCORING_PIECES == 4096
+    tol = _tol(loaded)
+    assert tol == pytest.approx(3.0 * 4097 * 2.0**-24)
+    a = loaded.arrays
+    dep = a["beamlet__deposited_mev"]
+    closure = a["beamlet__in_grid_mev"] + a["beamlet__outside_mev"][:, 0]
+    closure = closure + a["beamlet__quantization_mev"][:, 0]
+    resid = float((np.abs(closure - dep) / np.maximum(1.0, dep)).max())
+    print("boundary control residual max:", resid, "tolerance:", tol)
+    assert resid < tol
+    _closure_controls(tmp_path / "b", tmp_path, loaded)
+
+
+@pytest.mark.skipif(
+    os.environ.get("IONMC_LV_TIER") != "1", reason="LV tier: set IONMC_LV_TIER=1 (about 15 s)"
+)
+def test_a9_float32_closure_residuals_within_bound(tmp_path: Path) -> None:
+    """LV tier: the five float32 configurations of Amendment A-9 on warp-cpu (PER-10 J = 4 096;
+    R-INF; R-INF-Z; 1 mm on-axis; 1 mm tilted (0.6, 0, 0.8)): every per-beamlet closure residual
+    is at most the formula bound for the bundle's own scoring_pieces. The maxima are printed."""
+
+    def f32(c: Any) -> Any:
+        return dataclasses.replace(
+            c, run=dataclasses.replace(c.run, backend="warp-cpu", precision="float32")
+        )
+
+    fine = ScoringGrid((-12.0, -12.0, 0.0), (1.0, 1.0, 1.0), (24, 24, 60))
+    axis = f32(inf7.make_cfg((100,) * 4, grid=fine))
+    tilt_src = BeamletSet(
+        axis.source.projectile,
+        tuple(dataclasses.replace(b, direction=(0.6, 0.0, 0.8)) for b in axis.source.beamlets),
+    )
+    cases = {
+        "PER-10 J=4096": _per10_cfg(frozen11.MAX_BEAMLETS, "float32"),
+        "R-INF": f32(_cfg((100,) * 4, weights=(1.5, 0.0, 2.0, 0.5))),
+        "R-INF-Z": f32(_cfg((100, 100), pos=((-20.0, 0.0), (10.0, 0.0)), grid=GRID_ZS,
+                            sigma_lat=0.0)),
+        "1mm axis": axis,
+        "1mm tilted": dataclasses.replace(axis, source=tilt_src),
+    }  # fmt: skip
+    for name, cfg in cases.items():
+        loaded = roundtrip(Simulation(cfg).run(), tmp_path / name.replace(" ", "_"))
+        a = loaded.arrays
+        dep = a["beamlet__deposited_mev"]
+        closure = a["beamlet__in_grid_mev"] + a["beamlet__outside_mev"][:, 0]
+        closure = closure + a["beamlet__quantization_mev"][:, 0]
+        resid = np.abs(closure - dep) / np.maximum(1.0, dep)
+        n_p = loaded.doc["effective"]["scoring_pieces"]
+        print(f"A-9 {name}: n_p={n_p} residual min/median/max "
+              f"{resid.min():.2e}/{np.median(resid):.2e}/{resid.max():.2e} "
+              f"bound {_tol(loaded):.2e}")  # fmt: skip
+        assert float(resid.max()) <= _tol(loaded), name

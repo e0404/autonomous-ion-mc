@@ -128,5 +128,30 @@ RTOL_DERIVED = 1e-12
 RTOL_BATCH = 1e-9
 # per-beamlet closure INF-7 (plan Amendment A-9): by run.precision
 RTOL_INF7 = 1e-12  # float64
-RTOL_INF7_F32 = 1e-6  # float32: step-geometry rounding of the apportioning (A-9)
+# float32 (plan Amendment A-9): |closure residual| / deposited <= kappa (1 + n_p) 2^-24 per beamlet
+# for coherent rounding signs, kappa = s_max / s_mean of the stopping-power ramp (about 1, which
+# gives the 3.6e-7 of A-9 at n_p = 5), n_p the voxel pieces of one leg; the tolerance carries the
+# safety factor 3. n_p is the bundle's own persisted ``effective.scoring_pieces``.
+INF7_KAPPA = 1.0
+INF7_SAFETY = 3.0
+_EPS_F32 = 2.0**-24
+
+
+def rtol_inf7(precision: object, scoring_pieces: object) -> float:
+    """INF-7 closure tolerance: 1e-12 for float64, ``3 kappa (1 + n_p) 2^-24`` for float32.
+
+    Refuses an unknown precision and a missing or non-positive integer ``scoring_pieces``."""
+    if precision not in ("float64", "float32"):
+        raise ValueError(f"run.precision {precision!r}: expected float64 or float32")
+    if (
+        isinstance(scoring_pieces, bool)
+        or not isinstance(scoring_pieces, int)
+        or scoring_pieces < 1
+    ):
+        raise ValueError(f"effective.scoring_pieces {scoring_pieces!r}: expected an integer >= 1")
+    if precision == "float64":
+        return RTOL_INF7
+    return INF7_SAFETY * INF7_KAPPA * (1 + scoring_pieces) * _EPS_F32
+
+
 RTOL_COMPOSITE = 1e-9
