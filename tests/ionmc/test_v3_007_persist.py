@@ -785,6 +785,86 @@ def test_per10_limit_json_size_is_computed_analytically_with_64_character_labels
         results._beamlet_rows(row)
 
 
+def _per10_cfg(j: int, precision: str = "float32") -> Any:
+    """J beamlets, n_j = B = 2, 64-character labels, a small box and influence grid, warp-cpu.
+
+    float32 is the frozen row; its closure holds at 1e-6 (Amendment A-9), float64 at 1e-12."""
+    from ionmc.config import PhysicsOptions, RunOptions, SimulationConfig
+    from ionmc.geometry import BoxPhantom
+    from ionmc.materials import WATER
+    from ionmc.physics.projectiles import PROTON
+
+    beams = tuple(
+        Beamlet((-28.0 + 0.9 * (i % 64), -28.0 + 0.9 * ((i // 64) % 64), -1.0), (0.0, 0.0, 1.0),
+                15.0 + (i % 5), 0.0, 0.0, 2, None, f"L{i:063d}") for i in range(j))  # fmt: skip
+    grid = ScoringGrid((-30.0, -30.0, 0.0), (7.5, 7.5, 1.0), (8, 8, 5))
+    box = BoxPhantom((-30.0, -30.0, 0.0), (60.0, 60.0, 10.0), WATER)
+    ph = PhysicsOptions(nuclear=False, stopping_model="bethe-ionmc-v1", multiple_scattering=False)
+    run = RunOptions(
+        backend="warp-cpu", precision=precision, seed=11, n_histories=None, n_batches=2
+    )
+    return SimulationConfig(
+        BeamletSet(PROTON, beams), box, (grid,), ph, run, influence=InfluenceOptions("dose")
+    )
+
+
+@pytest.mark.parametrize("precision", ["float32", "float64"])
+def test_per10_j4096_warp_cpu_round_trip_under_default_budgets(
+    tmp_path: Path, precision: str
+) -> None:
+    """The frozen PER-10 row executed: J = 4 096, n_j = B = 2, 64-character labels, tau = 0: save,
+    load and the tier-2 check under the default budgets; J + 1 is refused by ``validate``."""
+    from ionmc.config import validate
+
+    j = frozen11.MAX_BEAMLETS
+    cfg = _per10_cfg(j, precision)
+    try:
+        res = Simulation(cfg).run()
+    except Exception as exc:  # noqa: BLE001
+        if "arp" in type(exc).__name__ or "ackend" in type(exc).__name__:
+            pytest.skip(f"warp-cpu unavailable: {exc}")
+        raise
+    dest = save(res, tmp_path / "b")
+    loaded = load(dest)  # default budgets
+    assert len(loaded.doc["beamlets"]["rows"]) == j
+    assert len(loaded.doc["requested"]["source"]["beamlets"][0]["label"]) == 64
+    jb = len(results.canonical_bytes({"requested": loaded.doc["requested"],
+                                      "beamlets": loaded.doc["beamlets"]}))  # fmt: skip
+    assert jb < results.MAX_JSON_BYTES
+    assert (dest / "result.json").stat().st_size < results.MAX_JSON_BYTES
+    data = (dest / "result.json").read_bytes()
+    results.prescan_json(data, results.MAX_JSON_TOKENS, results.MAX_JSON_DEPTH)
+    rep = results.verify_effective(loaded)
+    assert rep.ok, rep.differences
+    with pytest.raises(UnsupportedCombinationError):
+        validate(_per10_cfg(j + 1, precision))
+    if precision == "float32":  # A-9: the closure residual of the honest bundle and the controls
+        a = loaded.arrays
+        dep = a["beamlet__deposited_mev"]
+        closure = a["beamlet__in_grid_mev"] + a["beamlet__outside_mev"][:, 0]
+        closure = closure + a["beamlet__quantization_mev"][:, 0]
+        resid = np.abs(closure - dep) / np.maximum(1.0, dep)
+        print("per10 f32 closure residual max (relative):", float(resid.max()))
+        assert 1e-12 < float(resid.max()) < 1e-6  # above the f64 tolerance, below the f32 one
+        _closure_controls(dest, tmp_path, 1e-4)  # 100 x the f32 tolerance
+
+
+def _closure_controls(bundle: Path, tmp_path: Path, rel: float) -> None:
+    """An accumulator-row error: beamlet 0 gains ``rel`` x its deposit as outside energy while
+    beamlet 1 loses it (every sum identity and the composite stay intact), so only the per-beamlet
+    closure can detect it; and the permuted columns with the balances unchanged."""
+
+    def off_by_one(a: dict[str, np.ndarray[Any, Any]], d: dict[str, Any]) -> None:
+        delta = rel * float(a["beamlet__deposited_mev"][0])
+        a["beamlet__outside_mev"][0, 0] += delta
+        a["beamlet__outside_mev"][1, 0] -= delta
+
+    with pytest.raises(ResultFormatError, match="INF-7"):
+        load(mutate(bundle, tmp_path / "off", off_by_one))
+    with pytest.raises(ResultFormatError, match="INF-7"):
+        load(mutate(bundle, tmp_path / "perm", _swap_columns))
+
+
 # ---- WGT-1 (bundle part), report, writer gate -------------------------------------------------
 
 
@@ -824,3 +904,103 @@ def test_minimal_beamlet_report_and_plot_gate(made: dict[str, Case]) -> None:
     assert report.regenerate_report(c.bundle)["report.md"] == text.encode()
     with pytest.raises(UnsupportedCombinationError, match="V3-007 S6"):
         report.render_plots(c.loaded.doc, c.loaded.arrays)
+
+
+# ---- S5 fix 1 (Codex REVIEW-fde35081) ---------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def nuc_case(tmp_path_factory: pytest.TempPathFactory) -> Case:
+    from test_nuclear_transport_loop import _table_id
+
+    try:
+        tid = _table_id()
+    except Exception as exc:  # noqa: BLE001
+        pytest.skip(f"no built nuclear table: {exc}")
+    if not tid:
+        pytest.skip("no built nuclear table")
+    base = _cfg((20, 20))
+    ph = dataclasses.replace(base.physics, nuclear=True, nuclear_table_id=tid)
+    beams = tuple(
+        dataclasses.replace(b, kinetic_energy_mev=e)
+        for b, e in zip(base.source.beamlets[:2], (150.0, 200.0), strict=True)
+    )
+    cfg = dataclasses.replace(
+        base, physics=ph, source=BeamletSet(base.source.projectile, beams),
+        run=dataclasses.replace(base.run, seed=70001, n_batches=2), influence=None,
+    )  # fmt: skip
+    cfg = dataclasses.replace(cfg, influence=InfluenceOptions("dose"))
+    try:
+        res = Simulation(cfg).run()
+    except Exception as exc:  # noqa: BLE001
+        pytest.skip(f"nuclear beamlet run unavailable: {exc}")
+    d = tmp_path_factory.mktemp("nuc") / "bundle"
+    return Case(res, d, roundtrip(res, d))
+
+
+def test_s5fix1_nuclear_tally_bindings(nuc_case: Case, tmp_path: Path) -> None:
+    a = nuc_case.loaded.arrays
+    assert float(a["beamlet__nuclear_local"].sum()) > 0.0  # positive control: loads (fixture)
+    with pytest.raises(ResultFormatError, match="beamlet__nuclear_local"):
+        load(mutate(nuc_case.bundle, tmp_path / "a", _set("beamlet__nuclear_local", 0, np.nan)))
+    with pytest.raises(ResultFormatError, match="beamlet__nuclear_local"):
+        load(mutate(nuc_case.bundle, tmp_path / "b", _set("beamlet__nuclear_local", 0, -1e-3)))
+    with pytest.raises(ResultFormatError, match="beamlet__nuclear_binding"):
+        load(mutate(nuc_case.bundle, tmp_path / "c", _set("beamlet__nuclear_binding", 1, np.inf)))
+    for name in ("nuclear_alpha_local", "nuclear_escaped_neutron", "nuclear_binding"):
+        with pytest.raises(ResultFormatError, match=f"beamlet__{name}"):
+            load(mutate(nuc_case.bundle, tmp_path / f"s_{name}", _shift(f"beamlet__{name}", 0.5)))
+
+
+def _shift(name: str, delta: float) -> Callable[..., None]:
+    def f(a: dict[str, np.ndarray[Any, Any]], d: dict[str, Any]) -> None:
+        a[name][0] += delta
+
+    return f
+
+
+def test_s5fix1_batch_energy_domain_and_nonzero_count(
+    made: dict[str, Case], tmp_path: Path
+) -> None:
+    c = made["base"]
+    key = "influence__batch_energy_mev"
+    with pytest.raises(ResultFormatError, match="finite and non-negative"):
+        load(mutate(c.bundle, tmp_path / "n", _set(key, (0, 0), np.nan)))
+
+    def negative(a: dict[str, np.ndarray[Any, Any]], d: dict[str, Any]) -> None:
+        a[key][0, 0] = -abs(a[key][0, 0]) - 1.0
+        # the count a writer using `x > 0` would store: unreachable, the domain error comes first
+        a["influence__n_nonzero_batches"] = (a[key] > 0).sum(axis=0).astype(np.int32)
+
+    with pytest.raises(ResultFormatError, match="batch_energy_mev must be finite and non-neg"):
+        load(mutate(c.bundle, tmp_path / "neg", negative))
+    x = c.loaded.arrays[key]  # positive control: the honest count is x != 0
+    assert np.array_equal((x != 0).sum(axis=0), c.loaded.arrays["influence__n_nonzero_batches"])
+
+
+def test_s5fix1_discarded_count_bound_and_overflow_safe_summary(
+    made: dict[str, Case], tmp_path: Path
+) -> None:
+    c = made["base"]
+    n_vox = int(c.loaded.doc["influence"]["n_voxels"])
+
+    def many(a: dict[str, np.ndarray[Any, Any]], d: dict[str, Any]) -> None:
+        a["influence__discarded_count"][0] = n_vox  # more than the grid minus the kept entries
+        a["influence__discarded_energy_mev"][0] = 1.0
+        cnt = a["influence__discarded_count"]
+        d["influence"]["discarded"] = results._discarded_summary(
+            cnt, a["influence__discarded_fraction"], a["influence__discarded_fraction_defined"]
+        )
+
+    with pytest.raises(ResultFormatError, match="more discarded entries than the influence grid"):
+        load(mutate(c.bundle, tmp_path / "m", many))
+    big = np.array([2**62, 2**62, 5], dtype=np.int64)  # an int64 sum would wrap negative
+    summ = results._discarded_summary(big, np.zeros(3), np.zeros(3, dtype=bool))
+    assert summ["total_count"] == 2**63 + 5
+
+
+def test_s5fix1_closure_float64_keeps_1e_12(made: dict[str, Case], tmp_path: Path) -> None:
+    """A-9: a float64 bundle keeps rel 1e-12: a 1e-9 accumulator-row error (invisible at the
+    float32 tolerance 1e-6) still fails; the permuted columns fail too."""
+    assert made["base"].loaded.doc["run"]["precision"] == "float64"
+    _closure_controls(made["base"].bundle, tmp_path, 1e-9)

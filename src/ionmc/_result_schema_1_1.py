@@ -126,5 +126,7 @@ DOC_INFLUENCE_KEYS = (
 # tolerances of the tier-1 bindings (relative, to the larger of 1 and the reference value)
 RTOL_DERIVED = 1e-12
 RTOL_BATCH = 1e-9
-RTOL_INF7 = 1e-12
+# per-beamlet closure INF-7 (plan Amendment A-9): by run.precision
+RTOL_INF7 = 1e-12  # float64
+RTOL_INF7_F32 = 1e-6  # float32: the kernel accumulates the tally rows in float32
 RTOL_COMPOSITE = 1e-9

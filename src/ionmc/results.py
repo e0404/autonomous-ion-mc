@@ -789,7 +789,7 @@ def _discarded_summary(
     mf = float(np.max(frac[defined])) if bool(defined.any()) else None
     return {
         "n_beamlets_with_discards": int((count > 0).sum()),
-        "total_count": int(count.sum()),
+        "total_count": sum(int(c) for c in count.tolist()),  # Python ints: never an int64 wrap
         "max_fraction": _scalar(mf, "1", "no beamlet has in-grid energy"),
         "per_beamlet": "influence__discarded_* arrays (NaN fraction where the mask is false)",
     }
@@ -2811,6 +2811,26 @@ def _check_beamlet_bundle(
         nuc = {k: np.asarray(a(k), dtype=np.float64) for k in frozen.NUCLEAR_TALLY_NAMES}
         nuc_other = sum(nuc[k] for k in ("nuclear_escaped_neutron", "nuclear_escaped_gamma",
                                          "nuclear_binding", "nuclear_imbalance"))  # fmt: skip
+    if nuclear:
+        # every persisted per-beamlet nuclear tally: finite; the unsigned destinations (and the
+        # alpha part of the local deposit) >= 0 as the composite balance requires; binding and
+        # imbalance are SIGNED, exactly as in the 1.0 energy-balance rules
+        for k, v in nuc.items():
+            _need(v.shape == (n_beams,) and bool(np.all(np.isfinite(v))),
+                  f"beamlet__{k}: expected {n_beams} finite values")  # fmt: skip
+        for k in (*frozen.NUCLEAR_UNSIGNED_DESTINATIONS, "nuclear_alpha_local"):
+            _need(bool(np.all(nuc[k] >= 0.0)), f"beamlet__{k} must be non-negative")
+        a_loc, loc = nuc["nuclear_alpha_local"], nuc["nuclear_local"]
+        _need(bool(np.all(a_loc <= loc * (1 + 1e-12) + 1e-300)),
+              "beamlet__nuclear_alpha_local must not exceed beamlet__nuclear_local")  # fmt: skip
+        # the composite tallies are the plain SUM over the beamlets of the per-beamlet totals
+        # (MeV, not per primary), the same rule as the initial/deposited balance terms below
+        for k, v in nuc.items():
+            _need(
+                abs(math.fsum(v) - eb["nuclear_mev"][k])
+                <= 1e-9 * max(1.0, abs(eb["nuclear_mev"][k])),
+                f"beamlet__{k} does not sum to the composite energy_balance.nuclear_mev.{k}",
+            )
     resid = (s["initial_mev"] - s["deposited_mev"] - s["escaped_mev"] - s["truncated_mev"]
              - s["unaccounted_mev"] - nuc_other)  # fmt: skip
     tol = 1e-9 * np.maximum(1.0, np.abs(s["initial_mev"]))
@@ -2909,11 +2929,13 @@ def _check_influence_arrays(
     if inf["batches"]["status"] == "persisted":
         x = g("batch_energy_mev")
         _need(x.shape == (nb, nnz), "influence__batch_energy_mev must have shape [B, nnz]")
+        _need(bool(np.all(np.isfinite(x)) and np.all(x >= 0.0)),
+              "influence__batch_energy_mev must be finite and non-negative")  # fmt: skip
         mean = x.mean(axis=0)
         sem = np.sqrt(((x - mean) ** 2).sum(axis=0) / (nb * (nb - 1)))
         _close(mean, en, frozen11.RTOL_BATCH, "influence batch mean (energy_mev)")
         _close(sem, es, frozen11.RTOL_BATCH, "influence batch standard error (energy_std_mev)")
-        _need(np.array_equal((x > 0).sum(axis=0), nz),
+        _need(np.array_equal((x != 0).sum(axis=0), nz),
               "influence__n_nonzero_batches disagrees with the batch values")  # fmt: skip
     # ---- discarded accounting (decision 0046 section 4) and zero columns
     cnt, de, df = g("discarded_count"), g("discarded_energy_mev"), g("discarded_fraction")
@@ -2931,6 +2953,10 @@ def _check_influence_arrays(
     _need(bool(np.all(ig[zero] == 0.0)) and not bool(np.any((ig > 0.0) & zero)),
           "zero column with in-grid energy")  # fmt: skip
     _need(bool(np.all(cnt >= 0)), "discarded accounting: negative discarded_count")
+    over = np.flatnonzero(cnt.astype(object) > n_vox - col_n.astype(object))
+    _need(over.size == 0,
+          f"discarded accounting: beamlet {int(over[0]) if over.size else -1} claims more "
+          "discarded entries than the influence grid holds (count > n_voxels - kept)")  # fmt: skip
     _need(np.array_equal(cnt == 0, de == 0.0),
           "discarded accounting: discarded_count and discarded_energy_mev disagree")  # fmt: skip
     _need(bool(np.all(dmax[cnt == 0] == 0.0) and np.all(dvar[cnt == 0] == 0.0)),
@@ -2968,7 +2994,10 @@ def _check_influence_arrays(
     _need(bool(np.all(_rel_ok(in_grid, ig * n_j, frozen11.RTOL_INF7))),
           "INF-7: beamlet__in_grid_mev differs from the column energy times n_j")  # fmt: skip
     inf7 = in_grid + outside[:, gi] + quant[:, gi]
-    _need(bool(np.all(np.abs(inf7 - deposited) <= frozen11.RTOL_INF7 * np.maximum(
+    prec = doc["run"]["precision"]
+    _need(prec in ("float64", "float32"), f"run.precision {prec!r}: expected float64 or float32")
+    rtol = frozen11.RTOL_INF7 if prec == "float64" else frozen11.RTOL_INF7_F32
+    _need(bool(np.all(np.abs(inf7 - deposited) <= rtol * np.maximum(
         1.0, np.abs(deposited)))),
           "INF-7: in-grid energy + outside + quantization differs from the deposited energy "
           "of a beamlet")  # fmt: skip
