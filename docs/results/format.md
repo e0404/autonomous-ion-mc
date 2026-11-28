@@ -13,7 +13,7 @@ final newline. Top-level keys:
 | Key | Content |
 |---|---|
 | `schema` | `ionmc.result` |
-| `schema_version` | `1.0` |
+| `schema_version` | `1.1` (written since V3-007; `1.0` bundles of V3-006 stay readable) |
 | `kind` | `transport` (`influence` is reserved) |
 | `valid` | whether the run produced a valid result |
 | `requested` | canonical JSON of the configuration as given |
@@ -192,5 +192,7 @@ removing it is the user's decision). If a write fails after its temporary direct
 directory is kept as `<path>.failed-<token>` and the exception carries a note naming it, which the
 CLI prints. A result with `valid = false` is written only when the run allowed it. Without the
 required rename primitives (Linux `renameat2`) the write fails closed.
+
+The keyword `schema_version` defaults to `"1.1"`; `"1.0"` is admitted only for a float64 pencil run (it reproduces the V3-006 document byte for byte; the V3-006 golden fixture generator uses it). Any other value, or `"1.0"` for a beamlet-set or float32 run, raises `UnsupportedCombinationError`; the command line keeps the default.
 
 Not a clinical claim.

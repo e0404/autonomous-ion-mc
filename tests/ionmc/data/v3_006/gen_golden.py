@@ -141,7 +141,11 @@ def build(out: Path = OUT) -> Path:
     try:
         with tempfile.TemporaryDirectory() as td:
             os.chdir(td)
-            bundle = results.save(synthetic_result(), "golden", zlib_level=0)  # relative path
+            # pinned 2026-11-28, V3-007 S6a fix 2: the writer default moved to 1.1; the committed
+            # fixture is the frozen 1.0 document
+            bundle = results.save(
+                synthetic_result(), "golden", zlib_level=0, schema_version="1.0"
+            )  # relative path
             if out.exists():
                 shutil.rmtree(out)
             out.mkdir(parents=True)

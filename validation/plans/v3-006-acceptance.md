@@ -506,3 +506,5 @@ negative control uses "1.1" and "2.0". Because decision 0046 defines schema 1.1 
 `kind = "influence"`), the control moves to "1.2" and "2.0" from the V3-007 step that introduces 1.1 (S5). The
 control's intent (an unknown MINOR/MAJOR version is refused) is unchanged; this is not a re-grade; the V3-006 outcome
 stands as recorded. Not a clinical claim.
+
+**Dated note (2026-11-28; V3-007 S6a fix 2) — row REP-2 generator.** The result writer's default schema version moved to 1.1; the REP-2 golden generator (`tests/ionmc/data/v3_006/gen_golden.py`) pins `schema_version="1.0"` (writer option, float64 pencil runs only) so that the committed frozen 1.0 fixture is reproduced byte for byte. The fixture and the row outcome are unchanged. Not a clinical claim.

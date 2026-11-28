@@ -1064,6 +1064,8 @@ ALLOWLIST: dict[Event, tuple[str, int]] = {
     ("results.py", "_beamlets_block", "n_beamlets"): (PER, 1),
     ("results.py", "_beamlets_block", "n_histories_total"): (PER, 1),
     ("results.py", "_beamlets_block", "offsets"): (PER, 1),
+    ("results.py", "_check_writable_version", "<bare>"): (PER, 1),
+    ("results.py", "_check_writable_version", "<root>:cfg.source"): (PER, 1),
     ("results.py", "_collect_arrays", "<bare>"): (PER, 1),
     ("results.py", "_collect_arrays", "<root>:result.requested_config.source"): (PER, 1),
     ("results.py", "_honoured_influence", "<bare>"): (PER, 1),
@@ -1336,7 +1338,7 @@ def test_beam2_audit_inventory_equals_the_allowlist() -> None:
 def test_beam2_inventory_size_is_pinned() -> None:
     """Decision 0046 quotes the inventory size (occurrences counted per key)."""
     got = (len(ALLOWLIST), sum(n for _c, n in ALLOWLIST.values()))
-    assert got == (229, 362)  # S6a
+    assert got == (231, 364)  # S6a fix 2 (writer schema option)
 
 
 def test_beam2_a_duplicate_occurrence_in_the_repository_fails_naming_the_scope() -> None:

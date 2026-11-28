@@ -197,6 +197,8 @@ byte-identical for pencil configurations (O4, REG-2); for a `BeamletSet` its `so
 summary (projectile, J, envelope, sha256 of the canonical beamlet table) and an `influence` key is added. The V3-006
 negative control "schema 1.1 refused" moves to "1.2" by a dated note (intent unchanged). No bundle enters Git (REG-4).
 
+**Amendment (2026-11-28, S6a fix 2; Codex REVIEW-ae1b5d8f).** The writer emits schema 1.1 for EVERY run; a pencil 1.1 document has kind `transport`, no `beamlets`/`influence` block and no `beamlet__*`/`influence__*` array and is admitted by the reader; schema 1.0 stays readable, strict (rel 1e-9 for every precision) and frozen. Reason: the float32 grid identity tolerance is a schema-1.1 rule, and a 1.0 float32 pencil bundle with few steps fails its own verification (1.44e-9 at `max_step_mm` 30 mm, 16 histories). `EffectiveConfig.summary()` byte identity (REG-2) and the 1.0 golden fixture (PER-3) are untouched. The writer option `schema_version="1.0"` exists for float64 pencil runs only (any other value, or "1.0" for a BeamletSet or float32 run, raises `UnsupportedCombinationError`); it is used by the V3-006 golden generator (REP-2) so the frozen fixture stays reproducible. Not a clinical claim.
+
 ### 7. Capability contract (declared and enforced together)
 
 Supported: beamlets for every species/backend/precision the pencil source supports with EM physics; nuclear with

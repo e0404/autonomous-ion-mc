@@ -555,14 +555,13 @@ errors and never exceeds the largest. Prospective change (the first float32 bund
 earlier outcome is re-graded): for SCHEMA 1.1 bundles with `run.precision` float32 the tolerance of this one identity
 is `max(1e-9, S c (2 n_p + m) 2⁻²⁴)` with S = 2 and `n_p = effective.scoring_pieces` (refused above
 `MAX_SCORING_PIECES`); float64 keeps 1e-9; every other accounting identity keeps 1e-9. Version stability (2026-11-28,
-V3-007 S6a fix 1, Codex REVIEW-3ba84f81): schema 1.0 (every pencil run; byte-identical to V3-006) keeps the frozen 1e-9
+V3-007 S6a fix 1, Codex REVIEW-3ba84f81): schema 1.0 (historical pencil bundles of V3-006) keeps the frozen 1e-9
 for every precision, so that no historical 1.0 bundle changes its tier-1 outcome; the KNOWN LIMITATION is therefore that a
 schema-1.0 float32 pencil bundle whose grid-level residual exceeds 1e-9 fails its own tier-1 verification; this is
 reached with FEW STEPS (little averaging of the random-sign per-step rounding), not only with many pieces: measured on a
 200 MeV warp-cpu float32 pencil run along (1, 1, 1)/√3 in a 30 mm grid (logged probe s6a-fix1-probe2, 2026-11-28):
 `max_step_mm` 30 with 16 histories 1.44e-9 (fails), with 128 histories 6.1e-10 (loads); `max_step_mm` 5 at most
-1.7e-10; the default `max_step_mm` 1 at most 1.3e-10 (loads). Lifting it needs a schema bump for pencil runs (outside
-V3-007, which freezes the 1.0 byte identity in REG-2/OUT-4). Negative control: a schema-1.0 warp-cpu float32 pencil
+1.7e-10; the default `max_step_mm` 1 at most 1.3e-10 (loads). The limitation applies to HISTORICAL schema-1.0 float32 bundles only: since V3-007 S6a fix 2 (2026-11-28, Codex REVIEW-ae1b5d8f) every new bundle is written as schema 1.1 and the documented configuration (200 MeV, `max_step_mm` 30, 16 histories, grid residual about 1.44e-9) round-trips (`test_s6afix2_float32_pencil_few_steps_round_trips_as_1_1`); rewritten to "1.0" it still fails. Negative control: a schema-1.0 warp-cpu float32 pencil
 bundle at the default step bound shifted by 5e-9 fails `load` (`test_s6afix1_schema_1_0_float32_keeps_the_frozen_1e_9`). The failure is preserved here and in V3-007
 plan Amendment A-9 (S5 fix 4 text). Not a clinical claim.
 

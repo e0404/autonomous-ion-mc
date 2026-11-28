@@ -117,8 +117,12 @@ from ionmc.transport.channels import (
 )
 
 SCHEMA = "ionmc.result"
-SCHEMA_VERSION = "1.0"  # written for every pencil run (byte-identical to V3-006)
-SCHEMA_VERSION_BEAMLETS = frozen11.SCHEMA_VERSION  # written for every beamlet run (V3-007 S5)
+# SCHEMA_VERSION is the FROZEN V3-006 schema 1.0 (readable, strict: rel 1e-9 for every precision);
+# WRITTEN_SCHEMA_VERSION is what save() emits for EVERY run since V3-007 S6a fix 2 (schema 1.1 =
+# 1.0 plus the optional beamlets/influence blocks; one written version, one rule per version).
+SCHEMA_VERSION = "1.0"
+WRITTEN_SCHEMA_VERSION = frozen11.SCHEMA_VERSION
+SCHEMA_VERSION_BEAMLETS = WRITTEN_SCHEMA_VERSION  # schema-1.1 rules
 KNOWN_VERSIONS = ("1.0", "1.1")
 KIND = "transport"
 KIND_INFLUENCE = frozen11.KIND_INFLUENCE
@@ -854,6 +858,7 @@ def build_document(
     arrays: list[_Arr],
     persist_batches: bool,
     output_path: str,
+    schema_version: str = WRITTEN_SCHEMA_VERSION,
 ) -> dict[str, Any]:
     """The result.json document without the ``files`` block."""
     eff = result.effective_config
@@ -887,7 +892,7 @@ def build_document(
         axis_dir = summary["unit_direction"]
     doc: dict[str, Any] = {
         "schema": SCHEMA,
-        "schema_version": SCHEMA_VERSION_BEAMLETS if is_bl else SCHEMA_VERSION,
+        "schema_version": schema_version,
         "kind": KIND_INFLUENCE if cfg.influence is not None else KIND,
         "valid": bool(result.valid),
         "requested": requested,
@@ -1167,6 +1172,26 @@ def not_a_result_bundle(dest: Path) -> str | None:
     return None
 
 
+def _check_writable_version(result: Result, version: str) -> None:
+    if version == WRITTEN_SCHEMA_VERSION:
+        return
+    if version != SCHEMA_VERSION:
+        raise UnsupportedCombinationError(
+            f"schema_version {version!r} cannot be written; admitted: "
+            f"{WRITTEN_SCHEMA_VERSION!r} and (float64 pencil runs only) {SCHEMA_VERSION!r}"
+        )
+    cfg = result.requested_config
+    if isinstance(cfg.source, BeamletSet):
+        raise UnsupportedCombinationError(
+            "schema 1.0 cannot persist a beamlet-set run (its blocks are schema 1.1)"
+        )
+    if cfg.run.precision != "float64":
+        raise UnsupportedCombinationError(
+            "schema 1.0 cannot persist a float32 run: its grid-level identity is a "
+            "schema-1.1 rule (decision 0045 later observation)"
+        )
+
+
 def save(
     result: Result,
     path: str | os.PathLike[str],
@@ -1176,13 +1201,17 @@ def save(
     overwrite: bool = False,
     zlib_level: int = ZLIB_LEVEL,
     on_replaced: Callable[[Path | None], None] | None = None,
+    schema_version: str = WRITTEN_SCHEMA_VERSION,
 ) -> Path:
     """Write ``result`` as a bundle directory at ``path`` (temporary sibling + atomic rename).
+    ``schema_version`` is "1.1" (default) or, only for a pencil source with float64 precision,
+    "1.0" (the byte-identical V3-006 document; used by the V3-006 golden generator, REP-2).
     With ``overwrite`` an existing bundle is replaced and KEPT as ``<path>.previous-<token>``
     (``on_replaced`` receives where it is, or None if another process moved it). The writer
     deletes nothing: a write that fails after its temporary directory exists leaves it as
     ``<path>.failed-<token>`` and says so in a note of the exception (decision 0045 amendment
     A-5)."""
+    _check_writable_version(result, schema_version)
     dest = Path(path)
     parent = dest.parent
     if not parent.is_dir():
@@ -1203,7 +1232,7 @@ def save(
         manifest.verify(result.requested_config)
     arrays = _collect_arrays(result, persist_batches)
     _honoured(result, arrays)
-    doc = build_document(result, manifest, arrays, persist_batches, str(dest))
+    doc = build_document(result, manifest, arrays, persist_batches, str(dest), schema_version)
     _honoured_extras(result, arrays)
     check_allowlist(doc["arrays"])
     check_path_hygiene(doc)
@@ -2504,7 +2533,22 @@ def _check_version_and_kind(doc: dict[str, Any]) -> None:
             raise _fail(f"block(s) {extra} are not part of schema {SCHEMA_VERSION}")
         return
     if not is_bl:
-        raise _fail(f"schema {version} bundles are written for beamlet-set sources only")
+        # a 1.1 pencil document (the written version of every run since S6a fix 2): kind
+        # transport, none of the optional blocks and no beamlet__* / influence__* array
+        if kind != KIND:
+            raise _fail(f"kind {kind!r} requires a beamlet-set source")
+        extra = [k for k in _TOP_OPTIONAL if k in doc]
+        if extra:
+            raise _fail(f"block(s) {extra} require a beamlet-set source")
+        arrs = doc.get("arrays")
+        bad = [
+            e["name"] for e in (arrs if isinstance(arrs, list) else [])
+            if isinstance(e, dict) and isinstance(e.get("name"), str)
+            and e["name"].startswith(("beamlet__", "influence__"))
+        ]  # fmt: skip
+        if bad:
+            raise _fail(f"array(s) {bad} require a beamlet-set source")
+        return
     _need("beamlets" in doc, "beamlets block is missing (schema 1.1)")
     inf = doc["requested"].get("influence")
     _need((kind == KIND_INFLUENCE) == (inf is not None),

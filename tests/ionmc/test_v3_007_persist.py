@@ -1353,13 +1353,14 @@ def _shift_outside_1_0(
 def test_s6afix1_schema_1_0_float32_keeps_the_frozen_1e_9(tmp_path: Path) -> None:
     """Version stability (Codex REVIEW-3ba84f81): the float32 relaxation of the grid-level
     identity is a schema-1.1 rule; a schema-1.0 bundle (every pencil run) keeps the frozen 1e-9
-    for every precision. Control: a warp-cpu float32 PENCIL run (schema 1.0, 200 MeV, the default
-    max_step 1 mm, n_p = 7; measured residual about 1e-10) loads; the same bundle with the
+    for every precision. Since S6a fix 2 the writer emits 1.1, so the 1.0 document is built by
+    rewriting ``schema_version`` (digests recomputed). Control: a warp-cpu float32 PENCIL run
+    (200 MeV, the default max_step 1 mm, n_p = 7; measured residual about 1e-10) rewritten to
+    1.0 loads; the same bundle with the
     identity shifted by a relative 5e-9 (digests recomputed) FAILS ``load`` naming the identity,
     although 5e-9 is far below rtol_f32(7) (which would admit it under the schema-1.1 rule).
-    Known limitation (decision 0045, measured by the logged probe s6a-fix1-probe2): the same
-    pencil run with max_step 30 mm and 16 histories has a residual of 1.44e-9 and FAILS its own
-    tier-1 verification (6.1e-10 with 128 histories: few steps average the rounding less)."""
+    The historical limitation (decision 0045: 1.44e-9 at max_step 30 mm / 16 histories) is
+    tested by ``test_s6afix2_float32_pencil_few_steps_round_trips_as_1_1``."""
     c = 1.0 / 3.0**0.5
     coarse = ScoringGrid((-5.0, -5.0, 0.0), (30.0, 30.0, 30.0), (3, 3, 3))
     base = _f32_cfg(coarse, 1.0, (c, c, c), 200.0, ((-5.0, -5.0),), 16)  # the default step bound
@@ -1369,7 +1370,10 @@ def test_s6afix1_schema_1_0_float32_keeps_the_frozen_1e_9(tmp_path: Path) -> Non
         base, source=pencil, influence=None,
         run=dataclasses.replace(base.run, n_histories=16),  # a pencil source needs it explicit
     )  # fmt: skip
-    loaded = roundtrip(Simulation(cfg).run(), tmp_path / "p10")
+    roundtrip(Simulation(cfg).run(), tmp_path / "p11")
+    assert load(tmp_path / "p11").doc["schema_version"] == "1.1"  # what the writer emits
+    mutate(tmp_path / "p11", tmp_path / "p10", lambda a, d: d.update(schema_version="1.0"))
+    loaded = load(tmp_path / "p10")  # the rewritten 1.0 document loads at ~1e-10
     assert loaded.doc["schema_version"] == "1.0"
     assert loaded.doc["run"]["precision"] == "float32"
     n_p = loaded.doc["effective"]["scoring_pieces"]
@@ -1377,6 +1381,55 @@ def test_s6afix1_schema_1_0_float32_keeps_the_frozen_1e_9(tmp_path: Path) -> Non
     print(f"S6afix1 schema-1.0 float32 grid-level residual {_grid_resid(loaded.doc):.3e}")
     with pytest.raises(ResultFormatError, match="in_grid \\+ quantization \\+ outside"):
         load(mutate(tmp_path / "p10", tmp_path / "p10_shift", _shift_outside_1_0(5e-9)))
+
+
+def _pencil_f32_few_steps() -> Any:
+    """The documented failing 1.0 configuration: 200 MeV, max_step 30 mm, 16 histories."""
+    c = 1.0 / 3.0**0.5
+    coarse = ScoringGrid((-5.0, -5.0, 0.0), (30.0, 30.0, 30.0), (3, 3, 3))
+    base = _f32_cfg(coarse, 30.0, (c, c, c), 200.0, ((-5.0, -5.0),), 16)
+    assert isinstance(base.source, BeamletSet)
+    pencil = PencilBeamSource(base.source.projectile, (-5.0, -5.0, 0.0), (c, c, c), 200.0)
+    return dataclasses.replace(
+        base, source=pencil, influence=None, run=dataclasses.replace(base.run, n_histories=16)
+    )
+
+
+def test_s6afix2_float32_pencil_few_steps_round_trips_as_1_1(tmp_path: Path) -> None:
+    """Codex REVIEW-ae1b5d8f: the writer emits schema 1.1 for every run, so the supported float32
+    pencil configuration whose grid-level residual exceeds 1e-9 (about 1.44e-9) round-trips
+    (save, load, verify_effective); the same bundle rewritten to 1.0 fails the frozen 1e-9."""
+    loaded = roundtrip(Simulation(_pencil_f32_few_steps()).run(), tmp_path / "p")
+    doc = loaded.doc
+    assert doc["schema_version"] == "1.1" and doc["kind"] == "transport"
+    assert "beamlets" not in doc and "influence" not in doc
+    assert not [n for n in loaded.arrays if n.startswith(("beamlet__", "influence__"))]
+    resid = _grid_resid(doc)
+    print(f"S6afix2 float32 pencil grid-level residual {resid:.3e}")
+    assert resid > 1e-9  # discriminating: the frozen 1.0 rule would refuse this bundle
+    rep = results.verify_effective(loaded)
+    assert rep.ok, rep.differences
+    mutate(tmp_path / "p", tmp_path / "p10", lambda a, d: d.update(schema_version="1.0"))
+    with pytest.raises(ResultFormatError, match="in_grid \\+ quantization \\+ outside"):
+        load(tmp_path / "p10")
+
+
+def test_s6afix2_pencil_1_1_refusals(tmp_path: Path) -> None:
+    """A 1.1 pencil document admits kind transport and none of the optional blocks / arrays."""
+    cfg = _pencil_f32_few_steps()
+    roundtrip(Simulation(cfg).run(), tmp_path / "p")
+    with pytest.raises(ResultFormatError, match="beamlets"):
+        load(mutate_doc(tmp_path / "p", tmp_path / "a", lambda d: d.update(beamlets={"j": 1})))
+    with pytest.raises(ResultFormatError, match="influence"):
+        load(mutate_doc(tmp_path / "p", tmp_path / "b", lambda d: d.update(influence={"g": 1})))
+    with pytest.raises(ResultFormatError, match="requires a beamlet-set source"):
+        load(mutate_doc(tmp_path / "p", tmp_path / "c", lambda d: d.update(kind="influence")))
+
+    def add_array(d: dict[str, Any]) -> None:
+        d["arrays"].append({**d["arrays"][0], "name": "influence__x"})
+
+    with pytest.raises(ResultFormatError, match="influence__x"):
+        load(mutate_doc(tmp_path / "p", tmp_path / "d", add_array))
 
 
 @pytest.mark.skipif(
@@ -1418,3 +1471,23 @@ def test_a9_float32_closure_residuals_within_bound(tmp_path: Path) -> None:
               f"{resid.min():.2e}/{np.median(resid):.2e}/{resid.max():.2e} "
               f"bound {_tol(loaded):.2e}")  # fmt: skip
         assert float(resid.max()) <= _tol(loaded), name
+
+
+def test_s6afix2_writer_option_schema_1_0(tmp_path: Path) -> None:
+    """The writer option ``schema_version``: "1.0" only for a float64 pencil run (loads as 1.0,
+    kind transport); float32, beamlet-set and unknown versions are refused before any write."""
+    f64 = dataclasses.replace(
+        _pencil_f32_few_steps(), run=dataclasses.replace(_pencil_f32_few_steps().run,
+                                                         precision="float64")
+    )  # fmt: skip
+    save(Simulation(f64).run(), tmp_path / "a", schema_version="1.0")
+    doc = load(tmp_path / "a").doc
+    assert doc["schema_version"] == "1.0" and doc["kind"] == "transport"
+    res32 = Simulation(_pencil_f32_few_steps()).run()
+    with pytest.raises(UnsupportedCombinationError, match="float32"):
+        save(res32, tmp_path / "b", schema_version="1.0")
+    with pytest.raises(UnsupportedCombinationError, match="beamlet"):
+        save(Simulation(inf7.make_cfg((4, 4))).run(), tmp_path / "c", schema_version="1.0")
+    with pytest.raises(UnsupportedCombinationError, match="1.2"):
+        save(res32, tmp_path / "d", schema_version="1.2")
+    assert not any((tmp_path / n).exists() for n in "bcd")

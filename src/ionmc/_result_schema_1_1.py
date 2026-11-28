@@ -2,14 +2,21 @@
 
 Schema 1.1 is a MINOR bump of 1.0 (decision 0045: MINOR = optional blocks). It adds, for a run of
 a ``BeamletSet`` source only, the optional document blocks ``beamlets`` and (``kind = "influence"``)
-``influence`` and the arrays under the safe-name prefixes ``beamlet__*`` and ``influence__*``. A
-pencil run keeps writing byte-identical schema-1.0 bundles; the reader accepts both versions.
+``influence`` and the arrays under the safe-name prefixes ``beamlet__*`` and ``influence__*``. The
+writer emits 1.1 for every run since the amendment below (2026-11-28); the reader accepts both
+versions.
+
+Amended 2026-11-28 (V3-007 S6a fix 2, Codex REVIEW-ae1b5d8f): the writer emits 1.1 for every run; a
+1.1 pencil document (kind transport, no optional block, no beamlet/influence array) is admitted; 1.0
+stays readable and strict (the original text, kept as history: "A pencil run keeps writing
+byte-identical schema-1.0 bundles"). Not a clinical claim.
 
 Kinds. ``kind = "influence"`` is a beamlet run with ``InfluenceOptions`` (the ``influence`` block
 and the ``influence__*`` arrays are then required); a beamlet run WITHOUT influence (a composite
 run, plan B.7) keeps the 1.0 kind ``"transport"`` with the ``beamlets`` block and the
 ``beamlet__*`` balance arrays but no ``influence`` block and no ``influence__*`` array. The kind
-``"influence"`` is refused in a 1.0 document, a 1.1 document of a pencil source is refused.
+``"influence"`` is refused in a 1.0 document, a 1.1 document of a pencil source
+is refused (history; see the amendment above).
 
 Like ``_result_schema_1_0`` this module is data only (numpy-free): the reader takes its names,
 units, definitions, text constants and the label grammar from here, never from the live engine.
