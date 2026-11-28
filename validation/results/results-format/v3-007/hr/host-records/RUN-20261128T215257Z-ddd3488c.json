@@ -1,0 +1,53 @@
+{
+  "argv": [
+    "python",
+    "-c",
+    "import os, subprocess, sys\nos.environ.update({'PYTHONPATH': '/workspace/src', 'IONMC_CACHE_DIR': '/workspace/.ionmc-cache/ionmc-data', 'IONMC_REQUIRE_DATA': '1', 'IONMC_LV_TIER': '1', 'IONMC_SINGLE_PROCESS': '1', 'OMP_NUM_THREADS': '1', 'OPENBLAS_NUM_THREADS': '1', 'MKL_NUM_THREADS': '1', 'NUMEXPR_NUM_THREADS': '1', 'PYTHONUNBUFFERED': '1', 'PYTHONFAULTHANDLER': '1', 'HOME': '/tmp/home'})\nos.makedirs('/tmp/home', exist_ok=True)\ncmd1 = [sys.executable, 'validation/scripts/influence/inf7_run.py', 'host', '--part', '2', '--out', 'validation/generated/inf7-hr', '--cache-dir', '/workspace/.ionmc-cache/ionmc-data', '--sha', 'dc6c88096085bb48df1c51c248d4cf7d534b50c0', '--tree-oid', '3845bd83165b96cb12f23394069cff76ab6533db']\nprint('HOST-ARGV-1', cmd1, flush=True)\nrc1 = subprocess.call(cmd1, cwd='/workspace')\nprint('HOST-RC-1', rc1, flush=True)\nsys.exit(0 if rc1 == 0 else 1)\n"
+  ],
+  "attestation": {
+    "alg": "ed25519",
+    "key_id": "4d02f521f3fb9344",
+    "payload_sha256": "9d81c3fc608fc055c5887c13ca7790c53d281df9b7a282023591db58677e5ee0",
+    "public_key": "fbd70c036026c9dc84362645df51dd86bc689713b590a5d4b858dc87cdee263e",
+    "schema": "ionmc-attestation-1",
+    "signature": "7aea4d1c18a76bb006295512181302638135f44d978943bbd009965ca281bf727639dfb2be927a467722580865664c1e21cb30e89e4570a4353b17451516d103",
+    "signed_at_utc": "2026-11-28T21:53:30.146172+00:00",
+    "signer": "host-runner"
+  },
+  "branch": "task/v3-007-beamlet-resolved-transport-and-sparse-dose-influence-matrice",
+  "committed_state_unchanged": true,
+  "dirty_after": false,
+  "dirty_before": false,
+  "duration_seconds": 31.237955025979318,
+  "execution_snapshot": "/home/wahln/.local/share/ionmc-experiment/experiment-v3/host-runs/V3-007/RUN-20261128T215257Z-ddd3488c/snapshot",
+  "exit_code": 1,
+  "finished_at": "2026-11-28T21:53:30.132846+00:00",
+  "input_manifest": "/home/wahln/.local/share/ionmc-experiment/experiment-v3/host-runs/V3-007/RUN-20261128T215257Z-ddd3488c/input-manifest.json",
+  "input_manifest_sha256": "49bc8f67aaed1e0bb6041526fbcb54dce3e868e1c2cb9d51d19fd3bb30eb3cf9",
+  "output_manifest_sha256": "b0f42ac43facdafbbddb19147179e75a4056a4a7e50651b79cfe65aebd91742d",
+  "output_paths": [
+    "/home/wahln/aiprojects/ion-mc-worktrees/v3-007/validation/generated/RUN-20261128T215257Z-ddd3488c",
+    "/home/wahln/aiprojects/ion-mc-worktrees/v3-007/benchmarks/generated/RUN-20261128T215257Z-ddd3488c"
+  ],
+  "output_publication_error": null,
+  "run_directory": "/home/wahln/.local/share/ionmc-experiment/experiment-v3/host-runs/V3-007/RUN-20261128T215257Z-ddd3488c",
+  "run_id": "RUN-20261128T215257Z-ddd3488c",
+  "schema_version": 1,
+  "sha": "dc6c88096085bb48df1c51c248d4cf7d534b50c0",
+  "sha_after": "dc6c88096085bb48df1c51c248d4cf7d534b50c0",
+  "started_at": "2026-11-28T21:52:58.894872+00:00",
+  "stderr": "",
+  "stderr_file": "/home/wahln/.local/share/ionmc-experiment/experiment-v3/host-runs/V3-007/RUN-20261128T215257Z-ddd3488c/stderr.txt",
+  "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "stderr_total_chars": 0,
+  "stderr_truncated": false,
+  "stdout": "HOST-ARGV-1 ['/home/wahln/.cache/ionmc-experiment/experiment-v3/host-runner/venv/bin/python', 'validation/scripts/influence/inf7_run.py', 'host', '--part', '2', '--out', 'validation/generated/inf7-hr', '--cache-dir', '/workspace/.ionmc-cache/ionmc-data', '--sha', 'dc6c88096085bb48df1c51c248d4cf7d534b50c0', '--tree-oid', '3845bd83165b96cb12f23394069cff76ab6533db']\nPYTEST CAP-1-HR 0 ok {'passed': 33}\nRESULT CAP-1-HR PASS validation/generated/inf7-hr/pytest-CAP-1-HR.json\nPYTEST REG-1-HR 0 ok {'passed': 5}\nRESULT REG-1-HR PASS validation/generated/inf7-hr/pytest-REG-1-HR.json\nPYTEST A9-HR 0 ok {'passed': 1, 'deselected': 71}\nRESULT A9-HR PASS validation/generated/inf7-hr/pytest-A9-HR.json\nRESULT MEM-1-HR FAIL validation/generated/inf7-hr/mem1-warp-cuda.json\nRESULT HOST-2 FAIL validation/generated/inf7-hr/host-summary-part2.json\nHOST-RC-1 1\n",
+  "stdout_file": "/home/wahln/.local/share/ionmc-experiment/experiment-v3/host-runs/V3-007/RUN-20261128T215257Z-ddd3488c/stdout.txt",
+  "stdout_sha256": "15e2aa8e01bf4a151fa80dd2c86e5e310ad153479b2fa6c91ce0d8cc2c921500",
+  "stdout_total_chars": 848,
+  "stdout_truncated": false,
+  "succeeded": false,
+  "task_id": "V3-007",
+  "timed_out": false,
+  "worktree": "/home/wahln/aiprojects/ion-mc-worktrees/v3-007"
+}

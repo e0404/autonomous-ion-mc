@@ -282,8 +282,10 @@ def test_committed_predictions_are_consistent():
     no_arrays(d)
 
 
-V13_PREDICTIONS_DERIVATION_COMMIT = "154fc2da1beaca38d7277ba65642dc03f3b355cf"
-V13_PREDICTIONS_TREE = "4970c9a4e6899f6e1d73c6a3cfdef8f36c783850"
+# re-derived on the host at the V3-007 commit 7b79878d (RUN-20261128T220447Z-e1186f04; V3-013 plan
+# note of 2026-11-28): the tree pin follows the derivation commit, never HEAD
+V13_PREDICTIONS_DERIVATION_COMMIT = "7b79878d4a2489977e2004baffee803254a1aab5"
+V13_PREDICTIONS_TREE = "3845bd83165b96cb12f23394069cff76ab6533db"
 
 
 def test_committed_predictions_pin_script_and_tree():

@@ -1,0 +1,17 @@
+Warp 1.17.0 initialized:
+   CUDA Toolkit 12.9, Driver 13.5
+   Devices:
+     "cpu"      : "x86_64"
+     "cuda:0"   : "NVIDIA RTX A6000" (48 GiB, sm_86, mempool enabled)
+   Kernel cache:
+     /cache/warp/1.17.0
+Module transport_float32_plain_9b6874a8 9b6874a load on device 'cuda:0' took 3.67 ms  (cached)
+A9-PERSISTED fine backend=warp-cuda device='cuda:0'
+S5fix5 fine: n_p=724 beamlet residual max 3.962e-09 tolerance 3.457e-04
+A9-PERSISTED coarse backend=warp-cuda device='cuda:0'
+S5fix5 coarse: n_p=7 beamlet residual max 1.765e-09 tolerance 3.815e-06
+S5fix5 grid-level residual 3.144e-09: > 3e-9 by x3.14; below rtol_f32(n_p) 3.457e-04 by x1.1e+05
+S5fix5 float64 twin grid-level residual 0.000e+00
+S5fix5 beamlet residual ratio fine(n_p=724) / coarse(n_p=7): 2.24
+.
+1 passed, 71 deselected in 2.33s

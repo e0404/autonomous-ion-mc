@@ -121,4 +121,59 @@ first matching row of this table (subclasses precede their bases). Failures prin
 Two outcomes are not exceptions: success exits 0, and a run that completed with `valid = false` exits 3
 with the bundle written.
 
+## Beamlet runs and influence bundles
+
+The commands are the same for a beamlet source (`[source] type = "beamlets"`, see the
+[configuration reference](configuration/index.md#beamlet-sources)); the exit codes are unchanged. The bundle has
+`kind = "influence"` when the configuration has an `[influence]` table and `kind = "transport"` otherwise (a
+composite spot-list run); both are schema 1.1 ([format](results/format.md#schema-11-influence-bundles)).
+
+- `ionmc check` on a beamlet configuration prints the effective summary. When `[run] n_histories` is absent it is
+  derived as the sum of the beamlet histories
+  ([configuration](configuration/index.md#run-n_histories-for-a-beamlet-source)).
+- `ionmc run` writes the bundle with the `beamlet__*` arrays (always) and, when the configuration has an
+  `[influence]` table, also the `influence__*` arrays (a composite beamlet run without `[influence]` writes only
+  `beamlet__*`), the beamlet report and the plots
+  below. The previous-bundle and `valid = false` rules are those of [run](#run).
+- `ionmc verify DIR` applies tier 1, including the tier-1 bindings of the influence arrays (the CSC structure, the
+  per-beamlet energy closure and the thresholded composite identity, see
+  [what tier 1 binds for 1.1](results/format.md#what-tier-1-binds-for-11));
+  `--rederive` is as for any bundle (a spot file is the manifest role `spots`).
+- `ionmc report DIR` prints the regenerated `report.md`, `--check` compares it and every `plots/*.svg` byte for byte.
+
+What `report.md` of a beamlet bundle contains, in addition to the sections of a pencil report:
+
+| Section | Content |
+|---|---|
+| Beamlet set | number of beamlets and histories in total, the canonical table sha256, the unit-direction status, the first five history offsets, and one table row per beamlet: `id`, `label` (`-` if absent), `E MeV`, `position mm`, `n_histories`, `weight` (`undefined` if absent) |
+| Beamlet table, with `[influence]` | three more columns: `nnz`, `discarded fraction` and `median relative uncertainty (entries >= 50 % of max)` |
+| Influence matrix | the **threshold line** (`threshold_rel`, entries below `threshold_rel` times the column maximum dose are dropped, 0 keeps every nonzero entry), the **discarded summary** (beamlets with discards, discarded entries in total, largest discarded fraction) and the influence block keys |
+
+A discarded fraction that is undefined (a beamlet without deposition in the influence grid) is printed as
+`undefined (no deposition in the influence grid)`; a median uncertainty without entries as `undefined (no entries)`.
+With an influence matrix two more SVGs are written, `plots/influence_nnz.svg` (stored entries per beamlet) and
+`plots/influence_discarded_fraction.svg` (discarded fraction per beamlet), both against the beamlet index; undefined
+fractions are gaps.
+
+### Spot-file errors (exit 2)
+
+A malformed spot file is a `ConfigError` and exits 2 with `error: ConfigError: ...` on stderr, naming the key
+`source.spots.file` (or `.sha256`) and, for a content defect, the line. Examples of the refusals: the sha256 of the
+file differs from the one in the configuration; the file is larger than 1 MiB or has more than 4 097 lines; a symbolic
+link or a file that is not a regular file; the file changed while it was read; not valid UTF-8;
+`line 1: the header must be exactly` followed by the fixed header of the
+[configuration reference](configuration/index.md#beamlet-sources);
+`line N: carriage returns are not allowed`; `line N: empty line`; a wrong field count or an invalid beamlet.
+
+### Capability refusals (exit 4)
+
+A beamlet or influence combination outside the declared capabilities is an `UnsupportedCombinationError` and exits 4
+before any transport (`ionmc check` shows it without a run). The refusals are those listed in the
+[configuration reference](configuration/index.md#influence): for example influence with `[[tallies]]` or
+`[[lookups]]` (`tallies and lookups are not supported with influence (beamlet channels)`), influence with a
+diagnostic, `influence.group_size` outside `[1, J]`, a pencil source with `[influence]`
+(`influence requires a BeamletSet source ...`), influence with `cpu_workers > 1`, a beamlet
+set with `nuclear = true` on a Warp backend (until V3-005B), more than 4 096 beamlets and an allocation that does not
+fit `run.memory_budget_bytes` even at G = 1. A backend that is not available is exit 5 as before.
+
 Not a clinical claim.

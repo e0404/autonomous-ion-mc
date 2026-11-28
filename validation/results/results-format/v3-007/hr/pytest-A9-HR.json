@@ -1,0 +1,14 @@
+{
+ "counts": {
+  "deselected": 71,
+  "passed": 1
+ },
+ "exit_code": 0,
+ "targets": [
+  "tests/ionmc/test_v3_007_persist.py",
+  "-k",
+  "high_crossing and cuda",
+  "-s"
+ ],
+ "zero_skip_ok": true
+}

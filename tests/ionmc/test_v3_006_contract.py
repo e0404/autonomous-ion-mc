@@ -276,6 +276,20 @@ def test_cap1a_declared_run_combinations_equal_validate_including_workers(
 # ---- CAP-1b: cache-backed sweep (LV; the CUDA cases belong to HR) -----------------------------
 
 
+def cap1b_matrix(tid: str, **extra: Any) -> contract.Matrix:
+    """The frozen CAP-1b matrix (shared with the V3-007 LV/HR crossing; ``extra`` adds axes)."""
+    return contract.Matrix(
+        species=(PROTON, ALPHA, CARBON12),
+        models=("nist-pstar-astar-water-2005", "icru90-water-v1"),
+        nuclear=(False, True),
+        tallies=("none", "let", "full"),
+        trace=(False, True),
+        materials=(WATER, PMMA),
+        nuclear_table_id=tid,
+        **extra,
+    )
+
+
 def test_cap1b_cache_backed_tabulated_models_sweep() -> None:
     """The frozen matrix: species x domain class x backend x precision x nuclear x tally mode
     {none, LET, full set with a synthetic lookup} x trace x tabulated model x material {water,
@@ -284,15 +298,7 @@ def test_cap1b_cache_backed_tabulated_models_sweep() -> None:
     tid = _nuclear_table_id_or_none()
     if tid is None:
         pytest.fail("a built nuclear table is required for the cache-backed matrix")
-    matrix = contract.Matrix(
-        species=(PROTON, ALPHA, CARBON12),
-        models=("nist-pstar-astar-water-2005", "icru90-water-v1"),
-        nuclear=(False, True),
-        tallies=("none", "let", "full"),
-        trace=(False, True),
-        materials=(WATER, PMMA),
-        nuclear_table_id=tid,
-    )
+    matrix = cap1b_matrix(tid)
     out = contract.sweep(matrix)
     assert matrix.size() == 3 * 4 * 3 * 2 * 2 * 3 * 2 * 2 * 2 == 3456
     assert len(out) == matrix.size()

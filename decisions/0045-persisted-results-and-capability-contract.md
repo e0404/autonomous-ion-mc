@@ -537,6 +537,34 @@ A-5 were applied prospectively; no tolerance or row definition changed after a r
 format, the two verification tiers, the capability contract, the reports and the CLI are implemented as decided;
 the writer deletes nothing (A-5). Not a clinical claim.
 
+## Later observation (2026-11-28; V3-007 S5 fix 4, Codex REVIEW-bf08048c): the float32 grid-level identity
+
+The tier-1 binding of the per-grid identity `in_grid + quantization + outside = deposits` (§2 `accounting.energy_balance`,
+`results._check_energy_structure`, relative tolerance 1e-9 on sums) held on every V3-006 configuration (float64 by
+construction; the float32 HR rows at the default step bound, `scoring_pieces` = 7). An adversarial V3-007 control
+(warp-cpu float32, 200 MeV protons along (1, 1, 1)/√3, `max_step_mm` 30 on a 0.5 mm grid, `scoring_pieces` = 184)
+measured a relative residual of about 2.8e-9 and FAILED the 1e-9 binding (first observed 2.8e-9 on that initial 0.5 mm
+configuration; the committed S5-fix-5 control, 0.25 mm grid, `max_step_mm` 60, 16 histories per beamlet,
+`scoring_pieces` = 724, measures 9.05e-9, above 3 × 1e-9 and 3.8e4 below the float32 bound, chosen for that margin as an
+adversarial control; the `scoring_pieces` maximum used by the bound is a frozen constant of each schema module, 4 096,
+and the tier-1 reader caps `effective.scoring_pieces` for every bundle). The mechanism is the float32 rounding of the
+step geometry in the ramp apportioning of the step energy over the voxel pieces (`kernels.py`: `s_act = leg1 + leg2`
+and `remaining = remaining - piece`; the tally rows are float64), the same residual that V3-007 Amendment A-9 bounds per
+beamlet by `|1 − Σ w_i| ≤ c (2 n_p + m) 2⁻²⁴` per step (c = 2, m = 2); a grid total is a weighted mean of the per-step
+errors and never exceeds the largest. Prospective change (the first float32 bundle above n_p = 7 was that control; no
+earlier outcome is re-graded): for SCHEMA 1.1 bundles with `run.precision` float32 the tolerance of this one identity
+is `max(1e-9, S c (2 n_p + m) 2⁻²⁴)` with S = 2 and `n_p = effective.scoring_pieces` (refused above
+`MAX_SCORING_PIECES`); float64 keeps 1e-9; every other accounting identity keeps 1e-9. Version stability (2026-11-28,
+V3-007 S6a fix 1, Codex REVIEW-3ba84f81): schema 1.0 (historical pencil bundles of V3-006) keeps the frozen 1e-9
+for every precision, so that no historical 1.0 bundle changes its tier-1 outcome; the KNOWN LIMITATION is therefore that a
+schema-1.0 float32 pencil bundle whose grid-level residual exceeds 1e-9 fails its own tier-1 verification; this is
+reached with FEW STEPS (little averaging of the random-sign per-step rounding), not only with many pieces: measured on a
+200 MeV warp-cpu float32 pencil run along (1, 1, 1)/√3 in a 30 mm grid (logged probe s6a-fix1-probe2, 2026-11-28):
+`max_step_mm` 30 with 16 histories 1.44e-9 (fails), with 128 histories 6.1e-10 (loads); `max_step_mm` 5 at most
+1.7e-10; the default `max_step_mm` 1 at most 1.3e-10 (loads). The limitation applies to HISTORICAL schema-1.0 float32 bundles only: since V3-007 S6a fix 2 (2026-11-28, Codex REVIEW-ae1b5d8f) every new bundle is written as schema 1.1 and the documented configuration (200 MeV, `max_step_mm` 30, 16 histories, grid residual about 1.44e-9) round-trips (`test_s6afix2_float32_pencil_few_steps_round_trips_as_1_1`); rewritten to "1.0" it still fails. Negative control: a schema-1.0 warp-cpu float32 pencil
+bundle at the default step bound shifted by 5e-9 fails `load` (`test_s6afix1_schema_1_0_float32_keeps_the_frozen_1e_9`). The failure is preserved here and in V3-007
+plan Amendment A-9 (S5 fix 4 text). Not a clinical claim.
+
 ## Amendment A-1 (2026-11-23; after Codex REVIEW-982a8c25 of 9e1eda65): the reader's binding contract, enumerated
 
 The clause "cross-field invariants" of §1 is replaced by the following enumerated contract (a prospective amendment:

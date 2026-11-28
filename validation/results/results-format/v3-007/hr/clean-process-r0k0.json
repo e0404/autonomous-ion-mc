@@ -1,0 +1,9 @@
+{
+ "canonical_sha256": "ce33bb907619334b1d7658f5471bb68d00e96815897934bd6522dd599791a14d",
+ "child_exit_code": 0,
+ "child_sha256": [
+  "ce33bb907619334b1d7658f5471bb68d00e96815897934bd6522dd599791a14d"
+ ],
+ "duration_s": 0.568,
+ "verdict": "PASS"
+}

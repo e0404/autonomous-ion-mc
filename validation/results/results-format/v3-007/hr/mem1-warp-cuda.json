@@ -1,0 +1,24 @@
+{
+ "backend": "warp-cuda",
+ "groups": [
+  {
+   "estimate_bytes": 21606000,
+   "g": 1,
+   "ok": true,
+   "peak_bytes": 21606000
+  },
+  {
+   "estimate_bytes": 36012000,
+   "g": 2,
+   "ok": true,
+   "peak_bytes": 36012000
+  },
+  {
+   "estimate_bytes": 64824000,
+   "g": 4,
+   "ok": true,
+   "peak_bytes": 64824000
+  }
+ ],
+ "verdict": "PASS"
+}

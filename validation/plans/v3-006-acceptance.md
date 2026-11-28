@@ -500,3 +500,11 @@ option explicitly.
   0 skipped) all PASS. The earlier sets at 48b782bf/a79f3333, cebd9109 and 93f7d68f (all PASS; preserved in the task's
   validation records) are superseded. The same host run re-derived the V3-013 predictions tree pin (note of
   2026-11-25 in plan v3-013). Not a clinical claim.
+
+**Dated note (2026-11-25; V3-007, decision 0046) — row OUT-4 unknown-version control.** Row OUT-4's unknown-version
+negative control uses "1.1" and "2.0". Because decision 0046 defines schema 1.1 (MINOR, optional blocks,
+`kind = "influence"`), the control moves to "1.2" and "2.0" from the V3-007 step that introduces 1.1 (S5). The
+control's intent (an unknown MINOR/MAJOR version is refused) is unchanged; this is not a re-grade; the V3-006 outcome
+stands as recorded. Not a clinical claim.
+
+**Dated note (2026-11-28; V3-007 S6a fix 2) — row REP-2 generator.** The result writer's default schema version moved to 1.1; the REP-2 golden generator (`tests/ionmc/data/v3_006/gen_golden.py`) pins `schema_version="1.0"` (writer option, float64 pencil runs only) so that the committed frozen 1.0 fixture is reproduced byte for byte. The fixture and the row outcome are unchanged. Not a clinical claim.

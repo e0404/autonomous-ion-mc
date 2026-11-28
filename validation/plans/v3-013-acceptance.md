@@ -701,3 +701,15 @@ OPEN. Not a clinical claim."
   informativeness flag, spec_sha256, content_sha256 and table identity is unchanged; the derivation-commit constants of
   the pin test now name 154fc2da / 4970c9a4…. The sealed predictions, the grading of the 18 samples at 9f1fa8ec and the
   evaluation are unchanged. Not a clinical claim.
+
+- 2026-11-28 (orchestrator, recorded by V3-007): the V3-007 host run RUN-20261128T220447Z-e1186f04 at 7b79878d
+  (signed record under `validation/results/results-format/v3-007/hr/host-records/`) re-derived `vc-predictions.json`
+  (sha256 7ca8857a..., copy `validation/results/results-format/v3-007/hr/vc-predictions.json`). Compared with the
+  committed `validation/results/stopping/v3-013/vc-predictions.json` it differs in exactly one key,
+  `/src_ionmc_tree` (4970c9a4... -> 3845bd83..., the tree of 7b79878d); every energy, R_def, DeltaR_pred,
+  informativeness flag, spec_sha256, content_sha256, identity block and table hash is unchanged. Following the
+  2026-11-25 procedure, the committed `validation/results/stopping/v3-013/vc-predictions.json` is replaced by that
+  re-derived file (sha256 61df725f... -> 7ca8857a...) and the pin constants of `tests/ionmc/test_steps_v13.py` move to
+  the derivation commit 7b79878d and its tree 3845bd83... (the LV-tier reproduction test compares the recomputed
+  predictions, including the tree key, with the committed file; the sealed V3-013 values are untouched). Not a
+  clinical claim.

@@ -1,0 +1,203 @@
+{
+ "array_content_sha256": {
+  "beamlet__closure_residual_mev": "1127e3750a4324b1207328e232e261ae80068267c6c3019bd89f0dd1924520cc",
+  "beamlet__cutoff_mev": "e4809d230fbc5dba676651a8e089b72eab0290e9868e37bca9933c70d49f3675",
+  "beamlet__deposited_mev": "213d0887a2509956d563351c307ad46588660d2fa27f63b33f177aaae43b09ce",
+  "beamlet__direction": "5e9ec5326f950487fb02e275c14081ca55d86f7b582595b6648aa293aff6de10",
+  "beamlet__escaped_mev": "d712223fe770b9e3c29ed08d7f275a9bff96eca2515eda6e17b8b33837aef3d1",
+  "beamlet__histories": "88edac806487977972d1b38f415c9a428c1c6f459617b9cf9d7926477e9733fd",
+  "beamlet__in_grid_mev": "84f96bdfa007c0b08049e3a0d593d6f52e88116331f205650f374baab9589873",
+  "beamlet__initial_mev": "3b74564d790c43438515998ebc5bb4617e18e27cf9128062f75da3fa98a45786",
+  "beamlet__offsets": "22f201bf949f88401f69d6a017b214adb1b9dd208bc32064fd0e7e0c15e60f10",
+  "beamlet__outside_mev": "33d50caa7be414279526985aceea7f405bff885a8aa019426479f6f7c7032cf0",
+  "beamlet__quantization_mev": "aa96052e8f7dee4c0dfab55823134707c30220bda024c98a633a2a0774f9ee80",
+  "beamlet__truncated_mev": "d712223fe770b9e3c29ed08d7f275a9bff96eca2515eda6e17b8b33837aef3d1",
+  "beamlet__unaccounted_mev": "d712223fe770b9e3c29ed08d7f275a9bff96eca2515eda6e17b8b33837aef3d1",
+  "beamlet__weights": "d712223fe770b9e3c29ed08d7f275a9bff96eca2515eda6e17b8b33837aef3d1",
+  "beamlet__weights_defined": "c0a559d3b25b252100478f9298c90dc61e9b2655483d403c9888c7829a7ad92f",
+  "geometry__material_index": "e7e10cbf3fd69c45ff3f739c9e3c514e05960d41a7382e2ae9c11afa1e097223",
+  "grid__dose__batch_energy_mev": "302ed54c7407c6a24420c9825be6ddcd0c054db2956c5b668a2281903853017c",
+  "grid__dose__defined_mask": "4979ce12d75dea9cb519b8ea238763574669e143786a5fa044f7a5c250a7ea98",
+  "grid__dose__dose_gy": "f9f3fc5abe6d4a395d0393559528b15a6ff2a9750dac1e7b2d40b681ab889dbb",
+  "grid__dose__dose_std_gy": "39158bbf92c417cebec643ad69e442b7ccd176e650dc0f80abcb8c3da45546bc",
+  "grid__dose__energy_mev": "8600cd697e58db6c5f59fd07a1bc671b299de1071b26fabfe0099a784bef89c3",
+  "grid__dose__energy_std_mev": "314e7d491abfc987751b2090f510ee16d5601de98f0e857a4a1e27fd33183c0d",
+  "grid__dose__mass_g": "49e39b75633a80b532843baa3a57994b8a324a1a00389aad65dfe3318f0ca942",
+  "grid__dose__n_nonzero_batches": "64767022245aa311bc29fbc82622b1b2e56383e696972b82e4a8f8b30413bbc5",
+  "grid__dose__relative_uncertainty": "076b2bd2705e4a9c87ad78cdfddd348706b46fe2424e70549f107e7c38de02be",
+  "grid__dose__sparse_mask": "8fa8b401626a2818b0dec13f8bfc44e6f384bc6e41922aeb6a3ed7916da0c167",
+  "influence__batch_energy_mev": "76dce8eb6f6681a4e176b8f3c6af4544b5b80966e9e539ba2cad5cb49839cefe",
+  "influence__defined": "4de4a87b7911565b47107af49f30afadd7958d2f52d8850bf173a02f79619347",
+  "influence__discarded_count": "dd914f5cf450e43ed2f020ff4915bf6be30cfbbfdef673c3035f79ea4141041d",
+  "influence__discarded_energy_mev": "d712223fe770b9e3c29ed08d7f275a9bff96eca2515eda6e17b8b33837aef3d1",
+  "influence__discarded_fraction": "d712223fe770b9e3c29ed08d7f275a9bff96eca2515eda6e17b8b33837aef3d1",
+  "influence__discarded_fraction_defined": "c0b6fb4187f5a88b44d15f96e4fd6a80edbc7e30fa6ae78dfbdcaba6d5785069",
+  "influence__discarded_max_dose_gy": "d712223fe770b9e3c29ed08d7f275a9bff96eca2515eda6e17b8b33837aef3d1",
+  "influence__discarded_var_gy2": "d712223fe770b9e3c29ed08d7f275a9bff96eca2515eda6e17b8b33837aef3d1",
+  "influence__dose_gy": "decdaf29597d9c80d55a2f1aa789e5ed25e2f004fc9774e582cfdab089968e3d",
+  "influence__dose_std_gy": "4bc5bbe60da1b69f6d45d5bbe594e75d58494bd21ba3b68616ee8a91cf90b2b9",
+  "influence__energy_mev": "6fe1530fed965eb9c0082830eaa76369aaba6514ef002a9f3ed789be1f831bf3",
+  "influence__energy_std_mev": "9b279df2121077f9f0cab0dc0f3f2d7fba4094c8227260934176ee9007ff0302",
+  "influence__in_grid_energy_mev": "93bf9e539f4d87fbc9c8dc08ee9664a0f0c5dbcaad20e04c1a103b1e1e6360d6",
+  "influence__indptr": "319e3daaecae71574f47d0055da199d6445c923010e525c6b288bea19201f8ee",
+  "influence__n_nonzero_batches": "787918076541c70a3a8701e6516ad84a1bdca53eff856054f1cb0ddd26cf170d",
+  "influence__sparse": "37364a53fc87dcdcb9cb746fd100179fba0fc51039bdc7e1d6d9db730a293105",
+  "influence__voxel": "1ca119be4e19e2686c9ac924cc4169984eb0c263dfe6c28d86ce763c251d0c28"
+ },
+ "backend": "warp-cuda",
+ "code": {
+  "git_commit": "7b79878d4a2489977e2004baffee803254a1aab5",
+  "git_dirty": false,
+  "ionmc_version": "0.1.0.dev0",
+  "package_tree_oid": "3845bd83165b96cb12f23394069cff76ab6533db",
+  "reason": "",
+  "source": "git",
+  "status": "ok"
+ },
+ "device": "cuda:0",
+ "durations_s": {
+  "report_check": 0.617,
+  "run": 1.319,
+  "verify": 0.617
+ },
+ "exit_codes": {
+  "report_check": 0,
+  "run": 0,
+  "verify": 0
+ },
+ "files": {
+  "arrays.npz": {
+   "sha256": "1f688a3e11db73823f56846f1556d22c5fa55a598f3c97f6ccb05cf507cd2ff6",
+   "size": 1934015
+  },
+  "plots/dose__dose.svg": {
+   "sha256": "3cf740655f3ef33dc7603d68b1aa5be9a4f57e9c73fe6af29699f9367bb2b2de",
+   "size": 3368
+  },
+  "plots/energy__dose.svg": {
+   "sha256": "55ef5f5876481877f57b06582cfa2a46b6bbda68cb05e81ed04266fa03a51fe3",
+   "size": 3512
+  },
+  "plots/influence_discarded_fraction.svg": {
+   "sha256": "fec2aac0892256e4bbcf5f65b485a4899b52d74a8c3fbadeaa79867b52ede4cc",
+   "size": 2343
+  },
+  "plots/influence_nnz.svg": {
+   "sha256": "604efb9c046c89399dfcabf15cffe7bae2cb321167c22459bffcb4f8774f21aa",
+   "size": 2186
+  },
+  "plots/lateral__dose.svg": {
+   "sha256": "b0bf2b89cd8781cbe9d45043857681f0ced7d91d664632b82719311519267397",
+   "size": 2793
+  },
+  "report.md": {
+   "sha256": "c0e4d703a9a06d4cd13495e9ef965fd3da61002664d1758af41a94ff55973a0e",
+   "size": 12810
+  }
+ },
+ "influence_facts": {
+  "beamlet_in_grid": {
+   "energy_mev": [
+    69.99154825708084,
+    89.99993792972947,
+    110.01841305482994,
+    129.99357121647523
+   ],
+   "se_mev": [
+    0.009410496324337471,
+    0.012942138444164713,
+    0.010761534616006443,
+    0.00750722514041225
+   ]
+  },
+  "closure_precision": "float32",
+  "closure_rtol": 3.814697265625e-06,
+  "kept_plus_discarded_vs_in_grid_max_rel": 6.070894435476245e-15,
+  "kind": "influence",
+  "n_batches": 10,
+  "n_beamlets": 4,
+  "nnz": 14639,
+  "scoring_pieces": 7
+ },
+ "k": 0,
+ "n_batches": 10,
+ "n_histories": 8000,
+ "nuclear": null,
+ "output_path_persisted": "r10k0",
+ "precision": "float32",
+ "production": true,
+ "r_index": 10,
+ "requested_nuclear_table_id": null,
+ "result_json_sha256": "76b1ae201cf86aaf505e6fe1b60aa079ca10d67c642ddd780d251dcfd34ace45",
+ "schema": "ionmc.inf7-summary/1",
+ "seed": 20801000,
+ "stopping": {
+  "circular_rows": [],
+  "content_sha256": null,
+  "data_declared": [],
+  "data_used": [],
+  "decision": "0044",
+  "domain": {
+   "e_max_per_u": {
+    "alpha": 500.0,
+    "carbon12": 500.0,
+    "deuteron": 500.0,
+    "oxygen16": 500.0,
+    "proton": 500.0
+   },
+   "e_min_per_u": {
+    "alpha": 1.0,
+    "carbon12": 1.0,
+    "deuteron": 1.0,
+    "oxygen16": 1.0,
+    "proton": 1.0
+   },
+   "material_rule": "any ionmc.materials material (evidence: liquid water only)",
+   "species": [
+    "alpha",
+    "carbon12",
+    "deuteron",
+    "oxygen16",
+    "proton"
+   ]
+  },
+  "evidence_at_run": [
+   {
+    "graded_at_sha": null,
+    "plan": "validation/plans/v3-008-acceptance.md",
+    "row": null,
+    "spec_sha256": "3aa2d5b987c77afb228f4c015e579be7c9935fbbf1cfdb6accda44ccd9b9cc26",
+    "status": "as-graded:0043"
+   }
+  ],
+  "interpolation": "analytic on a log grid; range exact-loglog-quadrature-v1",
+  "kind": "analytic",
+  "model_id_effective": "bethe-ionmc-v1",
+  "model_id_requested": "bethe-ionmc-v1",
+  "options": {
+   "barkas": true,
+   "bloch": true,
+   "class": "BetheStoppingSource",
+   "effective_charge": true,
+   "effective_charge_model": "barkas-125",
+   "i_value": "material",
+   "ls": "off",
+   "ls_effective": "off",
+   "ls_requested": "off",
+   "mott": true,
+   "points_per_decade": 200,
+   "shell": true,
+   "source_name": "bethe"
+  },
+  "range_construction": "exact-loglog-quadrature-v1",
+  "range_start": "constant-S approximation a*E_min/S(E_min)",
+  "selected_by": "stopping_model",
+  "spec_sha256": "3aa2d5b987c77afb228f4c015e579be7c9935fbbf1cfdb6accda44ccd9b9cc26",
+  "species_transported": [
+   "proton"
+  ],
+  "version": "1"
+ },
+ "tag": "",
+ "valid": true
+}

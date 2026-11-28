@@ -1,0 +1,197 @@
+{
+ "expected_rows": [
+  "RUN-r3k0",
+  "RUN-r0k0",
+  "RUN-r1k0",
+  "RUN-r2k0",
+  "RUN-r3k0-cpu",
+  "RUN-r10k0",
+  "RUN-r4k0",
+  "RUN-r5k0",
+  "RUN-r5k1",
+  "RUN-r5k2",
+  "CLI-5-HR",
+  "PAR-1-HR",
+  "PAR-2-HR",
+  "PAR-3-HR",
+  "UNC-2-HR",
+  "PAR-2-COV",
+  "PROV-7",
+  "CLEAN-r0k0",
+  "CLEAN-r1k0",
+  "CLEAN-r3k0",
+  "CLI-4-HR"
+ ],
+ "failures": [],
+ "gpu": "NVIDIA RTX A6000, 621.14",
+ "part": "1",
+ "part1": {
+  "cases": {
+   "r0k0": "r0k0.summary.json",
+   "r10k0": "r10k0.summary.json",
+   "r1k0": "r1k0.summary.json",
+   "r2k0": "r2k0.summary.json",
+   "r3k0": "r3k0.summary.json",
+   "r3k0-cpu": "r3k0-cpu.summary.json",
+   "r4k0": "r4k0.summary.json",
+   "r5k0": "r5k0.summary.json",
+   "r5k1": "r5k1.summary.json",
+   "r5k2": "r5k2.summary.json"
+  }
+ },
+ "partial": false,
+ "rows": {
+  "CLEAN-r0k0": {
+   "file": "clean-process-r0k0.json",
+   "outcome": "PASS",
+   "verdict": "PASS"
+  },
+  "CLEAN-r1k0": {
+   "file": "clean-process-r1k0.json",
+   "outcome": "PASS",
+   "verdict": "PASS"
+  },
+  "CLEAN-r3k0": {
+   "file": "clean-process-r3k0.json",
+   "outcome": "PASS",
+   "verdict": "PASS"
+  },
+  "CLI-4-HR": {
+   "exit_codes": {
+    "report_check": 0,
+    "run": 0,
+    "verify": 0
+   },
+   "outcome": "PASS"
+  },
+  "CLI-5-HR": {
+   "file": "compare-hr.json",
+   "outcome": "PASS",
+   "verdict": "PASS"
+  },
+  "PAR-1-HR": {
+   "file": "compare-hr.json",
+   "outcome": "PASS",
+   "verdict": "PASS"
+  },
+  "PAR-2-COV": {
+   "file": "coverage-PAR-2.json",
+   "outcome": "PASS",
+   "verdict": "PASS"
+  },
+  "PAR-2-HR": {
+   "file": "compare-hr.json",
+   "outcome": "PASS",
+   "verdict": "PASS"
+  },
+  "PAR-3-HR": {
+   "file": "compare-hr.json",
+   "outcome": "PASS",
+   "verdict": "PASS"
+  },
+  "PROV-7": {
+   "file": "prov7.json",
+   "outcome": "PASS",
+   "verdict": "PASS"
+  },
+  "RUN-r0k0": {
+   "exit_codes": {
+    "report_check": 0,
+    "run": 0,
+    "verify": 0
+   },
+   "file": "r0k0.summary.json",
+   "outcome": "PASS"
+  },
+  "RUN-r10k0": {
+   "exit_codes": {
+    "report_check": 0,
+    "run": 0,
+    "verify": 0
+   },
+   "file": "r10k0.summary.json",
+   "outcome": "PASS"
+  },
+  "RUN-r1k0": {
+   "exit_codes": {
+    "report_check": 0,
+    "run": 0,
+    "verify": 0
+   },
+   "file": "r1k0.summary.json",
+   "outcome": "PASS"
+  },
+  "RUN-r2k0": {
+   "exit_codes": {
+    "report_check": 0,
+    "run": 0,
+    "verify": 0
+   },
+   "file": "r2k0.summary.json",
+   "outcome": "PASS"
+  },
+  "RUN-r3k0": {
+   "exit_codes": {
+    "report_check": 0,
+    "run": 0,
+    "verify": 0
+   },
+   "file": "r3k0.summary.json",
+   "outcome": "PASS"
+  },
+  "RUN-r3k0-cpu": {
+   "exit_codes": {
+    "report_check": 0,
+    "run": 0,
+    "verify": 0
+   },
+   "file": "r3k0-cpu.summary.json",
+   "outcome": "PASS"
+  },
+  "RUN-r4k0": {
+   "exit_codes": {
+    "report_check": 0,
+    "run": 0,
+    "verify": 0
+   },
+   "file": "r4k0.summary.json",
+   "outcome": "PASS"
+  },
+  "RUN-r5k0": {
+   "exit_codes": {
+    "report_check": 0,
+    "run": 0,
+    "verify": 0
+   },
+   "file": "r5k0.summary.json",
+   "outcome": "PASS"
+  },
+  "RUN-r5k1": {
+   "exit_codes": {
+    "report_check": 0,
+    "run": 0,
+    "verify": 0
+   },
+   "file": "r5k1.summary.json",
+   "outcome": "PASS"
+  },
+  "RUN-r5k2": {
+   "exit_codes": {
+    "report_check": 0,
+    "run": 0,
+    "verify": 0
+   },
+   "file": "r5k2.summary.json",
+   "outcome": "PASS"
+  },
+  "UNC-2-HR": {
+   "file": "coverage-UNC-2-HR.json",
+   "outcome": "PASS",
+   "verdict": "PASS"
+  }
+ },
+ "schema": "ionmc.inf7-host-summary/1",
+ "sha": "7b79878d4a2489977e2004baffee803254a1aab5",
+ "tree_oid": "3845bd83165b96cb12f23394069cff76ab6533db",
+ "verdict": "PASS"
+}

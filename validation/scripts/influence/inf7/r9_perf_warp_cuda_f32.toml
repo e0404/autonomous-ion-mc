@@ -1,0 +1,836 @@
+# inf7 case r = 9 (PERF-1/PERF-2 workload (HR)); k = 0 snapshot, not a clinical claim.
+schema = "ionmc.config"
+schema_version = "1.0"
+
+[source]
+type = "beamlets"
+projectile = "proton"
+
+[[source.beamlets]]
+position_mm = [-40.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 70.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [-20.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 70.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [0.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 70.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [20.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 70.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [40.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 70.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [-40.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 70.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [-20.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 70.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [0.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 70.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [20.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 70.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [40.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 70.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [-40.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 80.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [-20.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 80.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [0.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 80.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [20.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 80.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [40.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 80.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [-40.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 80.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [-20.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 80.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [0.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 80.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [20.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 80.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [40.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 80.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [-40.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 90.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [-20.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 90.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [0.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 90.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [20.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 90.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [40.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 90.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [-40.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 90.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [-20.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 90.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [0.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 90.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [20.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 90.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [40.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 90.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [-40.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 100.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [-20.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 100.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [0.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 100.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [20.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 100.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [40.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 100.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [-40.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 100.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [-20.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 100.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [0.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 100.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [20.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 100.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [40.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 100.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [-40.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 110.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [-20.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 110.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [0.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 110.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [20.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 110.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [40.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 110.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [-40.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 110.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [-20.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 110.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [0.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 110.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [20.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 110.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [40.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 110.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [-40.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 120.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [-20.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 120.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [0.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 120.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [20.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 120.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [40.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 120.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [-40.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 120.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [-20.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 120.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [0.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 120.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [20.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 120.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [40.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 120.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [-40.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 130.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [-20.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 130.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [0.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 130.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [20.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 130.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [40.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 130.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [-40.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 130.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [-20.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 130.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [0.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 130.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [20.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 130.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [40.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 130.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [-40.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 140.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [-20.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 140.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [0.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 140.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [20.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 140.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [40.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 140.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [-40.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 140.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [-20.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 140.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [0.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 140.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [20.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 140.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [40.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 140.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [-40.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 150.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [-20.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 150.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [0.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 150.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [20.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 150.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [40.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 150.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [-40.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 150.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [-20.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 150.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [0.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 150.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [20.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 150.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [40.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 150.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [-40.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 160.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [-20.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 160.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [0.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 160.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [20.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 160.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [40.0, -20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 160.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [-40.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 160.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [-20.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 160.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [0.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 160.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [20.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 160.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[[source.beamlets]]
+position_mm = [40.0, 20.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 160.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 10000
+
+[geometry]
+type = "box"
+lower_mm = [-60.0, -60.0, 0.0]
+size_mm = [120.0, 120.0, 300.0]
+material = "water"
+
+[[scoring]]
+name = "dose"
+origin_mm = [-60.0, -60.0, 0.0]
+spacing_mm = [2.0, 2.0, 2.0]
+shape = [60, 60, 150]
+
+[physics]
+nuclear = false
+stopping_model = "bethe-ionmc-v1"
+multiple_scattering = true
+max_step_mm = 1.0
+
+[run]
+backend = "warp-cuda"
+precision = "float32"
+seed = 20800900
+n_batches = 20
+
+[influence]
+grid = "dose"
+threshold_rel = 0.0
+persist_batches = true

@@ -98,6 +98,8 @@ SCHEMA_SECTIONS = {
     "RUN_FIELDS": "[run]",
     "DIAGNOSTICS_FIELDS": "[diagnostics]",
     "SOURCE_FIELDS": "[source]",
+    "BEAMLET_FIELDS": "[[source.beamlets]]",
+    "INFLUENCE_FIELDS": "[influence]",
     "PROJECTILE_FIELDS": "Inline projectile definition",
     "SCORING_FIELDS": "[[scoring]]",
     "TALLY_FIELDS": "[[tallies]]",

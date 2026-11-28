@@ -1,0 +1,51 @@
+# inf7 case r = 8 (carbon-12 beamlets on warp-cpu); k = 0 snapshot, not a clinical claim.
+schema = "ionmc.config"
+schema_version = "1.0"
+
+[source]
+type = "beamlets"
+projectile = "carbon12"
+
+[[source.beamlets]]
+position_mm = [-3.0, 0.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 1200.0
+energy_sigma_mev = 0.0
+lateral_sigma_mm = 1.0
+n_histories = 200
+
+[[source.beamlets]]
+position_mm = [3.0, 0.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 1200.0
+energy_sigma_mev = 0.0
+lateral_sigma_mm = 1.0
+n_histories = 200
+
+[geometry]
+type = "box"
+lower_mm = [-10.0, -10.0, 0.0]
+size_mm = [20.0, 20.0, 40.0]
+material = "water"
+
+[[scoring]]
+name = "dose"
+origin_mm = [-10.0, -10.0, 0.0]
+spacing_mm = [2.0, 2.0, 2.0]
+shape = [10, 10, 20]
+
+[physics]
+nuclear = false
+stopping_model = "bethe-ionmc-v1"
+multiple_scattering = false
+
+[run]
+backend = "warp-cpu"
+precision = "float64"
+seed = 20800800
+n_batches = 10
+
+[influence]
+grid = "dose"
+threshold_rel = 0.0
+persist_batches = true

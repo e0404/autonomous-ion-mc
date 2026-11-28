@@ -3,8 +3,9 @@
 from typing import Any
 
 from ionmc._version import __version__
+from ionmc.influence import InfluenceMatrix
 
-__all__ = ["__version__", "capabilities"]
+__all__ = ["InfluenceMatrix", "__version__", "capabilities"]
 
 
 def capabilities(nuclear: bool = False) -> dict[str, Any]:

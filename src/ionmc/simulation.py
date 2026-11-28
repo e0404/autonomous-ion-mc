@@ -14,11 +14,12 @@ result) unless ``RunOptions.allow_invalid_result`` is set, in which case the ret
 from __future__ import annotations
 
 import copy
+import dataclasses
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 from numpy.typing import NDArray
@@ -42,7 +43,8 @@ from ionmc.config import (
     validate,
 )
 from ionmc.environment import describe_environment
-from ionmc.errors import TransportLimitError
+from ionmc.errors import TransportLimitError, UnsupportedCombinationError
+from ionmc.influence import InfluenceMatrix
 from ionmc.lookup import AXES as LOOKUP_AXES
 from ionmc.lookup import AXIS_SPACINGS as LOOKUP_AXIS_SPACINGS
 from ionmc.physics.exact_omega import (
@@ -64,6 +66,7 @@ from ionmc.scoring import (
     reduce_ratio,
     voxel_mass_g,
 )
+from ionmc.sources import BeamletSet
 from ionmc.species import REGISTRY, producible
 from ionmc.transport.channels import (
     CLASS_LOCAL,
@@ -77,8 +80,15 @@ from ionmc.transport.channels import (
     MAX_SPECTRUM_BINS,
     PIECE_COUNT_NAME,
 )
-from ionmc.transport.run import run_transport
-from ionmc.transport.tally import NUCLEAR_TALLY_NAMES, ChannelRaw, RawTransport
+from ionmc.transport.run import run_range, run_transport
+from ionmc.transport.tally import (
+    NUCLEAR_TALLY_NAMES,
+    BeamletAccumulation,
+    BeamletBalance,
+    BeamletRaw,
+    ChannelRaw,
+    RawTransport,
+)
 
 
 @dataclass(frozen=True)
@@ -334,6 +344,9 @@ class Result:
     transport_report: dict[str, Any] = field(default_factory=dict)
     channel_raw: ChannelRaw | None = None
     lookups: tuple[dict[str, Any], ...] = ()
+    beamlet_raw: BeamletRaw | None = None
+    """Raw per-beamlet balances and influence accumulators of a beamlet run (V3-007 S2; python
+    backend; the CSC conversion and persistence are S4/S5), else None."""
 
     def channel_batches(self, index: int) -> NDArray[np.int64]:
         """Integer per-batch accumulators ``[B, size]`` of channel ``index`` of the compiled plan
@@ -733,7 +746,7 @@ def _capabilities_base() -> dict[str, Any]:
             "delta_electrons": list(DELTA_ELECTRON_MODELS),
         },
         "geometry": ["VoxelGeometry", "BoxPhantom"],
-        "sources": ["PencilBeamSource"],
+        "sources": [t.__name__ for t in contract.SOURCE_TYPES],
         "scoring": [
             "ScoringGrid (energy, dose)",
             "TallyRequest (edep, dose, fluence, LET, lookup averages, fluence spectra; "
@@ -757,6 +770,66 @@ def _capabilities_base() -> dict[str, Any]:
     }
 
 
+# Fields of the effective configuration that ``Simulation.influence_columns`` honours (plan B.10,
+# A-4 item 1). Every other field of ``SimulationConfig``, ``RunOptions`` and ``DiagnosticsOptions``
+# is refused when it differs from its default, so a diagnostic or tally field added later cannot
+# be silently discarded: the allowlist test fails until the field is honoured or refused here.
+COLUMNS_HONOURED_CONFIG = frozenset(  # ``diagnostics``: honoured as a container, fields below
+    {"source", "geometry", "scoring", "physics", "run", "influence", "diagnostics"}
+)
+COLUMNS_HONOURED_RUN = frozenset(
+    {
+        "backend", "precision", "seed", "n_histories", "n_batches", "cpu_workers", "max_steps",
+        "worker_timeout_s", "memory_budget_bytes", "chunk_histories",
+    }
+)  # fmt: skip
+COLUMNS_HONOURED_DIAGNOSTICS: frozenset[str] = frozenset()
+
+
+def _columns_refusals(cfg: SimulationConfig) -> list[str]:
+    """Why ``influence_columns`` refuses ``cfg`` (empty: accepted); enumerated from the dataclass
+    fields, not from a list of known diagnostics."""
+    out: list[str] = []
+    if not isinstance(cfg.source, BeamletSet):
+        out.append("the source is not a BeamletSet (a pencil source has no columns)")
+    if cfg.influence is None:
+        out.append("InfluenceOptions are required")
+    for owner, obj, honoured in (
+        ("SimulationConfig", cfg, COLUMNS_HONOURED_CONFIG),
+        ("RunOptions", cfg.run, COLUMNS_HONOURED_RUN),
+        ("DiagnosticsOptions", cfg.diagnostics, COLUMNS_HONOURED_DIAGNOSTICS),
+    ):
+        for f in dataclasses.fields(obj):
+            if f.name in honoured:
+                continue
+            default = (
+                f.default
+                if f.default is not dataclasses.MISSING
+                else cast(Any, f.default_factory)()
+            )
+            if getattr(obj, f.name) != default:
+                out.append(f"{owner}.{f.name} is set and not honoured by influence_columns")
+    return out
+
+
+@dataclass(frozen=True, eq=False)
+class ColumnSet:
+    """Diagnostic influence columns of named beamlets (``Simulation.influence_columns``); NOT a
+    :class:`Result` (no composite grids, no statistics, no traces; it cannot be saved).
+
+    ``beamlet_ids`` are the original beamlet ids in the requested order and ``offsets`` the
+    configured offsets ``s_j`` of those beamlets; ``influence`` holds their columns (column k is
+    beamlet ``beamlet_ids[k]``) with batch values, std, nnz and the discarded accounting;
+    ``balances`` the per-beamlet energy balances (original ids) and ``counters`` the summed
+    transport counters (all invalidating counters are zero in a returned set)."""
+
+    beamlet_ids: tuple[int, ...]
+    offsets: NDArray[np.int64]
+    influence: InfluenceMatrix
+    balances: tuple[BeamletBalance, ...]
+    counters: TransportCounters
+
+
 class Simulation:
     """A validated simulation. Construction raises before any transport if the request is
     unsupported (``UnsupportedCombinationError`` / ``BackendUnavailableError``)."""
@@ -765,18 +838,20 @@ class Simulation:
         t0 = time.perf_counter()
         self.config = config
         self.effective: EffectiveConfig = validate(config)
+        self._validated_config = config  # the object validate() saw (reassignment guard)
         # requested -> effective reconciliation (decision 0045 section 4): raises before transport;
         # kept here (not a Result field); results.save recomputes it from the persisted blocks
         self.resolutions: tuple[contract.Resolution, ...] = contract.reconcile(
             config, self.effective, contract.evidence_from_effective(self.effective)
         )
+        self._device_context: dict[str, Any] = {}  # Warp device context, reused across runs
         self._setup_s = time.perf_counter() - t0
 
     def run(self) -> Result:
         """Run the transport and return the result (raises on invalid results unless allowed)."""
         t_start = time.perf_counter()
         eff = self.effective
-        raw = run_transport(eff)
+        raw = run_transport(eff, self._device_context)
         t_transport = time.perf_counter()
         result = _assemble(eff, raw)
         t_end = time.perf_counter()
@@ -804,6 +879,72 @@ class Simulation:
                 result,
             )
         return result
+
+    def influence_columns(self, beamlets: Sequence[int]) -> ColumnSet:
+        """Re-transport the named beamlets with their ORIGINAL history offsets (bit-identical
+        streams and batch assignment) on the cached device context and return their influence
+        columns (plan B.10). Refused (``UnsupportedCombinationError``) for a pencil source, without
+        ``InfluenceOptions``, for any diagnostic/tally request, ``allow_invalid_result`` and an
+        invalid subset; raises ``TransportLimitError`` unconditionally if any invalidating counter
+        is nonzero."""
+        if self.config is not self._validated_config:
+            raise UnsupportedCombinationError(
+                "influence_columns refused: Simulation.config was reassigned after validation "
+                "(the columns must come from the configuration the run was validated with); "
+                "create a new Simulation for another configuration"
+            )
+        cfg = self.effective.requested  # the validated configuration, not the mutable attribute
+        why = _columns_refusals(cfg)
+        if why:
+            raise UnsupportedCombinationError("influence_columns refused: " + "; ".join(why))
+        bs, infl = cfg.source, cfg.influence
+        assert isinstance(bs, BeamletSet) and infl is not None
+        n_j = bs.n_beamlets
+        ids: list[int] = []
+        for x in beamlets:
+            if isinstance(x, bool) or not isinstance(x, int | np.integer):
+                raise UnsupportedCombinationError(f"beamlet id {x!r} is not an integer")
+            if not 0 <= int(x) < n_j:
+                raise UnsupportedCombinationError(f"beamlet id {int(x)} outside [0, {n_j})")
+            ids.append(int(x))
+        if not ids or len(set(ids)) != len(ids):
+            raise UnsupportedCombinationError("the beamlet subset is empty or has duplicates")
+        eff = self.effective
+        offs = bs.offsets()
+        accs: list[BeamletAccumulation] = []
+        bals: list[BeamletBalance] = []
+        for k, j in enumerate(ids):
+            part = run_range(eff, int(offs[j]), int(offs[j + 1]), self._device_context)
+            raw = part.beamlets
+            assert raw is not None and len(raw.accumulations) == 1 and len(raw.balances) == 1
+            bals.append(raw.balances[0])
+            accs.append(dataclasses.replace(raw.accumulations[0], beamlet_id=k))  # column k
+        total = {k: sum(b.counters[k] for b in bals) for k in bals[0].counters}
+        counters: TransportCounters
+        if eff.nuclear is not None:
+            counters = NuclearTransportCounters(**total)
+        elif eff.is_ion:
+            counters = IonTransportCounters(**total)
+        else:
+            counters = TransportCounters(**total)
+        if counters.any_nonzero:
+            nonzero = {k: v for k, v in counters.as_dict().items() if v}
+            raise TransportLimitError(
+                f"transport limits violated {nonzero}; no ColumnSet is returned"
+            )
+        grid = next(g for g in cfg.scoring if g.name == infl.grid)
+        sub = BeamletRaw(offs, eff.influence_group_size, tuple(bals), tuple(accs), infl.grid)
+        matrix = InfluenceMatrix.from_accumulation(
+            sub,
+            grid_shape=grid.shape,
+            mass_g=voxel_mass_g(grid, eff.geometry),
+            n_batches=cfg.run.n_batches,
+            threshold_rel=infl.threshold_rel,
+            persist_batches=infl.persist_batches,
+            weights=[bs.beamlets[j].weight for j in ids],
+            labels=[bs.beamlets[j].label for j in ids],
+        )
+        return ColumnSet(tuple(ids), offs[ids].copy(), matrix, tuple(bals), counters)
 
 
 def _compile_seconds(raw: RawTransport) -> float:
@@ -859,6 +1000,7 @@ def _with_timings(result: Result, timings: dict[str, float]) -> Result:
         transport_report=result.transport_report,
         channel_raw=result.channel_raw,
         lookups=result.lookups,
+        beamlet_raw=result.beamlet_raw,
     )
 
 
@@ -896,8 +1038,8 @@ def _grid_quantities(gi: int, eff: EffectiveConfig, raw: RawTransport) -> dict[s
     assert plan is not None and ch is not None
     cfg = eff.requested
     grid = cfg.scoring[gi]
-    run = cfg.run
-    hpb = run.n_histories // run.n_batches
+    run = eff.run
+    hpb = eff.n_histories // run.n_batches
     mass = voxel_mass_g(grid, eff.geometry).reshape(-1)
     vol = float(np.prod(grid.spacing_mm))
     nvox = grid.n_voxels
@@ -1010,8 +1152,8 @@ def _grid_result(
     valid: bool,
     quantities: Mapping[str, QuantityResult] | None = None,
 ) -> GridResult:
-    run = eff.requested.run
-    stats = reduce_batches(batch_sums, run.n_histories // run.n_batches)
+    run = eff.run
+    stats = reduce_batches(batch_sums, eff.n_histories // run.n_batches)
     shape = grid.shape
     mass = voxel_mass_g(grid, eff.geometry)
     flat_mass = mass.reshape(-1)
@@ -1024,7 +1166,7 @@ def _grid_result(
     dose = np.where(flat_mass > 0.0, mean * scale, np.nan)
     dose_std = np.where(flat_mass > 0.0, std * scale, np.nan)
     sparse = defined & (stats.n_nonzero < 0.5 * run.n_batches)
-    per_batch = (batch_sums / float(run.n_histories // run.n_batches)).reshape(
+    per_batch = (batch_sums / float(eff.n_histories // run.n_batches)).reshape(
         (run.n_batches, *shape)
     )
     return GridResult(
@@ -1097,7 +1239,7 @@ def _assemble(eff: EffectiveConfig, raw: RawTransport) -> Result:
         precision=eff.precision,
         seed=cfg.run.seed,
         rng=dict(eff.rng),
-        n_histories=cfg.run.n_histories,
+        n_histories=eff.n_histories,
         n_batches=cfg.run.n_batches,
         grids=grids,
         energy_balance=balance,
@@ -1108,4 +1250,5 @@ def _assemble(eff: EffectiveConfig, raw: RawTransport) -> Result:
         transport_report=raw.meta,
         channel_raw=raw.channels,
         lookups=lookups,
+        beamlet_raw=raw.beamlets,
     )

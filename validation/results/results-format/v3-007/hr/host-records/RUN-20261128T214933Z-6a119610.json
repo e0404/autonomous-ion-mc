@@ -1,0 +1,53 @@
+{
+  "argv": [
+    "python",
+    "-c",
+    "import os, subprocess, sys\nos.environ.update({'PYTHONPATH': '/workspace/src', 'IONMC_CACHE_DIR': '/workspace/.ionmc-cache/ionmc-data', 'IONMC_REQUIRE_DATA': '1', 'IONMC_LV_TIER': '1', 'IONMC_SINGLE_PROCESS': '1', 'OMP_NUM_THREADS': '1', 'OPENBLAS_NUM_THREADS': '1', 'MKL_NUM_THREADS': '1', 'NUMEXPR_NUM_THREADS': '1', 'PYTHONUNBUFFERED': '1', 'PYTHONFAULTHANDLER': '1', 'HOME': '/tmp/home'})\nos.makedirs('/tmp/home', exist_ok=True)\ncmd1 = [sys.executable, 'validation/scripts/influence/inf7_run.py', 'host', '--part', '1', '--out', 'validation/generated/inf7-hr', '--cache-dir', '/workspace/.ionmc-cache/ionmc-data', '--sha', 'dc6c88096085bb48df1c51c248d4cf7d534b50c0', '--tree-oid', '3845bd83165b96cb12f23394069cff76ab6533db']\ncmd2 = [sys.executable, 'validation/scripts/stopping/steps_v13.py', 'predict', '--out', 'validation/generated/inf7-hr/vc-predictions.json']\nprint('HOST-ARGV-1', cmd1, flush=True)\nrc1 = subprocess.call(cmd1, cwd='/workspace')\nprint('HOST-RC-1', rc1, flush=True)\nprint('HOST-ARGV-2', cmd2, flush=True)\nrc2 = subprocess.call(cmd2, cwd='/workspace')\nprint('HOST-RC-2', rc2, flush=True)\nsys.exit(0 if rc1 == 0 and rc2 == 0 else 1)\n"
+  ],
+  "attestation": {
+    "alg": "ed25519",
+    "key_id": "4d02f521f3fb9344",
+    "payload_sha256": "63dd5342c312caf9159c841ba45cae95d4f74ffde824d13941f398140be257a0",
+    "public_key": "fbd70c036026c9dc84362645df51dd86bc689713b590a5d4b858dc87cdee263e",
+    "schema": "ionmc-attestation-1",
+    "signature": "cb8d825e9fe2b69ee1cb5ccf19cc65de338b46f5ee0fe38c08cde8588ba3e3084ad5da37b0265cd0cb53bb58e31887e5d80feceb49ec50e4c68760f2270a9202",
+    "signed_at_utc": "2026-11-28T21:52:44.139957+00:00",
+    "signer": "host-runner"
+  },
+  "branch": "task/v3-007-beamlet-resolved-transport-and-sparse-dose-influence-matrice",
+  "committed_state_unchanged": true,
+  "dirty_after": false,
+  "dirty_before": false,
+  "duration_seconds": 188.9078171349829,
+  "execution_snapshot": "/home/wahln/.local/share/ionmc-experiment/experiment-v3/host-runs/V3-007/RUN-20261128T214933Z-6a119610/snapshot",
+  "exit_code": 0,
+  "finished_at": "2026-11-28T21:52:44.051032+00:00",
+  "input_manifest": "/home/wahln/.local/share/ionmc-experiment/experiment-v3/host-runs/V3-007/RUN-20261128T214933Z-6a119610/input-manifest.json",
+  "input_manifest_sha256": "49bc8f67aaed1e0bb6041526fbcb54dce3e868e1c2cb9d51d19fd3bb30eb3cf9",
+  "output_manifest_sha256": "567b4060c1a06d043572dccd931258106cf5ab008011cee757acaa44f817eb4d",
+  "output_paths": [
+    "/home/wahln/aiprojects/ion-mc-worktrees/v3-007/validation/generated/RUN-20261128T214933Z-6a119610",
+    "/home/wahln/aiprojects/ion-mc-worktrees/v3-007/benchmarks/generated/RUN-20261128T214933Z-6a119610"
+  ],
+  "output_publication_error": null,
+  "run_directory": "/home/wahln/.local/share/ionmc-experiment/experiment-v3/host-runs/V3-007/RUN-20261128T214933Z-6a119610",
+  "run_id": "RUN-20261128T214933Z-6a119610",
+  "schema_version": 1,
+  "sha": "dc6c88096085bb48df1c51c248d4cf7d534b50c0",
+  "sha_after": "dc6c88096085bb48df1c51c248d4cf7d534b50c0",
+  "started_at": "2026-11-28T21:49:35.143192+00:00",
+  "stderr": "",
+  "stderr_file": "/home/wahln/.local/share/ionmc-experiment/experiment-v3/host-runs/V3-007/RUN-20261128T214933Z-6a119610/stderr.txt",
+  "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "stderr_total_chars": 0,
+  "stderr_truncated": false,
+  "stdout": "HOST-ARGV-1 ['/home/wahln/.cache/ionmc-experiment/experiment-v3/host-runner/venv/bin/python', 'validation/scripts/influence/inf7_run.py', 'host', '--part', '1', '--out', 'validation/generated/inf7-hr', '--cache-dir', '/workspace/.ionmc-cache/ionmc-data', '--sha', 'dc6c88096085bb48df1c51c248d4cf7d534b50c0', '--tree-oid', '3845bd83165b96cb12f23394069cff76ab6533db']\nRESULT RUN-r3k0 PASS validation/generated/inf7-hr/r3k0.summary.json\nRESULT RUN-r0k0 PASS validation/generated/inf7-hr/r0k0.summary.json\nRESULT RUN-r1k0 PASS validation/generated/inf7-hr/r1k0.summary.json\nRESULT RUN-r2k0 PASS validation/generated/inf7-hr/r2k0.summary.json\nRESULT RUN-r3k0-cpu PASS validation/generated/inf7-hr/r3k0-cpu.summary.json\nRESULT RUN-r10k0 PASS validation/generated/inf7-hr/r10k0.summary.json\nRESULT RUN-r4k0 PASS validation/generated/inf7-hr/r4k0.summary.json\nRESULT RUN-r5k0 PASS validation/generated/inf7-hr/r5k0.summary.json\nRESULT RUN-r5k1 PASS validation/generated/inf7-hr/r5k1.summary.json\nRESULT RUN-r5k2 PASS validation/generated/inf7-hr/r5k2.summary.json\nRESULT CLI-5-HR PASS validation/generated/inf7-hr/compare-hr.json\nRESULT PAR-1-HR PASS validation/generated/inf7-hr/compare-hr.json\nRESULT PAR-2-HR PASS validation/generated/inf7-hr/compare-hr.json\nRESULT PAR-3-HR PASS validation/generated/inf7-hr/compare-hr.json\nRESULT UNC-2-HR PASS validation/generated/inf7-hr/coverage-UNC-2-HR.json\nRESULT PAR-2-COV PASS validation/generated/inf7-hr/coverage-PAR-2.json\nRESULT PROV-7 PASS validation/generated/inf7-hr/prov7.json\nRESULT PER-2 PASS /workspace/validation/generated/inf7-hr/clean-process-r0k0.json\nRESULT PER-2 PASS /workspace/validation/generated/inf7-hr/clean-process-r1k0.json\nRESULT PER-2 PASS /workspace/validation/generated/inf7-hr/clean-process-r3k0.json\nRESULT CLI-4-HR PASS validation/generated/inf7-hr/r10k0.summary.json\nRESULT HOST-1 PASS validation/generated/inf7-hr/host-summary-part1.json\nHOST-RC-1 0\nHOST-ARGV-2 ['/home/wahln/.cache/ionmc-experiment/experiment-v3/host-runner/venv/bin/python', 'validation/scripts/stopping/steps_v13.py', 'predict', '--out', 'validation/generated/inf7-hr/vc-predictions.json']\nWarp 1.17.0 initialized:\n   CUDA Toolkit 12.9, Driver 13.5\n   Devices:\n     \"cpu\"      : \"x86_64\"\n     \"cuda:0\"   : \"NVIDIA RTX A6000\" (48 GiB, sm_86, mempool enabled)\n   Kernel cache:\n     /cache/warp/1.17.0\nModule _table_node_kernel__locals__nodes_160cf81d 930f1d7 load on device 'cpu' took 2.26 ms  (cached)\nwrote validation/generated/inf7-hr/vc-predictions.json sha256 7ca8857aa6798d2ef03c4c1a44d2bafb871f5d6e71cbbfbea543f2602cb3df83\ncase 1 He 75 MeV/u: R_def 46.6896 mm, dR_pred,D +0.00612 mm, V-C2 non-informative (gate for this energy is V-C2-D alone), V-C2-D substitute: CC-T (both backends) + CC-ID + PER-1 for icru90-water-v1\ncase 2 He 125 MeV/u: R_def 115.7041 mm, dR_pred,D +0.05854 mm, V-C2 gating, V-C2-D gating\ncase 3 He 200 MeV/u: R_def 261.9258 mm, dR_pred,D +0.16257 mm, V-C2 gating, V-C2-D gating\nHOST-RC-2 0\n",
+  "stdout_file": "/home/wahln/.local/share/ionmc-experiment/experiment-v3/host-runs/V3-007/RUN-20261128T214933Z-6a119610/stdout.txt",
+  "stdout_sha256": "2a5f75659a32b95cc34b9c63dd732bf84ad4b22a77dd5054b7be5cccdd7b8f71",
+  "stdout_total_chars": 2960,
+  "stdout_truncated": false,
+  "succeeded": true,
+  "task_id": "V3-007",
+  "timed_out": false,
+  "worktree": "/home/wahln/aiprojects/ion-mc-worktrees/v3-007"
+}

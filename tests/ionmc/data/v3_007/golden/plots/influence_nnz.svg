@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" viewBox="0 0 640 400" font-family="sans-serif" font-size="11">
+<title>Stored entries per beamlet</title>
+<rect x="0" y="0" width="640" height="400" fill="#ffffff"/>
+<text x="72" y="22" font-size="14">Stored entries per beamlet</text>
+<text x="72" y="37" fill="#444444">column length of the influence matrix</text>
+<line x1="72" y1="344" x2="72" y2="348" stroke="#000000"/>
+<text x="72" y="361" text-anchor="middle">0</text>
+<line x1="181.6" y1="344" x2="181.6" y2="348" stroke="#000000"/>
+<text x="181.6" y="361" text-anchor="middle">0.2</text>
+<line x1="291.2" y1="344" x2="291.2" y2="348" stroke="#000000"/>
+<text x="291.2" y="361" text-anchor="middle">0.4</text>
+<line x1="400.8" y1="344" x2="400.8" y2="348" stroke="#000000"/>
+<text x="400.8" y="361" text-anchor="middle">0.6</text>
+<line x1="510.4" y1="344" x2="510.4" y2="348" stroke="#000000"/>
+<text x="510.4" y="361" text-anchor="middle">0.8</text>
+<line x1="620" y1="344" x2="620" y2="348" stroke="#000000"/>
+<text x="620" y="361" text-anchor="middle">1</text>
+<line x1="68" y1="314" x2="72" y2="314" stroke="#000000"/>
+<line x1="72" y1="314" x2="620" y2="314" stroke="#e0e0e0"/>
+<text x="65" y="314" text-anchor="end" dominant-baseline="middle">1.6</text>
+<line x1="68" y1="254" x2="72" y2="254" stroke="#000000"/>
+<line x1="72" y1="254" x2="620" y2="254" stroke="#e0e0e0"/>
+<text x="65" y="254" text-anchor="end" dominant-baseline="middle">1.8</text>
+<line x1="68" y1="194" x2="72" y2="194" stroke="#000000"/>
+<line x1="72" y1="194" x2="620" y2="194" stroke="#e0e0e0"/>
+<text x="65" y="194" text-anchor="end" dominant-baseline="middle">2</text>
+<line x1="68" y1="134" x2="72" y2="134" stroke="#000000"/>
+<line x1="72" y1="134" x2="620" y2="134" stroke="#e0e0e0"/>
+<text x="65" y="134" text-anchor="end" dominant-baseline="middle">2.2</text>
+<line x1="68" y1="74" x2="72" y2="74" stroke="#000000"/>
+<line x1="72" y1="74" x2="620" y2="74" stroke="#e0e0e0"/>
+<text x="65" y="74" text-anchor="end" dominant-baseline="middle">2.4</text>
+<rect x="72" y="44" width="548" height="300" fill="none" stroke="#000000"/>
+<text x="346" y="388" text-anchor="middle">beamlet index</text>
+<text x="14" y="194" text-anchor="middle" transform="rotate(-90 14 194)">entries (nnz)</text>
+<polyline points="72,194 620,194" fill="none" stroke="#1f4e79" stroke-width="1.5"/>
+<line x1="470" y1="54" x2="488" y2="54" stroke="#1f4e79" stroke-width="1.5"/>
+<text x="492" y="58">nnz</text>
+</svg>

@@ -1,0 +1,166 @@
+{
+ "expected_rows": [
+  "PERF-r9k0",
+  "PERF-r9k1",
+  "PERF-r9k2",
+  "PERF-r9k3",
+  "PERF-r9k4",
+  "PERF-r9k5",
+  "PERF-r9k6",
+  "PERF-r9k10",
+  "PERF-r9k11",
+  "PERF-r9k12",
+  "PERF-r9k13",
+  "PERF-r9k14",
+  "PERF-r9k15",
+  "PERF-r9k16",
+  "PERF-r9k20",
+  "PERF-r9k21",
+  "PERF-r9k22",
+  "PERF-r9k23",
+  "PERF-r9k24",
+  "PERF-r9k25",
+  "PERF-r9k26"
+ ],
+ "failures": [],
+ "gpu": "NVIDIA RTX A6000, 621.14",
+ "part": "3",
+ "part3": {
+  "label": "not the performance.json influence workload (nuclear unavailable on Warp until V3-005B)",
+  "perf_records": [
+   "perf-r9k0.json",
+   "perf-r9k1.json",
+   "perf-r9k2.json",
+   "perf-r9k3.json",
+   "perf-r9k4.json",
+   "perf-r9k5.json",
+   "perf-r9k6.json",
+   "perf-r9k10.json",
+   "perf-r9k11.json",
+   "perf-r9k12.json",
+   "perf-r9k13.json",
+   "perf-r9k14.json",
+   "perf-r9k15.json",
+   "perf-r9k16.json",
+   "perf-r9k20.json",
+   "perf-r9k21.json",
+   "perf-r9k22.json",
+   "perf-r9k23.json",
+   "perf-r9k24.json",
+   "perf-r9k25.json",
+   "perf-r9k26.json"
+  ]
+ },
+ "partial": false,
+ "rows": {
+  "PERF-r9k0": {
+   "file": "perf-r9k0.json",
+   "missing": [],
+   "outcome": "PASS"
+  },
+  "PERF-r9k1": {
+   "file": "perf-r9k1.json",
+   "missing": [],
+   "outcome": "PASS"
+  },
+  "PERF-r9k10": {
+   "file": "perf-r9k10.json",
+   "missing": [],
+   "outcome": "PASS"
+  },
+  "PERF-r9k11": {
+   "file": "perf-r9k11.json",
+   "missing": [],
+   "outcome": "PASS"
+  },
+  "PERF-r9k12": {
+   "file": "perf-r9k12.json",
+   "missing": [],
+   "outcome": "PASS"
+  },
+  "PERF-r9k13": {
+   "file": "perf-r9k13.json",
+   "missing": [],
+   "outcome": "PASS"
+  },
+  "PERF-r9k14": {
+   "file": "perf-r9k14.json",
+   "missing": [],
+   "outcome": "PASS"
+  },
+  "PERF-r9k15": {
+   "file": "perf-r9k15.json",
+   "missing": [],
+   "outcome": "PASS"
+  },
+  "PERF-r9k16": {
+   "file": "perf-r9k16.json",
+   "missing": [],
+   "outcome": "PASS"
+  },
+  "PERF-r9k2": {
+   "file": "perf-r9k2.json",
+   "missing": [],
+   "outcome": "PASS"
+  },
+  "PERF-r9k20": {
+   "file": "perf-r9k20.json",
+   "missing": [],
+   "outcome": "PASS"
+  },
+  "PERF-r9k21": {
+   "file": "perf-r9k21.json",
+   "missing": [],
+   "outcome": "PASS"
+  },
+  "PERF-r9k22": {
+   "file": "perf-r9k22.json",
+   "missing": [],
+   "outcome": "PASS"
+  },
+  "PERF-r9k23": {
+   "file": "perf-r9k23.json",
+   "missing": [],
+   "outcome": "PASS"
+  },
+  "PERF-r9k24": {
+   "file": "perf-r9k24.json",
+   "missing": [],
+   "outcome": "PASS"
+  },
+  "PERF-r9k25": {
+   "file": "perf-r9k25.json",
+   "missing": [],
+   "outcome": "PASS"
+  },
+  "PERF-r9k26": {
+   "file": "perf-r9k26.json",
+   "missing": [],
+   "outcome": "PASS"
+  },
+  "PERF-r9k3": {
+   "file": "perf-r9k3.json",
+   "missing": [],
+   "outcome": "PASS"
+  },
+  "PERF-r9k4": {
+   "file": "perf-r9k4.json",
+   "missing": [],
+   "outcome": "PASS"
+  },
+  "PERF-r9k5": {
+   "file": "perf-r9k5.json",
+   "missing": [],
+   "outcome": "PASS"
+  },
+  "PERF-r9k6": {
+   "file": "perf-r9k6.json",
+   "missing": [],
+   "outcome": "PASS"
+  }
+ },
+ "schema": "ionmc.inf7-host-summary/1",
+ "sha": "7b79878d4a2489977e2004baffee803254a1aab5",
+ "tree_oid": "3845bd83165b96cb12f23394069cff76ab6533db",
+ "verdict": "PASS"
+}

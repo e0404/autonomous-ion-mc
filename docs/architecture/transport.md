@@ -18,7 +18,7 @@ lookup scoring). The models are described in [EM transport](../physics/em-transp
 |---|---|
 | `ionmc.errors` | `UnsupportedCombinationError` (a `ValueError`), `BackendUnavailableError`, `TransportLimitError` (carries `.result`), `CounterOverflowError` |
 | `ionmc.geometry` | `VoxelGeometry` (materials per voxel, optional density override), `BoxPhantom` (one-voxel box) |
-| `ionmc.sources` | `PencilBeamSource` |
+| `ionmc.sources` | `PencilBeamSource`, `Beamlet`, `BeamletSet` (beamlet sets, decision 0046) |
 | `ionmc.scoring` | `ScoringGrid`, exact voxel-mass overlap `voxel_mass_g`, batch estimator `reduce_batches` |
 | `ionmc.species` | append-only species registry (ids 0 p, 1 d, 2 t, 3 He-3, 4 alpha, 5 carbon12, 6 oxygen16; pseudo-species `nuclear_local`; source species p, alpha, carbon12 and oxygen16, each producible as a primary; with `nuclear=True` a proton source also produces secondary protons and deuterons and `nuclear_local`), `producible()` engine capability |
 | `ionmc.lookup` | `LookupTable` (uniform grid, sha256, provenance), `resample_uniform` |
@@ -26,8 +26,10 @@ lookup scoring). The models are described in [EM transport](../physics/em-transp
 | `ionmc.transport.scoring_funcs`, `ionmc.transport.scoring_ref` | shared scoring functions (Warp + Python twin) and the Python channel hook |
 | `ionmc.transport.channel_device` | packs a `ChannelPlan` and the water row into the `ChannelData` struct of the kernels |
 | `ionmc.transport.parity_channels` | A11-HR comparison of linear channel profiles (`t12_compare`), ratio z report, A15 partition comparison |
-| `ionmc.config` | `PhysicsOptions`, `RunOptions`, `DiagnosticsOptions`, `SimulationConfig`, `validate()` returning `EffectiveConfig` |
-| `ionmc.simulation` | `Simulation`, `Result`, `GridResult`, `EnergyBalance`, `TransportCounters`, `capabilities()` |
+| `ionmc.config` | `PhysicsOptions`, `RunOptions`, `DiagnosticsOptions`, `InfluenceOptions`, `SimulationConfig`, `validate()` returning `EffectiveConfig` |
+| `ionmc.influence` | `InfluenceMatrix` (exported as `ionmc.InfluenceMatrix`): canonical CSC matrix, threshold accounting, `plan_dose`, `plan_uncertainty` |
+| `ionmc.transport.alloc` | the instrumentable payload allocation point (`alloc_zeros`, `alloc_device_zeros`, `release`, `record_allocations`) |
+| `ionmc.simulation` | `Simulation` (with `influence_columns()`), `Result`, `ColumnSet`, `GridResult`, `EnergyBalance`, `TransportCounters`, `capabilities()` |
 | `ionmc.rng.philox` | Philox4x32-10 as a Warp function (`make_philox(real)`) and over Python integers, counter encoding |
 | `ionmc.physics.kinematics`, `ionmc.physics.em` | shared Warp functions: kinematics, energy loss, straggling, scattering power, rotation |
 | `ionmc.physics.scattering` | scattering length `X_S` (NumPy) |
@@ -652,6 +654,62 @@ blocks, attempts) and `float64 [K, max_steps, 9]` (position, direction, energy, 
 the number of rows per history; a history stops at `max_steps`, so the buffer cannot overflow. The diagnostics
 dictionary has the same layout as that of the reference backend, so `ionmc.transport.parity.compare_traces`
 compares them: discrete columns exactly, continuous columns within rtol = atol = 1e-10.
+
+## Beamlet sets and influence accumulation
+
+A `BeamletSet` (`ionmc.sources`: `Beamlet`, `BeamletSet`) is a composite source of J beamlets with
+history counts `n_j`; `InfluenceOptions` (`ionmc.config`) asks for the dose influence matrix on one scoring grid
+(decision 0046). The user-facing tables are in the [configuration reference](../configuration/index.md#beamlet-sources),
+the bundle in the [format reference](../results/format.md#schema-11-influence-bundles).
+
+- **Beamlet id.** The beamlet of history `h` is found by bisection on the offsets `s_j = sum_(i<j) n_i`:
+  `j = searchsorted(s, h, "right") - 1` (`bisect_right` on the python backend), range-asserted so that it never wraps.
+  Beamlet membership is a range of history indices; the history index is the only thing the beamlet id depends on.
+- **Random streams (decision 0037).** The Philox counter encoding is unchanged: history `h` uses its own stream, the
+  counter word `c0` (the draw counter within the history) is never reset between beamlets, so beamlets use disjoint
+  counter ranges, are statistically independent and a subset run with the original offsets reproduces the same
+  streams bit for bit.
+- **Grouped integer accumulators.** For a group of G consecutive beamlets `j0 .. j0 + G - 1` one dense int64
+  accumulator with `G * B` rows (B = `n_batches`) and one column per influence-grid voxel is kept; row
+  `(j - j0) * B + batch`. Energy is accumulated in exact integer cells, so the per-beamlet arrays are bit-identical
+  for every G and every chunk size.
+- **Per-group sparsification.** After a group is finished it is converted on the host to the exact sparse integer cells
+  (`BeamletAccumulation`), the dense accumulator is zeroed and reused for the next group (zero-and-reuse; one dense
+  accumulator per run), and the dense views are released. `InfluenceMatrix.from_accumulation` then builds the canonical
+  CSC matrix, applies the relative threshold and counts the discarded entries per beamlet.
+- **Warp backends.** On warp-cuda the chunk's tally and counter rows and the group's accumulator are read back to the
+  host and released right after the exact reduction, before the next readback (amendment A-8); the dense group
+  accumulator is released after the last group. The device context (kernel, tables, geometry) is built once per
+  `Simulation` and reused by every later run and by `influence_columns` (`CONTEXT_STATS` instruments builds and
+  uploads, row REUSE-1).
+- **Allocation (row MEM-1).** Every array of the accumulator payload is allocated through
+  `ionmc.transport.alloc.alloc_zeros` / `alloc_device_zeros` and announced by `release`, so that a recorder
+  (`record_allocations`) observes allocation and release lifetimes. The payload class is: (i) the grid accumulators,
+  (ii) the influence accumulators (`G * B * V_infl` int64), (iii) the per-history tally and counter rows held at one
+  time (one launch chunk on Warp, the whole history range on python), (iv) on warp-cuda the host copies of the current
+  chunk's rows and of the current group made during readback. `validate` and the memory audit use the same estimate
+  function; automatic G is the largest G in [1, J] that fits `run.memory_budget_bytes`. This is a **payload** rule, not
+  an RSS guarantee: the geometry, tables, reduction temporaries, retained sparse output, interpreter overhead and the
+  Warp module cache are outside it (the full list is in the
+  [configuration reference](../configuration/index.md#the-allocation-rule-is-a-payload-budget)).
+
+### Python API of beamlet runs
+
+| Name | Role |
+|---|---|
+| `ionmc.sources.Beamlet`, `BeamletSet` | one beamlet (position, direction, energy, spreads, `n_histories`, `weight`, `label`) and the validated set with `offsets()` |
+| `ionmc.config.InfluenceOptions` | `grid`, `threshold_rel`, `group_size`, `persist_batches` |
+| `ionmc.InfluenceMatrix` | canonical CSC dose influence matrix with batch values, std, discarded accounting; `matvec`, `rmatvec`, `to_dense`, `plan_dose`, `plan_uncertainty`, `from_accumulation`, `from_dense` |
+| `Simulation.influence_columns(ids)` | diagnostic subset run returning a `ColumnSet` |
+| `ionmc.simulation.ColumnSet` | `beamlet_ids`, `offsets`, `influence`, `balances`, `counters`; not a `Result` |
+
+Subset-column workflow: build the `Simulation` of the full beamlet configuration (so that validation, the device
+context and the offsets are those of the full run), call `influence_columns([3, 17])`, read `columns.influence`.
+Refusal semantics: `UnsupportedCombinationError` before any transport for a pencil source, a configuration without
+`InfluenceOptions`, any honoured-field violation (every field of `SimulationConfig`, `RunOptions` and
+`DiagnosticsOptions` outside `COLUMNS_HONOURED_*` must be at its default, so a diagnostic added later cannot be
+discarded silently), a reassigned `Simulation.config` and an empty, duplicate, non-integer or out-of-range id list;
+`TransportLimitError`, unconditionally, when an invalidating counter is nonzero in the subset run.
 
 ## Process pool
 

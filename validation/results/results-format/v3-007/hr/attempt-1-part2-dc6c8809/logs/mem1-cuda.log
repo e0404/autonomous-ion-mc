@@ -1,0 +1,26 @@
+Warp 1.17.0 initialized:
+   CUDA Toolkit 12.9, Driver 13.5
+   Devices:
+     "cpu"      : "x86_64"
+     "cuda:0"   : "NVIDIA RTX A6000" (48 GiB, sm_86, mempool enabled)
+   Kernel cache:
+     /cache/warp/1.17.0
+Module transport_float32_plain_9b6874a8 9b6874a load on device 'cuda:0' took 3.68 ms  (cached)
+Traceback (most recent call last):
+  File "/workspace/validation/scripts/influence/inf7_run.py", line 1217, in <module>
+    sys.exit(main())
+             ^^^^^^
+  File "/workspace/validation/scripts/influence/inf7_run.py", line 1212, in main
+    return _mem1_child(a.backend, Path(a.out), Path(a.cache_dir))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/validation/scripts/influence/inf7_run.py", line 637, in _mem1_child
+    o6._dump(out, {"backend": backend, "groups": rows, "verdict": "PASS" if ok else "FAIL"})
+  File "/workspace/validation/scripts/results/out6_run.py", line 107, in _dump
+    path.write_text(json.dumps(obj, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+  File "/usr/local/lib/python3.12/pathlib.py", line 1048, in write_text
+    with self.open(mode='w', encoding=encoding, errors=errors, newline=newline) as f:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/pathlib.py", line 1014, in open
+    return io.open(self, mode, buffering, encoding, errors, newline)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'validation/generated/inf7-hr/mem1-warp-cuda.json'
