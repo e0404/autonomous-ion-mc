@@ -679,7 +679,7 @@ def _measured_child(argv: Sequence[str], cwd: Path, log: Path, cache_dir: Path, 
             if v is not None:
                 peak.append(v)
 
-    t0 = time.monotonic()
+    t0 = time.perf_counter()
     log.parent.mkdir(parents=True, exist_ok=True)
     with open(log, "ab") as fh:
         proc = subprocess.Popen(list(argv), cwd=cwd, env=env, stdout=fh,  # noqa: S603
@@ -693,7 +693,7 @@ def _measured_child(argv: Sequence[str], cwd: Path, log: Path, cache_dir: Path, 
         stop.set()
         thread.join()
         proc.returncode = os.waitstatus_to_exitcode(status)
-    return {"code": proc.returncode, "wall_s": time.monotonic() - t0,
+    return {"code": proc.returncode, "wall_s": time.perf_counter() - t0,
             "host_peak_mib": ru.ru_maxrss / 1024.0,
             "gpu_peak_mib": (max(max(peak) - base, 0) if peak and base is not None else None),
             "gpu_baseline_mib": base}  # fmt: skip
@@ -706,18 +706,21 @@ REQUIRED_METRICS = (
     "bundle_bytes",
 )  # fmt: skip
 PERF_DEFINITIONS = {
-    "wall_seconds": "child process wall: time.perf_counter() at the driver module start to the "
-    "end of the child's work (interpreter start-up excluded)",
+    "wall_seconds": "externally measured process wall of the measured child (parent "
+    "time.perf_counter() around Popen/wait4, interpreter start-up included)",
     "transport_seconds": "Simulation.run timings['transport'] (setup to end of the chunk loop)",
     "assembly_seconds": "Simulation.run timings['reduce'] (result assembly after transport)",
     "save_seconds": "the results.save call alone",
-    "histories_per_second": "histories / transport_seconds",
+    "histories_per_second": "histories / wall_seconds (end-to-end wall throughput)",
+    "transport_histories_per_second": "histories / transport_seconds (diagnostic)",
     "cold_start_seconds": "process wall of the cold child (fresh empty WARP_CACHE_PATH)",
     "compilation_seconds": "timings['compile'] of the COLD child (warp compile of a fresh cache); "
     "compilation_seconds_warm is the measured (warm) run's",
-    "gpu_kernel_seconds": "CONTEXT_STATS['kernel_seconds']: sum of the synchronised "
-    "wp.ScopedTimer seconds of every transport launch (IONMC_WARP_KERNEL_TIMING=1)",
-    "host_seconds": "wall_seconds - gpu_kernel_seconds",
+    "gpu_kernel_seconds": "CONTEXT_STATS['kernel_seconds']: sum of the CUDA-event (wp.Event, "
+    "enable_timing) elapsed seconds of every transport launch (IONMC_WARP_KERNEL_TIMING=1)",
+    "kernel_timing_method": "CONTEXT_STATS['kernel_timing_method']; a PERF row requires "
+    "'cuda-events' ('cpu-synchronized-wall' is the cpu-device fallback)",
+    "host_seconds": "external wall_seconds - gpu_kernel_seconds",
     "host_peak_mib": "wait4 ru_maxrss of the measured child",
     "gpu_peak_mib": "nvidia-smi memory.used sampled every 0.25 s minus the idle baseline",
 }  # fmt: skip
@@ -745,6 +748,7 @@ def _perf_child(cfg: Path, out: Path, result_json: Path) -> int:
     doc = {"wall_seconds": wall, "transport_seconds": t["transport"], "save_seconds": save_s,
            "assembly_seconds": t["reduce"], "compile_seconds": t["compile"],
            "gpu_kernel_seconds": kernel, "bundle_verified": True,
+           "kernel_timing_method": warp_driver.CONTEXT_STATS.get("kernel_timing_method"),
            "timings": dict(t)}  # fmt: skip
     result_json.write_text(json.dumps(doc, sort_keys=True) + "\n", encoding="utf-8")
     return 0
@@ -760,10 +764,13 @@ def perf_metrics(
     in ``null_reasons`` (never a guess); definitions in ``definitions``."""
     transport = float(child["transport_seconds"])
     kernel = child.get("gpu_kernel_seconds")
-    wall = float(child["wall_seconds"])
+    wall = float(meas["wall_s"])  # the external process wall (the child's own is diagnostic)
     m: dict[str, Any] = {
         "wall_seconds": round(wall, 3),
-        "histories_per_second": n_hist / transport if transport > 0 else None,
+        "child_internal_wall_seconds": float(child["wall_seconds"]),
+        "histories_per_second": n_hist / wall if wall > 0 else None,
+        "transport_histories_per_second": n_hist / transport if transport > 0 else None,
+        "kernel_timing_method": child.get("kernel_timing_method"),
         "cold_start_seconds": round(float(cold["wall_s"]), 3) if cold else None,
         "compilation_seconds": float(cold["child"]["compile_seconds"]) if cold else None,
         "compilation_seconds_warm": float(child["compile_seconds"]),
@@ -783,7 +790,9 @@ def perf_metrics(
         "host_seconds": "no synchronised kernel timing was recorded",
         "gpu_peak_mib": "no readable GPU (nvidia-smi) for this run",
         "host_peak_mib": "no wait4 resident-set measurement",
-        "histories_per_second": "transport_seconds is not positive",
+        "histories_per_second": "the external wall is not positive",
+        "transport_histories_per_second": "transport_seconds is not positive",
+        "kernel_timing_method": "no kernel timing method was recorded",
         "bundle_bytes": "no bundle was written",
     }  # fmt: skip
     m["null_reasons"] = {k: r for k, r in reasons.items() if m.get(k) is None}
@@ -803,7 +812,14 @@ def perf_missing(rec: Mapping[str, Any]) -> list[str]:
         bad.append("bundle not verified")
     m = rec.get("metrics") or {}
     bad += [f"null metric {k}" for k in REQUIRED_METRICS if m.get(k) is None]
+    if m.get("kernel_timing_method") != "cuda-events":
+        bad.append(f"kernel timing method {m.get('kernel_timing_method')!r} is not 'cuda-events'")
     return bad
+
+
+def _entry_count(path: Path) -> int:
+    """Number of entries (files and directories, recursively) under ``path``."""
+    return sum(1 for _ in Path(path).rglob("*"))
 
 
 def perf_case(k: int, out: Path, cache_dir: Path, timeout: float = 5400.0,
@@ -822,9 +838,18 @@ def perf_case(k: int, out: Path, cache_dir: Path, timeout: float = 5400.0,
                 f"cfg/{name}.toml", "--out", tag, "--result", f"{tag}.perf.json"]  # fmt: skip
 
     kt = {"IONMC_WARP_KERNEL_TIMING": "1"}
-    cold_dir = out / f"warp-cold-{name}"
-    cold = _measured_child(child_argv(f"{name}-cold"), out, out / "logs" / f"{name}-cold.log",
-                           cache_dir, timeout, {**kt, "WARP_CACHE_PATH": str(cold_dir)})  # fmt: skip # noqa: E501
+    cold_dir = Path(tempfile.mkdtemp(prefix=f"warp-cold-{name}-", dir=out))
+    cold_before = _entry_count(cold_dir)
+    if cold_before != 0:  # a non-empty directory is never a cold cache: do not launch
+        cold = {"code": 1, "wall_s": 0.0}
+        cold_after = cold_before
+    else:
+        cold = _measured_child(child_argv(f"{name}-cold"), out, out / "logs" / f"{name}-cold.log",
+                               cache_dir, timeout, {**kt, "WARP_CACHE_PATH": str(cold_dir)})  # fmt: skip # noqa: E501
+        cold_after = _entry_count(cold_dir)
+        if cold["code"] == 0 and cold_after == 0:  # nothing compiled there: not a cold run
+            cold = {**cold, "code": 1}
+    cold_info = {"path": cold_dir.name, "entries_before": cold_before, "entries_after": cold_after}
     shutil.rmtree(cold_dir, ignore_errors=True)
     shutil.rmtree(out / f"{name}-cold", ignore_errors=True)
     cold_file = out / f"{name}-cold.perf.json"
@@ -846,6 +871,7 @@ def perf_case(k: int, out: Path, cache_dir: Path, timeout: float = 5400.0,
         "histories_per_beamlet": 10000,
         "exit_code": code,
         "cold_exit_code": cold["code"] if cold_child else (cold["code"] or 1),
+        "cold_cache": cold_info,
         "wall_s": round(wall, 3),
         "gpu": _gpu_name(),
         "gating": False,

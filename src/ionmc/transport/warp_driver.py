@@ -104,15 +104,17 @@ def load_kernel(eff: EffectiveConfig, device: str) -> tuple[Any, float, int | No
     return kernel, seconds, _register_count(kernel, dev)
 
 
-CONTEXT_STATS = {"builds": 0, "table_uploads": 0, "geometry_uploads": 0}
+CONTEXT_STATS: dict[str, Any] = {"builds": 0, "table_uploads": 0, "geometry_uploads": 0}
 """Instrumented counters of the device context (V3-007 REUSE-1): a second run on the same
 ``Simulation`` leaves them unchanged.
 
 Opt-in kernel timing (V3-007 S8 fix 2): with the environment variable ``IONMC_WARP_KERNEL_TIMING=1``
-set when a context is created, every transport kernel launch is wrapped in a synchronised
-``wp.ScopedTimer`` and its elapsed seconds accumulate in ``CONTEXT_STATS["kernel_seconds"]`` (the
-key is absent otherwise). This is NOT part of the persisted bundle timings (the driver-level
-instrumentation only). Off by default: no extra synchronisation, identical launches."""
+set when a context is created, every transport kernel launch is timed (CUDA devices: device-side
+``wp.Event`` pairs, ``kernel_timing_method = "cuda-events"``; the cpu device has no CUDA events and
+uses a synchronised ``wp.ScopedTimer``, ``"cpu-synchronized-wall"``) and the seconds accumulate in
+``CONTEXT_STATS["kernel_seconds"]`` (the keys are absent otherwise). This is NOT part of the
+persisted bundle timings (the driver-level instrumentation only). Off by default: no extra
+synchronisation, identical launches."""
 
 
 class WarpContext:
@@ -388,11 +390,22 @@ class WarpContext:
                     trace_f, trace_n, chan,
                 ]  # fmt: skip
                 if self.time_kernels:  # opt-in: synchronised per-launch kernel seconds
-                    with wp.ScopedTimer("kernel", print=False, synchronize=True) as kt:
+                    stats = CONTEXT_STATS
+                    if wp.get_device(device).is_cuda:  # device-side CUDA event timing
+                        ev0 = wp.Event(device, enable_timing=True)
+                        ev1 = wp.Event(device, enable_timing=True)
+                        wp.record_event(ev0)
                         wp.launch(self.kernel, dim=n, inputs=inputs, device=device)
-                    CONTEXT_STATS["kernel_seconds"] = (
-                        CONTEXT_STATS.get("kernel_seconds", 0.0) + kt.elapsed / 1000.0
-                    )
+                        wp.record_event(ev1)
+                        wp.synchronize_event(ev1)
+                        dt = wp.get_event_elapsed_time(ev0, ev1) / 1000.0
+                        stats["kernel_timing_method"] = "cuda-events"
+                    else:  # no CUDA events on the cpu device: synchronised wall timer
+                        with wp.ScopedTimer("kernel", print=False, synchronize=True) as kt:
+                            wp.launch(self.kernel, dim=n, inputs=inputs, device=device)
+                        dt = kt.elapsed / 1000.0
+                        stats["kernel_timing_method"] = "cpu-synchronized-wall"
+                    stats["kernel_seconds"] = stats.get("kernel_seconds", 0.0) + dt
                 else:
                     wp.launch(self.kernel, dim=n, inputs=inputs, device=device)
                 del inputs  # no lingering reference to the buffers released below (MEM-1)

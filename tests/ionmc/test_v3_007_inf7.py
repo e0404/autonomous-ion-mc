@@ -287,14 +287,15 @@ def test_par3_integer_quanta_reconstruction_and_union_comparison() -> None:
     assert drv.par3_quanta_compare(a, b)["verdict"] == "not computable"
 
 
-def _perf_child_doc(kernel: float | None = 4.0) -> dict[str, float | None]:
+def _perf_child_doc(kernel: float | None = 4.0) -> dict[str, float | str | None]:
     return {"wall_seconds": 10.0, "transport_seconds": 6.0, "save_seconds": 0.5,
             "assembly_seconds": 0.5, "compile_seconds": 0.25,
-            "gpu_kernel_seconds": kernel}  # fmt: skip
+            "gpu_kernel_seconds": kernel,
+            "kernel_timing_method": "cuda-events"}  # fmt: skip
 
 
 def _perf_rec(**over: object) -> dict[str, object]:
-    meas = {"host_peak_mib": 500.0, "gpu_peak_mib": 900}
+    meas = {"host_peak_mib": 500.0, "gpu_peak_mib": 900, "wall_s": 10.0}
     cold = {"wall_s": 30.0, "child": {"compile_seconds": 20.0}}
     m = drv.perf_metrics(_perf_child_doc(), meas, cold, 1_000_000, 4096)
     rec: dict[str, object] = {"exit_code": 0, "cold_exit_code": 0, "bundle_verified": True,
@@ -307,11 +308,11 @@ def test_perf_metrics_cover_performance_json_and_never_guess() -> None:
     import json as _json
 
     want = _json.loads((SCRIPTS.parents[2] / "experiment/v3/performance.json").read_text())
-    meas = {"host_peak_mib": 500.0, "gpu_peak_mib": None}
+    meas = {"host_peak_mib": 500.0, "gpu_peak_mib": None, "wall_s": 10.0}
     cold = {"wall_s": 30.0, "child": {"compile_seconds": 20.0}}
     m = drv.perf_metrics(_perf_child_doc(), meas, cold, 1_000_000, 4096)
     assert set(want["metrics"]) <= set(m)
-    assert m["histories_per_second"] == 1_000_000 / 6.0 and m["host_seconds"] == 6.0
+    assert m["histories_per_second"] == 1_000_000 / 10.0 and m["host_seconds"] == 6.0
     assert m["gpu_kernel_seconds"] == 4.0 and m["save_seconds"] == 0.5
     assert m["compilation_seconds"] == 20.0 and m["compilation_seconds_warm"] == 0.25
     assert m["cold_start_seconds"] == 30.0 and m["bundle_bytes"] == 4096
@@ -323,6 +324,64 @@ def test_perf_metrics_cover_performance_json_and_never_guess() -> None:
     assert {"gpu_kernel_seconds", "host_seconds", "cold_start_seconds",
             "compilation_seconds"} <= nulls  # fmt: skip
     assert nulls <= set(nk["null_reasons"])  # every null carries its reason
+
+
+def test_perf_wall_metrics_use_the_external_process_wall() -> None:
+    child = {**_perf_child_doc(), "wall_seconds": 8.0}  # internal wall < external wall
+    meas = {"host_peak_mib": 500.0, "gpu_peak_mib": 900, "wall_s": 12.5}
+    m = drv.perf_metrics(child, meas, None, 1_000_000, 4096)
+    assert m["wall_seconds"] == 12.5 and m["child_internal_wall_seconds"] == 8.0
+    assert m["histories_per_second"] == 1_000_000 / 12.5
+    assert m["transport_histories_per_second"] == 1_000_000 / 6.0
+    assert m["host_seconds"] == 12.5 - 4.0
+
+
+def test_perf_missing_requires_cuda_event_kernel_timing() -> None:
+    rec = _perf_rec()
+    rec["metrics"] = {**rec["metrics"], "kernel_timing_method": "cpu-synchronized-wall"}  # type: ignore[dict-item]
+    assert len(drv.perf_missing(rec)) == 1 and "cuda-events" in drv.perf_missing(rec)[0]
+
+
+@pytest.mark.parametrize("prepopulated", [False, True])
+def test_perf_cold_child_gets_a_unique_empty_cache_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prepopulated: bool
+) -> None:
+    seen: list[dict[str, object]] = []
+    dirs: list[Path] = []
+    real_mkdtemp = drv.tempfile.mkdtemp
+
+    def mkdtemp(*a: object, **kw: object) -> str:
+        d = real_mkdtemp(*a, **kw)
+        dirs.append(Path(d))
+        if prepopulated:
+            (Path(d) / "stale.o").write_text("x")
+        return d
+
+    def child(argv: object, cwd: Path, log: Path, cache: Path, timeout: float,
+              extra_env: dict[str, str] | None = None) -> dict[str, object]:  # fmt: skip
+        env = extra_env or {}
+        seen.append(env)
+        cold = "WARP_CACHE_PATH" in env
+        if cold:
+            d = Path(env["WARP_CACHE_PATH"])
+            assert d.is_dir() and d == dirs[-1] and list(d.iterdir()) == []
+            (d / "kernel.cache").write_text("compiled")  # the "compile" happened there
+        return {"code": 1, "wall_s": 1.0, "host_peak_mib": 1.0, "gpu_peak_mib": None,
+                "gpu_baseline_mib": None}  # fmt: skip
+
+    monkeypatch.setattr(drv, "tempfile", drv.tempfile)
+    monkeypatch.setattr(drv.tempfile, "mkdtemp", mkdtemp)
+    monkeypatch.setattr(drv, "_measured_child", child)
+    (tmp_path / "logs").mkdir()
+    p = drv.perf_case(0, tmp_path, tmp_path / "cache")
+    rec = json.loads(p.read_text()) if p.is_file() else None
+    cold_launched = any("WARP_CACHE_PATH" in e for e in seen)
+    assert cold_launched is (not prepopulated)
+    assert len(dirs) == 1 and not dirs[0].exists()  # removed afterwards
+    if rec is not None:
+        assert rec["cold_cache"]["entries_before"] == (1 if prepopulated else 0)
+        assert rec["cold_cache"]["entries_after"] == 1
+        assert rec["cold_exit_code"] != 0
 
 
 def test_perf_missing_rules() -> None:

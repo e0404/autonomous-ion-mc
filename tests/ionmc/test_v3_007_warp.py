@@ -364,6 +364,7 @@ def test_opt_in_kernel_timing_is_off_by_default_and_bitwise_neutral(
     on = Simulation(on_warp(lowe(8, g=2))).run()
     kernel = wd.CONTEXT_STATS["kernel_seconds"]
     assert 0.0 < kernel <= on.timings["transport"]
+    assert wd.CONTEXT_STATS["kernel_timing_method"] == "cpu-synchronized-wall"  # no CUDA events
     assert "kernel" not in on.timings  # driver instrumentation only; not in the bundle timings
     assert on.counters == off.counters
     assert on.beamlet_raw is not None and off.beamlet_raw is not None
