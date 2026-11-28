@@ -143,6 +143,10 @@ RTOL_INF7 = 1e-12  # float64
 # sum_s E_s eps_s / sum_s E_s <= max_s eps_s (a weighted mean never exceeds the largest term), so
 # the same bound holds for the beamlet. The tolerance carries the safety factor S = 2.
 # n_p is the bundle's own persisted ``effective.scoring_pieces``, at most MAX_SCORING_PIECES.
+# Frozen supported maximum of the scoring pieces per step (a data constant of schema 1.1, never read
+# from the live engine: the tier-1 reader must not depend on the engine's current limit; a writer
+# change of ``ionmc.config.MAX_SCORING_PIECES`` needs a schema version bump, checked by a test).
+MAX_SCORING_PIECES = 4096
 INF7_RAMP_FACTOR = 2.0  # c
 INF7_ROUNDINGS = 2  # m
 INF7_SAFETY = 2.0  # S
@@ -153,9 +157,7 @@ def rtol_inf7(precision: object, scoring_pieces: object) -> float:
     """INF-7 closure tolerance: 1e-12 for float64, ``S c (2 n_p + m) 2^-24`` for float32.
 
     Refuses an unknown precision and a missing, non-positive or above-maximum
-    (``ionmc.config.MAX_SCORING_PIECES``) integer ``scoring_pieces``."""
-    from ionmc.config import MAX_SCORING_PIECES  # frozen supported maximum (never retyped)
-
+    (``MAX_SCORING_PIECES``, frozen above) integer ``scoring_pieces``."""
     if precision not in ("float64", "float32"):
         raise ValueError(f"run.precision {precision!r}: expected float64 or float32")
     if (

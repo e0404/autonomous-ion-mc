@@ -1121,19 +1121,22 @@ def test_s5fix2_float32_rinf_closure_and_controls(tmp_path: Path) -> None:
 def test_s5fix3_rtol_inf7_formula_and_refusals() -> None:
     """rtol = 1e-12 (float64), S c (2 n_p + m) 2^-24 (float32, A-9 current rule: S = 2, c = 2,
     m = 2); unknown inputs and an n_p above the frozen maximum are refused."""
+    from ionmc import _result_schema_1_0 as frozen10
     from ionmc.config import MAX_SCORING_PIECES
 
     assert (frozen11.INF7_SAFETY, frozen11.INF7_RAMP_FACTOR, frozen11.INF7_ROUNDINGS) == (
         2.0, 2.0, 2,
     )  # fmt: skip
-    assert MAX_SCORING_PIECES == 4096  # the frozen maximum of config.py
+    # Writer compatibility (asserted HERE, never in the reader): the reader's frozen maxima must
+    # equal the live writer constant; a future writer change needs a schema version bump.
+    assert MAX_SCORING_PIECES == frozen11.MAX_SCORING_PIECES == frozen10.MAX_SCORING_PIECES == 4096
     assert frozen11.rtol_inf7("float64", 5) == frozen11.rtol_inf7("float64", 4096) == 1e-12
     for n_p, want in ((5, 2.86e-6), (7, 3.815e-6), (100, 4.82e-5), (4096, 1.954e-3)):
         assert frozen11.rtol_inf7("float32", n_p) == pytest.approx(want, rel=1e-3)
         assert frozen11.rtol_inf7("float32", n_p) == 4.0 * (2 * n_p + 2) * 2.0**-24
     bad_inputs: list[tuple[Any, Any]] = [
         ("float16", 5), (None, 5), ("float32", None), ("float32", 0), ("float32", 1.5),
-        ("float32", True), ("float32", MAX_SCORING_PIECES + 1), ("float64", 10**9),
+        ("float32", True), ("float32", frozen11.MAX_SCORING_PIECES + 1), ("float64", 10**9),
     ]  # fmt: skip
     for prec, bad in bad_inputs:
         with pytest.raises(ValueError):
@@ -1173,7 +1176,7 @@ def test_s5fix3_boundary_control_max_scoring_pieces_float32(tmp_path: Path) -> N
     of the box). The bundle saves and loads at its formula tolerance (1.95e-3); a shift of 100 x
     that tolerance and permuted columns still fail; n_p above the frozen maximum (4 097, 10^9;
     every digest recomputed) is refused by ``load`` naming ``effective.scoring_pieces``."""
-    from ionmc.config import MAX_SCORING_PIECES
+    MAX_SCORING_PIECES = frozen11.MAX_SCORING_PIECES
 
     cfg = inf7.make_cfg(
         (8, 8), pos=((-3.0, 0.0), (3.0, 0.0)),
@@ -1201,30 +1204,124 @@ def test_s5fix3_boundary_control_max_scoring_pieces_float32(tmp_path: Path) -> N
             load(mutate(tmp_path / "b", tmp_path / f"cap{n}", cap))
 
 
+def _set_pieces(value: int) -> Callable[[dict[str, np.ndarray[Any, Any]], dict[str, Any]], None]:
+    def edit(a: dict[str, np.ndarray[Any, Any]], d: dict[str, Any]) -> None:
+        d["effective"]["scoring_pieces"] = value
+
+    return edit
+
+
+def test_s5fix5_common_scoring_pieces_cap_schema_1_0_and_float64_1_1(
+    made: dict[str, Case], tmp_path: Path
+) -> None:
+    """Tier-1 common binding (every bundle, either schema, any precision): 1 <= scoring_pieces <=
+    the frozen maximum of the document's schema version. Digests recomputed; ``load`` fails naming
+    ``effective.scoring_pieces`` for the schema-1.0 golden fixture edited to 4 097 and 10^9 and for
+    a schema-1.1 float64 transport bundle (beamlets, no influence) edited to 4 097."""
+    g10 = _assemble(GOLDEN10, tmp_path / "g10")
+    assert load(g10).doc["schema_version"] == "1.0"
+    for n, bad in enumerate((4097, 10**9, 0)):
+        with pytest.raises(ResultFormatError, match="effective.scoring_pieces"):
+            load(mutate(g10, tmp_path / f"g10bad{n}", _set_pieces(bad)))
+    b11, loaded = made["tinyc"].bundle, made["tinyc"].loaded  # beamlets, influence=None
+    assert loaded.doc["schema_version"] == "1.1" and loaded.doc["run"]["precision"] == "float64"
+    assert loaded.doc["kind"] != "influence"
+    with pytest.raises(ResultFormatError, match="effective.scoring_pieces"):
+        load(mutate(b11, tmp_path / "b11bad", _set_pieces(4097)))
+
+
+def _grid_resid(doc: dict[str, Any]) -> float:
+    """Grid-level energy identity residual of grid 0, relative to max(1, grid_total):
+    |in_grid + quantization + outside - (step_deposit + cutoff + nuclear_local)|."""
+    eb = doc["accounting"]["energy_balance"]
+    total = (
+        eb["step_deposit_mev"]
+        + eb["cutoff_mev"]
+        + eb.get("nuclear_mev", {}).get("nuclear_local", 0.0)
+    )
+    quant = eb["quantization_mev"][0] if eb["quantization_mev"] else 0.0
+    got = eb["in_grid_mev"][0] + quant + eb["outside_mev"][0]
+    return float(abs(got - total) / max(1.0, abs(total)))
+
+
+def _shift_in_grid(rel: float) -> Callable[[dict[str, np.ndarray[Any, Any]], dict[str, Any]], None]:
+    """Break the grid-level identity of grid 0 by ``rel * max(1, grid_total)`` in the direction
+    that increases |residual|. Every term of the identity is bound to an array at 1e-9 by the
+    array tier (``in_grid_mev`` to the energy array, ``step_deposit_mev`` and ``outside_mev`` to
+    the per-beamlet sums), so the shift is applied CONSISTENTLY to ``outside_mev[0]`` of the
+    composite and to the ``beamlet__outside_mev[0, 0]`` array (digests recomputed): only the
+    grid-level identity of ``_check_energy_structure`` can see it."""
+
+    def edit(a: dict[str, np.ndarray[Any, Any]], d: dict[str, Any]) -> None:
+        eb = d["accounting"]["energy_balance"]
+        total = (
+            eb["step_deposit_mev"]
+            + eb["cutoff_mev"]
+            + eb.get("nuclear_mev", {}).get("nuclear_local", 0.0)
+        )
+        quant = eb["quantization_mev"][0] if eb["quantization_mev"] else 0.0
+        signed = eb["in_grid_mev"][0] + quant + eb["outside_mev"][0] - total
+        delta = (1.0 if signed >= 0 else -1.0) * rel * max(1.0, abs(total))
+        assert eb["outside_mev"][0] + delta >= 0.0 and a["beamlet__outside_mev"][0, 0] + delta >= 0
+        eb["outside_mev"][0] += delta
+        a["beamlet__outside_mev"][0, 0] += delta
+
+    return edit
+
+
 def test_s5fix4_high_crossing_float32_control(tmp_path: Path) -> None:
-    """CI adversarial control: 200 MeV protons along (1, 1, 1)/sqrt(3) with max_step 30 mm on a
-    0.5 mm influence grid: n_p = 3 ceil(30 / 0.5) + 4 = 184 persisted and about
-    30 (|ux| + |uy| + |uz|) / 0.5 = 104 plane crossings per full-length leg (estimated from the
-    step bound and the spacing; the step length is limited by max_step in mid-flight, no per-step
-    counter is exposed). 2 beamlets x 4 histories. The residual lies within the formula at n_p =
-    184; the same beams on a 30 mm grid (n_p = 7, at most 2 crossings per leg) are the reference
-    for the scaling (printed, not asserted: both are random-sign sums over few steps)."""
+    """CI ADVERSARIAL control (not a graded row): 200 MeV protons along (1, 1, 1)/sqrt(3) with
+    max_step 60 mm on a 0.25 mm influence grid: n_p = 3 ceil(60 / 0.25) + 4 = 724 persisted and
+    about 60 (|ux| + |uy| + |uz|) / 0.25 = 415 plane crossings per full-length leg (estimated from
+    the step bound and the spacing; no per-step counter is exposed). 2 beamlets x 16 histories.
+    The configuration (spacing, max_step, histories) was CHOSEN so that the grid-level energy
+    identity residual measured on it exceeds 3 x 1e-9 (the pre-S5-fix-4 threshold), i.e. the
+    relaxed float32 identity of ``_check_energy_structure`` is discriminated, while staying far
+    below the formula bound. The same beams on a 30 mm grid (n_p = 7) are the scaling reference
+    (printed, not asserted). Mutations (digests recomputed): a relative 5e-9 shift of
+    the grid-level identity (``outside_mev[0]``, see ``_shift_in_grid``) loads (float32 tolerance);
+    a shift of 2 x rtol fails naming the identity;
+    the same shift on a float64 twin of the coarse configuration fails (1e-9 applies)."""
     c = 1.0 / 3.0**0.5
     pos = ((-5.0, -5.0), (-3.0, -5.0))
-    fine = ScoringGrid((-5.0, -5.0, 0.0), (0.5, 0.5, 0.5), (80, 80, 120))
+    fine = ScoringGrid((-5.0, -5.0, 0.0), (0.25, 0.25, 0.25), (80, 80, 120))
     coarse = ScoringGrid((-5.0, -5.0, 0.0), (30.0, 30.0, 30.0), (3, 3, 3))
     out = {}
-    for name, grid, n_want in (("fine", fine, 184), ("coarse", coarse, 7)):
-        cfg = _f32_cfg(grid, 30.0, (c, c, c), 200.0, pos, 4)
+    bundles = {}
+    for name, grid, ms, n_want in (("fine", fine, 60.0, 724), ("coarse", coarse, 30.0, 7)):
+        cfg = _f32_cfg(grid, ms, (c, c, c), 200.0, pos, 16)
         loaded = roundtrip(Simulation(cfg).run(), tmp_path / name)
         n_p = loaded.doc["effective"]["scoring_pieces"]
         assert n_p == n_want
         resid, tol = _resid_max(loaded), _tol(loaded)
-        print(f"S5fix4 {name}: n_p={n_p} residual max {resid:.3e} tolerance {tol:.3e}")
+        print(f"S5fix5 {name}: n_p={n_p} beamlet residual max {resid:.3e} tolerance {tol:.3e}")
         assert resid < tol
         out[name] = resid
+        bundles[name] = loaded
+    fl = bundles["fine"]
+    rtol = _tol(fl)
+    g = _grid_resid(fl.doc)
+    print(f"S5fix5 grid-level residual {g:.3e}: > 3e-9 by x{g / 1e-9:.2f}; "
+          f"below rtol_f32(n_p) {rtol:.3e} by x{rtol / g:.3g}")  # fmt: skip
+    assert g > 3e-9  # exceeds the pre-S5-fix-4 threshold (1e-9) by a factor of at least 3
+    assert g < rtol / 10.0
+    fine_b = tmp_path / "fine"
+    # +5e-9: the float32 tolerance applies, the bundle still loads
+    load(mutate(fine_b, tmp_path / "m_pass", _shift_in_grid(5e-9)))
+    with pytest.raises(ResultFormatError, match="in_grid \\+ quantization \\+ outside"):
+        load(mutate(fine_b, tmp_path / "m_fail", _shift_in_grid(2.0 * rtol)))
+    # float64 twin of the coarse configuration: the 1e-9 tolerance applies
+    base = _f32_cfg(coarse, 30.0, (c, c, c), 200.0, pos, 16)
+    cfg64 = dataclasses.replace(
+        base, influence=None, run=dataclasses.replace(base.run, precision="float64")
+    )  # no influence: the per-beamlet INF-7 (1e-12) is not what this control exercises
+    twin = roundtrip(Simulation(cfg64).run(), tmp_path / "twin")
+    assert twin.doc["run"]["precision"] == "float64"
+    print(f"S5fix5 float64 twin grid-level residual {_grid_resid(twin.doc):.3e}")
+    with pytest.raises(ResultFormatError, match="in_grid \\+ quantization \\+ outside"):
+        load(mutate(tmp_path / "twin", tmp_path / "m_twin", _shift_in_grid(5e-9)))
     ratio = out["fine"] / out["coarse"] if out["coarse"] > 0 else float("inf")
-    print(f"S5fix4 residual ratio fine(n_p=184) / coarse(n_p=7): {ratio:.3g}")
+    print(f"S5fix5 beamlet residual ratio fine(n_p=724) / coarse(n_p=7): {ratio:.3g}")
 
 
 @pytest.mark.skipif(

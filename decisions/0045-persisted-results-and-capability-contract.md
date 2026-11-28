@@ -543,7 +543,11 @@ The tier-1 binding of the per-grid identity `in_grid + quantization + outside = 
 `results._check_energy_structure`, relative tolerance 1e-9 on sums) held on every V3-006 configuration (float64 by
 construction; the float32 HR rows at the default step bound, `scoring_pieces` = 7). An adversarial V3-007 control
 (warp-cpu float32, 200 MeV protons along (1, 1, 1)/√3, `max_step_mm` 30 on a 0.5 mm grid, `scoring_pieces` = 184)
-measured a relative residual of about 2.8e-9 and FAILED the 1e-9 binding. The mechanism is the float32 rounding of the
+measured a relative residual of about 2.8e-9 and FAILED the 1e-9 binding (first observed 2.8e-9 on that initial 0.5 mm
+configuration; the committed S5-fix-5 control, 0.25 mm grid, `max_step_mm` 60, 16 histories per beamlet,
+`scoring_pieces` = 724, measures 9.05e-9, above 3 × 1e-9 and 3.8e4 below the float32 bound, chosen for that margin as an
+adversarial control; the `scoring_pieces` maximum used by the bound is a frozen constant of each schema module, 4 096,
+and the tier-1 reader caps `effective.scoring_pieces` for every bundle). The mechanism is the float32 rounding of the
 step geometry in the ramp apportioning of the step energy over the voxel pieces (`kernels.py`: `s_act = leg1 + leg2`
 and `remaining = remaining - piece`; the tally rows are float64), the same residual that V3-007 Amendment A-9 bounds per
 beamlet by `|1 − Σ w_i| ≤ c (2 n_p + m) 2⁻²⁴` per step (c = 2, m = 2); a grid total is a weighted mean of the per-step

@@ -1818,7 +1818,16 @@ def _check_run_binding(doc: dict[str, Any]) -> None:
           "effective.max_steps_origin")  # fmt: skip
     if ms is not None:
         _bind(eff["max_steps"] == ms, "effective.max_steps")
-    _need(eff["max_steps"] >= 1 and eff["scoring_pieces"] >= 1, "effective step bounds")
+    _need(eff["max_steps"] >= 1, "effective step bounds")
+    # the frozen maximum of the document's own schema version (never the live engine constant)
+    max_pieces = (
+        frozen.MAX_SCORING_PIECES
+        if doc["schema_version"] == SCHEMA_VERSION
+        else frozen11.MAX_SCORING_PIECES
+    )
+    sp = eff["scoring_pieces"]
+    _need(isinstance(sp, int) and not isinstance(sp, bool) and 1 <= sp <= max_pieces,
+          f"effective.scoring_pieces {sp!r}: expected an integer in [1, {max_pieces}]")  # fmt: skip
     cd = run["cache_dir"]
     _need(cd == (eff["stopping"] or {}).get("cache_dir"), "run.cache_dir disagrees with effective")
     _need((cd is None) == (run["cache_dir_source"] == "not-used"), "run.cache_dir_source")

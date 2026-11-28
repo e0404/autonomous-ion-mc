@@ -33,6 +33,9 @@ import numpy as np
 
 SCATTERING_E_S_MEV = 15.0
 MAX_REJECTION_ATTEMPTS = 64
+# Frozen supported maximum of the scoring pieces per step of schema 1.0; the 1.0-era writer
+# (commit 3f3736a6, src/ionmc/config.py) had MAX_SCORING_PIECES = 4096; never read from the engine.
+MAX_SCORING_PIECES = 4096
 MEV_PER_G_TO_GY = 1.602176634e-10
 K_MAX = 40
 CAPACITY_EXPONENT = 62
