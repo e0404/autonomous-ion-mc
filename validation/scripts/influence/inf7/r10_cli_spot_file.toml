@@ -1,0 +1,36 @@
+# inf7 case r = 10 (CLI-4 offline workflow, spot file); k = 0 snapshot, not a clinical claim.
+schema = "ionmc.config"
+schema_version = "1.0"
+
+[source]
+type = "beamlets"
+projectile = "proton"
+spots = { file = "spots.csv", sha256 = "76fbeffea51dedf7e42163fce74ae819767ff863f3bf1dbc6b7b3a6fdd80670c" }
+
+[geometry]
+type = "box"
+lower_mm = [-30.0, -30.0, 0.0]
+size_mm = [60.0, 60.0, 200.0]
+material = "water"
+
+[[scoring]]
+name = "dose"
+origin_mm = [-30.0, -30.0, 0.0]
+spacing_mm = [2.0, 2.0, 2.0]
+shape = [30, 30, 100]
+
+[physics]
+nuclear = false
+stopping_model = "bethe-ionmc-v1"
+multiple_scattering = true
+
+[run]
+backend = "warp-cuda"
+precision = "float32"
+seed = 20801000
+n_batches = 10
+
+[influence]
+grid = "dose"
+threshold_rel = 0.0
+persist_batches = true

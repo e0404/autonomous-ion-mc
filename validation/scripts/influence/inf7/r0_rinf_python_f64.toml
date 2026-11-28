@@ -1,0 +1,67 @@
+# inf7 case r = 0 (R-INF reference set, python float64); k = 0 snapshot, not a clinical claim.
+schema = "ionmc.config"
+schema_version = "1.0"
+
+[source]
+type = "beamlets"
+projectile = "proton"
+
+[[source.beamlets]]
+position_mm = [-10.0, 0.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 70.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 2000
+
+[[source.beamlets]]
+position_mm = [10.0, 0.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 90.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 2000
+
+[[source.beamlets]]
+position_mm = [0.0, -10.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 110.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 2000
+
+[[source.beamlets]]
+position_mm = [0.0, 10.0, -5.0]
+direction = [0.0, 0.0, 1.0]
+kinetic_energy_mev = 130.0
+energy_sigma_mev = 0.5
+lateral_sigma_mm = 3.0
+n_histories = 2000
+
+[geometry]
+type = "box"
+lower_mm = [-30.0, -30.0, 0.0]
+size_mm = [60.0, 60.0, 200.0]
+material = "water"
+
+[[scoring]]
+name = "dose"
+origin_mm = [-30.0, -30.0, 0.0]
+spacing_mm = [2.0, 2.0, 2.0]
+shape = [30, 30, 100]
+
+[physics]
+nuclear = false
+stopping_model = "bethe-ionmc-v1"
+multiple_scattering = true
+
+[run]
+backend = "python"
+precision = "float64"
+seed = 20800000
+n_batches = 10
+
+[influence]
+grid = "dose"
+threshold_rel = 0.0
+persist_batches = true
