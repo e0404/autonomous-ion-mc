@@ -200,8 +200,15 @@ class InfluenceMatrix:
         undefined = ~self.discarded_fraction_defined
         _check(bool(np.all(np.isnan(self.discarded_fraction[undefined]))),
                "discarded_fraction must be NaN where undefined")  # fmt: skip
-        _check(not bool(np.any(np.isnan(self.discarded_fraction[~undefined]))),
-               "discarded_fraction must be finite where defined")  # fmt: skip
+        fr = self.discarded_fraction[~undefined]
+        _check(bool(np.all(np.isfinite(fr) & (fr >= 0.0) & (fr <= 1.0))),
+               "discarded_fraction must be finite and within [0, 1] where defined")  # fmt: skip
+        for jj in np.flatnonzero(self.weights_defined):
+            w = float(self.weights[jj])
+            _check(
+                math.isfinite(w) and w >= 0.0,
+                f"stored weight of beamlet {int(jj)} must be finite and non-negative",
+            )
 
     # ------------------------------------------------------------------ shape
     @property
@@ -254,6 +261,9 @@ class InfluenceMatrix:
         lab: Sequence[str | None] = [None] * n_j if labels is None else labels
         if len(w_in) != n_j or len(lab) != n_j:
             raise ValueError("weights and labels must have one entry per beamlet")
+        for jj, w in enumerate(w_in):
+            if w is not None and not (math.isfinite(float(w)) and float(w) >= 0.0):
+                raise ValueError(f"stored weight of beamlet {jj} must be finite and non-negative")
         with np.errstate(divide="ignore", invalid="ignore"):
             scale = np.where(mass > 0.0, MEV_PER_G_TO_GY / np.where(mass > 0.0, mass, 1.0), np.nan)
         cols: dict[str, list[Any]] = {
@@ -276,7 +286,9 @@ class InfluenceMatrix:
             hist[j] = nj
             q = acc.batch_quanta
             _check(q.shape == (n_batches, acc.voxel.shape[0]), "batch_quanta has the wrong shape")
-            keep0 = q.sum(axis=0) != 0  # nonzero integer sum over the batches
+            # A cell is kept iff ANY batch quantum is nonzero (the S3 BeamletAccumulation.from_dense
+            # rule). Never sum the int64 batches: a sum over B >= 5 batches can wrap to zero.
+            keep0 = np.any(q != 0, axis=0)
             vox = acc.voxel[keep0]
             sums = q[:, keep0].astype(np.float64) * QUANTUM_MEV
             st = reduce_batches(sums, hpb)

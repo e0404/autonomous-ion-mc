@@ -333,3 +333,62 @@ def test_inf2b_composite_identity_under_a_threshold_with_unequal_n(unequal: Resu
     lhs = ((n / n.sum()) * (kept + m.discarded_energy_mev)).sum()
     assert lhs == pytest.approx(comp, rel=1e-9)
     assert ((n / n.sum()) * kept).sum() < comp  # the dropped part is a real, non-trivial share
+
+
+def _raw_from_quanta(q: Any, b: int, hpb: int = 1) -> Any:
+    from ionmc.transport.tally import BeamletAccumulation, BeamletBalance, BeamletRaw
+
+    q = np.asarray(q, dtype=np.int64)
+    acc = BeamletAccumulation(0, np.arange(q.shape[1], dtype=np.int64), q)
+    bal = BeamletBalance(0, b * hpb, {}, (), (), {})
+    return BeamletRaw(np.zeros(1, np.int64), None, (bal,), (acc,), "g")
+
+
+def test_spa1_wrapping_batch_sum_does_not_drop_a_cell() -> None:
+    b = 5
+    # every cell below 2**62 as the tally guarantees: four times 2**62 - 1 and 4 sum to 2**64
+    cells = np.array([[(1 << 62) - 1]] * 4 + [[4]], dtype=np.int64)
+    near = np.array([[(1 << 62) - 3]] * 5, dtype=np.int64)  # near capacity, sum does not wrap
+    with np.errstate(over="ignore"):
+        assert int(cells.sum()) == 0  # the int64 sum wraps to exactly zero
+    for q in (cells, near):
+        raw = _raw_from_quanta(q, b)
+        m = InfluenceMatrix.from_accumulation(
+            raw, grid_shape=(1, 1, 1), mass_g=np.ones(1), n_batches=b, weights=[1.0]
+        )
+        assert m.nnz == 1 and m.voxel.tolist() == [0]
+        exact = math.fsum(float(x) * QUANTUM_MEV for x in q[:, 0]) / b
+        assert m.energy_mev[0] == pytest.approx(exact, rel=1e-12)
+
+
+@pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf, -1.0])
+def test_spa4_stored_weights_validated_at_assembly_and_construction(bad: float) -> None:
+    raw = _raw_from_quanta(np.ones((2, 1), dtype=np.int64), 2)
+    with pytest.raises(ValueError, match="stored weight of beamlet 0"):
+        InfluenceMatrix.from_accumulation(
+            raw, grid_shape=(1, 1, 1), mass_g=np.ones(1), n_batches=2, weights=[bad]
+        )
+    m = small()
+    ok = dataclasses.replace(m, weights=np.ones(3), weights_defined=np.ones(3, dtype=bool))
+    w = np.ones(3)
+    w[1] = bad
+    with pytest.raises(ValueError, match="stored weight of beamlet 1"):
+        dataclasses.replace(ok, weights=w)  # refused before plan_dose can see it
+    # undefined entries are not checked
+    d = np.array([True, False, True])
+    assert dataclasses.replace(ok, weights=w, weights_defined=d).weights_defined.sum() == 2
+
+
+def test_discarded_fraction_defined_must_be_finite_and_in_unit_interval() -> None:
+    m = small()
+    on = np.ones(3, dtype=bool)
+    for bad in (math.inf, 1.5, -0.1):
+        with pytest.raises(ValueError, match=r"within \[0, 1\]"):
+            dataclasses.replace(
+                m, discarded_fraction=np.full(3, bad), discarded_fraction_defined=on
+            )
+    good = dataclasses.replace(
+        m, discarded_fraction=np.array([0.0, 1.0, 0.5]), discarded_fraction_defined=on
+    )
+    assert good.discarded_fraction_defined.all()
+    assert not m.discarded_fraction_defined.any() and np.isnan(m.discarded_fraction).all()
