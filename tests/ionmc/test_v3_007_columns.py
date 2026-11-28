@@ -35,6 +35,7 @@ from ionmc.simulation import (  # noqa: E402
     ColumnSet,
     Result,
     Simulation,
+    _columns_refusals,
 )
 from ionmc.sources import Beamlet, BeamletSet, PencilBeamSource  # noqa: E402
 from ionmc.transport.tables import TransportTables  # noqa: E402
@@ -181,20 +182,23 @@ def test_inf4_allowlist_covers_every_config_field() -> None:
     ],
 )
 def test_inf4_each_diagnostic_field_is_refused(diag: DiagnosticsOptions) -> None:
-    sim = Simulation(low(n=8))
-    sim.config = dataclasses.replace(sim.config, diagnostics=diag)  # bypasses validate
-    with pytest.raises(UnsupportedCombinationError, match="DiagnosticsOptions"):
-        sim.influence_columns([0])
+    """Every DiagnosticsOptions field: refused by ``validate`` together with InfluenceOptions
+    (plan B.7, S1 clarification note) AND, independently, by the columns refusal list (so a
+    diagnostic that validate admitted could never reach the API). ``Simulation.config`` cannot
+    be reassigned to bypass validate (``test_inf4_config_reassignment_is_refused``)."""
+    c = dataclasses.replace(low(n=8), diagnostics=diag)
+    with pytest.raises(UnsupportedCombinationError):
+        Simulation(c)
+    assert any("DiagnosticsOptions." in why for why in _columns_refusals(c))
 
 
 @pytest.mark.parametrize("field", ["tallies", "lookups"])
 def test_inf4_tally_and_lookup_requests_are_refused(field: str) -> None:
-    sim = Simulation(low(n=8))
-    c = copy.copy(sim.config)
-    object.__setattr__(c, field, ("requested",))  # a nonempty request (bypasses validate)
-    sim.config = c
-    with pytest.raises(UnsupportedCombinationError, match=field):
-        sim.influence_columns([0])
+    """A nonempty tally or lookup request is outside the honoured allowlist of the columns API
+    (independently of validate, which refuses tallies and lookups with InfluenceOptions)."""
+    c = copy.copy(low(n=8))
+    object.__setattr__(c, field, ("requested",))  # a nonempty request, never validated
+    assert any(f"SimulationConfig.{field}" in why for why in _columns_refusals(c))
 
 
 def test_inf4_a_later_added_field_is_refused() -> None:
@@ -205,12 +209,37 @@ def test_inf4_a_later_added_field_is_refused() -> None:
     class Future(DiagnosticsOptions):
         future_diagnostic: bool = False
 
-    sim = Simulation(low(n=8))
-    sim.config = dataclasses.replace(sim.config, diagnostics=Future(future_diagnostic=True))
+    base = low(n=8)
+    sim = Simulation(dataclasses.replace(base, diagnostics=Future(future_diagnostic=True)))
     with pytest.raises(UnsupportedCombinationError, match="future_diagnostic"):
-        sim.influence_columns([0])
-    sim.config = dataclasses.replace(sim.config, diagnostics=Future())  # default: accepted
+        sim.influence_columns([0])  # validate knows nothing of the field; the API refuses it
+    sim = Simulation(dataclasses.replace(base, diagnostics=Future()))  # default: accepted
     assert sim.influence_columns([0]).beamlet_ids == (0,)
+
+
+def test_inf4_config_reassignment_is_refused() -> None:
+    """Codex REVIEW-14ca14e1: the columns are built from the configuration the run was validated
+    with (``effective.requested``), never from the mutable ``Simulation.config``. Reassigning
+    ``config`` to another, otherwise admissible configuration (different energies, same offsets
+    and grid) is refused before any transport; restoring the validated object works again and
+    gives the full run's columns."""
+    base = low()
+    sim = Simulation(base)
+    full = sim.run()
+    other = dataclasses.replace(
+        base,
+        source=BeamletSet(
+            PROTON,
+            tuple(dataclasses.replace(b, kinetic_energy_mev=b.kinetic_energy_mev + 5.0)
+                  for b in base.source.beamlets),  # type: ignore[union-attr]
+        ),
+    )  # fmt: skip
+    assert Simulation(other).effective is not None  # admissible on its own
+    sim.config = other
+    with pytest.raises(UnsupportedCombinationError, match="reassigned"):
+        sim.influence_columns([0])
+    sim.config = base
+    assert_columns_equal(sim.influence_columns([0, 3]), full)
 
 
 def test_inf4_allow_invalid_result_is_refused() -> None:

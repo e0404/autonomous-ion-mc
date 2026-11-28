@@ -838,6 +838,7 @@ class Simulation:
         t0 = time.perf_counter()
         self.config = config
         self.effective: EffectiveConfig = validate(config)
+        self._validated_config = config  # the object validate() saw (reassignment guard)
         # requested -> effective reconciliation (decision 0045 section 4): raises before transport;
         # kept here (not a Result field); results.save recomputes it from the persisted blocks
         self.resolutions: tuple[contract.Resolution, ...] = contract.reconcile(
@@ -886,7 +887,13 @@ class Simulation:
         ``InfluenceOptions``, for any diagnostic/tally request, ``allow_invalid_result`` and an
         invalid subset; raises ``TransportLimitError`` unconditionally if any invalidating counter
         is nonzero."""
-        cfg = self.config
+        if self.config is not self._validated_config:
+            raise UnsupportedCombinationError(
+                "influence_columns refused: Simulation.config was reassigned after validation "
+                "(the columns must come from the configuration the run was validated with); "
+                "create a new Simulation for another configuration"
+            )
+        cfg = self.effective.requested  # the validated configuration, not the mutable attribute
         why = _columns_refusals(cfg)
         if why:
             raise UnsupportedCombinationError("influence_columns refused: " + "; ".join(why))

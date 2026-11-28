@@ -1,7 +1,9 @@
 # Results format reference
 
-Schema `ionmc.result`, version `1.0`, kind `transport`. A reader accepts exactly the versions it
-knows; a MINOR change adds optional blocks and a MAJOR change breaks the format. The constants
+Schema `ionmc.result`. The writer emits version `1.1` for every run since V3-007 (kind `transport`, or
+`influence` for a beamlet run with influence options); version `1.0` bundles written by V3-006 stay
+readable and strict. A reader accepts exactly the versions it knows; a MINOR change adds optional
+blocks and a MAJOR change breaks the format. The constants
 below are those of `ionmc.results`; the documentation test `tests/ionmc/test_v3_006_docs.py`
 checks this page against them. See the [overview](index.md) for the concepts.
 
