@@ -41,7 +41,7 @@ inf7_run.py host --part <N> --out validation/generated/inf7-hr --cache-dir /work
 | `host-summary-part1.json`, `host-summary-part2.json`, `host-summary-part3.json` | every expected row of each part with its outcome (fail-closed aggregation) | PASS ×3 |
 | `vc-predictions.json` | the V3-013 prediction re-derivation on the host (`steps_v13.py predict`): differs from the committed file only in the `src/ionmc` tree pin (→ 3845bd83); every value, identity and table hash unchanged (dated note in `validation/plans/v3-013-acceptance.md`) | recorded |
 | `attempt-1-part2-dc6c8809/` | the failed first part-2 run (host summary, pytest records, `logs/mem1-cuda.log` with the traceback) | preserved FAIL |
-| `host-records/` | the five signed host-runner records | — |
+| `host-records/` | the five signed host-runner records and, per run, `<run id>.output-manifest.json`: the list of every published output file with its sha256 (the bundles themselves are not committed, REG-4); the digest recomputed from the list by the runner's rule equals the signed `output_manifest_sha256`, and every committed file of this directory is byte-identical to its entry (`tests/ionmc/test_v3_007_evidence.py`) | — |
 
 ### PERF measurements (RTX A6000, warp-cuda float32, 3 repeats per mode; wall = external process wall)
 

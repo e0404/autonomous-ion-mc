@@ -712,7 +712,7 @@ names these pointers explicitly; the first attempt's FAIL record is preserved in
   `validation/results/results-format/v3-007/`, READMEs `README.md` (LV) and `hr/README.md` (HR); no criterion, tolerance or
   row definition changed after a result was observed). Commits and Codex review ids of S8: driver 9ddf795d, fixes
   0fca7598 (REVIEW-9f9c3f45), d2425c43 (REVIEW-d047b379), dc6c8809 (REVIEW-f5eede07), 7b79878d (driver path bug, no
-  review). CI rows (S1 to S7): CI run at 7b79878d green (the orchestrator verifies this before the evidence commit).
+  review). CI rows (S1 to S7): the GitHub CI tests job was green at every pushed head up to 0fca7598 (run 46189403978, tests 16 min 49 s; d2425c43 and 7b79878d were superseded by the next push while their tests jobs ran); the run at the evidence head is cited in the merge record of PR #96.
   LV tier at the clean commit dc6c8809 (`package_tree_oid` 3845bd83 in every summary; earlier sets at 0fca7598 and
   d2425c43 superseded, every row PASS): RUN-r0, r1, r2 (`lv/r{0,1,2}k0.summary.json`) PASS x3; PER-2
   (`lv/clean-process-r{0,1,2}k0.json`) PASS x3; CLI-5-LV and PAR-1-LV (`lv/compare-lv.json`, max |z| 0.97 <= 4) PASS,

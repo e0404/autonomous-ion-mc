@@ -1,0 +1,15 @@
+{
+ "entries": {
+  "validation/generated/inf7-hr/host-summary-part2.json": "bfdf7f35866ffa885be36ccced7544fce4c253d5315bf025734bad722b33cd6a",
+  "validation/generated/inf7-hr/logs/mem1-cuda.log": "3d3cf7638f8d5c9164e133b84d760b48e0a73d43f12e731252ba4d61aa5a6217",
+  "validation/generated/inf7-hr/logs/pytest-A9_HR.log": "cd2e71415513e1a8c05f109b125a73ecdefbfc3f3dad54719b77530496df0f59",
+  "validation/generated/inf7-hr/logs/pytest-CAP_1_HR.log": "c42816f40ed368cc7418f2abbff0d78eef43850b7b0dcdb2277c5c618129cc21",
+  "validation/generated/inf7-hr/logs/pytest-REG_1_HR.log": "a9863eb2b6feea7c33ec3825e1019e579bf90ebb19fce0efa24194d098a123db",
+  "validation/generated/inf7-hr/pytest-A9-HR.json": "e9a99ea9f34f239060453fc6d713ff89fcdd89189b9cc926047cbfb976cdb888",
+  "validation/generated/inf7-hr/pytest-CAP-1-HR.json": "cdf350c4d0e4d450a152a1e755bd03936bfe19d30e820787d0e9ae9db4fe1489",
+  "validation/generated/inf7-hr/pytest-REG-1-HR.json": "101f6910f808f86bf96126453bc299954be91664ad27fb3d753eeec3b0d0ea9f"
+ },
+ "output_manifest_sha256": "b0f42ac43facdafbbddb19147179e75a4056a4a7e50651b79cfe65aebd91742d",
+ "rule": "host_runner.output_manifest_sha256: sha256 over the lines f'{relative path}\\0{file sha256}\\n' of every regular file of the run's outputs, sorted as paths (componentwise, as pathlib sorts), relative paths under validation/generated/ and benchmarks/generated/; the published bundles are not committed (REG-4), only this entry list",
+ "run_id": "RUN-20261128T215257Z-ddd3488c"
+}
