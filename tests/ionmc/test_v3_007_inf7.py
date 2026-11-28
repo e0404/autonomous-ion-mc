@@ -9,6 +9,7 @@ import json
 import math
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -226,6 +227,30 @@ def test_mem1_child_on_warp_cpu(tmp_path: Path) -> None:
     assert drv._mem1_child("warp-cpu", tmp_path / "mem1.json", cache) == 0
     rec = json.loads((tmp_path / "mem1.json").read_text(encoding="utf-8"))
     assert rec["verdict"] == "PASS" and [g["g"] for g in rec["groups"]] == [1, 2, 4]
+
+
+def test_mem1_child_argv_is_absolute_and_runs_from_the_out_cwd(tmp_path: Path) -> None:
+    """HR part-2 path bug of RUN-20261128T215257Z-ddd3488c: the child runs with the out directory
+    as cwd, so a relative --out resolved twice. The argv now carries absolute paths and the record
+    is written where the parent expects it, also for a RELATIVE out from another cwd."""
+    out = tmp_path / "inf7-hr"
+    out.mkdir()
+    cache = Path(os.environ.get("IONMC_CACHE_DIR", str(tmp_path)))
+    mem, argv = drv.mem1_child_argv(out, cache, "warp-cpu")
+    assert mem.is_absolute() and Path(argv[argv.index("--out") + 1]).is_absolute()
+    assert Path(argv[argv.index("--cache-dir") + 1]).is_absolute()
+    # the same call with a relative out (as the host driver passes it) from a different cwd
+    cwd = os.getcwd()
+    os.chdir(tmp_path)
+    try:
+        mem2, argv2 = drv.mem1_child_argv(Path("inf7-hr"), cache, "warp-cpu")
+    finally:
+        os.chdir(cwd)
+    assert mem2 == mem and argv2[argv2.index("--out") + 1] == str(mem)
+    code, _ = subprocess.run(argv2, cwd=out, capture_output=True, text=True).returncode, None
+    assert code == 0, "mem1 child failed"
+    rec = json.loads(mem.read_text(encoding="utf-8"))
+    assert rec["verdict"] == "PASS" and rec["backend"] == "warp-cpu"
 
 
 # ---- S8 fix 1: sparse pointers, PAR-3 quanta, PERF metrics, host fail-closed, A9 persisted ----

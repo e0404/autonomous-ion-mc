@@ -608,6 +608,16 @@ def cmd_clean_process(bundle: Path, out: Path | None = None, timeout: float = 18
 # MEM-1 on a device (HR) and PERF
 
 
+def mem1_child_argv(out: Path, cache_dir: Path, backend: str) -> tuple[Path, list[str]]:
+    """The MEM-1 child command. The child runs with ``out`` as its working directory, so every
+    path it receives is ABSOLUTE (the V3-006 cwd lesson; the first HR part-2 attempt at dc6c8809,
+    RUN-20261128T215257Z-ddd3488c, crashed writing a relative record path from that cwd)."""
+    mem = (out / f"mem1-{backend}.json").resolve()
+    argv = [sys.executable, str(Path(__file__).resolve()), "_mem1-child", "--backend", backend,
+            "--out", str(mem), "--cache-dir", str(cache_dir.resolve())]  # fmt: skip
+    return mem, argv
+
+
 def _mem1_child(backend: str, out: Path, cache_dir: Path) -> int:
     """The allocation audit of row MEM-1 on ``backend`` (tiny R-INF, G in {1, 2, J})."""
     from ionmc import configio
@@ -634,6 +644,7 @@ def _mem1_child(backend: str, out: Path, cache_dir: Path) -> int:
         rows.append({"g": g, "peak_bytes": int(rec.peak_bytes), "estimate_bytes": int(est),
                      "ok": bool(rec.peak_bytes <= est <= 1.5 * rec.peak_bytes)})  # fmt: skip
     ok = all(r["ok"] for r in rows)
+    out.parent.mkdir(parents=True, exist_ok=True)  # the record path is absolute (mem1_child_argv)
     o6._dump(out, {"backend": backend, "groups": rows, "verdict": "PASS" if ok else "FAIL"})
     return 0 if ok else 1
 
@@ -1043,13 +1054,10 @@ def host_part2(out: Path, cache_dir: Path, rows: dict[str, dict[str, Any]]) -> d
     _row(rows, "A9-HR", a9)
 
     def mem1() -> tuple[bool, dict[str, Any]]:
-        mem = out / "mem1-warp-cuda.json"
-        code, _ = o6._child(
-            [sys.executable, str(Path(__file__).resolve()), "_mem1-child", "--backend",
-             "warp-cuda", "--out", str(mem), "--cache-dir", str(cache_dir)], out, out, cache_dir,
-            1800, "mem1-cuda.log")  # fmt: skip
+        mem, argv = mem1_child_argv(out, cache_dir, "warp-cuda")
+        code, _ = o6._child(argv, out, out, cache_dir, 1800, "mem1-cuda.log")
         o6._result("MEM-1-HR", code == 0, mem)
-        return code == 0, {"exit_code": code}
+        return code == 0, {"exit_code": code, "record": mem.name}  # name only (no path, P)
 
     _row(rows, "MEM-1-HR", mem1)
     return {}
