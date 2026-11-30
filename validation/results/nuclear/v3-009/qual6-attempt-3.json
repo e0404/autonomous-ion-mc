@@ -1,8 +1,8 @@
 {
  "date": "2026-11-30",
- "computed_at_head": "b0fa134ff45d3e87c53f99a980faaf5f47a333a4",
- "src_ionmc_tree": "bbe4c8475687fe1cb100e72697a4da2e1972ba6b",
- "module_sha256": "badf4acb40dd975bfffc5ccbb2ff6582d59d52dbd024b7ca20cdf029e1b37a3d",
+ "computed_at_head": "3b68fac0205378f2fa5d1f0c5299065937a51c22",
+ "src_ionmc_tree": "9d5421ebb5ee77f461fab75f7b914dff033927d4",
+ "module_sha256": "f4033ae5481e9eaa49e11bc0139a5814dfbd419159dfa9fedfa49bb5e9e26e38",
  "ion_xs_sha256": "1454ca3286f3d2192416612320527b87e93791e874df16d29d32e9c7cc8bce47",
  "ame2020_source": {
   "id": "ame2020-mass",
