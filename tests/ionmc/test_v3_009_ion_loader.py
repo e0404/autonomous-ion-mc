@@ -55,7 +55,11 @@ def good(tmp_path_factory: pytest.TempPathFactory) -> tuple[Any, Any, Path]:
 
 
 def _reseal(
-    good: tuple[Any, Any, Path], tag: str, mutate: Any = None, drop: tuple[str, ...] = ()
+    good: tuple[Any, Any, Path],
+    tag: str,
+    mutate: Any = None,
+    drop: tuple[str, ...] = (),
+    sync_manifest: bool = False,
 ) -> str:
     w, res, tmp = good
     with np.load(io.BytesIO(res.npz_path.read_bytes()), allow_pickle=False) as z:
@@ -68,6 +72,8 @@ def _reseal(
     sha = write_npz_deterministic(tmp_npz, arrays)
     info = json.loads(res.json_path.read_text())
     info["npz_sha256"] = sha
+    if sync_manifest:  # the manifest follows the arrays: only the canonical schema can refuse
+        info["npz_arrays"] = {k: [list(v.shape), str(v.dtype)] for k, v in sorted(arrays.items())}
     info["table_id"] = compute_table_id(info)
     tid = info["table_id"]
     (out / f"nuclear-ion-{tid}.npz").write_bytes(tmp_npz.read_bytes())
@@ -123,7 +129,7 @@ def test_good_table_loads_and_every_malformed_bundle_is_refused(
         ("cdf", _non_monotone, (), "not monotone"),
         ("partition", _non_conserving, (), "conserve Z and A"),
         ("flag", _flag_two, (), "integers 0 or 1"),
-        ("dtype", _wrong_dtype, (), "differ from the manifest"),
+        ("dtype", _wrong_dtype, (), "canonical"),
         ("missing", None, ("z1_grid",), "names differ"),
         ("identity", _broken_identity, (), "sum of the retained"),
         ("nan", _non_finite, (), "not finite"),
@@ -146,3 +152,29 @@ def test_z1_sigma_r_is_linear_in_ln_e(good: tuple[Any, Any, Path]) -> None:
     lin = vals[i] + (e - g[i]) / (g[i + 1] - g[i]) * (vals[i + 1] - vals[i])
     assert abs(got - ref) <= 1e-12 * max(abs(ref), 1.0)
     assert abs(got - lin) > 1e-6 * max(abs(ref), 1.0)
+
+
+def _extra_array(a: dict[str, Any]) -> None:
+    a["unknown_extra"] = np.zeros(3)
+
+
+def _other_cdf(a: dict[str, Any]) -> None:
+    p, t, g, c = _live(a)
+    n = a["chan_cdf"].shape[-1]
+    a["chan_cdf"][p, t, g, :] = np.linspace(0.1, 1.0, n)  # monotone, ends at 1, wrong shape
+
+
+def test_canonical_schema_and_cdf_consistency_with_resealed_manifest(
+    good: tuple[Any, Any, Path],
+) -> None:
+    cases: list[tuple[str, Any, tuple[str, ...], str]] = [
+        ("noz1", None, ("z1_grid",), "canonical schema"),
+        ("extra", _extra_array, (), "canonical schema"),
+        ("othercdf", _other_cdf, (), "cdf inconsistent with chan_sigma_mb|chan_cdf inconsistent"),
+    ]
+    for tag, mut, drop, why in cases:
+        tid = _reseal(good, tag, mut, drop, sync_manifest=True)
+        with pytest.raises(NuclearTableStaleError, match=why):
+            _load(good, tag, tid)
+    tid = _reseal(good, "okfull", sync_manifest=True)  # control: a synced reseal loads
+    assert _load(good, "okfull", tid).table_id == tid

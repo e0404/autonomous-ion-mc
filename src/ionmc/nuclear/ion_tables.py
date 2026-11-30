@@ -21,7 +21,9 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+from collections.abc import Mapping
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 import numpy as np
@@ -33,12 +35,38 @@ from ionmc.data.registry import DATASETS
 from ionmc.errors import UnsupportedCombinationError
 from ionmc.nuclear.build import table_id as compute_table_id
 from ionmc.nuclear.ion_build import BUILDER_VERSION, QUALIFICATION_FIELDS, SCHEMA
+from ionmc.nuclear.ion_calibration import NDZ
+from ionmc.nuclear.ion_partition import N_CAND
 from ionmc.nuclear.tables import (
     NuclearTableMissingError,
     NuclearTablePinError,
     NuclearTableStaleError,
     NuclearTableUnqualifiedError,
 )
+
+ARRAY_SCHEMA: Mapping[str, tuple[tuple[int | str, ...], str]] = MappingProxyType(
+    {
+        "grid_e_per_u": (("G",), "float64"),
+        "sigma_r_mb": (("P", "T", "G"), "float64"),
+        "dropped_sigma_mb": (("P", "T", "G"), "float64"),
+        "unregistered_dropped_mb": (("P", "T", "G"), "float64"),
+        "sigma_eff_mb": (("P", "T", "G"), "float64"),
+        "n_r": (("P", "T", "G"), "float64"),
+        "chan_za": (("P", "C", 2), "int16"),
+        "chan_origin": (("P", "C", 2), "int16"),
+        "chan_sigma_mb": (("P", "T", "G", "C"), "float64"),
+        "chan_cdf": (("P", "T", "G", "C"), "float64"),
+        "part_counts": (("P", "T", "G", "C", N_CAND, 6), "int16"),
+        "part_w": (("P", "T", "G", "C", N_CAND), "float64"),
+        "calib_factor": (("P", "T", NDZ), "float64"),
+        "z1_grid": (("Z",), "float64"),
+        "z1_sigma_r_mb": ((3, "T", "Z"), "float64"),
+        "qualification": ((len(QUALIFICATION_FIELDS),), "int8"),
+    }
+)
+"""Canonical array schema of a nuclear-ion table: name -> (shape rule, dtype).  Symbols: P
+projectiles, T elements, G energy nodes, C channels, Z the Z = 1 grid; every name is required and
+no other name is allowed."""
 
 
 def _validate_arrays(table_id: str, info: dict[str, Any], arrays: dict[str, NDArray[Any]]) -> None:
@@ -50,9 +78,24 @@ def _validate_arrays(table_id: str, info: dict[str, Any], arrays: dict[str, NDAr
     def bad(msg: str) -> NuclearTableStaleError:
         return NuclearTableStaleError(f"nuclear-ion table {table_id}: {msg}")
 
+    if set(arrays) != set(ARRAY_SCHEMA):
+        diff = sorted(set(arrays) ^ set(ARRAY_SCHEMA))
+        raise bad(f"array names differ from the canonical schema ({diff})")
+    dims = {
+        "P": len(info["projectiles"]),
+        "T": len(info["elements"]),
+        "G": arrays["grid_e_per_u"].shape[0],
+        "C": arrays["chan_za"].shape[1] if arrays["chan_za"].ndim == 3 else -1,
+        "Z": arrays["z1_grid"].shape[0],
+    }
+    for name, (rule, dtype) in ARRAY_SCHEMA.items():
+        want = tuple(dims[d] if isinstance(d, str) else d for d in rule)
+        if arrays[name].shape != want or str(arrays[name].dtype) != dtype:
+            got = f"{arrays[name].shape}/{arrays[name].dtype}"
+            raise bad(f"array {name}: {got} != canonical {want}/{dtype}")
     man = info.get("npz_arrays")
-    if not isinstance(man, dict) or set(man) != set(arrays):
-        raise bad(f"array names differ from the manifest ({sorted(set(arrays) ^ set(man or {}))})")
+    if not isinstance(man, dict) or set(man) != set(ARRAY_SCHEMA):
+        raise bad("the sidecar manifest npz_arrays differs from the canonical array set")
     for name, (shape, dtype) in man.items():
         a = arrays[name]
         if list(a.shape) != list(shape) or str(a.dtype) != dtype:
@@ -77,6 +120,10 @@ def _validate_arrays(table_id: str, info: dict[str, Any], arrays: dict[str, NDAr
         raise bad("a channel CDF is not monotone non-decreasing")
     last = cdf[..., -1]
     zero_row = np.all(cdf == 0.0, axis=-1)
+    live_rows = eff > 0.0
+    derived = np.cumsum(sig, axis=-1) / np.where(live_rows, eff, 1.0)[..., None]
+    if np.any(live_rows[..., None] & (np.abs(cdf - derived) > 1e-12)):
+        raise bad("chan_cdf inconsistent with chan_sigma_mb (cumsum / sigma_eff)")
     off = np.abs(last - 1.0) > 1e-12
     if np.any((eff > 0.0) & off) or np.any((eff <= 0.0) & ~zero_row & off):
         raise bad("a CDF row does not end at 1")
