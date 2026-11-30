@@ -225,6 +225,14 @@ def _registered_bethe(ls: str) -> BetheStoppingSource:
 
 BETHE_V2_ID = "bethe-ionmc-v2"  # same implementation as v1, wider species domain (0047)
 
+
+def _registered_bethe_v2() -> BetheStoppingSource:
+    """Same numerics as v1; ``name = "bethe-ionmc-v2"`` gives the instance (its spec's
+    ``source_name`` and its tables' ``model_id`` metadata) an identity that :func:`spec_of` and
+    ``table_model_id`` resolve to v2, not to v1."""
+    return BetheStoppingSource(options=BetheOptions(ls="off"), name=BETHE_V2_ID)
+
+
 _LS_IDS = {
     "bethe-ionmc-v1": "off",
     "bethe-ionmc-v1+ls-eff": "eff",
@@ -371,7 +379,7 @@ _NISTSTAR_SNAP = snapshot(NistStarStoppingSource)
 
 _REGISTRY: dict[str, StoppingModelSpec] = {
     **{mid: _bethe_spec(mid, "1", _registered_bethe(ls), "0044") for mid, ls in _LS_IDS.items()},
-    BETHE_V2_ID: _bethe_spec(BETHE_V2_ID, "2", _registered_bethe("off"), "0047", _BETHE_V2_SPECIES),
+    BETHE_V2_ID: _bethe_spec(BETHE_V2_ID, "2", _registered_bethe_v2(), "0047", _BETHE_V2_SPECIES),
     NIST_MODEL_ID: registered_nist_spec(),
     ICRU_MODEL_ID: registered_icru_spec(),
 }
@@ -410,7 +418,7 @@ def resolve(model_id: str, *, cache_dir: str | None = None) -> StoppingSource:
     if model_id in _FACTORIES:
         return _FACTORIES[model_id]()
     if model_id == BETHE_V2_ID:
-        return _registered_bethe("off")
+        return _registered_bethe_v2()
     if model_id not in _LS_IDS:
         raise ValueError(f"stopping model {model_id!r} is registered without a constructor")
     return _registered_bethe(_LS_IDS[model_id])
@@ -667,6 +675,8 @@ def spec_of(source: StoppingSource) -> tuple[str, StoppingModelSpec]:
             f"{type(source).__module__}.{type(source).__qualname__}"
         )
     candidate = _bethe_spec(UNREGISTERED_ID, "1", source, "user")
+    if candidate.options["source_name"] == BETHE_V2_ID:  # the identity field selects the v2 domain
+        candidate = replace(candidate, domain=STOPPING_MODELS[BETHE_V2_ID].domain)
     if _pristine(source, BetheStoppingSource, _BETHE_SNAP) and _bethe_exact(source):
         for model_id, spec in STOPPING_MODELS.items():
             if _structure(spec) == _structure(candidate):

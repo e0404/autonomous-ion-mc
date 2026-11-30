@@ -181,12 +181,14 @@ def test_evidence_registry_is_separate_keyed_by_spec_hash_and_initial() -> None:
 
 def test_spec_of_round_trip_for_every_registered_model() -> None:
     for mid, spec in STOPPING_MODELS.items():
-        if (
-            mid not in REGISTERED_S1
+        if mid not in (
+            *REGISTERED_S1,
+            "bethe-ionmc-v2",
         ):  # tabulated models: cache-dependent, tests/ionmc/test_stopping_*_model.py
             continue
         got_id, got_spec = spec_of(resolve(mid))
-        assert got_id == mid and got_spec == spec and got_spec.decision == "0044"
+        assert got_id == mid and got_spec == spec
+        assert got_spec.decision == ("0047" if mid == "bethe-ionmc-v2" else "0044")
 
 
 def test_id_user_modified_sources_are_unregistered_with_complete_options() -> None:

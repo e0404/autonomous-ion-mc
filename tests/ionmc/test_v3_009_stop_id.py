@@ -42,3 +42,35 @@ def test_v2_equals_v1_bitwise_on_v1_species(species: str) -> None:
     for f in ("stopping_at", "range_at"):
         a, b = getattr(t1, f)(e), getattr(t2, f)(e)
         assert a.view(np.uint64).tolist() == b.view(np.uint64).tolist()
+
+
+def test_v2_has_its_own_observable_identity() -> None:
+    """Row STOP-ID (Codex REVIEW-b22447ab): spec_of / table_model_id / public config say v2."""
+    from ionmc.config import PhysicsOptions, RunOptions, SimulationConfig, validate
+    from ionmc.geometry import BoxPhantom
+    from ionmc.physics.projectiles import ALPHA, CARBON12, PROTON
+    from ionmc.physics.stopping_selection import table_model_id
+    from ionmc.scoring import ScoringGrid
+    from ionmc.sources import PencilBeamSource
+    from ionmc.transport.tables import TransportTables
+
+    v2 = sm.resolve("bethe-ionmc-v2")
+    got_id, got_spec = sm.spec_of(v2)
+    assert got_id == "bethe-ionmc-v2" and got_spec == sm.STOPPING_MODELS["bethe-ionmc-v2"]
+    assert sm.spec_of(sm.resolve("bethe-ionmc-v1"))[0] == "bethe-ionmc-v1"
+    for proj in (PROTON, ALPHA, CARBON12):
+        for mid in ("bethe-ionmc-v1", "bethe-ionmc-v2"):
+            tab = TransportTables.from_stopping_tables(
+                [sm.resolve(mid).table(WATER, proj)], projectile=proj
+            )
+            assert table_model_id(tab.identity[0], proj) == mid
+    cfg = SimulationConfig(
+        source=PencilBeamSource(ALPHA, (0.0, 0.0, 0.0), (0.0, 0.0, 1.0), 400.0, 0.0, 0.0),
+        geometry=BoxPhantom((-10.0, -10.0, 0.0), (20.0, 20.0, 40.0), WATER),
+        scoring=(ScoringGrid((-10.0, -10.0, 0.0), (2.0, 2.0, 2.0), (10, 10, 20)),),
+        physics=PhysicsOptions(nuclear=False, stopping_model="bethe-ionmc-v2"),
+        run=RunOptions(backend="python", precision="float64", seed=1, n_histories=2, n_batches=2),
+    )
+    blk = validate(cfg).summary()["stopping"]
+    assert blk["model_id_requested"] == blk["model_id_effective"] == "bethe-ionmc-v2"
+    assert blk["spec_sha256"] == sm.spec_sha256(sm.STOPPING_MODELS["bethe-ionmc-v2"])

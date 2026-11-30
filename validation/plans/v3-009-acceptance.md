@@ -357,7 +357,7 @@ Through the reference-data roles (`acquire_reference_data`, `assign_reference_da
 
 - 2026-11-30 (S2a clarification, orchestrator, before any result; recorded at the S2a commit): (1) QUAL-1: 12C+H
   400 MeV/u is already one of the 26 S0-fix-2 points (12C on H at 100/200/400), so the A-1 additions are 12C+H 300,
-  16O+H 300, 7Li+H 200 and 11B+H 200 MeV/u (31 distinct points; the test asserts rel. diff ≤ 1e-10 at every one).
+  16O+H 300, 7Li+H 200 and 11B+H 200 MeV/u (30 distinct points, as the test asserts; rel. diff ≤ 1e-10 at every one).
   (2) The "> 0 and continuous on 10–500 MeV/u" check of σ_R(species + H) holds for every supported Z ≥ 3 species;
   for 3He and 4He on H the TP-1999 R_c barrier (R_c = 21 and 27) makes σ_R = 0 below about 17 and 22 MeV/u, a
   near-threshold feature of the printed formula (the physical breakup thresholds lie in that region), so the
