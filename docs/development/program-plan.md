@@ -73,6 +73,15 @@ summary).
   recurring theme was that every quoted number must be reproducible from
   committed scripts and archived raw outputs at a clean SHA.
 
+- 2026-11-28, V3-007 merged as `7ecce78a` (PR #96; Codex REVIEW-01d32a15 at 09abacd2, VAL-20261128-223344-340E41,
+  CI run 46197283354): beamlet-resolved transport, sparse dose influence matrices (CSC, lossless at tau = 0, discarded
+  accounting), per-beamlet uncertainty, persisted influence bundles (result schema 1.1, written for every run), spot
+  files, `ionmc run` beamlet reports, LV evidence at dc6c8809 and HR evidence at 7b79878d (five signed host-runner
+  records); two driver failures preserved. M1 is NOT declared: nuclear interactions run on the python backend only
+  (V3-005B deferred by the operator) and ion nuclear physics is not implemented (V3-009). The develop commit subject
+  carries the S0 draft marker (integration tooling cannot retitle a PR; intervention IR-20261128-224507-47EB3C, answered
+  2026-11-30: accepted as a historical metadata artifact). Not a clinical claim.
+
 Dated note (2026-11-25): V3-007 started; its acceptance plan (`validation/plans/v3-007-acceptance.md`) and decision
 0046 are frozen at the S0 commit. M1 will not be declared reached by V3-007 alone: the M1 wording is end-to-end
 beamlet/influence runs on three backends with electromagnetic physics, with nuclear interactions on the python backend

@@ -287,3 +287,10 @@ is carried by the schema-1.1 tolerance `max(1e-9, S c (2 n_p + m) 2^-24)`. PERF 
 targets: the CUDA kernel time is about 1 s of a 12 s wall at B = 20 (100 beamlets x 10 000 histories), the wall is
 dominated by host work (sparsification, assembly, `save`), the sequential mode G = 1 doubles the kernel time at an equal
 wall, and the wall scales with B through the persisted batch arrays (4.7 s at B = 2, 18.8 s at B = 40). Not a clinical claim.
+
+Integration (recorded 2026-11-30): merged into `v3/develop` as 7ecce78a on 2026-11-28 (PR #96 at 09abacd2; CI run
+46197283354). The develop commit subject carries the S0 draft marker, an artefact of the integration tooling (the PR
+title is the squash subject and cannot be edited by the agent); intervention IR-20261128-224507-47EB3C, answered by
+the operator on 2026-11-30, accepts the subject as a historical metadata artifact and preserves the history. The
+species axis of the influence accumulators stays reserved for V3-009 (own memory rule, MINOR schema bump). Not a
+clinical claim.
