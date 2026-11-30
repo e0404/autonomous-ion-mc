@@ -63,6 +63,7 @@ def _tables(source: BetheStoppingSource, name: str) -> TransportTables:
 def test_registry_holds_the_s1_models_only_and_is_immutable() -> None:
     assert tuple(STOPPING_MODELS) == (
         *REGISTERED_S1,
+        "bethe-ionmc-v2",  # V3-009 S2a (decision 0047)
         "nist-pstar-astar-water-2005",  # S3
         "icru90-water-v1",  # S4
     )
@@ -157,6 +158,7 @@ def test_evidence_registry_is_separate_keyed_by_spec_hash_and_initial() -> None:
         "bethe-ionmc-v1": "as-graded:0043",
         "bethe-ionmc-v1+ls-eff": "unvalidated",
         "bethe-ionmc-v1+ls-bare_mixed": "unvalidated",
+        "bethe-ionmc-v2": "unvalidated",
         "nist-pstar-astar-water-2005": "consistency-only",
         "icru90-water-v1": "consistency-only",
     }

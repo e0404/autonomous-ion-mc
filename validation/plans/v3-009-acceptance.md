@@ -21,7 +21,7 @@ V3-009 may move a row to "implemented" only; never "evidenced"/"satisfied" witho
 | V2-ION | S-PHYS-HELIUM/CARBON/OXYGEN/LET | carbon/oxygen nuclear interactions, attenuation, fragmentation, secondary ions, distal fragment dose; mixed-field LET | as above + LET-1..LET-5 | measured class (V3-010); independent mixed-field LET reference |
 | S-PHYS-OXYGEN | — | declared domain 16O at 100–430 MeV/u in the 0047 §14 support matrix (python, `bethe-ionmc-v2`; gating evidence on water, tissue `theory-only`); O-RANGE, O-ATT, O-BUILD, O-DIST, O-LET, O-THIN | each O-row PASS; out-of-domain fails closed (CAP-3) | tissue evidence; measured data |
 | V1-MUST-015 LET scoring | S-PHYS-LET | mixed-field LET as species-partial recombination | LET-1..LET-5 | independent mixed-field reference |
-| V2-OUTPUT / V2-CAP | S-PROV-OUTPUT / S-CAP-CONTRACT | schema 1.2; ion × nuclear in the contract sweep | PER-12, CAP-1..CAP-6 | qualification |
+| V2-OUTPUT / V2-CAP | S-PROV-OUTPUT / S-CAP-CONTRACT | schema 1.2; ion × nuclear in the contract sweep | PER-12, CAP-1..CAP-11 | qualification |
 
 Python-only declaration (D7): every V3-009 nuclear capability exists on the python reference backend only; the
 ledger notes say so.
@@ -355,4 +355,16 @@ Through the reference-data roles (`acquire_reference_data`, `assign_reference_da
   are density-independent, and CAP-9 adds the factor-2 density-scaling test with a nominal-density negative control.
   Decision 0047 edits are in place; its frozen text is this commit.
 
-Not a clinical claim.
+- 2026-11-30 (S2a clarification, orchestrator, before any result; recorded at the S2a commit): (1) QUAL-1: 12C+H
+  400 MeV/u is already one of the 26 S0-fix-2 points (12C on H at 100/200/400), so the A-1 additions are 12C+H 300,
+  16O+H 300, 7Li+H 200 and 11B+H 200 MeV/u (31 distinct points; the test asserts rel. diff ≤ 1e-10 at every one).
+  (2) The "> 0 and continuous on 10–500 MeV/u" check of σ_R(species + H) holds for every supported Z ≥ 3 species;
+  for 3He and 4He on H the TP-1999 R_c barrier (R_c = 21 and 27) makes σ_R = 0 below about 17 and 22 MeV/u, a
+  near-threshold feature of the printed formula (the physical breakup thresholds lie in that region), so the
+  positivity/continuity check for 3He and 4He on H applies at ≥ 50 MeV/u and the zero region is recorded; this is a
+  clarification of the row, not a tolerance change. (3) ENG choices recorded in the module docstring of
+  `src/ionmc/nuclear/ion_xs.py`: after the A-1 role swap `e_per_u` is the lighter partner's kinetic energy per
+  nucleon in the heavier partner's rest frame (equal velocity; E_cm from that pair; the difference to the heavy-beam
+  E_cm is the mass-per-nucleon difference, below 1 %), which makes σ_R(P, T) = σ_R(T, P) bitwise; the Coulomb
+  factor (1 − R_c B/E_cm) is clamped at 0 (two negative factors would otherwise give a spurious positive σ_R near
+  1 MeV/u). Not a clinical claim.

@@ -44,6 +44,9 @@ USE_ROLES = ("construction-permitted", "evaluation-only", "lineage-only")
 KINDS = ("analytic", "tabulated")
 
 _BETHE_SPECIES = ("proton", "deuteron", "alpha", "carbon12", "oxygen16")
+# bethe-ionmc-v2 (decision 0047 section 8): the v1 species plus the Z = 1 and Z = 2 secondaries.
+# The Li...O fragment species are appended in V3-009 step S2c, which extends this tuple then.
+_BETHE_V2_SPECIES = _BETHE_SPECIES + ("triton", "helium3")
 MATERIAL_RULE_ANY = "any ionmc.materials material (evidence: liquid water only)"
 MATERIAL_RULE_WATER = "structural liquid water (composition and density, not the name)"
 _BETHE_MATERIAL_RULE = MATERIAL_RULE_ANY
@@ -184,18 +187,24 @@ def _bethe_options(source: BetheStoppingSource) -> dict[str, Any]:
     }
 
 
-def _bethe_domain(source: BetheStoppingSource) -> StoppingDomain:
+def _bethe_domain(
+    source: BetheStoppingSource, species: tuple[str, ...] = _BETHE_SPECIES
+) -> StoppingDomain:
     lo, hi = float(source.e_min_per_u), float(source.e_max_per_u)
     return StoppingDomain(
-        frozenset(_BETHE_SPECIES),
+        frozenset(species),
         _BETHE_MATERIAL_RULE,
-        {s: lo for s in _BETHE_SPECIES},
-        {s: hi for s in _BETHE_SPECIES},
+        {s: lo for s in species},
+        {s: hi for s in species},
     )
 
 
 def _bethe_spec(
-    model_id: str, version: str, source: BetheStoppingSource, decision: str
+    model_id: str,
+    version: str,
+    source: BetheStoppingSource,
+    decision: str,
+    species: tuple[str, ...] = _BETHE_SPECIES,
 ) -> StoppingModelSpec:
     return StoppingModelSpec(
         model_id,
@@ -205,7 +214,7 @@ def _bethe_spec(
         _BETHE_INTERPOLATION,
         _BETHE_RANGE_START,
         (),
-        _bethe_domain(source),
+        _bethe_domain(source, species),
         decision,
     )
 
@@ -213,6 +222,8 @@ def _bethe_spec(
 def _registered_bethe(ls: str) -> BetheStoppingSource:
     return BetheStoppingSource(options=BetheOptions(ls=ls))
 
+
+BETHE_V2_ID = "bethe-ionmc-v2"  # same implementation as v1, wider species domain (0047)
 
 _LS_IDS = {
     "bethe-ionmc-v1": "off",
@@ -360,6 +371,7 @@ _NISTSTAR_SNAP = snapshot(NistStarStoppingSource)
 
 _REGISTRY: dict[str, StoppingModelSpec] = {
     **{mid: _bethe_spec(mid, "1", _registered_bethe(ls), "0044") for mid, ls in _LS_IDS.items()},
+    BETHE_V2_ID: _bethe_spec(BETHE_V2_ID, "2", _registered_bethe("off"), "0047", _BETHE_V2_SPECIES),
     NIST_MODEL_ID: registered_nist_spec(),
     ICRU_MODEL_ID: registered_icru_spec(),
 }
@@ -397,6 +409,8 @@ def resolve(model_id: str, *, cache_dir: str | None = None) -> StoppingSource:
         return load_icru90_model(cache_dir)
     if model_id in _FACTORIES:
         return _FACTORIES[model_id]()
+    if model_id == BETHE_V2_ID:
+        return _registered_bethe("off")
     if model_id not in _LS_IDS:
         raise ValueError(f"stopping model {model_id!r} is registered without a constructor")
     return _registered_bethe(_LS_IDS[model_id])
