@@ -425,7 +425,7 @@ Through the reference-data roles (`acquire_reference_data`, `assign_reference_da
   mb, N_R = 1.897. N_R > 1 because the TP drops the central full-disintegration region for r_P ≥ r_T; N_R is
   diagnostic, not applied. The light-particle partitions are branch-specific mixtures (up to four candidates per
   channel, weights by branch σ share). None of the 12 QUAL-6 values changed (3 of 12, FAIL). The attempt-3 record
-  carries the module and ion_xs hashes, computed_at_head 3e4c9016 and the gate wording "every one of the 12 values
+  carries the module and ion_xs hashes, computed_at_head 41b3797b (src/ionmc tree 8e01a83b; S2b fix 3b: the earlier binding to 3e4c9016 was wrong and is superseded) and the gate wording "every one of the 12 values
   within 10 %", and every diagnostic is reproduced by the committed test.
 
 Not a clinical claim.

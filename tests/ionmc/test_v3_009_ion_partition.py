@@ -9,6 +9,7 @@ Not a clinical claim.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -159,22 +160,48 @@ def _fresh_record(ame: dict) -> dict:
     return q.build_record(ame)  # type: ignore[no-any-return]
 
 
+def _blob_sha256(commit: str, rel: str) -> str | None:
+    """sha256 of ``rel`` as committed at ``commit`` (None when the commit is unreachable)."""
+    try:
+        out = subprocess.run(
+            ["git", "show", f"{commit}:{rel}"], cwd=REPO, check=True, capture_output=True
+        ).stdout
+    except (subprocess.CalledProcessError, OSError):
+        return None
+    return hashlib.sha256(out).hexdigest()
+
+
 def test_qual6_attempt3_record_reproducible(ame: dict) -> None:
-    # Reproducibility of the committed record (every field, 1e-9 relative; hashes recomputed from
-    # the committed files); QUAL-6 itself is a recorded FAIL (amendment A-2), not a pass gate.
+    # Reproducibility of the committed record: every numeric and string field is recomputed from
+    # the current code (1e-9 relative); the provenance fields are verified against the bound
+    # commit when it is reachable and against the working tree otherwise (fail closed either way).
+    # QUAL-6 itself is a recorded FAIL (amendment A-2), not a pass gate.
     rec = json.loads((RESULTS / "qual6-attempt-3.json").read_text())
-    # (a) provenance binding: the recorded commit's src/ionmc tree is the recorded tree
+    commit = rec["computed_at_head"]
+    assert len(commit) == 40
+    # (a) provenance binding against the bound commit (blobs and the src/ionmc tree)
     try:
         tree = subprocess.run(
-            ["git", "rev-parse", f"{rec['computed_at_head']}:src/ionmc"],
+            ["git", "rev-parse", f"{commit}:src/ionmc"],
             cwd=REPO,
             check=True,
             capture_output=True,
             text=True,
         ).stdout.strip()
     except (subprocess.CalledProcessError, OSError):
-        pytest.skip("recorded commit is not reachable (shallow clone?)")
-    assert tree == rec["src_ionmc_tree"]
+        tree = None
+    files = {
+        "module_sha256": "src/ionmc/nuclear/ion_partition.py",
+        "ion_xs_sha256": "src/ionmc/nuclear/ion_xs.py",
+    }
+    if tree is not None:
+        assert tree == rec["src_ionmc_tree"]
+        for key, rel in files.items():
+            assert _blob_sha256(commit, rel) == rec[key], f"{key} differs from the blob at {commit}"
+    else:  # unreachable commit (shallow clone): verify the hashes against the working tree
+        warnings.warn(f"commit {commit} unreachable: hashes checked on the tree", stacklevel=1)
+        for key, rel in files.items():
+            assert hashlib.sha256((REPO / rel).read_bytes()).hexdigest() == rec[key], key
     # (c) later src changes: still require (b), but warn so the record is regenerated
     now = subprocess.run(
         ["git", "rev-parse", "HEAD:src/ionmc"], cwd=REPO, check=True, capture_output=True, text=True
@@ -183,7 +210,7 @@ def test_qual6_attempt3_record_reproducible(ame: dict) -> None:
         warnings.warn(
             f"src/ionmc tree {now} differs from the recorded {rec['src_ionmc_tree']}", stacklevel=1
         )
-    # (b) numeric reproduction from the current code (provenance fields compared separately)
+    # (b) numeric reproduction from the current code (provenance fields compared above)
     fresh = _fresh_record(ame)
     for key in ("computed_at_head", "src_ionmc_tree", "module_sha256", "ion_xs_sha256"):
         fresh.pop(key), rec.pop(key)
