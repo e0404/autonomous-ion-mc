@@ -9,6 +9,7 @@ numbers are test fixtures, not physics results.  Not a clinical claim.
 from __future__ import annotations
 
 import math
+import os
 import sys
 from collections import Counter
 from pathlib import Path
@@ -17,11 +18,8 @@ from typing import Any
 import numpy as np
 import pytest
 
-from ionmc.data.ame import ELECTRON_MASS_MEV, U_MEV, AmeEntry, nuclear_mass_mev
 from ionmc.errors import UnsupportedCombinationError
 from ionmc.materials import WATER, Material
-from ionmc.nuclear import ion_build as B
-from ionmc.nuclear import ion_calibration as ic
 from ionmc.nuclear import ion_xs
 from ionmc.nuclear.ion_events import (
     NEUTRON_MASS_MEV,
@@ -35,94 +33,27 @@ from ionmc.nuclear.ion_events import (
 )
 from ionmc.nuclear.ion_rows import N_A, ion_material_rows
 from ionmc.nuclear.ion_tables import NuclearIonTable
-from ionmc.species import REGISTRY
 from ionmc.transport import tally
 
-M_H, M_N = 1.00782503223, 1.00866491588  # atomic masses [u]
-PROJ = ((2, 4), (6, 12), (8, 16))
-ELEMENT_NUCLIDE = {sym: (z, a) for sym, z, a in ic.ELEMENTS}  # H 1H, C 12C, N 14N, O 16O, ...
-E_PER_U = 250.0
+
+def _load_fixture() -> Any:
+    import importlib.util
+
+    if "s3a_fixture" in sys.modules:
+        return sys.modules["s3a_fixture"]
+    path = Path(__file__).resolve().parents[2] / "validation/results/nuclear/v3-009/s3a_fixture.py"
+    spec = importlib.util.spec_from_file_location("s3a_fixture", path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["s3a_fixture"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+fx = _load_fixture()
+World = fx.World
+PROJ, ELEMENT_NUCLIDE, E_PER_U, FORCED = fx.PROJ, fx.ELEMENT_NUCLIDE, fx.E_PER_U, fx.FORCED
 FLOAT_TOL = 1.0e-9
-
-
-def _binding(z: int, a: int) -> float:  # liquid drop [MeV]; synthetic fixture only
-    n = a - z
-    if a < 2:
-        return 0.0
-    pair = 0.0 if (z % 2) != (n % 2) else (1 if z % 2 == 0 else -1) * 11.18 / math.sqrt(a)
-    b = (
-        15.75 * a - 17.8 * a ** (2 / 3) - 0.711 * z * (z - 1) / a ** (1 / 3)
-        - 23.7 * (a - 2 * z) ** 2 / a + pair
-    )  # fmt: skip
-    return max(b, 0.0)
-
-
-def _synthetic_ame() -> dict[tuple[int, int], AmeEntry]:
-    exact = {(0, 1): M_N, (1, 1): M_H}
-    for s in REGISTRY:
-        if s.projectile is not None:
-            p = s.projectile
-            exact[p.z, p.a] = (p.mass_mev + p.z * ELECTRON_MASS_MEV) / U_MEV
-    out = {}
-    for a in range(1, 41):
-        for z in range(0, min(a, 20) + 1):
-            u = exact.get((z, a), z * M_H + (a - z) * M_N - _binding(z, a) / U_MEV)
-            out[z, a] = AmeEntry(z, a, "X", 0.0, 0.0, u, 0.0, False)
-    return out
-
-
-class World:
-    """Synthetic qualified table, masses and target nuclides."""
-
-    def __init__(self) -> None:
-        self.ame = _synthetic_ame()
-        opts = B.IonBuildOptions(n_grid=5, z1_n_grid=4, require_closure=False, calibrated=())
-        arrays, meta = B.build_ion_arrays(list(PROJ), ic.ELEMENTS, opts, self.ame, {})
-        assert all(meta["flags"].values())
-        info = {
-            "table_id": "synthetic",
-            "projectiles": [list(p) for p in PROJ],
-            "elements": [{"symbol": s, "z": z, "a": a} for s, z, a in ic.ELEMENTS],
-            "kinematics": {
-                "sigma0_mev_c": ion_xs.SIGMA0_MEV_C,
-                "sigma_d_mev_c": ion_xs.SIGMA_D_MEV_C,
-                "parallel_shift_mev_c": ion_xs.PARALLEL_SHIFT_MEV_C,
-                "redraw_max": 16,
-            },
-        }
-        self.table = NuclearIonTable(info, arrays, Path("synthetic"))
-        self.kin = IonKinematics.from_sidecar(self.table.info)
-        self.targets = {
-            sym: TargetNuclide(z, a, self.mass(z, a)) for sym, (z, a) in ELEMENT_NUCLIDE.items()
-        }
-
-    def mass(self, z: int, a: int) -> float:
-        """Test-local nuclear mass from the synthetic AME (independent of the registry)."""
-        return nuclear_mass_mev(self.ame, z, a)
-
-    def events(
-        self,
-        zp: int,
-        ap: int,
-        element: str,
-        e_per_u: float,
-        n: int,
-        seed: int,
-        kin: IonKinematics | None = None,
-        **forced: Any,
-    ) -> list[IonEvent]:
-        rng = np.random.default_rng(seed)
-
-        def uni(_attempt: int, _slot: int) -> float:
-            return 1.0 - float(rng.random())
-
-        return [
-            sample_ion_event(
-                self.table, zp, ap, element, self.targets[element], e_per_u * ap,
-                (0.0, 0.0, 1.0), uni, kin or self.kin, self.mass, **forced,
-            )
-            for _ in range(n)
-        ]  # fmt: skip
 
 
 @pytest.fixture(scope="module")
@@ -194,7 +125,6 @@ def test_evt1_channel_frequencies_follow_the_table(world: World) -> None:
 
 
 # ---------------------------------------------------------------------------- EVT-2/3
-FORCED = {(6, 12): ((5, 11), (0, 1, 0, 0, 0, 0)), (8, 16): ((8, 15), (1, 0, 0, 0, 0, 0))}
 
 
 def _par_width(evs: list[IonEvent]) -> tuple[float, float]:
@@ -304,14 +234,10 @@ def _records() -> Any:
     return mod, path, json
 
 
-def _boost(e: float, pz: float, y: float) -> tuple[float, float]:
-    return e * math.cosh(y) + pz * math.sinh(y), pz * math.cosh(y) + e * math.sinh(y)
-
-
 @pytest.fixture(scope="module")
 def evt5p(world: World) -> Any:
     mod, path, json = _records()
-    return mod.evt5prime_record(sys.modules[__name__], world), path, json, mod
+    return mod.evt5prime_record(world), path, json, mod
 
 
 def test_evt5prime_gating_criteria_and_record(world: World, evt5p: Any) -> None:
@@ -329,14 +255,14 @@ def test_evt5prime_gating_criteria_and_record(world: World, evt5p: Any) -> None:
     old = json.loads((path / "evt5prime-attempt-1.json").read_text())
     assert abs(rec["c_width_ratio_post_over_pre"] - old["c_width_ratio_post_over_pre"]) <= 1e-9
     assert abs(b["mean"] - old["b_light_piece_mean_lab_shift_mev_c"]["mean"]) <= 1e-9
-    assert rec["d_rates"] == old["d_rates"] and rec["module_sha256"] == old["module_sha256"]
+    assert rec["d_rates"] == old["d_rates"]
 
 
 def test_evt7_held_out_reduced_width_gating_and_record(world: World) -> None:
     """EVT-7 (0047 A-6): sigma0_eff within 1 sigma_exp of both fitted reduced widths, light-piece
     shift negative at 3 SE, partition_failure/N <= 1e-4; record reproduced at 1e-9."""
     mod, path, json = _records()
-    rec = mod.evt7_record(sys.modules[__name__], world)
+    rec = mod.evt7_record(world)
     for r in rec["rows"]:
         assert abs(r["sigma0_eff_mev_c"] - r["exp_value_mev_c"]) <= r["exp_unc_mev_c"], r
         assert r["light_piece_mean_lab_shift_mev_c"] < -3.0 * r["light_piece_shift_se"]
@@ -345,19 +271,18 @@ def test_evt7_held_out_reduced_width_gating_and_record(world: World) -> None:
     old = json.loads((path / "evt7-attempt-1.json").read_text())
     for a, b in zip(rec["rows"], old["rows"], strict=True):
         assert abs(a["sigma0_eff_mev_c"] - b["sigma0_eff_mev_c"]) <= 1e-9
-    assert rec["module_sha256"] == old["module_sha256"]
 
 
 def test_evt4_cons6_record_reproducible(world: World) -> None:
     mod, path, json = _records()
-    rec = mod.evt4_cons6_record(sys.modules[__name__], world)
+    rec = mod.evt4_cons6_record(world)
     old = json.loads((path / "evt4-cons6-record.json").read_text())
     for a, b in zip(rec["evt4"], old["evt4"], strict=True):
         assert (
             abs(a["mean_mev_c_per_removed_nucleon"] - b["mean_mev_c_per_removed_nucleon"]) <= 1e-9
         )
         assert a["fragment_shift_proj_mev_c_max_abs"] == 0.0  # the spectator is not shifted
-    assert rec["cons6"] == old["cons6"] and old["module_sha256"] == rec["module_sha256"]
+    assert rec["cons6"] == old["cons6"]
 
 
 def test_evt4_closure_shift_per_removed_nucleon_is_reported(world: World) -> None:
@@ -577,3 +502,45 @@ def test_energy_balance_consumers_carry_fragment_above_domain_energy(tmp_path: P
         results.save(bad, tmp_path / "ion-nuclear-bundle")
     assert not (tmp_path / "ion-nuclear-bundle").exists()
     results.save(res, tmp_path / "plain-bundle")  # control: a plain result still saves
+
+
+RECORDS = ("evt5prime-attempt-1.json", "evt7-attempt-1.json", "evt4-cons6-record.json")
+
+
+def test_records_are_bound_to_the_working_tree_sources() -> None:
+    """CI: the sha256 of every bound file (sources, tally, species, the fixture) equals the record;
+    the numbers are recomputed by the record tests above (1e-9)."""
+    mod, path, json = _records()
+    now = mod.bound_hashes()
+    for name in RECORDS:
+        rec = json.loads((path / name).read_text())
+        assert len(rec["computed_at_head"]) == 40 and len(rec["src_ionmc_tree"]) == 40
+        assert "uncommitted" not in rec["computed_at_head"]
+        assert rec["bound_sha256"] == now, name
+
+
+@pytest.mark.skipif(
+    os.environ.get("IONMC_LV_TIER") != "1",
+    reason="SHA binding verified in the LV tier (full-history clone)",
+)
+def test_records_bound_commit_is_reachable_and_blobs_match() -> None:
+    """LV tier: the bound commit must be reachable (an unreachable commit FAILS), its
+    ``src/ionmc`` tree equals the recorded tree and every bound blob the recorded hash."""
+    import hashlib
+    import subprocess
+
+    mod, path, json = _records()
+    for name in RECORDS:
+        rec = json.loads((path / name).read_text())
+        commit = rec["computed_at_head"]
+
+        def git(*a: str, _c: str = commit) -> bytes:
+            return subprocess.run(["git", *a], cwd=mod.REPO, check=True, capture_output=True).stdout
+
+        try:
+            tree = git("rev-parse", f"{commit}:src/ionmc").decode().strip()
+        except (subprocess.CalledProcessError, OSError):
+            pytest.fail(f"bound commit {commit} is unreachable in the LV-tier clone")
+        assert tree == rec["src_ionmc_tree"], name
+        for rel, sha in rec["bound_sha256"].items():
+            assert hashlib.sha256(git("show", f"{commit}:{rel}")).hexdigest() == sha, (name, rel)

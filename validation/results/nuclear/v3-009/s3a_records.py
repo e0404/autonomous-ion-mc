@@ -8,10 +8,12 @@ superseded A-3 closure (``superseded_by_amendment: A-6``) and are NOT regenerate
 this script or a test.  ``evt4-cons6-record.json`` is regenerated under A-6 (its A-3 version is in
 git at 7f0f42e4).
 
-Deterministic (fixed seeds), runs without data on the synthetic in-memory table fixture of
-``tests/ionmc/test_v3_009_ion_events.py``.  ``python s3a_records.py`` writes both JSON files next
-to this script; the tests recompute the numbers with ``evt5_record`` / ``evt4_cons6_record`` and
-compare with the committed files.  Not a clinical claim.
+Deterministic (fixed seeds), runs without data on the synthetic table fixture ``s3a_fixture.py``
+(ONE definition, hashed in the records).  ``python s3a_records.py`` refuses to run on a dirty
+``src/ionmc`` and writes the JSON files next to this script with ``computed_at_head``,
+``src_ionmc_tree`` and ``bound_sha256`` of every file in ``BOUND_MODULES``; the CI test compares
+the working-tree hashes and recomputes every number (1e-9), the LV-tier test checks the bound
+commit.  Not a clinical claim.
 """
 
 from __future__ import annotations
@@ -20,34 +22,72 @@ import hashlib
 import importlib.util
 import json
 import math
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
+from ionmc.nuclear.ion_events import goldhaber_sigma
+
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[3]
-EVENTS_PY = REPO / "src" / "ionmc" / "nuclear" / "ion_events.py"
+BOUND_MODULES = (
+    "src/ionmc/nuclear/ion_events.py",
+    "src/ionmc/nuclear/ion_rows.py",
+    "src/ionmc/nuclear/ion_tables.py",
+    "src/ionmc/nuclear/ion_build.py",
+    "src/ionmc/nuclear/ion_partition.py",
+    "src/ionmc/nuclear/ion_xs.py",
+    "src/ionmc/transport/tally.py",
+    "src/ionmc/physics/projectiles.py",
+    "src/ionmc/species.py",
+    "validation/results/nuclear/v3-009/s3a_fixture.py",  # the synthetic fixture (ONE definition)
+)
+"""Every file the records depend on; the sha256 of each is stored in ``bound_sha256``."""
 GATE = "within 5 %"
-HEAD = "094b6442 + uncommitted S3a tree; bound at the S3a commit by the reproducibility test"
-EVT5_SEED, EVT5_N = 51, 20_000
-EVT4_SEED, EVT4_N = 41, 3_000
-EVT4_CASES = ((6, 12, "O", 200.0), (6, 12, "H", 300.0), (8, 16, "C", 300.0), (2, 4, "O", 150.0))
 
 
-def load_tests_module() -> Any:
-    path = REPO / "tests" / "ionmc" / "test_v3_009_ion_events.py"
-    spec = importlib.util.spec_from_file_location("_s3a_events_tests", path)
+def load_fixture() -> Any:
+    if "s3a_fixture" in sys.modules:
+        return sys.modules["s3a_fixture"]
+    spec = importlib.util.spec_from_file_location("s3a_fixture", HERE / "s3a_fixture.py")
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = mod
+    sys.modules["s3a_fixture"] = mod
     spec.loader.exec_module(mod)
     return mod
 
 
-def module_sha256() -> str:
-    return hashlib.sha256(EVENTS_PY.read_bytes()).hexdigest()
+fx = load_fixture()
+
+
+def _git(*args: str) -> str:
+    return subprocess.run(
+        ["git", *args], cwd=REPO, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def provenance() -> dict[str, Any]:
+    """HEAD sha, ``src/ionmc`` tree id and the sha256 of every bound file; refuses to run on a
+    dirty ``src/ionmc`` (the qual6_reproduce.py pattern)."""
+    if _git("status", "--porcelain", "--", "src/ionmc"):
+        raise SystemExit("refusing to run: src/ionmc has uncommitted changes (commit first)")
+    return {
+        "computed_at_head": _git("rev-parse", "HEAD"),
+        "src_ionmc_tree": _git("rev-parse", "HEAD:src/ionmc"),
+        "bound_sha256": bound_hashes(),
+    }
+
+
+def bound_hashes() -> dict[str, str]:
+    return {r: hashlib.sha256((REPO / r).read_bytes()).hexdigest() for r in BOUND_MODULES}
+
+
+EVT5_SEED, EVT5_N = 51, 20_000
+EVT4_SEED, EVT4_N = 41, 3_000
+EVT4_CASES = ((6, 12, "O", 200.0), (6, 12, "H", 300.0), (8, 16, "C", 300.0), (2, 4, "O", 150.0))
 
 
 def _beam(
@@ -64,9 +104,9 @@ def _to_proj(pr: Any, gam: float, beta: float) -> tuple[float, float, float, flo
     return gam * (el - beta * pz), float(pr.p_lab[0]), float(pr.p_lab[1]), gam * (pz - beta * el)
 
 
-def evt5prime_record(tm: Any, world: Any) -> dict[str, Any]:
+def evt5prime_record(world: Any, prov: dict[str, Any] | None = None) -> dict[str, Any]:
     """EVT-5' (A-6): forced 12C -> 11B + p, 300 MeV/u on O, criteria (a)-(d)."""
-    zf, counts = tm.FORCED[6, 12]
+    zf, counts = fx.FORCED[6, 12]
     all_ev = world.events(
         6, 12, "O", 300.0, EVT5_N, seed=EVT5_SEED, force_channel=zf, force_partition=counts
     )
@@ -78,16 +118,16 @@ def evt5prime_record(tm: Any, world: Any) -> dict[str, Any]:
     worst_g = worst_m = 0.0
     root_ok = True
     for ev in evs[:2000]:  # independent rebuild of the closure equation from the lab products
-        fe, fx, fy, fz = _to_proj(ev.products[0], gam, beta)
-        q = [e_in - fe, -fx, -fy, -p_t - fz]
+        fe, fpx, fpy, fpz = _to_proj(ev.products[0], gam, beta)
+        q = [e_in - fe, -fpx, -fpy, -p_t - fpz]
         lp = [_to_proj(pr, gam, beta) for pr in ev.products[1:]]
-        pre = [tm._boost(x[0], x[3], -ev.closure_rapidity) for x in lp]
+        pre = [fx.boost(x[0], x[3], -ev.closure_rapidity) for x in lp]
         e0, pz0 = sum(x[0] for x in pre), sum(x[1] for x in pre)
         px, py = sum(x[1] for x in lp), sum(x[2] for x in lp)
         q2 = q[0] ** 2 - q[1] ** 2 - q[2] ** 2 - q[3] ** 2
         k = 0.5 * (q2 + e0**2 - pz0**2 - px**2 - py**2 - tgt.mass_mev**2) + q[1] * px + q[2] * py
         for y in (ev.closure_rapidity, ev.closure_rapidity_other):
-            e_y, pz_y = tm._boost(e0, pz0, y)
+            e_y, pz_y = fx.boost(e0, pz0, y)
             worst_g = max(worst_g, abs(q[0] * e_y - q[3] * pz_y - k) / abs(k))
             r2 = (q[0] - e_y) ** 2 - (q[1] - px) ** 2 - (q[2] - py) ** 2 - (q[3] - pz_y) ** 2
             worst_m = max(worst_m, abs(r2 - tgt.mass_mev**2) / tgt.mass_mev**2)
@@ -98,7 +138,7 @@ def evt5prime_record(tm: Any, world: Any) -> dict[str, Any]:
     sd_pre = float(np.std([e.frag_p_proj[2] for e in evs], ddof=1))
     sd_post = float(np.std([_to_proj(e.products[0], gam, beta)[3] for e in evs], ddof=1))
     ratio = sd_post / sd_pre
-    ref = tm.goldhaber_sigma(11, 12, world.kin.sigma0_mev_c)
+    ref = goldhaber_sigma(11, 12, world.kin.sigma0_mev_c)
     n_pf = len(all_ev) - len(evs)
     return {
         "row": "EVT-5' (A-6)",
@@ -122,8 +162,7 @@ def evt5prime_record(tm: Any, world: Any) -> dict[str, Any]:
         "d_rates": {"redraw_rate": sum(e.n_draws > 1 for e in all_ev) / EVT5_N,
                     "partition_failure": n_pf, "partition_failure_rate": n_pf / EVT5_N,
                     "bound": 1.0e-4, "verdict": "PASS" if n_pf / EVT5_N <= 1.0e-4 else "FAIL"},
-        "module_sha256": {"src/ionmc/nuclear/ion_events.py": module_sha256()},
-        "computed_at_head": HEAD,
+        **(prov or {}),
         "note": "Not a clinical claim.",
     }  # fmt: skip
 
@@ -134,7 +173,7 @@ EVT7_CASES = {  # name -> (projectile, fragment, partition, seed, reduced width,
 }
 
 
-def evt7_record(tm: Any, world: Any) -> dict[str, Any]:
+def evt7_record(world: Any, prov: dict[str, Any] | None = None) -> dict[str, Any]:
     """EVT-7 (A-6): sigma0_eff = post-closure beam-frame fragment width / Goldhaber factor."""
     rows = []
     for name, ((zp, ap), zf, counts, seed, val, unc) in EVT7_CASES.items():
@@ -144,7 +183,7 @@ def evt7_record(tm: Any, world: Any) -> dict[str, Any]:
         ok = [e for e in all_ev if e.status == "ok"]
         _, gam, beta = _beam(world, 300.0, (zp, ap))
         w = float(np.std([_to_proj(e.products[0], gam, beta)[3] for e in ok], ddof=1))
-        sig0 = w / tm.goldhaber_sigma(zf[1], ap, 1.0)
+        sig0 = w / goldhaber_sigma(zf[1], ap, 1.0)
         sh = np.array([e.closure_shift_mev_c for e in ok])
         se = float(sh.std(ddof=1) / math.sqrt(sh.size))
         pf = (len(all_ev) - len(ok)) / len(all_ev)
@@ -167,8 +206,7 @@ def evt7_record(tm: Any, world: Any) -> dict[str, Any]:
         "criterion": "|sigma0_eff - value| <= 1 sigma_exp for both; light-piece mean shift < 0 at "
         "3 SE; partition_failure/N <= 1e-4",
         "verdict": "PASS" if ok_all else "FAIL",
-        "module_sha256": {"src/ionmc/nuclear/ion_events.py": module_sha256()},
-        "computed_at_head": HEAD,
+        **(prov or {}),
         "note": "Not a clinical claim.",
     }
 
@@ -177,7 +215,7 @@ def cons6_sizes(ap: int, element: str) -> int:
     return 10_000 if ap in (12, 16) and element in ("H", "O") else 2_000
 
 
-def evt4_cons6_record(tm: Any, world: Any) -> dict[str, Any]:
+def evt4_cons6_record(world: Any, prov: dict[str, Any] | None = None) -> dict[str, Any]:
     evt4 = []
     for zp, ap, element, e in EVT4_CASES:
         evs = [x for x in world.events(zp, ap, element, e, EVT4_N, seed=EVT4_SEED)
@@ -188,16 +226,16 @@ def evt4_cons6_record(tm: Any, world: Any) -> dict[str, Any]:
         evt4.append({"projectile": [zp, ap], "target_element": element, "e_per_u_mev": e,
                      "n_events": len(evs), "mean_mev_c_per_removed_nucleon": float(per.mean()),
                      "sd_mev_c_per_removed_nucleon": float(per.std()),
-                     "se_mev_c_per_removed_nucleon": float(per.std(ddof=1) / math.sqrt(per.size)),
-                     "frame": "projectile rest frame, LIGHT-PIECE system (post minus pre closure p_par; A-6)",
+                     "se_mev_c_per_removed_nucleon": float(per.std(ddof=1) / per.size**0.5),
+                     "frame": "projectile frame, LIGHT-PIECE system, post - pre closure p_par (A-6)",
                      "fragment_shift_proj_mev_c_max_abs": float(np.abs(frag).max()),
                      "lab_mean_mev_c_per_removed_nucleon": float(lab.mean()),
                      "reference_mev_c": -8.0})  # fmt: skip
     cons6 = []
-    for zp, ap in tm.PROJ:
-        for element, nuc in tm.ELEMENT_NUCLIDE.items():
+    for zp, ap in fx.PROJ:
+        for element, nuc in fx.ELEMENT_NUCLIDE.items():
             n = cons6_sizes(ap, element)
-            evs = world.events(zp, ap, element, tm.E_PER_U, n, seed=61 + zp)
+            evs = world.events(zp, ap, element, fx.E_PER_U, n, seed=61 + zp)
             cons6.append({"projectile": [zp, ap], "target_nuclide": list(nuc), "n_events": n,
                           "redraw_rate": sum(x.n_draws > 1 for x in evs) / n,
                           "partition_failure": sum(x.status != "ok" for x in evs),
@@ -206,21 +244,20 @@ def evt4_cons6_record(tm: Any, world: Any) -> dict[str, Any]:
         "rows": "EVT-4 (report-only), CONS-6 rates (recorded)",
         "evt4_seed": EVT4_SEED,
         "cons6_seed": "61 + Z_P",
-        "cons6_e_per_u_mev": tm.E_PER_U,
+        "cons6_e_per_u_mev": fx.E_PER_U,
         "evt4": evt4,
         "cons6": cons6,
-        "module_sha256": {"src/ionmc/nuclear/ion_events.py": module_sha256()},
-        "computed_at_head": HEAD,
+        **(prov or {}),
         "note": "Synthetic table fixture; not a clinical claim.",
     }
 
 
 def main() -> None:
-    tm = load_tests_module()
-    world = tm.World()
-    for name, rec in (("evt5prime-attempt-1.json", evt5prime_record(tm, world)),
-                      ("evt7-attempt-1.json", evt7_record(tm, world)),
-                      ("evt4-cons6-record.json", evt4_cons6_record(tm, world))):  # fmt: skip
+    prov = provenance()
+    world = fx.World()
+    for name, rec in (("evt5prime-attempt-1.json", evt5prime_record(world, prov)),
+                      ("evt7-attempt-1.json", evt7_record(world, prov)),
+                      ("evt4-cons6-record.json", evt4_cons6_record(world, prov))):  # fmt: skip
         (HERE / name).write_text(json.dumps(rec, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         print("wrote", name)
 

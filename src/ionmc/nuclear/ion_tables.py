@@ -41,6 +41,63 @@ from ionmc.nuclear.tables import (
 )
 
 
+def _validate_arrays(table_id: str, info: dict[str, Any], arrays: dict[str, NDArray[Any]]) -> None:
+    """Loader invariants (refuse a malformed bundle, ``NuclearTableStaleError``): the exact array
+    manifest (names, shapes, dtypes), finiteness, monotone channel CDFs ending at 1, partition
+    weights summing to 1 for every live channel, every candidate conserving Z and A,
+    ``sigma_eff`` = the retained channel sum and ``<= sigma_r``, qualification flags exactly 0/1."""
+
+    def bad(msg: str) -> NuclearTableStaleError:
+        return NuclearTableStaleError(f"nuclear-ion table {table_id}: {msg}")
+
+    man = info.get("npz_arrays")
+    if not isinstance(man, dict) or set(man) != set(arrays):
+        raise bad(f"array names differ from the manifest ({sorted(set(arrays) ^ set(man or {}))})")
+    for name, (shape, dtype) in man.items():
+        a = arrays[name]
+        if list(a.shape) != list(shape) or str(a.dtype) != dtype:
+            raise bad(f"array {name}: shape/dtype {a.shape}/{a.dtype} differ from the manifest")
+        if a.dtype.kind == "f" and not np.all(np.isfinite(a)):
+            raise bad(f"array {name} is not finite")
+    q = arrays["qualification"]
+    if q.dtype.kind not in "iu" or not np.all((q == 0) | (q == 1)):
+        raise bad("qualification flags must be integers 0 or 1")
+    if not np.all(q == 1):
+        raise NuclearTableUnqualifiedError(f"nuclear-ion table {table_id} is not qualified")
+    sig, eff, srr = arrays["chan_sigma_mb"], arrays["sigma_eff_mb"], arrays["sigma_r_mb"]
+    cdf, w = arrays["chan_cdf"], arrays["part_w"]
+    scale = max(float(np.max(srr)), 1e-300)
+    if np.any(sig < 0.0) or np.any(eff < 0.0):
+        raise bad("negative cross section")
+    if np.max(np.abs(sig.sum(axis=-1) - eff)) > 1e-12 * scale:
+        raise bad("sigma_eff differs from the sum of the retained channels")
+    if np.any(eff > srr * (1.0 + 1e-12) + 1e-300):
+        raise bad("sigma_eff exceeds sigma_r")
+    if np.any(np.diff(cdf, axis=-1) < -1e-15):
+        raise bad("a channel CDF is not monotone non-decreasing")
+    last = cdf[..., -1]
+    zero_row = np.all(cdf == 0.0, axis=-1)
+    off = np.abs(last - 1.0) > 1e-12
+    if np.any((eff > 0.0) & off) or np.any((eff <= 0.0) & ~zero_row & off):
+        raise bad("a CDF row does not end at 1")
+    live = sig > 0.0  # [P, T, G, C]
+    if np.any(live & (np.abs(w.sum(axis=-1) - 1.0) > 1e-12)):
+        raise bad("partition weights of a live channel do not sum to 1")
+    if np.any(w < 0.0) or np.any(w > 1.0 + 1e-12):
+        raise bad("partition weights outside [0, 1]")
+    pz = np.array([p[0] for p in info["projectiles"]], dtype=np.int64)[:, None, None, None, None]
+    pa = np.array([p[1] for p in info["projectiles"]], dtype=np.int64)[:, None, None, None, None]
+    za = arrays["chan_za"].astype(np.int64)[:, None, None, :, :]
+    cc = arrays["part_counts"].astype(np.int64)
+    z_out = cc[..., 1] + cc[..., 2] + cc[..., 3] + 2 * cc[..., 4] + 2 * cc[..., 5]
+    a_out = (
+        cc[..., 0] + cc[..., 1] + 2 * cc[..., 2] + 3 * cc[..., 3] + 3 * cc[..., 4] + 4 * cc[..., 5]
+    )
+    ok = (pz == za[..., 0][..., None] + z_out) & (pa == za[..., 1][..., None] + a_out)
+    if not np.all(ok[live[..., None] & (w > 0.0)]):
+        raise bad("a partition candidate does not conserve Z and A")
+
+
 def _assert_registered_channels(
     table_id: str, info: dict[str, Any], arrays: dict[str, NDArray[Any]]
 ) -> None:
@@ -101,6 +158,7 @@ class NuclearIonTable:
             arrays = {k: freeze_array(z[k], z[k].dtype, k) for k in z.files}
         if "sigma_eff_mb" not in arrays:
             raise NuclearTableStaleError(f"nuclear-ion table {table_id}: lacks sigma_eff_mb")
+        _validate_arrays(table_id, info, arrays)
         _assert_registered_channels(table_id, info, arrays)
         flags = [bool(x) for x in arrays["qualification"]]
         if flags != [bool(info["qualification"][k]) for k in QUALIFICATION_FIELDS]:
@@ -181,11 +239,13 @@ class NuclearIonTable:
         return node, (int(za[0]), int(za[1])), counts
 
     def z1_sigma_r(self, species: str, element: str, e_per_u: float) -> float:
-        """sigma_R [mb] estimate of an EM-only Z = 1 secondary (proton, deuteron, triton);
+        """sigma_R [mb] estimate of an EM-only Z = 1 secondary (proton, deuteron, triton), linear in
+        ln(E/A) between nodes;
         ``kappa_z1`` is NOT applied."""
         s = ("proton", "deuteron", "triton").index(species)
         t = self.elements.index(element)
         g = self.arrays["z1_grid"]
         if not g[0] <= e_per_u <= g[-1]:
             raise UnsupportedCombinationError(f"E/A {e_per_u} outside the Z = 1 grid")
-        return float(np.interp(e_per_u, g, self.arrays["z1_sigma_r_mb"][s, t]))
+        # linear in ln(E/A), like every other accessor
+        return float(np.interp(np.log(e_per_u), np.log(g), self.arrays["z1_sigma_r_mb"][s, t]))
