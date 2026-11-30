@@ -156,6 +156,15 @@ and row QUAL-2 checks the identity in this form, which replaces "Σ channels = �
 (the remainder scaling S uses σ_R − σ_dropped in place of σ_R). (d) Feasibility Q = Σ_k f_k W_k / (σ_R − σ_dropped).
 (e) Asymmetric EXFOR uncertainties: δ = ½(δ⁺ + δ⁻).
 
+2026-11-30 (S2c fix 3 clarifications, Codex REVIEW-0638ce6f; before any result): (1) the dropped share (the
+unbound-fraction removals of bound A = 8/9 nuclides) is EXCLUDED, never redistributed: the transported interaction
+rate uses the retained sum σ_eff = σ_R − σ_dropped (persisted per node), and the channel CDF is normalised over the
+retained channels; the Tripathi σ_R remains the value of the Z = 1 omitted-interaction estimate (§6) and of rows
+QUAL-1 and QUAL-5. (2) Off-grid sampling: at an energy between two grid nodes the node is drawn first (stochastic node
+interpolation with the ln-E weight), and the channel and its partition candidates are drawn from that same node
+(consistent partitions; unbiased in expectation); the S3 design wording "channels from the normalised CDF, dropped
+share redistributed" is superseded.
+
 ### 4. Exclusive event model (D3) with exact Z and A conservation
 
 1. Sample (Z_F, A_F) from the channel CDF at the fragment's E/A and the target element.
@@ -221,7 +230,8 @@ limitation).
 - Every projectile-like fragment with Z ≥ 1 is transported with its true (Z, A) and mass through the V3-008 EM
   machinery (MCS on).
 - Z ≥ 2 fragments interact again with the same event model up to generation 3 (σ_R: Tripathi universal; 3He and α
-  with the Tripathi light-system branch); an interaction point reached
+  with the Tripathi light-system branch) [σ_eff since S2c fix 3, 2026-11-30: the transported interaction rate uses
+  σ_eff = σ_R − σ_dropped; §3]; an interaction point reached
   by a generation-3 fragment is suppressed (EM only) and counted in `generation_cap_overflow`; an evidence run with
   `generation_cap_overflow / histories > 1e-3` fails closed (ENG).
 - **Every Z = 1 secondary (p, d, t; all energies) is transported EM-only** in V3-009: nuclear interactions of
@@ -345,7 +355,8 @@ material's own atomic weights are used; the AME2020 nuclide masses of the mappin
 only). Water check: with the repository's water fractions (w_H = 0.111898, w_O = 0.888102, built from the atom counts
 H2O, `materials.py:159,179`) n_H : n_O = 2 : 1 exactly; the AME2020 nuclide masses would give 1.99967 (a 3.3e-4
 error, which is why they are not used here). The SAME n_i give the macroscopic total Σ_i n_i σ_R,i(E) (mean free
-path) and the element sampling weights n_i σ_R,i(E) / Σ_i n_i σ_R,i(E) of each interaction. The element probabilities are
+path) [σ_eff,i since S2c fix 3, 2026-11-30: the transported rate and the element weights use σ_eff,i = σ_R,i −
+σ_dropped,i; §3] and the element sampling weights n_i σ_R,i(E) / Σ_i n_i σ_R,i(E) of each interaction. The element probabilities are
 density-independent (ρ cancels); the interaction rate scales with ρ.
 
 ## Rejected alternatives (summary)
@@ -380,6 +391,9 @@ density-independent (ρ cancels); the interaction rate scales with ρ.
    (ENG); its agreement with −8 MeV/c per removed nucleon is report-only (row EVT-4).
 10. Calibration range (A-4): the data calibration constrains only E/A ≥ E_lo (12C: 113 MeV/u; 4He: the lowest O2441
     energy); below E_lo the factors fade linearly to 1 at E_lo/2, so the low-energy partials are uncalibrated (ENG).
+11. Dropped share (S2c fix 3): the unbound-fraction removals of bound A = 8/9 nuclides are excluded, not
+    redistributed, so the transported interaction rate σ_eff = σ_R − σ_dropped is lower than Tripathi σ_R where the
+    dropped share is large: up to 0.62 for light fragment projectiles at ≤ 10–20 MeV/u, ≤ 8.3 % for the primaries.
 
 ## Uncertainty
 

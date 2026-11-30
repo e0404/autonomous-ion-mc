@@ -147,7 +147,7 @@ def build_ion_arrays(
     cdf = np.ones((n_p, n_t, n_g, n_c))
     cnt = np.zeros((n_p, n_t, n_g, n_c, ipart.N_CAND, 6), dtype=np.int16)
     wgt = np.zeros((n_p, n_t, n_g, n_c, ipart.N_CAND))
-    wgt[..., 0] = 1.0
+    # absent channels carry weight 0 (the loader asserts sum weights = 1 for a drawn channel)
     sig_r = np.zeros((n_p, n_t, n_g))
     dropped = np.zeros((n_p, n_t, n_g))
     n_r = np.zeros((n_p, n_t, n_g))
@@ -238,6 +238,7 @@ def build_ion_arrays(
         "grid_e_per_u": grid,
         "sigma_r_mb": sig_r,
         "dropped_sigma_mb": dropped,
+        "sigma_eff_mb": sig.sum(axis=-1),
         "n_r": n_r,
         "chan_za": a_za,
         "chan_origin": a_org,
@@ -331,6 +332,10 @@ def sidecar_document(
             "unbound_fraction": {str(k): v for k, v in ipart.UNBOUND_FRACTION.items()},
         },
         "calibration": meta["calibration"],
+        "rate_definition": (
+            "sigma_eff = sigma_r - dropped (retained channels); "
+            "dropped share excluded, not redistributed"
+        ),
         "normalisation": "sum channels = sigma_R - dropped_sigma_mb; sigma_R = 0 -> zero channels",
         "n_r_applied": False,
         "max_dropped_fraction": meta["max_dropped_fraction"],

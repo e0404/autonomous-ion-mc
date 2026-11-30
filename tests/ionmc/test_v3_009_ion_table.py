@@ -124,8 +124,8 @@ def test_qual4_id_and_three_refusals(mini: Any, tmp_path: Path) -> None:
     res = _write(tmp_path, a, meta, opts)
     tab = NuclearIonTable.load(res.table_id, tmp_path)
     assert tab.table_id == res.table_id and tab.sigma_r(6, 12, "O", 100.0) > 0.0
-    k, za = tab.sample_channel(6, 12, "O", 100.0, 0.5)
-    assert za[0] >= 0 and sum(tab.partition(6, 12, "O", 100.0, k, 0.3)) >= 0
+    node, za, cnt = tab.sample_event_channel(6, 12, "O", 100.0, 0.5, 0.5, 0.3)
+    assert za[0] >= 0 and sum(cnt) >= 0 and 0 <= node < 5
     with pytest.raises(NuclearTableMissingError):
         NuclearIonTable.load("0" * 64, tmp_path)
     # (1) one flipped npz byte
@@ -388,3 +388,59 @@ def test_incomplete_calibration_refuses_to_build(ame: Any) -> None:
     short = {**pts, (6, 12): [p for p in pts[(6, 12)] if p.group != 3]}  # a missing group
     with pytest.raises(BuildError, match="missing water group 3"):
         B.build_ion_arrays([(6, 12), (2, 4)], ELEMS, opts, ame, short)
+
+
+def test_sigma_eff_is_the_retained_sum_and_the_rate(mini: Any, tmp_path: Path) -> None:
+    a, meta, opts = mini
+    eff = a["sigma_eff_mb"]
+    assert np.max(np.abs(a["chan_sigma_mb"].sum(axis=-1) - eff)) <= 1e-12 * np.max(eff)
+    assert np.all(eff <= a["sigma_r_mb"] + 1e-12) and np.all(eff >= 0.0)
+    rel = np.abs(eff - (a["sigma_r_mb"] - a["dropped_sigma_mb"])) / np.maximum(
+        a["sigma_r_mb"], 1e-300
+    )
+    assert np.max(rel) <= 1e-12
+    res = _write(tmp_path, a, meta, opts)
+    assert "excluded, not redistributed" in res.info["rate_definition"]
+    tab = NuclearIonTable.load(res.table_id, tmp_path)
+    g = a["grid_e_per_u"]
+    for ig in (0, 2, 4):
+        assert abs(tab.sigma_rate(6, 12, "O", float(g[ig])) / eff[0, 1, ig] - 1.0) <= 1e-12
+        assert tab.sigma_rate(6, 12, "O", float(g[ig])) <= tab.sigma_r(6, 12, "O", float(g[ig]))
+
+
+def test_stochastic_node_interpolation_is_consistent_and_unbiased() -> None:
+    """Synthetic two-node table, channel 1 exists only at the upper node: 1e4 draws at an
+    off-grid energy never give a non-conserving partition, node and channel frequencies match."""
+    cnt = np.zeros((1, 1, 2, 2, 4, 6), dtype=np.int16)
+    cnt[0, 0, :, 0, 0] = (0, 1, 0, 0, 0, 0)  # (5, 11) + p
+    cnt[0, 0, 1, 1, 0] = (1, 1, 0, 0, 0, 0)  # (5, 10) + n + p
+    w = np.zeros((1, 1, 2, 2, 4))
+    w[0, 0, :, 0, 0] = 1.0
+    w[0, 0, 1, 1, 0] = 1.0  # channel 1 absent at node 0: weight 0, not "one"
+    cdf = np.array([[[[1.0, 1.0], [0.5, 1.0]]]])
+    arrays = {
+        "grid_e_per_u": np.array([100.0, 400.0]),
+        "chan_za": np.array([[[5, 11], [5, 10]]], dtype=np.int16),
+        "chan_cdf": cdf,
+        "part_counts": cnt,
+        "part_w": w,
+        "sigma_r_mb": np.ones((1, 1, 2)),
+        "sigma_eff_mb": np.ones((1, 1, 2)),
+    }
+    info = {"table_id": "x", "projectiles": [[6, 12]], "elements": [{"symbol": "H"}]}
+    tab = NuclearIonTable(info, arrays, Path("x"))
+    e = 150.0
+    wn = math.log(e / 100.0) / math.log(4.0)
+    rng = np.random.default_rng(12345)
+    n = 10_000
+    nodes = np.zeros(n)
+    ch1 = np.zeros(n)
+    for i in range(n):
+        node, za, c = tab.sample_event_channel(6, 12, "H", e, *rng.random(3))
+        assert 6 == za[0] + c[1] + c[2] + c[3] + 2 * c[4] + 2 * c[5]
+        assert 12 == za[1] + c[0] + c[1] + 2 * c[2] + 3 * c[3] + 3 * c[4] + 4 * c[5]
+        nodes[i], ch1[i] = node, za[1] == 10
+    se = math.sqrt(wn * (1 - wn) / n)
+    assert abs(nodes.mean() - wn) <= 3 * se
+    p1 = wn * 0.5
+    assert abs(ch1.mean() - p1) <= 3 * math.sqrt(p1 * (1 - p1) / n)

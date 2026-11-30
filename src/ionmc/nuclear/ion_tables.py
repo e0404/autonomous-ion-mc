@@ -90,40 +90,50 @@ class NuclearIonTable:
         if not g[0] <= e <= g[-1]:
             raise UnsupportedCombinationError(f"E/A {e} outside the table grid {g[0]}..{g[-1]}")
         i = min(int(np.searchsorted(g, e, side="right")) - 1, g.size - 2)
-        return i, float((e - g[i]) / (g[i + 1] - g[i]))
+        return i, float(np.log(e / g[i]) / np.log(g[i + 1] / g[i]))
 
-    def sigma_r(self, zp: int, ap: int, element: str, e_per_u: float) -> float:
-        """Total reaction cross section [mb], linear in E/A between nodes."""
-        p, t = self._ix(zp, ap, element)
-        i, w = self._node(e_per_u)
-        s = self.arrays["sigma_r_mb"][p, t]
+    def _lerp(self, name: str, p: int, t: int, e: float) -> float:
+        i, w = self._node(e)
+        s = self.arrays[name][p, t]
         return float((1.0 - w) * s[i] + w * s[i + 1])
 
-    def sample_channel(
-        self, zp: int, ap: int, element: str, e_per_u: float, u: float
-    ) -> tuple[int, tuple[int, int]]:
-        """Channel index and (Z_F, A_F) for the uniform deviate ``u`` in [0, 1): the CDF rows of
-        the two bracketing nodes are interpolated linearly."""
-        p, t = self._ix(zp, ap, element)
-        i, w = self._node(e_per_u)
-        c = self.arrays["chan_cdf"][p, t]
-        cdf = (1.0 - w) * c[i] + w * c[i + 1]
-        k = int(np.searchsorted(cdf, u, side="right"))
-        k = min(k, cdf.size - 1)
-        za = self.arrays["chan_za"][p, k]
-        return k, (int(za[0]), int(za[1]))
+    def sigma_r(self, zp: int, ap: int, element: str, e_per_u: float) -> float:
+        """Tripathi total reaction cross section [mb], linear in ln E/A between nodes."""
+        return self._lerp("sigma_r_mb", *self._ix(zp, ap, element), e_per_u)
 
-    def partition(
-        self, zp: int, ap: int, element: str, e_per_u: float, channel: int, u: float
-    ) -> tuple[int, ...]:
-        """Counts (n, p, d, t, 3He, alpha) of the removed nucleons: candidate weights of the nearest
-        node, selected with the deviate ``u``."""
+    def sigma_rate(self, zp: int, ap: int, element: str, e_per_u: float) -> float:
+        """Interaction-rate cross section [mb] used by transport: ``sigma_eff = sigma_r - dropped``
+        (retained channels; the dropped share is excluded, not redistributed)."""
+        return self._lerp("sigma_eff_mb", *self._ix(zp, ap, element), e_per_u)
+
+    def sample_event_channel(
+        self,
+        zp: int,
+        ap: int,
+        element: str,
+        e_per_u: float,
+        u_node: float,
+        u_channel: float,
+        u_partition: float,
+    ) -> tuple[int, tuple[int, int], tuple[int, ...]]:
+        """One interaction: draw the node (upper node with probability w, else the lower), then the
+        channel from that node's CDF and the partition candidate from the same node.  Returns
+        ``(node, (Z_F, A_F), (n, p, d, t, 3He, alpha))``.  A drawn channel must carry weights
+        summing to 1 (``NuclearTableStaleError`` otherwise)."""
         p, t = self._ix(zp, ap, element)
         i, w = self._node(e_per_u)
-        ig = i + 1 if w >= 0.5 else i
-        wt = self.arrays["part_w"][p, t, ig, channel]
-        j = min(int(np.searchsorted(np.cumsum(wt), u, side="right")), wt.size - 1)
-        return tuple(int(x) for x in self.arrays["part_counts"][p, t, ig, channel, j])
+        node = i + 1 if u_node < w else i
+        cdf = self.arrays["chan_cdf"][p, t, node]
+        k = min(int(np.searchsorted(cdf, u_channel, side="right")), cdf.size - 1)
+        wt = self.arrays["part_w"][p, t, node, k]
+        if abs(float(wt.sum()) - 1.0) > 1e-12:
+            raise NuclearTableStaleError(
+                f"nuclear-ion table {self.table_id}: drawn channel {k} has no partition weights"
+            )
+        j = min(int(np.searchsorted(np.cumsum(wt), u_partition, side="right")), wt.size - 1)
+        za = self.arrays["chan_za"][p, k]
+        counts = tuple(int(x) for x in self.arrays["part_counts"][p, t, node, k, j])
+        return node, (int(za[0]), int(za[1])), counts
 
     def z1_sigma_r(self, species: str, element: str, e_per_u: float) -> float:
         """sigma_R [mb] estimate of an EM-only Z = 1 secondary (proton, deuteron, triton);
