@@ -176,7 +176,8 @@ and row QUAL-2 checks the identity in this form, which replaces "Σ channels = �
    **Amended 2026-11-30 (A-3):** after the boost to the lab, the product system receives one common longitudinal
    boost solved per event so that the residual is exactly on-shell at its ground mass (E*_res = 0; T_res into
    `nuclear_local`; `nuclear_binding` = Q). Redraws (≤ 16, then `partition_failure`) remain only where no real
-   solution exists (product invariant mass above the available energy); the feasibility text above applies in that form.
+   solution exists (refined: K < g_min, the transverse-mass condition of A-3 refined); the feasibility text above applies
+   in that form. Equation, sign convention and root-selection rule (smaller |y|): A-3 refined (Amendments).
 4. Energy deficit from AME2020 masses (pinned by 0041 §6) → `nuclear_binding`; target fragments and recoils →
    `nuclear_local` (0041 disposition); neutrons → `nuclear_escaped_neutron`, never stacked.
 
@@ -204,9 +205,8 @@ of Greiner PRL 35 (1975) 152 and Viyogi PRL 42 (1979) 33 as quoted by arXiv:nucl
 own 112-116 MeV/c is not used. Limitation: σ0 is measured for 12C at 300 MeV/u and applied to 4He, 16O and every
 energy; sigma_D = 200 MeV/c (Van Bibber
 PRL 43 (1979) 840 as quoted by arXiv:nucl-ex/0702050; limitation: verified only near 100 MeV/u, energy dependence
-noted by the source, not verified at 200-430 MeV/u); parallel shift = 0 (the -8 MeV/c per removed nucleon is
-UNVERIFIABLE; limitation) [amended 2026-11-30 by A-3: replaced by the per-event kinematic closure boost; the
-−8 MeV/c value is a report-only comparison, row EVT-4]; wide Z = 1 component absent (no readable published systematics at 200-430 MeV/u;
+noted by the source, not verified at 200-430 MeV/u); the shift is determined by the closure, A-3 (refined 2026-11-30; the -8 MeV/c per removed nucleon is
+UNVERIFIABLE and is a report-only comparison, row EVT-4); wide Z = 1 component absent (no readable published systematics at 200-430 MeV/u;
 limitation).
 - Kinematic infeasibility (amended 2026-11-30, A-3: no real solution of the closure boost of §4 step 3) → redraw, at most 16 times (ENG); the
   17th failure counts the event in `partition_failure` and the primary continues unchanged (no products, no energy
@@ -500,3 +500,30 @@ compared, report-only, with −8 MeV/c per removed nucleon (row EVT-4). Redraws 
 only where no real solution exists (product invariant mass above the available energy). EVT-2 is evaluated in the
 projectile frame BEFORE the closure boost; CONS-6 is unchanged (closure exact by construction) and the CONS-5 bound is
 unchanged. Not a clinical claim.
+
+#### A-3 refined (2026-11-30, before any sample; Codex REVIEW-3fbe9843 on aa312f62)
+
+Frame and sign convention. Work in the projectile rest frame with the beam axis z; the target moves along −z with P_T
+= (E_T, 0, 0, −p_T), E_T² − p_T² = M_T², so P_in = (E_in, 0, 0, −p_T) with E_in = m_P + E_T and s = E_in² − p_T² =
+m_P² + M_T² + 2 m_P E_T. The sampled product system (fragment plus partition pieces, Fermi-motion draws) has total
+four-momentum (E_0, p_⊥, p_∥0), invariant mass M_prod² = E_0² − p_⊥² − p_∥0² and transverse mass M_⊥² = M_prod² + p_⊥²
+= E_0² − p_∥0². A boost of the whole product system along z with rapidity y gives E(y) = E_0 cosh y + p_∥0 sinh y and
+p_∥(y) = p_∥0 cosh y + E_0 sinh y, with p_⊥ unchanged.
+
+Closure equation. The residual P_res = P_in − P_prod(y) is on-shell at the target ground mass M_T iff (E_in − E(y))² −
+p_⊥² − (−p_T − p_∥(y))² = M_T². Because E(y)² − p_∥(y)² = M_⊥² is boost-invariant, this reduces to g(y) ≡ E_in E(y) +
+p_T p_∥(y) = K with K = (s − M_T² + M_prod²)/2 = (m_P² + 2 m_P E_T + M_prod²)/2. The cross term is +p_T p_∥(y) because
+the target moves along −z. With A = E_in E_0 + p_T p_∥0 and B = E_in p_∥0 + p_T E_0, g(y) = A cosh y + B sinh y, and
+A² − B² = (E_in² − p_T²)(E_0² − p_∥0²) = s·M_⊥² > 0 with A > 0, so g(y) = g_min cosh(y − y*) with g_min = √s·M_⊥ and
+tanh y* = −B/A.
+
+Feasibility (replaces "product invariant mass above the available energy"). A real solution exists iff K ≥ g_min, i.e.
+m_P² + 2 m_P E_T + M_prod² ≥ 2 √s·M_⊥, with s = m_P² + M_T² + 2 m_P E_T. The TRANSVERSE mass of the sampled product
+system enters; for p_⊥ = 0 the condition is √s ≥ M_prod + M_T, the threshold. Otherwise the product momenta are
+redrawn (≤ 16, then `partition_failure`).
+
+Roots and selection. y± = y* ± arccosh(K/g_min). The chosen root is the one with the smaller |y| (the product system
+stays closest to the beam velocity: peripheral fragmentation); a tie (|y+| = |y−|, measure zero) takes the negative y
+(deceleration). The implementation asserts the rule per event, and the unchosen root's |Δp_∥| is persisted as a
+diagnostic. Rows: EVT-4 (report-only closure-shift statistics), EVT-5 (gating root, sign, width and rate checks),
+CONS-6 unchanged (exact closure). Not a clinical claim.

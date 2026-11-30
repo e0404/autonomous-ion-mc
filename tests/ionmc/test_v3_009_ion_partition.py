@@ -179,6 +179,10 @@ def test_qual6_attempt3_record_reproducible(ame: dict) -> None:
     rec = json.loads((RESULTS / "qual6-attempt-3.json").read_text())
     commit = rec["computed_at_head"]
     assert len(commit) == 40
+    files = {
+        "module_sha256": "src/ionmc/nuclear/ion_partition.py",
+        "ion_xs_sha256": "src/ionmc/nuclear/ion_xs.py",
+    }
     # (a) provenance binding against the bound commit (blobs and the src/ionmc tree)
     try:
         tree = subprocess.run(
@@ -189,30 +193,16 @@ def test_qual6_attempt3_record_reproducible(ame: dict) -> None:
             text=True,
         ).stdout.strip()
     except (subprocess.CalledProcessError, OSError):
-        tree = None
-    files = {
-        "module_sha256": "src/ionmc/nuclear/ion_partition.py",
-        "ion_xs_sha256": "src/ionmc/nuclear/ion_xs.py",
-    }
-    if tree is not None:
-        assert tree == rec["src_ionmc_tree"]
-        for key, rel in files.items():
-            assert _blob_sha256(commit, rel) == rec[key], f"{key} differs from the blob at {commit}"
-    else:  # unreachable commit (shallow clone): the working tree must be the recorded one
-        head_tree = subprocess.run(
-            ["git", "rev-parse", "HEAD:src/ionmc"],
-            cwd=REPO,
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout.strip()
-        assert head_tree == rec["src_ionmc_tree"], (
-            f"commit {commit} unreachable and HEAD:src/ionmc {head_tree} != recorded "
-            f"{rec['src_ionmc_tree']}: the working-tree hashes cannot be accepted"
-        )
-        warnings.warn(f"commit {commit} unreachable: hashes checked on the tree", stacklevel=1)
-        for key, rel in files.items():
+        # CI checks out with actions/checkout defaults (fetch-depth 1, shallow): never a pass
+        for key, rel in files.items():  # the working-tree check comes BEFORE the skip
             assert hashlib.sha256((REPO / rel).read_bytes()).hexdigest() == rec[key], key
+        pytest.skip(
+            "bound commit unreachable in a shallow clone: SHA binding not verifiable here; "
+            "verified in the full-history local run s2c-stage1c"
+        )
+    assert tree == rec["src_ionmc_tree"]
+    for key, rel in files.items():
+        assert _blob_sha256(commit, rel) == rec[key], f"{key} differs from the blob at {commit}"
     # (c) later src changes: still require (b), but warn so the record is regenerated
     now = subprocess.run(
         ["git", "rev-parse", "HEAD:src/ionmc"], cwd=REPO, check=True, capture_output=True, text=True

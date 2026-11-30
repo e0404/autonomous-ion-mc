@@ -25,6 +25,7 @@ from ionmc.data import cache
 from ionmc.data.ame import load_ame2020
 from ionmc.nuclear import ion_partition, ion_xs
 from ionmc.nuclear.ion_partition import nucfrg2_channels
+from ionmc.species import REGISTRY
 
 P_FLOOR = 1.0e-3
 N_GRID, E_MIN, E_MAX = 120, 10.0, 500.0
@@ -98,13 +99,18 @@ def main() -> int:
         level = {k for k in new if k[0] >= 3 or k in ((2, 3), (2, 4))} - done
         if not level:
             break
-    support = sorted(k for k, v in probs.items() if v >= P_FLOOR and k[0] >= 3)
+    # nuclides already in the stable registry (read, not hard-coded) are not appended again
+    existing = {(s.projectile.z, s.projectile.a) for s in REGISTRY if s.projectile is not None}
+    first_id = 1 + max(s.id for s in REGISTRY if s.projectile is not None)
+    support = sorted(
+        k for k, v in probs.items() if v >= P_FLOOR and k[0] >= 3 and k not in existing
+    )
     species = []
     for i, (z, a) in enumerate(support):
         e = ame[(z, a)]
         species.append(
             {
-                "id": 7 + i,
+                "id": first_id + i,
                 "name": f"{NAMES[z]}{a}",
                 "symbol": f"{SYMBOLS[z]}{a}",
                 "z": z,
@@ -116,6 +122,7 @@ def main() -> int:
     mod = Path(ion_partition.__file__)
     doc = {
         "p_floor": P_FLOOR,
+        "excluded_registered": [list(x) for x in sorted(existing)],
         "grid": {"n": N_GRID, "e_min": E_MIN, "e_max": E_MAX},
         "generation_cap": GENERATION_CAP,
         "elements": [list(x) for x in ELEMENTS],

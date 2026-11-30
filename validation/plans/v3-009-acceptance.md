@@ -121,7 +121,7 @@ deleted after digests and summaries are committed.
 | S0 | decision 0047, this plan, seed note (plan v3-005), program-plan note, ledger notes; no code | review only | 0 |
 | S1 | acquisition with roles (§G); P-rows; route and calibration choice recorded; seed guard | P-TRIP, P-GOLD, P-MORR, P-VANB, P-SIHV, P-PART, P-WIDE, P-DATA, SEED-1 | 0.05 |
 | S2 | builder `ionmc data build nuclear-ion`, loader, qualification; `bethe-ionmc-v2`; species appends | QUAL-1..QUAL-7, STOP-ID; commits `validation/results/nuclear/v3-009/nucfrg2-equations.md` | 0.4 |
-| S3 | python event model, fragment transport, re-interaction, per-species water rows, contract lift | CAP-1..CAP-6, CAP-STACK, CAP-8, CAP-9, LET-2, EVT-1..EVT-4, CONS-6 | 0.5 |
+| S3 | python event model, fragment transport, re-interaction, per-species water rows, contract lift | CAP-1..CAP-6, CAP-STACK, CAP-8, CAP-9, LET-2, EVT-1..EVT-5, CONS-6 | 0.5 |
 | S4 | bookkeeping columns, counters, capacity, balance | CONS-1..CONS-5, REG-1, REG-2 | 0.3 |
 | S5 | species tallies, schema 1.2 (1.3 negative controls moved by dated notes in plans v3-006/v3-007), influence species axis | PER-12, MEM-9, REG-3, CAP-10a, CAP-10b | 0.3 |
 | S6 | mixed-field LET; species-keyed lookup tallies | LET-1, LET-3..LET-5, CAP-11 | 0.2 |
@@ -171,13 +171,14 @@ feature disabled or report-only by dated amendment)**
 | EVT-1 | 1e5 sampled events per (projectile, E): channel frequencies vs table | χ² p ≥ 1e-3 | CI (1e4) / LV |
 | EVT-2 | sampled parallel-momentum width vs the Goldhaber formula with the P-GOLD σ0; **2026-11-30 (A-3):** evaluated in the projectile frame BEFORE the closure boost | within 3 SE | CI |
 | EVT-3 | negative: σ0 = 0 makes EVT-2 fail | FAIL | CI |
-| EVT-4 | closure-shift statistics (0047 A-3): per projectile, target element and energy, the mean and SD of the per-event longitudinal closure shift of the product system (projectile frame), per removed nucleon, compared with −8 MeV/c per removed nucleon (Morrissey; P-MORR unverifiable) | recorded | CI/LV *report* |
+| EVT-4 | closure-shift statistics (0047 A-3): per projectile, target element and energy, the mean and SD of the per-event longitudinal closure shift of the product system (projectile frame), per removed nucleon, compared with −8 MeV/c per removed nucleon (Morrissey; P-MORR unverifiable); **A-3 refined (2026-11-30):** the shift is the chosen minimal-|y| closure root; stays report-only | recorded | CI/LV *report* |
+| EVT-5 | closure root and shape (0047 A-3 refined), forced channel 12C → 11B (+ p) at 300 MeV/u, 2e4 events: (a) the chosen root is the minimal-|y| root in every event; (b) the mean lab longitudinal shift of the heavy fragment relative to the beam velocity is negative (deceleration); (c) the post-boost parallel-momentum width of the heavy fragment in the frame moving with the beam equals the pre-boost Goldhaber width; (d) redraw and `partition_failure` rates reported per (projectile, nuclide, E) | (a) exact; (b) z-test, mean < 0 at 3 SE; (c) within 5 % (ENG); (d) `partition_failure`/N ≤ 1e-4 (CONS-5) | CI |
 | CONS-1 | per-event Z and A: products (projectile-like fragment + partition) conserve Z_P and A_P exactly, and the residual's (Z, A) equals the target nuclide (Z_T, A_T) of the 0047 §14 mapping | exact, every event of every CI run | CI |
 | CONS-2 | the full energy identity of 0047 §9 (incl. the additive `fragment_above_domain_energy`) per history and per run; `nuclear_imbalance` per event; CI test with a forced above-domain fragment: exactly that column and the counter change, the identity still closes (no double counting) | rel. ≤ 1e-9 (as plan v3-007 BEAM-6) | CI, LV |
 | CONS-3 | independent AME2020 recomputation of `nuclear_binding` | ≤ 1e-9 rel. | CI |
 | CONS-4 | non-additive sub-terms: Σ_z `fragment_escaped_z` ≤ `escaped` and `escaped − Σ_z fragment_escaped_z` equals an independent primary-only accumulation; `nuclear_alpha_local` ≤ `nuclear_local` | exact (quanta) | CI |
 | CONS-5 | overflow counters (`queue_overflow`, `genealogy_overflow`) = 0, `partition_failure`/N ≤ 1e-4 (events left unchanged, 0047 §5; ENG) and `generation_cap_overflow`/N ≤ 1e-3, `fragment_above_domain`/N ≤ 1e-4 and `fragment_above_domain_energy` ≤ 1e-4 × `initial` (value reported) in every LV run; **2026-11-30 (A-3):** bound unchanged; `partition_failure` now counts only events with no real closure solution | exact / bounds | LV |
-| CONS-6 | four-momentum contract of 0047 §4 step 3 (lab construction; products drawn in the projectile frame and boosted; residual by four-momentum difference; on-shell check M_res ≥ M_res,ground); 1e4 events per projectile on each target nuclide; negative control: dropping the recoil term T_res from `nuclear_local` must FAIL the energy identity | \|Σ_products P_i + P_res − P_in\| ≤ 1e-9 \|P_in\| componentwise (four-vector) and the energy identity ≤ 1e-9 rel. for every event; every residual on-shell; redraw rate reported; control FAILS; **2026-11-30 (A-3):** unchanged, closure exact by construction (E*_res = 0 at the residual ground mass) | CI |
+| CONS-6 | four-momentum contract of 0047 §4 step 3 (lab construction; products drawn in the projectile frame and boosted; residual by four-momentum difference; on-shell check M_res ≥ M_res,ground); 1e4 events per projectile on each target nuclide; negative control: dropping the recoil term T_res from `nuclear_local` must FAIL the energy identity | \|Σ_products P_i + P_res − P_in\| ≤ 1e-9 \|P_in\| componentwise (four-vector) and the energy identity ≤ 1e-9 rel. for every event; every residual on-shell; redraw rate reported; control FAILS; **2026-11-30 (A-3):** unchanged, closure exact by construction (E*_res = 0 at the residual ground mass); **A-3 refined (2026-11-30):** unchanged | CI |
 | CAP-STACK | adversarial 16O event (8 p + 8 n, then every Z ≥ 2 path) | alive charged pieces ≤ Z_P; `MAX_PARTICLES` = 32 unchanged | CI |
 
 **CAP — contract (fail closed, `UnsupportedCombinationError`, `_validate.py:14-16`)**
@@ -443,5 +444,14 @@ Through the reference-data roles (`acquire_reference_data`, `assign_reference_da
   numbers); ΔZ = 4, 5 keep f = 1 and are flagged. (3) Nodes with Tripathi σ_R = 0 (e.g. 4He + H below ≈ 22 MeV/u) carry
   zero channels. (4) Kept channels are scaled to Σ channels = σ_R − σ_dropped at every node, σ_dropped persisted, and
   QUAL-2 checks this form. (5) Q = Σ_k f_k W_k / (σ_R − σ_dropped). (6) Asymmetric EXFOR uncertainties: δ = ½(δ⁺ + δ⁻).
+- 2026-11-30 (A-3 refined, before any sample; Codex REVIEW-3fbe9843 on aa312f62): decision 0047 A-3 now freezes the
+  closure equation in the projectile rest frame (target along −z, cross term +p_T p_∥(y), g(y) = A cosh y + B sinh y = K
+  with K = (m_P² + 2 m_P E_T + M_prod²)/2 and g_min = √s·M_⊥, s = m_P² + M_T² + 2 m_P E_T), the transverse-mass
+  feasibility condition K ≥ g_min (replacing the invariant-mass wording), the roots y± = y* ± arccosh(K/g_min) with the
+  minimal-|y| selection rule (tie → negative y) asserted per event and the unchosen root persisted, and the new gating
+  row EVT-5 (12C → 11B + p at 300 MeV/u: root rule exact, deceleration sign at 3 SE, post-boost width within 5 % of
+  Goldhaber, rates reported, CONS-5 bound); EVT-4 stays report-only, CONS-6 is unchanged, and 0047 §5 now says the shift
+  is determined by the closure. Correction to the orchestrator brief: A² − B² = s·M_⊥² with s including M_T² (E_in² −
+  p_T² = m_P² + M_T² + 2 m_P E_T), so g_min = √s·M_⊥; with p_⊥ = 0 the condition is the threshold √s ≥ M_prod + M_T.
 
 Not a clinical claim.

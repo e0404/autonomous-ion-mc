@@ -31,6 +31,36 @@
       40
     ]
   ],
+  "excluded_registered": [
+    [
+      1,
+      1
+    ],
+    [
+      1,
+      2
+    ],
+    [
+      1,
+      3
+    ],
+    [
+      2,
+      3
+    ],
+    [
+      2,
+      4
+    ],
+    [
+      6,
+      12
+    ],
+    [
+      8,
+      16
+    ]
+  ],
   "generation_cap": 3,
   "generations": [
     {
@@ -363,18 +393,9 @@
       "z": 6
     },
     {
-      "a": 12,
-      "atomic_mass_u": 12.0,
-      "id": 22,
-      "max_channel_probability": 0.9919134577075679,
-      "name": "carbon12",
-      "symbol": "C12",
-      "z": 6
-    },
-    {
       "a": 13,
       "atomic_mass_u": 13.00335483534,
-      "id": 23,
+      "id": 22,
       "max_channel_probability": 0.9914018902368203,
       "name": "carbon13",
       "symbol": "C13",
@@ -383,7 +404,7 @@
     {
       "a": 14,
       "atomic_mass_u": 14.00324198862,
-      "id": 24,
+      "id": 23,
       "max_channel_probability": 0.149818617141098,
       "name": "carbon14",
       "symbol": "C14",
@@ -392,7 +413,7 @@
     {
       "a": 12,
       "atomic_mass_u": 12.01861318,
-      "id": 25,
+      "id": 24,
       "max_channel_probability": 0.999482785419223,
       "name": "nitrogen12",
       "symbol": "N12",
@@ -401,7 +422,7 @@
     {
       "a": 13,
       "atomic_mass_u": 13.005738608999998,
-      "id": 26,
+      "id": 25,
       "max_channel_probability": 0.9979482027381364,
       "name": "nitrogen13",
       "symbol": "N13",
@@ -410,7 +431,7 @@
     {
       "a": 14,
       "atomic_mass_u": 14.00307400425,
-      "id": 27,
+      "id": 26,
       "max_channel_probability": 0.9905006204757677,
       "name": "nitrogen14",
       "symbol": "N14",
@@ -419,7 +440,7 @@
     {
       "a": 15,
       "atomic_mass_u": 15.00010889827,
-      "id": 28,
+      "id": 27,
       "max_channel_probability": 0.8959055152132329,
       "name": "nitrogen15",
       "symbol": "N15",
@@ -428,7 +449,7 @@
     {
       "a": 13,
       "atomic_mass_u": 13.024815435,
-      "id": 29,
+      "id": 28,
       "max_channel_probability": 0.0020517972618636733,
       "name": "oxygen13",
       "symbol": "O13",
@@ -437,7 +458,7 @@
     {
       "a": 14,
       "atomic_mass_u": 14.008596705999999,
-      "id": 30,
+      "id": 29,
       "max_channel_probability": 0.009499379524232326,
       "name": "oxygen14",
       "symbol": "O14",
@@ -446,7 +467,7 @@
     {
       "a": 15,
       "atomic_mass_u": 15.003065635999999,
-      "id": 31,
+      "id": 30,
       "max_channel_probability": 0.10409448478676712,
       "name": "oxygen15",
       "symbol": "O15",
