@@ -124,3 +124,18 @@ status, reason, factors by ΔZ and element, the groups (factor, number of points
 uncertainty, energy, source label, uncalibrated and calibrated model values, residual, tolerance), the Q range per
 element, `e_lo_mev_u` and the A-4 ramp text. Any change of the transcription that alters a used value therefore changes
 the table id through the `calibration` block. Not a clinical claim.
+
+
+## 7. S3a execution records (2026-11-30)
+
+| Record | Row | Verdict |
+|---|---|---|
+| `evt5-attempt-1.json` | EVT-5 (12C → 11B + p, 300 MeV/u, O, 2e4 events) | (a), (b), (d) PASS; (c) width ratio 0.9424 FAIL against 5 % (gating FAIL stands, A-5 revised) |
+| `evt4-cons6-record.json` | EVT-4 (report-only closure shift) | recorded; the first S3a values were lab-frame shifts (an error); the corrected projectile-frame values are those of S3a fix 1 (plan EVT-4 note) |
+| `evt4-cons6-record.json` | CONS-6 (four-momentum closure) | PASS in every event; `partition_failure` 0; redraw rates 0 on C/N/O/P/Ca, on H 4He 0.017, 12C 0.110, 16O 0.193; no-recoil control fails as required |
+| `evt6-attempt-1.json` | EVT-6 (held-out Greiner 2.1 GeV/u widths) | FAIL, 1 of 4 within tolerance (3 required), all within 25 %; preserved, never re-graded |
+
+Amendments: decision 0047 A-3 (closure), A-5 and A-5 revised (EVT-5(c) and EVT-6 FAILs stand; integration needs an
+operator authorization of the retained failures, V3-008 I3 precedent), limitations 12 and 13.
+
+Not a clinical claim.

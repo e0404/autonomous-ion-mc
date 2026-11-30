@@ -27,7 +27,7 @@
     "verdict": "PASS"
   },
   "module_sha256": {
-    "src/ionmc/nuclear/ion_events.py": "14dfc6bcdfc366edb4f33388ef818c5ef89119f9d98aa2d1d436510c2a3d9f05"
+    "src/ionmc/nuclear/ion_events.py": "804df4ddede94f0c8878c069696f515a8148dabc1640a5b563ac002fc6ca2d34"
   },
   "n_events": 20000,
   "note": "Not a clinical claim.",

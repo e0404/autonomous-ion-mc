@@ -140,6 +140,7 @@ class IonEvent:
     closure_rapidity_other: float  # the unchosen root (A-3 refined)
     closure_shift_mev_c: float  # lab dp_par of the heavy fragment (0 without a fragment)
     closure_shift_other_root_mev_c: float  # same for the unchosen root
+    closure_shift_proj_mev_c: float  # post - pre p_par of the fragment in the PROJECTILE frame
     n_removed: int
     frag_p_proj: tuple[float, float, float]  # heavy fragment, projectile frame, BEFORE the closure
 
@@ -305,17 +306,18 @@ def sample_ion_event(
         pxl, pyl = res[1], res[2]
         p_res = np.array([e_r] + [pxl * e1[i] + pyl * e2[i] + pz_r * d[i] for i in range(3)])
         m_res = math.sqrt(max(e_r * e_r - float(p_res[1:] @ p_res[1:]), 0.0))
-        shift = shift_other = 0.0
+        shift = shift_other = shift_proj = 0.0
         if za_f != (0, 0):
+            shift_proj = (mom[0][2] * ch + en_i[0] * sh) - mom[0][2]
             pre = fragment_lab_pz(mom, 0.0)
             shift = float(np.dot(prods[0].p_lab, d)) - pre
             shift_other = fragment_lab_pz(mom, y_other) - pre
         return IonEvent(
             "ok", za_f, tuple(counts), tuple(prods), p_res, p_in_lab, m_res, e_r - m_t,
-            0.0, q_mev, n_draws, node, y, y_other, shift, shift_other, n_removed,
+            0.0, q_mev, n_draws, node, y, y_other, shift, shift_other, shift_proj, n_removed,
             (mom[0][0], mom[0][1], mom[0][2]) if za_f != (0, 0) else (0.0, 0.0, 0.0),
         )  # fmt: skip
     return IonEvent(
         "partition_failure", za_f, tuple(counts), (), np.zeros(4), p_in_lab, m_t, 0.0, 0.0,
-        q_mev, n_draws, node, 0.0, 0.0, 0.0, 0.0, n_removed, (0.0, 0.0, 0.0),
+        q_mev, n_draws, node, 0.0, 0.0, 0.0, 0.0, 0.0, n_removed, (0.0, 0.0, 0.0),
     )  # fmt: skip

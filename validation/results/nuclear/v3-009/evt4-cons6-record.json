@@ -259,56 +259,68 @@
   "evt4": [
     {
       "e_per_u_mev": 200.0,
-      "mean_mev_c_per_removed_nucleon": -29.726246984091986,
+      "frame": "projectile rest frame (post-closure minus pre-closure p_par)",
+      "lab_mean_mev_c_per_removed_nucleon": -29.726246984091986,
+      "mean_mev_c_per_removed_nucleon": -24.446371565566213,
       "n_events": 1024,
       "projectile": [
         6,
         12
       ],
       "reference_mev_c": -8.0,
-      "sd_mev_c_per_removed_nucleon": 88.60559041689774,
+      "sd_mev_c_per_removed_nucleon": 73.0338858044846,
+      "se_mev_c_per_removed_nucleon": 2.2834241569301352,
       "target_element": "O"
     },
     {
       "e_per_u_mev": 300.0,
-      "mean_mev_c_per_removed_nucleon": -49.229381872797696,
+      "frame": "projectile rest frame (post-closure minus pre-closure p_par)",
+      "lab_mean_mev_c_per_removed_nucleon": -49.229381872797696,
+      "mean_mev_c_per_removed_nucleon": -37.40115820143593,
       "n_events": 3000,
       "projectile": [
         6,
         12
       ],
       "reference_mev_c": -8.0,
-      "sd_mev_c_per_removed_nucleon": 113.85501601641813,
+      "sd_mev_c_per_removed_nucleon": 86.66330540504455,
+      "se_mev_c_per_removed_nucleon": 1.5825120165958395,
       "target_element": "H"
     },
     {
       "e_per_u_mev": 300.0,
-      "mean_mev_c_per_removed_nucleon": -23.469359285745018,
+      "frame": "projectile rest frame (post-closure minus pre-closure p_par)",
+      "lab_mean_mev_c_per_removed_nucleon": -23.469359285745018,
+      "mean_mev_c_per_removed_nucleon": -17.746350015828057,
       "n_events": 3000,
       "projectile": [
         8,
         16
       ],
       "reference_mev_c": -8.0,
-      "sd_mev_c_per_removed_nucleon": 91.30427987527361,
+      "sd_mev_c_per_removed_nucleon": 69.19065490726986,
+      "se_mev_c_per_removed_nucleon": 1.263453341816765,
       "target_element": "C"
     },
     {
       "e_per_u_mev": 150.0,
-      "mean_mev_c_per_removed_nucleon": -41.45684986766058,
+      "frame": "projectile rest frame (post-closure minus pre-closure p_par)",
+      "lab_mean_mev_c_per_removed_nucleon": -41.45684986766058,
+      "mean_mev_c_per_removed_nucleon": -35.6741290470595,
       "n_events": 521,
       "projectile": [
         2,
         4
       ],
       "reference_mev_c": -8.0,
-      "sd_mev_c_per_removed_nucleon": 85.91756519343178,
+      "sd_mev_c_per_removed_nucleon": 74.60483157295586,
+      "se_mev_c_per_removed_nucleon": 3.271638290505559,
       "target_element": "O"
     }
   ],
   "evt4_seed": 41,
   "module_sha256": {
-    "src/ionmc/nuclear/ion_events.py": "14dfc6bcdfc366edb4f33388ef818c5ef89119f9d98aa2d1d436510c2a3d9f05"
+    "src/ionmc/nuclear/ion_events.py": "804df4ddede94f0c8878c069696f515a8148dabc1640a5b563ac002fc6ca2d34"
   },
   "note": "Synthetic table fixture; not a clinical claim.",
   "rows": "EVT-4 (report-only), CONS-6 rates (recorded)"

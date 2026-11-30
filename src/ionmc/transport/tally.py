@@ -199,7 +199,8 @@ class BeamletBalance:
     @property
     def closure_residual_mev(self) -> float:
         """``initial`` minus every destination (``step_deposit``, ``cutoff``, ``escaped``,
-        ``truncated``, ``unaccounted`` and the nuclear destinations of a nuclear run)."""
+        ``truncated``, ``unaccounted``, the nuclear destinations of a nuclear run and, in an ion +
+        nuclear run, ``fragment_above_domain_energy``; 0047 section 9)."""
         t = self.tallies
         nuc = sum(
             t.get(k, 0.0)
@@ -209,6 +210,7 @@ class BeamletBalance:
                 "nuclear_escaped_gamma",
                 "nuclear_binding",
                 "nuclear_imbalance",
+                "fragment_above_domain_energy",  # additive destination of an ion + nuclear run
             )
         )
         dest = (

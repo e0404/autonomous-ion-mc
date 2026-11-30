@@ -18,7 +18,8 @@
 - Amended 2026-11-30 (A-4; prospective, before any sample): calibration factors apply at E/A ≥ E_lo with a linear
   fade-out to 1 at E_lo/2 (§3; see Amendments).
 - Amended 2026-11-30 (A-5; prospective, before any evidence sample): EVT-5(c) is a recorded diagnostic after its first
-  execution failed (see Amendments; limitation 12).
+  execution failed (see Amendments; limitation 12). [Superseded 2026-11-30 by A-5 revised: the EVT-5(c) FAIL stands as a
+  gating FAIL; replacement discriminator EVT-6.]
 - Task: V3-009. Base: `v3/develop` 7ecce78a (V3-007, decision 0046) plus the housekeeping commits a31f3558 and
   f2e17beb on the task branch.
 - Affects: physics (new ion nuclear model), data (new derived table family), species registry (appends), stopping
@@ -194,7 +195,8 @@ share redistributed" is superseded.
    solution exists (refined: K < g_min, the transverse-mass condition of A-3 refined); the feasibility text above applies
    in that form. Equation, sign convention and root-selection rule (smaller |y|): A-3 refined (Amendments).
    [2026-11-30, S3a: the closure compresses the fragment's parallel width by ≈ 6 % (EVT-5(c), A-5) and decelerates
-   fragments 3–6× more than the systematics (EVT-4, limitation 12).]
+   fragments (magnitude vs the systematics to be stated from the corrected S3a fix 1 record; EVT-4, limitation 12);
+   EVT-5(c) FAIL stands (A-5 revised), replacement discriminator EVT-6.]
 4. Energy deficit from AME2020 masses (pinned by 0041 §6) → `nuclear_binding`; target fragments and recoils →
    `nuclear_local` (0041 disposition); neutrons → `nuclear_escaped_neutron`, never stacked.
 
@@ -223,8 +225,8 @@ own 112-116 MeV/c is not used. Limitation: σ0 is measured for 12C at 300 MeV/u 
 energy; sigma_D = 200 MeV/c (Van Bibber
 PRL 43 (1979) 840 as quoted by arXiv:nucl-ex/0702050; limitation: verified only near 100 MeV/u, energy dependence
 noted by the source, not verified at 200-430 MeV/u); the shift is determined by the closure, A-3 (refined 2026-11-30; the -8 MeV/c per removed nucleon is
-UNVERIFIABLE and is a report-only comparison, row EVT-4; S3a measured a closure shift 3–6× larger,
-limitation 12); wide Z = 1 component absent (no readable published systematics at 200-430 MeV/u;
+UNVERIFIABLE and is a report-only comparison, row EVT-4; the corrected S3a fix 1 record states the measured closure
+shift, limitation 12); wide Z = 1 component absent (no readable published systematics at 200-430 MeV/u;
 limitation).
 - Kinematic infeasibility (amended 2026-11-30, A-3: no real solution of the closure boost of §4 step 3) → redraw, at most 16 times (ENG); the
   17th failure counts the event in `partition_failure` and the primary continues unchanged (no products, no energy
@@ -401,12 +403,17 @@ scales with ρ.
 11. Dropped share (S2c fix 3): the unbound-fraction removals of bound A = 8/9 nuclides are excluded, not
     redistributed, so the transported interaction rate σ_eff = σ_R − σ_dropped is lower than Tripathi σ_R where the
     dropped share is large: up to 0.62 for light fragment projectiles at ≤ 10–20 MeV/u, ≤ 8.3 % for the primaries.
-12. Closure deceleration (A-3, EVT-4): the mean closure shift per removed nucleon is −23.5 to −49.2 MeV/c
-    (per-event SD ≈ 90 MeV/c), 3–6× the −8 MeV/c Morrissey systematics, because the closure takes the whole mass
+12. Closure deceleration (A-3, EVT-4) [2026-11-30, S3a fix 1: the S3a values (−23.5 to −49.2 MeV/c per removed
+    nucleon) were lab-frame shifts compared with the projectile-frame Morrissey systematics, an error; the magnitude
+    relative to −8 MeV/c is to be stated from the corrected record (S3a fix 1): projectile-frame post-minus-pre longitudinal shift of the heavy fragment per removed nucleon (S3a fix 1 record evt4-cons6-record.json, 3 000 events each): 12C on O 200 MeV/u −24.5 ± 2.3, 12C on H 300 MeV/u −37.4 ± 1.6, 16O on C 300 MeV/u −17.8 ± 1.3, 4He on O 150 MeV/u −35.7 ± 3.3 MeV/c (SE), i.e. 2–5× the −8 MeV/c Morrissey systematics; the earlier lab-frame values (−29.7 / −49.2 / −23.5 / −41.5 MeV/c) were compared in the wrong frame and are superseded]. The closure
+    decelerates the fragments because the closure takes the whole mass
     deficit and Fermi kinetic energy from the longitudinal motion of the projectile-like system (target residual at E*
     = 0, removed nucleons as projectile-frame spectators), whereas real collisions share that energy with the
     participants and the target excitation. Consequence: fragment energies and ranges are biased low; the TOPAS rows
     DIST, BUILD-Z and TD-FULL-N judge the effect; no tuning.
+13. Fragment parallel widths (EVT-6, EVT-5(c)): the sampled post-closure parallel widths are 10–17 % below the
+    Greiner 2.1 GeV/u measurements and ≈ 6 % below the Goldhaber input width at 300 MeV/u; the lateral spread of
+    fragments and the LAT-FRAG expectations are affected, and the TOPAS LAT-FRAG row judges the consequence.
 
 ## Uncertainty
 
@@ -582,6 +589,9 @@ stands under A-4 with the limitation that the calibration constrains only E/A �
 
 ### A-5 (2026-11-30, prospective, before any evidence sample): EVT-5(c) becomes a recorded diagnostic
 
+*Superseded 2026-11-30 by "A-5 revised" below (S3a fix 1, Codex REVIEW-e4f5ef37): EVT-5(c) is NOT converted into a
+diagnostic.*
+
 Outcome of the first execution (S3a, uncommitted tree; records validation/results/nuclear/v3-009/evt5-attempt-1.json
 and evt4-cons6-record.json (committed with S3a)): EVT-5 for 12C → 11B + p at 300 MeV/u on O, 2e4 events: (a) root rule
 exact, both roots verified on 2 000 events, PASS; (b) mean lab longitudinal shift −67.8 ± 1.2 MeV/c, PASS; (d) redraw
@@ -594,3 +604,39 @@ Decision. EVT-5(c) becomes a recorded diagnostic: the ratio is persisted and rep
 fixed seed, with no pass gate. Sub-rows (a), (b) and (d) stay gating. The FAIL of the first execution stands as the
 row's record and is never re-graded. The closure's deceleration relative to the empirical systematics is limitation
 12. Not a clinical claim.
+
+#### A-5 revised (2026-11-30, prospective, before EVT-6 is evaluated; S3a fix 1, Codex REVIEW-e4f5ef37)
+
+EVT-5(c)'s first-execution FAIL (post-/pre-boost width ratio 0.9424 against "within 5 %") stands as a GATING FAIL of
+the frozen row; the row is not converted into a diagnostic. The ratio stays persisted and reproduced by the committed
+test as the row's record. EVT-5(a), (b) and (d) are unchanged.
+
+Replacement discriminator, defined before it is evaluated: gating row EVT-6 (CI), a held-out evaluation of the full
+kinematic chain after the A-3 closure. Forced channels 12C → 11B, 10B, 9Be, 7Be at 2.1 GeV/u on a 12C target
+(kinematics only, no table; the closure energy uses the beam energy), 2e4 events each. The post-closure
+parallel-momentum width of the fragment in the frame moving with the beam is compared with the Greiner et al. 2.1
+GeV/u measured widths quoted in arXiv:2501.14354 Table 1 (11B 106 ± 4, 10B 134 ± 3, 9Be 133 ± 3, 7Be 145 ± 2 MeV/c).
+These values were not used in the σ0 fit, which used only the FRAGM 300 MeV/u column, and they lie at a different
+energy, so they are held out. Pass iff at least 3 of the 4 widths satisfy |w_model − w_exp| ≤ √((2σ_exp)² + (0.10
+w_exp)²) (ENG, quadrature) and the 4th is within 25 %. The model prediction is computed once; no parameter may change
+after the evaluation.
+
+Integration gate. If EVT-6 passes, the EVT-5(c) FAIL is retained in the record and the integration gate treats it as
+superseded by the held-out evidence, with the documented limitation that the closure compresses the sampled parallel
+width by ≈ 6 % at 300 MeV/u. If EVT-6 fails, both FAILs stand and integration requires an operator authorization of
+the retained failure (the V3-008 I3 precedent); no tuning.
+
+EVT-4 correction. The S3a EVT-4 values were lab-frame shifts compared with the projectile-frame Morrissey systematics
+(an error). The post-minus-pre shift is being recomputed in the projectile rest frame (S3a fix 1); the magnitude
+relative to −8 MeV/c per removed nucleon is to be stated from the corrected record: projectile-frame post-minus-pre longitudinal shift of the heavy fragment per removed nucleon (S3a fix 1 record evt4-cons6-record.json, 3 000 events each): 12C on O 200 MeV/u −24.5 ± 2.3, 12C on H 300 MeV/u −37.4 ± 1.6, 16O on C 300 MeV/u −17.8 ± 1.3, 4He on O 150 MeV/u −35.7 ± 3.3 MeV/c (SE), i.e. 2–5× the −8 MeV/c Morrissey systematics; the earlier lab-frame values (−29.7 / −49.2 / −23.5 / −41.5 MeV/c) were compared in the wrong frame and are superseded. Not a clinical claim.
+
+Outcome (2026-11-30, S3a fix 1 execution record; `validation/results/nuclear/v3-009/evt6-attempt-1.json`, reproduced
+by the committed test; forced 12C → 11B + p, 10B + n + p, 9Be + 3He, 7Be + n + α at 2.1 GeV/u on C, 2e4 events each,
+seeds 601–604, zero partition failures). EVT-6 FAILS: 1 of 4 widths within tolerance against the required 3 (11B 88.0
+vs 106 ± 4, 10B 113.8 vs 134 ± 3, 9Be 117.1 vs 133 ± 3 outside; 7Be 131.2 vs 145 ± 2 within; all four within 25 %);
+preserved, never re-graded. Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV/u fit)
+lies ≈ 11 % below the σ0 implied by the Greiner 2.1 GeV/u widths, and the A-3 closure compresses the width further (≈
+6 % at 300 MeV/u, less at 2.1 GeV/u); the two data sets disagree at the 10 % level and the model follows the lower
+one. EVT-5(c) FAIL and EVT-6 FAIL both stand as gating failures. Per the two-way rule above, integration of V3-009
+requires an operator authorization of the retained failures (the V3-008 row I3 precedent: an Appendix-A style request
+at the integration step); no model parameter changes. Limitation 13 records the consequence. Not a clinical claim.

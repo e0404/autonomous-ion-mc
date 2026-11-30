@@ -111,6 +111,58 @@ def evt5_record(tm: Any, world: Any) -> dict[str, Any]:
     }  # fmt: skip
 
 
+EVT6_SEEDS = {"11B": 601, "10B": 602, "9Be": 603, "7Be": 604}
+EVT6_N = 20_000
+EVT6_E_PER_U = 2100.0
+EVT6_CASES = {  # fragment (Z, A), forced partition (n, p, d, t, 3He, alpha), Greiner width, error
+    "11B": ((5, 11), (0, 1, 0, 0, 0, 0), 106.0, 4.0),
+    "10B": ((5, 10), (1, 1, 0, 0, 0, 0), 134.0, 3.0),
+    "9Be": ((4, 9), (0, 0, 0, 0, 1, 0), 133.0, 3.0),
+    "7Be": ((4, 7), (1, 0, 0, 0, 0, 1), 145.0, 2.0),
+}
+
+
+def evt6_record(tm: Any, world: Any) -> dict[str, Any]:
+    """EVT-6 (0047 A-5 revised): held-out Greiner 2.1 GeV/u widths, defined before evaluation."""
+    m_p = world.mass(6, 12)
+    gam = (m_p + EVT6_E_PER_U * 12) / m_p
+    beta = math.sqrt(1.0 - 1.0 / gam**2)
+    rows = []
+    for name, (zf, counts, w_exp, s_exp) in EVT6_CASES.items():
+        evs = world.events(6, 12, "C", EVT6_E_PER_U, EVT6_N, seed=EVT6_SEEDS[name],
+                           force_channel=zf, force_partition=counts)  # fmt: skip
+        ok = [e for e in evs if e.status == "ok"]
+        post = []
+        for ev in ok:
+            fr = ev.products[0]
+            el, pz = fr.t_lab_mev + fr.mass_mev, float(fr.p_lab[2])
+            post.append(gam * (pz - beta * el))
+        w = float(np.std(post, ddof=1))
+        tol = math.sqrt((2.0 * s_exp) ** 2 + (0.10 * w_exp) ** 2)
+        rows.append({"fragment": name, "forced_partition": list(counts), "n_ok": len(ok),
+                     "partition_failure": len(evs) - len(ok), "model_width_mev_c": w,
+                     "exp_width_mev_c": w_exp, "exp_unc_mev_c": s_exp, "ratio": w / w_exp,
+                     "tolerance_mev_c": tol, "within_tolerance": bool(abs(w - w_exp) <= tol),
+                     "within_25_percent": bool(abs(w / w_exp - 1.0) <= 0.25)})  # fmt: skip
+    n_pass = sum(r["within_tolerance"] for r in rows)
+    ok_all = n_pass >= 3 and all(r["within_25_percent"] for r in rows if not r["within_tolerance"])
+    return {
+        "row": "EVT-6",
+        "attempt": 1,
+        "case": "forced 12C -> fragment on 12C target at 2.1 GeV/u, synthetic fixture, kinematics "
+        "only; source of widths: Greiner et al. as quoted by arXiv:2501.14354 Table 1",
+        "seeds": EVT6_SEEDS,
+        "n_events_each": EVT6_N,
+        "rows": rows,
+        "criterion": ">= 3 of 4 within sqrt((2 sigma_exp)^2 + (0.10 w_exp)^2), the 4th within 25 %",
+        "n_within_tolerance": n_pass,
+        "verdict": "PASS" if ok_all else "FAIL",
+        "module_sha256": {"src/ionmc/nuclear/ion_events.py": module_sha256()},
+        "computed_at_head": HEAD,
+        "note": "Not a clinical claim.",
+    }
+
+
 def cons6_sizes(ap: int, element: str) -> int:
     return 10_000 if ap in (12, 16) and element in ("H", "O") else 2_000
 
@@ -120,10 +172,14 @@ def evt4_cons6_record(tm: Any, world: Any) -> dict[str, Any]:
     for zp, ap, element, e in EVT4_CASES:
         evs = [x for x in world.events(zp, ap, element, e, EVT4_N, seed=EVT4_SEED)
                if x.status == "ok" and x.za_f != (0, 0)]  # fmt: skip
-        per = np.array([x.closure_shift_mev_c / x.n_removed for x in evs])
+        per = np.array([x.closure_shift_proj_mev_c / x.n_removed for x in evs])
+        lab = np.array([x.closure_shift_mev_c / x.n_removed for x in evs])
         evt4.append({"projectile": [zp, ap], "target_element": element, "e_per_u_mev": e,
                      "n_events": len(evs), "mean_mev_c_per_removed_nucleon": float(per.mean()),
                      "sd_mev_c_per_removed_nucleon": float(per.std()),
+                     "se_mev_c_per_removed_nucleon": float(per.std(ddof=1) / math.sqrt(per.size)),
+                     "frame": "projectile rest frame (post-closure minus pre-closure p_par)",
+                     "lab_mean_mev_c_per_removed_nucleon": float(lab.mean()),
                      "reference_mev_c": -8.0})  # fmt: skip
     cons6 = []
     for zp, ap in tm.PROJ:
@@ -151,6 +207,7 @@ def main() -> None:
     tm = load_tests_module()
     world = tm.World()
     for name, rec in (("evt5-attempt-1.json", evt5_record(tm, world)),
+                      ("evt6-attempt-1.json", evt6_record(tm, world)),
                       ("evt4-cons6-record.json", evt4_cons6_record(tm, world))):  # fmt: skip
         (HERE / name).write_text(json.dumps(rec, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         print("wrote", name)

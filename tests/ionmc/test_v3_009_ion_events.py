@@ -383,7 +383,7 @@ def test_evt4_closure_shift_per_removed_nucleon_is_reported(world: World) -> Non
                                      (2, 4, "O", 150.0)]:  # fmt: skip
         evs = [ev for ev in world.events(zp, ap, element, e_per_u, 3000, seed=41)
                if ev.status == "ok" and ev.za_f != (0, 0)]  # fmt: skip
-        per = np.array([ev.closure_shift_mev_c / ev.n_removed for ev in evs])
+        per = np.array([ev.closure_shift_proj_mev_c / ev.n_removed for ev in evs])
         assert per.size > 0 and np.all(np.isfinite(per))
         print(
             f"  {zp}-{ap} on {element} at {e_per_u:.0f} MeV/u: {per.mean():.2f} +- {per.std():.2f}"
@@ -447,3 +447,58 @@ def test_tally_block_order() -> None:
     )  # fmt: skip
     assert raw.counters["partition_failure"] == n_c - 1
     assert "m_num_t" in raw.tallies and "nuclear_binding" in raw.tallies
+
+
+def test_closure_residual_subtracts_fragment_above_domain_energy() -> None:
+    """0047 section 9: fragment_above_domain_energy is an additive destination."""
+    t = {k: 0.0 for k in tally.TALLY_NAMES + tally.NUCLEAR_TALLY_NAMES}
+    t.update({k: 0.0 for k in tally.ION_NUCLEAR_TALLY_NAMES})
+    t.update(initial=1000.0, step_deposit=600.0, cutoff=10.0, escaped=300.0, nuclear_local=50.0,
+             nuclear_binding=20.0, fragment_above_domain_energy=20.0)  # fmt: skip
+    bal = tally.BeamletBalance(0, 1, t, (), (), {})
+    assert abs(bal.closure_residual_mev) <= 1e-9 * 1000.0
+    t["fragment_above_domain_energy"] = 0.0  # control: without the column the identity fails
+    assert abs(tally.BeamletBalance(0, 1, t, (), (), {}).closure_residual_mev) > 1.0
+
+
+# ---------------------------------------------------------------------------- CAP-9 compounds
+def test_compound_element_probabilities_use_sigma_eff(world: World) -> None:
+    t = world.table
+    arr = dict(t.arrays)
+    drop = np.array([0.0, 0.3, 0.1, 0.5, 0.2, 0.4])  # element-dependent dropped share
+    arr["sigma_eff_mb"] = t.arrays["sigma_r_mb"] * (1.0 - drop)[None, :, None]
+    tab = NuclearIonTable(dict(t.info), arr, Path("synthetic"))
+    mat = Material("cmp", 1.0, {"H": 0.1, "C": 0.3, "N": 0.1, "O": 0.4, "Ca": 0.1})
+    rows = ion_material_rows(tab, 6, 12, mat)
+    from ionmc.materials import ELEMENTS
+
+    p, g = tab.projectiles.index((6, 12)), 3
+
+    def probs(name: str) -> np.ndarray:
+        n = np.array([mat.mass_fractions[e] / ELEMENTS[e].A_g_mol for e in rows.element_order])
+        s = np.array([tab.arrays[name][p, tab.elements.index(e), g] for e in rows.element_order])
+        return n * s / (n * s).sum()
+
+    pe = probs("sigma_eff_mb")
+    cum = rows.cum_fraction[:, g]
+    assert np.max(np.abs(cum - np.cumsum(pe))) <= 1e-12
+    assert np.max(np.abs(cum - np.cumsum(probs("sigma_r_mb")))) > 1e-3  # control: sigma_R fails
+    n = 100_000
+    u = np.random.default_rng(99).random(n)
+    idx = np.minimum(np.searchsorted(cum, u, side="right"), cum.size - 1)
+    for k, q in enumerate(pe):
+        assert abs((idx == k).mean() - q) <= 3.0 * math.sqrt(q * (1 - q) / n)
+
+
+def test_evt6_held_out_greiner_widths_record_reproduces(world: World) -> None:
+    """EVT-6 (0047 A-5 revised, gating): the criterion is frozen; the recorded verdict is asserted
+    to reproduce (a FAIL is recorded by the orchestrator, never re-graded)."""
+    mod, path, json = _records()
+    rec = mod.evt6_record(sys.modules[__name__], world)
+    old = json.loads((path / "evt6-attempt-1.json").read_text())
+    assert rec["verdict"] == old["verdict"]
+    for a, b in zip(rec["rows"], old["rows"], strict=True):
+        assert abs(a["model_width_mev_c"] - b["model_width_mev_c"]) <= 1e-9
+        assert abs(a["ratio"] - b["ratio"]) <= 1e-9
+    assert rec["module_sha256"] == old["module_sha256"]
+    assert all(r["partition_failure"] == 0 for r in rec["rows"])
