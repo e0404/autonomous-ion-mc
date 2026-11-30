@@ -2,7 +2,8 @@
 
 - Status: Accepted (frozen with plan `validation/plans/v3-009-acceptance.md`, 2026-11-30). The frozen text is the S0
   fix 3 commit (before any result): §1, §6, §9, §10, §14 and the limitations were revised by S0 fix 1 (Codex
-  REVIEW-1bf94046 on 87ec5487), §6, §14 and the limitations again by S0 fix 2 (Codex REVIEW-d852aff8 on 53d8ac00) and §6, §14 and limitation 3\n  by S0 fix 3 (Codex REVIEW-1a02f206 on c58d9817),
+  REVIEW-1bf94046 on 87ec5487), §6, §14 and the limitations again by S0 fix 2 (Codex REVIEW-d852aff8 on 53d8ac00) and §6, §14 and limitation 3
+  by S0 fix 3 (Codex REVIEW-1a02f206 on c58d9817),
   without history notes (plan Status records the changes). Later changes are dated amendments; earlier
   text is kept. Not a clinical claim.
 - Task: V3-009. Base: `v3/develop` 7ecce78a (V3-007, decision 0046) plus the housekeeping commits a31f3558 and
@@ -100,6 +101,10 @@ Per (projectile, target element, E/A) table of channel probabilities over the he
   copy is allowed with a second-person check). Calibration is a per-channel multiplicative factor on the
   charge-changing partials, renormalised to σ_R, never fitted to TOPAS. The choice is recorded in S1 before any
   sample is drawn and cannot change after the sample seal.
+  - 2026-11-30 (S1 note): route (a) chosen, NUCFRG2 TP-3533 partition rule verified at the primary (the TP itself
+    calls its 12C light-fragment isotopic distributions "improperly distributed", hence the calibration path).
+    Calibration outcome: 4He calibrated (EXFOR O2435, O2441), 12C calibrated (Toshito 2007, EXFOR O1044), 16O
+    uncalibrated (EXFOR O1044 holds no 16O rows). Record: validation/results/nuclear/v3-009/README.md.
 
 ### 4. Exclusive event model (D3) with exact Z and A conservation
 
@@ -125,6 +130,14 @@ per-event energy imbalance with inclusive sampling.
 - Light fragments (n, p, d, t, 3He, α from the partition): isotropic emission in the projectile frame with the
   Goldhaber width of a single nucleon cluster (ENG), plus the wide Z = 1 component only if P-WIDE finds published
   systematics (never fitted to TOPAS); otherwise absent and listed as an evidence limitation.
+
+2026-11-30 (S1 note, constants frozen before any sample; record validation/results/nuclear/v3-009/README.md):
+sigma0 = 90 MeV/c (experimental systematics of Greiner PRL 35 (1975) 152 and Viyogi PRL 42 (1979) 33 as quoted by
+arXiv:nucl-ex/0203010; secondary; Goldhaber's own 112-116 MeV/c is not used); sigma_D = 200 MeV/c (Van Bibber
+PRL 43 (1979) 840 as quoted by arXiv:nucl-ex/0702050; limitation: verified only near 100 MeV/u, energy dependence
+noted by the source, not verified at 200-430 MeV/u); parallel shift = 0 (the -8 MeV/c per removed nucleon is
+UNVERIFIABLE; limitation); wide Z = 1 component absent (no readable published systematics at 200-430 MeV/u;
+limitation).
 - A kinematic draw that would violate energy conservation of the event is rejected and redrawn at most 16 times
   (ENG); the 17th failure is a counted `partition_failure` and the run fails closed if any occurs in an evidence run.
 

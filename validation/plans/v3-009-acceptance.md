@@ -250,10 +250,12 @@ negative control fails at the frozen N.
 
 Through the reference-data roles (`acquire_reference_data`, `assign_reference_data_role`; no table in Git):
 - construction: Tripathi TP-3621, TP-1999-209726 (readable copies), AME2020 (already pinned by 0041), partition and
-  kinematics sources (P-GOLD/P-MORR/P-VANB/P-PART/P-WIDE);
+  kinematics sources (P-GOLD/P-MORR/P-VANB/P-PART/P-WIDE) (acquired 2026-11-30: ids in
+  validation/results/nuclear/v3-009/README.md);
 - calibration (only if verified, P-DATA): Toshito 2007 (PRC 75 054606), Horst 2019 (PRC 99 014603), Zeitlin 2007,
   Zeitlin 2011, Webber 1990, Horst 2017; EXFOR is unreachable from the sandbox (HTTP 402), so open copies with
-  hand transcription and a second-person check;
+  hand transcription and a second-person check (acquired 2026-11-30: ids in
+  validation/results/nuclear/v3-009/README.md);
 - report-only theory: Sihver 1993, Kox 1987;
 - evaluation: TOPAS FULL bundles (S8a) through `run_reference_calculation`.
 
@@ -288,5 +290,16 @@ Through the reference-data roles (`acquire_reference_data`, `assign_reference_da
   a reporting threshold that can only downgrade. (3) QUAL-1 adds nonnegativity, finiteness and interpolation checks of
   the p/d/t σ_R on the full support-matrix grid, and CAP-7 requires a finite, nonnegative estimate with κ read from the
   table sidecar. Decision 0047 carries no history notes for these changes: its frozen text is the fix-3 commit.
+- 2026-11-30 (S1, before any sample; record: validation/results/nuclear/v3-009/README.md; no row changed). P-TRIP:
+  VERIFIED at TP-3621 and TP-1999-209726, with discrepancies recorded (X_m and R_c are TP-1999, T1 = 40 in TP-3621,
+  proton rules differ and the 0041 tables are used, no r_rms source named, no triton rule). P-RAD (new sub-row of
+  P-TRIP): r_i = 1.29 r_rms from the IAEA NDS charge radii CSV (19 of 22 nuclides; 11C, 13N, 15O take the nearest
+  measured isobar 12C, 14N, 16O; proton and deuteron from CODATA 2018). P-GOLD: sigma0 = 90 MeV/c (experimental
+  systematics, secondary). P-MORR: shift UNVERIFIABLE, shift = 0. P-VANB: sigma_D = 200 MeV/c (secondary, verified
+  near 100 MeV/u only). P-SIHV: secondary-verified only, report-only row stays, route (b) closed. P-PART: NUCFRG2
+  TP-3533 verified, construction route (a) chosen. P-WIDE: no readable systematics, wide Z = 1 component absent.
+  P-DATA frozen tolerance set per projectile: 4He calibrated (EXFOR O2435, O2441), 12C calibrated (Toshito 2007,
+  EXFOR O1044), 16O UNCALIBRATED (EXFOR O1044 holds no 16O rows; no other verified set). SEED-1 added as
+  tests/ionmc/test_v3_009_seed_families.py.
 
 Not a clinical claim.
