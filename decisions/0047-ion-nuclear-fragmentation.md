@@ -1,7 +1,8 @@
 # 0047 — Nuclear reactions and projectile fragmentation of 4He, 12C and 16O with transported secondary ions, distal fragment dose and mixed-field LET (python reference backend)
 
 - Status: Accepted (frozen with plan `validation/plans/v3-009-acceptance.md`, 2026-11-30). The frozen text is the S1
-  fix 4 commit (before any result; §14 target selection edited in place by S1 fix 4, Codex REVIEW-7bbfe4f6 on
+  fix 5 commit (before any result; §14 number densities edited in place by S1 fix 5, Codex REVIEW-24254c94 on
+  6da7a28a; §14 target selection edited in place by S1 fix 4, Codex REVIEW-7bbfe4f6 on
   0f335aea; §4 step 3, §5 redraw pointer, §9 and §14 edited in place by S1 fix 3, Codex
   REVIEW-37ba6163 on 2f1e4db9; A-1, §3, §4, §5 and §6 by S1 fix 2, Codex REVIEW-7d2bba30 on 61b1dfc1; earlier: §1, §6, §9, §10, §14 and the limitations were revised by S0 fix 1 (Codex
   REVIEW-1bf94046 on 87ec5487), §6, §14 and the limitations again by S0 fix 2 (Codex REVIEW-d852aff8 on 53d8ac00) and §6, §14 and limitation 3
@@ -303,14 +304,17 @@ C → 12C, N → 14N, O → 16O, P → 31P, Ca → 40Ca (AME2020 masses for all 
 supported element (natural abundances 99.985 / 98.9 / 99.6 / 99.76 / 100 / 96.94 %; ENG, a declared approximation:
 minor isotopes are not sampled). The mapping is persisted in the table sidecar and in the result bundle's nuclear
 block. Target selection (frozen, S1 fix 4): the number density of element i is n_i = ρ N_A w_i / M_i, where w_i is the
-elemental MASS fraction of the `Material` (field `mass_fractions`, `src/ionmc/materials.py:88-95`), ρ its density and
+elemental MASS fraction of the `Material` (field `mass_fractions`, `src/ionmc/materials.py:88-95`), ρ the interaction
+voxel's effective density (the per-voxel override `VoxelGeometry.density_g_cm3`, `src/ionmc/geometry.py:27,39`, resolved
+at `geometry.py:101-103`; the nominal `Material.density_g_cm3` only where no override exists) and
 M_i the element's molar mass from the same `ELEMENTS` table the mass fractions were built with (standard IUPAC atomic
 weights, `src/ionmc/materials.py:8-9,44-50`; ENG: n_i counts atoms of element i whatever their isotope, so the
 material's own atomic weights are used; the AME2020 nuclide masses of the mapping above are used for the kinematics
 only). Water check: with the repository's water fractions (w_H = 0.111898, w_O = 0.888102, built from the atom counts
 H2O, `materials.py:159,179`) n_H : n_O = 2 : 1 exactly; the AME2020 nuclide masses would give 1.99967 (a 3.3e-4
 error, which is why they are not used here). The SAME n_i give the macroscopic total Σ_i n_i σ_R,i(E) (mean free
-path) and the element sampling weights n_i σ_R,i(E) / Σ_i n_i σ_R,i(E) of each interaction.
+path) and the element sampling weights n_i σ_R,i(E) / Σ_i n_i σ_R,i(E) of each interaction. The element probabilities are
+density-independent (ρ cancels); the interaction rate scales with ρ.
 
 ## Rejected alternatives (summary)
 
