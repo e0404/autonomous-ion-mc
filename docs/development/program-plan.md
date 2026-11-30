@@ -77,8 +77,8 @@ summary).
   CI run 46197283354): beamlet-resolved transport, sparse dose influence matrices (CSC, lossless at tau = 0, discarded
   accounting), per-beamlet uncertainty, persisted influence bundles (result schema 1.1, written for every run), spot
   files, `ionmc run` beamlet reports, LV evidence at dc6c8809 and HR evidence at 7b79878d (five signed host-runner
-  records); two driver failures preserved. M1 is NOT declared: nuclear interactions run on the python backend only
-  (V3-005B deferred by the operator) and ion nuclear physics is not implemented (V3-009). The develop commit subject
+  records); two driver failures preserved. M1 is NOT declared: proton nuclear transport runs on the python backend only
+  (V3-005B deferred by the operator) and heavy-ion nuclear physics is not implemented (V3-009). The develop commit subject
   carries the S0 draft marker (integration tooling cannot retitle a PR; intervention IR-20261128-224507-47EB3C, answered
   2026-11-30: accepted as a historical metadata artifact). Not a clinical claim.
 

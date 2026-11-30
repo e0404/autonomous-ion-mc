@@ -19,3 +19,5 @@ Either (preferred) edit the title of https://github.com/e0404/autonomous-ion-mc/
 ## Decision or task depending on this request
 
 Not specified.
+
+Dated note (2026-11-30, orchestrator; the tool-written `request.json` and `response.json` are left unchanged): requesting agent: the V3 orchestrator session (Claude Code, task V3-007, session 7253bd60-c1c4-4639-87ca-be1d01b37b4f). Decision depending on the request: the subject of the `v3/develop` squash commit of PR #96 (the integration tool uses the PR title); the merge itself was pre-authorized by the Git rules and went ahead at 7ecce78a on 2026-11-28 before the response. Outcome: the operator accepted the subject as a historical metadata artifact (see `response.json`); the record was relocated into the V3-009 branch under the authorization in `response.json` (chain of custody: `relocation-record.md`).
