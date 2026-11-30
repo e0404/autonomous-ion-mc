@@ -1,9 +1,9 @@
 {
  "date": "2026-11-30",
- "computed_at_head": "41b3797b74f9d7453f4edcbaef3a5fe629c3f06a",
- "src_ionmc_tree": "8e01a83b85345dd34f0e65454552d86f80cb2b80",
- "module_sha256": "778f607d0b0340824b6eea3688f709a1f0759d6cd25aace9a97eaac6926611cf",
- "ion_xs_sha256": "d565b2059baf36e543c87ca19cdd0020d4ad7a11de15e89dec651bc965013990",
+ "computed_at_head": "b0fa134ff45d3e87c53f99a980faaf5f47a333a4",
+ "src_ionmc_tree": "bbe4c8475687fe1cb100e72697a4da2e1972ba6b",
+ "module_sha256": "badf4acb40dd975bfffc5ccbb2ff6582d59d52dbd024b7ca20cdf029e1b37a3d",
+ "ion_xs_sha256": "1454ca3286f3d2192416612320527b87e93791e874df16d29d32e9c7cc8bce47",
  "ame2020_source": {
   "id": "ame2020-mass",
   "sha256": "e8599c6d7f724fac91934e59f1b9de8fb8f63e820f4b39456b790665ed2a3307"
