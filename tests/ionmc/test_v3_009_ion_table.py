@@ -362,8 +362,12 @@ def test_builder_sigma_r_uses_ame_masses(mini: Any, ame: Any, tmp_path: Path) ->
     )
     assert abs(nd.sigma_r_mb / direct - 1.0) <= 1e-12
     assert nd.sigma_r_mb != fallback and abs(direct / fallback - 1.0) > 1e-12
+    from ionmc.nuclear.ion_partition import nucfrg2_channels  # noqa: PLC0415
+
+    ch = nucfrg2_channels(3, 7, 7, 14, 200.0, ame=ame)  # the ChannelTable's sigma_abs path
+    assert abs(ch.sigma_abs_mb / direct - 1.0) <= 1e-12
     # the Z = 1 estimate rows of the mini-build use AME masses too
-    a, _, opts = mini
+    a, _, _ = mini
     g = a["z1_grid"]
     ref = ion_xs.sigma_r_tripathi(
         g, 1, 2, 8, 16,

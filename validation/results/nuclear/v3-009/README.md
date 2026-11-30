@@ -116,7 +116,11 @@ the 12 values within 10 %", and every diagnostic is reproduced by the committed 
 charge-changing cross sections of 12C in water, ΔZ = 1–3; the paper does not present ΔZ = 4, 5) was transcribed by the
 S2c worker and independently re-read from 200 dpi renders of the cached arXiv PDF by a second agent on 2026-11-30:
 all 11 entries (9 "our measurements" rows and 2 Ref. [5] rows; 44 numbers incl. energies, ranges, cross sections,
-uncertainties; units MeV/nucleon and mb; ΔZ labels; water target) AGREE. Two notes outside the numbers: the JSON's
-"table" field says "PDF page 14" — Table III is printed on PDF page 15 (page 14 holds Tables I and II); the JSON holds
-Table III only (Table I totals are not used by the frozen calibration). The JSON is hashed into the table sidecar, so
-the page-number slip is recorded here rather than edited in place. Not a clinical claim.
+uncertainties; units MeV/nucleon and mb; ΔZ labels; water target) AGREE. The JSON now names PDF page 15 (page 14 holds Tables I and II) and records
+this second check; it holds Table III only (Table I totals are not used by the frozen calibration). The JSON file itself
+is NOT hashed into the table sidecar. The sidecar binds (i) in `sources` the nine registered datasets (sha256, version,
+role), among them the Toshito PDF `toshito-2007-arxiv`, and (ii) in `calibration` the derived quantities per projectile:
+status, reason, factors by ΔZ and element, the groups (factor, number of points), every data point used (value,
+uncertainty, energy, source label, uncalibrated and calibrated model values, residual, tolerance), the Q range per
+element, `e_lo_mev_u` and the A-4 ramp text. Any change of the transcription that alters a used value therefore changes
+the table id through the `calibration` block. Not a clinical claim.

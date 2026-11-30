@@ -88,7 +88,8 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ionmc.data.ame import AmeEntry
-from ionmc.nuclear.ion_xs import R_RMS_FM, nearest_measured, nuclear_mass_mev, sigma_r_tripathi
+from ionmc.data.ame import nuclear_mass_mev as ame_mass_mev
+from ionmc.nuclear.ion_xs import R_RMS_FM, nearest_measured, sigma_r_tripathi
 
 E2_MEV_FM: Final = 1.439964  # e^2 = 2 R_y a_0 [MeV fm] (TP-3533 eq.(1) text)
 R_POINT_FM: Final = 0.84  # TP-3533 eq.(9) text
@@ -605,8 +606,8 @@ def nucfrg2_channels(
             ap,
             zt,
             at,
-            m_p_mev=nuclear_mass_mev(zp, ap),
-            m_t_mev=nuclear_mass_mev(zt, at),
+            m_p_mev=ame_mass_mev(dict(ame), zp, ap),  # AME2020 masses, never the A u fallback
+            m_t_mev=ame_mass_mev(dict(ame), zt, at),
         )
     )
     dropped_total = float(sum(dropped_by.values()))

@@ -475,7 +475,7 @@ Through the reference-data roles (`acquire_reference_data`, `assign_reference_da
   (unbound-fraction removals of bound A = 8/9 nuclides, no destination stated by TP-3533): ≤ 8.3 % of σ_R for 4He,
   12C, 16O; above 2.5 % for 1 450 of 20 160 (projectile, element, node) entries, mostly light fragment projectiles at
   low energy (maximum 0.62 for 9Li + H at 10 MeV/u) — recorded as a limitation of the NUCFRG2-type construction; it
-  is persisted per node and excluded from the channel sum, not redistributed. 
+  is persisted per node and excluded from the channel sum, not redistributed.
 
 - 2026-11-30 (S2c fix 1, orchestrator, before any result; Codex REVIEW-a540b50c): (1) the full-history CI checkout
   introduced in stage 2 violated `experiment/v3/HISTORY-ISOLATION.md` and is reverted; the QUAL-6 record's SHA
