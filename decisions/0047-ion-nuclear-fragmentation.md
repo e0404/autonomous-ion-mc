@@ -6,6 +6,8 @@
   by S0 fix 3 (Codex REVIEW-1a02f206 on c58d9817),
   without history notes (plan Status records the changes). Later changes are dated amendments; earlier
   text is kept. Not a clinical claim.
+- Amended 2026-11-30 (A-1, S1 fix 1, Codex REVIEW-b93a6315 on 0a6d5ef3; prospective, before any table build):
+  branch and role rule of the Tripathi formulas (§2; see Amendments).
 - Task: V3-009. Base: `v3/develop` 7ecce78a (V3-007, decision 0046) plus the housekeeping commits a31f3558 and
   f2e17beb on the task branch.
 - Affects: physics (new ion nuclear model), data (new derived table family), species registry (appends), stopping
@@ -86,6 +88,8 @@ amendment before any table build. Sihver 1993 and Kox 1987 are report-only theor
 row P-SIHV verifies them (VERIFY); Kox uses the form verified in `G4IonsKoxCrossSection.cc` with the Koi c(E) fit
 recorded as such.
 
+Amended 2026-11-30 (A-1): the branch and role rule (lighter partner in the projectile role) is in Amendments.
+
 ### 3. Partial (charge- and mass-changing) cross sections
 
 Per (projectile, target element, E/A) table of channel probabilities over the heaviest projectile-like fragment
@@ -132,8 +136,13 @@ per-event energy imbalance with inclusive sampling.
   systematics (never fitted to TOPAS); otherwise absent and listed as an evidence limitation.
 
 2026-11-30 (S1 note, constants frozen before any sample; record validation/results/nuclear/v3-009/README.md):
-sigma0 = 90 MeV/c (experimental systematics of Greiner PRL 35 (1975) 152 and Viyogi PRL 42 (1979) 33 as quoted by
-arXiv:nucl-ex/0203010; secondary; Goldhaber's own 112-116 MeV/c is not used); sigma_D = 200 MeV/c (Van Bibber
+sigma0 = 94.6 ± 2.2 MeV/c (S1 fix 1, same day, before any sample; Codex REVIEW-b93a6315): the inverse-variance
+weighted fit of the Goldhaber form to the primary FRAGM widths of 12C at 300 MeV/u (arXiv:2501.14354 Table 1; role
+construction, acquisition 211e6ac1b4c34d35a848150294f49f0b): 10B, 11B, 9Be, 7Be give σ0,i = 98.6 ± 4.4, 100.0 ± 7.0,
+87.4 ± 5.1, 94.2 ± 3.4 MeV/c, χ² = 3.4 for 3 degrees of freedom. Cross-check: 90 MeV/c, the experimental systematics
+of Greiner PRL 35 (1975) 152 and Viyogi PRL 42 (1979) 33 as quoted by arXiv:nucl-ex/0203010 (secondary). Goldhaber's
+own 112-116 MeV/c is not used. Limitation: σ0 is measured for 12C at 300 MeV/u and applied to 4He, 16O and every
+energy; sigma_D = 200 MeV/c (Van Bibber
 PRL 43 (1979) 840 as quoted by arXiv:nucl-ex/0702050; limitation: verified only near 100 MeV/u, energy dependence
 noted by the source, not verified at 200-430 MeV/u); parallel shift = 0 (the -8 MeV/c per removed nucleon is
 UNVERIFIABLE; limitation); wide Z = 1 component absent (no readable published systematics at 200-430 MeV/u;
@@ -163,7 +172,7 @@ limitation).
   rule D = 2.05 (TP-3621 p.2; the TP-1999 proton variant is noted and not used); deuteron = TP-1999 eq. (11) rule;
   triton = max(deuteron rule, 3He rule of TP-1999 eq. (12)) (conservative, ENG; TP-1999 has no triton rule), for
   every supported element (H, C, N, O, P, Ca). These σ_R are built with the S2 tables, κ is recorded in the table
-  sidecar and in the result bundle, and the persisted fields carry the suffix `_estimate` (M_p_estimate, M_d_estimate,
+  sidecar and in the result bundle (`kappa_z1`), and the persisted fields carry the suffix `_estimate` (M_p_estimate, M_d_estimate,
   M_t_estimate, M_estimate; result nuclear block and capability report; exact names fixed in S4/S5). The 0041 proton
   tables are not used here; the 0041 σ_R stays what primary-proton transport uses, unchanged.
   **The evidence classification never rests on M.** The EM-only treatment of p, d, t is an always-declared
@@ -205,7 +214,7 @@ nuclear_binding + fragment_above_domain_energy + truncated + unaccounted + nucle
 Non-additive sub-terms: `nuclear_alpha_local` ⊂ `nuclear_local` (0041); `fragment_escaped_z1 … fragment_escaped_z8`
 ⊂ `escaped` (energy carried out of the world by generation ≥ 1 charged fragments of charge z; `escaped − Σ_z
 fragment_escaped_z` is the primary's escaped energy). `fragment_above_domain_energy` is additive (§6; expected ≈ 0).
-Report-only columns outside the identity: `secondary_energy_{p,d,t}` and `secondary_missed_{p,d,t}` (row SR-1). Counter block order when both blocks
+Report-only columns outside the identity: `secondary_energy_{p,d,t}` and the §6 estimate fields `M_p_estimate`, `M_d_estimate`, `M_t_estimate`, `M_estimate` with `kappa_z1` (row SR-1). Counter block order when both blocks
 are present: `COUNTER_NAMES`, `ION_COUNTER_NAMES`, `NUCLEAR_COUNTER_NAMES`, then the new `ION_NUCLEAR_COUNTER_NAMES`
 (`generation_cap_overflow`, `fragment_above_domain`, `secondary_proton_above_250`, `partition_failure`). With the
 exclusive model `nuclear_imbalance` is at rounding level (row CONS-2).
@@ -305,3 +314,16 @@ runs bitwise equal to V3-008; V3-007 influence rows green; no table in Git; no c
 ## Later validation outcome
 
 To be filled at integration (rows, exact SHAs, verdicts). Not a clinical claim.
+
+## Amendments
+
+### A-1 (2026-11-30, prospective, before any table build; S1 fix 1, Codex REVIEW-b93a6315 on 0a6d5ef3): branch and role rule of §2
+
+σ_R is evaluated with the LIGHTER collision partner in the "projectile" role of the TP rules. The TP form is symmetric
+in E_cm, and the light-system rules of TP-1999 are keyed to the light partner. The asymmetry term
+0.91 (A_T − 2 Z_T) Z_P/(A_T A_P) and D, T1 and R_c are therefore taken with the swapped roles (light partner = P).
+Consequences: a 12C or 16O beam, or a Li…O fragment, on H uses the proton rule (TP-3621, D = 2.05, with the p + α ×27
+and p + C ×3.5 barrier factors); on d, t, 3He or 4He partners the light branch applies; heavy–heavy pairs use the
+universal branch. The energy argument is the kinetic energy per nucleon of the relative motion, which is the same in
+both rest frames. ENG: the TPs do not state the inverse-kinematics convention. Rows: QUAL-1 (extended points and the
+positivity and continuity check on H). Not a clinical claim.

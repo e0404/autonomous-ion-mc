@@ -120,7 +120,7 @@ deleted after digests and summaries are committed.
 |---|---|---|---|
 | S0 | decision 0047, this plan, seed note (plan v3-005), program-plan note, ledger notes; no code | review only | 0 |
 | S1 | acquisition with roles (§G); P-rows; route and calibration choice recorded; seed guard | P-TRIP, P-GOLD, P-MORR, P-VANB, P-SIHV, P-PART, P-WIDE, P-DATA, SEED-1 | 0.05 |
-| S2 | builder `ionmc data build nuclear-ion`, loader, qualification; `bethe-ionmc-v2`; species appends | QUAL-1..QUAL-5, STOP-ID | 0.4 |
+| S2 | builder `ionmc data build nuclear-ion`, loader, qualification; `bethe-ionmc-v2`; species appends | QUAL-1..QUAL-6, STOP-ID; commits `validation/results/nuclear/v3-009/nucfrg2-equations.md` | 0.4 |
 | S3 | python event model, fragment transport, re-interaction, per-species water rows, contract lift | CAP-1..CAP-6, CAP-STACK, LET-2, EVT-1..EVT-3 | 0.5 |
 | S4 | bookkeeping columns, counters, capacity, balance | CONS-1..CONS-5, REG-1, REG-2 | 0.3 |
 | S5 | species tallies, schema 1.2 (1.3 negative controls moved by dated notes in plans v3-006/v3-007), influence species axis | PER-12, MEM-9, REG-3 | 0.3 |
@@ -155,10 +155,11 @@ feature disabled or report-only by dated amendment)**
 
 | Row | What | Pass iff | Tier |
 |---|---|---|---|
-| QUAL-1 | σ_R reproduction against an independent implementation (test-local formula transcription) at 26 (projectile, target, E) points incl. 12C 200 MeV/u + H/O, p, d, t on H and O, and p on Ca (the §6 estimate convention); for the p/d/t σ_R of the estimate: finite and ≥ 0 at every node of the support-matrix energy grid and at interpolated energies between nodes (monotone-interpolation check; no negative or NaN value at any interpolated energy) | rel. diff ≤ 1e-10 | CI |
+| QUAL-1 | σ_R reproduction against an independent implementation (test-local formula transcription) at 30 (projectile, target, E) points: the 26 of S0 fix 2 (incl. 12C 200 MeV/u + H/O, p, d, t on H and O, and p on Ca, the §6 estimate convention) plus, under the 0047 A-1 role rule, 12C+H 400, 16O+H 300, 7Li+H 200 and 11B+H 200 MeV/u; under A-1, σ_R(species + H) of every supported Z ≥ 2 species on a 10–500 MeV/u grid is finite, > 0 and continuous (no jump > 5 % relative between adjacent nodes; ENG); for the p/d/t σ_R of the estimate: finite and ≥ 0 at every node of the support-matrix energy grid and at interpolated energies between nodes (monotone-interpolation check; no negative or NaN value at any interpolated energy) | rel. diff ≤ 1e-10 | CI |
 | QUAL-2 | Σ channels = σ_R per grid node | ≤ 1e-12 rel. | CI |
 | QUAL-3 | every channel and partition entry conserves Z and A | exact | CI |
 | QUAL-4 | table id = sha256 of canonical sidecar; loader refuses a tampered npz | exact / refusal | CI |
+| QUAL-6 | source-model reproduction: the exact NUCFRG2 construction equations are recorded in the committed file `validation/results/nuclear/v3-009/nucfrg2-equations.md` (transcribed from the TP-3533 page images with a second check); the builder reproduces ≥ 6 numerical values printed in TP-3533 (computed cross sections across projectile/target/energy) | each within 10 % relative (ENG; integration and rounding differences); if TP-3533 prints fewer than 6 usable values, the row records the count and the construction is declared "transcribed, not reproduced", a recorded limitation of every downstream claim (fail-closed wording) | CI/LV |
 | QUAL-5 | report: R's quoted λ_water (12C 200 MeV/u 20.2 cm; 16O 400 MeV/u 17.3 cm, R:60-67 [M]) vs ours; Sihver/Kox *report* | recorded | LV *report* |
 | STOP-ID | `bethe-ionmc-v2` equals `bethe-ionmc-v1` bitwise on the v1 domain; v1 `spec_sha256` unchanged | exact | CI |
 
@@ -256,6 +257,8 @@ Through the reference-data roles (`acquire_reference_data`, `assign_reference_da
   Zeitlin 2011, Webber 1990, Horst 2017; EXFOR is unreachable from the sandbox (HTTP 402), so open copies with
   hand transcription and a second-person check (acquired 2026-11-30: ids in
   validation/results/nuclear/v3-009/README.md);
+- S2 commit: `validation/results/nuclear/v3-009/nucfrg2-equations.md`, the exact NUCFRG2 construction equations
+  transcribed from the TP-3533 page images with a second check (row QUAL-6);
 - report-only theory: Sihver 1993, Kox 1987;
 - evaluation: TOPAS FULL bundles (S8a) through `run_reference_calculation`.
 
@@ -292,14 +295,25 @@ Through the reference-data roles (`acquire_reference_data`, `assign_reference_da
   table sidecar. Decision 0047 carries no history notes for these changes: its frozen text is the fix-3 commit.
 - 2026-11-30 (S1, before any sample; record: validation/results/nuclear/v3-009/README.md; no row changed). P-TRIP:
   VERIFIED at TP-3621 and TP-1999-209726, with discrepancies recorded (X_m and R_c are TP-1999, T1 = 40 in TP-3621,
-  proton rules differ and the 0041 tables are used, no r_rms source named, no triton rule). P-RAD (new sub-row of
+  proton rules differ: primary-proton transport keeps the 0041 tables, and the Z = 1 omitted-interaction estimate (not
+  an error bound) uses TP-3621 D = 2.05 for p, TP-1999 eq. (11) for d and max(deuteron, 3He eq. (12)) for t, no r_rms source named, no triton rule). P-RAD (new sub-row of
   P-TRIP): r_i = 1.29 r_rms from the IAEA NDS charge radii CSV (19 of 22 nuclides; 11C, 13N, 15O take the nearest
-  measured isobar 12C, 14N, 16O; proton and deuteron from CODATA 2018). P-GOLD: sigma0 = 90 MeV/c (experimental
-  systematics, secondary). P-MORR: shift UNVERIFIABLE, shift = 0. P-VANB: sigma_D = 200 MeV/c (secondary, verified
+  measured isobar 12C, 14N, 16O; proton and deuteron from CODATA 2018). P-GOLD: σ0 = 94.6 ± 2.2 MeV/c from the
+  primary FRAGM widths (S1 fix 1); 90 MeV/c (systematics, secondary) is the cross-check. P-MORR: shift UNVERIFIABLE, shift = 0. P-VANB: sigma_D = 200 MeV/c (secondary, verified
   near 100 MeV/u only). P-SIHV: secondary-verified only, report-only row stays, route (b) closed. P-PART: NUCFRG2
   TP-3533 verified, construction route (a) chosen. P-WIDE: no readable systematics, wide Z = 1 component absent.
   P-DATA frozen tolerance set per projectile: 4He calibrated (EXFOR O2435, O2441), 12C calibrated (Toshito 2007,
   EXFOR O1044), 16O UNCALIBRATED (EXFOR O1044 holds no 16O rows; no other verified set). SEED-1 added as
   tests/ionmc/test_v3_009_seed_families.py.
+- 2026-11-30 (S1 fix 1, before any result; Codex REVIEW-b93a6315 on 0a6d5ef3): (1) the README P-TRIP/P-RAD rows and
+  the S1 entry state the Z = 1 omitted-interaction estimate convention (not an error bound): TP-3621 D = 2.05 for p,
+  TP-1999 eq. (11) for d, max(deuteron, 3He eq. (12)) for t, no 0041 tables. (2) P-GOLD freezes σ0 = 94.6 ± 2.2 MeV/c,
+  the inverse-variance fit of the Goldhaber form to the primary FRAGM 12C 300 MeV/u widths (σ0,i = 98.6, 100.0, 87.4,
+  94.2 MeV/c; χ² = 3.4 for 3 dof), with 90 MeV/c as the cross-check and the limitation that it is applied to 4He, 16O
+  and every energy. (3) New row QUAL-6 requires the builder to reproduce ≥ 6 TP-3533 values within 10 % from the
+  committed NUCFRG2 equations file; with fewer values the construction is declared "transcribed, not reproduced".
+  (4) Decision 0047 amendment A-1 puts the lighter partner in the projectile role of the TP rules, and QUAL-1 grows to
+  30 points (12C+H, 16O+H, 7Li+H, 11B+H added) with a positivity and continuity check on H. (5) The §9 report fields
+  use the §6 names `M_p_estimate`, `M_d_estimate`, `M_t_estimate`, `M_estimate` and `kappa_z1`.
 
 Not a clinical claim.
