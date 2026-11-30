@@ -26,6 +26,7 @@ from types import MappingProxyType
 from typing import Any
 
 from ionmc.data.registry import DATASETS
+from ionmc.physics.projectiles import FRAGMENT_PROJECTILES
 from ionmc.physics.stopping import (
     BetheOptions,
     BetheStoppingSource,
@@ -44,9 +45,11 @@ USE_ROLES = ("construction-permitted", "evaluation-only", "lineage-only")
 KINDS = ("analytic", "tabulated")
 
 _BETHE_SPECIES = ("proton", "deuteron", "alpha", "carbon12", "oxygen16")
-# bethe-ionmc-v2 (decision 0047 section 8): the v1 species plus the Z = 1 and Z = 2 secondaries.
-# The Li...O fragment species are appended in V3-009 step S2c, which extends this tuple then.
-_BETHE_V2_SPECIES = _BETHE_SPECIES + ("triton", "helium3")
+# bethe-ionmc-v2 (decision 0047 section 8): the v1 species plus the Z = 1 and Z = 2 secondaries and
+# every appended Li...O fragment species (V3-009 S2c; projectiles.FRAGMENT_PROJECTILES).
+_BETHE_V2_SPECIES = (
+    _BETHE_SPECIES + ("triton", "helium3") + tuple(p.name for p in FRAGMENT_PROJECTILES)
+)
 MATERIAL_RULE_ANY = "any ionmc.materials material (evidence: liquid water only)"
 MATERIAL_RULE_WATER = "structural liquid water (composition and density, not the name)"
 _BETHE_MATERIAL_RULE = MATERIAL_RULE_ANY

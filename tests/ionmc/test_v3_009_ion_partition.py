@@ -174,7 +174,8 @@ def _blob_sha256(commit: str, rel: str) -> str | None:
 def test_qual6_attempt3_record_reproducible(ame: dict) -> None:
     # Reproducibility of the committed record: every numeric and string field is recomputed from
     # the current code (1e-9 relative); the provenance fields are verified against the bound
-    # commit when it is reachable and against the working tree otherwise (fail closed either way).
+    # bound commit, which must be reachable (CI fetches the full history, fetch-depth 0, for this
+    # reason; an unreachable commit is a failure, never a skip or a fallback).
     # QUAL-6 itself is a recorded FAIL (amendment A-2), not a pass gate.
     rec = json.loads((RESULTS / "qual6-attempt-3.json").read_text())
     commit = rec["computed_at_head"]
@@ -193,12 +194,9 @@ def test_qual6_attempt3_record_reproducible(ame: dict) -> None:
             text=True,
         ).stdout.strip()
     except (subprocess.CalledProcessError, OSError):
-        # CI checks out with actions/checkout defaults (fetch-depth 1, shallow): never a pass
-        for key, rel in files.items():  # the working-tree check comes BEFORE the skip
-            assert hashlib.sha256((REPO / rel).read_bytes()).hexdigest() == rec[key], key
-        pytest.skip(
-            "bound commit unreachable in a shallow clone: SHA binding not verifiable here; "
-            "verified in the full-history local run s2c-stage1c"
+        pytest.fail(
+            f"bound commit {commit} is unreachable: the SHA binding cannot be verified (CI "
+            "fetches the full history for this reason; fetch it locally)"
         )
     assert tree == rec["src_ionmc_tree"]
     for key, rel in files.items():

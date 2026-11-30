@@ -15,6 +15,8 @@
   are "NUCFRG2-type (transcribed, not reproduced)" (§3; see Amendments).
 - Amended 2026-11-30 (A-3, S3 preparation; prospective, before any sample): kinematic closure boost replaces the fixed
   parallel shift (§4 step 3, §5; see Amendments). Dated S2c clarifications in §2 and §3.
+- Amended 2026-11-30 (A-4; prospective, before any sample): calibration factors apply at E/A ≥ E_lo with a linear
+  fade-out to 1 at E_lo/2 (§3; see Amendments).
 - Task: V3-009. Base: `v3/develop` 7ecce78a (V3-007, decision 0046) plus the housekeeping commits a31f3558 and
   f2e17beb on the task branch.
 - Affects: physics (new ion nuclear model), data (new derived table family), species registry (appends), stopping
@@ -138,7 +140,9 @@ Per (projectile, target element, E/A) table of channel probabilities over the he
   keep f = 1. The non-charge-changing remainder (ΔZ = 0 channels) is scaled by S = (σ_R − Σ_k f_k W_k)/(σ_R − Σ_k W_k),
   W_k = the uncalibrated group sums, so Σ channels = σ_R exactly. Feasibility: Q = Σ_k f_k W_k/σ_R < 1 at every node,
   else the calibration of that projectile is declared infeasible and the projectile reverts to the uncalibrated
-  tolerance set (fail closed, recorded).
+  tolerance set (fail closed, recorded). **Amended 2026-11-30 (A-4):** f_k applies only at E/A ≥ E_lo (the lowest
+  calibration-data energy of the projectile), ramps linearly to 1 at E_lo/2 and is 1 below; values and the feasibility
+  rule unchanged; see Amendments.
 
 Amended 2026-11-30 (A-2): the route (a) construction is "NUCFRG2-type (transcribed, not reproduced)"; see Amendments
 (cause revised by S2b fix 1).
@@ -374,6 +378,8 @@ density-independent (ρ cancels); the interaction rate scales with ρ.
    rows carry the flag "construction not source-reproduced".
 9. Parallel momentum shift: the per-event kinematic closure boost of A-3 replaces the empirical Morrissey shift
    (ENG); its agreement with −8 MeV/c per removed nucleon is report-only (row EVT-4).
+10. Calibration range (A-4): the data calibration constrains only E/A ≥ E_lo (12C: 113 MeV/u; 4He: the lowest O2441
+    energy); below E_lo the factors fade linearly to 1 at E_lo/2, so the low-energy partials are uncalibrated (ENG).
 
 ## Uncertainty
 
@@ -527,3 +533,22 @@ stays closest to the beam velocity: peripheral fragmentation); a tie (|y+| = |y�
 (deceleration). The implementation asserts the rule per event, and the unchosen root's |Δp_∥| is persisted as a
 diagnostic. Rows: EVT-4 (report-only closure-shift statistics), EVT-5 (gating root, sign, width and rate checks),
 CONS-6 unchanged (exact closure). Not a clinical claim.
+
+### A-4 (2026-11-30, prospective, before any sample): energy range of the calibration factors
+
+Facts. S2c stage-2 diagnostic (frozen algorithm): 12C water-family factors f(ΔZ = 1) = 0.8737 (6 points), f(ΔZ = 2) =
+1.3506 (5), f(ΔZ = 3) = 1.0986 (3); all 14 data points reproduced within max(2δ, 10 %); feasibility Q < 1 holds on O
+(0.986–0.992) but FAILS on H at 14 nodes between 28.6 and 43.9 MeV/u (Q up to 1.088), where the uncalibrated Q is
+already 0.976–0.980 and the data (113–364 MeV/u) give no constraint. 4He: f(H) = 0.5621 (Q 0.494–0.534), f(O) = 0.8804
+(Q 0.848–0.861), feasible, all points within tolerance. Under the frozen rule the whole 12C projectile would revert to
+uncalibrated because of nodes 3–8× below the data range.
+
+Decision. The group factors f_k apply at every node with E/A ≥ E_lo, where E_lo is the lowest calibration-data energy
+of that projectile (12C: 113 MeV/u from EXFOR O1044; 4He: the lowest EXFOR O2441 energy); for E_lo/2 ≤ E/A < E_lo each
+factor ramps linearly in E/A from 1 at E_lo/2 to f_k at E_lo, and it is 1 below E_lo/2 (ENG; a smooth fade-out without
+extrapolation of the data). The factor VALUES are unchanged (the frozen inverse-variance algorithm); the feasibility
+rule (Q < 1 at every node, else the projectile reverts to the uncalibrated set) is unchanged and is re-evaluated under
+A-4 (expected feasible: the failing 12C + H nodes lie below E_lo/2 = 56.5 MeV/u); E_lo per projectile is persisted in
+the table sidecar (QUAL-7 (e)). A-4 changes the energy range of application after a feasibility failure outside the
+data range; it was not made after inspecting any fit residual or any TOPAS comparison. The S1 record "12C calibrated"
+stands under A-4 with the limitation that the calibration constrains only E/A ≥ E_lo. Not a clinical claim.

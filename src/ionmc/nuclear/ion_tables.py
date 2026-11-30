@@ -1,0 +1,136 @@
+"""Loader of the derived nuclear-ion table (decision 0047 section 12; V3-009 step S2c).
+
+``NuclearIonTable.load(table_id, cache_dir)`` reads ``<cache>/derived/nuclear-ion-<id>.npz`` and
+``.json`` (``np.load(allow_pickle=False)``), re-hashes the npz against ``npz_sha256``, checks that
+every source pin equals the registry pin, that the id is the sha256 of the canonical sidecar
+without its id, that the qualification array equals the sidecar flags and that every flag is
+true.  Failures use the exception classes of :mod:`ionmc.nuclear.tables` (missing, stale, pin,
+unqualified).  Interpolation between the nodes is linear in E/A (ENG); partitions use the nearest
+node.  Not a clinical claim.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+from numpy.typing import NDArray
+
+from ionmc._frozen import freeze_array, freeze_json
+from ionmc.data import cache
+from ionmc.data.registry import DATASETS
+from ionmc.errors import UnsupportedCombinationError
+from ionmc.nuclear.build import table_id as compute_table_id
+from ionmc.nuclear.ion_build import BUILDER_VERSION, QUALIFICATION_FIELDS, SCHEMA
+from ionmc.nuclear.tables import (
+    NuclearTableMissingError,
+    NuclearTablePinError,
+    NuclearTableStaleError,
+    NuclearTableUnqualifiedError,
+)
+
+
+class NuclearIonTable:
+    """A loaded, verified, frozen nuclear-ion table."""
+
+    def __init__(self, info: dict[str, Any], arrays: dict[str, NDArray[Any]], npz_path: Path):
+        self.info = freeze_json(info)
+        self.arrays = arrays
+        self.npz_path = npz_path
+        self.table_id: str = info["table_id"]
+        self.projectiles = [tuple(p) for p in info["projectiles"]]
+        self.elements = [e["symbol"] for e in info["elements"]]
+
+    @classmethod
+    def load(cls, table_id: str, cache_dir: str | Path | None = None) -> NuclearIonTable:
+        cdir = cache.resolve_cache_dir(cache_dir)
+        npz_path = cdir / "derived" / f"nuclear-ion-{table_id}.npz"
+        json_path = npz_path.with_suffix(".json")
+        if not npz_path.is_file() or not json_path.is_file():
+            raise NuclearTableMissingError(f"nuclear-ion table {table_id} is not in {cdir}")
+        raw = npz_path.read_bytes()
+        info = json.loads(json_path.read_text(encoding="utf-8"))
+        if hashlib.sha256(raw).hexdigest() != info.get("npz_sha256"):
+            raise NuclearTableStaleError(f"nuclear-ion table {table_id}: npz bytes changed (stale)")
+        for sid, rec in info["sources"].items():
+            pin = DATASETS.get(sid)
+            if pin is None or pin.sha256 != rec["sha256"]:
+                raise NuclearTablePinError(f"nuclear-ion table {table_id}: source {sid} pin")
+        if info.get("schema") != SCHEMA or info.get("builder_version") != BUILDER_VERSION:
+            raise NuclearTableStaleError(f"nuclear-ion table {table_id}: schema/builder mismatch")
+        if info.get("table_id") != table_id or compute_table_id(info) != table_id:
+            raise NuclearTableStaleError(f"nuclear-ion table {table_id}: id not reproduced")
+        with np.load(io.BytesIO(raw), allow_pickle=False) as z:
+            arrays = {k: freeze_array(z[k], z[k].dtype, k) for k in z.files}
+        flags = [bool(x) for x in arrays["qualification"]]
+        if flags != [bool(info["qualification"][k]) for k in QUALIFICATION_FIELDS]:
+            raise NuclearTableStaleError(f"nuclear-ion table {table_id}: flags differ (stale)")
+        failed = [k for k, v in zip(QUALIFICATION_FIELDS, flags, strict=True) if not v]
+        if failed:
+            raise NuclearTableUnqualifiedError(
+                f"nuclear-ion table {table_id} is not qualified: failed flags {failed}"
+            )
+        return cls(info, arrays, npz_path)
+
+    # -- indexing and interpolation ---------------------------------------------------------
+    def _ix(self, zp: int, ap: int, element: str) -> tuple[int, int]:
+        try:
+            return self.projectiles.index((zp, ap)), self.elements.index(element)
+        except ValueError:
+            raise UnsupportedCombinationError(
+                f"nuclear-ion table: ({zp},{ap}) on {element} is not tabulated"
+            ) from None
+
+    def _node(self, e: float) -> tuple[int, float]:
+        g = self.arrays["grid_e_per_u"]
+        if not g[0] <= e <= g[-1]:
+            raise UnsupportedCombinationError(f"E/A {e} outside the table grid {g[0]}..{g[-1]}")
+        i = min(int(np.searchsorted(g, e, side="right")) - 1, g.size - 2)
+        return i, float((e - g[i]) / (g[i + 1] - g[i]))
+
+    def sigma_r(self, zp: int, ap: int, element: str, e_per_u: float) -> float:
+        """Total reaction cross section [mb], linear in E/A between nodes."""
+        p, t = self._ix(zp, ap, element)
+        i, w = self._node(e_per_u)
+        s = self.arrays["sigma_r_mb"][p, t]
+        return float((1.0 - w) * s[i] + w * s[i + 1])
+
+    def sample_channel(
+        self, zp: int, ap: int, element: str, e_per_u: float, u: float
+    ) -> tuple[int, tuple[int, int]]:
+        """Channel index and (Z_F, A_F) for the uniform deviate ``u`` in [0, 1): the CDF rows of
+        the two bracketing nodes are interpolated linearly."""
+        p, t = self._ix(zp, ap, element)
+        i, w = self._node(e_per_u)
+        c = self.arrays["chan_cdf"][p, t]
+        cdf = (1.0 - w) * c[i] + w * c[i + 1]
+        k = int(np.searchsorted(cdf, u, side="right"))
+        k = min(k, cdf.size - 1)
+        za = self.arrays["chan_za"][p, k]
+        return k, (int(za[0]), int(za[1]))
+
+    def partition(
+        self, zp: int, ap: int, element: str, e_per_u: float, channel: int, u: float
+    ) -> tuple[int, ...]:
+        """Counts (n, p, d, t, 3He, alpha) of the removed nucleons: candidate weights of the nearest
+        node, selected with the deviate ``u``."""
+        p, t = self._ix(zp, ap, element)
+        i, w = self._node(e_per_u)
+        ig = i + 1 if w >= 0.5 else i
+        wt = self.arrays["part_w"][p, t, ig, channel]
+        j = min(int(np.searchsorted(np.cumsum(wt), u, side="right")), wt.size - 1)
+        return tuple(int(x) for x in self.arrays["part_counts"][p, t, ig, channel, j])
+
+    def z1_sigma_r(self, species: str, element: str, e_per_u: float) -> float:
+        """sigma_R [mb] estimate of an EM-only Z = 1 secondary (proton, deuteron, triton);
+        ``kappa_z1`` is NOT applied."""
+        s = ("proton", "deuteron", "triton").index(species)
+        t = self.elements.index(element)
+        g = self.arrays["z1_grid"]
+        if not g[0] <= e_per_u <= g[-1]:
+            raise UnsupportedCombinationError(f"E/A {e_per_u} outside the Z = 1 grid")
+        return float(np.interp(e_per_u, g, self.arrays["z1_sigma_r_mb"][s, t]))

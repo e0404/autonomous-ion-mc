@@ -110,4 +110,13 @@ candidates per channel, weights by branch sigma share). None of the 12 QUAL-6 va
 attempt-3 record carries the module and ion_xs hashes, the clean commit and src/ionmc tree named in the record itself (`computed_at_head`, `src_ionmc_tree`, verified by the reproducibility test; the record is regenerated at a clean commit whenever ion_xs.py or ion_partition.py change — S2b fix 3b at 41b3797b, S2c stage 1 at b0fa134f; the first binding statement naming 3e4c9016 was wrong and is superseded) and the gate wording "every one of
 the 12 values within 10 %", and every diagnostic is reproduced by the committed test.
 
-Not a clinical claim.
+## 6. QUAL-7 input provenance: Toshito 2007 transcription check (S2c stage 2, 2026-11-30)
+
+`src/ionmc/nuclear/data/toshito_2007_table3.json` (Table III of Toshito et al., PRC 75 (2007) 054606, partial
+charge-changing cross sections of 12C in water, ΔZ = 1–3; the paper does not present ΔZ = 4, 5) was transcribed by the
+S2c worker and independently re-read from 200 dpi renders of the cached arXiv PDF by a second agent on 2026-11-30:
+all 11 entries (9 "our measurements" rows and 2 Ref. [5] rows; 44 numbers incl. energies, ranges, cross sections,
+uncertainties; units MeV/nucleon and mb; ΔZ labels; water target) AGREE. Two notes outside the numbers: the JSON's
+"table" field says "PDF page 14" — Table III is printed on PDF page 15 (page 14 holds Tables I and II); the JSON holds
+Table III only (Table I totals are not used by the frozen calibration). The JSON is hashed into the table sidecar, so
+the page-number slip is recorded here rather than edited in place. Not a clinical claim.

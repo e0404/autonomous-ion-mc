@@ -160,7 +160,7 @@ feature disabled or report-only by dated amendment)**
 | QUAL-3 | every channel and partition entry conserves Z and A | exact | CI |
 | QUAL-4 | table id = sha256 of canonical sidecar; loader refuses a tampered npz | exact / refusal | CI |
 | QUAL-6 | source-model reproduction (frozen S1 fix 2): the exact NUCFRG2 construction equations are in the committed file `validation/results/nuclear/v3-009/nucfrg2-equations.md` (transcribed from the TP-3533 page images with a second check); the builder reproduces THE comparison set, the 12 NUCFRG2 values printed in TP-3533 Table 3 (pp. 19–21 / PDF 21–23; carbon target; mb; pre-N_R as printed): (1) 12C 250 A MeV → 11C 56.19; (2) 12C 250 → 10B 57.46; (3) 12C 250 → 7Be 20.37; (4) 12C 250 → 6Li 30.80; (5) 12C 403 → Z = 5 114.62; (6) 12C 403 → Z = 4 40.79; (7) 12C 418 → Z = 5 114.50; (8) 11B 326 → Z = 4 99.31; (9) 16O 441 → Z = 7 133.8; (10) 16O 441 → Z = 6 111.3; (11) 16O 491 → Z = 5 75.5; (12) 16O 491 → Z = 4 32.8 | every one of the 12 within 10 % relative (ENG); any miss is a FAIL of a gating construction row and S3 cannot start until a dated amendment records the cause (fail closed). Coverage limitation: TP-3533 prints no 4He, hydrogen or water values, so the helium partials rest on QUAL-7 (calibration against O2441) **Dated note 2026-11-30 (S2b, amendment A-2):** attempt 1 FAIL (5/12) and attempt 2 FAIL (4/12), both preserved (`qual6-attempt-1.json`, `qual6-attempt-2.json`), never re-graded; A-2 records the cause, which satisfies the S3 block; the CI test becomes a reproducibility check of the attempt-2 record (fresh computation equals the record to 1e-9), not a pass gate; the construction is "NUCFRG2-type (transcribed, not reproduced)". **Dated note 2026-11-30 (S2b fix 1, Codex REVIEW-acb79aee):** attempts 1–2 evaluated a mis-transcribed model (mean E_x before binning instead of the two ΔA(b) branches of TP-3533 p.5); attempt 1 preserved, not reproducible from committed code, excluded from the causal argument; attempt 2 superseded; attempt 3 (`qual6-attempt-3.json`) FAIL, 3/12; the CI test is the reproducibility check of the attempt-3 record (≤ 1e-9), not a pass gate. | CI |
-| QUAL-7 | calibration algorithm of 0047 §3 (frozen): (a) the factors f_k re-derived in the test from an independent transcription of the data equal the sidecar values; (b) every used data point is reproduced by the calibrated model within max(2 δ_data, 10 %), with the residual table persisted in the sidecar and in `validation/results/nuclear/v3-009/`; (c) Q = Σ_k f_k W_k/σ_R < 1 at every node (else that projectile reverts to the uncalibrated set, recorded); (d) the uncalibrated → calibrated change of every group factor is reported | (a) ≤ 1e-12 rel.; (b), (c) as stated; (d) recorded | CI (data-gated inputs) |
+| QUAL-7 | calibration algorithm of 0047 §3 (frozen): (a) the factors f_k re-derived in the test from an independent transcription of the data equal the sidecar values; (b) every used data point is reproduced by the calibrated model within max(2 δ_data, 10 %), with the residual table persisted in the sidecar and in `validation/results/nuclear/v3-009/`; (c) Q = Σ_k f_k W_k/σ_R < 1 at every node (else that projectile reverts to the uncalibrated set, recorded); (d) the uncalibrated → calibrated change of every group factor is reported | (a) ≤ 1e-12 rel.; (b), (c) as stated; (d) recorded; **2026-11-30 (A-4):** (e) E_lo per projectile is persisted in the sidecar and the ramp is tested: f(E) = 1 below E_lo/2, linear between E_lo/2 and E_lo, f_k at and above E_lo; (c) is re-evaluated under A-4 | CI (data-gated inputs) |
 | QUAL-5 | report: R's quoted λ_water (12C 200 MeV/u 20.2 cm; 16O 400 MeV/u 17.3 cm, R:60-67 [M]) vs ours; Sihver/Kox *report* | recorded | LV *report* |
 | STOP-ID | `bethe-ionmc-v2` equals `bethe-ionmc-v1` bitwise on the v1 domain; v1 `spec_sha256` unchanged | exact | CI |
 
@@ -453,5 +453,26 @@ Through the reference-data roles (`acquire_reference_data`, `assign_reference_da
   Goldhaber, rates reported, CONS-5 bound); EVT-4 stays report-only, CONS-6 is unchanged, and 0047 §5 now says the shift
   is determined by the closure. Correction to the orchestrator brief: A² − B² = s·M_⊥² with s including M_T² (E_in² −
   p_T² = m_P² + M_T² + 2 m_P E_T), so g_min = √s·M_⊥; with p_⊥ = 0 the condition is the threshold √s ≥ M_prod + M_T.
+- 2026-11-30 (amendment A-4, prospective, before any sample): S2c stage-2 diagnostic (frozen algorithm): 12C
+  water-family factors f(ΔZ = 1) = 0.8737 (6 points), f(ΔZ = 2) = 1.3506 (5), f(ΔZ = 3) = 1.0986 (3); all 14 data points
+  reproduced within max(2δ, 10 %); feasibility Q < 1 holds on O (0.986–0.992) but FAILS on H at 14 nodes between 28.6
+  and 43.9 MeV/u (Q up to 1.088), where the uncalibrated Q is already 0.976–0.980 and the data (113–364 MeV/u) give no
+  constraint. 4He: f(H) = 0.5621 (Q 0.494–0.534), f(O) = 0.8804 (Q 0.848–0.861), feasible, all points within tolerance.
+  Under the frozen rule the whole 12C projectile would revert to uncalibrated because of nodes 3–8× below the data
+  range. Decision 0047 A-4: the factors apply at E/A ≥ E_lo (12C 113 MeV/u, O1044; 4He the lowest O2441 energy), fade
+  linearly to 1 at E_lo/2 and are 1 below (ENG); values and the feasibility rule are unchanged and Q < 1 is re-evaluated
+  under A-4; QUAL-7 gains (e) (E_lo persisted, ramp tested). A-4 changes the energy range of application after a
+  feasibility failure outside the data range, not after inspecting any fit residual or TOPAS comparison; the S1 record
+  "12C calibrated" stands with the limitation that the calibration constrains only E/A ≥ E_lo (0047 limitation 10).
 
-Not a clinical claim.
+- 2026-11-30 (S2c stage 2 record, orchestrator, before any result): full table built in 62.8 s (id
+  958bab410afd658106f4ae8bcd85d82cd9810b65813518a8844b77d5608535e4, 101 MB, in the ignored cache; every qualification
+  flag true). Calibration under A-4 (E_lo: 12C 113 MeV/u, 4He 71 MeV/u): 12C water-family factors ΔZ = 1: 0.8737,
+  ΔZ = 2: 1.3506, ΔZ = 3: 1.0986 (ΔZ ≥ 4 at 1, flagged; max residual 11.7 mb); 4He H 0.5621, O 0.8804 (max residual
+  211 mb at the 71 MeV/u O point); every data point within max(2δ, 10 %); Q < 1 everywhere (12C: H 0.844–0.982,
+  O 0.983–0.987; 4He: H 0.494–0.950, O 0.860–0.977); 16O and every fragment projectile uncalibrated (f = 1, flagged).
+  Species support from the calibrated table: the same 24 nuclides as the uncalibrated closure. Dropped share
+  (unbound-fraction removals of bound A = 8/9 nuclides, no destination stated by TP-3533): ≤ 8.3 % of σ_R for 4He,
+  12C, 16O; above 2.5 % for 1 450 of 20 160 (projectile, element, node) entries, mostly light fragment projectiles at
+  low energy (maximum 0.62 for 9Li + H at 10 MeV/u) — recorded as a limitation of the NUCFRG2-type construction; it
+  is persisted per node and excluded from the channel sum, not redistributed. Not a clinical claim.

@@ -1,0 +1,24 @@
+{
+  "schema": "ionmc-toshito-table3-1",
+  "source": "toshito-2007-arxiv",
+  "citation": "T. Toshito et al., Phys. Rev. C 75 (2007) 054606, arXiv:nucl-ex/0703043, Table III",
+  "table": "Comparison of partial charge-changing cross sections of 12C beams in water target (printed on PDF page 14)",
+  "note": "Table III prints dZ = 1, 2, 3 only (the paper states that dZ = 4 and 5 are not presented). Energies and cross sections as printed; E in MeV/nucleon, sigma in mb, values +/- uncertainty.",
+  "check": "Transcribed from the PDF text layer (mutool draw -F txt) by the S2c implementation worker; second-person check by the orchestrator PENDING (the data-gated test test_toshito_json_matches_pdf_text compares every number with the PDF text).",
+  "own_measurements": [
+    {"dz": 1, "e_mev_u": 364.0, "e_unc": 25.0, "sigma_mb": 221.0, "unc_mb": 14.0},
+    {"dz": 1, "e_mev_u": 312.0, "e_unc": 27.0, "sigma_mb": 218.0, "unc_mb": 15.0},
+    {"dz": 1, "e_mev_u": 255.0, "e_unc": 30.0, "sigma_mb": 210.0, "unc_mb": 17.0},
+    {"dz": 2, "e_mev_u": 364.0, "e_unc": 25.0, "sigma_mb": 89.0, "unc_mb": 9.0},
+    {"dz": 2, "e_mev_u": 312.0, "e_unc": 27.0, "sigma_mb": 95.0, "unc_mb": 10.0},
+    {"dz": 2, "e_mev_u": 255.0, "e_unc": 30.0, "sigma_mb": 93.0, "unc_mb": 11.0},
+    {"dz": 3, "e_mev_u": 364.0, "e_unc": 25.0, "sigma_mb": 120.0, "unc_mb": 10.0},
+    {"dz": 3, "e_mev_u": 312.0, "e_unc": 27.0, "sigma_mb": 115.0, "unc_mb": 11.0},
+    {"dz": 3, "e_mev_u": 255.0, "e_unc": 30.0, "sigma_mb": 128.0, "unc_mb": 13.0}
+  ],
+  "ref5_column_not_used": [
+    {"dz": 1, "e_mev_u": 241.0, "e_unc": 33.0, "sigma_mb": 210.0, "unc_mb": 6.0},
+    {"dz": 2, "e_mev_u": 241.0, "e_unc": 33.0, "sigma_mb": 84.0, "unc_mb": 4.0}
+  ],
+  "ref5_note": "Ref. [5] = Golovchenko et al. 2002 = EXFOR O1044 subentry 7 (same numbers); used once, from the EXFOR entry."
+}

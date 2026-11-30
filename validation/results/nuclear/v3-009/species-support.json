@@ -5,6 +5,10 @@
     "5-8": 0.0004016109953138805,
     "6-9": 0.00044426884059257173
   },
+  "calibration_status": {
+    "2-4": "calibrated",
+    "6-12": "calibrated"
+  },
   "elements": [
     [
       1,
@@ -196,9 +200,9 @@
     "e_min": 10.0,
     "n": 120
   },
+  "ion_calibration_sha256": "77dbe241858035c69677f2122f486e790f4394e86f33b450be419209813d256b",
   "ion_partition_sha256": "badf4acb40dd975bfffc5ccbb2ff6582d59d52dbd024b7ca20cdf029e1b37a3d",
   "ion_xs_sha256": "1454ca3286f3d2192416612320527b87e93791e874df16d29d32e9c7cc8bce47",
-  "no_radius": {},
   "p_floor": 0.001,
   "primaries": [
     [
@@ -256,6 +260,7 @@
       16
     ]
   },
+  "source": "calibrated channel arrays (ion_build/ion_calibration, amendment A-4 ramp)",
   "species": [
     {
       "a": 6,
