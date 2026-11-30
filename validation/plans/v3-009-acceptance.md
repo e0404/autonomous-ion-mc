@@ -121,10 +121,10 @@ deleted after digests and summaries are committed.
 | S0 | decision 0047, this plan, seed note (plan v3-005), program-plan note, ledger notes; no code | review only | 0 |
 | S1 | acquisition with roles (§G); P-rows; route and calibration choice recorded; seed guard | P-TRIP, P-GOLD, P-MORR, P-VANB, P-SIHV, P-PART, P-WIDE, P-DATA, SEED-1 | 0.05 |
 | S2 | builder `ionmc data build nuclear-ion`, loader, qualification; `bethe-ionmc-v2`; species appends | QUAL-1..QUAL-7, STOP-ID; commits `validation/results/nuclear/v3-009/nucfrg2-equations.md` | 0.4 |
-| S3 | python event model, fragment transport, re-interaction, per-species water rows, contract lift | CAP-1..CAP-6, CAP-STACK, CAP-8, LET-2, EVT-1..EVT-3, CONS-6 | 0.5 |
+| S3 | python event model, fragment transport, re-interaction, per-species water rows, contract lift | CAP-1..CAP-6, CAP-STACK, CAP-8, CAP-9, LET-2, EVT-1..EVT-3, CONS-6 | 0.5 |
 | S4 | bookkeeping columns, counters, capacity, balance | CONS-1..CONS-5, REG-1, REG-2 | 0.3 |
-| S5 | species tallies, schema 1.2 (1.3 negative controls moved by dated notes in plans v3-006/v3-007), influence species axis | PER-12, MEM-9, REG-3 | 0.3 |
-| S6 | mixed-field LET | LET-1, LET-3..LET-5 | 0.2 |
+| S5 | species tallies, schema 1.2 (1.3 negative controls moved by dated notes in plans v3-006/v3-007), influence species axis | PER-12, MEM-9, REG-3, CAP-10 | 0.3 |
+| S6 | mixed-field LET; species-keyed lookup tallies | LET-1, LET-3..LET-5, CAP-11 | 0.2 |
 | S7 | evidence driver, PROF-1, rehearsal, ionmc samples, **sample seal commit** (reviewed) | SR-1, PROF-1 | 0 |
 | S8a | TOPAS package and smokes (P-XS, P-FILT, P-CUT), evidence parts | REF rows | 0 |
 | S8b | grading (main, then held-out once), ledger rows, decision 0047 outcome | graded rows below | 0 |
@@ -183,7 +183,7 @@ feature disabled or report-only by dated amendment)**
 
 | Row | What | Pass iff | Tier |
 |---|---|---|---|
-| CAP-1 | sweep: ion × nuclear supported on python, refused on every warp backend | declared == enforced | CI |
+| CAP-1 | sweep over the 0045 contract matrix extended by {ion} × {nuclear on/off} × {pencil, beamlet} × {influence on/off} × {tally modes incl. the 0040 external lookup tallies}, with the expected accept/refuse outcome per cell persisted (ion × nuclear accepted on python only, refused on every warp backend) | declared == enforced in every cell; outcomes equal the persisted expectation | CI |
 | CAP-2 | `stopping.species_transported` for ion + nuclear lists the producible set; nuclear-options row for ions | reconcile passes; mismatch refused | CI |
 | CAP-3 | O < 100 or > 430 MeV/u incl. E0 ± 6σ_E; He/C outside 0043 domains | refused | CI |
 | CAP-4 | `bethe-ionmc-v1`, `icru90-water-v1`, `nist-pstar-astar-water-2005` with ion nuclear | refused | CI |
@@ -191,6 +191,9 @@ feature disabled or report-only by dated amendment)**
 | CAP-6 | `producible(projectile, nuclear=True)` per projectile; nuclear-off unchanged | exact sets | CI |
 | CAP-7 | Z = 1 estimate sweep: every accepted (projectile, material, E) of the support matrix (energy grid over each window; water and each tissue element H, C, N, O, P, Ca) with a synthetic track yields M_p_estimate, M_d_estimate, M_t_estimate that are finite and ≥ 0 and use κ = 1.3 read from the table sidecar (not hard-coded a second time); the integrand κ σ_R,s(element, E) is finite and ≥ 0 for s ∈ {p, d, t}, every element and every E from the transport floor to the highest secondary energy of the window | finite, ≥ 0, κ from sidecar, no exception | CI |
 | CAP-8 | target nuclides (0047 §14): the element → nuclide mapping H → 1H, C → 12C, N → 14N, O → 16O, P → 31P, Ca → 40Ca is asserted; every supported material resolves only to these six nuclides; the CONS-1 residual bookkeeping uses them; the mapping is persisted in the sidecar and the result nuclear block | exact | CI |
+| CAP-9 | target selection of 0047 §14: n_i = ρ N_A w_i / M_i from the `Material` mass fractions and its own atomic weights; water n_H/n_O = 2; the ICRU tissue material gives the per-element n_i computed independently in the test (one example printed); 1e5 sampled interactions in water at a fixed E hit H and O in the ratio 2σ_H : σ_O; the same n_i give the mean free path; negative control: mass fractions used as weights must FAIL the ratio test | n_H/n_O = 2 within 1e-4; n_i within 1e-12 rel.; ratio within 3 SE; control FAILS | CI |
+| CAP-10 | ion + nuclear through the public planning path (0046 API, `influence_columns`): ≥ 2 beamlets × 2 000 histories, python, 12C 200 MeV/u and 16O 200 MeV/u in water; the influence species axis is persisted with non-zero fragment-dose entries in at least one Z < Z_P slice; the requested/effective capability blocks record ion + nuclear; the nuclear-off run with the same seeds is bit-identical to the V3-007 accumulators (REG); `plan_dose` equals the sum over species slices | as stated; `plan_dose` identity ≤ 1e-12 rel. | CI (small N) + LV |
+| CAP-11 | external species-dependent lookup tally (0040 lookup tallies: `ionmc.lookup.LookupTable`, `src/ionmc/transport/channels.py:67,177`, channel field `lookup` at :222) keyed by species scores the transported fragments under their true species id; negative controls: a table missing a fragment species that the run can produce is refused before transport (fail closed); a species-blind table reproduces the per-species sum | exact attribution; refusal before transport; species-blind sum ≤ 1e-12 rel. | CI (small N) + LV |
 
 **LET**
 
@@ -335,5 +338,13 @@ Through the reference-data roles (`acquire_reference_data`, `assign_reference_da
   nuclide. (2) The element → nuclide mapping (1H, 12C, 14N, 16O, 31P, 40Ca; minor isotopes not sampled) and the
   macroscopic-weight target selection are frozen in 0047 §14 and tested by the new row CAP-8 (CAP-5 refers to it).
   Decision 0047 edits are in place; its frozen text is this commit.
+- 2026-11-30 (S1 fix 4, before any result; Codex REVIEW-7bbfe4f6 on 0f335aea): (1) target selection uses
+  n_i = ρ N_A w_i / M_i from the `Material` mass fractions and the material's own standard atomic weights (water
+  n_H : n_O = 2 exactly; AME2020 nuclide masses would give 1.99967 and are kept for the kinematics only), the same n_i
+  for the mean free path and the element sampling (0047 §14), tested by the new row CAP-9. (2) The new rows CAP-10 (ion +
+  nuclear through the public beamlet/influence path, species axis, `plan_dose` identity, nuclear-off REG) and CAP-11
+  (species-keyed external lookup tallies with fail-closed and species-blind controls) are added to S5/S6, and CAP-1
+  becomes the extended contract-matrix sweep with persisted expected outcomes. Decision 0047 edits are in place; its
+  frozen text is this commit.
 
 Not a clinical claim.
