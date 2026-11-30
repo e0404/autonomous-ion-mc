@@ -121,7 +121,7 @@ deleted after digests and summaries are committed.
 | S0 | decision 0047, this plan, seed note (plan v3-005), program-plan note, ledger notes; no code | review only | 0 |
 | S1 | acquisition with roles (§G); P-rows; route and calibration choice recorded; seed guard | P-TRIP, P-GOLD, P-MORR, P-VANB, P-SIHV, P-PART, P-WIDE, P-DATA, SEED-1 | 0.05 |
 | S2 | builder `ionmc data build nuclear-ion`, loader, qualification; `bethe-ionmc-v2`; species appends | QUAL-1..QUAL-7, STOP-ID; commits `validation/results/nuclear/v3-009/nucfrg2-equations.md` | 0.4 |
-| S3 | python event model, fragment transport, re-interaction, per-species water rows, contract lift | CAP-1..CAP-6, CAP-STACK, CAP-8, CAP-9, LET-2, EVT-1..EVT-3, CONS-6 | 0.5 |
+| S3 | python event model, fragment transport, re-interaction, per-species water rows, contract lift | CAP-1..CAP-6, CAP-STACK, CAP-8, CAP-9, LET-2, EVT-1..EVT-4, CONS-6 | 0.5 |
 | S4 | bookkeeping columns, counters, capacity, balance | CONS-1..CONS-5, REG-1, REG-2 | 0.3 |
 | S5 | species tallies, schema 1.2 (1.3 negative controls moved by dated notes in plans v3-006/v3-007), influence species axis | PER-12, MEM-9, REG-3, CAP-10a, CAP-10b | 0.3 |
 | S6 | mixed-field LET; species-keyed lookup tallies | LET-1, LET-3..LET-5, CAP-11 | 0.2 |
@@ -156,7 +156,7 @@ feature disabled or report-only by dated amendment)**
 | Row | What | Pass iff | Tier |
 |---|---|---|---|
 | QUAL-1 | σ_R reproduction against an independent implementation (test-local formula transcription) at 30 (projectile, target, E) points: the 26 of S0 fix 2 (incl. 12C 200 MeV/u + H/O, p, d, t on H and O, and p on Ca, the §6 estimate convention) plus, under the 0047 A-1 role rule, 12C+H 400, 16O+H 300, 7Li+H 200 and 11B+H 200 MeV/u; under A-1, σ_R(species + H) of every supported Z ≥ 2 species on a 10–500 MeV/u grid is finite, > 0 and continuous (no jump > 5 % relative between adjacent nodes; ENG); for the p/d/t σ_R of the estimate: finite and ≥ 0 at every node of the support-matrix energy grid and at interpolated energies between nodes (monotone-interpolation check; no negative or NaN value at any interpolated energy) [clarified 2026-11-30, S2b commit: the A-1 additions are 12C+H 300 (12C+H 400 is already among the 26), 16O+H 300, 7Li+H 200, 11B+H 200 MeV/u — 30 distinct points; the > 0 / continuity check on H applies at ≥ 50 MeV/u for 3He and 4He (TP-1999 R_c threshold region recorded) and over 10–500 MeV/u for Z ≥ 3] | rel. diff ≤ 1e-10 | CI |
-| QUAL-2 | Σ channels = σ_R per grid node | ≤ 1e-12 rel. | CI |
+| QUAL-2 | Σ channels = σ_R per grid node [clarified 2026-11-30, S2c: the identity is Σ channels = σ_R − σ_dropped at every node, σ_dropped persisted per node; see the S2c clarification Status entry] | ≤ 1e-12 rel. | CI |
 | QUAL-3 | every channel and partition entry conserves Z and A | exact | CI |
 | QUAL-4 | table id = sha256 of canonical sidecar; loader refuses a tampered npz | exact / refusal | CI |
 | QUAL-6 | source-model reproduction (frozen S1 fix 2): the exact NUCFRG2 construction equations are in the committed file `validation/results/nuclear/v3-009/nucfrg2-equations.md` (transcribed from the TP-3533 page images with a second check); the builder reproduces THE comparison set, the 12 NUCFRG2 values printed in TP-3533 Table 3 (pp. 19–21 / PDF 21–23; carbon target; mb; pre-N_R as printed): (1) 12C 250 A MeV → 11C 56.19; (2) 12C 250 → 10B 57.46; (3) 12C 250 → 7Be 20.37; (4) 12C 250 → 6Li 30.80; (5) 12C 403 → Z = 5 114.62; (6) 12C 403 → Z = 4 40.79; (7) 12C 418 → Z = 5 114.50; (8) 11B 326 → Z = 4 99.31; (9) 16O 441 → Z = 7 133.8; (10) 16O 441 → Z = 6 111.3; (11) 16O 491 → Z = 5 75.5; (12) 16O 491 → Z = 4 32.8 | every one of the 12 within 10 % relative (ENG); any miss is a FAIL of a gating construction row and S3 cannot start until a dated amendment records the cause (fail closed). Coverage limitation: TP-3533 prints no 4He, hydrogen or water values, so the helium partials rest on QUAL-7 (calibration against O2441) **Dated note 2026-11-30 (S2b, amendment A-2):** attempt 1 FAIL (5/12) and attempt 2 FAIL (4/12), both preserved (`qual6-attempt-1.json`, `qual6-attempt-2.json`), never re-graded; A-2 records the cause, which satisfies the S3 block; the CI test becomes a reproducibility check of the attempt-2 record (fresh computation equals the record to 1e-9), not a pass gate; the construction is "NUCFRG2-type (transcribed, not reproduced)". **Dated note 2026-11-30 (S2b fix 1, Codex REVIEW-acb79aee):** attempts 1–2 evaluated a mis-transcribed model (mean E_x before binning instead of the two ΔA(b) branches of TP-3533 p.5); attempt 1 preserved, not reproducible from committed code, excluded from the causal argument; attempt 2 superseded; attempt 3 (`qual6-attempt-3.json`) FAIL, 3/12; the CI test is the reproducibility check of the attempt-3 record (≤ 1e-9), not a pass gate. | CI |
@@ -169,14 +169,15 @@ feature disabled or report-only by dated amendment)**
 | Row | What | Pass iff | Tier |
 |---|---|---|---|
 | EVT-1 | 1e5 sampled events per (projectile, E): channel frequencies vs table | χ² p ≥ 1e-3 | CI (1e4) / LV |
-| EVT-2 | sampled parallel-momentum width vs the Goldhaber formula with the P-GOLD σ0 | within 3 SE | CI |
+| EVT-2 | sampled parallel-momentum width vs the Goldhaber formula with the P-GOLD σ0; **2026-11-30 (A-3):** evaluated in the projectile frame BEFORE the closure boost | within 3 SE | CI |
 | EVT-3 | negative: σ0 = 0 makes EVT-2 fail | FAIL | CI |
+| EVT-4 | closure-shift statistics (0047 A-3): per projectile, target element and energy, the mean and SD of the per-event longitudinal closure shift of the product system (projectile frame), per removed nucleon, compared with −8 MeV/c per removed nucleon (Morrissey; P-MORR unverifiable) | recorded | CI/LV *report* |
 | CONS-1 | per-event Z and A: products (projectile-like fragment + partition) conserve Z_P and A_P exactly, and the residual's (Z, A) equals the target nuclide (Z_T, A_T) of the 0047 §14 mapping | exact, every event of every CI run | CI |
 | CONS-2 | the full energy identity of 0047 §9 (incl. the additive `fragment_above_domain_energy`) per history and per run; `nuclear_imbalance` per event; CI test with a forced above-domain fragment: exactly that column and the counter change, the identity still closes (no double counting) | rel. ≤ 1e-9 (as plan v3-007 BEAM-6) | CI, LV |
 | CONS-3 | independent AME2020 recomputation of `nuclear_binding` | ≤ 1e-9 rel. | CI |
 | CONS-4 | non-additive sub-terms: Σ_z `fragment_escaped_z` ≤ `escaped` and `escaped − Σ_z fragment_escaped_z` equals an independent primary-only accumulation; `nuclear_alpha_local` ≤ `nuclear_local` | exact (quanta) | CI |
-| CONS-5 | overflow counters (`queue_overflow`, `genealogy_overflow`) = 0, `partition_failure`/N ≤ 1e-4 (events left unchanged, 0047 §5; ENG) and `generation_cap_overflow`/N ≤ 1e-3, `fragment_above_domain`/N ≤ 1e-4 and `fragment_above_domain_energy` ≤ 1e-4 × `initial` (value reported) in every LV run | exact / bounds | LV |
-| CONS-6 | four-momentum contract of 0047 §4 step 3 (lab construction; products drawn in the projectile frame and boosted; residual by four-momentum difference; on-shell check M_res ≥ M_res,ground); 1e4 events per projectile on each target nuclide; negative control: dropping the recoil term T_res from `nuclear_local` must FAIL the energy identity | \|Σ_products P_i + P_res − P_in\| ≤ 1e-9 \|P_in\| componentwise (four-vector) and the energy identity ≤ 1e-9 rel. for every event; every residual on-shell; redraw rate reported; control FAILS | CI |
+| CONS-5 | overflow counters (`queue_overflow`, `genealogy_overflow`) = 0, `partition_failure`/N ≤ 1e-4 (events left unchanged, 0047 §5; ENG) and `generation_cap_overflow`/N ≤ 1e-3, `fragment_above_domain`/N ≤ 1e-4 and `fragment_above_domain_energy` ≤ 1e-4 × `initial` (value reported) in every LV run; **2026-11-30 (A-3):** bound unchanged; `partition_failure` now counts only events with no real closure solution | exact / bounds | LV |
+| CONS-6 | four-momentum contract of 0047 §4 step 3 (lab construction; products drawn in the projectile frame and boosted; residual by four-momentum difference; on-shell check M_res ≥ M_res,ground); 1e4 events per projectile on each target nuclide; negative control: dropping the recoil term T_res from `nuclear_local` must FAIL the energy identity | \|Σ_products P_i + P_res − P_in\| ≤ 1e-9 \|P_in\| componentwise (four-vector) and the energy identity ≤ 1e-9 rel. for every event; every residual on-shell; redraw rate reported; control FAILS; **2026-11-30 (A-3):** unchanged, closure exact by construction (E*_res = 0 at the residual ground mass) | CI |
 | CAP-STACK | adversarial 16O event (8 p + 8 n, then every Z ≥ 2 path) | alive charged pieces ≤ Z_P; `MAX_PARTICLES` = 32 unchanged | CI |
 
 **CAP — contract (fail closed, `UnsupportedCombinationError`, `_validate.py:14-16`)**
@@ -427,5 +428,20 @@ Through the reference-data roles (`acquire_reference_data`, `assign_reference_da
   channel, weights by branch σ share). None of the 12 QUAL-6 values changed (3 of 12, FAIL). The attempt-3 record
   carries the module and ion_xs hashes, computed_at_head 41b3797b (src/ionmc tree 8e01a83b; S2b fix 3b: the earlier binding to 3e4c9016 was wrong and is superseded) and the gate wording "every one of the 12 values
   within 10 %", and every diagnostic is reproduced by the committed test.
+- 2026-11-30 (S3 preparation, amendment A-3; prospective, before any sample): with product momenta drawn around zero
+  in the projectile frame and no shift, the residual on-shell condition fails for ≈ 64 % of 12C draws and 16 redraws
+  leave ≈ 8e-4 of events in `partition_failure` (above the CONS-5 bound 1e-4) with a biased accepted distribution (S3
+  design notes, open point 1); decision 0047 A-3 replaces the fixed shift 0 by one per-event longitudinal closure boost
+  of the product system that puts the residual exactly on-shell at its ground mass (E*_res = 0), redraws remain only
+  where no real solution exists, EVT-2 is evaluated before the boost, the new report-only row EVT-4 compares the closure
+  shift with −8 MeV/c per removed nucleon, and CONS-5/CONS-6 are unchanged (in-cell notes).
+- 2026-11-30 (S2c clarification, before any result; decision 0047 §2/§3 dated lines): (1) P-RAD generic rule: measured
+  IAEA NDS radii (preliminary values excluded), else the nearest measured isotope of the same element (ties → the
+  heavier); the species-support closure (`validation/results/nuclear/v3-009/species-support.json`, generator
+  `species_support.py`, P_FLOOR 1e-3, generation cap 3, 120-node grid, six elements) freezes the appended species as
+  that file states. (2) 12C calibration groups are ΔZ = 1, 2, 3 (Toshito Table III; O1044 water subentry 7 identical
+  numbers); ΔZ = 4, 5 keep f = 1 and are flagged. (3) Nodes with Tripathi σ_R = 0 (e.g. 4He + H below ≈ 22 MeV/u) carry
+  zero channels. (4) Kept channels are scaled to Σ channels = σ_R − σ_dropped at every node, σ_dropped persisted, and
+  QUAL-2 checks this form. (5) Q = Σ_k f_k W_k / (σ_R − σ_dropped). (6) Asymmetric EXFOR uncertainties: δ = ½(δ⁺ + δ⁻).
 
 Not a clinical claim.

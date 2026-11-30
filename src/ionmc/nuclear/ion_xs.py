@@ -29,7 +29,10 @@ Decision 0047 section 2 and section 6 fix the model, amendment A-1 the branch an
 * Charge radii (P-RAD, ENG): IAEA NDS table (Angeli and Marinova 2013 + updates, sha256
   683d028dae93235376ddf7a345f736561ee7c0dba070091912c034bdf740eee6) for A >= 3, CODATA 2018 for p
   and d; 11C, 13N and 15O have no measured radius and take the isobar-neighbour value of 12C, 14N,
-  16O (``R_RMS_SUBSTITUTE``), a declared approximation.
+  16O, a declared approximation.  P-RAD rule (ENG, 2026-11-30): measured radii from the IAEA NDS
+  table; unmeasured bound nuclides take the nearest measured isotope of the same element, ties to
+  the heavier (``nearest_measured``; preliminary CSV values are not used): 11C -> 12C, 13N -> 14N,
+  15O -> 16O, 12B and 13B -> 11B, 10C -> 12C, 12N -> 14N, 14O -> 16O, 12Be -> 11Be, 13O -> 16O.
 * The omitted-interaction estimate for Z = 1 secondaries uses ``kappa_z1 = 1.3`` as a recorded
   envelope constant (not multiplied in here; 0047 section 6): ``M_p_estimate``, ``M_d_estimate``,
   ``M_t_estimate``, ``M_estimate``.
@@ -58,25 +61,26 @@ R_RMS_FM: Final[dict[tuple[int, int], tuple[float, float]]] = {
     (2, 4): (1.6755, 0.0028),
     (3, 6): (2.5890, 0.0390),
     (3, 7): (2.4440, 0.0420),
+    (3, 8): (2.3390, 0.0440),
+    (3, 9): (2.2450, 0.0460),
     (4, 7): (2.6460, 0.0160),
     (4, 9): (2.5190, 0.0120),
     (4, 10): (2.3550, 0.0170),
+    (4, 11): (2.4630, 0.0150),
     (5, 10): (2.4277, 0.0499),
     (5, 11): (2.4060, 0.0294),
     (6, 12): (2.4702, 0.0022),
     (6, 13): (2.4614, 0.0034),
+    (6, 14): (2.5025, 0.0087),
     (7, 14): (2.5582, 0.0070),
     (7, 15): (2.6058, 0.0080),
     (8, 16): (2.6991, 0.0052),
     (15, 31): (3.1889, 0.0019),
     (20, 40): (3.4776, 0.0019),
 }
-# P-RAD substitution (ENG): no measured radius for these; use the stable isobar neighbour.
-R_RMS_SUBSTITUTE: Final[dict[tuple[int, int], tuple[int, int]]] = {
-    (6, 11): (6, 12),
-    (7, 13): (7, 14),
-    (8, 15): (8, 16),
-}
+# P-RAD rule (ENG, 2026-11-30): measured radii from the IAEA NDS table; unmeasured bound nuclides
+# take the nearest measured isotope of the same element (ties -> the heavier); preliminary CSV
+# values are not used.  See ``nearest_measured``.
 
 KAPPA_Z1: Final = 1.3  # decision 0047 section 6 envelope factor; recorded, NOT multiplied in
 
@@ -98,12 +102,25 @@ _ALPHA_GENERAL: Final = (40.0, 75.0)  # Table 1 "general setting"
 Species = Literal["proton", "deuteron", "triton"]
 
 
-def r_rms(z: int, a: int) -> float:
-    """rms charge radius [fm] of (z, a) with ``R_RMS_SUBSTITUTE`` applied; KeyError if absent."""
-    key = R_RMS_SUBSTITUTE.get((z, a), (z, a))
-    if key not in R_RMS_FM:
+def nearest_measured(z: int, a: int) -> tuple[int, int]:
+    """The nuclide whose radius (z, a) uses: itself if measured, else the nearest measured isotope
+    of the same element (ties to the heavier; P-RAD rule). KeyError if the element has no entry."""
+    if (z, a) in R_RMS_FM:
+        return (z, a)
+    cand = [k for k in R_RMS_FM if k[0] == z]
+    if not cand:
         raise KeyError(f"no rms charge radius for nuclide Z={z}, A={a}")
-    return R_RMS_FM[key][0]
+    return min(cand, key=lambda k: (abs(k[1] - a), -k[1]))
+
+
+def is_substituted(z: int, a: int) -> bool:
+    """True when (z, a) has no measured radius and takes the nearest measured isotope's."""
+    return (z, a) not in R_RMS_FM
+
+
+def r_rms(z: int, a: int) -> float:
+    """rms charge radius [fm] of (z, a), P-RAD rule applied (``nearest_measured``)."""
+    return R_RMS_FM[nearest_measured(z, a)][0]
 
 
 def hard_sphere_radius(z: int, a: int) -> float:

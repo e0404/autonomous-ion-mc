@@ -23,7 +23,12 @@ RAD = {
     (1, 1): 0.8414, (1, 2): 2.12799, (1, 3): 1.7591, (2, 3): 1.9661, (2, 4): 1.6755,
     (3, 6): 2.5890, (3, 7): 2.4440, (4, 7): 2.6460, (4, 9): 2.5190, (4, 10): 2.3550,
     (5, 10): 2.4277, (5, 11): 2.4060, (6, 12): 2.4702, (6, 13): 2.4614, (7, 14): 2.5582,
-    (7, 15): 2.6058, (8, 16): 2.6991, (15, 31): 3.1889, (20, 40): 3.4776,
+    (7, 15): 2.6058, (8, 16): 2.6991, (3, 8): 2.3390, (3, 9): 2.2450, (4, 11): 2.4630,
+    (6, 14): 2.5025, (15, 31): 3.1889, (20, 40): 3.4776,
+}  # fmt: skip
+SUBS = {  # P-RAD rule (ENG, 2026-11-30): nearest measured isotope, ties to the heavier
+    (6, 11): (6, 12), (7, 13): (7, 14), (8, 15): (8, 16), (5, 12): (5, 11), (5, 13): (5, 11),
+    (6, 10): (6, 12), (7, 12): (7, 14), (8, 14): (8, 16), (4, 12): (4, 11), (8, 13): (8, 16),
 }  # fmt: skip
 NAMES = {(1, 1): "proton", (1, 2): "deuteron", (1, 3): "triton", (2, 3): "helium3",
          (2, 4): "alpha", (6, 12): "carbon12", (8, 16): "oxygen16"}  # fmt: skip
@@ -138,7 +143,7 @@ def test_estimate_rules_are_the_stated_ones() -> None:
 
 
 def test_exchange_symmetry_is_bitwise_for_every_pair() -> None:
-    nuc = sorted(set(ion_xs.R_RMS_FM) | set(ion_xs.R_RMS_SUBSTITUTE))
+    nuc = sorted(set(ion_xs.R_RMS_FM) | set(SUBS))
     e = np.exp(np.linspace(math.log(5.0), math.log(500.0), 17))
     for p in nuc:
         for t in nuc:
@@ -170,7 +175,7 @@ def test_z1_estimate_finite_nonnegative_on_nodes_and_between() -> None:
 
 def test_ion_on_hydrogen_finite_nonnegative_and_continuous() -> None:
     e = np.exp(np.linspace(math.log(10.0), math.log(500.0), 200))
-    for z, a in sorted(set(ion_xs.R_RMS_FM) | set(ion_xs.R_RMS_SUBSTITUTE)):
+    for z, a in sorted(set(ion_xs.R_RMS_FM) | set(SUBS)):
         if z < 2:
             continue
         s = ion_xs.sigma_r_tripathi(e, z, a, 1, 1, m_p_mev=mass(z, a), m_t_mev=mass(1, 1))
@@ -188,8 +193,14 @@ def test_r_rms_table() -> None:
     for key, val in RAD.items():
         assert ion_xs.R_RMS_FM[key][0] == val
     assert set(ion_xs.R_RMS_FM) == set(RAD)
-    for z, a in ((6, 11), (7, 13), (8, 15)):
-        assert ion_xs.r_rms(z, a) == ion_xs.r_rms(z, a + 1)
+    for src, dst in SUBS.items():
+        assert ion_xs.is_substituted(*src) and ion_xs.nearest_measured(*src) == dst
+        assert ion_xs.r_rms(*src) == ion_xs.r_rms(*dst)
+    assert ion_xs.nearest_measured(6, 12) == (6, 12) and not ion_xs.is_substituted(6, 12)
+    assert ion_xs.nearest_measured(4, 8) == (4, 9)  # tie 7Be / 9Be -> the heavier
+    with pytest.raises(KeyError):
+        ion_xs.r_rms(9, 19)
+    assert ion_xs.R_RMS_FM[(3, 8)] == (2.3390, 0.0440) and ion_xs.R_RMS_FM[(6, 14)][1] == 0.0087
     assert ion_xs.hard_sphere_radius(6, 12) == 1.29 * 2.4702
     assert (ion_xs.SIGMA0_MEV_C, ion_xs.SIGMA0_UNC_MEV_C) == (94.6, 2.2)
     assert ion_xs.SIGMA_D_MEV_C == 200.0 and ion_xs.PARALLEL_SHIFT_MEV_C == 0.0

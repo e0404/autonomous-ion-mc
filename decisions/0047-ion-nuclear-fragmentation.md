@@ -13,6 +13,8 @@
   branch and role rule of the Tripathi formulas (§2; see Amendments).
 - Amended 2026-11-30 (A-2, S2b; prospective, before any evidence sample): QUAL-6 outcome; the partial cross sections
   are "NUCFRG2-type (transcribed, not reproduced)" (§3; see Amendments).
+- Amended 2026-11-30 (A-3, S3 preparation; prospective, before any sample): kinematic closure boost replaces the fixed
+  parallel shift (§4 step 3, §5; see Amendments). Dated S2c clarifications in §2 and §3.
 - Task: V3-009. Base: `v3/develop` 7ecce78a (V3-007, decision 0046) plus the housekeeping commits a31f3558 and
   f2e17beb on the task branch.
 - Affects: physics (new ion nuclear model), data (new derived table family), species registry (appends), stopping
@@ -95,6 +97,13 @@ recorded as such.
 
 Amended 2026-11-30 (A-1): the branch and role rule (lighter partner in the projectile role) is in Amendments.
 
+2026-11-30 (S2c clarification, before any result): P-RAD generic rule: measured radii come from the IAEA NDS
+charge-radius table (preliminary values excluded); a bound nuclide without a measured radius takes the nearest
+measured isotope of the same element (ties → the heavier). The species-support closure
+(`validation/results/nuclear/v3-009/species-support.json`, generator
+`validation/results/nuclear/v3-009/species_support.py`; P_FLOOR 1e-3, generation cap 3, 120-node grid, six elements)
+freezes the appended species (§8): their list and count are those of that committed file.
+
 ### 3. Partial (charge- and mass-changing) cross sections
 
 Per (projectile, target element, E/A) table of channel probabilities over the heaviest projectile-like fragment
@@ -134,6 +143,15 @@ Per (projectile, target element, E/A) table of channel probabilities over the he
 Amended 2026-11-30 (A-2): the route (a) construction is "NUCFRG2-type (transcribed, not reproduced)"; see Amendments
 (cause revised by S2b fix 1).
 
+2026-11-30 (S2c clarification, before any result): (a) the 12C calibration groups are ΔZ = 1, 2, 3 (Toshito 2007 Table
+III prints only those; the EXFOR O1044 water subentry 7 holds ΔZ = 1 at three and ΔZ = 2 at two energies, numerically
+identical to Toshito's cited values); ΔZ = 4, 5 keep f = 1 and are flagged. (b) Nodes where the Tripathi σ_R = 0 (e.g.
+4He + H below ≈ 22 MeV/u) carry zero channels ("no reaction"). (c) The kept channels are scaled so that Σ channels =
+σ_R − σ_dropped at every node (the TP states unbound fractions without destinations); σ_dropped is persisted per node
+and row QUAL-2 checks the identity in this form, which replaces "Σ channels = σ_R" wherever this section states it
+(the remainder scaling S uses σ_R − σ_dropped in place of σ_R). (d) Feasibility Q = Σ_k f_k W_k / (σ_R − σ_dropped).
+(e) Asymmetric EXFOR uncertainties: δ = ½(δ⁺ + δ⁻).
+
 ### 4. Exclusive event model (D3) with exact Z and A conservation
 
 1. Sample (Z_F, A_F) from the channel CDF at the fragment's E/A and the target element.
@@ -144,7 +162,7 @@ Amended 2026-11-30 (A-2): the route (a) construction is "NUCFRG2-type (transcrib
    mass and its lab kinetic energy at the interaction point) + P_T (the target nuclide of §14 at rest, AME2020 mass).
    Products: the projectile-like fragment and the removed projectile nucleons/light clusters (n, p, d, t, 3He, α per
    the partition) get three-momenta drawn in the PROJECTILE rest frame (Goldhaber parallel width with σ0, Van Bibber
-   transverse term, shift 0), energies from their true masses, then a boost to the lab with the projectile's velocity.
+   transverse term; the fixed shift 0 is replaced by A-3), energies from their true masses, then a boost to the lab with the projectile's velocity.
    The target residual takes the rest by four-momentum difference: P_res = P_in − Σ_products P_i. Feasibility:
    M_res = sqrt(P_res·P_res) ≥ M_res,ground, the AME2020 ground-state mass of the residual nuclide (Z_T, A_T). No
    projectile nucleon is absorbed by the target in the NUCFRG2 picture (ENG: the target stays the target nuclide;
@@ -155,6 +173,10 @@ Amended 2026-11-30 (A-2): the route (a) construction is "NUCFRG2-type (transcrib
    locally and never transported; `nuclear_binding` += Q = Σ_products m_i + M_res,ground − M_P − M_T (the AME2020
    mass deficit). By construction T_beam = Σ T_products + (T_res + E*_res) + Q up to rounding. For a 1H target the
    residual is the proton and E*_res is the small off-shell remainder (ENG).
+   **Amended 2026-11-30 (A-3):** after the boost to the lab, the product system receives one common longitudinal
+   boost solved per event so that the residual is exactly on-shell at its ground mass (E*_res = 0; T_res into
+   `nuclear_local`; `nuclear_binding` = Q). Redraws (≤ 16, then `partition_failure`) remain only where no real
+   solution exists (product invariant mass above the available energy); the feasibility text above applies in that form.
 4. Energy deficit from AME2020 masses (pinned by 0041 §6) → `nuclear_binding`; target fragments and recoils →
    `nuclear_local` (0041 disposition); neutrons → `nuclear_escaped_neutron`, never stacked.
 
@@ -183,9 +205,10 @@ own 112-116 MeV/c is not used. Limitation: σ0 is measured for 12C at 300 MeV/u 
 energy; sigma_D = 200 MeV/c (Van Bibber
 PRL 43 (1979) 840 as quoted by arXiv:nucl-ex/0702050; limitation: verified only near 100 MeV/u, energy dependence
 noted by the source, not verified at 200-430 MeV/u); parallel shift = 0 (the -8 MeV/c per removed nucleon is
-UNVERIFIABLE; limitation); wide Z = 1 component absent (no readable published systematics at 200-430 MeV/u;
+UNVERIFIABLE; limitation) [amended 2026-11-30 by A-3: replaced by the per-event kinematic closure boost; the
+−8 MeV/c value is a report-only comparison, row EVT-4]; wide Z = 1 component absent (no readable published systematics at 200-430 MeV/u;
 limitation).
-- Kinematic infeasibility (the residual feasibility condition of §4 step 3) → redraw, at most 16 times (ENG); the
+- Kinematic infeasibility (amended 2026-11-30, A-3: no real solution of the closure boost of §4 step 3) → redraw, at most 16 times (ENG); the
   17th failure counts the event in `partition_failure` and the primary continues unchanged (no products, no energy
   moved); the count has the fail-closed bound of row CONS-5.
 
@@ -349,6 +372,8 @@ density-independent (ρ cancels); the interaction rate scales with ρ.
 8. Partial fragment cross sections: NUCFRG2-type model, transcribed, not reproduced against the source's printed
    outputs (QUAL-6 FAIL; after S2b fix 1, attempt 3: 3 of 12 within 10 %; amendment A-2); 4He and 12C are data-calibrated (QUAL-7), 16O is uncalibrated and its fragment
    rows carry the flag "construction not source-reproduced".
+9. Parallel momentum shift: the per-event kinematic closure boost of A-3 replaces the empirical Morrissey shift
+   (ENG); its agreement with −8 MeV/c per removed nucleon is report-only (row EVT-4).
 
 ## Uncertainty
 
@@ -455,3 +480,23 @@ applied. The light-particle partitions are branch-specific mixtures (up to four 
 branch σ share). None of the 12 QUAL-6 values changed (3 of 12, FAIL). The attempt-3 record carries the module and
 ion_xs hashes, computed_at_head 41b3797b (src/ionmc tree 8e01a83b; S2b fix 3b: the earlier binding to 3e4c9016 was wrong and is superseded) and the gate wording "every one of the 12 values within 10 %", and every
 diagnostic is reproduced by the committed test. Not a clinical claim.
+
+### A-3 (2026-11-30, prospective, before any sample; S3 preparation): kinematic closure replaces "shift = 0"
+
+Physics. With every product momentum drawn around zero in the projectile rest frame and no longitudinal shift, the
+products keep the projectile's velocity on average, so the mass deficit Q and the products' Fermi kinetic energies (≈
+50–150 MeV) cannot be paid by the relative motion. The on-shell condition M_res ≥ M_res,ground of §4 step 3 then fails
+for about 64 % of draws on 12C, and 16 redraws leave ≈ 8e-4 of events in `partition_failure`, above the CONS-5 bound
+of 1e-4, while the redraw filter biases the accepted momentum distribution (S3 design notes of 2026-11-30,
+orchestrator scratchpad, open point 1). Closure requires the products' total longitudinal momentum to point backward
+in the lab by ≈ (E_T/p_T)·ΔE, about 165 MeV/c for 12C + C at 250 MeV/u. That backward shift is what the empirical
+Morrissey systematics describe, so a kinematic closure can replace the unverifiable empirical value (P-MORR).
+
+Decision. After the Fermi-motion draws (Goldhaber parallel width, Van Bibber transverse term) the whole
+projectile-like product system receives one common Lorentz boost along the beam axis, solved per event so that the
+target residual is exactly on-shell at its ground mass: E*_res = 0, T_res from the recoil into `nuclear_local`,
+`nuclear_binding` = Q as before (ENG, recorded). The resulting mean shift per event is persisted as a diagnostic and
+compared, report-only, with −8 MeV/c per removed nucleon (row EVT-4). Redraws (≤ 16, then `partition_failure`) remain
+only where no real solution exists (product invariant mass above the available energy). EVT-2 is evaluated in the
+projectile frame BEFORE the closure boost; CONS-6 is unchanged (closure exact by construction) and the CONS-5 bound is
+unchanged. Not a clinical claim.

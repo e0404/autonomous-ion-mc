@@ -88,7 +88,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ionmc.data.ame import AmeEntry
-from ionmc.nuclear.ion_xs import R_RMS_FM, R_RMS_SUBSTITUTE, nuclear_mass_mev, sigma_r_tripathi
+from ionmc.nuclear.ion_xs import R_RMS_FM, nearest_measured, nuclear_mass_mev, sigma_r_tripathi
 
 E2_MEV_FM: Final = 1.439964  # e^2 = 2 R_y a_0 [MeV fm] (TP-3533 eq.(1) text)
 R_POINT_FM: Final = 0.84  # TP-3533 eq.(9) text
@@ -149,7 +149,7 @@ class ChannelTable:
 
 def hard_radius_fm(z: int, a: int, *, is_target: bool) -> float:
     """TP-3533 eq.(9) radius; hydrogen target uses 1.29 r_rms (ENG)."""
-    key = R_RMS_SUBSTITUTE.get((z, a), (z, a))
+    key = nearest_measured(z, a)
     if key not in R_RMS_FM:
         raise KeyError(f"no rms charge radius for nuclide Z={z}, A={a}")
     rms = R_RMS_FM[key][0]
