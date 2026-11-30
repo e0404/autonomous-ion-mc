@@ -340,6 +340,14 @@ calibration (thin-target σ_cc, only if acquired), report-only theory (Sihver, K
 Tallies by Z = 1…8 × {primary, secondary}. Result schema MINOR bump 1.1 → 1.2 (`_result_schema_1_2.py`; 1.0 and 1.1
 stay readable; the writer emits 1.2 for every run). Influence species axis: payload class (ii) of 0046 becomes
 `8·G·B·V_inf·n_sp` with n_sp = 16, present only for ion + nuclear influence runs (ENG); MEM-1-style audit row.
+[2026-11-30, S3a fix 3, Codex REVIEW-f59370ed] The above-domain energy destination and every other ion-nuclear key
+enter only schema 1.2 (S5), never the frozen schemas 1.0/1.1; the schema 1.2 contents: version-dispatched validation
+rules (1.0/1.1 keep the exact six-key nuclear block and closure semantics; 1.2 adds the ion-nuclear tally block incl.
+`fragment_above_domain_energy`, the `fragment_escaped_z1..z8` sub-terms, the `M_*_estimate` fields and the species
+axis), the beamlet array for the above-domain destination with its reconciliation in `_check_beamlet_bundle`,
+old-version rejection of the new keys, 1.2 round-trip tests, and the forced above-domain beamlet save/reopen
+regression (CONS-2 end-to-end). Until S5 an ion + nuclear result is not persistable: `save()` refuses it fail-closed
+("schema 1.2 pending").
 
 ### 14. Support matrix and oxygen domain (S-PHYS-OXYGEN)
 

@@ -538,15 +538,16 @@ def _balance_doc(frag: float, residual: float = 0.0) -> dict[str, Any]:
     return {"accounting": {"energy_balance": eb}, "effective": {"scoring": [{}]}}
 
 
-def test_energy_balance_consumers_carry_fragment_above_domain_energy() -> None:
-    """Consumers of the nuclear balance: ``NuclearEnergyBalance`` and the persisted-result
-    structure check accept ``fragment_above_domain_energy`` as an additive destination of an ion +
-    nuclear run and keep the frozen key set otherwise.  The end-to-end forced-above-domain
-    transport regression (CONS-2: only that column and the counter change) is implemented in S3b,
-    when the dispatch exists."""
-    from ionmc import results
+def test_energy_balance_consumers_carry_fragment_above_domain_energy(tmp_path: Path) -> None:
+    """In memory, ``NuclearEnergyBalance`` carries ``fragment_above_domain_energy`` as an additive
+    destination of an ion + nuclear run.  Persistence is schema 1.2 (V3-009 S5): ``save`` refuses
+    such a result and a 1.0/1.1 document with the extra key is rejected by the reader.  The
+    end-to-end forced-above-domain transport regression (CONS-2) is implemented in S3b, when the
+    dispatch exists."""
+    import dataclasses
+    import importlib.util
 
-    ResultFormatError = results.ResultFormatError
+    from ionmc import results
     from ionmc.simulation import NuclearEnergyBalance
 
     base = dict.fromkeys(tally.NUCLEAR_TALLY_NAMES, 0.0) | {"nuclear_local": 2.0}
@@ -557,14 +558,22 @@ def test_energy_balance_consumers_carry_fragment_above_domain_energy() -> None:
     assert with_col.closure_residual_mev == 0.0
     without = NuclearEnergyBalance(*args, nuclear_mev=base)  # control: the column is not counted
     assert without.closure_residual_mev == 2.0
-    results._check_energy_structure(_balance_doc(2.0))  # closes with the column
-    with pytest.raises(ResultFormatError, match="closure_residual"):
-        results._check_energy_structure(_balance_doc(2.0, residual=2.0))  # control
-    with pytest.raises(ResultFormatError, match=">= 0"):
-        results._check_energy_structure(_balance_doc(-1.0))
+    # the readers keep the frozen six-key block (any known schema version)
+    with pytest.raises(results.ResultFormatError, match="keys must be exactly"):
+        results._check_energy_structure(_balance_doc(2.0))
     d = _balance_doc(0.0)
     del d["accounting"]["energy_balance"]["nuclear_mev"]["fragment_above_domain_energy"]
     results._check_energy_structure(d)  # the frozen key set is still accepted
-    d["accounting"]["energy_balance"]["nuclear_mev"]["bogus"] = 0.0
-    with pytest.raises(ResultFormatError, match="keys must be exactly"):
-        results._check_energy_structure(d)
+    # the writer refuses an ion + nuclear balance
+    spec = importlib.util.spec_from_file_location(
+        "_s3a_format_tests", Path(__file__).with_name("test_v3_006_results_format.py")
+    )
+    assert spec is not None and spec.loader is not None
+    fmt = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fmt)
+    res = fmt.make_result()
+    bad = dataclasses.replace(res, energy_balance=with_col)
+    with pytest.raises(results.ResultFormatError, match="require result schema 1.2"):
+        results.save(bad, tmp_path / "ion-nuclear-bundle")
+    assert not (tmp_path / "ion-nuclear-bundle").exists()
+    results.save(res, tmp_path / "plain-bundle")  # control: a plain result still saves

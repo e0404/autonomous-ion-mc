@@ -1192,6 +1192,11 @@ def _check_writable_version(result: Result, version: str) -> None:
         )
 
 
+ION_NUCLEAR_REFUSAL = (
+    "ion + nuclear results require result schema 1.2 (V3-009 S5); not persistable at schema 1.1"
+)
+
+
 def save(
     result: Result,
     path: str | os.PathLike[str],
@@ -1214,6 +1219,9 @@ def save(
     if not isinstance(result, Result):
         raise TypeError(f"only a Result can be saved, not {type(result).__name__}")
     _check_writable_version(result, schema_version)
+    nuc_mev = getattr(result.energy_balance, "nuclear_mev", {})
+    if "fragment_above_domain_energy" in nuc_mev:  # ion + nuclear block (0047 section 9)
+        raise _fail(ION_NUCLEAR_REFUSAL)
     dest = Path(path)
     parent = dest.parent
     if not parent.is_dir():
@@ -2207,28 +2215,22 @@ def _check_energy_structure(doc: dict[str, Any]) -> None:
     nuc_dest = local = 0.0
     if "nuclear_mev" in eb:
         _need(
-            isinstance(nuc, dict)
-            and set(nuc) in (set(frozen.NUCLEAR_TALLY_NAMES),
-                             {*frozen.NUCLEAR_TALLY_NAMES, "fragment_above_domain_energy"})
+            isinstance(nuc, dict) and set(nuc) == set(frozen.NUCLEAR_TALLY_NAMES)
             and all(_is_num(v) for v in nuc.values()),
             "energy_balance.nuclear_mev: keys must be exactly "
-            f"{sorted(frozen.NUCLEAR_TALLY_NAMES)} (+ fragment_above_domain_energy of an ion "
-            "+ nuclear run)",
+            f"{sorted(frozen.NUCLEAR_TALLY_NAMES)}",
         )  # fmt: skip
         assert nuc is not None
         local = nuc["nuclear_local"]
         # nuclear_binding and nuclear_imbalance are SIGNED (NuclearEnergyBalance): only the
         # genuinely unsigned destinations are checked
-        _need(nuc.get("fragment_above_domain_energy", 0.0) >= 0,
-              "energy_balance.nuclear_mev: fragment_above_domain_energy >= 0")  # fmt: skip
         _need(all(nuc[k] >= 0 for k in frozen.NUCLEAR_UNSIGNED_DESTINATIONS),
               "energy_balance.nuclear_mev: unsigned destinations must be non-negative")  # fmt: skip
         _need(0 <= nuc["nuclear_alpha_local"] <= nuc["nuclear_local"] * (1 + 1e-12) + 1e-300,
               "energy_balance.nuclear_mev: 0 <= nuclear_alpha_local <= nuclear_local")  # fmt: skip
         nuc_dest = (nuc["nuclear_local"] + nuc["nuclear_escaped_neutron"]
                     + nuc["nuclear_escaped_gamma"] + nuc["nuclear_binding"]
-                    + nuc["nuclear_imbalance"]
-                    + nuc.get("fragment_above_domain_energy", 0.0))  # fmt: skip
+                    + nuc["nuclear_imbalance"])  # fmt: skip
     total = sum(eb[k] for k in ("step_deposit_mev", "cutoff_mev", "escaped_mev", "truncated_mev",
                                 "unaccounted_mev")) + nuc_dest  # fmt: skip
     tol = 1e-9 * max(1.0, abs(eb["initial_mev"]))
