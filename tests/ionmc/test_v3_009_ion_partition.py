@@ -101,7 +101,7 @@ def test_conservation_sums_and_unbound_handling(ame: dict) -> None:
                 for i in range(len(c.sigma_mb)):
                     z_f, a_f = (int(x) for x in c.za[i])
                     assert abs(c.partition_w[i].sum() - 1.0) <= 1e-12
-                    for j in range(2):
+                    for j in range(ip.N_CAND):
                         cnt = tuple(int(x) for x in c.partition_counts[i, j])
                         assert min(cnt) >= 0
                         ip.check_conservation(zp, ap, z_f, a_f, cnt)  # type: ignore[arg-type]
@@ -133,24 +133,32 @@ def test_conservation_sums_and_unbound_handling(ame: dict) -> None:
     assert time.perf_counter() - t0 <= 5.0
 
 
-def _fresh_rows(ame: dict) -> list[dict]:
+def _compare(a: Any, b: Any, path: str = "") -> None:
+    if isinstance(b, dict):
+        assert isinstance(a, dict) and a.keys() == b.keys(), path
+        for key in b:
+            _compare(a[key], b[key], f"{path}/{key}")
+    elif isinstance(b, list):
+        assert isinstance(a, list) and len(a) == len(b), path
+        for n, (x, y) in enumerate(zip(a, b, strict=True)):
+            _compare(x, y, f"{path}[{n}]")
+    elif isinstance(b, float):
+        assert abs(a - b) <= 1e-9 * max(abs(b), 1e-300), f"{path}: {a} vs {b}"
+    else:
+        assert a == b, f"{path}: {a!r} vs {b!r}"
+
+
+def test_qual6_attempt3_record_reproducible(ame: dict) -> None:
+    # Reproducibility of the committed record (every field, 1e-9 relative; hashes recomputed from
+    # the committed files); QUAL-6 itself is a recorded FAIL (amendment A-2), not a pass gate.
     sys.path.insert(0, str(RESULTS))
     try:
         import qual6_reproduce as q  # type: ignore[import-not-found]
     finally:
         sys.path.remove(str(RESULTS))
-    return q.rows(ame)  # type: ignore[no-any-return]
-
-
-def test_qual6_attempt3_record_reproducible(ame: dict) -> None:
     rec = json.loads((RESULTS / "qual6-attempt-3.json").read_text())
-    fresh = _fresh_rows(ame)
-    assert len(fresh) == len(rec["cases"]) == 12
-    for a, b in zip(fresh, rec["cases"], strict=True):
-        assert abs(a["ours_mb"] / b["ours_mb"] - 1.0) <= 1e-9
-        assert a["quantity"] == b["quantity"] and a["printed_mb"] == b["printed_mb"]
-    assert rec["n_pass"] == sum(x["pass_10pct"] for x in fresh)
-    assert "FAIL" in rec["gate"]  # recorded outcome, amendment A-2: not a pass gate
+    _compare(q.build_record(ame), rec)
+    assert rec["verdict"] == "FAIL" and rec["n_pass"] == sum(x["pass_10pct"] for x in rec["cases"])
 
 
 def test_branchwise_eq23_differs_from_mean_ex_and_sums_close() -> None:
@@ -190,3 +198,43 @@ def test_unitarity_factor_toy_table() -> None:
     sigma = np.array([10.0, 30.0])
     # sigma_abs 40: N_R = 12 * 40 / (12*10 + 10*30)
     assert abs(ip.unitarity_factor(12, 40.0, sigma, masses) - 480.0 / 420.0) <= 1e-15
+
+
+def test_partition_mixture_equals_hand_combination(ame: dict) -> None:
+    zp, ap, zt, at, e = 6, 12, 6, 12, 250.0
+    c = ip.nucfrg2_channels(zp, ap, zt, at, e, ame=ame)
+    r_p = ip.hard_radius_fm(zp, ap, is_target=False)
+    r_t = ip.hard_radius_fm(zt, at, is_target=True)
+    e_i = e * ap * at / (ap + at)
+    nodes = ip.r_nodes(r_p, r_t)
+    br1, br0 = (ip.branch_bins(zp, ap, zt, r_p, r_t, e, e_i, nodes, w) for w in (1.0, 0.0))
+    i = next(  # a channel where the two branches disagree: >= 3 distinct candidates
+        n
+        for n in range(len(c.za))
+        if c.za[n].tolist() == [2, 4] and c.delta_a[n] == 7 and (c.partition_w[n] > 0).sum() >= 3
+    )
+    k = int(c.delta_a[i])
+    z_f, a_f = (int(x) for x in c.origin_za[i])
+    extra = (0,) * 6 if ip.particle_bound(z_f, a_f, ame) else ip.decay_to_bound(z_f, a_f, ame)[2]
+    order = ip.light_isotope_order(ame)
+    s1, s0 = br1.sig[k], br0.sig[k]
+    assert s1 > 0.0 and s0 > 0.0
+    hand: dict[tuple[int, ...], float] = {}
+    for wb, abr in ((s1 / (s1 + s0), br1.abr[k]), (s0 / (s1 + s0), br0.abr[k])):
+        lo = int(np.floor(abr))
+        for n_abr, w in ((lo, 1.0 - (abr - lo)), (min(lo + 1, k), abr - lo)):
+            cnt = tuple(
+                x + y
+                for x, y in zip(ip.partition(zp, ap, z_f, a_f, n_abr, order), extra, strict=True)
+            )
+            hand[cnt] = hand.get(cnt, 0.0) + wb * w
+    got: dict[tuple[int, ...], float] = {}
+    for cand, w in zip(c.partition_counts[i], c.partition_w[i], strict=True):
+        if w > 0.0:
+            got[tuple(int(x) for x in cand)] = got.get(tuple(int(x) for x in cand), 0.0) + float(w)
+    hand = {key: v for key, v in hand.items() if v > 0.0}
+    assert len(hand) >= 3 and got.keys() == hand.keys()
+    assert abs(sum(got.values()) - 1.0) <= 1e-12
+    for key in hand:
+        assert abs(got[key] - hand[key]) <= 1e-12
+    assert np.all(np.abs(c.partition_w.sum(axis=1) - 1.0) <= 1e-12)

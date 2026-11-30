@@ -97,7 +97,17 @@ is superseded (mean-E_x treatment).
 Relative differences in the frozen case order: -0.775, -0.171, -0.162, -0.139, +0.014, -0.366, +0.015, -0.692, +0.073,
 -0.139, -0.149, -0.316. 12C + C 250 MeV/u: sigma(dA = 1...6) = 81.1, 50.8, 37.9, 31.6, 28.5, 26.9 mb; 11C = 12.6 vs
 printed 56.2 mb and 11B = 68.4 vs printed 56.3 mb, so the printed near-equal dA = 1 charge split is still not
-produced by the transcribed Rudstam formula (which reproduces the printed dA = 2 isotope ratios); N_R = 1.019. The
+produced by the transcribed Rudstam formula (which reproduces the printed dA = 2 isotope ratios); N_R = 1.019 [superseded by S2b fix 2]. The
 conclusion is unchanged: "NUCFRG2-type (transcribed, not reproduced)" (decision 0047 A-2 with its S2b fix 1 paragraph).
+
+(S2b fix 2, 2026-11-30, Codex REVIEW-1c490fb0) N_R is now computed with the model's absorption cross section sigma_abs
+= Tripathi sigma_R and the denominator Sum A_j sigma_j over EVERY inclusive fragment yield (light pieces, dropped
+shares as single nucleons, branch-mixture weighted): 12C + C 250 MeV/u sigma_abs = 858.96 mb, Sum A_j sigma_j = 4293.7
+mb, N_R = 2.4006 (the earlier N_R = 1.019 with a retained-yield sigma_abs of 357.3 mb is superseded); 16O + C 441
+MeV/u sigma_abs = 994.48 mb, N_R = 1.897. N_R > 1 because the TP drops the central full-disintegration region for r_P
+>= r_T; N_R is diagnostic, not applied. The light-particle partitions are branch-specific mixtures (up to four
+candidates per channel, weights by branch sigma share). None of the 12 QUAL-6 values changed (3 of 12, FAIL). The
+attempt-3 record carries the module and ion_xs hashes, computed_at_head 3e4c9016 and the gate wording "every one of
+the 12 values within 10 %", and every diagnostic is reproduced by the committed test.
 
 Not a clinical claim.

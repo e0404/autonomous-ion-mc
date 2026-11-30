@@ -213,7 +213,7 @@
   }
  ],
  "n_pass": 4,
- "gate": "6 of 12 -> verdict FAIL",
+ "gate": "every one of the 12 values within 10 % relative -> PASS; otherwise FAIL",
  "diagnostics": {
   "12C+C_250_sigma_DeltaA_mb": {
    "1": 67.893,
@@ -231,5 +231,6 @@
  },
  "statement": "Not a clinical claim.",
  "reproducible_at": "the module of commit 793cf8df (mean-E_x treatment, superseded by S2b fix 1)",
- "superseded_by": "qual6-attempt-3.json"
+ "superseded_by": "qual6-attempt-3.json",
+ "gate_note": "the earlier wording '6 of 12 -> verdict FAIL' was wrong (the gate is all 12 values); the recorded outcome (FAIL) is unchanged"
 }

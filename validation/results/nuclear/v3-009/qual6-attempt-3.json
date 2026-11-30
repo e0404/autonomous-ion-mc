@@ -1,11 +1,16 @@
 {
  "date": "2026-11-30",
- "base_head": "793cf8df",
- "module_sha256": "cc175d6ac414b500fe7f1a0c5c8ffc268aad265a876bd1951959b40a6662b5ff",
+ "computed_at_head": "3e4c9016",
+ "module_sha256": "6722b3bbf2307b23b1ebde23fa26c54f4e959df84e3741057f93d8abf4c13662",
+ "ion_xs_sha256": "d565b2059baf36e543c87ca19cdd0020d4ad7a11de15e89dec651bc965013990",
  "ame2020_source": {
   "id": "ame2020-mass",
   "sha256": "e8599c6d7f724fac91934e59f1b9de8fb8f63e820f4b39456b790665ed2a3307"
  },
+ "reproduction": "verified at the committing HEAD by tests/ionmc/test_v3_009_ion_partition.py::test_qual6_attempt3_record_reproducible (the test recomputes every field below from the committed code)",
+ "gate": "every one of the 12 values within 10 % relative -> PASS; otherwise FAIL",
+ "verdict": "FAIL",
+ "n_pass": 3,
  "cases": [
   {
    "projectile": [
@@ -212,9 +217,6 @@
    "pass_10pct": false
   }
  ],
- "n_pass": 3,
- "gate": "6 of 12 -> verdict FAIL",
- "reproducible_by_test": "tests/ionmc/test_v3_009_ion_partition.py::test_qual6_attempt3_record_reproducible",
  "diagnostics": {
   "12C+C_250_sigma_DeltaA_mb": {
    "average": {
@@ -251,22 +253,9 @@
   "11C_mb": 12.630900819382866,
   "11B_mb": 68.44330499020033,
   "dropped_sigma_mb": 7.224865436414667,
-  "n_r": 1.0192697337623053,
-  "sigma_abs_mb": 357.34112091743754,
-  "branch_totals_mb": {
-   "ex": {
-    "full": 0.0,
-    "missed": 738.9168719816831,
-    "below": 2.2605293047324864,
-    "abs": 1121.948434321674
-   },
-   "zero": {
-    "full": 0.0,
-    "missed": 502.28224748563775,
-    "below": 252.38205217486444,
-    "abs": 1121.9484343240506
-   }
-  }
+  "sigma_abs_tripathi_mb": 858.9564560961035,
+  "sum_A_sigma_mb": 4293.7235807964835,
+  "n_r": 2.4005917659099074
  },
  "statement": "Not a clinical claim."
 }

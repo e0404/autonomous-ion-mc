@@ -51,8 +51,7 @@ Deviations from the printed text and engineering choices (ENG) -- each is a reco
   [max(0, Delta Z - A_abl), min(Delta Z, n_abr)], emitted as p/n; ablated part N_alpha =
   min(Z_abl//2, A_abl//4) (eq.35; also capped by the available neutrons), then t, 3He, d greedily
   in the order of decreasing total binding energy computed from AME2020 (eq.35 text), then N_p
-  (36), N_n (37). Two candidates per channel: n_abr = floor and ceil of the bin-mean Delta_abr,
-  linear weights (ENG).
+  (36), N_n (37). Candidates per channel: see the eq.(23) branch mixture below (ENG).
 
 NUCFRG2-type: equations transcribed from TP-3533; the printed NUCFRG2 outputs are not reproduced
 (plan v3-009 QUAL-6, amendment A-2).
@@ -61,12 +60,17 @@ NUCFRG2-type: equations transcribed from TP-3533; the printed NUCFRG2 outputs ar
   E_x = E'_x and E_x = 0, are each run through eqs.(24)-(29), the Coulomb b^2 mapping and the missed
   region, and the CROSS SECTIONS are averaged: sigma = (sigma[E_x = E'_x] + sigma[E_x = 0])/2.
   Per-branch values are in ``sigma_da_branches_mb`` / ``branch_totals_mb``.
-* N_R (eqs.(59)-(60); computed, not applied): sigma_abs = sum of the retained channel sigma before
-  the eq.(31) factors; the denominator sums, per channel, sigma times the mass of EVERY fragment
-  (A_F plus all emitted n, p, d, t, 3He, alpha).  Dropped sigma (6He, 8He, removed bound A = 8, 9
-  shares) is excluded from numerator and denominator; the missed central region (Delta A >
-  A_P - 0.5 with r_P >= r_T; TP-3533 p.6 "otherwise ... ignored") and Delta A < 0.5 are excluded
-  from sigma_abs by construction.
+* Partitions per eq.(23) branch: each branch keeps its own channel-mean Delta_abr (floor/ceil with
+  linear weights); ``partition_counts`` [C,4,6] / ``partition_w`` [C,4] are the mixture with the
+  branch weights sigma_b/(sigma_1 + sigma_0) (identical candidates merged, zero weights padded).
+* N_R (eqs.(59)-(60); DIAGNOSTIC, computed and not applied, as in the TP tables): sigma_abs is the
+  model absorption cross section ``ion_xs.sigma_r_tripathi`` for the same system; A_j sigma_j sums
+  every inclusive fragment yield of this model: each retained channel's heavy fragment and all its
+  light pieces (candidate-weighted), the full-disintegration nucleons (r_P < r_T), and the dropped
+  shares (6He, 8He, removed bound A = 8, 9 portions) as nucleons emitted singly (ENG, A_P each).
+  The missed central region (Delta A > A_P - 0.5 with r_P >= r_T) and Delta A < 0.5 are dropped by
+  the TP (p.6: "otherwise ... ignored"); their yields are absent, so N_R > 1 by construction for
+  such systems and they are not removed from sigma_abs.
 
 Not a clinical claim.
 """
@@ -82,7 +86,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ionmc.data.ame import AmeEntry
-from ionmc.nuclear.ion_xs import R_RMS_FM, R_RMS_SUBSTITUTE
+from ionmc.nuclear.ion_xs import R_RMS_FM, R_RMS_SUBSTITUTE, nuclear_mass_mev, sigma_r_tripathi
 
 E2_MEV_FM: Final = 1.439964  # e^2 = 2 R_y a_0 [MeV fm] (TP-3533 eq.(1) text)
 R_POINT_FM: Final = 0.84  # TP-3533 eq.(9) text
@@ -103,6 +107,7 @@ N_CENTRAL: Final = 2000
 E_TOT_FLOOR: Final = 0.05
 DROPPED_FRAGMENTS: Final = ((2, 6), (2, 8))
 FM2_TO_MB: Final = 10.0
+N_CAND: Final = 4  # partition candidates per channel: 2 eq.(23) branches x (floor, ceil)
 COUNT_NAMES: Final = ("n", "p", "d", "t", "he3", "alpha")
 Ame = Mapping[tuple[int, int], AmeEntry]
 Counts = tuple[int, int, int, int, int, int]
@@ -130,6 +135,7 @@ class ChannelTable:
     dropped_by_da_mb: dict[int, float]
     sigma_da_mb: dict[int, float]
     sigma_abs_mb: float
+    sum_a_sigma_mb: float
     n_r: float
     missed_central_mb: float
     sigma_da_branches_mb: dict[str, dict[int, float]]
@@ -374,6 +380,51 @@ def check_conservation(zp: int, ap: int, z_f: int, a_f: int, c: Counts) -> None:
         raise AssertionError(f"conservation violated: {(zp, ap)} -> {(z_f, a_f)} + {c}")
 
 
+def r_nodes(r_p: float, r_t: float) -> NDArray[np.float64]:
+    """Impact-separation nodes: peripheral [|r_T - r_P|, r_P + r_T] plus central [0, r_P - r_T]."""
+    per_lo = abs(r_t - r_p)
+    nodes = np.linspace(per_lo, r_p + r_t, N_PERIPHERAL)
+    if r_p > r_t:
+        nodes = np.concatenate([np.linspace(0.0, per_lo, N_CENTRAL)[:-1], nodes])
+    return np.maximum(nodes, 1e-9)
+
+
+def partition_mixture(
+    zp: int,
+    ap: int,
+    z_f: int,
+    a_f: int,
+    k: int,
+    branches: list[tuple[float, float]],
+    order: list[tuple[int, int]],
+    extra: Counts,
+) -> tuple[tuple[Counts, ...], tuple[float, ...]]:
+    """Branch-weighted mixture of partition candidates (up to N_CAND, weights sum to 1).
+
+    ``branches`` = [(weight, branch-mean Delta_abr)]; per branch n_abr = floor and ceil of Delta_abr
+    with linear weights; identical count tuples are merged; ``extra`` (decay pieces) is added.
+    """
+    mix: dict[Counts, float] = {}
+    for wb, abr in branches:
+        abr = min(abr, float(k))
+        lo = int(math.floor(abr))
+        frac = abr - lo
+        for n_abr, w in ((lo, 1.0 - frac), (min(lo + 1, k), frac)):
+            if w <= 0.0:
+                continue
+            c = partition(zp, ap, z_f, a_f, n_abr, order)
+            c = tuple(int(x + y) for x, y in zip(c, extra, strict=True))  # type: ignore[assignment]
+            mix[c] = mix.get(c, 0.0) + wb * w
+    items = sorted(mix.items(), key=lambda kv: -kv[1])
+    tot = sum(w for _, w in items)
+    cnt = [c for c, _ in items]
+    wts = [w / tot for _, w in items]
+    while len(cnt) < N_CAND:
+        cnt.append(cnt[0])
+        wts.append(0.0)
+    return tuple(cnt), tuple(wts)
+
+
 def fragment_masses(
     za: NDArray[np.int64], counts: NDArray[np.int64], w: NDArray[np.float64]
 ) -> NDArray[np.float64]:
@@ -465,33 +516,23 @@ def nucfrg2_channels(
     r_t = hard_radius_fm(zt, at, is_target=True)
     order = light_isotope_order(ame)
     e_i = e_per_u * ap * at / (ap + at)
-    # nodes: central (r_P > r_T) then peripheral
-    per_lo = abs(r_t - r_p)
-    per = np.linspace(per_lo, r_p + r_t, N_PERIPHERAL)
-    nodes = per
-    if r_p > r_t:
-        nodes = np.concatenate([np.linspace(0.0, per_lo, N_CENTRAL)[:-1], per])
-    nodes = np.maximum(nodes, 1e-9)
+    nodes = r_nodes(r_p, r_t)
     br1 = branch_bins(zp, ap, zt, r_p, r_t, e_per_u, e_i, nodes, 1.0)
     br0 = branch_bins(zp, ap, zt, r_p, r_t, e_per_u, e_i, nodes, 0.0)
     envelope = br1.envelope or br0.envelope
     sig_fm2: dict[int, float] = {}
-    abr_fm: dict[int, float] = {}
     for k in sorted(set(br1.sig) | set(br0.sig)):  # eq.(23): sigma averaged over the two branches
-        s1, s0 = br1.sig.get(k, 0.0), br0.sig.get(k, 0.0)
-        sig_fm2[k] = 0.5 * (s1 + s0)
-        abr_fm[k] = (s1 * br1.abr.get(k, 0.0) + s0 * br0.abr.get(k, 0.0)) / (s1 + s0)
+        sig_fm2[k] = 0.5 * (br1.sig.get(k, 0.0) + br0.sig.get(k, 0.0))
     full = 0.5 * (br1.full + br0.full)
     missed = 0.5 * (br1.missed + br0.missed)
     below = 0.5 * (br1.below + br0.below)
-    # unbound shift, descending A_F (eq.17 text; ENG)
     rows_za: list[tuple[int, int]] = []
     rows_org: list[tuple[int, int]] = []
     rows_da: list[int] = []
     rows_sig: list[float] = []
     rows_fac: list[float] = []
-    rows_cnt: list[tuple[Counts, Counts]] = []
-    rows_w: list[tuple[float, float]] = []
+    rows_cnt: list[tuple[Counts, ...]] = []
+    rows_w: list[tuple[float, ...]] = []
     dropped_by: dict[int, float] = {}
     for k in sorted(sig_fm2):
         a_f = ap - k
@@ -512,26 +553,23 @@ def nucfrg2_channels(
         if not z_list:
             dropped_by[k] = dropped_by.get(k, 0.0) + sig_k
             continue
-        abr = min(abr_fm[k], float(k))
-        lo_n, frac = int(math.floor(abr)), abr - math.floor(abr)
+        s1, s0 = br1.sig.get(k, 0.0), br0.sig.get(k, 0.0)
+        branches = [  # (weight in this channel, branch mean Delta_abr), eq.(23) branches
+            (sb / (s1 + s0), br.abr[k]) for sb, br in ((s1, br1), (s0, br0)) if sb > 0.0
+        ]
         for z_f, wgt in zip(z_list, wz, strict=True):
             sig = sig_k * float(wgt) * factor
             if particle_bound(z_f, a_f, ame):  # eq.(17) text: bound share lost (ENG)
                 lost = UNBOUND_FRACTION.get(a_f, 0.0) * sig
                 dropped_by[k] = dropped_by.get(k, 0.0) + lost
                 sig -= lost
-            cands = []
-            for n_abr in (lo_n, min(lo_n + 1, k)):
-                n_abr = min(max(n_abr, 0), k)
-                cands.append(partition(zp, ap, z_f, a_f, n_abr, order))
-            wts = (1.0 - frac, frac) if lo_n + 1 <= k else (1.0, 0.0)
             zz, aa = z_f, a_f
             extra: Counts = (0, 0, 0, 0, 0, 0)
             if not particle_bound(z_f, a_f, ame):
                 zz, aa, extra = decay_to_bound(z_f, a_f, ame)
-            cnt = tuple(tuple(int(x + y) for x, y in zip(c, extra, strict=True)) for c in cands)
+            cnt, wts = partition_mixture(zp, ap, z_f, a_f, k, branches, order, extra)
             for c in cnt:
-                check_conservation(zp, ap, zz, aa, c)  # type: ignore[arg-type]
+                check_conservation(zp, ap, zz, aa, c)
             if (zz, aa) in DROPPED_FRAGMENTS:
                 dropped_by[k] = dropped_by.get(k, 0.0) + sig
                 continue
@@ -540,7 +578,7 @@ def nucfrg2_channels(
             rows_da.append(k)
             rows_sig.append(sig)
             rows_fac.append(factor)
-            rows_cnt.append(cnt)  # type: ignore[arg-type]
+            rows_cnt.append(cnt)
             rows_w.append(wts)
     if full > 0.0:
         c_full: Counts = (ap - zp, zp, 0, 0, 0, 0)
@@ -550,28 +588,42 @@ def nucfrg2_channels(
         rows_da.append(ap)
         rows_sig.append(full * FM2_TO_MB)
         rows_fac.append(1.0)
-        rows_cnt.append((c_full, c_full))
-        rows_w.append((1.0, 0.0))
+        rows_cnt.append((c_full,) * N_CAND)
+        rows_w.append((1.0, 0.0, 0.0, 0.0))
     za = np.array(rows_za, dtype=np.int64).reshape(-1, 2)
     sigma = np.array(rows_sig, dtype=np.float64)
-    cnt_arr = np.array(rows_cnt, dtype=np.int64).reshape(-1, 2, 6)
-    w_arr = np.array(rows_w, dtype=np.float64).reshape(-1, 2)
-    fac_arr = np.array(rows_fac, dtype=np.float64)
-    sigma_abs = float(np.sum(sigma / fac_arr))  # retained sigma before the eq.(31) factors
-    n_r = unitarity_factor(ap, sigma_abs, sigma, fragment_masses(za, cnt_arr, w_arr))
+    cnt_arr = np.array(rows_cnt, dtype=np.int64).reshape(-1, N_CAND, 6)
+    w_arr = np.array(rows_w, dtype=np.float64).reshape(-1, N_CAND)
+    sigma_abs = float(
+        sigma_r_tripathi(
+            e_per_u,
+            zp,
+            ap,
+            zt,
+            at,
+            m_p_mev=nuclear_mass_mev(zp, ap),
+            m_t_mev=nuclear_mass_mev(zt, at),
+        )
+    )
+    dropped_total = float(sum(dropped_by.values()))
+    # every inclusive fragment yield: retained channels (heavy fragment + light pieces) plus the
+    # dropped shares' nucleons emitted singly (ENG): A_P each
+    sum_a_sigma = float(np.sum(fragment_masses(za, cnt_arr, w_arr) * sigma)) + ap * dropped_total
+    n_r = ap * sigma_abs / sum_a_sigma if sum_a_sigma > 0.0 else float("nan")
     return ChannelTable(
         za=za,
         origin_za=np.array(rows_org, dtype=np.int64).reshape(-1, 2),
         delta_a=np.array(rows_da, dtype=np.int64),
         sigma_mb=sigma,
         rule_factor=np.array(rows_fac, dtype=np.float64),
-        partition_counts=np.array(rows_cnt, dtype=np.int64).reshape(-1, 2, 6),
-        partition_w=np.array(rows_w, dtype=np.float64).reshape(-1, 2),
+        partition_counts=cnt_arr,
+        partition_w=w_arr,
         dropped_sigma_mb=float(sum(dropped_by.values())),
         dropped_by_da_mb=dropped_by,
         sigma_da_mb={k: v * FM2_TO_MB for k, v in sig_fm2.items()}
         | ({ap: full * FM2_TO_MB} if full > 0.0 else {}),
         sigma_abs_mb=sigma_abs,
+        sum_a_sigma_mb=sum_a_sigma,
         n_r=n_r,
         missed_central_mb=missed * FM2_TO_MB,
         sigma_da_branches_mb={

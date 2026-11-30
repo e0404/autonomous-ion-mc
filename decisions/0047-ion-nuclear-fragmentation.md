@@ -441,8 +441,17 @@ Relative differences in the frozen case order: −0.775, −0.171, −0.162, −
 1…6) = 81.1, 50.8, 37.9, 31.6, 28.5, 26.9 mb (branches: E'_x 18.5, 37.1, 37.5, 35.8, 36.2, 37.0; E_x = 0 143.7, 64.6,
 38.3, 27.4, 20.7, 16.8 mb); 11C = 12.6 vs printed 56.2 mb and 11B = 68.4 vs printed 56.3 mb: the printed near-equal
 11C : 11B split is still not produced by the transcribed Rudstam formula, which reproduces the printed ΔA = 2 isotope
-ratios; N_R = 1.019; σ_abs (retained) 357.3 mb; dropped σ 7.2 mb. Conclusion unchanged in substance: the TP-3533
+ratios; N_R = 1.019; σ_abs (retained) 357.3 mb [superseded by S2b fix 2]; dropped σ 7.2 mb. Conclusion unchanged in substance: the TP-3533
 implementation used at least one rule the report does not state (the ΔA = 1 charge split); no reverse-engineering; the
 construction stays "NUCFRG2-type (transcribed, not reproduced)"; consequences (a)–(f) unchanged, with (e) now the
 reproducibility check of the attempt-3 record (fresh computation equals the record to 1e-9), not a pass gate. Source:
-S2b fix 1 diagnostic records and scratchpad notes of 2026-11-30. Not a clinical claim.
+S2b fix 1 diagnostic records and scratchpad notes of 2026-11-30.
+(S2b fix 2, 2026-11-30, Codex REVIEW-1c490fb0) N_R is now computed with the model's absorption cross section σ_abs =
+Tripathi σ_R and the denominator Σ A_j σ_j over EVERY inclusive fragment yield (light pieces, dropped shares as single
+nucleons, branch-mixture weighted): 12C + C 250 MeV/u σ_abs = 858.96 mb, Σ A_j σ_j = 4293.7 mb, N_R = 2.4006 (the
+earlier N_R = 1.019 with a retained-yield σ_abs of 357.3 mb is superseded); 16O + C 441 MeV/u σ_abs = 994.48 mb, N_R =
+1.897. N_R > 1 because the TP drops the central full-disintegration region for r_P ≥ r_T; N_R is diagnostic, not
+applied. The light-particle partitions are branch-specific mixtures (up to four candidates per channel, weights by
+branch σ share). None of the 12 QUAL-6 values changed (3 of 12, FAIL). The attempt-3 record carries the module and
+ion_xs hashes, computed_at_head 3e4c9016 and the gate wording "every one of the 12 values within 10 %", and every
+diagnostic is reproduced by the committed test. Not a clinical claim.

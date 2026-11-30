@@ -214,7 +214,7 @@
   }
  ],
  "n_pass": 5,
- "gate": "6 of 12 -> verdict FAIL",
+ "gate": "every one of the 12 values within 10 % relative -> PASS; otherwise FAIL",
  "notes": [
   "Eq.(16) as printed gives f of about 340 at F = 0.6 for A_P = 12, so DeltaA reaches several hundred in central collisions. DeltaA(r) is therefore not monotone inside the DeltaA >= A_P - 0.5 region, and the monotonicity assertion is applied only outside it.",
   "The three largest sigma(DeltaA) bins at 12C+C 250 sit at A_F = 7 (7Li and 7Be) and A_F = 4. This points at the unbound-fraction shift and the 7Li/7Be x1.25 rule, the two choices the TP leaves unstated.",
@@ -224,5 +224,6 @@
  "statement": "Not a clinical claim.",
  "note_module": "computed by the module version before the unbound-rule change (shift of the unbound fraction to A_F - 1); not recomputed. Its sha field does not match the committed module.",
  "reproducible": false,
- "classification": "preserved record; the module version that produced it was never committed (it carried the orchestrator's shift-to-A_F-1 rule and the mean-E_x treatment); excluded from any causal argument"
+ "classification": "preserved record; the module version that produced it was never committed (it carried the orchestrator's shift-to-A_F-1 rule and the mean-E_x treatment); excluded from any causal argument",
+ "gate_note": "the earlier wording '6 of 12 -> verdict FAIL' was wrong (the gate is all 12 values); the recorded outcome (FAIL) is unchanged"
 }
