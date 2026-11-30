@@ -1,8 +1,9 @@
 # 0047 — Nuclear reactions and projectile fragmentation of 4He, 12C and 16O with transported secondary ions, distal fragment dose and mixed-field LET (python reference backend)
 
 - Status: Accepted (frozen with plan `validation/plans/v3-009-acceptance.md`, 2026-11-30). The frozen text is the S0
-  fix 1 commit (Codex REVIEW-1bf94046 on 87ec5487, before any result): §1, §6, §9, §10, §14 and the limitations were
-  revised there without history notes (plan Status records the changes). Later changes are dated amendments; earlier
+  fix 2 commit (before any result): §1, §6, §9, §10, §14 and the limitations were revised by S0 fix 1 (Codex
+  REVIEW-1bf94046 on 87ec5487), §6, §14 and the limitations again by S0 fix 2 (Codex REVIEW-d852aff8 on 53d8ac00),
+  without history notes (plan Status records the changes). Later changes are dated amendments; earlier
   text is kept. Not a clinical claim.
 - Task: V3-009. Base: `v3/develop` 7ecce78a (V3-007, decision 0046) plus the housekeeping commits a31f3558 and
   f2e17beb on the task branch.
@@ -139,12 +140,21 @@ per-event energy imbalance with inclusive sampling.
   secondary protons are a new capability not provided by 0041 (`reference.py:1110-1112`), and d and t produced by the
   event model are treated the same way. The reference.py:1043 energy guard applies to the primary proton only; a
   fragment proton above 250 MeV is not refused, it is counted in `secondary_proton_above_250` (explicit rule).
-  Report columns per case and per species s ∈ {p, d, t}: (i) the energy fraction f_s carried by s at creation;
-  (ii) the first-order missed-interaction probability bound P_s = Σ_tracks σ_R,s(E)·n·ℓ per primary and its
-  energy-weighted form M_s = Σ_tracks E·σ_R,s(E)·n·ℓ / E_initial, with σ_R,p(p + H/O) from the frozen 0041 table
-  family and σ_R,d, σ_R,t (d, t on H and O) from the Tripathi light-system branch (§2). **Bound (ENG):** a case with
-  M = M_p + M_d + M_t > 2 % (a tenth of the DIST tolerance) is declared unsupported for that energy by dated amendment
-  (fail closed); this is the D4 bound.
+  Bound (always reported; ENG): per run and per species s ∈ {p, d, t}: (i) the energy fraction f_s carried by s at
+  creation; (ii) the first-order missed-interaction probability bound P_s = Σ_tracks σ_R,s(E)·n·ℓ per primary and its
+  energy-weighted form M_s = Σ_tracks E·σ_R,s(E)·n·ℓ / E_initial, summed over every element of the material and every
+  energy along the track (no energy cap). The bound's cross sections are the Tripathi formulas for every supported
+  element (H, C, N, O, P, Ca): proton = TP-3621 universal form with the proton rule D = 2.05 (TP-3621 p.2; the bound's
+  convention; the TP-1999 proton variant is noted and not used); deuteron = the TP-1999 eq. (11) rule; triton = the
+  deuteron rule (ENG; no TP triton rule is used; limitation). They are built with the S2 tables (rows QUAL-1, CAP-7).
+  The 0041 proton tables are not used for the bound; the 0041 σ_R stays what primary-proton transport uses, unchanged.
+  **The EM-only treatment of p, d, t is an always-declared approximation of every accepted ion + nuclear run, not a
+  per-case support criterion:** M_p, M_d, M_t and M = M_p + M_d + M_t are persisted per run (result nuclear block and
+  capability report; field names fixed in S4/S5). Pre-registered grading rule (S8b grading script, mechanical): at a
+  main-set case with M > 2 % (a tenth of the DIST tolerance), rows DIST and BUILD-Z are graded normally but their
+  verdicts carry the flag "approximation-dominant", and the ledger claim for that (ion, energy) is downgraded to
+  "theory-only for the distal fragment field" (a limitation record, not an amendment). No run is refused by M;
+  fail-closed is the support matrix of §14, enforced before transport.
 - A fragment whose (species, E/A) lies outside the `bethe-ionmc-v2` domain is not transported and not deposited: its
   kinetic energy goes to the additive balance term `fragment_above_domain_energy` (§9), the fragment is dropped and
   the counter `fragment_above_domain` increments. An evidence run fails closed if the count exceeds 1e-4·N or the
@@ -221,7 +231,8 @@ O 100–430 MeV/u, E0 ± 6σ_E inside; the S-PHYS-OXYGEN domain is 16O at 100–
 outside the windows or on a warp backend fail closed (`UnsupportedCombinationError`). The gating evidence rows of
 the plan use water; runs on tissue compositions are accepted and reported with `evidence_class = "theory-only"` in
 the capability report (0045 contract) and a documented limitation, the 0043 pattern for non-water materials (ENG:
-the field is new). No evidence is claimed for tissue.
+the field is new). No evidence is claimed for tissue. The matrix is enforced before transport (row CAP-5); the EM-only
+Z = 1 approximation (§6) is declared for every accepted run and never refuses one.
 
 ## Rejected alternatives (summary)
 
@@ -239,7 +250,9 @@ the field is new). No evidence is claimed for tissue.
 2. THIN compares our partials with TOPAS QMD partials, which themselves deviate from data by 10–30 % [M, R:202-206];
    THIN gates only Z_P − 1 and Z_P − 2.
 3. Every Z = 1 secondary (p, d, t) is transported EM-only (§6); per case the energy fractions f_p, f_d, f_t and the
-   missed-interaction bounds P_s, M_s are reported, and a case with M_p + M_d + M_t > 2 % is unsupported.
+   missed-interaction bounds P_s, M_s (Tripathi σ_R for every supported element, no energy cap, §6) are persisted for
+   every run; a main-set case with M > 2 % has DIST/BUILD-Z flagged "approximation-dominant" and its distal-fragment
+   claim is theory-only. The triton σ_R of the bound uses the deuteron rule (ENG).
    Tissue-element runs carry no evidence: they are accepted and reported as `evidence_class = "theory-only"` (§14).
 4. Target fragments are local (0041 disposition); large-angle Z = 1 production from the target is not transported.
 5. Kinematic and Sihver constants were not verified at primary sources at S0; they are S1 verification rows.
