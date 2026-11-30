@@ -131,7 +131,8 @@ Per (projectile, target element, E/A) table of channel probabilities over the he
   else the calibration of that projectile is declared infeasible and the projectile reverts to the uncalibrated
   tolerance set (fail closed, recorded).
 
-Amended 2026-11-30 (A-2): the route (a) construction is "NUCFRG2-type (transcribed, not reproduced)"; see Amendments.
+Amended 2026-11-30 (A-2): the route (a) construction is "NUCFRG2-type (transcribed, not reproduced)"; see Amendments
+(cause revised by S2b fix 1).
 
 ### 4. Exclusive event model (D3) with exact Z and A conservation
 
@@ -346,7 +347,7 @@ density-independent (ρ cancels); the interaction rate scales with ρ.
 7. The 0041 proton-target α approximation (0041 §7) is unchanged and inconsistent with transported α here; recorded
    for V3-005B.
 8. Partial fragment cross sections: NUCFRG2-type model, transcribed, not reproduced against the source's printed
-   outputs (QUAL-6 FAIL, amendment A-2); 4He and 12C are data-calibrated (QUAL-7), 16O is uncalibrated and its fragment
+   outputs (QUAL-6 FAIL; after S2b fix 1, attempt 3: 3 of 12 within 10 %; amendment A-2); 4He and 12C are data-calibrated (QUAL-7), 16O is uncalibrated and its fragment
    rows carry the flag "construction not source-reproduced".
 
 ## Uncertainty
@@ -400,6 +401,8 @@ the unbound fractions removed from their (A_F, Z_F) channels and reassigned to t
 records preserved and never re-graded (source: S2b diagnostic records, scratchpad notes of 2026-11-30, and
 `validation/results/nuclear/v3-009/qual6-attempt-1.json` / `qual6-attempt-2.json` (committed with S2b)).
 
+*Superseded in its cause statement by the S2b fix 1 paragraph below.*
+
 Cause. The NUCFRG2 equations (1)–(39), (59)–(60), (A1)–(A13) were transcribed from the TP-3533 page images by one
 agent and re-read independently by a second (54/54 agree; (A9) printed μ^(1/2) is a misprint for μ³ by continuity;
 (A4) uses r). Diagnostic pattern (12C + C 250 MeV/u): 11B matches (57.3 vs printed 56.3 mb) but 11C is 10.6 vs printed
@@ -425,3 +428,21 @@ start under this declared limitation (this amendment records the cause, which sa
 sentence); (e) the QUAL-6 CI test becomes a REPRODUCIBILITY check of the recorded attempt-2 numbers (the committed
 record equals a fresh computation to 1e-9), not a pass gate; (f) the limitation is carried into decision 0047 "Known
 evidence limitations" and the V2-ION / V1-MUST-005 ledger notes. Not a clinical claim.
+
+S2b fix 1 (2026-11-30, before any sample; Codex REVIEW-acb79aee, blocking). The module averaged the excitation energy
+of eq. (23) before the nonlinear binning, whereas TP-3533 p.5 prescribes two ΔA(b) curves (E_x = E'_x and E_x = 0,
+probability ½ each) whose cross sections are averaged; attempts 1 and 2 therefore evaluated a mis-transcribed model.
+Classification: attempt 1 "preserved, not reproducible from committed code, excluded from the causal argument";
+attempt 2 "superseded (mean-E_x treatment)". Attempt 3 (branch-wise evaluation; N_R denominator over every fragment
+including light pieces; `validation/results/nuclear/v3-009/qual6-attempt-3.json`, reproducible by
+`tests/ionmc/test_v3_009_ion_partition.py::test_qual6_attempt3_record_reproducible`) gives 3 of 12 within 10 %: FAIL.
+Relative differences in the frozen case order: −0.775, −0.171, −0.162, −0.139, +0.014, −0.366, +0.015, −0.692, +0.073,
+−0.139, −0.149, −0.316 (passes: 12C Z = 5 at 403 and 418 MeV/u, 16O Z = 7 at 441 MeV/u). 12C + C 250 MeV/u: σ(ΔA =
+1…6) = 81.1, 50.8, 37.9, 31.6, 28.5, 26.9 mb (branches: E'_x 18.5, 37.1, 37.5, 35.8, 36.2, 37.0; E_x = 0 143.7, 64.6,
+38.3, 27.4, 20.7, 16.8 mb); 11C = 12.6 vs printed 56.2 mb and 11B = 68.4 vs printed 56.3 mb: the printed near-equal
+11C : 11B split is still not produced by the transcribed Rudstam formula, which reproduces the printed ΔA = 2 isotope
+ratios; N_R = 1.019; σ_abs (retained) 357.3 mb; dropped σ 7.2 mb. Conclusion unchanged in substance: the TP-3533
+implementation used at least one rule the report does not state (the ΔA = 1 charge split); no reverse-engineering; the
+construction stays "NUCFRG2-type (transcribed, not reproduced)"; consequences (a)–(f) unchanged, with (e) now the
+reproducibility check of the attempt-3 record (fresh computation equals the record to 1e-9), not a pass gate. Source:
+S2b fix 1 diagnostic records and scratchpad notes of 2026-11-30. Not a clinical claim.

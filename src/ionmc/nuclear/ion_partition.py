@@ -33,7 +33,7 @@ Deviations from the printed text and engineering choices (ENG) -- each is a reco
   Central r < r_T - r_P with r_P < r_T, and every cell with Delta A >= A_P - 0.5 when
   r_P < r_T: full disintegration, N_p = Z_P, N_n = A_P - Z_P (eqs.38-39; channel Z_F = A_F = 0).
   With r_P >= r_T cells with Delta A >= A_P - 0.5 and Delta A < 0.5 are dropped (TP-3533 p.6).
-  E_x double valued (eq.23): the average of the two curves, P = 1/2 each.  1 fm^2 = 10 mb.
+  1 fm^2 = 10 mb.
 * Rudstam split eq.(30)-(31): R = 11.8/A_F^0.45, S = 0.486, T = 3.8e-4, |.|^(3/2); F_1 by
   normalisation over the feasible Z_F (1 <= Z_F <= min(Z_P, A_F), N_F <= N_P, nuclide in AME2020;
   ENG).
@@ -56,6 +56,17 @@ Deviations from the printed text and engineering choices (ENG) -- each is a reco
 
 NUCFRG2-type: equations transcribed from TP-3533; the printed NUCFRG2 outputs are not reproduced
 (plan v3-009 QUAL-6, amendment A-2).
+
+* Eq.(23) (TP-3533 p.5: the two extremes occur with equal probability): TWO Delta A(b) curves,
+  E_x = E'_x and E_x = 0, are each run through eqs.(24)-(29), the Coulomb b^2 mapping and the missed
+  region, and the CROSS SECTIONS are averaged: sigma = (sigma[E_x = E'_x] + sigma[E_x = 0])/2.
+  Per-branch values are in ``sigma_da_branches_mb`` / ``branch_totals_mb``.
+* N_R (eqs.(59)-(60); computed, not applied): sigma_abs = sum of the retained channel sigma before
+  the eq.(31) factors; the denominator sums, per channel, sigma times the mass of EVERY fragment
+  (A_F plus all emitted n, p, d, t, 3He, alpha).  Dropped sigma (6He, 8He, removed bound A = 8, 9
+  shares) is excluded from numerator and denominator; the missed central region (Delta A >
+  A_P - 0.5 with r_P >= r_T; TP-3533 p.6 "otherwise ... ignored") and Delta A < 0.5 are excluded
+  from sigma_abs by construction.
 
 Not a clinical claim.
 """
@@ -121,6 +132,9 @@ class ChannelTable:
     sigma_abs_mb: float
     n_r: float
     missed_central_mb: float
+    sigma_da_branches_mb: dict[str, dict[int, float]]
+    branch_totals_mb: dict[str, dict[str, float]]
+    below_mb: float
     b2_envelope_applied: bool
 
 
@@ -215,8 +229,12 @@ def delta_a_curve(
     r_t: float,
     e_per_u: float,
     r: NDArray[np.float64],
+    ex_weight: float,
 ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-    """(Delta_abr(r), Delta A(r)) of eqs.(7)-(24) with E_x averaged over its two values (eq.23)."""
+    """(Delta_abr(r), Delta A(r)) of eqs.(7)-(24) for one branch of eq.(23).
+
+    ``ex_weight`` = 1: E_x = E'_x; 0: E_x = 0; (0.5 is the mean-E_x curve, diagnostics only).
+    """
     r = np.maximum(r, 1e-9)
     lam = LAMBDA_COEF / e_per_u**LAMBDA_EXP  # (13)
     pp, ff = _pf(r_p, r_t, r)
@@ -236,7 +254,9 @@ def delta_a_curve(
     b_p = (r_p**2 + r**2 - r_t**2) / (2.0 * r)  # (20)
     c_tr = 2.0 * np.sqrt(np.maximum(r_p**2 - b_p**2, 0.0))  # (19)
     e_x = EX_COEF * c_l + np.where(c_tr > 1.5, EX_COEF * c_l * (c_tr - 1.5) / 3.0, 0.0)  # (21)
-    abl = (e_s + 0.5 * e_x) / MEV_PER_NUCLEON + spc  # (22), (23) average
+    abl = (
+        e_s + ex_weight * e_x
+    ) / MEV_PER_NUCLEON + spc  # (22); ex_weight 1: E_x = E'_x, 0: E_x = 0
     return abr, abr + abl  # (24)
 
 
@@ -354,6 +374,81 @@ def check_conservation(zp: int, ap: int, z_f: int, a_f: int, c: Counts) -> None:
         raise AssertionError(f"conservation violated: {(zp, ap)} -> {(z_f, a_f)} + {c}")
 
 
+def fragment_masses(
+    za: NDArray[np.int64], counts: NDArray[np.int64], w: NDArray[np.float64]
+) -> NDArray[np.float64]:
+    """Mass number carried by each channel: A_F plus every emitted n, p, d, t, 3He, alpha
+    (candidate-weighted).  Equals A_P by conservation; computed from the multiplicities."""
+    per = counts @ np.array([1, 1, 2, 3, 3, 4], dtype=np.int64)  # [C, 2]
+    return np.asarray(za[:, 1] + (per * w).sum(axis=1), dtype=np.float64)
+
+
+def unitarity_factor(
+    a_p: int, sigma_abs: float, sigma: NDArray[np.float64], masses: NDArray[np.float64]
+) -> float:
+    """N_R = A_P sigma_abs / sum_j A_j sigma_j (TP-3533 eq.(60)), j over every retained channel."""
+    denom = float(np.sum(masses * sigma))
+    return a_p * sigma_abs / denom if denom > 0.0 else float("nan")
+
+
+@dataclass(frozen=True)
+class _Branch:
+    """One E_x branch of eq.(23) pushed through eqs.(24)-(29): areas in fm^2."""
+
+    sig: dict[int, float]  # Delta A bin (1..A_P-1) -> sigma
+    abr: dict[int, float]  # bin -> area-weighted mean Delta_abr
+    full: float  # full disintegration (r_P < r_T only)
+    missed: float  # Delta A >= A_P - 0.5 with r_P >= r_T (TP-3533 p.6: ignored)
+    below: float  # Delta A < 0.5 (TP-3533 p.6: missing)
+    total: float  # pi b^2 at r_P + r_T
+    envelope: bool
+
+
+def branch_bins(
+    zp: int,
+    ap: int,
+    zt: int,
+    r_p: float,
+    r_t: float,
+    e_per_u: float,
+    e_i: float,
+    nodes: NDArray[np.float64],
+    ex_weight: float,
+) -> _Branch:
+    """Delta A(r), Coulomb b^2 mapping (eqs.4-5, 25-26) and the binning (27)-(29) of one branch."""
+    _, da_n = delta_a_curve(ap, r_p, r_t, e_per_u, nodes, ex_weight)
+    big = np.nonzero(da_n >= ap - 0.5)[0]  # destruction region: Delta A >= A_P - 0.5
+    start = int(big[-1]) + 1 if big.size else 0
+    if np.any(np.diff(da_n[start:]) > 1e-9 * max(1.0, float(np.max(da_n[start:], initial=0.0)))):
+        raise ValueError("Delta A(r) is not monotone non-increasing in r; eqs.(27)-(29) undefined")
+    e_tot = np.maximum(e_i - MEV_PER_NUCLEON / 2.0 * da_n, E_TOT_FLOOR * e_i)  # (26)
+    b2 = np.maximum(nodes * (nodes - zp * zt * E2_MEV_FM / e_tot), 0.0)  # (4),(5)
+    env = np.minimum.accumulate(b2[::-1])[::-1]
+    area = math.pi * np.diff(env)  # fm^2 per cell
+    mid = 0.5 * (nodes[:-1] + nodes[1:])
+    abr_m, da_m = delta_a_curve(ap, r_p, r_t, e_per_u, mid, ex_weight)
+    bins = np.rint(da_m).astype(np.int64)
+    sig: dict[int, float] = {}
+    abr: dict[int, float] = {}
+    for k in range(1, ap):
+        sel = bins == k
+        a_k = float(area[sel].sum())
+        if a_k > 0.0:
+            sig[k] = a_k
+            abr[k] = float((area[sel] * abr_m[sel]).sum()) / a_k
+    top = float(area[bins >= ap].sum())
+    full = math.pi * float(env[0]) if r_t > r_p else 0.0  # central region (38)-(39)
+    return _Branch(
+        sig=sig,
+        abr=abr,
+        full=full + (top if r_t > r_p else 0.0),
+        missed=0.0 if r_t > r_p else top,
+        below=float(area[bins < 1].sum()),
+        total=math.pi * float(env[-1]),
+        envelope=bool(np.any(env < b2 - 1e-12)),
+    )
+
+
 def nucfrg2_channels(
     zp: int,
     ap: int,
@@ -377,37 +472,18 @@ def nucfrg2_channels(
     if r_p > r_t:
         nodes = np.concatenate([np.linspace(0.0, per_lo, N_CENTRAL)[:-1], per])
     nodes = np.maximum(nodes, 1e-9)
-    abr_n, da_n = delta_a_curve(ap, r_p, r_t, e_per_u, nodes)
-    big = np.nonzero(da_n >= ap - 0.5)[0]  # destruction region: Delta A >= A_P - 0.5 (missed bins)
-    start = int(big[-1]) + 1 if big.size else 0
-    if np.any(np.diff(da_n[start:]) > 1e-9 * max(1.0, float(np.max(da_n[start:], initial=0.0)))):
-        raise ValueError("Delta A(r) is not monotone non-increasing in r; eqs.(27)-(29) undefined")
-    e_tot = np.maximum(e_i - MEV_PER_NUCLEON / 2.0 * da_n, E_TOT_FLOOR * e_i)  # (26)
-    b2 = np.maximum(nodes * (nodes - zp * zt * E2_MEV_FM / e_tot), 0.0)  # (4),(5)
-    env = np.minimum.accumulate(b2[::-1])[::-1]
-    envelope = bool(np.any(env < b2 - 1e-12))
-    area = math.pi * np.diff(env)  # fm^2 per cell
-    mid = 0.5 * (nodes[:-1] + nodes[1:])
-    abr_m, da_m = delta_a_curve(ap, r_p, r_t, e_per_u, mid)
-    bins = np.rint(da_m).astype(np.int64)
+    br1 = branch_bins(zp, ap, zt, r_p, r_t, e_per_u, e_i, nodes, 1.0)
+    br0 = branch_bins(zp, ap, zt, r_p, r_t, e_per_u, e_i, nodes, 0.0)
+    envelope = br1.envelope or br0.envelope
     sig_fm2: dict[int, float] = {}
     abr_fm: dict[int, float] = {}
-    full = 0.0
-    missed = 0.0
-    if r_t > r_p:  # central region: full disintegration (38)-(39)
-        full += math.pi * float(env[0])
-    for k in range(1, ap):
-        sel = bins == k
-        s = float(area[sel].sum())
-        if s > 0.0:
-            sig_fm2[k] = s
-            abr_fm[k] = float((area[sel] * abr_m[sel]).sum()) / s
-    top = float(area[bins >= ap].sum())
-    if r_t > r_p:
-        full += top
-    else:
-        missed += top
-    sigma_abs_fm2 = math.pi * float(env[-1])
+    for k in sorted(set(br1.sig) | set(br0.sig)):  # eq.(23): sigma averaged over the two branches
+        s1, s0 = br1.sig.get(k, 0.0), br0.sig.get(k, 0.0)
+        sig_fm2[k] = 0.5 * (s1 + s0)
+        abr_fm[k] = (s1 * br1.abr.get(k, 0.0) + s0 * br0.abr.get(k, 0.0)) / (s1 + s0)
+    full = 0.5 * (br1.full + br0.full)
+    missed = 0.5 * (br1.missed + br0.missed)
+    below = 0.5 * (br1.below + br0.below)
     # unbound shift, descending A_F (eq.17 text; ENG)
     rows_za: list[tuple[int, int]] = []
     rows_org: list[tuple[int, int]] = []
@@ -478,8 +554,11 @@ def nucfrg2_channels(
         rows_w.append((1.0, 0.0))
     za = np.array(rows_za, dtype=np.int64).reshape(-1, 2)
     sigma = np.array(rows_sig, dtype=np.float64)
-    sum_aj = float(sum(a * s for (_, a), s in zip(rows_za, rows_sig, strict=True)))
-    sigma_abs = sigma_abs_fm2 * FM2_TO_MB
+    cnt_arr = np.array(rows_cnt, dtype=np.int64).reshape(-1, 2, 6)
+    w_arr = np.array(rows_w, dtype=np.float64).reshape(-1, 2)
+    fac_arr = np.array(rows_fac, dtype=np.float64)
+    sigma_abs = float(np.sum(sigma / fac_arr))  # retained sigma before the eq.(31) factors
+    n_r = unitarity_factor(ap, sigma_abs, sigma, fragment_masses(za, cnt_arr, w_arr))
     return ChannelTable(
         za=za,
         origin_za=np.array(rows_org, dtype=np.int64).reshape(-1, 2),
@@ -493,7 +572,23 @@ def nucfrg2_channels(
         sigma_da_mb={k: v * FM2_TO_MB for k, v in sig_fm2.items()}
         | ({ap: full * FM2_TO_MB} if full > 0.0 else {}),
         sigma_abs_mb=sigma_abs,
-        n_r=ap * sigma_abs / sum_aj if sum_aj > 0.0 else float("nan"),
+        n_r=n_r,
         missed_central_mb=missed * FM2_TO_MB,
+        sigma_da_branches_mb={
+            "ex": {k: v * FM2_TO_MB for k, v in br1.sig.items()}
+            | ({ap: br1.full * FM2_TO_MB} if br1.full > 0.0 else {}),
+            "zero": {k: v * FM2_TO_MB for k, v in br0.sig.items()}
+            | ({ap: br0.full * FM2_TO_MB} if br0.full > 0.0 else {}),
+        },
+        branch_totals_mb={
+            name: {
+                "full": b.full * FM2_TO_MB,
+                "missed": b.missed * FM2_TO_MB,
+                "below": b.below * FM2_TO_MB,
+                "abs": b.total * FM2_TO_MB,
+            }
+            for name, b in (("ex", br1), ("zero", br0))
+        },
+        below_mb=below * FM2_TO_MB,
         b2_envelope_applied=envelope,
     )

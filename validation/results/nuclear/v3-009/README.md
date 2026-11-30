@@ -83,4 +83,21 @@ Amendment: plan v3-009 Status "2026-11-30 (S2b, QUAL-6 outcome and amendment A-2
 The construction is "NUCFRG2-type (transcribed, not reproduced)"; the 16O fragment rows carry the flag "construction
 not source-reproduced".
 
+### 5.1 S2b fix 1 (2026-11-30, before any sample; Codex REVIEW-acb79aee)
+
+Attempts 1 and 2 averaged the excitation energy of eq. (23) before the nonlinear binning, whereas TP-3533 p.5 averages
+the cross sections of two dA(b) curves (E_x = E'_x and E_x = 0, probability 1/2 each): they evaluated a mis-transcribed
+model. Attempt 1 is preserved, not reproducible from committed code and excluded from the causal argument; attempt 2
+is superseded (mean-E_x treatment).
+
+| Attempt | Evaluation | Points within 10 % | Verdict |
+|---|---|---|---|
+| 3 (`qual6-attempt-3.json`, reproducible by `tests/ionmc/test_v3_009_ion_partition.py::test_qual6_attempt3_record_reproducible`) | branch-wise dA(b), N_R over every fragment incl. light pieces | 3 of 12 (12C Z = 5 at 403 and 418 MeV/u; 16O Z = 7 at 441 MeV/u) | FAIL |
+
+Relative differences in the frozen case order: -0.775, -0.171, -0.162, -0.139, +0.014, -0.366, +0.015, -0.692, +0.073,
+-0.139, -0.149, -0.316. 12C + C 250 MeV/u: sigma(dA = 1...6) = 81.1, 50.8, 37.9, 31.6, 28.5, 26.9 mb; 11C = 12.6 vs
+printed 56.2 mb and 11B = 68.4 vs printed 56.3 mb, so the printed near-equal dA = 1 charge split is still not
+produced by the transcribed Rudstam formula (which reproduces the printed dA = 2 isotope ratios); N_R = 1.019. The
+conclusion is unchanged: "NUCFRG2-type (transcribed, not reproduced)" (decision 0047 A-2 with its S2b fix 1 paragraph).
+
 Not a clinical claim.

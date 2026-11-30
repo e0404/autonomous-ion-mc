@@ -1,6 +1,9 @@
-"""Reproduce QUAL-6 attempt 1 (NUCFRG2 vs TP-3533 printed NUCFRG2 column, no N_R); prints JSON.
+"""Reproduce the CURRENT module's QUAL-6 record (qual6-attempt-3.json): NUCFRG2-type model vs the
+TP-3533 printed NUCFRG2 column, no N_R; prints JSON.  Reads the AME2020 file from IONMC_CACHE_DIR.
 
-Reads the AME2020 file from IONMC_CACHE_DIR.  Not a clinical claim.
+Attempt history: attempt 1 (never committed module: shift-to-A_F-1 unbound rule, mean-E_x), 5/12;
+attempt 2 (commit 793cf8df: after-split unbound rule, mean-E_x), 4/12, superseded; attempt 3
+(S2b fix 1: branch-wise E_x, eq.(23)), this script.  Not a clinical claim.
 """
 
 from __future__ import annotations

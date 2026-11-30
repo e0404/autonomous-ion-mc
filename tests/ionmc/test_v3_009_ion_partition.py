@@ -1,6 +1,6 @@
 """V3-009 S2b: NUCFRG2-type abrasion-ablation partition (TP-3533 equations transcribed).
 
-QUAL-6 here is a REPRODUCIBILITY check of the committed attempt-2 record (the plan's QUAL-6
+QUAL-6 here is a REPRODUCIBILITY check of the committed attempt-3 record (the plan's QUAL-6
 gate is a recorded FAIL, amendment A-2); it is not a pass gate.  AME2020-dependent tests skip
 without the cache.
 
@@ -70,10 +70,11 @@ def test_delta_a_monotone_outside_the_destruction_region() -> None:
             r_t = ip.hard_radius_fm(zt, at, is_target=True)
             for e in ENERGIES:
                 r = np.linspace(abs(r_t - r_p), r_p + r_t, 4000)
-                _, da = ip.delta_a_curve(ap, r_p, r_t, e, np.maximum(r, 1e-9))
-                big = np.nonzero(da >= ap - 0.5)[0]
-                tail = da[(int(big[-1]) + 1 if big.size else 0) :]
-                assert np.all(np.diff(tail) <= 1e-9 * max(1.0, tail.max(initial=0.0)))
+                for ex_w in (1.0, 0.0):  # both branches of eq.(23)
+                    _, da = ip.delta_a_curve(ap, r_p, r_t, e, np.maximum(r, 1e-9), ex_w)
+                    big = np.nonzero(da >= ap - 0.5)[0]
+                    tail = da[(int(big[-1]) + 1 if big.size else 0) :]
+                    assert np.all(np.diff(tail) <= 1e-9 * max(1.0, tail.max(initial=0.0)))
 
 
 def test_binding_order_and_particle_bound(ame: dict) -> None:
@@ -141,8 +142,8 @@ def _fresh_rows(ame: dict) -> list[dict]:
     return q.rows(ame)  # type: ignore[no-any-return]
 
 
-def test_qual6_attempt2_record_reproducible(ame: dict) -> None:
-    rec = json.loads((RESULTS / "qual6-attempt-2.json").read_text())
+def test_qual6_attempt3_record_reproducible(ame: dict) -> None:
+    rec = json.loads((RESULTS / "qual6-attempt-3.json").read_text())
     fresh = _fresh_rows(ame)
     assert len(fresh) == len(rec["cases"]) == 12
     for a, b in zip(fresh, rec["cases"], strict=True):
@@ -150,3 +151,42 @@ def test_qual6_attempt2_record_reproducible(ame: dict) -> None:
         assert a["quantity"] == b["quantity"] and a["printed_mb"] == b["printed_mb"]
     assert rec["n_pass"] == sum(x["pass_10pct"] for x in fresh)
     assert "FAIL" in rec["gate"]  # recorded outcome, amendment A-2: not a pass gate
+
+
+def test_branchwise_eq23_differs_from_mean_ex_and_sums_close() -> None:
+    zp, ap, zt, at, e = 6, 12, 6, 12, 250.0
+    r_p = ip.hard_radius_fm(zp, ap, is_target=False)
+    r_t = ip.hard_radius_fm(zt, at, is_target=True)
+    e_i = e * ap * at / (ap + at)
+    nodes = np.maximum(np.linspace(0.0, 2 * r_p, 6000), 1e-9)
+    br1, br0, brm = (
+        ip.branch_bins(zp, ap, zt, r_p, r_t, e, e_i, nodes, w) for w in (1.0, 0.0, 0.5)
+    )
+    for br in (br1, br0):  # each branch accounts for its whole sigma_abs (fm^2)
+        tot = sum(br.sig.values()) + br.full + br.missed + br.below
+        assert abs(tot - br.total) <= 1e-12 * br.total
+    avg = {k: 0.5 * (br1.sig.get(k, 0.0) + br0.sig.get(k, 0.0)) for k in range(1, ap)}
+    assert max(abs(avg[k] - brm.sig.get(k, 0.0)) for k in avg) > 1.0  # not the mean-E_x result
+
+
+def test_channel_table_branches_average_identity(ame: dict) -> None:
+    c = ip.nucfrg2_channels(6, 12, 6, 12, 250.0, ame=ame)
+    ex, zero = c.sigma_da_branches_mb["ex"], c.sigma_da_branches_mb["zero"]
+    for k, v in c.sigma_da_mb.items():
+        assert abs(v - 0.5 * (ex.get(k, 0.0) + zero.get(k, 0.0))) <= 1e-12 * v
+    for tot in c.branch_totals_mb.values():
+        assert tot["abs"] > 0.0 and tot["below"] >= 0.0
+
+
+def test_unitarity_factor_toy_table() -> None:
+    za = np.array([[6, 11], [2, 4]], dtype=np.int64)
+    counts = np.zeros((2, 2, 6), dtype=np.int64)
+    counts[0, :, 0] = 1  # 11C + n -> 12
+    counts[1, 0, 5] = 2  # 4He + 2 alpha -> 12
+    counts[1, 1, 0] = 4  # 4He + 4 n -> 8
+    w = np.array([[1.0, 0.0], [0.5, 0.5]])
+    masses = ip.fragment_masses(za, counts, w)
+    assert masses.tolist() == [12.0, 10.0]
+    sigma = np.array([10.0, 30.0])
+    # sigma_abs 40: N_R = 12 * 40 / (12*10 + 10*30)
+    assert abs(ip.unitarity_factor(12, 40.0, sigma, masses) - 480.0 / 420.0) <= 1e-15

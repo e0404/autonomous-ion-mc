@@ -222,5 +222,7 @@
   "sigma_abs is about 1120 mb for 12C+C and N_R is about 3.7 (diagnostic only)."
  ],
  "statement": "Not a clinical claim.",
- "note_module": "computed by the module version before the unbound-rule change (shift of the unbound fraction to A_F - 1); not recomputed. Its sha field does not match the committed module."
+ "note_module": "computed by the module version before the unbound-rule change (shift of the unbound fraction to A_F - 1); not recomputed. Its sha field does not match the committed module.",
+ "reproducible": false,
+ "classification": "preserved record; the module version that produced it was never committed (it carried the orchestrator's shift-to-A_F-1 rule and the mean-E_x treatment); excluded from any causal argument"
 }

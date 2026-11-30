@@ -229,5 +229,7 @@
   "11B_mb": 57.316,
   "dropped_sigma_mb": 13.022
  },
- "statement": "Not a clinical claim."
+ "statement": "Not a clinical claim.",
+ "reproducible_at": "the module of commit 793cf8df (mean-E_x treatment, superseded by S2b fix 1)",
+ "superseded_by": "qual6-attempt-3.json"
 }
