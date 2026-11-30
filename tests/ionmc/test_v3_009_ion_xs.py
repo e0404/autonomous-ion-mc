@@ -34,7 +34,14 @@ NAMES = {(1, 1): "proton", (1, 2): "deuteron", (1, 3): "triton", (2, 3): "helium
          (2, 4): "alpha", (6, 12): "carbon12", (8, 16): "oxygen16"}  # fmt: skip
 
 
+# AME2020 nuclear masses [MeV/c2] = atomic mass u - Z m_e, from the cached mass_1.mas20.txt
+# (sha256 e8599c6d...); typed as literals (not computed here) for the non-registry QUAL-1 nuclides.
+AME_NUCLEAR_MASS = {(3, 7): 6533.832824721655, (5, 11): 10252.547839121038}
+
+
 def mass(z: int, a: int) -> float:
+    if (z, a) in AME_NUCLEAR_MASS:
+        return AME_NUCLEAR_MASS[z, a]
     if (z, a) in NAMES:
         return PROJECTILES[NAMES[(z, a)]].mass_mev
     return a * U - z * ME

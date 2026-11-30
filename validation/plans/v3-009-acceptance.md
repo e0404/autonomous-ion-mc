@@ -475,4 +475,17 @@ Through the reference-data roles (`acquire_reference_data`, `assign_reference_da
   (unbound-fraction removals of bound A = 8/9 nuclides, no destination stated by TP-3533): ≤ 8.3 % of σ_R for 4He,
   12C, 16O; above 2.5 % for 1 450 of 20 160 (projectile, element, node) entries, mostly light fragment projectiles at
   low energy (maximum 0.62 for 9Li + H at 10 MeV/u) — recorded as a limitation of the NUCFRG2-type construction; it
-  is persisted per node and excluded from the channel sum, not redistributed. Not a clinical claim.
+  is persisted per node and excluded from the channel sum, not redistributed. 
+
+- 2026-11-30 (S2c fix 1, orchestrator, before any result; Codex REVIEW-a540b50c): (1) the full-history CI checkout
+  introduced in stage 2 violated `experiment/v3/HISTORY-ISOLATION.md` and is reverted; the QUAL-6 record's SHA
+  binding is verified by an LV-tier test (full-history local clone, `IONMC_LV_TIER=1`), while the CI test verifies
+  the module hashes against the working tree and recomputes every field — it makes no claim about the commit.
+  (2) AME2020 masses are passed to every σ_R evaluation of the builder and calibration (the earlier runs used the
+  A·u − Z·m_e fallback for the appended nuclides and the N/P/Ca targets; relative effect ≈ 1.7e-6 at 7Li + 14N
+  200 MeV/u; species support unchanged, 24 nuclides). (3) The builder refuses to write a table when a projectile
+  listed as calibrated lacks a required data family or group (fail closed). (4) The QUAL-7 expected factors are
+  computed from a second, independently typed Toshito transcription; the PDF-extraction check fails rather than
+  skips when its extraction tool is absent under IONMC_REQUIRE_DATA. The stage-2 table id (958bab41…) is
+  superseded by the id of the next full build (the Toshito JSON annotation and the AME masses enter the sidecar);
+  the authoritative id is the one recorded at the S7 LV build. Not a clinical claim.

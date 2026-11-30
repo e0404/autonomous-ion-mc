@@ -31,7 +31,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
-from ionmc.data.ame import AmeEntry
+from ionmc.data.ame import AmeEntry, nuclear_mass_mev
 from ionmc.data.exfor import parse_entry
 from ionmc.nuclear import ion_xs
 from ionmc.nuclear.ion_partition import nucfrg2_channels
@@ -92,8 +92,8 @@ def channel_node(zp: int, ap: int, zt: int, at: int, e: float, ame: Ame) -> Node
             ap,
             zt,
             at,
-            m_p_mev=ion_xs.nuclear_mass_mev(zp, ap),
-            m_t_mev=ion_xs.nuclear_mass_mev(zt, at),
+            m_p_mev=nuclear_mass_mev(dict(ame), zp, ap),  # AME2020 masses, never the fallback
+            m_t_mev=nuclear_mass_mev(dict(ame), zt, at),
         )
     )
     s = np.array(ch.sigma_mb, dtype=np.float64)
@@ -239,6 +239,22 @@ def ramp(e: float, e_lo: float) -> float:
 
 
 NodeFn = Callable[[int, int, int, int, float], NodeChannels]
+
+
+REQUIRED: dict[tuple[int, int], dict[str, tuple[int, ...]]] = {
+    (6, 12): {"water": (1, 2, 3)},
+    (2, 4): {"H": (1,), "O": (1,)},
+}
+
+
+def missing_calibration(cal: Calibration) -> list[str]:
+    """Why ``cal`` is not a complete calibration (empty list: complete): status must be
+    "calibrated" with every required family/group present."""
+    out = [] if cal.status == "calibrated" else [f"status {cal.status!r}: {cal.reason}"]
+    have = {(g["family"], g["group"]) for g in cal.groups}
+    for fam, groups in REQUIRED.get((cal.zp, cal.ap), {}).items():
+        out += [f"missing {fam} group {g}" for g in groups if (fam, g) not in have]
+    return out
 
 
 def uncalibrated(zp: int, ap: int, reason: str) -> Calibration:

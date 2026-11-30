@@ -27,7 +27,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ionmc.data import cache
-from ionmc.data.ame import AmeEntry, load_ame2020
+from ionmc.data.ame import AmeEntry, load_ame2020, nuclear_mass_mev
 from ionmc.data.registry import DATASETS
 from ionmc.nuclear import ion_calibration as ic
 from ionmc.nuclear import ion_partition as ipart
@@ -124,6 +124,12 @@ def build_ion_arrays(
             )
         else:
             cals[zp, ap] = ic.uncalibrated(zp, ap, "not in the calibrated set (f = 1, flagged)")
+    for key_, cal_ in cals.items():  # fail closed: a calibrated projectile must be complete
+        if key_ in opts.calibrated and ic.missing_calibration(cal_):
+            raise BuildError(
+                f"calibration of {key_[0]}-{key_[1]} is incomplete: "
+                + "; ".join(ic.missing_calibration(cal_))
+            )
     # channel union per projectile
     keys: list[list[tuple[int, int, int, int]]] = []
     for ip in range(n_p):
@@ -219,9 +225,15 @@ def build_ion_arrays(
         support = set()
     z1_grid = log_grid(opts.z1_e_min_per_u, opts.e_max_per_u, opts.z1_n_grid)
     z1 = np.zeros((3, n_t, z1_grid.size))
+    z1_nuc = {"proton": (1, 1), "deuteron": (1, 2), "triton": (1, 3)}
     for i, sp in enumerate(Z1_SPECIES):
+        zs, as_ = z1_nuc[sp]
         for it, (_, zt, at) in enumerate(elements):
-            z1[i, it] = ion_xs.sigma_r_z1_estimate(sp, z1_grid, zt, at)  # type: ignore[arg-type]
+            z1[i, it] = ion_xs.sigma_r_tripathi(  # AME2020 masses, never the fallback
+                z1_grid, zs, as_, zt, at,
+                m_p_mev=nuclear_mass_mev(dict(ame), zs, as_),
+                m_t_mev=nuclear_mass_mev(dict(ame), zt, at),
+            )  # fmt: skip
     arrays: dict[str, NDArray[Any]] = {
         "grid_e_per_u": grid,
         "sigma_r_mb": sig_r,

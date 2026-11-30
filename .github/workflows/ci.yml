@@ -51,9 +51,6 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v6
-        with:
-          # full history: the V3-009 QUAL-6 provenance test binds a commit SHA and its src/ionmc tree
-          fetch-depth: 0
 
       - name: Install uv
         uses: astral-sh/setup-uv@v10.0.1

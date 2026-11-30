@@ -2,9 +2,9 @@
   "schema": "ionmc-toshito-table3-1",
   "source": "toshito-2007-arxiv",
   "citation": "T. Toshito et al., Phys. Rev. C 75 (2007) 054606, arXiv:nucl-ex/0703043, Table III",
-  "table": "Comparison of partial charge-changing cross sections of 12C beams in water target (printed on PDF page 14)",
+  "table": "Comparison of partial charge-changing cross sections of 12C beams in water target (printed on PDF page 15)",
   "note": "Table III prints dZ = 1, 2, 3 only (the paper states that dZ = 4 and 5 are not presented). Energies and cross sections as printed; E in MeV/nucleon, sigma in mb, values +/- uncertainty.",
-  "check": "Transcribed from the PDF text layer (mutool draw -F txt) by the S2c implementation worker; second-person check by the orchestrator PENDING (the data-gated test test_toshito_json_matches_pdf_text compares every number with the PDF text).",
+  "check": "Transcribed from the PDF text layer (mutool draw -F txt) by the S2c implementation worker; second-person visual check against the page render: 11 of 11 entries (44 numbers) AGREE (scratchpad v3-009/toshito-check.md); the data-gated test test_toshito_json_matches_pdf_text compares every number with the PDF text.",
   "own_measurements": [
     {"dz": 1, "e_mev_u": 364.0, "e_unc": 25.0, "sigma_mb": 221.0, "unc_mb": 14.0},
     {"dz": 1, "e_mev_u": 312.0, "e_unc": 27.0, "sigma_mb": 218.0, "unc_mb": 15.0},

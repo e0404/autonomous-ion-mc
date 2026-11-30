@@ -1,9 +1,9 @@
 {
   "ame2020_sha256": "e8599c6d7f724fac91934e59f1b9de8fb8f63e820f4b39456b790665ed2a3307",
   "below_floor": {
-    "3-11": 0.0002782587725204369,
-    "5-8": 0.0004016109953138805,
-    "6-9": 0.00044426884059257173
+    "3-11": 0.0002782587725204603,
+    "5-8": 0.00040161122304088406,
+    "6-9": 0.00044426884227936734
   },
   "calibration_status": {
     "2-4": "calibrated",
@@ -200,7 +200,7 @@
     "e_min": 10.0,
     "n": 120
   },
-  "ion_calibration_sha256": "77dbe241858035c69677f2122f486e790f4394e86f33b450be419209813d256b",
+  "ion_calibration_sha256": "5348abb3c05b24847779300e7c4973ad32c32b49f7d341138ebe68f4a6f3ae31",
   "ion_partition_sha256": "badf4acb40dd975bfffc5ccbb2ff6582d59d52dbd024b7ca20cdf029e1b37a3d",
   "ion_xs_sha256": "1454ca3286f3d2192416612320527b87e93791e874df16d29d32e9c7cc8bce47",
   "p_floor": 0.001,
@@ -266,7 +266,7 @@
       "a": 6,
       "atomic_mass_u": 6.01512288742,
       "id": 7,
-      "max_channel_probability": 0.9972640064196086,
+      "max_channel_probability": 0.9972640064196084,
       "name": "lithium6",
       "symbol": "Li6",
       "z": 3
@@ -275,7 +275,7 @@
       "a": 7,
       "atomic_mass_u": 7.016003434259999,
       "id": 8,
-      "max_channel_probability": 0.890759392355265,
+      "max_channel_probability": 0.8907594818968371,
       "name": "lithium7",
       "symbol": "Li7",
       "z": 3
@@ -284,7 +284,7 @@
       "a": 8,
       "atomic_mass_u": 8.022486244,
       "id": 9,
-      "max_channel_probability": 0.11081388238658077,
+      "max_channel_probability": 0.1108244640889899,
       "name": "lithium8",
       "symbol": "Li8",
       "z": 3
@@ -293,7 +293,7 @@
       "a": 9,
       "atomic_mass_u": 9.026790191,
       "id": 10,
-      "max_channel_probability": 0.00180375052143134,
+      "max_channel_probability": 0.0018037542045673998,
       "name": "lithium9",
       "symbol": "Li9",
       "z": 3
@@ -302,7 +302,7 @@
       "a": 7,
       "atomic_mass_u": 7.016928714,
       "id": 11,
-      "max_channel_probability": 0.38735985622579827,
+      "max_channel_probability": 0.3873598753826707,
       "name": "beryllium7",
       "symbol": "Be7",
       "z": 4
@@ -311,7 +311,7 @@
       "a": 9,
       "atomic_mass_u": 9.012183062,
       "id": 12,
-      "max_channel_probability": 0.6932726701049446,
+      "max_channel_probability": 0.6932740857206521,
       "name": "beryllium9",
       "symbol": "Be9",
       "z": 4
@@ -320,7 +320,7 @@
       "a": 10,
       "atomic_mass_u": 10.013534691999999,
       "id": 13,
-      "max_channel_probability": 0.9605311023434513,
+      "max_channel_probability": 0.9605313512424276,
       "name": "beryllium10",
       "symbol": "Be10",
       "z": 4
@@ -329,7 +329,7 @@
       "a": 11,
       "atomic_mass_u": 11.02166108,
       "id": 14,
-      "max_channel_probability": 0.8682970076671509,
+      "max_channel_probability": 0.8682970076672238,
       "name": "beryllium11",
       "symbol": "Be11",
       "z": 4
@@ -338,7 +338,7 @@
       "a": 12,
       "atomic_mass_u": 12.026922082,
       "id": 15,
-      "max_channel_probability": 0.0015078264907902078,
+      "max_channel_probability": 0.0015078264907902076,
       "name": "beryllium12",
       "symbol": "Be12",
       "z": 4
@@ -347,7 +347,7 @@
       "a": 10,
       "atomic_mass_u": 10.012936862,
       "id": 16,
-      "max_channel_probability": 0.9935590147092606,
+      "max_channel_probability": 0.9935590147092607,
       "name": "boron10",
       "symbol": "B10",
       "z": 5
@@ -356,7 +356,7 @@
       "a": 11,
       "atomic_mass_u": 11.009305165999999,
       "id": 17,
-      "max_channel_probability": 0.9949647571165168,
+      "max_channel_probability": 0.9949647571165169,
       "name": "boron11",
       "symbol": "B11",
       "z": 5
@@ -374,7 +374,7 @@
       "a": 13,
       "atomic_mass_u": 13.017779981,
       "id": 19,
-      "max_channel_probability": 0.008598109763179604,
+      "max_channel_probability": 0.008598109763179606,
       "name": "boron13",
       "symbol": "B13",
       "z": 5
@@ -383,7 +383,7 @@
       "a": 10,
       "atomic_mass_u": 10.016853217,
       "id": 20,
-      "max_channel_probability": 0.006440985290739486,
+      "max_channel_probability": 0.006440985290739487,
       "name": "carbon10",
       "symbol": "C10",
       "z": 6
@@ -392,7 +392,7 @@
       "a": 11,
       "atomic_mass_u": 11.011432596999999,
       "id": 21,
-      "max_channel_probability": 0.9985595960393935,
+      "max_channel_probability": 0.9985595960393934,
       "name": "carbon11",
       "symbol": "C11",
       "z": 6
@@ -401,7 +401,7 @@
       "a": 13,
       "atomic_mass_u": 13.00335483534,
       "id": 22,
-      "max_channel_probability": 0.9914018902368203,
+      "max_channel_probability": 0.9914018902368202,
       "name": "carbon13",
       "symbol": "C13",
       "z": 6
@@ -410,7 +410,7 @@
       "a": 14,
       "atomic_mass_u": 14.00324198862,
       "id": 23,
-      "max_channel_probability": 0.149818617141098,
+      "max_channel_probability": 0.14981861714109798,
       "name": "carbon14",
       "symbol": "C14",
       "z": 6
@@ -428,7 +428,7 @@
       "a": 13,
       "atomic_mass_u": 13.005738608999998,
       "id": 25,
-      "max_channel_probability": 0.9979482027381364,
+      "max_channel_probability": 0.9979482027381363,
       "name": "nitrogen13",
       "symbol": "N13",
       "z": 7
@@ -446,7 +446,7 @@
       "a": 15,
       "atomic_mass_u": 15.00010889827,
       "id": 27,
-      "max_channel_probability": 0.8959055152132329,
+      "max_channel_probability": 0.895905515213233,
       "name": "nitrogen15",
       "symbol": "N15",
       "z": 7
@@ -473,7 +473,7 @@
       "a": 15,
       "atomic_mass_u": 15.003065635999999,
       "id": 30,
-      "max_channel_probability": 0.10409448478676712,
+      "max_channel_probability": 0.10409448478676714,
       "name": "oxygen15",
       "symbol": "O15",
       "z": 8

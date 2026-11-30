@@ -32,6 +32,14 @@ REPO = Path(__file__).resolve().parents[2]
 ELEMS = (("H", 1, 1), ("O", 8, 16))
 # test-local literals (EXFOR O2441 subentries 12 (H) and 14 (O): E [MeV/A], sigma, delta [mb];
 # H delta at 71 MeV/A = (57 + 22)/2) and O1044007 (E total/12)
+# SECOND transcription of Toshito et al. 2007 Table III (own measurements), typed from the
+# independent visual re-reading (scratchpad v3-009/toshito-check.md, 9 of 9 rows AGREE with the
+# committed JSON): (dZ, E [MeV/u], sigma [mb], uncertainty [mb]).
+TOSHITO2 = [
+    (1, 364.0, 221.0, 14.0), (1, 312.0, 218.0, 15.0), (1, 255.0, 210.0, 17.0),
+    (2, 364.0, 89.0, 9.0), (2, 312.0, 95.0, 10.0), (2, 255.0, 93.0, 11.0),
+    (3, 364.0, 120.0, 10.0), (3, 312.0, 115.0, 11.0), (3, 255.0, 128.0, 13.0),
+]  # fmt: skip
 O2441 = {"H": [(71.0, 22.0, 39.5), (119.0, 60.0, 31.0), (213.0, 49.0, 30.0)],
          "O": [(71.0, 251.0, 108.0), (119.0, 377.0, 63.0), (213.0, 472.0, 64.0)]}  # fmt: skip
 O1044 = [(1, 2892 / 12, 210.0, 6.0), (2, 2892 / 12, 84.0, 4.0), (1, 2100 / 12, 225.0, 10.0),
@@ -173,7 +181,8 @@ def _node(ame: Any, zp: int, ap: int, zt: int, at: int, e: float) -> tuple[Any, 
     sr = float(
         ion_xs.sigma_r_tripathi(
             e, zp, ap, zt, at,
-            m_p_mev=ion_xs.nuclear_mass_mev(zp, ap), m_t_mev=ion_xs.nuclear_mass_mev(zt, at),
+            m_p_mev=ame_mod.nuclear_mass_mev(ame, zp, ap),
+            m_t_mev=ame_mod.nuclear_mass_mev(ame, zt, at),
         )
     )  # fmt: skip
     s = ch.sigma_mb * ((sr - ch.dropped_sigma_mb) / ch.sigma_mb.sum())
@@ -201,7 +210,6 @@ def _f_independent(
 
 
 def test_qual7_factors_rederived_and_reproduced(ame: Any) -> None:
-    tosh = json.loads(B.TOSHITO_JSON.read_text())
     grid = B.log_grid(10.0, 500.0, 120)
     pts = _points()
 
@@ -211,11 +219,7 @@ def test_qual7_factors_rederived_and_reproduced(ame: Any) -> None:
     msgs = []
     cal12 = ic.derive_calibration(6, 12, pts[(6, 12)], grid, node_fn)
     for dz in (1, 2, 3):
-        data = [
-            (r["e_mev_u"], r["sigma_mb"], r["unc_mb"])
-            for r in tosh["own_measurements"]
-            if r["dz"] == dz
-        ]
+        data = [(e, s, d) for g, e, s, d in TOSHITO2 if g == dz]  # second transcription, literals
         data += [(e, s, d) for g, e, s, d in O1044 if g == dz]
         f = _f_independent(ame, 6, 12, data, (dz,), {"H": 2, "O": 1})
         got = next(g["factor"] for g in cal12.groups if g["group"] == dz)
@@ -259,6 +263,8 @@ def test_toshito_json_matches_pdf_text() -> None:
             pytest.fail("IONMC_REQUIRE_DATA=1 but the Toshito PDF is not cached")
         pytest.skip("Toshito PDF not cached")
     if shutil.which("mutool") is None:
+        if os.environ.get("IONMC_REQUIRE_DATA") == "1":
+            pytest.fail("IONMC_REQUIRE_DATA=1 but mutool is not installed (PDF text extraction)")
         pytest.skip("mutool not installed")
     txt = subprocess.run(
         ["mutool", "draw", "-F", "txt", str(pdf)], capture_output=True, text=True, check=True
@@ -337,3 +343,44 @@ def test_qual5_report_script_runs(capsys: pytest.CaptureFixture[str]) -> None:
         with capsys.disabled():
             print(f"\nQUAL-5 lambda_water {z}-{a} {e} MeV/u: {lam:.2f} cm (research note {ref} cm)")
         assert math.isfinite(lam)
+
+
+def test_builder_sigma_r_uses_ame_masses(mini: Any, ame: Any, tmp_path: Path) -> None:
+    """Regression: the builder's sigma_R for 7Li + 14N at 200 MeV/u uses the AME2020 nuclear masses
+    (not the A u - Z m_e fallback)."""
+    nd = ic.channel_node(3, 7, 7, 14, 200.0, ame)
+    m_p, m_t = ame_mod.nuclear_mass_mev(ame, 3, 7), ame_mod.nuclear_mass_mev(ame, 7, 14)
+    direct = float(ion_xs.sigma_r_tripathi(200.0, 3, 7, 7, 14, m_p_mev=m_p, m_t_mev=m_t))
+    fallback = float(
+        ion_xs.sigma_r_tripathi(
+            200.0, 3, 7, 7, 14,
+            m_p_mev=ion_xs.nuclear_mass_mev(3, 7), m_t_mev=ion_xs.nuclear_mass_mev(7, 14),
+        )
+    )  # fmt: skip
+    print(
+        f"\nAME vs fallback masses, 7Li + 14N at 200 MeV/u: rel. diff {direct / fallback - 1:.3e}"
+    )
+    assert abs(nd.sigma_r_mb / direct - 1.0) <= 1e-12
+    assert nd.sigma_r_mb != fallback and abs(direct / fallback - 1.0) > 1e-12
+    # the Z = 1 estimate rows of the mini-build use AME masses too
+    a, _, opts = mini
+    g = a["z1_grid"]
+    ref = ion_xs.sigma_r_tripathi(
+        g, 1, 2, 8, 16,
+        m_p_mev=ame_mod.nuclear_mass_mev(ame, 1, 2), m_t_mev=ame_mod.nuclear_mass_mev(ame, 8, 16),
+    )  # fmt: skip
+    assert np.array_equal(a["z1_sigma_r_mb"][1, 1], ref)
+
+
+def test_incomplete_calibration_refuses_to_build(ame: Any) -> None:
+    opts = B.IonBuildOptions(n_grid=3, z1_n_grid=4, require_closure=False)
+    pts = _points()
+    from ionmc.nuclear.build import BuildError  # noqa: PLC0415
+
+    for drop in ((2, 4), (6, 12)):  # a missing data set for a projectile of the calibrated set
+        sets = {k: v for k, v in pts.items() if k != drop}
+        with pytest.raises(BuildError, match="incomplete"):
+            B.build_ion_arrays([(6, 12), (2, 4)], ELEMS, opts, ame, sets)
+    short = {**pts, (6, 12): [p for p in pts[(6, 12)] if p.group != 3]}  # a missing group
+    with pytest.raises(BuildError, match="missing water group 3"):
+        B.build_ion_arrays([(6, 12), (2, 4)], ELEMS, opts, ame, short)
