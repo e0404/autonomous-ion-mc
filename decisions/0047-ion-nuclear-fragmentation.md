@@ -1,0 +1,258 @@
+# 0047 — Nuclear reactions and projectile fragmentation of 4He, 12C and 16O with transported secondary ions, distal fragment dose and mixed-field LET (python reference backend)
+
+- Status: Accepted (frozen with plan `validation/plans/v3-009-acceptance.md` at the S0 commit, 2026-11-30). Later
+  changes are dated amendments; earlier text is kept. Not a clinical claim.
+- Task: V3-009. Base: `v3/develop` 7ecce78a (V3-007, decision 0046) plus the housekeeping commits a31f3558 and
+  f2e17beb on the task branch.
+- Affects: physics (new ion nuclear model), data (new derived table family), species registry (appends), stopping
+  model registry (new model id), energy bookkeeping (new columns), capability contract, persisted format
+  (`ionmc.result` 1.2), influence memory rule. **Warp kernels, the proton nuclear model of decision 0041 and every
+  existing stopping spec stay unchanged.**
+- Builds on: 0037 (Philox encoding, int64 accumulators), 0040 (LET definitions, species-partial recombination,
+  exclusion convention), 0041 (proton nuclear model, table registry pattern, energy balance), 0043 (ion EM transport,
+  ion domains), 0044 (stopping registry, immutability), 0045 (capability contract, schema versioning), 0046
+  (influence matrices, species-axis reservation).
+- Markers: **FACT** (read at f2e17beb, file:line), **ENG** (engineering choice of this decision), **VERIFY**
+  (a constant or claim that is not verified at a primary source; it is a verification row of the plan, not a frozen
+  value), **[M]** (literature value quoted from `docs/research/nuclear-physics.md` = R, not verified).
+
+## Problem
+
+V2-ION makes carbon nuclear interactions, attenuation, fragmentation, transported secondary ions and distal fragment
+dose central release requirements, and the ledger suite S-PHYS-OXYGEN requires oxygen range, attenuation,
+charge-resolved fragment build-up, distal fragment dose and mixed-field LET inside a declared domain
+(`validation/requirement-ledger.md:20`). Today every ion source with `nuclear=True` fails closed
+(`src/ionmc/config.py:1590-1596`).
+
+## Context (FACT at f2e17beb)
+
+- Lift points: `config.py:1590-1596` raises `fail(...)` for z ≥ 2 with nuclear; `fail` returns
+  `UnsupportedCombinationError` (`src/ionmc/_validate.py:14-16`); the capability text is
+  `src/ionmc/simulation.py:535-540`. Contract: `stopping.species_transported` adds only the deuteron for nuclear runs
+  (`src/ionmc/contract.py:587-591`); the nuclear-options row (`contract.py:648-661`).
+- Ion domains (decision 0043 §5, `decisions/0043-ion-em-transport.md:689-697`): 4He 50–250, 12C 80–430,
+  16O 100–430 MeV/u; mixed-field LET deferred to V3-009 (`0043:686-687`); species append-only (`0043:684`).
+- Species registry: append-only, ids 0–6 = proton, deuteron, triton, helium3, alpha, carbon12, oxygen16, pseudo 64
+  `nuclear_local` (via plan verification note m-verification row 14: `src/ionmc/species.py:37-61`);
+  `producible()` raises for nuclear with a non-proton source (`src/ionmc/species.py:105-121`, read).
+- Proton nuclear: interactions of the PRIMARY proton only (`src/ionmc/transport/reference.py:1110-1112`), energy
+  guard `reference.py:1043` (m-verification row 13). Per-history stack `MAX_PARTICLES = 32`
+  (`src/ionmc/transport/channels.py:105`, shared with warp), overflow counters `genealogy_overflow` /
+  `queue_overflow` (`src/ionmc/transport/tally.py:86-94`; m-verification rows 9–10).
+- Tallies: `TALLY_NAMES`, `NUCLEAR_TALLY_NAMES` with `nuclear_alpha_local` a sub-term of `nuclear_local`, and
+  `ION_COUNTER_NAMES` mutually exclusive with nuclear today (`tally.py:97-119`; m-verification row 11).
+- Stopping: the default `bethe-ionmc-v1` domain is p, d, α, 12C, 16O, 1–500 MeV/u
+  (`src/ionmc/physics/stopping_models.py:46`; decision 0044:156); specs are immutable and evidence is keyed by
+  `spec_sha256` (0044:128-134); out-of-domain species raise, "no extrapolation, no fallback model" (0044:210-213)
+  (m-verification row 3).
+- LET water row: decision 0040:409-414 records that the scorer looks the water row up with total kinetic energy while
+  the row is indexed per nucleon. At HEAD the transport tables put every row, the water row included, on the
+  projectile's total-kinetic-energy axis: `src/ionmc/transport/tables.py:24` and the water grid
+  `wgrid = ln(E/A grid) + ln A` (`tables.py:310-312`, `e_min_mev = energy_per_u[0]·a` at `tables.py:326-327`), so the
+  lookup with total E is consistent for the primary ion's own row. The reference scorer accepts only species 0 and 1
+  (`src/ionmc/transport/scoring_ref.py:98-106`, raises "no water row for species id"), and the species is passed only
+  on the nuclear path (`reference.py:1347-1350`). Consequence: fragments need their own water rows on their own
+  total-E axes; S3 adds them with CI row LET-2.
+- Influence: decision 0046 reserves a species axis with its own memory rule and a MINOR schema version
+  (0046:193-194; memory rule 0046:126-141; m-verification rows 5–6).
+- Python ion throughput (smoke 2026-11-30, not evidence; seed 909; EM only, MCS on, 200 histories, whole process):
+  α 880 MeV 1.9 hist/s, 12C 4800 MeV 1.4 hist/s, 16O 6400 MeV 1.6 hist/s; proton nuclear python 42–64 hist/s
+  (`validation/results/transport/README.md:167`). This rate, not a guess, sizes every LV row.
+
+## Decision
+
+### 1. Scope and backend
+
+Python reference backend only. Every warp backend with an ion source and `nuclear=True` raises
+`UnsupportedCombinationError` (the 0041 pattern; V3-005B owns warp nuclear). Projectiles 4He, 12C, 16O inside the
+0043 domains. Target elements: H and O carry the evidence (water); C, N, P, Ca are modelled with theory and
+self-consistency rows only (no evidence claim); any other element fails closed. Results are described as
+"agreement with the specified TOPAS configuration", never as TOPAS equivalence; the measured evidence class stays
+open for V3-010.
+
+### 2. Total reaction cross section σ_R
+
+Tripathi universal form (NASA TP-3621) for every system with A ≥ 2 partners, and the Tripathi light-system form
+(NASA TP-1999-209726, NIM B 155 (1999) 349) for 4He, 3He, t and d projectiles. The constants (r0 = 1.1 fm, the δE
+terms, C_E, D, T1, G, X_m, R_c) are frozen as construction constants **with the TP citations**, cross-checked against
+the Geant4 reference implementations `G4TripathiCrossSection.cc` and `G4TripathiLightCrossSection.cc` (Geant4
+v10.7.0; scratchpad literature check items 4a/4b). The Geant4 code is a secondary source sharing lineage with the
+TOPAS reference; the lineage concern applies to data, not to the arithmetic of a published formula (ENG). Row P-TRIP
+(S1) re-reads the TPs (NTRS text or another readable copy) and records the outcome; a discrepancy is a dated
+amendment before any table build. Sihver 1993 and Kox 1987 are report-only theory rows; Sihver r0/b0 enter only after
+row P-SIHV verifies them (VERIFY); Kox uses the form verified in `G4IonsKoxCrossSection.cc` with the Koi c(E) fit
+recorded as such.
+
+### 3. Partial (charge- and mass-changing) cross sections
+
+Per (projectile, target element, E/A) table of channel probabilities over the heaviest projectile-like fragment
+(Z_F, A_F), normalised so that Σ channels = σ_R exactly (construction identity).
+
+- **Construction route (decided in S1, before any sample, recorded in the plan Status):** (a) NUCFRG2-type
+  abrasion–ablation (NASA TP-3533 [M per R:121]) when S1 obtains a verified formula or implementation text; else
+  (b) Sihver-1993-type semi-empirical partials once P-SIHV is verified. Geant4 QMD/BIC/INCL tables are excluded as
+  construction (the reference contains `g4ion-QMD`, `reference_requests/operator-directives/2026-11-07-topas-validation-target.md:11-18`).
+- **Calibration switch (D2, frozen):** the DEFAULT is the **uncalibrated** path with the wider tolerances of plan
+  §B.4. The calibrated path is used only if S1 acquires at least one verified thin-target σ_cc data set per projectile
+  through the reference-data role `calibration` (licence and provenance recorded; hand transcription from an open
+  copy is allowed with a second-person check). Calibration is a per-channel multiplicative factor on the
+  charge-changing partials, renormalised to σ_R, never fitted to TOPAS. The choice is recorded in S1 before any
+  sample is drawn and cannot change after the sample seal.
+
+### 4. Exclusive event model (D3) with exact Z and A conservation
+
+1. Sample (Z_F, A_F) from the channel CDF at the fragment's E/A and the target element.
+2. Partition the removed nucleons (ΔZ = Z_P − Z_F, ΔA = A_P − A_F) among n, p, d, t, 3He, α from a table of allowed
+   partitions per (ΔZ, ΔA) whose entries conserve Z and A exactly; weights are construction data frozen in S2 with
+   their source (row P-PART, VERIFY).
+3. Momenta in the projectile rest frame (§5), boost to the lab.
+4. Energy deficit from AME2020 masses (pinned by 0041 §6) → `nuclear_binding`; target fragments and recoils →
+   `nuclear_local` (0041 disposition); neutrons → `nuclear_escaped_neutron`, never stacked.
+
+Exclusive generation is chosen over inclusive mean-yield sampling because 0041 Amendment 1 / limitation 4 recorded a
+per-event energy imbalance with inclusive sampling.
+
+### 5. Kinematics (constants VERIFY unless stated)
+
+- Parallel momentum width: Goldhaber form σ∥² = σ0² A_F (A_P − A_F)/(A_P − 1) with σ0² = p_F²/5 (form verified,
+  secondary: arXiv:1111.1862). The value σ0 (86–90 MeV/c [M]) is **not frozen**: row P-GOLD (S1) fixes it from the
+  primary source (Goldhaber PLB 53 (1974) 306 or Greiner PRL 35 (1975) 152).
+- Morrissey width σ∥² = (150²/3)·ΔA (MeV/c)² (≈ 86.6 √ΔA MeV/c; verified, secondary) is a report-only cross-check of
+  the Goldhaber width; the parallel shift (−8 MeV/c per removed nucleon [M]) is **not frozen**: row P-MORR.
+- Transverse: Van Bibber two-component form with σ_D (≈ 200 MeV/c [M]) **not frozen**: row P-VANB.
+- Light fragments (n, p, d, t, 3He, α from the partition): isotropic emission in the projectile frame with the
+  Goldhaber width of a single nucleon cluster (ENG), plus the wide Z = 1 component only if P-WIDE finds published
+  systematics (never fitted to TOPAS); otherwise absent and listed as an evidence limitation.
+- A kinematic draw that would violate energy conservation of the event is rejected and redrawn at most 16 times
+  (ENG); the 17th failure is a counted `partition_failure` and the run fails closed if any occurs in an evidence run.
+
+### 6. Secondary transport and re-interaction (D4 as amended)
+
+- Every projectile-like fragment with Z ≥ 1 is transported with its true (Z, A) and mass through the V3-008 EM
+  machinery (MCS on).
+- Z ≥ 2 fragments interact again with the same σ_R and event model up to generation 3; an interaction point reached
+  by a generation-3 fragment is suppressed (EM only) and counted in `generation_cap_overflow`; an evidence run with
+  `generation_cap_overflow / histories > 1e-3` fails closed (ENG).
+- **Secondary protons (all energies) are EM-only** in V3-009: nuclear interactions of secondary protons are a new
+  capability not provided by 0041 (`reference.py:1110-1112`). The reference.py:1043 energy guard applies to the
+  primary proton only; a fragment proton above 250 MeV is not refused, it is counted in `secondary_proton_above_250`
+  (explicit rule). Two report columns per case: (i) the energy fraction carried by secondary protons at creation;
+  (ii) the first-order missed-interaction estimate M = Σ_tracks E_p·σ_R(E)·n·ℓ / E_initial with the frozen
+  σ_R(p + H/O) of the 0041 table family (an upper bound on the energy whose deposition pattern the approximation
+  misplaces). **Bound (ENG):** a case with M > 2 % (a tenth of the DIST tolerance) is declared unsupported for that
+  energy by dated amendment (fail closed); this is the D4 bound.
+- Fragments whose E/A exceeds the transport domain upper end (500 MeV/u) are counted in `fragment_above_domain`; their
+  energy goes to a dedicated balance column; an evidence run with any such count above 1e-4 of the histories fails
+  closed (ENG).
+
+### 7. Stopping (D11): new model `bethe-ionmc-v2`
+
+A new registered model `bethe-ionmc-v2`: the same Bethe implementation as `bethe-ionmc-v1` with the domain extended
+to every transported species (p, d, t, 3He, α, and the Li…O isotopes of §8; 1–500 MeV/u). `bethe-ionmc-v1` and its
+`spec_sha256` stay unchanged (0044 immutability). CI identity row STOP-ID: v2 equals v1 bitwise on the v1 domain.
+Ion + nuclear runs require `bethe-ionmc-v2` (default for that combination, `derived`); `bethe-ionmc-v1`,
+`icru90-water-v1` and `nist-pstar-astar-water-2005` with ion nuclear fail closed.
+
+### 8. Species registry (append-only)
+
+Triton (2), helium3 (3) and alpha (4) become producible for ion + nuclear runs. New ids 7… are appended for the
+isotopes the partition and channel tables can produce: the list is frozen in S2 as the union of the channel
+supports with probability above the table floor, restricted to Z = 3…8 isotopes with a measured AME2020 mass
+(ENG). `producible(projectile, nuclear=True)` returns, for an ion source, the primary plus every registered species
+with Z ≤ Z_P as `secondary`, and `nuclear_local`.
+
+### 9. Energy bookkeeping and counters
+
+The balance keeps the 0041 additive terms
+`initial = step_deposit + cutoff + nuclear_local + escaped + nuclear_escaped_neutron + nuclear_escaped_gamma +
+nuclear_binding + truncated + unaccounted + nuclear_imbalance` with `nuclear_alpha_local` a sub-term of
+`nuclear_local` (not additive). New (ENG): sub-term columns `fragment_escaped_z1 … fragment_escaped_z8`
+(identity: `escaped = primary_escaped + Σ_z fragment_escaped_z`), `fragment_above_domain_energy` (additive, expected
+0), `secondary_proton_energy` and `secondary_proton_missed_estimate` (report). Counter block order when both blocks
+are present: `COUNTER_NAMES`, `ION_COUNTER_NAMES`, `NUCLEAR_COUNTER_NAMES`, then the new `ION_NUCLEAR_COUNTER_NAMES`
+(`generation_cap_overflow`, `fragment_above_domain`, `secondary_proton_above_250`, `partition_failure`). With the
+exclusive model `nuclear_imbalance` is at rounding level (row CONS-2).
+
+### 10. Stack capacity (D12)
+
+Bound: target fragments are deposited locally and neutrons are tallied without stacking, so every stacked particle
+is a projectile-like charged piece. Z is conserved per event among the projectile-like pieces and secondary protons
+do not interact, so the sum of the charges of all simultaneously alive charged pieces is ≤ Z_P. Each piece has
+Z ≥ 1, hence alive pieces ≤ Z_P = 8 for 16O (the pending stack ≤ 7). This is tighter than the
+2A_P − 1 sketch. `MAX_PARTICLES = 32` is kept (warp untouched); CI row CAP-STACK drives an adversarial event
+(16O → 8 p + 8 n, then every Z ≥ 2 path) and asserts the bound; overflow stays fail-closed through
+`queue_overflow`/`genealogy_overflow`.
+
+### 11. LET (0040 unchanged in definition)
+
+Mixed-field LET is the 0040 species-partial recombination over every transported charged particle, each step with
+the water row of its own species at its own total kinetic energy (equivalently S_w at E/A on the per-nucleon grid);
+neutrons, cutoff residuals and nuclear-local deposits are excluded and go to `edep_excluded_from_let` (0040:125-132).
+S3 adds per-species water rows and the species dispatch of `water_state`; the 0040:409-414 concern is closed by row
+LET-2 and a dated note in 0040.
+
+### 12. Data registry and roles
+
+Builder `ionmc data build nuclear-ion` → `<cache>/derived/nuclear-ion-<id>.npz` + JSON sidecar; id = sha256 of the
+canonical sidecar carrying `npz_sha256`, source hashes, builder version and options (the 0041 builder-5 pattern;
+plan v3-005:107); the loader re-hashes and refuses unqualified tables; no table in Git. Roles through
+`assign_reference_data_role`: construction (Tripathi constants, AME2020, radii, partition and kinematic sources),
+calibration (thin-target σ_cc, only if acquired), report-only theory (Sihver, Kox), evaluation (TOPAS FULL).
+
+### 13. Persisted output and influence (D5, D16)
+
+Tallies by Z = 1…8 × {primary, secondary}. Result schema MINOR bump 1.1 → 1.2 (`_result_schema_1_2.py`; 1.0 and 1.1
+stay readable; the writer emits 1.2 for every run). Influence species axis: payload class (ii) of 0046 becomes
+`8·G·B·V_inf·n_sp` with n_sp = 16, present only for ion + nuclear influence runs (ENG); MEM-1-style audit row.
+
+### 14. Oxygen domain (S-PHYS-OXYGEN)
+
+16O in water, 100–430 MeV/u entrance energy (E0 ± 6σ_E inside), python backend, `bethe-ionmc-v2`; tissue elements
+theory-only. Everything else fails closed and is not claimed.
+
+## Rejected alternatives (summary)
+
+- Inclusive mean-yield sampling (0041 lesson). - Geant4 QMD/BIC/INCL tables as construction (circular with the
+  reference). - Extending `bethe-ionmc-v1` in place (changes an immutable spec and the V3-013 identity rows).
+- Nuclear interactions of secondary protons via the 0041 tables (a new capability with its own rows; deferred).
+- A larger shared `MAX_PARTICLES` (touches warp memory; unnecessary by §10).
+- Calibrating partials or widths to TOPAS (circular).
+
+## Known evidence limitations
+
+1. No independent mixed-field LET reference: TOPAS documents only `ProtonLET` (literature check 7a); LET-MIX is
+   self-consistency plus a report-only curve.
+2. THIN compares our partials with TOPAS QMD partials, which themselves deviate from data by 10–30 % [M, R:202-206];
+   THIN gates only Z_P − 1 and Z_P − 2.
+3. Secondary protons are EM-only (§6); the missed-interaction bound M is reported per case.
+4. Target fragments are local (0041 disposition); large-angle Z = 1 production from the target is not transported.
+5. Kinematic and Sihver constants were not verified at primary sources at S0; they are S1 verification rows.
+6. Python-only; LV statistics are limited by 0.7–1.9 hist/s; V3-005B owns warp nuclear.
+7. The 0041 proton-target α approximation (0041 §7) is unchanged and inconsistent with transported α here; recorded
+   for V3-005B.
+
+## Uncertainty
+
+Tripathi validity ≈ 5–10 % against data at 100–400 MeV/u [M, R:86]; uncalibrated partials may miss He/H yields by
+tens of percent [M]; the Glauber–Gribov independence of the TOPAS σ_R is [M] and a step-1 smoke prints it (P-XS).
+
+## Validation strategy
+
+Plan `validation/plans/v3-009-acceptance.md`: verification rows (P-*), construction qualification (QUAL-*),
+conservation (CONS-*), contract (CAP-*), LET self-consistency (LET-*), regressions (REG-*), and TOPAS-graded rows
+(ATT, BUILD-Z, DIST, LAT-FRAG, THIN, TD-FULL-N and the O-* rows) on fresh blind cases behind a reviewed sample seal,
+each with a negative control that must fail.
+
+## Expected tradeoffs
+
+Python-only and slow (counts frozen by rule from the measured rate); wider tolerances on the uncalibrated path;
+simpler light-fragment kinematics than QMD.
+
+## Preserved obligations
+
+0041 unchanged; every existing stopping spec unchanged; warp kernels and `MAX_PARTICLES` unchanged; nuclear-off ion
+runs bitwise equal to V3-008; V3-007 influence rows green; no table in Git; no clinical claim.
+
+## Later validation outcome
+
+To be filled at integration (rows, exact SHAs, verdicts). Not a clinical claim.

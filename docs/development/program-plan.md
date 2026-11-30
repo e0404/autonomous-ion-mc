@@ -86,3 +86,8 @@ Dated note (2026-11-25): V3-007 started; its acceptance plan (`validation/plans/
 0046 are frozen at the S0 commit. M1 will not be declared reached by V3-007 alone: the M1 wording is end-to-end
 beamlet/influence runs on three backends with electromagnetic physics, with nuclear interactions on the python backend
 only (V3-005B deferred by the operator).
+
+Dated note (2026-11-30): V3-009 started; its acceptance plan (`validation/plans/v3-009-acceptance.md`) and decision
+0047 are frozen at the S0 commit. Ion nuclear interactions, fragmentation and mixed-field LET are implemented on the
+python reference backend only (V3-005B owns warp nuclear); results are described as agreement with the specified
+TOPAS configuration. Not a clinical claim.
