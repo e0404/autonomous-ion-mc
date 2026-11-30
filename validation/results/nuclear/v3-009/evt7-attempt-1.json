@@ -5,7 +5,7 @@
     "src/ionmc/nuclear/ion_events.py": "962b8041592c3ec16a08d976597daf183bb5e356d45621d8c2617ae9b9cf360e",
     "src/ionmc/nuclear/ion_partition.py": "f4033ae5481e9eaa49e11bc0139a5814dfbd419159dfa9fedfa49bb5e9e26e38",
     "src/ionmc/nuclear/ion_rows.py": "1eca6e0846496a4730408481812498260ba3e15c97f87e6afce1bb667a3e74e8",
-    "src/ionmc/nuclear/ion_tables.py": "8d28d5e84a2603de7a3fcf482a4f0db146f55100757e8fc9225f817232dc7938",
+    "src/ionmc/nuclear/ion_tables.py": "1bfda1bb97b4a86a97e63efcd5c676ea6d49298170831736e6c0c1272fa62eec",
     "src/ionmc/nuclear/ion_xs.py": "1454ca3286f3d2192416612320527b87e93791e874df16d29d32e9c7cc8bce47",
     "src/ionmc/physics/projectiles.py": "c2e9c12bd087b53ae7a56f123fac02504e2f31b716161d32ce050e518669f759",
     "src/ionmc/species.py": "d9258901531dff9996539cb028f5bc2b043f1e2f97f0cb8cfb4f521395978107",
@@ -13,7 +13,7 @@
     "validation/results/nuclear/v3-009/s3a_fixture.py": "636bdf136d0520751eac75fe846b28c433da98e358b2be361b1f449eb9c12503"
   },
   "case": "forced channels at 300 MeV/u on O, synthetic fixture; widths of arXiv:nucl-ex/0702050 (acquisition 627e9be5e4924cdb81b6718f252f3b81)",
-  "computed_at_head": "3b7d725ed69db3dc4452e407e809c244a59c7fc0",
+  "computed_at_head": "e33180edda93b46f42c7630862b9918d96843e13",
   "criterion": "|sigma0_eff - value| <= 1 sigma_exp for both; light-piece mean shift < 0 at 3 SE; partition_failure/N <= 1e-4",
   "note": "Not a clinical claim.",
   "row": "EVT-7 (A-6)",
@@ -49,6 +49,6 @@
       "width_verdict": "PASS"
     }
   ],
-  "src_ionmc_tree": "912d83180c60cb1ed4fcffbf41c6b975efd71eaf",
+  "src_ionmc_tree": "d7e8c49694531e2d0228344de70df85c55807b74",
   "verdict": "PASS"
 }
