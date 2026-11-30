@@ -5,8 +5,15 @@
 every source pin equals the registry pin, that the id is the sha256 of the canonical sidecar
 without its id, that the qualification array equals the sidecar flags and that every flag is
 true.  Failures use the exception classes of :mod:`ionmc.nuclear.tables` (missing, stale, pin,
-unqualified).  Interpolation between the nodes is linear in E/A (ENG); partitions use the nearest
-node.  Not a clinical claim.
+unqualified), and refuse a table of another format (schema/builder version) or one that lacks
+``sigma_eff_mb`` or ``rate_definition``.
+
+Interpolation between nodes is linear in ln(E/A).  The interaction rate ``sigma_rate`` is
+``(1 - w) sigma_eff,k + w sigma_eff,k+1`` (the dropped share is excluded, not redistributed).
+Off-grid events use stochastic node interpolation weighted by the bracket rates: the upper node is
+drawn with probability ``w sigma_eff,k+1 / sigma_rate`` (a zero-rate node is never selected),
+and the channel and the partition candidate are drawn from that SAME node (``sample_event_channel``;
+transport never calls it at zero rate, it raises).  Not a clinical claim.
 """
 
 from __future__ import annotations
@@ -61,11 +68,19 @@ class NuclearIonTable:
             if pin is None or pin.sha256 != rec["sha256"]:
                 raise NuclearTablePinError(f"nuclear-ion table {table_id}: source {sid} pin")
         if info.get("schema") != SCHEMA or info.get("builder_version") != BUILDER_VERSION:
-            raise NuclearTableStaleError(f"nuclear-ion table {table_id}: schema/builder mismatch")
+            raise NuclearTableStaleError(
+                f"nuclear-ion table {table_id}: format mismatch (schema {info.get('schema')!r}, "
+                f"builder {info.get('builder_version')!r}; expected {SCHEMA!r}, "
+                f"{BUILDER_VERSION!r})"
+            )
+        if "rate_definition" not in info:
+            raise NuclearTableStaleError(f"nuclear-ion table {table_id}: no rate_definition")
         if info.get("table_id") != table_id or compute_table_id(info) != table_id:
             raise NuclearTableStaleError(f"nuclear-ion table {table_id}: id not reproduced")
         with np.load(io.BytesIO(raw), allow_pickle=False) as z:
             arrays = {k: freeze_array(z[k], z[k].dtype, k) for k in z.files}
+        if "sigma_eff_mb" not in arrays:
+            raise NuclearTableStaleError(f"nuclear-ion table {table_id}: lacks sigma_eff_mb")
         flags = [bool(x) for x in arrays["qualification"]]
         if flags != [bool(info["qualification"][k]) for k in QUALIFICATION_FIELDS]:
             raise NuclearTableStaleError(f"nuclear-ion table {table_id}: flags differ (stale)")
@@ -119,10 +134,19 @@ class NuclearIonTable:
         """One interaction: draw the node (upper node with probability w, else the lower), then the
         channel from that node's CDF and the partition candidate from the same node.  Returns
         ``(node, (Z_F, A_F), (n, p, d, t, 3He, alpha))``.  A drawn channel must carry weights
-        summing to 1 (``NuclearTableStaleError`` otherwise)."""
+        summing to 1 (``NuclearTableStaleError`` otherwise).  The upper node is drawn with
+        probability ``w sigma_eff,k+1 / ((1 - w) sigma_eff,k + w sigma_eff,k+1)``; a zero-rate node
+        is never selected; at zero interpolated rate this raises (transport never calls it
+        there)."""
         p, t = self._ix(zp, ap, element)
         i, w = self._node(e_per_u)
-        node = i + 1 if u_node < w else i
+        s = self.arrays["sigma_eff_mb"][p, t]
+        lo, hi = (1.0 - w) * float(s[i]), w * float(s[i + 1])
+        if lo + hi <= 0.0:
+            raise UnsupportedCombinationError(
+                "sample_event_channel called at zero interaction rate"
+            )
+        node = i + 1 if u_node * (lo + hi) < hi else i
         cdf = self.arrays["chan_cdf"][p, t, node]
         k = min(int(np.searchsorted(cdf, u_channel, side="right")), cdf.size - 1)
         wt = self.arrays["part_w"][p, t, node, k]

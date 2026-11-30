@@ -18,6 +18,7 @@ import pytest
 from ionmc.data import ame as ame_mod
 from ionmc.data import cache
 from ionmc.data.registry import DATASETS
+from ionmc.errors import UnsupportedCombinationError
 from ionmc.nuclear import ion_build as B
 from ionmc.nuclear import ion_calibration as ic
 from ionmc.nuclear import ion_xs
@@ -408,7 +409,7 @@ def test_sigma_eff_is_the_retained_sum_and_the_rate(mini: Any, tmp_path: Path) -
         assert tab.sigma_rate(6, 12, "O", float(g[ig])) <= tab.sigma_r(6, 12, "O", float(g[ig]))
 
 
-def test_stochastic_node_interpolation_is_consistent_and_unbiased() -> None:
+def _synthetic(eff: tuple[float, float]) -> NuclearIonTable:
     """Synthetic two-node table, channel 1 exists only at the upper node: 1e4 draws at an
     off-grid energy never give a non-conserving partition, node and channel frequencies match."""
     cnt = np.zeros((1, 1, 2, 2, 4, 6), dtype=np.int16)
@@ -424,13 +425,20 @@ def test_stochastic_node_interpolation_is_consistent_and_unbiased() -> None:
         "chan_cdf": cdf,
         "part_counts": cnt,
         "part_w": w,
-        "sigma_r_mb": np.ones((1, 1, 2)),
-        "sigma_eff_mb": np.ones((1, 1, 2)),
+        "sigma_r_mb": np.array([[eff]]),
+        "sigma_eff_mb": np.array([[eff]]),
     }
     info = {"table_id": "x", "projectiles": [[6, 12]], "elements": [{"symbol": "H"}]}
     tab = NuclearIonTable(info, arrays, Path("x"))
+    return tab
+
+
+def test_stochastic_node_interpolation_is_consistent_and_unbiased() -> None:
+    tab = _synthetic((1.0, 3.0))  # unequal bracket rates
     e = 150.0
     wn = math.log(e / 100.0) / math.log(4.0)
+    pu = wn * 3.0 / ((1 - wn) * 1.0 + wn * 3.0)
+    assert abs(tab.sigma_rate(6, 12, "H", e) - ((1 - wn) * 1.0 + wn * 3.0)) <= 1e-12
     rng = np.random.default_rng(12345)
     n = 10_000
     nodes = np.zeros(n)
@@ -440,7 +448,37 @@ def test_stochastic_node_interpolation_is_consistent_and_unbiased() -> None:
         assert 6 == za[0] + c[1] + c[2] + c[3] + 2 * c[4] + 2 * c[5]
         assert 12 == za[1] + c[0] + c[1] + 2 * c[2] + 3 * c[3] + 3 * c[4] + 4 * c[5]
         nodes[i], ch1[i] = node, za[1] == 10
-    se = math.sqrt(wn * (1 - wn) / n)
-    assert abs(nodes.mean() - wn) <= 3 * se
-    p1 = wn * 0.5
+    assert abs(nodes.mean() - pu) <= 3 * math.sqrt(pu * (1 - pu) / n)
+    p1 = pu * 0.5  # channel 1 exists only at the upper node, with probability 1/2 there
     assert abs(ch1.mean() - p1) <= 3 * math.sqrt(p1 * (1 - p1) / n)
+
+
+def test_zero_rate_node_is_never_selected_and_zero_rate_raises() -> None:
+    tab = _synthetic((0.0, 2.0))
+    rng = np.random.default_rng(7)
+    for _ in range(10_000):
+        node, za, c = tab.sample_event_channel(6, 12, "H", 200.0, *rng.random(3))
+        assert node == 1 and 12 == za[1] + c[0] + c[1] + 2 * c[2] + 3 * c[3] + 3 * c[4] + 4 * c[5]
+    zero = _synthetic((0.0, 0.0))
+    assert zero.sigma_rate(6, 12, "H", 200.0) == 0.0
+    with pytest.raises(UnsupportedCombinationError):
+        zero.sample_event_channel(6, 12, "H", 200.0, 0.5, 0.5, 0.5)
+
+
+def test_old_format_tables_are_refused(mini: Any, tmp_path: Path) -> None:
+    a, meta, opts = mini
+    res = _write(tmp_path, a, meta, opts)
+    # (1) old schema string: refused (format mismatch, whatever the id)
+    old = tmp_path / "old"
+    shutil.copytree(tmp_path / "derived", old / "derived")
+    jf = old / "derived" / f"nuclear-ion-{res.table_id}.json"
+    doc = json.loads(jf.read_text())
+    doc["schema"] = "ionmc-nuclear-ion-table-1"
+    jf.write_text(json.dumps(doc))
+    with pytest.raises(NuclearTableStaleError, match="format mismatch"):
+        NuclearIonTable.load(res.table_id, old)
+    # (2) sigma_eff_mb missing from the npz (consistent id): refused
+    arrays = {k: v for k, v in a.items() if k != "sigma_eff_mb"}
+    r2 = _write(tmp_path / "noeff", arrays, meta, opts)
+    with pytest.raises(NuclearTableStaleError, match="sigma_eff_mb"):
+        NuclearIonTable.load(r2.table_id, tmp_path / "noeff")

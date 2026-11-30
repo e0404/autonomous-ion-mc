@@ -354,10 +354,12 @@ weights, `src/ionmc/materials.py:8-9,44-50`; ENG: n_i counts atoms of element i 
 material's own atomic weights are used; the AME2020 nuclide masses of the mapping above are used for the kinematics
 only). Water check: with the repository's water fractions (w_H = 0.111898, w_O = 0.888102, built from the atom counts
 H2O, `materials.py:159,179`) n_H : n_O = 2 : 1 exactly; the AME2020 nuclide masses would give 1.99967 (a 3.3e-4
-error, which is why they are not used here). The SAME n_i give the macroscopic total Σ_i n_i σ_R,i(E) (mean free
-path) [σ_eff,i since S2c fix 3, 2026-11-30: the transported rate and the element weights use σ_eff,i = σ_R,i −
-σ_dropped,i; §3] and the element sampling weights n_i σ_R,i(E) / Σ_i n_i σ_R,i(E) of each interaction. The element probabilities are
-density-independent (ρ cancels); the interaction rate scales with ρ.
+error, which is why they are not used here). (S2c fix 4: σ_eff throughout; the earlier σ_R equations are superseded) The SAME n_i give the macroscopic interaction
+rate Σ_i n_i σ_eff,i(E) (mean free path), with σ_eff,i = σ_R,i − σ_dropped,i the retained sum of §3, and the element
+selection probability n_i σ_eff,i(E) / Σ_j n_j σ_eff,j(E) of each interaction; the Z = 1 omitted-interaction estimate
+(§6) keeps κ σ_R. In a compound material the excluded dropped share is therefore excluded per element and never
+redistributed between elements. The element probabilities are density-independent (ρ cancels); the interaction rate
+scales with ρ.
 
 ## Rejected alternatives (summary)
 

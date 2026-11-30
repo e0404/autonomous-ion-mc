@@ -34,8 +34,10 @@ from ionmc.nuclear import ion_partition as ipart
 from ionmc.nuclear import ion_xs
 from ionmc.nuclear.build import BuildError, BuildResult, table_id, write_npz_deterministic
 
-BUILDER_VERSION = "ionmc-nuclear-ion-builder-1"
-SCHEMA = "ionmc-nuclear-ion-table-1"
+# Format 2 adds sigma_eff_mb / rate_definition and the rate-weighted node sampling; format 1 was
+# never released (V3-009 S2c development only), so no migration exists: the loader refuses it.
+BUILDER_VERSION = "ionmc-nuclear-ion-builder-2"
+SCHEMA = "ionmc-nuclear-ion-table-2"
 QUALIFICATION_FIELDS = (
     "sum_identity",
     "za_conservation",
