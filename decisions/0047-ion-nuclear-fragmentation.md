@@ -1,7 +1,9 @@
 # 0047 — Nuclear reactions and projectile fragmentation of 4He, 12C and 16O with transported secondary ions, distal fragment dose and mixed-field LET (python reference backend)
 
-- Status: Accepted (frozen with plan `validation/plans/v3-009-acceptance.md` at the S0 commit, 2026-11-30). Later
-  changes are dated amendments; earlier text is kept. Not a clinical claim.
+- Status: Accepted (frozen with plan `validation/plans/v3-009-acceptance.md`, 2026-11-30). The frozen text is the S0
+  fix 1 commit (Codex REVIEW-1bf94046 on 87ec5487, before any result): §1, §6, §9, §10, §14 and the limitations were
+  revised there without history notes (plan Status records the changes). Later changes are dated amendments; earlier
+  text is kept. Not a clinical claim.
 - Task: V3-009. Base: `v3/develop` 7ecce78a (V3-007, decision 0046) plus the housekeeping commits a31f3558 and
   f2e17beb on the task branch.
 - Affects: physics (new ion nuclear model), data (new derived table family), species registry (appends), stopping
@@ -64,9 +66,8 @@ charge-resolved fragment build-up, distal fragment dose and mixed-field LET insi
 ### 1. Scope and backend
 
 Python reference backend only. Every warp backend with an ion source and `nuclear=True` raises
-`UnsupportedCombinationError` (the 0041 pattern; V3-005B owns warp nuclear). Projectiles 4He, 12C, 16O inside the
-0043 domains. Target elements: H and O carry the evidence (water); C, N, P, Ca are modelled with theory and
-self-consistency rows only (no evidence claim); any other element fails closed. Results are described as
+`UnsupportedCombinationError` (the 0041 pattern; V3-005B owns warp nuclear). The supported
+domain is the support matrix of §14 (projectiles × materials × energy windows); everything outside it fails closed. Results are described as
 "agreement with the specified TOPAS configuration", never as TOPAS equivalence; the measured evidence class stays
 open for V3-010.
 
@@ -130,20 +131,24 @@ per-event energy imbalance with inclusive sampling.
 
 - Every projectile-like fragment with Z ≥ 1 is transported with its true (Z, A) and mass through the V3-008 EM
   machinery (MCS on).
-- Z ≥ 2 fragments interact again with the same σ_R and event model up to generation 3; an interaction point reached
+- Z ≥ 2 fragments interact again with the same event model up to generation 3 (σ_R: Tripathi universal; 3He and α
+  with the Tripathi light-system branch); an interaction point reached
   by a generation-3 fragment is suppressed (EM only) and counted in `generation_cap_overflow`; an evidence run with
   `generation_cap_overflow / histories > 1e-3` fails closed (ENG).
-- **Secondary protons (all energies) are EM-only** in V3-009: nuclear interactions of secondary protons are a new
-  capability not provided by 0041 (`reference.py:1110-1112`). The reference.py:1043 energy guard applies to the
-  primary proton only; a fragment proton above 250 MeV is not refused, it is counted in `secondary_proton_above_250`
-  (explicit rule). Two report columns per case: (i) the energy fraction carried by secondary protons at creation;
-  (ii) the first-order missed-interaction estimate M = Σ_tracks E_p·σ_R(E)·n·ℓ / E_initial with the frozen
-  σ_R(p + H/O) of the 0041 table family (an upper bound on the energy whose deposition pattern the approximation
-  misplaces). **Bound (ENG):** a case with M > 2 % (a tenth of the DIST tolerance) is declared unsupported for that
-  energy by dated amendment (fail closed); this is the D4 bound.
-- Fragments whose E/A exceeds the transport domain upper end (500 MeV/u) are counted in `fragment_above_domain`; their
-  energy goes to a dedicated balance column; an evidence run with any such count above 1e-4 of the histories fails
-  closed (ENG).
+- **Every Z = 1 secondary (p, d, t; all energies) is transported EM-only** in V3-009: nuclear interactions of
+  secondary protons are a new capability not provided by 0041 (`reference.py:1110-1112`), and d and t produced by the
+  event model are treated the same way. The reference.py:1043 energy guard applies to the primary proton only; a
+  fragment proton above 250 MeV is not refused, it is counted in `secondary_proton_above_250` (explicit rule).
+  Report columns per case and per species s ∈ {p, d, t}: (i) the energy fraction f_s carried by s at creation;
+  (ii) the first-order missed-interaction probability bound P_s = Σ_tracks σ_R,s(E)·n·ℓ per primary and its
+  energy-weighted form M_s = Σ_tracks E·σ_R,s(E)·n·ℓ / E_initial, with σ_R,p(p + H/O) from the frozen 0041 table
+  family and σ_R,d, σ_R,t (d, t on H and O) from the Tripathi light-system branch (§2). **Bound (ENG):** a case with
+  M = M_p + M_d + M_t > 2 % (a tenth of the DIST tolerance) is declared unsupported for that energy by dated amendment
+  (fail closed); this is the D4 bound.
+- A fragment whose (species, E/A) lies outside the `bethe-ionmc-v2` domain is not transported and not deposited: its
+  kinetic energy goes to the additive balance term `fragment_above_domain_energy` (§9), the fragment is dropped and
+  the counter `fragment_above_domain` increments. An evidence run fails closed if the count exceeds 1e-4·N or the
+  energy exceeds 1e-4 × `initial` (ENG).
 
 ### 7. Stopping (D11): new model `bethe-ionmc-v2`
 
@@ -163,12 +168,15 @@ with Z ≤ Z_P as `secondary`, and `nuclear_local`.
 
 ### 9. Energy bookkeeping and counters
 
-The balance keeps the 0041 additive terms
+The frozen energy identity of an ion + nuclear run (every additive term; ENG extension of the 0041 balance):
+
 `initial = step_deposit + cutoff + nuclear_local + escaped + nuclear_escaped_neutron + nuclear_escaped_gamma +
-nuclear_binding + truncated + unaccounted + nuclear_imbalance` with `nuclear_alpha_local` a sub-term of
-`nuclear_local` (not additive). New (ENG): sub-term columns `fragment_escaped_z1 … fragment_escaped_z8`
-(identity: `escaped = primary_escaped + Σ_z fragment_escaped_z`), `fragment_above_domain_energy` (additive, expected
-0), `secondary_proton_energy` and `secondary_proton_missed_estimate` (report). Counter block order when both blocks
+nuclear_binding + fragment_above_domain_energy + truncated + unaccounted + nuclear_imbalance`
+
+Non-additive sub-terms: `nuclear_alpha_local` ⊂ `nuclear_local` (0041); `fragment_escaped_z1 … fragment_escaped_z8`
+⊂ `escaped` (energy carried out of the world by generation ≥ 1 charged fragments of charge z; `escaped − Σ_z
+fragment_escaped_z` is the primary's escaped energy). `fragment_above_domain_energy` is additive (§6; expected ≈ 0).
+Report-only columns outside the identity: `secondary_energy_{p,d,t}` and `secondary_missed_{p,d,t}` (row SR-1). Counter block order when both blocks
 are present: `COUNTER_NAMES`, `ION_COUNTER_NAMES`, `NUCLEAR_COUNTER_NAMES`, then the new `ION_NUCLEAR_COUNTER_NAMES`
 (`generation_cap_overflow`, `fragment_above_domain`, `secondary_proton_above_250`, `partition_failure`). With the
 exclusive model `nuclear_imbalance` is at rounding level (row CONS-2).
@@ -176,8 +184,8 @@ exclusive model `nuclear_imbalance` is at rounding level (row CONS-2).
 ### 10. Stack capacity (D12)
 
 Bound: target fragments are deposited locally and neutrons are tallied without stacking, so every stacked particle
-is a projectile-like charged piece. Z is conserved per event among the projectile-like pieces and secondary protons
-do not interact, so the sum of the charges of all simultaneously alive charged pieces is ≤ Z_P. Each piece has
+is a projectile-like charged piece. Z is conserved per event among the projectile-like pieces and Z = 1 secondaries
+(p, d, t) do not interact, so the sum of the charges of all simultaneously alive charged pieces is ≤ Z_P. Each piece has
 Z ≥ 1, hence alive pieces ≤ Z_P = 8 for 16O (the pending stack ≤ 7). This is tighter than the
 2A_P − 1 sketch. `MAX_PARTICLES = 32` is kept (warp untouched); CI row CAP-STACK drives an adversarial event
 (16O → 8 p + 8 n, then every Z ≥ 2 path) and asserts the bound; overflow stays fail-closed through
@@ -205,16 +213,22 @@ Tallies by Z = 1…8 × {primary, secondary}. Result schema MINOR bump 1.1 → 1
 stay readable; the writer emits 1.2 for every run). Influence species axis: payload class (ii) of 0046 becomes
 `8·G·B·V_inf·n_sp` with n_sp = 16, present only for ion + nuclear influence runs (ENG); MEM-1-style audit row.
 
-### 14. Oxygen domain (S-PHYS-OXYGEN)
+### 14. Support matrix and oxygen domain (S-PHYS-OXYGEN)
 
-16O in water, 100–430 MeV/u entrance energy (E0 ± 6σ_E inside), python backend, `bethe-ionmc-v2`; tissue elements
-theory-only. Everything else fails closed and is not claimed.
+One explicit support matrix (python backend, `bethe-ionmc-v2`): projectiles {4He, 12C, 16O} × materials {water;
+compositions of the elements H, C, N, O, P, Ca (tissue)} × the V3-008 energy windows (He 50–250, C 80–430,
+O 100–430 MeV/u, E0 ± 6σ_E inside; the S-PHYS-OXYGEN domain is 16O at 100–430 MeV/u). Runs on any other element,
+outside the windows or on a warp backend fail closed (`UnsupportedCombinationError`). The gating evidence rows of
+the plan use water; runs on tissue compositions are accepted and reported with `evidence_class = "theory-only"` in
+the capability report (0045 contract) and a documented limitation, the 0043 pattern for non-water materials (ENG:
+the field is new). No evidence is claimed for tissue.
 
 ## Rejected alternatives (summary)
 
 - Inclusive mean-yield sampling (0041 lesson). - Geant4 QMD/BIC/INCL tables as construction (circular with the
   reference). - Extending `bethe-ionmc-v1` in place (changes an immutable spec and the V3-013 identity rows).
-- Nuclear interactions of secondary protons via the 0041 tables (a new capability with its own rows; deferred).
+- Nuclear interactions of Z = 1 secondaries (p via the 0041 tables, d/t via the Tripathi light branch; a new
+  capability with its own rows; deferred).
 - A larger shared `MAX_PARTICLES` (touches warp memory; unnecessary by §10).
 - Calibrating partials or widths to TOPAS (circular).
 
@@ -224,7 +238,9 @@ theory-only. Everything else fails closed and is not claimed.
    self-consistency plus a report-only curve.
 2. THIN compares our partials with TOPAS QMD partials, which themselves deviate from data by 10–30 % [M, R:202-206];
    THIN gates only Z_P − 1 and Z_P − 2.
-3. Secondary protons are EM-only (§6); the missed-interaction bound M is reported per case.
+3. Every Z = 1 secondary (p, d, t) is transported EM-only (§6); per case the energy fractions f_p, f_d, f_t and the
+   missed-interaction bounds P_s, M_s are reported, and a case with M_p + M_d + M_t > 2 % is unsupported.
+   Tissue-element runs carry no evidence: they are accepted and reported as `evidence_class = "theory-only"` (§14).
 4. Target fragments are local (0041 disposition); large-angle Z = 1 production from the target is not transported.
 5. Kinematic and Sihver constants were not verified at primary sources at S0; they are S1 verification rows.
 6. Python-only; LV statistics are limited by 0.7–1.9 hist/s; V3-005B owns warp nuclear.

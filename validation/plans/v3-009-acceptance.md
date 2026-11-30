@@ -19,7 +19,7 @@ V3-009 may move a row to "implemented" only; never "evidenced"/"satisfied" witho
 |---|---|---|---|---|
 | V1-MUST-005 Ion transport | S-PHYS-HELIUM/CARBON/OXYGEN | He/C/O nuclear attenuation, fragmentation, transported fragments (python) | ATT-*, BUILD-Z-*, DIST-*, LAT-FRAG-*, THIN-*, TD-FULL-N-*, CONS-*, CAP-* PASS; negative controls FAIL | warp nuclear (V3-005B), measured data (V3-010), qualification |
 | V2-ION | S-PHYS-HELIUM/CARBON/OXYGEN/LET | carbon/oxygen nuclear interactions, attenuation, fragmentation, secondary ions, distal fragment dose; mixed-field LET | as above + LET-1..LET-5 | measured class (V3-010); independent mixed-field LET reference |
-| S-PHYS-OXYGEN | — | declared domain 16O in water 100–430 MeV/u (python, `bethe-ionmc-v2`); O-RANGE, O-ATT, O-BUILD, O-DIST, O-LET, O-THIN | each O-row PASS; out-of-domain fails closed (CAP-3) | tissue evidence; measured data |
+| S-PHYS-OXYGEN | — | declared domain 16O at 100–430 MeV/u in the 0047 §14 support matrix (python, `bethe-ionmc-v2`; gating evidence on water, tissue `theory-only`); O-RANGE, O-ATT, O-BUILD, O-DIST, O-LET, O-THIN | each O-row PASS; out-of-domain fails closed (CAP-3) | tissue evidence; measured data |
 | V1-MUST-015 LET scoring | S-PHYS-LET | mixed-field LET as species-partial recombination | LET-1..LET-5 | independent mixed-field reference |
 | V2-OUTPUT / V2-CAP | S-PROV-OUTPUT / S-CAP-CONTRACT | schema 1.2; ion × nuclear in the contract sweep | PER-12, CAP-1..CAP-6 | qualification |
 
@@ -30,7 +30,7 @@ ledger notes say so.
 
 1. Physics: Tripathi σ_R (+ light-system branch), partial tables per (projectile, element, E/A) normalised to σ_R,
    exclusive event model with exact Z/A conservation, Goldhaber/Van Bibber kinematics (constants VERIFY), fragments
-   transported with true (Z, A), Z ≥ 2 re-interaction to generation 3, secondary protons EM-only (0047 §2–§6).
+   transported with true (Z, A), Z ≥ 2 re-interaction to generation 3, Z = 1 secondaries (p, d, t) EM-only (0047 §2–§6).
 2. Stopping `bethe-ionmc-v2` (0047 §7); species appends (§8); balance columns and counter block order (§9); stack
    bound Σ Z ≤ Z_P (§10); LET per-species water rows (§11); registry and roles (§12); schema 1.2 and influence
    species axis (§13); oxygen domain (§14).
@@ -169,10 +169,10 @@ feature disabled or report-only by dated amendment)**
 | EVT-2 | sampled parallel-momentum width vs the Goldhaber formula with the P-GOLD σ0 | within 3 SE | CI |
 | EVT-3 | negative: σ0 = 0 makes EVT-2 fail | FAIL | CI |
 | CONS-1 | per-event Z and A of products = Z_P + Z_T bookkeeping (projectile-like + local target) | exact, every event of every CI run | CI |
-| CONS-2 | energy balance (0047 §9) per history and per run; `nuclear_imbalance` per event | rel. ≤ 1e-9 (as plan v3-007 BEAM-6) | CI, LV |
+| CONS-2 | the full energy identity of 0047 §9 (incl. the additive `fragment_above_domain_energy`) per history and per run; `nuclear_imbalance` per event; CI test with a forced above-domain fragment: exactly that column and the counter change, the identity still closes (no double counting) | rel. ≤ 1e-9 (as plan v3-007 BEAM-6) | CI, LV |
 | CONS-3 | independent AME2020 recomputation of `nuclear_binding` | ≤ 1e-9 rel. | CI |
-| CONS-4 | escaped identity `escaped = primary_escaped + Σ_z fragment_escaped_z` | exact (quanta) | CI |
-| CONS-5 | overflow counters (`queue_overflow`, `genealogy_overflow`, `partition_failure`) = 0 and `generation_cap_overflow`/N ≤ 1e-3, `fragment_above_domain`/N ≤ 1e-4 in every LV run | exact / bounds | LV |
+| CONS-4 | non-additive sub-terms: Σ_z `fragment_escaped_z` ≤ `escaped` and `escaped − Σ_z fragment_escaped_z` equals an independent primary-only accumulation; `nuclear_alpha_local` ≤ `nuclear_local` | exact (quanta) | CI |
+| CONS-5 | overflow counters (`queue_overflow`, `genealogy_overflow`, `partition_failure`) = 0 and `generation_cap_overflow`/N ≤ 1e-3, `fragment_above_domain`/N ≤ 1e-4 and `fragment_above_domain_energy` ≤ 1e-4 × `initial` (value reported) in every LV run | exact / bounds | LV |
 | CAP-STACK | adversarial 16O event (8 p + 8 n, then every Z ≥ 2 path) | alive charged pieces ≤ Z_P; `MAX_PARTICLES` = 32 unchanged | CI |
 
 **CAP — contract (fail closed, `UnsupportedCombinationError`, `_validate.py:14-16`)**
@@ -183,7 +183,7 @@ feature disabled or report-only by dated amendment)**
 | CAP-2 | `stopping.species_transported` for ion + nuclear lists the producible set; nuclear-options row for ions | reconcile passes; mismatch refused | CI |
 | CAP-3 | O < 100 or > 430 MeV/u incl. E0 ± 6σ_E; He/C outside 0043 domains | refused | CI |
 | CAP-4 | `bethe-ionmc-v1`, `icru90-water-v1`, `nist-pstar-astar-water-2005` with ion nuclear | refused | CI |
-| CAP-5 | unsupported element (e.g. Fe) refused; C, N, P, Ca accepted with "theory-only" capability text | as stated | CI |
+| CAP-5 | support matrix (0047 §14): (a) water and a tissue composition of H, C, N, O, P, Ca accepted with `evidence_class` "evidence" (water) / "theory-only" (tissue) in the capability report; (b) an element outside {H, C, N, O, P, Ca} refused; (c) 16O at 99 MeV/u refused; (d) a warp backend with ion nuclear refused | as stated | CI |
 | CAP-6 | `producible(projectile, nuclear=True)` per projectile; nuclear-off unchanged | exact sets | CI |
 
 **LET**
@@ -206,7 +206,7 @@ feature disabled or report-only by dated amendment)**
 | PER-12 | schema 1.2 round-trip; 1.0/1.1 still read; 1.3 refused | exact | CI |
 | MEM-9 | influence payload `8·G·B·V_inf·n_sp` (n_sp = 16): measured ≤ estimate ≤ 1.5 × measured | bounds | LV |
 | PROF-1 | where the python ion step spends its time (cProfile, O 400, 50 histories) | recorded | LV *report* |
-| SR-1 | per case: (i) secondary-proton energy fraction, (ii) missed-interaction estimate M | recorded; M > 2 % → case unsupported (0047 §6) | LV |
+| SR-1 | per case and per Z = 1 secondary s ∈ {p, d, t}: (i) energy fraction f_s; (ii) missed-interaction bounds P_s = Σ σ_R,s·n·ℓ and M_s (σ_R: 0041 table for p, Tripathi light branch for d, t on H and O) | recorded; M_p + M_d + M_t > 2 % → case unsupported (0047 §6) | LV |
 
 **Graded rows (TOPAS FULL reference; main then held-out; tolerance set per §B.4)**
 
@@ -263,5 +263,13 @@ Through the reference-data roles (`acquire_reference_data`, `assign_reference_da
   (P-GOLD, P-MORR, P-VANB, P-SIHV, P-PART, P-WIDE, P-TRIP cross-check). Default tolerance set: uncalibrated. PR #97.
   Review findings before any result are handled as dated S0 fix entries here; every later change is a dated
   prospective amendment. No row has been executed.
+- 2026-11-30 (S0 fix 1, before any result; Codex REVIEW-1bf94046 on 87ec5487): (1) the program-plan and ledger notes
+  describe ion nuclear physics as planned/in progress, not implemented. (2) Every Z = 1 secondary (p, d, t) is EM-only,
+  row SR-1 reports p, d, t separately and bounds their sum, and 3He re-interacts with the Tripathi light branch.
+  (3) `fragment_above_domain_energy` is an additive term of the full energy identity written once in 0047 §9; rows
+  CONS-2/CONS-4/CONS-5 test it, including a no-double-counting CI test and an energy bound. (4) One explicit support
+  matrix (0047 §14, row CAP-5): He/C/O × water or H/C/N/O/P/Ca compositions × the V3-008 windows, gating evidence on
+  water, tissue `theory-only`. Decision 0047 carries no history notes for these changes: its frozen text is the fix-1
+  commit.
 
 Not a clinical claim.

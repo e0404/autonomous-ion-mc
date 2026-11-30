@@ -88,6 +88,7 @@ beamlet/influence runs on three backends with electromagnetic physics, with nucl
 only (V3-005B deferred by the operator).
 
 Dated note (2026-11-30): V3-009 started; its acceptance plan (`validation/plans/v3-009-acceptance.md`) and decision
-0047 are frozen at the S0 commit. Ion nuclear interactions, fragmentation and mixed-field LET are implemented on the
-python reference backend only (V3-005B owns warp nuclear); results are described as agreement with the specified
-TOPAS configuration. Not a clinical claim.
+0047 are frozen at the S0 commit; no implementation exists at that commit. Planned (in progress): ion nuclear
+interactions, fragmentation, transported secondaries and mixed-field LET on the python reference backend only
+(V3-005B owns warp nuclear); results will be described as agreement with the specified TOPAS configuration. Not a
+clinical claim.
