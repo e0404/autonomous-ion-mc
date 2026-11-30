@@ -1,8 +1,8 @@
 # 0047 — Nuclear reactions and projectile fragmentation of 4He, 12C and 16O with transported secondary ions, distal fragment dose and mixed-field LET (python reference backend)
 
 - Status: Accepted (frozen with plan `validation/plans/v3-009-acceptance.md`, 2026-11-30). The frozen text is the S1
-  fix 2 commit (before any result; A-1, §3, §4, §5 and §6 edited in place by S1 fix 2, Codex REVIEW-7d2bba30 on
-  61b1dfc1; earlier: §1, §6, §9, §10, §14 and the limitations were revised by S0 fix 1 (Codex
+  fix 3 commit (before any result; §4 step 3, §5 redraw pointer, §9 and §14 edited in place by S1 fix 3, Codex
+  REVIEW-37ba6163 on 2f1e4db9; A-1, §3, §4, §5 and §6 by S1 fix 2, Codex REVIEW-7d2bba30 on 61b1dfc1; earlier: §1, §6, §9, §10, §14 and the limitations were revised by S0 fix 1 (Codex
   REVIEW-1bf94046 on 87ec5487), §6, §14 and the limitations again by S0 fix 2 (Codex REVIEW-d852aff8 on 53d8ac00) and §6, §14 and limitation 3
   by S0 fix 3 (Codex REVIEW-1a02f206 on c58d9817),
   without history notes (plan Status records the changes). Later changes are dated amendments; earlier
@@ -133,11 +133,21 @@ Per (projectile, target element, E/A) table of channel probabilities over the he
 2. Partition the removed nucleons (ΔZ = Z_P − Z_F, ΔA = A_P − A_F) among n, p, d, t, 3He, α from a table of allowed
    partitions per (ΔZ, ΔA) whose entries conserve Z and A exactly; weights are construction data frozen in S2 with
    their source (row P-PART, VERIFY).
-3. Momenta in the projectile rest frame (§5). Momentum closure contract (row CONS-6): the fragment and the removed
-   nucleons/clusters are drawn there with the Goldhaber/Van Bibber widths and the redraw rule; the target residual
-   (`nuclear_local`) takes the exact recoil p_recoil = −Σ p_i in that frame; all products are boosted to the lab with
-   their true AME2020 masses; the recoil kinetic energy (from p_recoil and the residual target mass) is part of
-   `nuclear_local`. Per event: |Σ p_lab − p_beam| ≤ 1e-9 p_beam and the §9 energy identity to 1e-9 relative.
+3. Four-momentum contract (row CONS-6), constructed in the LAB. Incoming: P_in = P_beam (projectile with its AME2020
+   mass and its lab kinetic energy at the interaction point) + P_T (the target nuclide of §14 at rest, AME2020 mass).
+   Products: the projectile-like fragment and the removed projectile nucleons/light clusters (n, p, d, t, 3He, α per
+   the partition) get three-momenta drawn in the PROJECTILE rest frame (Goldhaber parallel width with σ0, Van Bibber
+   transverse term, shift 0), energies from their true masses, then a boost to the lab with the projectile's velocity.
+   The target residual takes the rest by four-momentum difference: P_res = P_in − Σ_products P_i. Feasibility:
+   M_res = sqrt(P_res·P_res) ≥ M_res,ground, the AME2020 ground-state mass of the residual nuclide (Z_T, A_T). No
+   projectile nucleon is absorbed by the target in the NUCFRG2 picture (ENG: the target stays the target nuclide;
+   abraded projectile nucleons are emitted as the partition's n/p/clusters). Infeasible (M_res² < M_res,ground² or
+   P_res energy ≤ 0) → redraw the product momenta (≤ 16 times, then `partition_failure`: the event is discarded, the
+   primary continues unchanged, counted). Bookkeeping per event: `nuclear_local` += T_res + E*_res with
+   T_res = E_res − M_res (recoil kinetic energy) and E*_res = M_res − M_res,ground (excitation), both deposited
+   locally and never transported; `nuclear_binding` += Q = Σ_products m_i + M_res,ground − M_P − M_T (the AME2020
+   mass deficit). By construction T_beam = Σ T_products + (T_res + E*_res) + Q up to rounding. For a 1H target the
+   residual is the proton and E*_res is the small off-shell remainder (ENG).
 4. Energy deficit from AME2020 masses (pinned by 0041 §6) → `nuclear_binding`; target fragments and recoils →
    `nuclear_local` (0041 disposition); neutrons → `nuclear_escaped_neutron`, never stacked.
 
@@ -168,7 +178,7 @@ PRL 43 (1979) 840 as quoted by arXiv:nucl-ex/0702050; limitation: verified only 
 noted by the source, not verified at 200-430 MeV/u); parallel shift = 0 (the -8 MeV/c per removed nucleon is
 UNVERIFIABLE; limitation); wide Z = 1 component absent (no readable published systematics at 200-430 MeV/u;
 limitation).
-- Kinematic infeasibility (negative available energy after the binding deficit) → redraw, at most 16 times (ENG); the
+- Kinematic infeasibility (the residual feasibility condition of §4 step 3) → redraw, at most 16 times (ENG); the
   17th failure counts the event in `partition_failure` and the primary continues unchanged (no products, no energy
   moved); the count has the fail-closed bound of row CONS-5.
 
@@ -236,6 +246,8 @@ nuclear_binding + fragment_above_domain_energy + truncated + unaccounted + nucle
 Non-additive sub-terms: `nuclear_alpha_local` ⊂ `nuclear_local` (0041); `fragment_escaped_z1 … fragment_escaped_z8`
 ⊂ `escaped` (energy carried out of the world by generation ≥ 1 charged fragments of charge z; `escaped − Σ_z
 fragment_escaped_z` is the primary's escaped energy). `fragment_above_domain_energy` is additive (§6; expected ≈ 0).
+Per nuclear event (§4 step 3): `nuclear_local` += T_res + E*_res and `nuclear_binding` += Q, which closes the identity
+exactly up to rounding.
 Report-only columns outside the identity: `secondary_energy_{p,d,t}` and the §6 estimate fields `M_p_estimate`, `M_d_estimate`, `M_t_estimate`, `M_estimate` with `kappa_z1` (row SR-1). Counter block order when both blocks
 are present: `COUNTER_NAMES`, `ION_COUNTER_NAMES`, `NUCLEAR_COUNTER_NAMES`, then the new `ION_NUCLEAR_COUNTER_NAMES`
 (`generation_cap_overflow`, `fragment_above_domain`, `secondary_proton_above_250`, `partition_failure`). With the
@@ -284,6 +296,14 @@ the capability report (0045 contract) and a documented limitation, the 0043 patt
 the field is new). No evidence is claimed for tissue. The matrix is enforced before transport (row CAP-5); the EM-only
 Z = 1 approximation (§6) is declared for every accepted run and never refuses one; its omitted-interaction estimate M is a diagnostic, never a
 support or evidence criterion.
+
+**Target nuclides (frozen; used by the cross sections AND the kinematics; row CAP-8).** H → 1H (CODATA proton mass),
+C → 12C, N → 14N, O → 16O, P → 31P, Ca → 40Ca (AME2020 masses for all but 1H): the dominant natural isotope of each
+supported element (natural abundances 99.985 / 98.9 / 99.6 / 99.76 / 100 / 96.94 %; ENG, a declared approximation:
+minor isotopes are not sampled). The mapping is persisted in the table sidecar and in the result bundle's nuclear
+block. A material's composition (the molar fractions of the elements as the existing material definitions give
+them) selects the target element of each interaction with probability n_i σ_R,i / Σ_i n_i σ_R,i (macroscopic
+cross-section weights).
 
 ## Rejected alternatives (summary)
 

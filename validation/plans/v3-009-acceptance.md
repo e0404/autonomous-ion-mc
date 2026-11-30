@@ -121,7 +121,7 @@ deleted after digests and summaries are committed.
 | S0 | decision 0047, this plan, seed note (plan v3-005), program-plan note, ledger notes; no code | review only | 0 |
 | S1 | acquisition with roles (§G); P-rows; route and calibration choice recorded; seed guard | P-TRIP, P-GOLD, P-MORR, P-VANB, P-SIHV, P-PART, P-WIDE, P-DATA, SEED-1 | 0.05 |
 | S2 | builder `ionmc data build nuclear-ion`, loader, qualification; `bethe-ionmc-v2`; species appends | QUAL-1..QUAL-7, STOP-ID; commits `validation/results/nuclear/v3-009/nucfrg2-equations.md` | 0.4 |
-| S3 | python event model, fragment transport, re-interaction, per-species water rows, contract lift | CAP-1..CAP-6, CAP-STACK, LET-2, EVT-1..EVT-3, CONS-6 | 0.5 |
+| S3 | python event model, fragment transport, re-interaction, per-species water rows, contract lift | CAP-1..CAP-6, CAP-STACK, CAP-8, LET-2, EVT-1..EVT-3, CONS-6 | 0.5 |
 | S4 | bookkeeping columns, counters, capacity, balance | CONS-1..CONS-5, REG-1, REG-2 | 0.3 |
 | S5 | species tallies, schema 1.2 (1.3 negative controls moved by dated notes in plans v3-006/v3-007), influence species axis | PER-12, MEM-9, REG-3 | 0.3 |
 | S6 | mixed-field LET | LET-1, LET-3..LET-5 | 0.2 |
@@ -171,12 +171,12 @@ feature disabled or report-only by dated amendment)**
 | EVT-1 | 1e5 sampled events per (projectile, E): channel frequencies vs table | χ² p ≥ 1e-3 | CI (1e4) / LV |
 | EVT-2 | sampled parallel-momentum width vs the Goldhaber formula with the P-GOLD σ0 | within 3 SE | CI |
 | EVT-3 | negative: σ0 = 0 makes EVT-2 fail | FAIL | CI |
-| CONS-1 | per-event Z and A of products = Z_P + Z_T bookkeeping (projectile-like + local target) | exact, every event of every CI run | CI |
+| CONS-1 | per-event Z and A: products (projectile-like fragment + partition) conserve Z_P and A_P exactly, and the residual's (Z, A) equals the target nuclide (Z_T, A_T) of the 0047 §14 mapping | exact, every event of every CI run | CI |
 | CONS-2 | the full energy identity of 0047 §9 (incl. the additive `fragment_above_domain_energy`) per history and per run; `nuclear_imbalance` per event; CI test with a forced above-domain fragment: exactly that column and the counter change, the identity still closes (no double counting) | rel. ≤ 1e-9 (as plan v3-007 BEAM-6) | CI, LV |
 | CONS-3 | independent AME2020 recomputation of `nuclear_binding` | ≤ 1e-9 rel. | CI |
 | CONS-4 | non-additive sub-terms: Σ_z `fragment_escaped_z` ≤ `escaped` and `escaped − Σ_z fragment_escaped_z` equals an independent primary-only accumulation; `nuclear_alpha_local` ≤ `nuclear_local` | exact (quanta) | CI |
 | CONS-5 | overflow counters (`queue_overflow`, `genealogy_overflow`) = 0, `partition_failure`/N ≤ 1e-4 (events left unchanged, 0047 §5; ENG) and `generation_cap_overflow`/N ≤ 1e-3, `fragment_above_domain`/N ≤ 1e-4 and `fragment_above_domain_energy` ≤ 1e-4 × `initial` (value reported) in every LV run | exact / bounds | LV |
-| CONS-6 | per-event momentum closure (0047 §4): products drawn in the projectile rest frame, exact target recoil p_recoil = −Σ p_i in `nuclear_local`, lab boost with AME2020 masses; 1e4 events per projectile | \|Σ p_lab − p_beam\| ≤ 1e-9 p_beam and the §9 energy identity ≤ 1e-9 rel. for every event | CI |
+| CONS-6 | four-momentum contract of 0047 §4 step 3 (lab construction; products drawn in the projectile frame and boosted; residual by four-momentum difference; on-shell check M_res ≥ M_res,ground); 1e4 events per projectile on each target nuclide; negative control: dropping the recoil term T_res from `nuclear_local` must FAIL the energy identity | \|Σ_products P_i + P_res − P_in\| ≤ 1e-9 \|P_in\| componentwise (four-vector) and the energy identity ≤ 1e-9 rel. for every event; every residual on-shell; redraw rate reported; control FAILS | CI |
 | CAP-STACK | adversarial 16O event (8 p + 8 n, then every Z ≥ 2 path) | alive charged pieces ≤ Z_P; `MAX_PARTICLES` = 32 unchanged | CI |
 
 **CAP — contract (fail closed, `UnsupportedCombinationError`, `_validate.py:14-16`)**
@@ -187,9 +187,10 @@ feature disabled or report-only by dated amendment)**
 | CAP-2 | `stopping.species_transported` for ion + nuclear lists the producible set; nuclear-options row for ions | reconcile passes; mismatch refused | CI |
 | CAP-3 | O < 100 or > 430 MeV/u incl. E0 ± 6σ_E; He/C outside 0043 domains | refused | CI |
 | CAP-4 | `bethe-ionmc-v1`, `icru90-water-v1`, `nist-pstar-astar-water-2005` with ion nuclear | refused | CI |
-| CAP-5 | support matrix (0047 §14), enforced before transport: (a) water and a tissue composition of H, C, N, O, P, Ca accepted with `evidence_class` "evidence" (water) / "theory-only" (tissue) in the capability report; (b) an element outside {H, C, N, O, P, Ca} refused; (c) 16O at 99 MeV/u refused; (d) a warp backend with ion nuclear refused | as stated | CI |
+| CAP-5 | support matrix (0047 §14), enforced before transport; materials resolve to the §14 target nuclides (CAP-8): (a) water and a tissue composition of H, C, N, O, P, Ca accepted with `evidence_class` "evidence" (water) / "theory-only" (tissue) in the capability report; (b) an element outside {H, C, N, O, P, Ca} refused; (c) 16O at 99 MeV/u refused; (d) a warp backend with ion nuclear refused | as stated | CI |
 | CAP-6 | `producible(projectile, nuclear=True)` per projectile; nuclear-off unchanged | exact sets | CI |
 | CAP-7 | Z = 1 estimate sweep: every accepted (projectile, material, E) of the support matrix (energy grid over each window; water and each tissue element H, C, N, O, P, Ca) with a synthetic track yields M_p_estimate, M_d_estimate, M_t_estimate that are finite and ≥ 0 and use κ = 1.3 read from the table sidecar (not hard-coded a second time); the integrand κ σ_R,s(element, E) is finite and ≥ 0 for s ∈ {p, d, t}, every element and every E from the transport floor to the highest secondary energy of the window | finite, ≥ 0, κ from sidecar, no exception | CI |
+| CAP-8 | target nuclides (0047 §14): the element → nuclide mapping H → 1H, C → 12C, N → 14N, O → 16O, P → 31P, Ca → 40Ca is asserted; every supported material resolves only to these six nuclides; the CONS-1 residual bookkeeping uses them; the mapping is persisted in the sidecar and the result nuclear block | exact | CI |
 
 **LET**
 
@@ -327,5 +328,12 @@ Through the reference-data roles (`acquire_reference_data`, `assign_reference_da
   `partition_failure`, bounded by CONS-5. (4) QUAL-6 is frozen on the 12 printed TP-3533 values; any miss is a
   gating FAIL that blocks S3; the "transcribed, not reproduced" branch is removed; no 4He, H or water coverage is a
   recorded limitation. Decision 0047 edits are in place; its frozen text is this commit.
+- 2026-11-30 (S1 fix 3, before any result; Codex REVIEW-37ba6163 on 2f1e4db9): (1) the momentum contract is a lab
+  four-momentum construction (products drawn in the projectile frame and boosted, residual by four-momentum
+  difference, on-shell feasibility against the AME2020 ground state, `nuclear_local` += T_res + E*_res,
+  `nuclear_binding` += Q), tested by the rewritten CONS-6 with a negative control; CONS-1 now also checks the residual
+  nuclide. (2) The element → nuclide mapping (1H, 12C, 14N, 16O, 31P, 40Ca; minor isotopes not sampled) and the
+  macroscopic-weight target selection are frozen in 0047 §14 and tested by the new row CAP-8 (CAP-5 refers to it).
+  Decision 0047 edits are in place; its frozen text is this commit.
 
 Not a clinical claim.
