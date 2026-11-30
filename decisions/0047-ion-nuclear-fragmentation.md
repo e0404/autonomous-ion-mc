@@ -1,7 +1,8 @@
 # 0047 — Nuclear reactions and projectile fragmentation of 4He, 12C and 16O with transported secondary ions, distal fragment dose and mixed-field LET (python reference backend)
 
-- Status: Accepted (frozen with plan `validation/plans/v3-009-acceptance.md`, 2026-11-30). The frozen text is the S0
-  fix 3 commit (before any result): §1, §6, §9, §10, §14 and the limitations were revised by S0 fix 1 (Codex
+- Status: Accepted (frozen with plan `validation/plans/v3-009-acceptance.md`, 2026-11-30). The frozen text is the S1
+  fix 2 commit (before any result; A-1, §3, §4, §5 and §6 edited in place by S1 fix 2, Codex REVIEW-7d2bba30 on
+  61b1dfc1; earlier: §1, §6, §9, §10, §14 and the limitations were revised by S0 fix 1 (Codex
   REVIEW-1bf94046 on 87ec5487), §6, §14 and the limitations again by S0 fix 2 (Codex REVIEW-d852aff8 on 53d8ac00) and §6, §14 and limitation 3
   by S0 fix 3 (Codex REVIEW-1a02f206 on c58d9817),
   without history notes (plan Status records the changes). Later changes are dated amendments; earlier
@@ -110,13 +111,33 @@ Per (projectile, target element, E/A) table of channel probabilities over the he
     Calibration outcome: 4He calibrated (EXFOR O2435, O2441), 12C calibrated (Toshito 2007, EXFOR O1044), 16O
     uncalibrated (EXFOR O1044 holds no 16O rows). Record: validation/results/nuclear/v3-009/README.md.
 
+- **Calibration algorithm (frozen 2026-11-30, S1 fix 2, Codex REVIEW-7d2bba30; nothing in it may change after S2
+  begins except by dated amendment; row QUAL-7).** Data sets: 12C — Toshito 2007 Table III (water, 364/312/255 MeV/u,
+  partial charge-changing σ by ΔZ = 1…5 as printed) and the EXFOR O1044 water subentries (charge-changing partials by
+  fragment Z at the three energies, total MeV converted to MeV/u); 4He — EXFOR O2441 total charge-changing σ on H and
+  on O (four energies, 70–220 MeV/u; element-resolved, so H rows and O rows are calibrated separately); 16O — none
+  (uncalibrated). Groups k: ΔZ = 1…5 for 12C; the single group "ΔZ ≥ 1" for 4He. For each data point j:
+  q_kj = σ_data,kj / σ_R^model(E_j), with σ_R^model the Tripathi value on the same target (water: 2σ_H + σ_O per
+  molecule; element-resolved data: that element), and w_kj^model = Σ(uncalibrated channel σ in group k)/σ_R at E_j.
+  Factor f_k = [Σ_j (q_kj/w_kj^model)/δ_kj²] / [Σ_j 1/δ_kj²] (inverse-variance weighted; δ_kj = the data uncertainty
+  propagated through the ratio). f_k is energy-independent and applied at every grid node (extrapolation beyond the
+  data energies is declared). For water data the same f_k is applied to the H and the O rows of 12C; groups without data
+  keep f = 1. The non-charge-changing remainder (ΔZ = 0 channels) is scaled by S = (σ_R − Σ_k f_k W_k)/(σ_R − Σ_k W_k),
+  W_k = the uncalibrated group sums, so Σ channels = σ_R exactly. Feasibility: Q = Σ_k f_k W_k/σ_R < 1 at every node,
+  else the calibration of that projectile is declared infeasible and the projectile reverts to the uncalibrated
+  tolerance set (fail closed, recorded).
+
 ### 4. Exclusive event model (D3) with exact Z and A conservation
 
 1. Sample (Z_F, A_F) from the channel CDF at the fragment's E/A and the target element.
 2. Partition the removed nucleons (ΔZ = Z_P − Z_F, ΔA = A_P − A_F) among n, p, d, t, 3He, α from a table of allowed
    partitions per (ΔZ, ΔA) whose entries conserve Z and A exactly; weights are construction data frozen in S2 with
    their source (row P-PART, VERIFY).
-3. Momenta in the projectile rest frame (§5), boost to the lab.
+3. Momenta in the projectile rest frame (§5). Momentum closure contract (row CONS-6): the fragment and the removed
+   nucleons/clusters are drawn there with the Goldhaber/Van Bibber widths and the redraw rule; the target residual
+   (`nuclear_local`) takes the exact recoil p_recoil = −Σ p_i in that frame; all products are boosted to the lab with
+   their true AME2020 masses; the recoil kinetic energy (from p_recoil and the residual target mass) is part of
+   `nuclear_local`. Per event: |Σ p_lab − p_beam| ≤ 1e-9 p_beam and the §9 energy identity to 1e-9 relative.
 4. Energy deficit from AME2020 masses (pinned by 0041 §6) → `nuclear_binding`; target fragments and recoils →
    `nuclear_local` (0041 disposition); neutrons → `nuclear_escaped_neutron`, never stacked.
 
@@ -147,8 +168,9 @@ PRL 43 (1979) 840 as quoted by arXiv:nucl-ex/0702050; limitation: verified only 
 noted by the source, not verified at 200-430 MeV/u); parallel shift = 0 (the -8 MeV/c per removed nucleon is
 UNVERIFIABLE; limitation); wide Z = 1 component absent (no readable published systematics at 200-430 MeV/u;
 limitation).
-- A kinematic draw that would violate energy conservation of the event is rejected and redrawn at most 16 times
-  (ENG); the 17th failure is a counted `partition_failure` and the run fails closed if any occurs in an evidence run.
+- Kinematic infeasibility (negative available energy after the binding deficit) → redraw, at most 16 times (ENG); the
+  17th failure counts the event in `partition_failure` and the primary continues unchanged (no products, no energy
+  moved); the count has the fail-closed bound of row CONS-5.
 
 ### 6. Secondary transport and re-interaction (D4 as amended)
 
@@ -168,8 +190,8 @@ limitation).
   M_s = Σ_tracks of s (E_track / E_0) · (1 − exp(−∫ Σ_i n_i κ σ_R,s,i(E) dl)), E_0 = the run's initial energy, summed
   over every element i of the material and every energy along the track (no energy cap); M = M_p + M_d + M_t.
   Construction: envelope factor κ = 1.3 on every σ_R (ENG; above the 5–10 % scatter of the Tripathi parameterisation,
-  `docs/research/nuclear-physics.md:16,86` [M]); σ_R clamped at ≥ 0; proton = TP-3621 universal form with the proton
-  rule D = 2.05 (TP-3621 p.2; the TP-1999 proton variant is noted and not used); deuteron = TP-1999 eq. (11) rule;
+  `docs/research/nuclear-physics.md:16,86` [M]); σ_R clamped at ≥ 0; proton = the TP-1999 p + X rule
+  (eq. (10), the A-1 convention used for every proton partner; the TP-3621 D = 2.05 rule is the superseded alternative); deuteron = TP-1999 eq. (11) rule;
   triton = max(deuteron rule, 3He rule of TP-1999 eq. (12)) (conservative, ENG; TP-1999 has no triton rule), for
   every supported element (H, C, N, O, P, Ca). These σ_R are built with the S2 tables, κ is recorded in the table
   sidecar and in the result bundle (`kappa_z1`), and the persisted fields carry the suffix `_estimate` (M_p_estimate, M_d_estimate,
@@ -322,8 +344,11 @@ To be filled at integration (rows, exact SHAs, verdicts). Not a clinical claim.
 σ_R is evaluated with the LIGHTER collision partner in the "projectile" role of the TP rules. The TP form is symmetric
 in E_cm, and the light-system rules of TP-1999 are keyed to the light partner. The asymmetry term
 0.91 (A_T − 2 Z_T) Z_P/(A_T A_P) and D, T1 and R_c are therefore taken with the swapped roles (light partner = P).
-Consequences: a 12C or 16O beam, or a Li…O fragment, on H uses the proton rule (TP-3621, D = 2.05, with the p + α ×27
-and p + C ×3.5 barrier factors); on d, t, 3He or 4He partners the light branch applies; heavy–heavy pairs use the
+Consequences: a 12C or 16O beam, or a Li…O fragment, on H uses the TP-1999 p + X rule (eq. (10): T1 = 23 for protons, the TP
+prints "T1 = 18(23)" with 18 for neutrons; D = 1.85 + 0.16/(1 + exp((500 − E)/200)); the TP-1999 R_c table
+p + d 13.5, p + 3He 21, p + 4He 27, p + Li 2.2, else 1; X_m as printed). The TP-3621 D = 2.05 proton rule is the
+superseded alternative (`docs/research/nuclear-physics.md:16,49-56` recommends the light-system branch). The same
+p + X rule gives the proton σ_R of the §6 Z = 1 estimate (one convention everywhere); on d, t, 3He or 4He partners the light branch applies; heavy–heavy pairs use the
 universal branch. The energy argument is the kinetic energy per nucleon of the relative motion, which is the same in
 both rest frames. ENG: the TPs do not state the inverse-kinematics convention. Rows: QUAL-1 (extended points and the
 positivity and continuity check on H). Not a clinical claim.
