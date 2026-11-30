@@ -253,12 +253,17 @@ class EnergyBalance:
         )
 
 
+ION_FRAGMENT_ABOVE_DOMAIN = "fragment_above_domain_energy"
+
+
 @dataclass(frozen=True)
 class NuclearEnergyBalance(EnergyBalance):
     """Energy balance of a ``nuclear=True`` run (decision 0041 section 5, amended 2026-10-07):
     ``initial = step_deposit + cutoff + nuclear_local + escaped + nuclear_escaped_neutron +
     nuclear_escaped_gamma + nuclear_binding + nuclear_imbalance + truncated + unaccounted`` and,
     for every grid, ``in_grid + quantization + outside = step_deposit + cutoff + nuclear_local``.
+    An ion + nuclear run also carries the additive destination ``fragment_above_domain_energy``
+    (0047 section 9) in ``nuclear_mev``.
     ``nuclear_mev`` holds the six ``NUCLEAR_TALLY_NAMES`` (``nuclear_alpha_local`` is the alpha
     part of ``nuclear_local``, not a separate destination; ``nuclear_binding`` and
     ``nuclear_imbalance`` are signed)."""
@@ -274,6 +279,7 @@ class NuclearEnergyBalance(EnergyBalance):
             + n["nuclear_escaped_gamma"]
             + n["nuclear_binding"]
             + n["nuclear_imbalance"]
+            + n.get(ION_FRAGMENT_ABOVE_DOMAIN, 0.0)  # additive, ion + nuclear runs (0047 sec. 9)
         )
 
     @property
@@ -1213,10 +1219,12 @@ def _assemble(eff: EffectiveConfig, raw: RawTransport) -> Result:
     t = raw.tallies
     lookups = () if eff.channels is None else tuple(lk.provenance() for lk in eff.channels.lookups)
     balance_cls = EnergyBalance if eff.nuclear is None else NuclearEnergyBalance
+    names = (
+        *NUCLEAR_TALLY_NAMES,
+        *((ION_FRAGMENT_ABOVE_DOMAIN,) if ION_FRAGMENT_ABOVE_DOMAIN in t else ()),
+    )
     extra: dict[str, Any] = (
-        {}
-        if eff.nuclear is None
-        else {"nuclear_mev": {k: float(t[k]) for k in NUCLEAR_TALLY_NAMES}}
+        {} if eff.nuclear is None else {"nuclear_mev": {k: float(t[k]) for k in names}}
     )
     balance = balance_cls(
         initial_mev=t["initial"],

@@ -138,4 +138,17 @@ the table id through the `calibration` block. Not a clinical claim.
 Amendments: decision 0047 A-3 (closure), A-5 and A-5 revised (EVT-5(c) and EVT-6 FAILs stand; integration needs an
 operator authorization of the retained failures, V3-008 I3 precedent), limitations 12 and 13.
 
+### 7.1 All S3a records after A-6 (S3a fix 2, 2026-11-30)
+
+| Model | Record | Row | Verdict | Reproducibility / binding |
+|---|---|---|---|---|
+| A-3 (superseded) | `evt5-attempt-1.json` | EVT-5 | (a), (b), (d) PASS; (c) FAIL 0.9424 | kept; tagged `superseded_by_amendment` A-6, `reproducible_at_commit` 7f0f42e4; reproducibility test removed |
+| A-3 (superseded) | `evt6-attempt-1.json` | EVT-6 | FAIL, 1 of 4 | kept; tagged `superseded_by_amendment` A-6, `reproducible_at_commit` 7f0f42e4; reproducibility test removed |
+| A-6 | `evt5prime-attempt-1.json` | EVT-5′ | PASS (a)-(d); width ratio 1.0000000000000002 | reproduced by the committed test |
+| A-6 | `evt7-attempt-1.json` | EVT-7 | PASS; sigma0,eff 94.26 / 94.27 MeV/c vs 93.5 +/- 7.9 / 97.4 +/- 8.0 | reproduced by the committed test |
+| A-6 | `evt4-cons6-record.json` (regenerated) | CONS-6 / EVT-4 | CONS-6 PASS (partition_failure 0); EVT-4 report-only (light-piece shifts -27.6 to -65.8 MeV/c per removed nucleon) | reproduced by the committed test |
+
+Under the A-6 integration rule the A-3 FAILs are retained as records of the superseded closure; no waiver is needed
+(decision 0047 A-6 outcome paragraph).
+
 Not a clinical claim.

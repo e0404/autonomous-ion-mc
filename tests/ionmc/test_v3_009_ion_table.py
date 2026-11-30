@@ -313,6 +313,19 @@ def test_full_table_build_and_load() -> None:
     )
     for cal in tab.info["calibration"].values():
         assert cal["status"] in ("calibrated", "uncalibrated")
+    # every channel is registered (loader-asserted); forced sweep through the PRODUCTION mass path
+    assert (a["unregistered_dropped_mb"] <= a["dropped_sigma_mb"] + 1e-12).all()
+    print("unregistered nuclides dropped:", tab.info["unregistered_dropped"]["nuclides"])
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "_s3a_events_sweep", Path(__file__).with_name("test_v3_009_ion_events.py")
+    )
+    assert spec is not None and spec.loader is not None
+    ev_tests = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ev_tests)
+
+    assert ev_tests.production_mass_sweep(tab, "O", 200) > 100
 
 
 def test_qual5_report_script_runs(capsys: pytest.CaptureFixture[str]) -> None:

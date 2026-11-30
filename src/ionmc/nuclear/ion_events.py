@@ -1,4 +1,4 @@
-"""Exclusive ion nuclear event with exact Z and A conservation (decision 0047 sections 4-5, A-3).
+"""Exclusive ion nuclear event with exact Z and A conservation (decision 0047 sec. 4-5, A-3, A-6).
 
 One interaction of a projectile ``(Z_P, A_P)`` on a target nuclide ``(Z_T, A_T)``:
 
@@ -10,21 +10,26 @@ One interaction of a projectile ``(Z_P, A_P)`` on a target nuclide ``(Z_T, A_T)`
    (A_P - 1))`` (Van Bibber two-component form, ``docs/research/nuclear-physics.md:129``); light
    piece of mass number ``a``: isotropic, each component with the Goldhaber width of ``a`` (ENG).
    No shift is drawn: the closure of amendment A-3 determines it;
-3. closure (A-3 refined): ONE common boost of the whole product system along z, with the rapidity
-   ``y`` chosen so that the target residual is exactly on-shell at its ground mass.  Target
-   ``P_T = (E_T, 0, 0, -p_T)``, ``E_in = m_P + E_T``, ``s = m_P^2 + M_T^2 + 2 m_P E_T``.  For a
-   product system ``(E_0, p_perp, p_par0)`` with ``M_perp^2 = E_0^2 - p_par0^2``::
+3. closure (A-6 on the A-3 refined closed form): the spectator fragment keeps its drawn
+   projectile-frame momentum.  ONE common boost of the LIGHT-PIECE system along z, with rapidity
+   ``y``, makes the target residual exactly on-shell at its ground mass.  With
+   ``Q = P_in - P_fragment = (Q0, Qx, Qy, Qz)`` (no fragment: ``Q = P_in``, ``P_T = (E_T, 0, 0,
+   -p_T)``, ``E_in = m_P + E_T``) and the light system ``(E_0, p_perp, p_par0)``, ``M_perp^2 =
+   E_0^2 - p_par0^2``, ``M_prod^2 = M_perp^2 - p_perp^2``::
 
-       g(y) = E_in E(y) + p_T p_par(y) = K = (m_P^2 + 2 m_P E_T + M_prod^2) / 2,
-       g(y) = g_min cosh(y - y*),  g_min = sqrt(s) M_perp,  tanh y* = -B / A,
+       g(y) = Q0 E(y) - Qz p_par(y) = K = (Q^2 + M_prod^2 - M_T^2) / 2 + Q_perp . p_perp,
+       g(y) = A cosh y + B sinh y = g_min cosh(y - y*),  g_min = sqrt(Q0^2 - Qz^2) M_perp,
+       A = Q0 E_0 - Qz p_par0,  B = Q0 p_par0 - Qz E_0,  tanh y* = -B / A.
 
-   ``A = E_in E_0 + p_T p_par0``, ``B = E_in p_par0 + p_T E_0``.  Feasible iff ``K >= g_min``;
-   roots ``y* +- arccosh(K / g_min)``; the root of smaller ``|y|`` is chosen (tie: negative y).
-   Infeasible -> redraw the momenta (``redraw_max`` redraws, i.e. ``redraw_max + 1`` draws), then
-   ``partition_failure``.  The closed form is checked per event (``|g(y) - K| <= 1e-12 K``);
-4. the residual ``P_res = P_in - sum P_i`` (projectile frame, then boosted to the lab) is the
+   For the fragment-free case this is the A-3 equation (``Q0 = E_in``, ``Qz = -p_T``).  Feasible
+   iff ``K >= g_min`` (and ``Q0^2 > Qz^2``); roots ``y* +- arccosh(K / g_min)``; the root of smaller
+   ``|y|`` is chosen (tie: negative y).  Infeasible -> redraw the momenta (``redraw_max`` redraws,
+   i.e. ``redraw_max + 1`` draws), then ``partition_failure``.  The closed form is checked per
+   event (``|g(y) - K| <= 1e-12 K``);
+4. the residual ``P_res = Q - P_light(y)`` (projectile frame, then boosted to the lab) is the
    recoiling target nuclide: ``E*_res = 0``, ``T_res = E_res - M_T`` (deposited locally),
    ``Q = sum m_i - m_P`` (``nuclear_binding``).  ``T = sum T_i + T_res + Q`` up to rounding.
+   The fragment's closure shift is zero by construction; the light-piece shift is reported.
 
 Uniforms are requested as ``uni(attempt, slot)``: attempt 0 slots 0..2 are ``(u_node, u_channel,
 u_partition)``; attempt ``a`` in ``1..redraw_max+1`` slots ``4 j .. 4 j + 3`` belong to product
@@ -138,9 +143,10 @@ class IonEvent:
     node: int
     closure_rapidity: float
     closure_rapidity_other: float  # the unchosen root (A-3 refined)
-    closure_shift_mev_c: float  # lab dp_par of the heavy fragment (0 without a fragment)
+    closure_shift_mev_c: float  # lab dp_par of the light-piece system (post - pre closure)
     closure_shift_other_root_mev_c: float  # same for the unchosen root
-    closure_shift_proj_mev_c: float  # post - pre p_par of the fragment in the PROJECTILE frame
+    closure_shift_proj_mev_c: float  # same, light-piece system in the PROJECTILE frame
+    fragment_shift_proj_mev_c: float  # spectator fragment, projectile frame: zero (A-6)
     n_removed: int
     frag_p_proj: tuple[float, float, float]  # heavy fragment, projectile frame, BEFORE the closure
 
@@ -223,7 +229,6 @@ def sample_ion_event(
     beta = bgam / gam
     e_t, p_t = gam * m_t, bgam * m_t
     e_in = m_p + e_t
-    s = m_p * m_p + m_t * m_t + 2.0 * m_p * e_t
     n_removed = ap - (za_f[1] if za_f != (0, 0) else 0)
     d = (float(direction[0]), float(direction[1]), float(direction[2]))
     e1, e2 = _basis(d)
@@ -232,14 +237,12 @@ def sample_ion_event(
         pl = gam * (pz + beta * en)
         return gam * (en + beta * pz), px, py, pl
 
-    def fragment_lab_pz(mom: list[list[float]], y: float) -> float:
-        ch, sh = math.cosh(y), math.sinh(y)
-        en = math.sqrt(masses[0] ** 2 + sum(c * c for c in mom[0]))
-        return to_lab(en * ch + mom[0][2] * sh, mom[0][0], mom[0][1], mom[0][2] * ch + en * sh)[3]
-
     p_in_lab = np.array([m_p + t_lab_mev + m_t, 0.0, 0.0, 0.0])
     p_in_lab[1:] = bgam * m_p * np.array(d)
     n_draws = 0
+    nf = 1 if za_f != (0, 0) else 0  # product 0 is the spectator fragment when present
+    if len(pieces) <= nf:
+        raise ValueError("an event needs at least one removed piece (the closure participants)")
     for attempt in range(1, kin.redraw_max + 2):
         n_draws = attempt
         mom: list[list[float]] = []
@@ -250,16 +253,23 @@ def sample_ion_event(
             math.sqrt(m * m + c[0] ** 2 + c[1] ** 2 + c[2] ** 2)
             for m, c in zip(masses, mom, strict=True)
         ]
-        e0 = math.fsum(en_i)
-        px, py = math.fsum(c[0] for c in mom), math.fsum(c[1] for c in mom)
-        pz0 = math.fsum(c[2] for c in mom)
+        # A-6: Q = P_in - P_fragment; the closure acts on the light-piece system only
+        q0, qx, qy, qz = e_in, 0.0, 0.0, -p_t
+        if nf:
+            q0, qx, qy, qz = e_in - en_i[0], -mom[0][0], -mom[0][1], -p_t - mom[0][2]
+        light = range(nf, len(pieces))
+        e0 = math.fsum(en_i[j] for j in light)
+        px, py = math.fsum(mom[j][0] for j in light), math.fsum(mom[j][1] for j in light)
+        pz0 = math.fsum(mom[j][2] for j in light)
+        q_long2 = q0 * q0 - qz * qz
         m_perp2 = e0 * e0 - pz0 * pz0
         m_prod2 = m_perp2 - px * px - py * py
-        k_val = 0.5 * (m_p * m_p + 2.0 * m_p * e_t + m_prod2)
-        g_min = math.sqrt(s * m_perp2)
-        if not k_val >= g_min:
-            continue
-        a_c, b_c = e_in * e0 + p_t * pz0, e_in * pz0 + p_t * e0
+        q2 = q_long2 - qx * qx - qy * qy
+        k_val = 0.5 * (q2 + m_prod2 - m_t * m_t) + qx * px + qy * py
+        a_c, b_c = q0 * e0 - qz * pz0, q0 * pz0 - qz * e0
+        if not (q_long2 > 0.0 and a_c > 0.0 and k_val >= math.sqrt(q_long2 * m_perp2)):
+            continue  # no real closure root: redraw
+        g_min = math.sqrt(q_long2 * m_perp2)
         y_star = math.atanh(-b_c / a_c)
         half = math.acosh(k_val / g_min)
         y_lo, y_hi = y_star - half, y_star + half
@@ -278,10 +288,12 @@ def sample_ion_event(
         prods: list[IonProduct] = []
         for j, (z, a) in enumerate(pieces):
             c = mom[j]
-            en_b = en_i[j] * ch + c[2] * sh
-            pz_b = c[2] * ch + en_i[j] * sh
-            e_sum += en_b
-            pz_sum += pz_b
+            en_b, pz_b = en_i[j], c[2]  # the spectator fragment is not boosted
+            if j >= nf:
+                en_b = en_i[j] * ch + c[2] * sh
+                pz_b = c[2] * ch + en_i[j] * sh
+                e_sum += en_b
+                pz_sum += pz_b
             el, pxl, pyl, pzl = to_lab(en_b, c[0], c[1], pz_b)
             vec = np.array(
                 [pxl * e1[i] + pyl * e2[i] + pzl * d[i] for i in range(3)]
@@ -301,23 +313,26 @@ def sample_ion_event(
                 )  # fmt: skip
             )
         # residual in the projectile frame (independent of the closure equation), then to the lab
-        res = (e_in - e_sum, -px, -py, -p_t - pz_sum)
+        res = (q0 - e_sum, qx - px, qy - py, qz - pz_sum)
         e_r, _, _, pz_r = to_lab(*res)
         pxl, pyl = res[1], res[2]
         p_res = np.array([e_r] + [pxl * e1[i] + pyl * e2[i] + pz_r * d[i] for i in range(3)])
         m_res = math.sqrt(max(e_r * e_r - float(p_res[1:] @ p_res[1:]), 0.0))
-        shift = shift_other = shift_proj = 0.0
-        if za_f != (0, 0):
-            shift_proj = (mom[0][2] * ch + en_i[0] * sh) - mom[0][2]
-            pre = fragment_lab_pz(mom, 0.0)
-            shift = float(np.dot(prods[0].p_lab, d)) - pre
-            shift_other = fragment_lab_pz(mom, y_other) - pre
+        pre_lab = gam * (pz0 + beta * e0)
+        cho, sho = math.cosh(y_other), math.sinh(y_other)
+        e_o, pz_o = e0 * cho + pz0 * sho, pz0 * cho + e0 * sho
+        shift = gam * (pz_sum + beta * e_sum) - pre_lab  # light-piece system, lab
+        shift_other = gam * (pz_o + beta * e_o) - pre_lab
+        frag_shift = 0.0
+        if nf:
+            frag_shift = mom[0][2] - mom[0][2]  # the spectator keeps its draw: zero by construction
+            assert frag_shift == 0.0 and prods[0].p_lab is not None
         return IonEvent(
             "ok", za_f, tuple(counts), tuple(prods), p_res, p_in_lab, m_res, e_r - m_t,
-            0.0, q_mev, n_draws, node, y, y_other, shift, shift_other, shift_proj, n_removed,
-            (mom[0][0], mom[0][1], mom[0][2]) if za_f != (0, 0) else (0.0, 0.0, 0.0),
+            0.0, q_mev, n_draws, node, y, y_other, shift, shift_other, pz_sum - pz0, frag_shift,
+            n_removed, (mom[0][0], mom[0][1], mom[0][2]) if nf else (0.0, 0.0, 0.0),
         )  # fmt: skip
     return IonEvent(
         "partition_failure", za_f, tuple(counts), (), np.zeros(4), p_in_lab, m_t, 0.0, 0.0,
-        q_mev, n_draws, node, 0.0, 0.0, 0.0, 0.0, 0.0, n_removed, (0.0, 0.0, 0.0),
+        q_mev, n_draws, node, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, n_removed, (0.0, 0.0, 0.0),
     )  # fmt: skip

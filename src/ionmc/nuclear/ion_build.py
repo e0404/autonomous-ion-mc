@@ -36,7 +36,7 @@ from ionmc.nuclear.build import BuildError, BuildResult, table_id, write_npz_det
 
 # Format 2 adds sigma_eff_mb / rate_definition and the rate-weighted node sampling; format 1 was
 # never released (V3-009 S2c development only), so no migration exists: the loader refuses it.
-BUILDER_VERSION = "ionmc-nuclear-ion-builder-2"
+BUILDER_VERSION = "ionmc-nuclear-ion-builder-3"
 SCHEMA = "ionmc-nuclear-ion-table-2"
 QUALIFICATION_FIELDS = (
     "sum_identity",
@@ -107,6 +107,8 @@ def build_ion_arrays(
     """Pure table construction; returns ``(arrays, meta)`` (``meta`` feeds the sidecar)."""
     grid = log_grid(opts.e_min_per_u, opts.e_max_per_u, opts.n_grid)
     n_p, n_t, n_g = len(projectiles), len(elements), grid.size
+    registered = registered_nuclides()  # channels of other nuclides are dropped (A-6 / fix 2)
+    unreg_names: set[tuple[int, int]] = set()
     nuc = {s: (z, a) for s, z, a in ic.ELEMENTS}
     raw: dict[tuple[int, int, int], ic.NodeChannels] = {}
     for ip, (zp, ap) in enumerate(projectiles):
@@ -140,6 +142,7 @@ def build_ion_arrays(
             for it in range(n_t)
             for ig in range(n_g)
             for za, o in zip(raw[ip, it, ig].za, raw[ip, it, ig].origin, strict=True)
+            if (int(za[0]), int(za[1])) in registered
         }
         keys.append(sorted(ks))
     n_c = max(len(k) for k in keys)
@@ -152,6 +155,7 @@ def build_ion_arrays(
     # absent channels carry weight 0 (the loader asserts sum weights = 1 for a drawn channel)
     sig_r = np.zeros((n_p, n_t, n_g))
     dropped = np.zeros((n_p, n_t, n_g))
+    unreg = np.zeros((n_p, n_t, n_g))
     n_r = np.zeros((n_p, n_t, n_g))
     calib = np.ones((n_p, n_t, ic.NDZ))
     flags = dict.fromkeys(QUALIFICATION_FIELDS, True)
@@ -177,17 +181,25 @@ def build_ion_arrays(
                     nd.sigma_r_mb, nd.dropped_mb, nd.n_r,
                 )  # fmt: skip
                 for r, (za, o) in enumerate(zip(nd.za, nd.origin, strict=True)):
+                    if (int(za[0]), int(za[1])) not in registered:
+                        if s[r] > 0.0:  # excluded, never redistributed
+                            unreg[ip, it, ig] += s[r]
+                            unreg_names.add((int(za[0]), int(za[1])))
+                        continue
                     c = idx[int(za[0]), int(za[1]), int(o[0]), int(o[1])]
                     sig[ip, it, ig, c] += s[r]
                     if (it, ig, c) not in seen:  # first row of this key at this node
                         seen.add((it, ig, c))
                         cnt[ip, it, ig, c] = nd.counts[r]
                         wgt[ip, it, ig, c] = nd.weights[r]
+                dropped[ip, it, ig] += unreg[ip, it, ig]
                 if nd.sigma_r_mb > 0.0:
                     tot = float(sig[ip, it, ig].sum())
-                    eff = nd.sigma_r_mb - nd.dropped_mb
+                    eff = nd.sigma_r_mb - nd.dropped_mb - unreg[ip, it, ig]
                     max_rel = max(max_rel, abs(tot - eff) / nd.sigma_r_mb)
-                    max_drop_frac = max(max_drop_frac, nd.dropped_mb / nd.sigma_r_mb)
+                    max_drop_frac = max(
+                        max_drop_frac, (nd.dropped_mb + unreg[ip, it, ig]) / nd.sigma_r_mb
+                    )
                     c_sum = np.cumsum(sig[ip, it, ig])
                     last = int(np.nonzero(sig[ip, it, ig] > 0.0)[0][-1])
                     cdf[ip, it, ig] = c_sum / c_sum[last]
@@ -240,6 +252,7 @@ def build_ion_arrays(
         "grid_e_per_u": grid,
         "sigma_r_mb": sig_r,
         "dropped_sigma_mb": dropped,
+        "unregistered_dropped_mb": unreg,
         "sigma_eff_mb": sig.sum(axis=-1),
         "n_r": n_r,
         "chan_za": a_za,
@@ -258,6 +271,7 @@ def build_ion_arrays(
         "max_sum_identity_rel": max_rel,
         "max_dropped_fraction": max_drop_frac,
         "support": sorted([list(k) for k in support]),
+        "unregistered_nuclides": sorted([list(k) for k in unreg_names]),
         "flags": flags,
         "nuclides": nuc,
     }
@@ -353,6 +367,12 @@ def sidecar_document(
         "kappa_z1": ion_xs.KAPPA_Z1,
         "capacity": {"max_charged_pieces": 8, "max_sum_z": 8},
         "support": meta["support"],
+        "unregistered_dropped": {
+            "nuclides": meta["unregistered_nuclides"],
+            "rule": "channels of nuclides outside the species registry are removed at build time; "
+            "their sigma is added to dropped_sigma_mb (excluded, not redistributed); "
+            "per node in the array unregistered_dropped_mb",
+        },
         "qualification": flags,
     }
 
@@ -377,6 +397,15 @@ def write_ion_table(
     tmp.replace(npz_path)
     json_path.write_text(json.dumps(info, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return BuildResult(npz_path, json_path, tid, dict(info))
+
+
+def registered_nuclides() -> frozenset[tuple[int, int]]:
+    """Nuclides of the species registry plus the full-disintegration marker ``(0, 0)``."""
+    from ionmc.species import REGISTRY  # noqa: PLC0415
+
+    return frozenset(
+        [(s.projectile.z, s.projectile.a) for s in REGISTRY if s.projectile is not None] + [(0, 0)]
+    )
 
 
 def registry_projectiles() -> list[tuple[int, int]]:

@@ -41,6 +41,26 @@ from ionmc.nuclear.tables import (
 )
 
 
+def _assert_registered_channels(
+    table_id: str, info: dict[str, Any], arrays: dict[str, NDArray[Any]]
+) -> None:
+    """Every channel with a nonzero cross section is a registered nuclide (or the full
+    disintegration marker); an unregistered channel makes the table stale."""
+    from ionmc.nuclear.ion_build import registered_nuclides  # noqa: PLC0415
+
+    reg = registered_nuclides()
+    if "unregistered_dropped_mb" not in arrays or "unregistered_dropped" not in info:
+        raise NuclearTableStaleError(f"nuclear-ion table {table_id}: no unregistered-drop record")
+    live = np.any(arrays["chan_sigma_mb"] > 0.0, axis=(1, 2))  # [P, C]
+    for ip, ic_ in zip(*np.nonzero(live), strict=True):
+        za = arrays["chan_za"][ip, ic_]
+        if (int(za[0]), int(za[1])) not in reg:
+            raise NuclearTableStaleError(
+                f"nuclear-ion table {table_id}: channel ({int(za[0])},{int(za[1])}) is not in "
+                "the species registry"
+            )
+
+
 class NuclearIonTable:
     """A loaded, verified, frozen nuclear-ion table."""
 
@@ -81,6 +101,7 @@ class NuclearIonTable:
             arrays = {k: freeze_array(z[k], z[k].dtype, k) for k in z.files}
         if "sigma_eff_mb" not in arrays:
             raise NuclearTableStaleError(f"nuclear-ion table {table_id}: lacks sigma_eff_mb")
+        _assert_registered_channels(table_id, info, arrays)
         flags = [bool(x) for x in arrays["qualification"]]
         if flags != [bool(info["qualification"][k]) for k in QUALIFICATION_FIELDS]:
             raise NuclearTableStaleError(f"nuclear-ion table {table_id}: flags differ (stale)")

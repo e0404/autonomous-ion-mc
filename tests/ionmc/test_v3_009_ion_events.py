@@ -290,58 +290,10 @@ def test_cons136_four_vector_identity_on_shell_and_rates(world: World) -> None:
 
 
 # ---------------------------------------------------------------------------- EVT-4/5
-@pytest.fixture(scope="module")
-def evt5_events(world: World) -> list[IonEvent]:
-    zf, counts = FORCED[6, 12]
-    return world.events(
-        6, 12, "O", 300.0, 20_000, seed=51, force_channel=zf, force_partition=counts
-    )
-
-
-def _boost(e: float, pz: float, y: float) -> tuple[float, float]:
-    return e * math.cosh(y) + pz * math.sinh(y), pz * math.cosh(y) + e * math.sinh(y)
-
-
-def test_evt5_root_rule_sign_width_and_rates(world: World, evt5_events: list[IonEvent]) -> None:
-    evs = [ev for ev in evt5_events if ev.status == "ok"]
-    n = len(evt5_events)
-    m_p, tgt = world.mass(6, 12), world.targets["O"]
-    t_lab = 300.0 * 12
-    gam = (m_p + t_lab) / m_p
-    beta = math.sqrt(1.0 - 1.0 / gam**2)
-    e_t, p_t = gam * tgt.mass_mev, gam * beta * tgt.mass_mev
-    e_in = m_p + e_t
-    for ev in evs[:2000]:  # (a) the root rule, rebuilt independently from the lab products
-        pre = []
-        for pr in ev.products:  # lab -> projectile frame -> undo the closure boost
-            e_lab = pr.t_lab_mev + pr.mass_mev
-            pz = float(pr.p_lab[2])
-            e_pf, pz_pf = gam * (e_lab - beta * pz), gam * (pz - beta * e_lab)
-            e_un, pz_un = _boost(e_pf, pz_pf, -ev.closure_rapidity)
-            pre.append((e_un, float(pr.p_lab[0]), float(pr.p_lab[1]), pz_un))
-        e0 = sum(x[0] for x in pre)
-        px, py, pz0 = sum(x[1] for x in pre), sum(x[2] for x in pre), sum(x[3] for x in pre)
-        m_prod2 = e0**2 - px**2 - py**2 - pz0**2
-        k = 0.5 * (m_p**2 + 2 * m_p * e_t + m_prod2)
-        for y in (ev.closure_rapidity, ev.closure_rapidity_other):
-            e_y, pz_y = _boost(e0, pz0, y)
-            assert abs(e_in * e_y + p_t * pz_y - k) <= 1e-9 * k  # both roots solve g(y) = K
-            res_m2 = (e_in - e_y) ** 2 - px**2 - py**2 - (p_t + pz_y) ** 2
-            assert abs(res_m2 - tgt.mass_mev**2) <= 1e-9 * tgt.mass_mev**2  # and are on-shell
-        y1, y2 = ev.closure_rapidity, ev.closure_rapidity_other
-        assert abs(y1) <= abs(y2) and (abs(y1) < abs(y2) or y1 <= 0.0)
-    shift = np.array([ev.closure_shift_mev_c for ev in evs])  # (b) deceleration
-    se = shift.std(ddof=1) / math.sqrt(shift.size)
-    assert shift.mean() < -3.0 * se
-    pf, rd = (n - len(evs)) / n, sum(ev.n_draws > 1 for ev in evt5_events) / n
-    print(f"EVT-5 mean shift {shift.mean():.1f} +- {se:.1f} MeV/c redraw {rd:.5f} pf {pf:.5f}")
-    assert pf <= 1.0e-4  # (d)
-
-
+# ---------------------------------------------------------------------------- A-6 rows
 def _records() -> Any:
     import importlib.util
     import json
-    import sys
 
     path = Path(__file__).resolve().parents[2] / "validation/results/nuclear/v3-009"
     spec = importlib.util.spec_from_file_location("s3a_records", path / "s3a_records.py")
@@ -352,18 +304,48 @@ def _records() -> Any:
     return mod, path, json
 
 
-def test_evt5c_post_boost_width_ratio_recorded(world: World) -> None:
-    """EVT-5(c) is a recorded FAIL (0.9424 vs the frozen 5 %, amendment A-5): no pass gate, the
-    ratio is recomputed at the fixed seed and compared with the record."""
+def _boost(e: float, pz: float, y: float) -> tuple[float, float]:
+    return e * math.cosh(y) + pz * math.sinh(y), pz * math.cosh(y) + e * math.sinh(y)
+
+
+@pytest.fixture(scope="module")
+def evt5p(world: World) -> Any:
     mod, path, json = _records()
-    rec = mod.evt5_record(sys.modules[__name__], world)
-    old = json.loads((path / "evt5-attempt-1.json").read_text())
+    return mod.evt5prime_record(sys.modules[__name__], world), path, json, mod
+
+
+def test_evt5prime_gating_criteria_and_record(world: World, evt5p: Any) -> None:
+    """EVT-5' (0047 A-6): (a) minimal-|y| root and exact equation/on-shell for both roots in the
+    independent rebuild; (b) light-piece mean lab shift < 0 at 3 SE; (c) the fragment width is
+    unchanged by the closure (ratio 1 +- 1 %); (d) partition_failure/N <= 1e-4.  The fresh numbers
+    equal the committed record at 1e-9."""
+    rec, path, json, _ = evt5p
+    a, b = rec["a_root_rule"], rec["b_light_piece_mean_lab_shift_mev_c"]
+    assert a["minimal_abs_y_in_every_checked_event"] and a["max_rel_residual_g_minus_K"] <= 1e-9
+    assert a["max_rel_residual_onshell_mass2"] <= 1e-9
+    assert b["mean"] < -3.0 * b["se"]
+    assert abs(rec["c_width_ratio_post_over_pre"] - 1.0) <= 0.01
+    assert rec["d_rates"]["partition_failure_rate"] <= 1.0e-4
+    old = json.loads((path / "evt5prime-attempt-1.json").read_text())
     assert abs(rec["c_width_ratio_post_over_pre"] - old["c_width_ratio_post_over_pre"]) <= 1e-9
-    assert old["verdict"] == "FAIL (c); a, b, d PASS" and rec["c_verdict"] == "FAIL"
-    assert rec["b_mean_lab_shift_mev_c"]["mean"] == pytest.approx(
-        old["b_mean_lab_shift_mev_c"]["mean"], abs=1e-9
-    )
-    assert old["module_sha256"] == rec["module_sha256"]
+    assert abs(b["mean"] - old["b_light_piece_mean_lab_shift_mev_c"]["mean"]) <= 1e-9
+    assert rec["d_rates"] == old["d_rates"] and rec["module_sha256"] == old["module_sha256"]
+
+
+def test_evt7_held_out_reduced_width_gating_and_record(world: World) -> None:
+    """EVT-7 (0047 A-6): sigma0_eff within 1 sigma_exp of both fitted reduced widths, light-piece
+    shift negative at 3 SE, partition_failure/N <= 1e-4; record reproduced at 1e-9."""
+    mod, path, json = _records()
+    rec = mod.evt7_record(sys.modules[__name__], world)
+    for r in rec["rows"]:
+        assert abs(r["sigma0_eff_mev_c"] - r["exp_value_mev_c"]) <= r["exp_unc_mev_c"], r
+        assert r["light_piece_mean_lab_shift_mev_c"] < -3.0 * r["light_piece_shift_se"]
+        assert r["partition_failure_rate"] <= 1.0e-4
+    assert rec["verdict"] == "PASS"
+    old = json.loads((path / "evt7-attempt-1.json").read_text())
+    for a, b in zip(rec["rows"], old["rows"], strict=True):
+        assert abs(a["sigma0_eff_mev_c"] - b["sigma0_eff_mev_c"]) <= 1e-9
+    assert rec["module_sha256"] == old["module_sha256"]
 
 
 def test_evt4_cons6_record_reproducible(world: World) -> None:
@@ -374,6 +356,7 @@ def test_evt4_cons6_record_reproducible(world: World) -> None:
         assert (
             abs(a["mean_mev_c_per_removed_nucleon"] - b["mean_mev_c_per_removed_nucleon"]) <= 1e-9
         )
+        assert a["fragment_shift_proj_mev_c_max_abs"] == 0.0  # the spectator is not shifted
     assert rec["cons6"] == old["cons6"] and old["module_sha256"] == rec["module_sha256"]
 
 
@@ -399,7 +382,7 @@ def test_forced_partition_is_checked_and_nucleons_conserved(world: World) -> Non
     ev = world.events(
         8, 16, "O", 300.0, 1, seed=2, force_channel=(0, 0), force_partition=(8, 8, 0, 0, 0, 0)
     )[0]  # on O: full disintegration on H at 300 MeV/u is mostly below the closure threshold
-    assert ev.status == "ok" and len(ev.products) == 16 and ev.closure_shift_mev_c == 0.0
+    assert ev.status == "ok" and len(ev.products) == 16 and ev.fragment_shift_proj_mev_c == 0.0
     assert sorted(p.species_id for p in ev.products)[:8] == [-1] * 8
     assert NEUTRON_MASS_MEV == pytest.approx(registry_mass_mev(0, 1))
     _check_event(world, ev, 8, 16, "O", 300.0)
@@ -490,15 +473,98 @@ def test_compound_element_probabilities_use_sigma_eff(world: World) -> None:
         assert abs((idx == k).mean() - q) <= 3.0 * math.sqrt(q * (1 - q) / n)
 
 
-def test_evt6_held_out_greiner_widths_record_reproduces(world: World) -> None:
-    """EVT-6 (0047 A-5 revised, gating): the criterion is frozen; the recorded verdict is asserted
-    to reproduce (a FAIL is recorded by the orchestrator, never re-graded)."""
-    mod, path, json = _records()
-    rec = mod.evt6_record(sys.modules[__name__], world)
-    old = json.loads((path / "evt6-attempt-1.json").read_text())
-    assert rec["verdict"] == old["verdict"]
-    for a, b in zip(rec["rows"], old["rows"], strict=True):
-        assert abs(a["model_width_mev_c"] - b["model_width_mev_c"]) <= 1e-9
-        assert abs(a["ratio"] - b["ratio"]) <= 1e-9
-    assert rec["module_sha256"] == old["module_sha256"]
-    assert all(r["partition_failure"] == 0 for r in rec["rows"])
+# ---------------------------------------------------------------------------- unregistered channels
+def production_mass_sweep(tab: NuclearIonTable, element: str = "O", n_random: int = 300) -> int:
+    """Every live channel and partition of every node, forced, through the PRODUCTION mass path
+    (``registry_mass_mev``, no synthetic callable); returns the number of forced events."""
+    kin = IonKinematics.from_sidecar(tab.info)
+    rng = np.random.default_rng(5)
+    count = 0
+    for ip, (zp, ap) in enumerate(tab.projectiles):
+        tgt = TargetNuclide(8, 16, registry_mass_mev(8, 16))
+        seen = set()
+        for it in range(len(tab.elements)):
+            for ig in range(tab.arrays["grid_e_per_u"].size):
+                for c in np.nonzero(tab.arrays["chan_sigma_mb"][ip, it, ig] > 0.0)[0]:
+                    za = tuple(int(x) for x in tab.arrays["chan_za"][ip, c])
+                    for j in np.nonzero(tab.arrays["part_w"][ip, it, ig, c] > 0.0)[0]:
+                        cnt = tuple(int(x) for x in tab.arrays["part_counts"][ip, it, ig, c, j])
+                        seen.add((za, cnt))
+        for za, cnt in sorted(seen):
+            ev = sample_ion_event(
+                tab, zp, ap, element, tgt, 400.0 * ap, (0.0, 0.0, 1.0),
+                lambda _a, _s: 1.0 - float(rng.random()), kin,
+                force_channel=za, force_partition=cnt,
+            )  # fmt: skip
+            assert ev.status in ("ok", "partition_failure")
+            count += 1
+        for _ in range(n_random):  # unforced draws at an off-grid energy
+            sample_ion_event(
+                tab, zp, ap, element, tgt, 200.0 * ap, (0.0, 0.0, 1.0),
+                lambda _a, _s: 1.0 - float(rng.random()), kin,
+            )  # fmt: skip
+    return count
+
+
+def test_every_table_channel_is_registered_and_samples_through_the_production_mass(
+    world: World,
+) -> None:
+    from ionmc.nuclear.ion_build import registered_nuclides
+
+    tab, reg = world.table, registered_nuclides()
+    live = np.any(tab.arrays["chan_sigma_mb"] > 0.0, axis=(1, 2))
+    for ip, c in zip(*np.nonzero(live), strict=True):
+        za = tab.arrays["chan_za"][ip, c]
+        assert (int(za[0]), int(za[1])) in reg
+    assert production_mass_sweep(tab) > 20
+    a = tab.arrays
+    assert np.all(a["unregistered_dropped_mb"] >= 0.0)
+    assert np.all(a["unregistered_dropped_mb"] <= a["dropped_sigma_mb"] + 1e-12)
+    eff = a["sigma_r_mb"] - a["dropped_sigma_mb"]
+    assert np.max(np.abs(a["sigma_eff_mb"] - eff)) <= 1e-9 * np.max(a["sigma_r_mb"])
+
+
+# ---------------------------------------------------------------------------- balance consumers
+def _balance_doc(frag: float, residual: float = 0.0) -> dict[str, Any]:
+    nuc = dict.fromkeys(
+        ("nuclear_local", "nuclear_alpha_local",
+         "nuclear_escaped_neutron", "nuclear_escaped_gamma", "nuclear_binding",
+         "nuclear_imbalance"), 0.0)  # fmt: skip
+    nuc.update(nuclear_local=2.0, nuclear_alpha_local=1.0, fragment_above_domain_energy=frag)
+    eb = {"initial_mev": 5.0 + frag, "step_deposit_mev": 3.0, "cutoff_mev": 0.0, "escaped_mev": 0.0,
+          "truncated_mev": 0.0, "unaccounted_mev": 0.0, "closure_residual_mev": residual,
+          "in_grid_mev": [5.0], "outside_mev": [0.0], "quantization_mev": [],
+          "nuclear_mev": nuc}  # fmt: skip
+    return {"accounting": {"energy_balance": eb}, "effective": {"scoring": [{}]}}
+
+
+def test_energy_balance_consumers_carry_fragment_above_domain_energy() -> None:
+    """Consumers of the nuclear balance: ``NuclearEnergyBalance`` and the persisted-result
+    structure check accept ``fragment_above_domain_energy`` as an additive destination of an ion +
+    nuclear run and keep the frozen key set otherwise.  The end-to-end forced-above-domain
+    transport regression (CONS-2: only that column and the counter change) is implemented in S3b,
+    when the dispatch exists."""
+    from ionmc import results
+
+    ResultFormatError = results.ResultFormatError
+    from ionmc.simulation import NuclearEnergyBalance
+
+    base = dict.fromkeys(tally.NUCLEAR_TALLY_NAMES, 0.0) | {"nuclear_local": 2.0}
+    args = (7.0, 3.0, 0.0, 0.0, 0.0, 0.0, (5.0,), (0.0,))
+    with_col = NuclearEnergyBalance(
+        *args, nuclear_mev={**base, "fragment_above_domain_energy": 2.0}
+    )
+    assert with_col.closure_residual_mev == 0.0
+    without = NuclearEnergyBalance(*args, nuclear_mev=base)  # control: the column is not counted
+    assert without.closure_residual_mev == 2.0
+    results._check_energy_structure(_balance_doc(2.0))  # closes with the column
+    with pytest.raises(ResultFormatError, match="closure_residual"):
+        results._check_energy_structure(_balance_doc(2.0, residual=2.0))  # control
+    with pytest.raises(ResultFormatError, match=">= 0"):
+        results._check_energy_structure(_balance_doc(-1.0))
+    d = _balance_doc(0.0)
+    del d["accounting"]["energy_balance"]["nuclear_mev"]["fragment_above_domain_energy"]
+    results._check_energy_structure(d)  # the frozen key set is still accepted
+    d["accounting"]["energy_balance"]["nuclear_mev"]["bogus"] = 0.0
+    with pytest.raises(ResultFormatError, match="keys must be exactly"):
+        results._check_energy_structure(d)

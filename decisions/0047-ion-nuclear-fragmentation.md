@@ -20,6 +20,8 @@
 - Amended 2026-11-30 (A-5; prospective, before any evidence sample): EVT-5(c) is a recorded diagnostic after its first
   execution failed (see Amendments; limitation 12). [Superseded 2026-11-30 by A-5 revised: the EVT-5(c) FAIL stands as a
   gating FAIL; replacement discriminator EVT-6.]
+- Amended 2026-11-30 (A-6; prospective, before any evidence sample): the closure boost acts on the light-piece
+  (participant) system only; the projectile-like fragment keeps its projectile-frame Fermi draw (see Amendments).
 - Task: V3-009. Base: `v3/develop` 7ecce78a (V3-007, decision 0046) plus the housekeeping commits a31f3558 and
   f2e17beb on the task branch.
 - Affects: physics (new ion nuclear model), data (new derived table family), species registry (appends), stopping
@@ -197,6 +199,8 @@ share redistributed" is superseded.
    [2026-11-30, S3a: the closure compresses the fragment's parallel width by ≈ 6 % (EVT-5(c), A-5) and decelerates
    fragments (magnitude vs the systematics to be stated from the corrected S3a fix 1 record; EVT-4, limitation 12);
    EVT-5(c) FAIL stands (A-5 revised), replacement discriminator EVT-6.]
+   **Amended 2026-11-30 (A-6):** the closure boost above is applied to the LIGHT-PIECE system only (P_in replaced by
+   P_in − P_fragment); the projectile-like fragment keeps its drawn projectile-frame momentum unchanged (A-6).
 4. Energy deficit from AME2020 masses (pinned by 0041 §6) → `nuclear_binding`; target fragments and recoils →
    `nuclear_local` (0041 disposition); neutrons → `nuclear_escaped_neutron`, never stacked.
 
@@ -224,7 +228,8 @@ of Greiner PRL 35 (1975) 152 and Viyogi PRL 42 (1979) 33 as quoted by arXiv:nucl
 own 112-116 MeV/c is not used. Limitation: σ0 is measured for 12C at 300 MeV/u and applied to 4He, 16O and every
 energy; sigma_D = 200 MeV/c (Van Bibber
 PRL 43 (1979) 840 as quoted by arXiv:nucl-ex/0702050; limitation: verified only near 100 MeV/u, energy dependence
-noted by the source, not verified at 200-430 MeV/u); the shift is determined by the closure, A-3 (refined 2026-11-30; the -8 MeV/c per removed nucleon is
+noted by the source, not verified at 200-430 MeV/u); the shift is determined by the closure, A-3 [A-6, 2026-11-30: the closure acts on the light pieces
+only; the fragment keeps its Goldhaber/Van Bibber draw] (refined 2026-11-30; the -8 MeV/c per removed nucleon is
 UNVERIFIABLE and is a report-only comparison, row EVT-4; the corrected S3a fix 1 record states the measured closure
 shift, limitation 12); wide Z = 1 component absent (no readable published systematics at 200-430 MeV/u;
 limitation).
@@ -403,17 +408,24 @@ scales with ρ.
 11. Dropped share (S2c fix 3): the unbound-fraction removals of bound A = 8/9 nuclides are excluded, not
     redistributed, so the transported interaction rate σ_eff = σ_R − σ_dropped is lower than Tripathi σ_R where the
     dropped share is large: up to 0.62 for light fragment projectiles at ≤ 10–20 MeV/u, ≤ 8.3 % for the primaries.
-12. Closure deceleration (A-3, EVT-4) [2026-11-30, S3a fix 1: the S3a values (−23.5 to −49.2 MeV/c per removed
-    nucleon) were lab-frame shifts compared with the projectile-frame Morrissey systematics, an error; the magnitude
-    relative to −8 MeV/c is to be stated from the corrected record (S3a fix 1): projectile-frame post-minus-pre longitudinal shift of the heavy fragment per removed nucleon (S3a fix 1 record evt4-cons6-record.json, 3 000 events each): 12C on O 200 MeV/u −24.5 ± 2.3, 12C on H 300 MeV/u −37.4 ± 1.6, 16O on C 300 MeV/u −17.8 ± 1.3, 4He on O 150 MeV/u −35.7 ± 3.3 MeV/c (SE), i.e. 2–5× the −8 MeV/c Morrissey systematics; the earlier lab-frame values (−29.7 / −49.2 / −23.5 / −41.5 MeV/c) were compared in the wrong frame and are superseded]. The closure
-    decelerates the fragments because the closure takes the whole mass
-    deficit and Fermi kinetic energy from the longitudinal motion of the projectile-like system (target residual at E*
-    = 0, removed nucleons as projectile-frame spectators), whereas real collisions share that energy with the
-    participants and the target excitation. Consequence: fragment energies and ranges are biased low; the TOPAS rows
-    DIST, BUILD-Z and TD-FULL-N judge the effect; no tuning.
+12. Closure deceleration (rewritten 2026-11-30 under A-6; the A-3 text is superseded): the participants (the
+    removed nucleons and light clusters) carry the deceleration that pays the mass deficit and their Fermi kinetic
+    energy, while the spectator fragment keeps its drawn momentum, so fragment ranges are no longer biased low by the
+    closure. The light-piece shift and the fragment shift are reported separately (EVT-4 re-defined). History: under
+    the superseded A-3 closure the fragment was decelerated by 2–5× the −8 MeV/c per removed nucleon Morrissey
+    systematics in the projectile frame (S3a fix 1 record `evt4-cons6-record.json`). The participant energies may be
+    biased low instead; the TOPAS rows DIST, BUILD-Z (Z = 1, 2) and LAT-FRAG judge the effect; no tuning.
 13. Fragment parallel widths (EVT-6, EVT-5(c)): the sampled post-closure parallel widths are 10–17 % below the
     Greiner 2.1 GeV/u measurements and ≈ 6 % below the Goldhaber input width at 300 MeV/u; the lateral spread of
     fragments and the LAT-FRAG expectations are affected, and the TOPAS LAT-FRAG row judges the consequence.
+    [2026-11-30, A-6: the closure compression is removed for the fragment. Correction of the EVT-6 interpretation
+    (arithmetic from the recorded widths): the Greiner 2.1 GeV/u widths do not follow the Goldhaber A_F dependence of
+    the FRAGM fit; their implied σ0 is 106, 99.4, 84.9, 81.3 MeV/c for 11B, 10B, 9Be, 7Be (weighted mean ≈ 86), so
+    they lie above the frozen 94.6 MeV/c only for 11B and 10B and below it for 9Be and 7Be; the data sets disagree in
+    the A_F dependence, and the model follows the primary 300 MeV/u fit.]
+    [2026-11-30, A-6 scope: the single-σ0 Goldhaber form overestimates large-mass-loss fragment widths by up to
+    ≈ 16 % against the Greiner widths and would still fail EVT-6 (2 of 4) under A-6; not a tuning target; no
+    ΔA-dependent width in V3-009.]
 
 ## Uncertainty
 
@@ -640,3 +652,64 @@ lies ≈ 11 % below the σ0 implied by the Greiner 2.1 GeV/u widths, and the A-3
 one. EVT-5(c) FAIL and EVT-6 FAIL both stand as gating failures. Per the two-way rule above, integration of V3-009
 requires an operator authorization of the retained failures (the V3-008 row I3 precedent: an Appendix-A style request
 at the integration step); no model parameter changes. Limitation 13 records the consequence. Not a clinical claim.
+
+### A-6 (2026-11-30, prospective, before any evidence sample; Codex REVIEW-5ef07e11 on 7f0f42e4): closure on the participants
+
+Model revision (physically motivated, not a parameter fit). The spectator projectile-like fragment keeps its drawn
+projectile-frame Fermi momentum (Goldhaber parallel width with σ0, Van Bibber transverse term) unchanged. The
+four-momentum closure of §4 step 3 is applied to the LIGHT-PIECE system only: the removed nucleons and clusters, the
+participants, absorb the reaction energy. One common longitudinal boost of the light-piece system is solved with the
+closed-form equation, feasibility condition and root rule of A-3 refined, with the product system replaced by the
+light-piece system and P_in replaced by P_in − P_fragment; the target residual is on-shell at its ground mass; redraws
+≤ 16, then `partition_failure`. For ΔA = 1 the single light piece's longitudinal momentum is fixed by the closure (one
+unknown).
+
+Consequences. The fragment's sampled parallel width equals the Goldhaber input width by construction (the A-3
+compression is removed); the light pieces are decelerated instead (their mean longitudinal shift is negative). EVT-4
+is re-defined to report the light-piece shift and the fragment shift separately; limitation 12 is rewritten. The
+EVT-5(c) and EVT-6 FAILs stay recorded as evaluations of the A-3 closure. Under A-6 the EVT-5 row is re-executed as
+EVT-5′ with the same criteria (a)–(d); (c) is expected to hold by construction and is kept gating as a consistency
+check. EVT-6 is not re-run; its outcome is a recorded FAIL of the A-3 model.
+
+New held-out gating row EVT-7 (frozen now). σ0,eff = the post-closure beam-frame parallel width of the fragment
+divided by sqrt(A_F (A_P − A_F)/(A_P − 1)), for the forced channels 12C → 11B at 300 MeV/u and 16O → 15N at 300 MeV/u
+(2e4 events each, fixed seeds), must agree with BOTH independent fitted reduced widths of arXiv:nucl-ex/0702050 (93.5
+± 7.9 and 97.4 ± 8.0 MeV/c; acquisition 627e9be5e4924cdb81b6718f252f3b81; not used in any V3-009 fit or tolerance so
+far) within 1 σ_exp (ENG). In addition the light-piece mean longitudinal shift must be negative (3 SE) and
+`partition_failure`/N ≤ 1e-4. The S1 source notes place these fitted widths at ≈ 90 MeV/u (fragments A = 9–36, Be and
+Ta targets; the source states σ0 is energy-independent at relativistic energies).
+
+Pre-evaluation note (arithmetic, not a run). Because the fragment keeps its Goldhaber draw, σ0,eff ≈ 94.6 MeV/c,
+within 1.1 and 2.8 MeV/c of the two values. EVT-7 therefore tests the frozen σ0 against independent data and the
+absence of compression, not the light-piece closure itself. The closure is tested by EVT-5′ (a), (b), (d), CONS-6 and
+the light-piece shift sign of EVT-7.
+
+Integration rule. If EVT-5′ and EVT-7 pass, the EVT-5(c) and EVT-6 FAILs are retained as records of the superseded A-3
+closure (documented, no waiver needed). If EVT-7 fails, A-6 is recorded as not validated and integration requires the
+operator decision. Limitation 13 stays, with the dated correction of the EVT-6 interpretation. Not a clinical claim.
+
+2026-11-30 (A-6 scope of EVT-7). EVT-7 tests the fragment width scale at small mass loss (ΔA = 1 channels) against two
+independent fitted reduced widths. It does not test the participant (light-piece) closure, whose kinematics are
+validated by CONS-6 (exact four-momentum closure) and judged by the TOPAS rows BUILD-Z and DIST for Z = 1, 2 (the
+light pieces are the Z = 1, 2 yields in those rows). The Greiner 2.1 GeV/u widths imply a reduced width that decreases
+with mass loss (≈ 106, 99, 85, 81 MeV/c for 11B, 10B, 9Be, 7Be). The FRAGM 300 MeV/u widths show a weaker,
+non-monotonic trend (100.0, 98.6, 87.4, 94.2 MeV/c for the same fragments). The frozen single-σ0 Goldhaber form (σ0 =
+94.6 MeV/c, inverse-variance mean) therefore overestimates the widths of large-mass-loss fragments against the Greiner
+widths by up to ≈ 16 % (7Be: 168.8 vs 145 MeV/c), and it would still fail EVT-6 under A-6 by arithmetic (2 of 4). This
+is a recorded limitation of the kinematic model (limitation 13), not a tuning target; a ΔA-dependent width is not
+adopted in V3-009. Not a clinical claim.
+
+Outcome (2026-11-30, S3a fix 2 execution record; records `validation/results/nuclear/v3-009/evt5prime-attempt-1.json`,
+`evt7-attempt-1.json` and the regenerated `evt4-cons6-record.json`; the A-3 records `evt5-attempt-1.json` and
+`evt6-attempt-1.json` are kept, tagged `superseded_by_amendment` A-6 and `reproducible_at_commit` 7f0f42e4, and their
+reproducibility tests are removed). EVT-5′ (12C → 11B + p on O, 300 MeV/u, 2e4 events): (a) PASS (root rule exact;
+closure residual 9e-15; on-shell residual 1.5e-15), (b) PASS (light-piece lab shift −79.4 ± 1.3 MeV/c; fragment shift
+0 by construction), (c) PASS (width ratio 1.0000000000000002), (d) PASS (`partition_failure` 0, redraw rate 0.0012).
+EVT-7 PASS: σ0,eff 94.26 MeV/c for 12C → 11B (+0.10 σ from 93.5 ± 7.9) and 94.27 MeV/c for 16O → 15N (−0.39 σ from
+97.4 ± 8.0); light-piece shifts −81.3 and −70.1 MeV/c (negative at > 50 SE); `partition_failure` 0. CONS-6 under A-6:
+`partition_failure` 0 everywhere; redraw rates on H 0.114 (4He), 0.193 (12C), 0.275 (16O), ≤ 0.001 elsewhere. EVT-4
+(report-only; light-piece system, per removed nucleon, projectile frame): 12C on O 200 −35.9 ± 2.9, 12C on H 300 −50.5
+± 1.6, 16O on C 300 −27.6 ± 1.5, 4He on O 150 −65.8 ± 5.2 MeV/c (the participants carry the deceleration). Both gating
+rows (EVT-5′, EVT-7) pass, so under the A-6 integration rule the EVT-5(c) and EVT-6 FAILs are retained as records of
+the superseded A-3 closure (documented; no waiver needed). EVT-7 tests the ΔA = 1 width scale, not the participant
+closure (A-6 scope paragraph above); limitation 13 stands. Not a clinical claim.

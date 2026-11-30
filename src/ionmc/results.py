@@ -2207,22 +2207,28 @@ def _check_energy_structure(doc: dict[str, Any]) -> None:
     nuc_dest = local = 0.0
     if "nuclear_mev" in eb:
         _need(
-            isinstance(nuc, dict) and set(nuc) == set(frozen.NUCLEAR_TALLY_NAMES)
+            isinstance(nuc, dict)
+            and set(nuc) in (set(frozen.NUCLEAR_TALLY_NAMES),
+                             {*frozen.NUCLEAR_TALLY_NAMES, "fragment_above_domain_energy"})
             and all(_is_num(v) for v in nuc.values()),
             "energy_balance.nuclear_mev: keys must be exactly "
-            f"{sorted(frozen.NUCLEAR_TALLY_NAMES)}",
+            f"{sorted(frozen.NUCLEAR_TALLY_NAMES)} (+ fragment_above_domain_energy of an ion "
+            "+ nuclear run)",
         )  # fmt: skip
         assert nuc is not None
         local = nuc["nuclear_local"]
         # nuclear_binding and nuclear_imbalance are SIGNED (NuclearEnergyBalance): only the
         # genuinely unsigned destinations are checked
+        _need(nuc.get("fragment_above_domain_energy", 0.0) >= 0,
+              "energy_balance.nuclear_mev: fragment_above_domain_energy >= 0")  # fmt: skip
         _need(all(nuc[k] >= 0 for k in frozen.NUCLEAR_UNSIGNED_DESTINATIONS),
               "energy_balance.nuclear_mev: unsigned destinations must be non-negative")  # fmt: skip
         _need(0 <= nuc["nuclear_alpha_local"] <= nuc["nuclear_local"] * (1 + 1e-12) + 1e-300,
               "energy_balance.nuclear_mev: 0 <= nuclear_alpha_local <= nuclear_local")  # fmt: skip
         nuc_dest = (nuc["nuclear_local"] + nuc["nuclear_escaped_neutron"]
                     + nuc["nuclear_escaped_gamma"] + nuc["nuclear_binding"]
-                    + nuc["nuclear_imbalance"])  # fmt: skip
+                    + nuc["nuclear_imbalance"]
+                    + nuc.get("fragment_above_domain_energy", 0.0))  # fmt: skip
     total = sum(eb[k] for k in ("step_deposit_mev", "cutoff_mev", "escaped_mev", "truncated_mev",
                                 "unaccounted_mev")) + nuc_dest  # fmt: skip
     tol = 1e-9 * max(1.0, abs(eb["initial_mev"]))

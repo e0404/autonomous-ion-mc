@@ -29,9 +29,12 @@
   "module_sha256": {
     "src/ionmc/nuclear/ion_events.py": "804df4ddede94f0c8878c069696f515a8148dabc1640a5b563ac002fc6ca2d34"
   },
+  "module_sha256_note": "module_sha256 is that of ion_events.py at 7f0f42e4 (A-3 code); the file is not reproducible from the current tree",
   "n_events": 20000,
   "note": "Not a clinical claim.",
+  "reproducible_at_commit": "7f0f42e4",
   "row": "EVT-5",
   "seed": 51,
+  "superseded_by_amendment": "A-6",
   "verdict": "FAIL (c); a, b, d PASS"
 }
