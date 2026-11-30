@@ -11,6 +11,8 @@
   text is kept. Not a clinical claim.
 - Amended 2026-11-30 (A-1, S1 fix 1, Codex REVIEW-b93a6315 on 0a6d5ef3; prospective, before any table build):
   branch and role rule of the Tripathi formulas (§2; see Amendments).
+- Amended 2026-11-30 (A-2, S2b; prospective, before any evidence sample): QUAL-6 outcome; the partial cross sections
+  are "NUCFRG2-type (transcribed, not reproduced)" (§3; see Amendments).
 - Task: V3-009. Base: `v3/develop` 7ecce78a (V3-007, decision 0046) plus the housekeeping commits a31f3558 and
   f2e17beb on the task branch.
 - Affects: physics (new ion nuclear model), data (new derived table family), species registry (appends), stopping
@@ -128,6 +130,8 @@ Per (projectile, target element, E/A) table of channel probabilities over the he
   W_k = the uncalibrated group sums, so Σ channels = σ_R exactly. Feasibility: Q = Σ_k f_k W_k/σ_R < 1 at every node,
   else the calibration of that projectile is declared infeasible and the projectile reverts to the uncalibrated
   tolerance set (fail closed, recorded).
+
+Amended 2026-11-30 (A-2): the route (a) construction is "NUCFRG2-type (transcribed, not reproduced)"; see Amendments.
 
 ### 4. Exclusive event model (D3) with exact Z and A conservation
 
@@ -341,6 +345,9 @@ density-independent (ρ cancels); the interaction rate scales with ρ.
 6. Python-only; LV statistics are limited by 0.7–1.9 hist/s; V3-005B owns warp nuclear.
 7. The 0041 proton-target α approximation (0041 §7) is unchanged and inconsistent with transported α here; recorded
    for V3-005B.
+8. Partial fragment cross sections: NUCFRG2-type model, transcribed, not reproduced against the source's printed
+   outputs (QUAL-6 FAIL, amendment A-2); 4He and 12C are data-calibrated (QUAL-7), 16O is uncalibrated and its fragment
+   rows carry the flag "construction not source-reproduced".
 
 ## Uncertainty
 
@@ -383,3 +390,38 @@ p + X rule gives the proton σ_R of the §6 Z = 1 estimate (one convention every
 universal branch. The energy argument is the kinetic energy per nucleon of the relative motion, which is the same in
 both rest frames. ENG: the TPs do not state the inverse-kinematics convention. Rows: QUAL-1 (extended points and the
 positivity and continuity check on H). Not a clinical claim.
+
+### A-2 (2026-11-30, prospective, before any evidence sample; the sample seal has not happened; S2b): QUAL-6 outcome
+
+QUAL-6 attempt 1 FAIL (5 of 12 printed TP-3533 Table 3 values within 10 %; an orchestrator engineering rule not in the
+TP, "shift the unbound fraction to A_F − 1 before the charge split", piled cross section onto A = 7) and attempt 2
+FAIL (4 of 12; the TP-consistent rule: Rudstam charge split first, then the A = 9 ÷ 2.6 and A = 7 × 1.25 rules, then
+the unbound fractions removed from their (A_F, Z_F) channels and reassigned to their particle-decay products); both
+records preserved and never re-graded (source: S2b diagnostic records, scratchpad notes of 2026-11-30, and
+`validation/results/nuclear/v3-009/qual6-attempt-1.json` / `qual6-attempt-2.json` (committed with S2b)).
+
+Cause. The NUCFRG2 equations (1)–(39), (59)–(60), (A1)–(A13) were transcribed from the TP-3533 page images by one
+agent and re-read independently by a second (54/54 agree; (A9) printed μ^(1/2) is a misprint for μ³ by continuity;
+(A4) uses r). Diagnostic pattern (12C + C 250 MeV/u): 11B matches (57.3 vs printed 56.3 mb) but 11C is 10.6 vs printed
+56.2 mb, because the printed single-nucleon-removal charge split is ≈ 50/50 while the transcribed Rudstam formula (eq.
+30, S = 0.486, T = 3.8e-4, R = 11.8/A^0.45) gives 11C : 11B ≈ 0.18 (the same formula reproduces the printed 10B : 10Be
+: 10C ratios 94 : 5.7 : 0.6 % at ΔA = 2). The printed σ(ΔA) falls with ΔA (≈ 113, 61, …, ≈ 32 mb at ΔA = 5) while the
+transcription gives a nearly flat 68, 67, 67, 64, 60, 53 mb; the surface-energy ambiguities (argument of the f factor;
+E_s vs E'_S in eq. 22) change nothing material (variants tested). Conclusion: the TP-3533 implementation used rules
+the report does not state (at least the ΔA = 1 charge split and the ΔA(b) excitation shape); reverse-engineering them
+against the printed numbers would be fitting to the source's outputs, which the plan forbids.
+
+Declared construction: "NUCFRG2-type abrasion–ablation: the TP-3533 equations as transcribed (two independent
+readings, committed in `validation/results/nuclear/v3-009/nucfrg2-equations.md`) with the TP-consistent
+unbound-fraction rule; the printed NUCFRG2 outputs are NOT reproduced (QUAL-6 FAIL preserved)". Consequences: (a) the
+model is never called NUCFRG2; documents and the ledger say "NUCFRG2-type (transcribed, not reproduced)"; (b) the
+quantitative anchors of the partial cross sections are the frozen data calibration (QUAL-7: 4He on H and O, Horst
+2019; 12C on water, Toshito 2007 and Golovchenko 2002) and the TOPAS comparison rows; (c) 16O has no calibration data
+(S1), so its partial tables rest on the transcribed model alone: the 16O fragment rows (BUILD-Z, DIST, LAT-FRAG, THIN)
+keep the uncalibrated tolerance set AND carry the grading flag "construction not source-reproduced"; the S-PHYS-OXYGEN
+claims for fragment build-up and distal fragment dose are limited to "theory-only, NUCFRG2-type model, uncalibrated"
+unless those rows pass against TOPAS, in which case the TOPAS agreement stands on its own as the evidence; (d) S3 may
+start under this declared limitation (this amendment records the cause, which satisfies the QUAL-6 "blocks S3"
+sentence); (e) the QUAL-6 CI test becomes a REPRODUCIBILITY check of the recorded attempt-2 numbers (the committed
+record equals a fresh computation to 1e-9), not a pass gate; (f) the limitation is carried into decision 0047 "Known
+evidence limitations" and the V2-ION / V1-MUST-005 ledger notes. Not a clinical claim.

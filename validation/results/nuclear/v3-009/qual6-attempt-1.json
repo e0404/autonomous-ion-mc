@@ -1,0 +1,226 @@
+{
+ "date": "2026-11-30",
+ "head_sha": "a06ff479",
+ "module_file_sha256": "8004ce16ab7b1cee4ceae2b4969a0829d97934dd15e9df7a5f4c24b12773a3eb",
+ "module_note": "sha of the module after adding the report-only keyword-only variant parameter; default behaviour identical to attempt 1 (rows reproduced by qual6_reproduce.py)",
+ "ame2020_source": {
+  "id": "ame2020-mass",
+  "sha256": "e8599c6d7f724fac91934e59f1b9de8fb8f63e820f4b39456b790665ed2a3307"
+ },
+ "cases": [
+  {
+   "projectile": [
+    6,
+    12
+   ],
+   "target": [
+    6,
+    12
+   ],
+   "e_mev_per_u": 250.0,
+   "quantity": [
+    6,
+    11
+   ],
+   "ours_mb": 10.577,
+   "printed_mb": 56.19,
+   "rel_diff": -0.8118,
+   "pass_10pct": false
+  },
+  {
+   "projectile": [
+    6,
+    12
+   ],
+   "target": [
+    6,
+    12
+   ],
+   "e_mev_per_u": 250.0,
+   "quantity": [
+    5,
+    10
+   ],
+   "ours_mb": 62.616,
+   "printed_mb": 57.46,
+   "rel_diff": 0.0897,
+   "pass_10pct": true
+  },
+  {
+   "projectile": [
+    6,
+    12
+   ],
+   "target": [
+    6,
+    12
+   ],
+   "e_mev_per_u": 250.0,
+   "quantity": [
+    4,
+    7
+   ],
+   "ours_mb": 88.194,
+   "printed_mb": 20.37,
+   "rel_diff": 3.3296,
+   "pass_10pct": false
+  },
+  {
+   "projectile": [
+    6,
+    12
+   ],
+   "target": [
+    6,
+    12
+   ],
+   "e_mev_per_u": 250.0,
+   "quantity": [
+    3,
+    6
+   ],
+   "ours_mb": 52.062,
+   "printed_mb": 30.8,
+   "rel_diff": 0.6903,
+   "pass_10pct": false
+  },
+  {
+   "projectile": [
+    6,
+    12
+   ],
+   "target": [
+    6,
+    12
+   ],
+   "e_mev_per_u": 403.0,
+   "quantity": "Z=5",
+   "ours_mb": 120.09,
+   "printed_mb": 114.62,
+   "rel_diff": 0.0477,
+   "pass_10pct": true
+  },
+  {
+   "projectile": [
+    6,
+    12
+   ],
+   "target": [
+    6,
+    12
+   ],
+   "e_mev_per_u": 403.0,
+   "quantity": "Z=4",
+   "ours_mb": 102.453,
+   "printed_mb": 40.79,
+   "rel_diff": 1.5117,
+   "pass_10pct": false
+  },
+  {
+   "projectile": [
+    6,
+    12
+   ],
+   "target": [
+    6,
+    12
+   ],
+   "e_mev_per_u": 418.0,
+   "quantity": "Z=5",
+   "ours_mb": 120.097,
+   "printed_mb": 114.5,
+   "rel_diff": 0.0489,
+   "pass_10pct": true
+  },
+  {
+   "projectile": [
+    5,
+    11
+   ],
+   "target": [
+    6,
+    12
+   ],
+   "e_mev_per_u": 326.0,
+   "quantity": "Z=4",
+   "ours_mb": 107.252,
+   "printed_mb": 99.31,
+   "rel_diff": 0.08,
+   "pass_10pct": true
+  },
+  {
+   "projectile": [
+    8,
+    16
+   ],
+   "target": [
+    6,
+    12
+   ],
+   "e_mev_per_u": 441.0,
+   "quantity": "Z=7",
+   "ours_mb": 122.684,
+   "printed_mb": 133.8,
+   "rel_diff": -0.0831,
+   "pass_10pct": true
+  },
+  {
+   "projectile": [
+    8,
+    16
+   ],
+   "target": [
+    6,
+    12
+   ],
+   "e_mev_per_u": 441.0,
+   "quantity": "Z=6",
+   "ours_mb": 133.074,
+   "printed_mb": 111.3,
+   "rel_diff": 0.1956,
+   "pass_10pct": false
+  },
+  {
+   "projectile": [
+    8,
+    16
+   ],
+   "target": [
+    6,
+    12
+   ],
+   "e_mev_per_u": 491.0,
+   "quantity": "Z=5",
+   "ours_mb": 111.284,
+   "printed_mb": 75.5,
+   "rel_diff": 0.474,
+   "pass_10pct": false
+  },
+  {
+   "projectile": [
+    8,
+    16
+   ],
+   "target": [
+    6,
+    12
+   ],
+   "e_mev_per_u": 491.0,
+   "quantity": "Z=4",
+   "ours_mb": 79.027,
+   "printed_mb": 32.8,
+   "rel_diff": 1.4094,
+   "pass_10pct": false
+  }
+ ],
+ "n_pass": 5,
+ "gate": "6 of 12 -> verdict FAIL",
+ "notes": [
+  "Eq.(16) as printed gives f of about 340 at F = 0.6 for A_P = 12, so DeltaA reaches several hundred in central collisions. DeltaA(r) is therefore not monotone inside the DeltaA >= A_P - 0.5 region, and the monotonicity assertion is applied only outside it.",
+  "The three largest sigma(DeltaA) bins at 12C+C 250 sit at A_F = 7 (7Li and 7Be) and A_F = 4. This points at the unbound-fraction shift and the 7Li/7Be x1.25 rule, the two choices the TP leaves unstated.",
+  "The b^2 running-minimum envelope was applied for 12C+C and 11B+C.",
+  "sigma_abs is about 1120 mb for 12C+C and N_R is about 3.7 (diagnostic only)."
+ ],
+ "statement": "Not a clinical claim.",
+ "note_module": "computed by the module version before the unbound-rule change (shift of the unbound fraction to A_F - 1); not recomputed. Its sha field does not match the committed module."
+}

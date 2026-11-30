@@ -61,4 +61,26 @@ MeV fm factor, primary definition unread), Zeitlin 2007/2011, Webber 1990, Schal
 TP-3656 (neutron model); the EXFOR terms page and the AMDC index (HTTP 403); AME2020 terms of use; the choice between
 rct2 and rct2_1 files. Goldhaber-formula alternatives (pF = 118 or 95 MeV/c in other studies) are context only.
 
+## 5. QUAL-6 outcome (S2b)
+
+Records (committed with S2b, never re-graded): `qual6-attempt-1.json` and `qual6-attempt-2.json` in this directory;
+they hold the per-point values for the 12 frozen printed TP-3533 Table 3 values. Source of this section: the S2b
+diagnostic records and the scratchpad notes of 2026-11-30.
+
+| Attempt | Unbound-fraction rule | Points within 10 % | Verdict |
+|---|---|---|---|
+| 1 | engineering rule not in the TP: shift the unbound fraction to A_F - 1 before the charge split (piled cross section onto A = 7) | 5 of 12 | FAIL |
+| 2 | TP-consistent: Rudstam split first, then A = 9 / 2.6 and A = 7 x 1.25, then the unbound fractions reassigned to their particle-decay products | 4 of 12 | FAIL |
+
+Diagnostic pattern (12C + C 250 MeV/u). 11B matches (57.3 vs printed 56.3 mb), but 11C is 10.6 vs printed 56.2 mb,
+because the printed single-nucleon-removal charge split is about 50/50 while the transcribed Rudstam formula (eq. 30)
+gives 11C : 11B of about 0.18, although it reproduces the printed 10B : 10Be : 10C ratios at dA = 2. The printed
+sigma(dA) falls with dA (about 113, 61, ..., 32 mb at dA = 5) while the transcription gives a nearly flat 68, 67, 67,
+64, 60, 53 mb, and the surface-energy ambiguities change nothing material. The TP-3533 implementation therefore used
+rules the report does not state, and fitting them to the printed outputs is forbidden.
+
+Amendment: plan v3-009 Status "2026-11-30 (S2b, QUAL-6 outcome and amendment A-2)" and decision 0047 Amendments A-2.
+The construction is "NUCFRG2-type (transcribed, not reproduced)"; the 16O fragment rows carry the flag "construction
+not source-reproduced".
+
 Not a clinical claim.

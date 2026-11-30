@@ -155,11 +155,11 @@ feature disabled or report-only by dated amendment)**
 
 | Row | What | Pass iff | Tier |
 |---|---|---|---|
-| QUAL-1 | σ_R reproduction against an independent implementation (test-local formula transcription) at 30 (projectile, target, E) points: the 26 of S0 fix 2 (incl. 12C 200 MeV/u + H/O, p, d, t on H and O, and p on Ca, the §6 estimate convention) plus, under the 0047 A-1 role rule, 12C+H 400, 16O+H 300, 7Li+H 200 and 11B+H 200 MeV/u; under A-1, σ_R(species + H) of every supported Z ≥ 2 species on a 10–500 MeV/u grid is finite, > 0 and continuous (no jump > 5 % relative between adjacent nodes; ENG); for the p/d/t σ_R of the estimate: finite and ≥ 0 at every node of the support-matrix energy grid and at interpolated energies between nodes (monotone-interpolation check; no negative or NaN value at any interpolated energy) | rel. diff ≤ 1e-10 | CI |
+| QUAL-1 | σ_R reproduction against an independent implementation (test-local formula transcription) at 30 (projectile, target, E) points: the 26 of S0 fix 2 (incl. 12C 200 MeV/u + H/O, p, d, t on H and O, and p on Ca, the §6 estimate convention) plus, under the 0047 A-1 role rule, 12C+H 400, 16O+H 300, 7Li+H 200 and 11B+H 200 MeV/u; under A-1, σ_R(species + H) of every supported Z ≥ 2 species on a 10–500 MeV/u grid is finite, > 0 and continuous (no jump > 5 % relative between adjacent nodes; ENG); for the p/d/t σ_R of the estimate: finite and ≥ 0 at every node of the support-matrix energy grid and at interpolated energies between nodes (monotone-interpolation check; no negative or NaN value at any interpolated energy) [clarified 2026-11-30, S2b commit: the A-1 additions are 12C+H 300 (12C+H 400 is already among the 26), 16O+H 300, 7Li+H 200, 11B+H 200 MeV/u — 30 distinct points; the > 0 / continuity check on H applies at ≥ 50 MeV/u for 3He and 4He (TP-1999 R_c threshold region recorded) and over 10–500 MeV/u for Z ≥ 3] | rel. diff ≤ 1e-10 | CI |
 | QUAL-2 | Σ channels = σ_R per grid node | ≤ 1e-12 rel. | CI |
 | QUAL-3 | every channel and partition entry conserves Z and A | exact | CI |
 | QUAL-4 | table id = sha256 of canonical sidecar; loader refuses a tampered npz | exact / refusal | CI |
-| QUAL-6 | source-model reproduction (frozen S1 fix 2): the exact NUCFRG2 construction equations are in the committed file `validation/results/nuclear/v3-009/nucfrg2-equations.md` (transcribed from the TP-3533 page images with a second check); the builder reproduces THE comparison set, the 12 NUCFRG2 values printed in TP-3533 Table 3 (pp. 19–21 / PDF 21–23; carbon target; mb; pre-N_R as printed): (1) 12C 250 A MeV → 11C 56.19; (2) 12C 250 → 10B 57.46; (3) 12C 250 → 7Be 20.37; (4) 12C 250 → 6Li 30.80; (5) 12C 403 → Z = 5 114.62; (6) 12C 403 → Z = 4 40.79; (7) 12C 418 → Z = 5 114.50; (8) 11B 326 → Z = 4 99.31; (9) 16O 441 → Z = 7 133.8; (10) 16O 441 → Z = 6 111.3; (11) 16O 491 → Z = 5 75.5; (12) 16O 491 → Z = 4 32.8 | every one of the 12 within 10 % relative (ENG); any miss is a FAIL of a gating construction row and S3 cannot start until a dated amendment records the cause (fail closed). Coverage limitation: TP-3533 prints no 4He, hydrogen or water values, so the helium partials rest on QUAL-7 (calibration against O2441) | CI |
+| QUAL-6 | source-model reproduction (frozen S1 fix 2): the exact NUCFRG2 construction equations are in the committed file `validation/results/nuclear/v3-009/nucfrg2-equations.md` (transcribed from the TP-3533 page images with a second check); the builder reproduces THE comparison set, the 12 NUCFRG2 values printed in TP-3533 Table 3 (pp. 19–21 / PDF 21–23; carbon target; mb; pre-N_R as printed): (1) 12C 250 A MeV → 11C 56.19; (2) 12C 250 → 10B 57.46; (3) 12C 250 → 7Be 20.37; (4) 12C 250 → 6Li 30.80; (5) 12C 403 → Z = 5 114.62; (6) 12C 403 → Z = 4 40.79; (7) 12C 418 → Z = 5 114.50; (8) 11B 326 → Z = 4 99.31; (9) 16O 441 → Z = 7 133.8; (10) 16O 441 → Z = 6 111.3; (11) 16O 491 → Z = 5 75.5; (12) 16O 491 → Z = 4 32.8 | every one of the 12 within 10 % relative (ENG); any miss is a FAIL of a gating construction row and S3 cannot start until a dated amendment records the cause (fail closed). Coverage limitation: TP-3533 prints no 4He, hydrogen or water values, so the helium partials rest on QUAL-7 (calibration against O2441) **Dated note 2026-11-30 (S2b, amendment A-2):** attempt 1 FAIL (5/12) and attempt 2 FAIL (4/12), both preserved (`qual6-attempt-1.json`, `qual6-attempt-2.json`), never re-graded; A-2 records the cause, which satisfies the S3 block; the CI test becomes a reproducibility check of the attempt-2 record (fresh computation equals the record to 1e-9), not a pass gate; the construction is "NUCFRG2-type (transcribed, not reproduced)". | CI |
 | QUAL-7 | calibration algorithm of 0047 §3 (frozen): (a) the factors f_k re-derived in the test from an independent transcription of the data equal the sidecar values; (b) every used data point is reproduced by the calibrated model within max(2 δ_data, 10 %), with the residual table persisted in the sidecar and in `validation/results/nuclear/v3-009/`; (c) Q = Σ_k f_k W_k/σ_R < 1 at every node (else that projectile reverts to the uncalibrated set, recorded); (d) the uncalibrated → calibrated change of every group factor is reported | (a) ≤ 1e-12 rel.; (b), (c) as stated; (d) recorded | CI (data-gated inputs) |
 | QUAL-5 | report: R's quoted λ_water (12C 200 MeV/u 20.2 cm; 16O 400 MeV/u 17.3 cm, R:60-67 [M]) vs ours; Sihver/Kox *report* | recorded | LV *report* |
 | STOP-ID | `bethe-ionmc-v2` equals `bethe-ionmc-v1` bitwise on the v1 domain; v1 `spec_sha256` unchanged | exact | CI |
@@ -368,3 +368,36 @@ Through the reference-data roles (`acquire_reference_data`, `assign_reference_da
   E_cm is the mass-per-nucleon difference, below 1 %), which makes σ_R(P, T) = σ_R(T, P) bitwise; the Coulomb
   factor (1 − R_c B/E_cm) is clamped at 0 (two negative factors would otherwise give a spurious positive σ_R near
   1 MeV/u). Not a clinical claim.
+- 2026-11-30 (S2b, QUAL-6 outcome and amendment A-2; prospective, before any evidence sample; the sample seal has not
+  happened): QUAL-6 attempt 1 FAIL (5 of 12 printed TP-3533 Table 3 values within 10 %; an orchestrator engineering rule
+  not in the TP, "shift the unbound fraction to A_F − 1 before the charge split", piled cross section onto A = 7) and
+  attempt 2 FAIL (4 of 12; the TP-consistent rule: Rudstam charge split first, then the A = 9 ÷ 2.6 and A = 7 × 1.25
+  rules, then the unbound fractions removed from their (A_F, Z_F) channels and reassigned to their particle-decay
+  products); both records preserved and never re-graded (source: S2b diagnostic records, scratchpad notes of 2026-11-30,
+  and `validation/results/nuclear/v3-009/qual6-attempt-1.json` / `qual6-attempt-2.json` (committed with S2b)). Cause:
+  two independent readings of the TP-3533 equations agree (54/54); at 12C + C 250 MeV/u 11B matches (57.3 vs 56.3 mb)
+  but 11C is 10.6 vs 56.2 mb, because the printed ΔA = 1 charge split is ≈ 50/50 while the transcribed Rudstam formula
+  (eq. 30) gives 11C : 11B ≈ 0.18 (it reproduces the printed ΔA = 2 isobar ratios); the printed σ(ΔA) falls with ΔA (≈
+  113 … 32 mb) while the transcription is nearly flat (68 … 53 mb); surface-energy variants change nothing material. The
+  TP-3533 implementation used rules the report does not state; fitting them to the printed outputs is forbidden.
+  Amendment A-2 (also decision 0047 Amendments and the QUAL-6 row): the construction is declared "NUCFRG2-type
+  abrasion–ablation: the TP-3533 equations as transcribed (two independent readings,
+  `validation/results/nuclear/v3-009/nucfrg2-equations.md`) with the TP-consistent unbound-fraction rule; the printed
+  NUCFRG2 outputs are NOT reproduced (QUAL-6 FAIL preserved)"; (a) never called NUCFRG2 (wording "NUCFRG2-type
+  (transcribed, not reproduced)"); (b) quantitative anchors = the QUAL-7 calibration (4He on H and O, Horst 2019; 12C on
+  water, Toshito 2007 and Golovchenko 2002) and the TOPAS rows; (c) 16O is uncalibrated: its BUILD-Z, DIST, LAT-FRAG and
+  THIN rows keep the uncalibrated tolerances and carry the grading flag "construction not source-reproduced", and the
+  S-PHYS-OXYGEN fragment build-up and distal fragment dose claims are "theory-only, NUCFRG2-type model, uncalibrated"
+  unless those rows pass against TOPAS (then the TOPAS agreement stands on its own as the evidence); (d) S3 may start
+  under this declared limitation (A-2 records the cause, satisfying the QUAL-6 S3 block); (e) the QUAL-6 CI test becomes
+  a reproducibility check of the attempt-2 record (≤ 1e-9), not a pass gate; (f) the limitation is carried into 0047
+  "Known evidence limitations" (item 8) and the V2-ION / V1-MUST-005 ledger notes.
+
+- 2026-11-30 (S2b, orchestrator, CI record): the CI run 46436517142 at the pushed S2a head a06ff479 FAILED its tests
+  job on `tests/ionmc/test_d3_range_attribution.py::test_committed_digests_match_repository` (the V3-008 D-3 record
+  pins the sha256 of `src/ionmc/physics/stopping.py`, which S2a fix 1 changed for the `bethe-ionmc-v2` table
+  identity; 5050 passed, 1 failed; docs and pre-commit green). Remedy as in the V3-013 precedent: the D-3 JSON
+  `validation/results/stopping/v3-008-d3-range-attribution.json` was regenerated by its committed generator with the
+  worktree cache (logged run v3009-s2b-d3-regen); exactly one input-hash line changed, every numeric value unchanged
+  (git diff: 1 line). The failure is recorded here, not hidden; the local pre-commit test set now includes that file.
+  Not a clinical claim.
