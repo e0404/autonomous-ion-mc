@@ -1,0 +1,37 @@
+{
+  "a_root_rule": {
+    "events_checked": 2000,
+    "max_rel_residual_g_minus_K": 8.634747152928559e-16,
+    "max_rel_residual_onshell_mass2": 2.417891985158518e-15,
+    "minimal_abs_y_in_every_checked_event": true,
+    "verdict": "PASS"
+  },
+  "attempt": 1,
+  "b_mean_lab_shift_mev_c": {
+    "mean": -67.78799690828622,
+    "se": 1.1590926545098394,
+    "verdict": "PASS",
+    "z": -58.48367397078589
+  },
+  "c_gate": "within 5 %",
+  "c_pre_over_goldhaber": 0.9980940639823144,
+  "c_verdict": "FAIL",
+  "c_width_ratio_post_over_pre": 0.9424030421722523,
+  "case": "forced 12C -> 11B + p on 16O (water oxygen), 300 MeV/u, synthetic table fixture",
+  "computed_at_head": "094b6442 + uncommitted S3a tree; bound at the S3a commit by the reproducibility test",
+  "d_rates": {
+    "bound": 0.0001,
+    "partition_failure": 0,
+    "partition_failure_rate": 0.0,
+    "redraw_rate": 0.0,
+    "verdict": "PASS"
+  },
+  "module_sha256": {
+    "src/ionmc/nuclear/ion_events.py": "14dfc6bcdfc366edb4f33388ef818c5ef89119f9d98aa2d1d436510c2a3d9f05"
+  },
+  "n_events": 20000,
+  "note": "Not a clinical claim.",
+  "row": "EVT-5",
+  "seed": 51,
+  "verdict": "FAIL (c); a, b, d PASS"
+}

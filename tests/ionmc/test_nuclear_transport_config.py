@@ -428,8 +428,7 @@ def test_nuclear_effective_config_and_capabilities(make_config: MakeConfig, tid:
 # the stopping section; digest db8e79c0...) and decision 0045 adds the "declared" and "informative"
 # sections of the capability contract (digest at ae4fe3ec and after: 021c3c3d...).
 # V3-007 S1 (decision 0046): the beamlet entries of "sources"/"declared" change the digest.
-# V3-009 S2c: the species block lists the appended fragment species.
-CAPABILITIES_SHA256 = "0c26fd3499853bc51a65afa7c79a24886f801a1430cf217c5a973321a2ac5d69"
+CAPABILITIES_SHA256 = "296220c83759a58cd55aacd8930dbfe9eb3a2e0e583013027f8ce38f1134ae62"
 
 
 def test_capacity_bounds_follow_decision_0041_section_5(

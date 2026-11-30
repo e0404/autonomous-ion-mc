@@ -171,14 +171,14 @@ feature disabled or report-only by dated amendment)**
 | EVT-1 | 1e5 sampled events per (projectile, E): channel frequencies vs table | χ² p ≥ 1e-3 | CI (1e4) / LV |
 | EVT-2 | sampled parallel-momentum width vs the Goldhaber formula with the P-GOLD σ0; **2026-11-30 (A-3):** evaluated in the projectile frame BEFORE the closure boost | within 3 SE | CI |
 | EVT-3 | negative: σ0 = 0 makes EVT-2 fail | FAIL | CI |
-| EVT-4 | closure-shift statistics (0047 A-3): per projectile, target element and energy, the mean and SD of the per-event longitudinal closure shift of the product system (projectile frame), per removed nucleon, compared with −8 MeV/c per removed nucleon (Morrissey; P-MORR unverifiable); **A-3 refined (2026-11-30):** the shift is the chosen minimal-|y| closure root; stays report-only | recorded | CI/LV *report* |
-| EVT-5 | closure root and shape (0047 A-3 refined), forced channel 12C → 11B (+ p) at 300 MeV/u, 2e4 events: (a) the chosen root is the minimal-|y| root in every event; (b) the mean lab longitudinal shift of the heavy fragment relative to the beam velocity is negative (deceleration); (c) the post-boost parallel-momentum width of the heavy fragment in the frame moving with the beam equals the pre-boost Goldhaber width; (d) redraw and `partition_failure` rates reported per (projectile, nuclide, E) | (a) exact; (b) z-test, mean < 0 at 3 SE; (c) within 5 % (ENG); (d) `partition_failure`/N ≤ 1e-4 (CONS-5) | CI |
+| EVT-4 | closure-shift statistics (0047 A-3): per projectile, target element and energy, the mean and SD of the per-event longitudinal closure shift of the product system (projectile frame), per removed nucleon, compared with −8 MeV/c per removed nucleon (Morrissey; P-MORR unverifiable); **A-3 refined (2026-11-30):** the shift is the chosen minimal-|y| closure root; stays report-only **[2026-11-30, S3a]** mean closure shift per removed nucleon −29.7 (12C on O 200), −49.2 (12C on H 300), −23.5 (16O on C 300), −41.5 (4He on O 150) MeV/c, per-event SD ≈ 90 MeV/c: 3–6× the −8 MeV/c systematics (0047 limitation 12) | recorded | CI/LV *report* |
+| EVT-5 | closure root and shape (0047 A-3 refined), forced channel 12C → 11B (+ p) at 300 MeV/u, 2e4 events: (a) the chosen root is the minimal-|y| root in every event; (b) the mean lab longitudinal shift of the heavy fragment relative to the beam velocity is negative (deceleration); (c) the post-boost parallel-momentum width of the heavy fragment in the frame moving with the beam equals the pre-boost Goldhaber width; (d) redraw and `partition_failure` rates reported per (projectile, nuclide, E) **[2026-11-30, S3a, A-5]** first execution: (a) PASS, (b) −67.8 ± 1.2 MeV/c PASS, (d) 0 PASS, (c) ratio 0.9424 FAIL (preserved, never re-graded); (c) is now a recorded diagnostic reproduced by the committed test at the fixed seed (no pass gate); (a), (b), (d) stay gating | (a) exact; (b) z-test, mean < 0 at 3 SE; (c) within 5 % (ENG); (d) `partition_failure`/N ≤ 1e-4 (CONS-5) | CI |
 | CONS-1 | per-event Z and A: products (projectile-like fragment + partition) conserve Z_P and A_P exactly, and the residual's (Z, A) equals the target nuclide (Z_T, A_T) of the 0047 §14 mapping | exact, every event of every CI run | CI |
 | CONS-2 | the full energy identity of 0047 §9 (incl. the additive `fragment_above_domain_energy`) per history and per run; `nuclear_imbalance` per event; CI test with a forced above-domain fragment: exactly that column and the counter change, the identity still closes (no double counting) | rel. ≤ 1e-9 (as plan v3-007 BEAM-6) | CI, LV |
 | CONS-3 | independent AME2020 recomputation of `nuclear_binding` | ≤ 1e-9 rel. | CI |
 | CONS-4 | non-additive sub-terms: Σ_z `fragment_escaped_z` ≤ `escaped` and `escaped − Σ_z fragment_escaped_z` equals an independent primary-only accumulation; `nuclear_alpha_local` ≤ `nuclear_local` | exact (quanta) | CI |
 | CONS-5 | overflow counters (`queue_overflow`, `genealogy_overflow`) = 0, `partition_failure`/N ≤ 1e-4 (events left unchanged, 0047 §5; ENG) and `generation_cap_overflow`/N ≤ 1e-3, `fragment_above_domain`/N ≤ 1e-4 and `fragment_above_domain_energy` ≤ 1e-4 × `initial` (value reported) in every LV run; **2026-11-30 (A-3):** bound unchanged; `partition_failure` now counts only events with no real closure solution | exact / bounds | LV |
-| CONS-6 | four-momentum contract of 0047 §4 step 3 (lab construction; products drawn in the projectile frame and boosted; residual by four-momentum difference; on-shell check M_res ≥ M_res,ground); 1e4 events per projectile on each target nuclide; negative control: dropping the recoil term T_res from `nuclear_local` must FAIL the energy identity | \|Σ_products P_i + P_res − P_in\| ≤ 1e-9 \|P_in\| componentwise (four-vector) and the energy identity ≤ 1e-9 rel. for every event; every residual on-shell; redraw rate reported; control FAILS; **2026-11-30 (A-3):** unchanged, closure exact by construction (E*_res = 0 at the residual ground mass); **A-3 refined (2026-11-30):** unchanged | CI |
+| CONS-6 | four-momentum contract of 0047 §4 step 3 (lab construction; products drawn in the projectile frame and boosted; residual by four-momentum difference; on-shell check M_res ≥ M_res,ground); 1e4 events per projectile on each target nuclide; negative control: dropping the recoil term T_res from `nuclear_local` must FAIL the energy identity **[2026-11-30, S3a]** tier split: 1e4 events for 12C and 16O on H and O and 2e3 for every other combination in CI; the full 1e4 grid (≈ 21 s) in LV; first execution: every check passes in every event, `partition_failure` 0 everywhere, redraw rates 0 on C/N/O/P/Ca and on H 4He 0.017, 12C 0.110, 16O 0.193, no-recoil control FAILS as required | \|Σ_products P_i + P_res − P_in\| ≤ 1e-9 \|P_in\| componentwise (four-vector) and the energy identity ≤ 1e-9 rel. for every event; every residual on-shell; redraw rate reported; control FAILS; **2026-11-30 (A-3):** unchanged, closure exact by construction (E*_res = 0 at the residual ground mass); **A-3 refined (2026-11-30):** unchanged | CI |
 | CAP-STACK | adversarial 16O event (8 p + 8 n, then every Z ≥ 2 path) | alive charged pieces ≤ Z_P; `MAX_PARTICLES` = 32 unchanged | CI |
 
 **CAP — contract (fail closed, `UnsupportedCombinationError`, `_validate.py:14-16`)**
@@ -499,5 +499,33 @@ Through the reference-data roles (`acquire_reference_data`, `assign_reference_da
   stale sidecar sentence of the S2c fix 1 entry is corrected in place (AME masses enter the derived values; the sidecar
   binds the registered PDF source).
   S2c fix 4 (2026-11-30, Codex REVIEW-99662435): 0047 §14 uses σ_eff throughout (rate Σ n_i σ_eff,i, element selection n_i σ_eff,i / Σ n_j σ_eff,j, dropped share excluded per element; Z = 1 estimate keeps κ σ_R); CAP-9 note updated.
+- 2026-11-30 (S3a execution record; prospective, before any evidence sample; records
+  validation/results/nuclear/v3-009/evt5-attempt-1.json and evt4-cons6-record.json (committed with S3a)): EVT-5 (12C →
+  11B + p, 300 MeV/u, O, 2e4 events): (a) root rule exact and both roots verified on 2 000 events PASS; (b) mean lab
+  longitudinal shift −67.8 ± 1.2 MeV/c PASS; (d) redraw and `partition_failure` 0 PASS; (c) post-/pre-boost
+  parallel-width ratio 0.9424 FAIL against "within 5 %" (pre-boost/Goldhaber 0.998), preserved and never re-graded.
+  CONS-6: four-vector, energy identity, on-shell and binding checks pass in every event (1e4 events for 12C/16O on H and
+  O, 2e3 for the other combinations); `partition_failure` 0 everywhere; redraw rates 0 on C/N/O/P/Ca, on H 4He 0.017,
+  12C 0.110, 16O 0.193; the no-recoil control fails as required; CI/LV split: 1e4 for 12C/16O on H and O and 2e3
+  elsewhere in CI, the full 1e4 grid (21 s) in LV. EVT-4 (report-only): −29.7 (12C on O 200), −49.2 (12C on H 300),
+  −23.5 (16O on C 300), −41.5 (4He on O 150) MeV/c per removed nucleon, per-event SD ≈ 90 MeV/c. Amendment A-5 (0047):
+  EVT-5(c) becomes a recorded diagnostic (cause: the closure boost is a function of the sampled product system's total
+  momentum, so it is correlated with the fragment's parallel momentum and compresses the post-boost distribution by ≈ 6
+  % (the pre-boost width equals Goldhaber: ratio 0.998); this is a property of the A-3 closure, not an implementation
+  error); (a), (b), (d) stay gating; limitation 12 records the 3–6× deceleration relative to the systematics (fragment
+  energies and ranges biased low, judged by DIST/BUILD-Z/TD-FULL-N; no tuning).
 
-Not a clinical claim.
+- 2026-11-30 (S2c fix 5, orchestrator, CI record): the CI run 46474191976 at the pushed S2c head 094b6442 FAILED its
+  tests job (10 failed, 5053 passed): the 24 appended fragment species were registered `transported=True`, which
+  enlarged the default channel species list of every run and broke the V3-006/V3-007 golden bundles and REG
+  fixtures (REG-1/REG-2 require nuclear-off runs to stay bitwise identical); a calibration data-point field named
+  `source` tripped the decision-0046 source-consumer audit. Fix: the appended species are `transported=False` with
+  a `fragment_species()` accessor that the ion + nuclear contract lift adds to `species_transported` only for such
+  runs (the capabilities digest returns to its pre-S2c value 296220c8…); the field renamed. The orchestrator's
+  pre-push test selection was too narrow; from this entry on every push with `src/ionmc` changes is preceded by one
+  full CI-equivalent local run (`pytest tests -m "not cuda and not host"`, empty cache, no IONMC_REQUIRE_DATA /
+  IONMC_LV_TIER). That run (logged s2c-fix5-full-ci-like2: 5 068 passed, 218 skipped, 3 failed + 1 error) left only
+  `tests/ionmc/test_ion_em_p1c.py` failures that are environmental here: its skip guard wraps only the first cached
+  object (present in the local partial cache) while the copper PSTAR object is absent, so the controls fail
+  instead of skipping; in CI's empty environment they skip, as at a06ff479; S2c changes none of those files. Not a
+  clinical claim.

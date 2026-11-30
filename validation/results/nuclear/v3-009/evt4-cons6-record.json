@@ -1,0 +1,315 @@
+{
+  "computed_at_head": "094b6442 + uncommitted S3a tree; bound at the S3a commit by the reproducibility test",
+  "cons6": [
+    {
+      "mean_draws": 1.018,
+      "n_events": 2000,
+      "partition_failure": 0,
+      "projectile": [
+        2,
+        4
+      ],
+      "redraw_rate": 0.017,
+      "target_nuclide": [
+        1,
+        1
+      ]
+    },
+    {
+      "mean_draws": 1.0,
+      "n_events": 2000,
+      "partition_failure": 0,
+      "projectile": [
+        2,
+        4
+      ],
+      "redraw_rate": 0.0,
+      "target_nuclide": [
+        6,
+        12
+      ]
+    },
+    {
+      "mean_draws": 1.0,
+      "n_events": 2000,
+      "partition_failure": 0,
+      "projectile": [
+        2,
+        4
+      ],
+      "redraw_rate": 0.0,
+      "target_nuclide": [
+        7,
+        14
+      ]
+    },
+    {
+      "mean_draws": 1.0,
+      "n_events": 2000,
+      "partition_failure": 0,
+      "projectile": [
+        2,
+        4
+      ],
+      "redraw_rate": 0.0,
+      "target_nuclide": [
+        8,
+        16
+      ]
+    },
+    {
+      "mean_draws": 1.0,
+      "n_events": 2000,
+      "partition_failure": 0,
+      "projectile": [
+        2,
+        4
+      ],
+      "redraw_rate": 0.0,
+      "target_nuclide": [
+        15,
+        31
+      ]
+    },
+    {
+      "mean_draws": 1.0,
+      "n_events": 2000,
+      "partition_failure": 0,
+      "projectile": [
+        2,
+        4
+      ],
+      "redraw_rate": 0.0,
+      "target_nuclide": [
+        20,
+        40
+      ]
+    },
+    {
+      "mean_draws": 1.128,
+      "n_events": 10000,
+      "partition_failure": 0,
+      "projectile": [
+        6,
+        12
+      ],
+      "redraw_rate": 0.1104,
+      "target_nuclide": [
+        1,
+        1
+      ]
+    },
+    {
+      "mean_draws": 1.0,
+      "n_events": 2000,
+      "partition_failure": 0,
+      "projectile": [
+        6,
+        12
+      ],
+      "redraw_rate": 0.0,
+      "target_nuclide": [
+        6,
+        12
+      ]
+    },
+    {
+      "mean_draws": 1.0,
+      "n_events": 2000,
+      "partition_failure": 0,
+      "projectile": [
+        6,
+        12
+      ],
+      "redraw_rate": 0.0,
+      "target_nuclide": [
+        7,
+        14
+      ]
+    },
+    {
+      "mean_draws": 1.0,
+      "n_events": 10000,
+      "partition_failure": 0,
+      "projectile": [
+        6,
+        12
+      ],
+      "redraw_rate": 0.0,
+      "target_nuclide": [
+        8,
+        16
+      ]
+    },
+    {
+      "mean_draws": 1.0,
+      "n_events": 2000,
+      "partition_failure": 0,
+      "projectile": [
+        6,
+        12
+      ],
+      "redraw_rate": 0.0,
+      "target_nuclide": [
+        15,
+        31
+      ]
+    },
+    {
+      "mean_draws": 1.0,
+      "n_events": 2000,
+      "partition_failure": 0,
+      "projectile": [
+        6,
+        12
+      ],
+      "redraw_rate": 0.0,
+      "target_nuclide": [
+        20,
+        40
+      ]
+    },
+    {
+      "mean_draws": 1.2779,
+      "n_events": 10000,
+      "partition_failure": 0,
+      "projectile": [
+        8,
+        16
+      ],
+      "redraw_rate": 0.1927,
+      "target_nuclide": [
+        1,
+        1
+      ]
+    },
+    {
+      "mean_draws": 1.0,
+      "n_events": 2000,
+      "partition_failure": 0,
+      "projectile": [
+        8,
+        16
+      ],
+      "redraw_rate": 0.0,
+      "target_nuclide": [
+        6,
+        12
+      ]
+    },
+    {
+      "mean_draws": 1.0,
+      "n_events": 2000,
+      "partition_failure": 0,
+      "projectile": [
+        8,
+        16
+      ],
+      "redraw_rate": 0.0,
+      "target_nuclide": [
+        7,
+        14
+      ]
+    },
+    {
+      "mean_draws": 1.0,
+      "n_events": 10000,
+      "partition_failure": 0,
+      "projectile": [
+        8,
+        16
+      ],
+      "redraw_rate": 0.0,
+      "target_nuclide": [
+        8,
+        16
+      ]
+    },
+    {
+      "mean_draws": 1.0,
+      "n_events": 2000,
+      "partition_failure": 0,
+      "projectile": [
+        8,
+        16
+      ],
+      "redraw_rate": 0.0,
+      "target_nuclide": [
+        15,
+        31
+      ]
+    },
+    {
+      "mean_draws": 1.0,
+      "n_events": 2000,
+      "partition_failure": 0,
+      "projectile": [
+        8,
+        16
+      ],
+      "redraw_rate": 0.0,
+      "target_nuclide": [
+        20,
+        40
+      ]
+    }
+  ],
+  "cons6_e_per_u_mev": 250.0,
+  "cons6_seed": "61 + Z_P",
+  "evt4": [
+    {
+      "e_per_u_mev": 200.0,
+      "mean_mev_c_per_removed_nucleon": -29.726246984091986,
+      "n_events": 1024,
+      "projectile": [
+        6,
+        12
+      ],
+      "reference_mev_c": -8.0,
+      "sd_mev_c_per_removed_nucleon": 88.60559041689774,
+      "target_element": "O"
+    },
+    {
+      "e_per_u_mev": 300.0,
+      "mean_mev_c_per_removed_nucleon": -49.229381872797696,
+      "n_events": 3000,
+      "projectile": [
+        6,
+        12
+      ],
+      "reference_mev_c": -8.0,
+      "sd_mev_c_per_removed_nucleon": 113.85501601641813,
+      "target_element": "H"
+    },
+    {
+      "e_per_u_mev": 300.0,
+      "mean_mev_c_per_removed_nucleon": -23.469359285745018,
+      "n_events": 3000,
+      "projectile": [
+        8,
+        16
+      ],
+      "reference_mev_c": -8.0,
+      "sd_mev_c_per_removed_nucleon": 91.30427987527361,
+      "target_element": "C"
+    },
+    {
+      "e_per_u_mev": 150.0,
+      "mean_mev_c_per_removed_nucleon": -41.45684986766058,
+      "n_events": 521,
+      "projectile": [
+        2,
+        4
+      ],
+      "reference_mev_c": -8.0,
+      "sd_mev_c_per_removed_nucleon": 85.91756519343178,
+      "target_element": "O"
+    }
+  ],
+  "evt4_seed": 41,
+  "module_sha256": {
+    "src/ionmc/nuclear/ion_events.py": "14dfc6bcdfc366edb4f33388ef818c5ef89119f9d98aa2d1d436510c2a3d9f05"
+  },
+  "note": "Synthetic table fixture; not a clinical claim.",
+  "rows": "EVT-4 (report-only), CONS-6 rates (recorded)"
+}

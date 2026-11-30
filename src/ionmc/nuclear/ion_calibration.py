@@ -80,7 +80,7 @@ class DataPoint:
     e_per_u: float
     sigma_mb: float
     delta_mb: float
-    source: str
+    dataset_id: str
 
 
 def channel_node(zp: int, ap: int, zt: int, at: int, e: float, ame: Ame) -> NodeChannels:
@@ -316,7 +316,7 @@ def derive_calibration(
                 model = f * w * sig_rm
                 tol = max(2.0 * p.delta_mb, 0.10 * p.sigma_mb)
                 plist.append(
-                    {"family": fam, "group": gk, "source": p.source, "e_per_u": p.e_per_u,
+                    {"family": fam, "group": gk, "source": p.dataset_id, "e_per_u": p.e_per_u,
                      "sigma_data_mb": p.sigma_mb, "delta_mb": p.delta_mb,
                      "sigma_uncalibrated_mb": w * sig_rm, "sigma_calibrated_mb": model,
                      "residual_mb": model - p.sigma_mb, "tolerance_mb": tol,

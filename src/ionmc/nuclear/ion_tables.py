@@ -131,11 +131,11 @@ class NuclearIonTable:
         u_channel: float,
         u_partition: float,
     ) -> tuple[int, tuple[int, int], tuple[int, ...]]:
-        """One interaction: draw the node (upper node with probability w, else the lower), then the
-        channel from that node's CDF and the partition candidate from the same node.  Returns
-        ``(node, (Z_F, A_F), (n, p, d, t, 3He, alpha))``.  A drawn channel must carry weights
-        summing to 1 (``NuclearTableStaleError`` otherwise).  The upper node is drawn with
-        probability ``w sigma_eff,k+1 / ((1 - w) sigma_eff,k + w sigma_eff,k+1)``; a zero-rate node
+        """One interaction: draw the node (rate-weighted: the upper node with probability
+        ``w sigma_eff,k+1 / sigma_rate`` (``sigma_rate = (1 - w) sigma_eff,k + w sigma_eff,k+1``),
+        else the lower), then the channel from that node's CDF and the partition candidate from
+        the same node.  Returns ``(node, (Z_F, A_F), (n, p, d, t, 3He, alpha))``.  A drawn channel
+        must carry weights summing to 1 (``NuclearTableStaleError`` otherwise).  A zero-rate node
         is never selected; at zero interpolated rate this raises (transport never calls it
         there)."""
         p, t = self._ix(zp, ap, element)

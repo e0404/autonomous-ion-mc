@@ -49,6 +49,15 @@ def _ion(species_id: int, projectile: Projectile) -> Species:
     return Species(species_id, projectile.name, True, projectile)
 
 
+def _fragment(species_id: int, projectile: Projectile) -> Species:
+    """An appended fragment species (V3-009, decision 0047 section 8): registered but NOT in the
+    default ``transported`` set (``transported_ids``, the default channel species row, the
+    capability report), so that every nuclear-off run stays bitwise identical to V3-006/V3-007.
+    The ion + nuclear contract lift adds ``fragment_species()`` to the transported species and the
+    channel plan for ion + nuclear runs only (the 0045 rule that appends the deuteron)."""
+    return Species(species_id, projectile.name, False, projectile)
+
+
 # Append-only. Never reorder or reuse an id; append new ions at the end of the ion block.
 _ION_ENTRIES: tuple[Species, ...] = (
     _ion(0, PROTON),
@@ -59,7 +68,7 @@ _ION_ENTRIES: tuple[Species, ...] = (
     _ion(5, CARBON12),
     _ion(6, OXYGEN16),
     # V3-009 (decision 0047 section 8): appended fragment species, ids 7..
-    *(_ion(7 + i, p) for i, p in enumerate(FRAGMENT_PROJECTILES)),
+    *(_fragment(7 + i, p) for i, p in enumerate(FRAGMENT_PROJECTILES)),
 )
 _PSEUDO_ENTRIES: tuple[Species, ...] = (Species(PSEUDO_BASE, "nuclear_local", False),)
 
@@ -98,6 +107,11 @@ def species_of_projectile(projectile: Projectile) -> Species:
     if s is None or s.projectile != projectile:
         raise ValueError(f"projectile {projectile.name!r} is not in the species registry")
     return s
+
+
+def fragment_species() -> tuple[Species, ...]:
+    """The appended Li...O fragment species (ids >= 7), for ion + nuclear runs only."""
+    return tuple(s for s in REGISTRY if s.projectile is not None and s.id >= 7)
 
 
 def transported_ids() -> tuple[int, ...]:

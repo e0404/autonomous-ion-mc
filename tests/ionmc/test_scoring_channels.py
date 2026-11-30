@@ -68,14 +68,6 @@ def _with(cfg: SimulationConfig, *tallies: TallyRequest, **kw: Any) -> Simulatio
     return replace(cfg, tallies=tuple(tallies), **kw)
 
 
-from ionmc.physics.projectiles import FRAGMENT_PROJECTILES  # noqa: E402
-
-_APPENDED = [
-    type("S", (), {"id": 7 + i, "name": p.name})() for i, p in enumerate(FRAGMENT_PROJECTILES)
-]
-_APPENDED_NAMES = {p.name for p in FRAGMENT_PROJECTILES}
-
-
 def _req(name: str, quantity: str, **kw: Any) -> TallyRequest:
     return TallyRequest(name, "dose", quantity, **kw)  # type: ignore[arg-type]
 
@@ -92,14 +84,15 @@ def test_registry_ids_are_frozen_and_append_only() -> None:
         (4, "alpha"),
         (5, "carbon12"),
         (6, "oxygen16"),
-        *((p.id, p.name) for p in _APPENDED),  # V3-009 S2c append (species-support.json)
     ]
     assert species_by_name("nuclear_local").transported is False
     assert species_by_name("nuclear_local").id == 64 < N_SPECIES_SLOTS
     assert species_by_id(0).name == "proton"
-    assert transported_ids() == tuple(range(7 + len(_APPENDED)))
+    assert transported_ids() == (0, 1, 2, 3, 4, 5, 6)
     with pytest.raises(ValueError):
-        species_by_name("neon20")  # not in the registry
+        species_by_name(
+            "neon20"
+        )  # not in the registry (nitrogen14 is appended by V3-009 S2c, non-transported)
     assert species_of_projectile(PROTON).id == 0
 
 
@@ -668,7 +661,7 @@ def test_capability_report_is_species_aware() -> None:
     for s in REGISTRY:
         if s.transported:
             assert (s.name in det) != (s.name in unsupported), s.name
-    assert unsupported == {"deuteron", "triton", "helium3"} | _APPENDED_NAMES
+    assert unsupported == {"deuteron", "triton", "helium3"}
     assert det["proton"]["energy_domain"]["unit"].startswith("MeV")
     assert "supported" in det["proton"]["nuclear"]
     for proj in ION_PROJECTILES:
@@ -742,11 +735,7 @@ def test_capability_report_sections_agree(nuclear: bool) -> None:
     # unsupported species: every transported non-source species, and its secondary status is
     # the one of species_roles (deuteron is producible with nuclear=True, never unproducible)
     unsupported = {u["species"]: u for u in cap["unsupported_species"]}
-    assert (
-        set(unsupported)
-        == transported - set(names)
-        == {"deuteron", "triton", "helium3"} | _APPENDED_NAMES
-    )
+    assert set(unsupported) == transported - set(names) == {"deuteron", "triton", "helium3"}
     for name, u in unsupported.items():
         assert u["as_source"].startswith("not supported")
         producible_here = name in roles["producible_secondary"]
