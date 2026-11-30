@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -33,7 +34,6 @@ CASES = [
 
 
 REPO = Path(__file__).resolve().parents[4]
-COMPUTED_AT_HEAD = "3e4c9016"
 GATE = "every one of the 12 values within 10 % relative -> PASS; otherwise FAIL"
 REPRODUCTION = (
     "verified at the committing HEAD by "
@@ -45,6 +45,19 @@ REPRODUCTION = (
 def load_ame() -> dict:
     path = cache.verify("ame2020-mass", cache.resolve_cache_dir())
     return ame.load_ame2020(Path(path).read_text())
+
+
+def _git(*args: str) -> str:
+    return subprocess.run(
+        ["git", *args], cwd=REPO, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def _provenance() -> tuple[str, str]:
+    """(HEAD sha, tree id of src/ionmc at HEAD); refuses to run on a dirty src/ionmc."""
+    if _git("status", "--porcelain", "--", "src/ionmc"):
+        raise SystemExit("refusing to run: src/ionmc has uncommitted changes (commit first)")
+    return _git("rev-parse", "HEAD"), _git("rev-parse", "HEAD:src/ionmc")
 
 
 def _sha(rel: str) -> str:
@@ -86,10 +99,12 @@ def build_record(table: dict) -> dict:
         return float(c.sigma_mb[(c.za[:, 0] == z) & (c.za[:, 1] == a)].sum())
 
     ks = range(1, 9)
+    head, tree = _provenance()
     man = cache.read_manifest("ame2020-mass", cache.resolve_cache_dir())
     return {
         "date": "2026-11-30",
-        "computed_at_head": COMPUTED_AT_HEAD,
+        "computed_at_head": head,
+        "src_ionmc_tree": tree,
         "module_sha256": _sha("src/ionmc/nuclear/ion_partition.py"),
         "ion_xs_sha256": _sha("src/ionmc/nuclear/ion_xs.py"),
         "ame2020_source": {"id": "ame2020-mass", "sha256": man["sha256"]},

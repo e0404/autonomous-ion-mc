@@ -2,8 +2,10 @@
 python/numpy.
 
 Given a projectile (Z_P, A_P), a target (Z_T, A_T) and E [MeV/u], ``nucfrg2_channels`` returns the
-fragment channels (Z_F, A_F) with cross sections [mb] and, per channel, two integer particle
-partitions (n, p, d, t, 3He, alpha) of the removed nucleons (exact Z and A conservation).  The
+fragment channels (Z_F, A_F) with cross sections [mb] and, per channel, up to four integer particle
+partitions (n, p, d, t, 3He, alpha) of the removed nucleons (the two eq.(23) branches times floor
+and ceil of the branch-mean abraded nucleon number, weights summing to 1; exact Z and A
+conservation for every candidate).  The
 equations are cited as "TP-3533 eq.(n)"; the full transcription and its independent re-reading
 (54/54 agree) are committed in ``validation/results/nuclear/v3-009/nucfrg2-equations.md``.  Cross
 sections are the printed-table quantities, i.e. WITHOUT the unitarity factor N_R of eq.(60)
@@ -119,9 +121,10 @@ class ChannelTable:
 
     ``za`` [C,2] final heavy fragment (Z_F, A_F) ((0, 0) = full disintegration); ``origin_za`` the
     pre-decay (Z_F, A_F); ``delta_a`` [C] the Delta A bin; ``rule_factor`` [C] the eq.(31) factor
-    (1/2.6, 1.25 or 1) already contained in ``sigma_mb``; ``partition_counts`` [C,2,6] (n, p, d, t,
-    3He, alpha) of the two candidates with weights ``partition_w`` [C,2]; ``sigma_da_mb`` maps
-    Delta A -> sigma [mb] (after the unbound shift, before the eq.(31) factors).
+    (1/2.6, 1.25 or 1) already contained in ``sigma_mb``; ``partition_counts`` [C,4,6] (n, p, d, t,
+    3He, alpha) of the branch-mixture candidates with weights ``partition_w`` [C,4] (sum 1);
+    ``sigma_da_mb`` maps Delta A -> sigma [mb] (before the unbound removal and the eq.(31) factors;
+    ``sigma_da_branches_mb`` has the two eq.(23) branches).
     """
 
     za: NDArray[np.int64]
@@ -429,8 +432,9 @@ def fragment_masses(
     za: NDArray[np.int64], counts: NDArray[np.int64], w: NDArray[np.float64]
 ) -> NDArray[np.float64]:
     """Mass number carried by each channel: A_F plus every emitted n, p, d, t, 3He, alpha
-    (candidate-weighted).  Equals A_P by conservation; computed from the multiplicities."""
-    per = counts @ np.array([1, 1, 2, 3, 3, 4], dtype=np.int64)  # [C, 2]
+    (candidate-weighted over the [C, N_CAND] mixture); equals A_P by conservation, computed from
+    the multiplicities."""
+    per = counts @ np.array([1, 1, 2, 3, 3, 4], dtype=np.int64)  # [C, N_CAND]
     return np.asarray(za[:, 1] + (per * w).sum(axis=1), dtype=np.float64)
 
 

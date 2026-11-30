@@ -10,7 +10,8 @@ Implemented deviations and engineering choices (module `src/ionmc/nuclear/ion_pa
 - ENG: radii r_j = 1.29 sqrt(r_rms^2 - 0.84^2); hydrogen target r_T = 1.29 r_rms; r_P = r_T on the r_P > r_T branch;
   non-relativistic c.m. energy; E_tot(r) = E_i - 5 Delta A(r) exact per r; r-grid and annulus-to-bin assignment;
   branch-wise E_x (eq.23: cross sections of the E_x = E'_x and E_x = 0 branches averaged, S2b fix 1); Rudstam normalisation over the feasible Z_F; unbound fractions (A = 5, 8, 9) applied after the split and
-  the eq.(31) rules, AME-unbound nuclides decayed, AME-bound removed share dropped; partition ordering and two candidates per channel.
+  the eq.(31) rules, AME-unbound nuclides decayed, AME-bound removed share dropped; partition ordering; up to four candidates per channel (the two eq.(23) branches, each with its own
+  channel-mean abraded nucleon number, floor/ceil with linear weights, mixture weights sigma_b/(sigma_1 + sigma_0)).
 
 # Part 1: transcription (nucfrg2-transcription.md, verbatim)
 

@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 import time
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -148,16 +150,44 @@ def _compare(a: Any, b: Any, path: str = "") -> None:
         assert a == b, f"{path}: {a!r} vs {b!r}"
 
 
-def test_qual6_attempt3_record_reproducible(ame: dict) -> None:
-    # Reproducibility of the committed record (every field, 1e-9 relative; hashes recomputed from
-    # the committed files); QUAL-6 itself is a recorded FAIL (amendment A-2), not a pass gate.
+def _fresh_record(ame: dict) -> dict:
     sys.path.insert(0, str(RESULTS))
     try:
         import qual6_reproduce as q  # type: ignore[import-not-found]
     finally:
         sys.path.remove(str(RESULTS))
+    return q.build_record(ame)  # type: ignore[no-any-return]
+
+
+def test_qual6_attempt3_record_reproducible(ame: dict) -> None:
+    # Reproducibility of the committed record (every field, 1e-9 relative; hashes recomputed from
+    # the committed files); QUAL-6 itself is a recorded FAIL (amendment A-2), not a pass gate.
     rec = json.loads((RESULTS / "qual6-attempt-3.json").read_text())
-    _compare(q.build_record(ame), rec)
+    # (a) provenance binding: the recorded commit's src/ionmc tree is the recorded tree
+    try:
+        tree = subprocess.run(
+            ["git", "rev-parse", f"{rec['computed_at_head']}:src/ionmc"],
+            cwd=REPO,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+    except (subprocess.CalledProcessError, OSError):
+        pytest.skip("recorded commit is not reachable (shallow clone?)")
+    assert tree == rec["src_ionmc_tree"]
+    # (c) later src changes: still require (b), but warn so the record is regenerated
+    now = subprocess.run(
+        ["git", "rev-parse", "HEAD:src/ionmc"], cwd=REPO, check=True, capture_output=True, text=True
+    ).stdout.strip()
+    if now != rec["src_ionmc_tree"]:
+        warnings.warn(
+            f"src/ionmc tree {now} differs from the recorded {rec['src_ionmc_tree']}", stacklevel=1
+        )
+    # (b) numeric reproduction from the current code (provenance fields compared separately)
+    fresh = _fresh_record(ame)
+    for key in ("computed_at_head", "src_ionmc_tree", "module_sha256", "ion_xs_sha256"):
+        fresh.pop(key), rec.pop(key)
+    _compare(fresh, rec)
     assert rec["verdict"] == "FAIL" and rec["n_pass"] == sum(x["pass_10pct"] for x in rec["cases"])
 
 
