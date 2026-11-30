@@ -1,8 +1,8 @@
 # 0047 — Nuclear reactions and projectile fragmentation of 4He, 12C and 16O with transported secondary ions, distal fragment dose and mixed-field LET (python reference backend)
 
 - Status: Accepted (frozen with plan `validation/plans/v3-009-acceptance.md`, 2026-11-30). The frozen text is the S0
-  fix 2 commit (before any result): §1, §6, §9, §10, §14 and the limitations were revised by S0 fix 1 (Codex
-  REVIEW-1bf94046 on 87ec5487), §6, §14 and the limitations again by S0 fix 2 (Codex REVIEW-d852aff8 on 53d8ac00),
+  fix 3 commit (before any result): §1, §6, §9, §10, §14 and the limitations were revised by S0 fix 1 (Codex
+  REVIEW-1bf94046 on 87ec5487), §6, §14 and the limitations again by S0 fix 2 (Codex REVIEW-d852aff8 on 53d8ac00) and §6, §14 and limitation 3\n  by S0 fix 3 (Codex REVIEW-1a02f206 on c58d9817),
   without history notes (plan Status records the changes). Later changes are dated amendments; earlier
   text is kept. Not a clinical claim.
 - Task: V3-009. Base: `v3/develop` 7ecce78a (V3-007, decision 0046) plus the housekeeping commits a31f3558 and
@@ -140,21 +140,27 @@ per-event energy imbalance with inclusive sampling.
   secondary protons are a new capability not provided by 0041 (`reference.py:1110-1112`), and d and t produced by the
   event model are treated the same way. The reference.py:1043 energy guard applies to the primary proton only; a
   fragment proton above 250 MeV is not refused, it is counted in `secondary_proton_above_250` (explicit rule).
-  Bound (always reported; ENG): per run and per species s ∈ {p, d, t}: (i) the energy fraction f_s carried by s at
-  creation; (ii) the first-order missed-interaction probability bound P_s = Σ_tracks σ_R,s(E)·n·ℓ per primary and its
-  energy-weighted form M_s = Σ_tracks E·σ_R,s(E)·n·ℓ / E_initial, summed over every element of the material and every
-  energy along the track (no energy cap). The bound's cross sections are the Tripathi formulas for every supported
-  element (H, C, N, O, P, Ca): proton = TP-3621 universal form with the proton rule D = 2.05 (TP-3621 p.2; the bound's
-  convention; the TP-1999 proton variant is noted and not used); deuteron = the TP-1999 eq. (11) rule; triton = the
-  deuteron rule (ENG; no TP triton rule is used; limitation). They are built with the S2 tables (rows QUAL-1, CAP-7).
-  The 0041 proton tables are not used for the bound; the 0041 σ_R stays what primary-proton transport uses, unchanged.
-  **The EM-only treatment of p, d, t is an always-declared approximation of every accepted ion + nuclear run, not a
-  per-case support criterion:** M_p, M_d, M_t and M = M_p + M_d + M_t are persisted per run (result nuclear block and
-  capability report; field names fixed in S4/S5). Pre-registered grading rule (S8b grading script, mechanical): at a
-  main-set case with M > 2 % (a tenth of the DIST tolerance), rows DIST and BUILD-Z are graded normally but their
-  verdicts carry the flag "approximation-dominant", and the ledger claim for that (ion, energy) is downgraded to
-  "theory-only for the distal fragment field" (a limitation record, not an amendment). No run is refused by M;
-  fail-closed is the support matrix of §14, enforced before transport.
+  **Omitted-interaction estimate (declared diagnostic; ENG).** M is the first-order omitted-interaction ESTIMATE of the
+  EM-only Z = 1 secondaries. It is explicitly NOT an error bound and NOT a validated uncertainty. Per run and species
+  s ∈ {p, d, t}: f_s = energy fraction carried by s at creation, and
+  M_s = Σ_tracks of s (E_track / E_0) · (1 − exp(−∫ Σ_i n_i κ σ_R,s,i(E) dl)), E_0 = the run's initial energy, summed
+  over every element i of the material and every energy along the track (no energy cap); M = M_p + M_d + M_t.
+  Construction: envelope factor κ = 1.3 on every σ_R (ENG; above the 5–10 % scatter of the Tripathi parameterisation,
+  `docs/research/nuclear-physics.md:16,86` [M]); σ_R clamped at ≥ 0; proton = TP-3621 universal form with the proton
+  rule D = 2.05 (TP-3621 p.2; the TP-1999 proton variant is noted and not used); deuteron = TP-1999 eq. (11) rule;
+  triton = max(deuteron rule, 3He rule of TP-1999 eq. (12)) (conservative, ENG; TP-1999 has no triton rule), for
+  every supported element (H, C, N, O, P, Ca). These σ_R are built with the S2 tables, κ is recorded in the table
+  sidecar and in the result bundle, and the persisted fields carry the suffix `_estimate` (M_p_estimate, M_d_estimate,
+  M_t_estimate, M_estimate; result nuclear block and capability report; exact names fixed in S4/S5). The 0041 proton
+  tables are not used here; the 0041 σ_R stays what primary-proton transport uses, unchanged.
+  **The evidence classification never rests on M.** The EM-only treatment of p, d, t is an always-declared
+  approximation of every accepted ion + nuclear run, not a support criterion. The gating rows (ATT, BUILD-Z, DIST,
+  LAT-FRAG, THIN, TD-FULL-N) are graded against TOPAS exactly as frozen, and M is reported next to every graded row.
+  2 % is a REPORTING threshold: at a main-set case with M > 2 %, the S8b grading script adds the flag
+  "approximation-dominant" to the DIST and BUILD-Z verdicts and downgrades the ledger claim for that (ion, energy) to
+  "theory-only for the distal fragment field" (a limitation record, not an amendment). The rule acts in the
+  conservative direction only: an underestimated M cannot upgrade any claim, because no claim is ever raised by a small
+  M. No run is refused by M; fail-closed is the support matrix of §14, enforced before transport.
 - A fragment whose (species, E/A) lies outside the `bethe-ionmc-v2` domain is not transported and not deposited: its
   kinetic energy goes to the additive balance term `fragment_above_domain_energy` (§9), the fragment is dropped and
   the counter `fragment_above_domain` increments. An evidence run fails closed if the count exceeds 1e-4·N or the
@@ -232,7 +238,8 @@ outside the windows or on a warp backend fail closed (`UnsupportedCombinationErr
 the plan use water; runs on tissue compositions are accepted and reported with `evidence_class = "theory-only"` in
 the capability report (0045 contract) and a documented limitation, the 0043 pattern for non-water materials (ENG:
 the field is new). No evidence is claimed for tissue. The matrix is enforced before transport (row CAP-5); the EM-only
-Z = 1 approximation (§6) is declared for every accepted run and never refuses one.
+Z = 1 approximation (§6) is declared for every accepted run and never refuses one; its omitted-interaction estimate M is a diagnostic, never a
+support or evidence criterion.
 
 ## Rejected alternatives (summary)
 
@@ -249,10 +256,10 @@ Z = 1 approximation (§6) is declared for every accepted run and never refuses o
    self-consistency plus a report-only curve.
 2. THIN compares our partials with TOPAS QMD partials, which themselves deviate from data by 10–30 % [M, R:202-206];
    THIN gates only Z_P − 1 and Z_P − 2.
-3. Every Z = 1 secondary (p, d, t) is transported EM-only (§6); per case the energy fractions f_p, f_d, f_t and the
-   missed-interaction bounds P_s, M_s (Tripathi σ_R for every supported element, no energy cap, §6) are persisted for
-   every run; a main-set case with M > 2 % has DIST/BUILD-Z flagged "approximation-dominant" and its distal-fragment
-   claim is theory-only. The triton σ_R of the bound uses the deuteron rule (ENG).
+3. Every Z = 1 secondary (p, d, t) is transported EM-only (§6). The omitted-interaction estimate M (κ = 1.3 envelope,
+   Tripathi σ_R for every supported element, no energy cap; triton = max(deuteron, 3He rule), ENG) is a declared
+   diagnostic, not an error bound or a validated uncertainty. It is persisted for every run and reported beside every
+   graded row; M > 2 % only adds the "approximation-dominant" flag and the theory-only distal-fragment downgrade.
    Tissue-element runs carry no evidence: they are accepted and reported as `evidence_class = "theory-only"` (§14).
 4. Target fragments are local (0041 disposition); large-angle Z = 1 production from the target is not transported.
 5. Kinematic and Sihver constants were not verified at primary sources at S0; they are S1 verification rows.

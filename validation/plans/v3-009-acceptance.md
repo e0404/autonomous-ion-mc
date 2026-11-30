@@ -30,7 +30,7 @@ ledger notes say so.
 
 1. Physics: Tripathi σ_R (+ light-system branch), partial tables per (projectile, element, E/A) normalised to σ_R,
    exclusive event model with exact Z/A conservation, Goldhaber/Van Bibber kinematics (constants VERIFY), fragments
-   transported with true (Z, A), Z ≥ 2 re-interaction to generation 3, Z = 1 secondaries (p, d, t) EM-only as an always-declared approximation with persisted bounds M_p, M_d, M_t (0047
+   transported with true (Z, A), Z ≥ 2 re-interaction to generation 3, Z = 1 secondaries (p, d, t) EM-only as an always-declared approximation with persisted omitted-interaction estimates (not bounds) M_p, M_d, M_t (0047
    §2–§6).
 2. Stopping `bethe-ionmc-v2` (0047 §7); species appends (§8); balance columns and counter block order (§9); stack
    bound Σ Z ≤ Z_P (§10); LET per-species water rows (§11); registry and roles (§12); schema 1.2 and influence
@@ -155,7 +155,7 @@ feature disabled or report-only by dated amendment)**
 
 | Row | What | Pass iff | Tier |
 |---|---|---|---|
-| QUAL-1 | σ_R reproduction against an independent implementation (test-local formula transcription) at 26 (projectile, target, E) points incl. 12C 200 MeV/u + H/O, p, d, t on H and O, and p on Ca (the §6 bound convention) | rel. diff ≤ 1e-10 | CI |
+| QUAL-1 | σ_R reproduction against an independent implementation (test-local formula transcription) at 26 (projectile, target, E) points incl. 12C 200 MeV/u + H/O, p, d, t on H and O, and p on Ca (the §6 estimate convention); for the p/d/t σ_R of the estimate: finite and ≥ 0 at every node of the support-matrix energy grid and at interpolated energies between nodes (monotone-interpolation check; no negative or NaN value at any interpolated energy) | rel. diff ≤ 1e-10 | CI |
 | QUAL-2 | Σ channels = σ_R per grid node | ≤ 1e-12 rel. | CI |
 | QUAL-3 | every channel and partition entry conserves Z and A | exact | CI |
 | QUAL-4 | table id = sha256 of canonical sidecar; loader refuses a tampered npz | exact / refusal | CI |
@@ -186,7 +186,7 @@ feature disabled or report-only by dated amendment)**
 | CAP-4 | `bethe-ionmc-v1`, `icru90-water-v1`, `nist-pstar-astar-water-2005` with ion nuclear | refused | CI |
 | CAP-5 | support matrix (0047 §14), enforced before transport: (a) water and a tissue composition of H, C, N, O, P, Ca accepted with `evidence_class` "evidence" (water) / "theory-only" (tissue) in the capability report; (b) an element outside {H, C, N, O, P, Ca} refused; (c) 16O at 99 MeV/u refused; (d) a warp backend with ion nuclear refused | as stated | CI |
 | CAP-6 | `producible(projectile, nuclear=True)` per projectile; nuclear-off unchanged | exact sets | CI |
-| CAP-7 | Z = 1 bound sweep: every accepted (projectile, material, E) of the support matrix (energy grid over each window; water and each tissue element H, C, N, O, P, Ca) with a synthetic track yields finite, defined M_p, M_d, M_t; the integrand σ_R,s(element, E) is finite for s ∈ {p, d, t}, every element and every E from the transport floor to the highest secondary energy of the window | finite, no exception | CI |
+| CAP-7 | Z = 1 estimate sweep: every accepted (projectile, material, E) of the support matrix (energy grid over each window; water and each tissue element H, C, N, O, P, Ca) with a synthetic track yields M_p_estimate, M_d_estimate, M_t_estimate that are finite and ≥ 0 and use κ = 1.3 read from the table sidecar (not hard-coded a second time); the integrand κ σ_R,s(element, E) is finite and ≥ 0 for s ∈ {p, d, t}, every element and every E from the transport floor to the highest secondary energy of the window | finite, ≥ 0, κ from sidecar, no exception | CI |
 
 **LET**
 
@@ -208,7 +208,7 @@ feature disabled or report-only by dated amendment)**
 | PER-12 | schema 1.2 round-trip; 1.0/1.1 still read; 1.3 refused | exact | CI |
 | MEM-9 | influence payload `8·G·B·V_inf·n_sp` (n_sp = 16): measured ≤ estimate ≤ 1.5 × measured | bounds | LV |
 | PROF-1 | where the python ion step spends its time (cProfile, O 400, 50 histories) | recorded | LV *report* |
-| SR-1 | per run and per Z = 1 secondary s ∈ {p, d, t}: (i) energy fraction f_s; (ii) bounds P_s = Σ σ_R,s·n·ℓ and M_s with the Tripathi bound convention of 0047 §6 (every supported element, no energy cap); M_p, M_d, M_t, M persisted in the result nuclear block and the capability report | recorded for every accepted run; mechanical grading rule (S8b script): a main-set case with M > 2 % has its DIST and BUILD-Z verdicts flagged "approximation-dominant" and the ledger claim for that (ion, energy) downgraded to "theory-only for the distal fragment field" (limitation record, not an amendment); no run is refused by M | LV |
+| SR-1 | per run and per Z = 1 secondary s ∈ {p, d, t}: (i) energy fraction f_s; (ii) the omitted-interaction ESTIMATE M_s of 0047 §6 (κ = 1.3 envelope; not an error bound, not a validated uncertainty); M_p, M_d, M_t, M persisted with the suffix `_estimate` and κ in the result nuclear block and the capability report | recorded for every accepted run and reported next to every graded row; the graded rows are judged against TOPAS exactly as frozen; reporting threshold (S8b script, conservative direction only): a main-set case with M > 2 % has its DIST and BUILD-Z verdicts flagged "approximation-dominant" and the ledger claim for that (ion, energy) downgraded to "theory-only for the distal fragment field" (limitation record, not an amendment); an underestimated M cannot upgrade any claim; no run is refused by M | LV |
 
 **Graded rows (TOPAS FULL reference; main then held-out; tolerance set per §B.4)**
 
@@ -281,5 +281,12 @@ Through the reference-data roles (`acquire_reference_data`, `assign_reference_da
   claim instead of a post-hoc unsupported declaration. (3) New row CAP-7 sweeps the support matrix and requires a
   finite, defined bound everywhere. Decision 0047 carries no history notes for these changes: its frozen text is the
   fix-2 commit.
+- 2026-11-30 (S0 fix 3, before any result; Codex REVIEW-1a02f206 on c58d9817): (1) M is redefined as the declared
+  first-order omitted-interaction ESTIMATE (not an error bound, not a validated uncertainty), with the κ = 1.3 envelope,
+  σ_R ≥ 0 clamp, triton = max(deuteron, 3He rule) and `_estimate` field names with κ persisted. (2) The evidence
+  classification never rests on M: gating rows are graded against TOPAS as frozen, M is reported beside them, and 2 % is
+  a reporting threshold that can only downgrade. (3) QUAL-1 adds nonnegativity, finiteness and interpolation checks of
+  the p/d/t σ_R on the full support-matrix grid, and CAP-7 requires a finite, nonnegative estimate with κ read from the
+  table sidecar. Decision 0047 carries no history notes for these changes: its frozen text is the fix-3 commit.
 
 Not a clinical claim.
