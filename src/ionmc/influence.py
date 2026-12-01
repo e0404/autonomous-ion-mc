@@ -552,7 +552,8 @@ class SpeciesInfluence:
     n_sp * tau * max_v composite[:, j]`` (each slice drops entries below ``tau`` times its own
     column maximum, which is at most the composite maximum).
     ``plan_dose`` / ``plan_uncertainty`` act on the composite; :meth:`plan_dose_by_species`
-    returns the 16 slice plan doses, which sum to ``plan_dose`` (to rounding, 1e-12)."""
+    returns the 16 slice plan doses, which sum to ``plan_dose`` to rounding (1e-12)
+    only at ``tau = 0``; at ``tau > 0`` the bound above applies."""
 
     composite: InfluenceMatrix
     slices: tuple[InfluenceMatrix, ...]

@@ -337,3 +337,31 @@ def test_per12_slice_energy_identity_tampers(patched: Any, tmp_path: Path, tau: 
 
     with pytest.raises(ResultFormatError):
         load(_mutate_arrays(b, tmp_path / "tot", total))
+
+
+def test_per12_coherent_slice_tamper_refused_by_slice_sum_reconciliation(
+    patched: Any, tmp_path: Path
+) -> None:
+    """tau > 0: one slice's discarded energy, in-grid energy and discarded fraction are changed
+    together, so its local identity (in_grid == kept + discarded, fraction == de / in_grid)
+    still holds; only the slice-sum vs composite in-grid reconciliation can refuse it."""
+    b = save(Simulation(_cfg(tau=0.5)).run(), tmp_path / "ok")
+    nm = _names(_doc(b))
+
+    def coherent(a: dict[str, Any], _d: dict[str, Any]) -> None:
+        for k in nm:
+            if not (k.startswith("discarded_energy_mev") and k != "discarded_energy_mev"):
+                continue
+            sfx = k[len("discarded_energy_mev") :]
+            de, ig = a[nm[k]], a[nm["in_grid_energy_mev" + sfx]]
+            df = a[nm["discarded_fraction" + sfx]]
+            j = np.flatnonzero((de > 0.0) & (ig > 0.0))
+            if j.size:
+                de[j[0]] *= 1.5
+                ig[j[0]] += 0.5 * de[j[0]] / 1.5
+                df[j[0]] = de[j[0]] / ig[j[0]]
+                return
+        raise AssertionError("no slice column with discarded energy")
+
+    with pytest.raises(ResultFormatError, match="in_grid_energy_mev do not sum to the composite"):
+        load(_mutate_arrays(b, tmp_path / "coh", coherent))

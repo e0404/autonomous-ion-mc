@@ -317,3 +317,33 @@ def test_doc1_schema_12_keys_documented() -> None:
     assert "`1.3`" in text  # the writer refuses unknown versions
     for page in ("workflow.md", "architecture/transport.md"):
         assert "SpeciesInfluence" in _page(page), page
+
+
+OBSOLETE_PHRASES = (
+    "an ion source with `nuclear=True` fails closed",
+    "fails closed for z >= 2",
+    "fails for Z >= 2",
+    "fails for Z ≥ 2",
+    "The ion models are electromagnetic only",
+    "Protons only: an ion source",
+    "all beamlet bundles are schema 1.1",
+    "every run emits schema 1.1",
+    "both are schema 1.1",
+    "The writer emits version `1.1` for every run",
+    "`nuclear=True` on a non-proton source",
+)
+
+
+def test_doc1_no_obsolete_ion_nuclear_or_schema_claims() -> None:
+    for path in sorted(DOCS.rglob("*.md")):
+        if "generated" in path.relative_to(DOCS).parts:
+            continue  # frozen decision copies keep their historical wording
+        text = path.read_text(encoding="utf-8")
+        for phrase in OBSOLETE_PHRASES:
+            assert phrase not in text, (str(path), phrase)
+
+
+def test_doc1_configuration_names_ion_nuclear_memory_multipliers() -> None:
+    text = _page("configuration/index.md")
+    assert "17 planes" in text and "8 B S 17" in text
+    assert "16 slices" in text and "8 G B V_inf 16" in text

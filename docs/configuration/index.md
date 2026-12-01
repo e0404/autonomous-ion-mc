@@ -136,9 +136,10 @@ balances, and no matrix).
 For a beamlet run, `[run] memory_budget_bytes` bounds the **accumulator payload** of the run, which is exactly these
 arrays and nothing else:
 
-1. the grid accumulators of all scoring grids, 8 bytes times `n_batches` times the voxels;
+1. the grid accumulators of all scoring grids, 8 bytes times `n_batches` times the voxels, times 17 planes for an
+   ion + nuclear run (the composite and 16 species slices: 8 B S 17);
 2. the influence accumulators, 8 bytes times G times `n_batches` times the influence-grid voxels (on the device for
-   Warp, on the host for python);
+   Warp, on the host for python), times 16 slices for an ion + nuclear run (8 G B V_inf 16);
 3. the per-history tally rows (8 bytes per float64 element) and counter rows (4 bytes per int32 element) held at one
    time: one launch chunk on the Warp backends, the whole history range on python;
 4. on warp-cuda only, the host copies of the current chunk's rows and of the current group's influence accumulators

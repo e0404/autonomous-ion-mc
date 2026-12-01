@@ -75,7 +75,7 @@ summary).
 
 - 2026-11-28, V3-007 merged as `7ecce78a` (PR #96; Codex REVIEW-01d32a15 at 09abacd2, VAL-20261128-223344-340E41,
   CI run 46197283354): beamlet-resolved transport, sparse dose influence matrices (CSC, lossless at tau = 0, discarded
-  accounting), per-beamlet uncertainty, persisted influence bundles (result schema 1.1, written for every run), spot
+  accounting), per-beamlet uncertainty, persisted influence bundles (result schema 1.1, written for every run until V3-009 S5, which writes schema 1.2), spot
   files, `ionmc run` beamlet reports, LV evidence at dc6c8809 and HR evidence at 7b79878d (five signed host-runner
   records); two driver failures preserved. M1 is NOT declared: proton nuclear transport runs on the python backend only
   (V3-005B deferred by the operator) and heavy-ion nuclear physics is not implemented (V3-009). The develop commit subject

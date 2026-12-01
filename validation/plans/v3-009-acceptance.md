@@ -760,5 +760,13 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   `_result_schema_1_2` constants. This pulls the S5c docs item forward; S5c keeps the CLI/report work and the remaining
   docs (cli.md, configuration). (3) minor: the `plan_dose_by_species` docstring is qualified (exact sum only at τ = 0).
   logged runs s5b-fix1 (LV tier with cache: 183 passed, 1 skipped) and s5b-fix1-ci (CI-like: 179 passed, 5 skipped); docs run s5b-docs (260 passed, 2 skipped); identities: per slice in_grid == kept + discarded at the 1.1 INF-7 tolerance for every tau, Σ slice in_grid == composite in_grid at 1e-12 of the composite maximum for every tau (tau-independent totals); kept/discarded sums are additive only at tau = 0 and are not asserted separately
+- 2026-12-01 (S5b fix 2, review REVIEW-cf8648a9a22d48b0b3307ba3dabdd63b on 1c010b33; three findings): (1) important:
+  residual stale docs claims fixed: `docs/architecture/transport.md` (~477, "ion sources electromagnetic-only" /
+  "nuclear=True fails for Z ≥ 2"), `docs/physics/em-transport.md` (~240, the same refusal), `docs/cli.md` (~129, "all
+  beamlet bundles are schema 1.1") and `docs/configuration/index.md` (~136, missing the 17-plane grid and 16-plane
+  influence memory multipliers). Negative docs assertions were added for the obsolete phrases. (2) minor: the
+  `SpeciesInfluence` class docstring is qualified (exact sum only at τ = 0). (3) minor: a coherent τ > 0 slice tamper
+  regression (discarded energy, in-grid energy and fraction changed together) that fails specifically on the
+  slice-sum-vs-composite reconciliation. logged runs s5b-fix2 (LV tier with cache: 57 passed; CI-like: 55 passed, 2 skipped) and s5b-docs2 (254 passed, 2 skipped; test_v3_006_docs.py 29 passed); the coherent tamper runs at tau = 0.5 (at 0.05 no slice discards in that configuration) and is refused with "in_grid_energy_mev do not sum to the composite"; 11 obsolete phrases asserted absent from docs/*.md (generated decision copies keep their historical wording); also fixed docs/getting-started/index.md and docs/development/program-plan.md legacy wording
 
 Not a clinical claim.

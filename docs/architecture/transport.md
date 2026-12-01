@@ -459,7 +459,7 @@ statuses are described in [stopping power](../physics/stopping-power.md).
 
 `PencilBeamSource` accepts the projectiles `PROTON`, `ALPHA` (4He), `CARBON12` and `OXYGEN16`;
 `ionmc.capabilities()["species_details"]` reports the matrix below (derived from the objects that
-enforce it). The ion models are electromagnetic only.
+enforce it). The ion stopping models are electromagnetic; nuclear interactions of an ion source are the separate ion + nuclear model (see "Nuclear interactions").
 
 | Species | Source energy domain [MeV/u] | Cutoff (default) |
 |---|---|---|
@@ -474,8 +474,11 @@ enforce it). The ion models are electromagnetic only.
   at least twice the table floor; `e_cut_mev` must stay at its default for an ion. Below the cutoff
   the remaining energy is deposited along the residual range (`continuous_residual_v1`, the ion
   default; see "End of range"), or locally with `end_of_range_model="point_v1"`.
-* **Nuclear interactions.** Protons only: an ion source with `nuclear=True` fails closed (nuclear
-  interactions, fragments and secondary ions are V3-009).
+* **Nuclear interactions.** Supported on the python backend only: a proton source (decision 0041) and, since
+  V3-009, an ion source with `nuclear=True` (ion + nuclear run: fragmentation and transported secondaries, registered
+  model `bethe-ionmc-v2`, decision 0047, schema 1.2). The tally modes other than `none` and the LET and lookup tallies
+  of an ion + nuclear run stay refused until V3-009 S6. Secondary protons and heavier Z = 1 secondaries are
+  transported with electromagnetic physics only.
 * **Multiple scattering.** The model is `differential_moliere`; for z >= 2 the ion's `f_dM` is
   obtained through the exact-Omega mapping of the ion state to a proton-equivalent state
   ([EM transport](../physics/em-transport.md)). The effective configuration records the status

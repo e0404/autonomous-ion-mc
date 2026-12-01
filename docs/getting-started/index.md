@@ -12,7 +12,8 @@ Python reference backend and the Warp CPU and CUDA backends. `ionmc.capabilities
 supported species with their energy domains, cutoff rule, nuclear support, multiple-scattering
 mapping, Lindhard-Sorensen option default and producible tallies. Protons are the default
 example below; ion sources (z >= 2) use the same API (`PencilBeamSource(ALPHA, ...)`), electromagnetic
-interactions only (no nuclear interactions, fragments or secondary ions).
+interactions by default; `nuclear=True` for an ion source is the python-backend ion + nuclear model (fragments and
+secondary ions, schema 1.2).
 
 ## Installation
 

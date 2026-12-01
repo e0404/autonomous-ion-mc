@@ -126,7 +126,7 @@ with the bundle written.
 The commands are the same for a beamlet source (`[source] type = "beamlets"`, see the
 [configuration reference](configuration/index.md#beamlet-sources)); the exit codes are unchanged. The bundle has
 `kind = "influence"` when the configuration has an `[influence]` table and `kind = "transport"` otherwise (a
-composite spot-list run); both are schema 1.1 ([format](results/format.md#schema-11-influence-bundles)).
+composite spot-list run); both are written as schema 1.2 ([format](results/format.md#schema-12-ion-nuclear-bundles); the influence blocks are those of [schema 1.1](results/format.md#schema-11-influence-bundles)).
 
 - `ionmc check` on a beamlet configuration prints the effective summary. When `[run] n_histories` is absent it is
   derived as the sum of the beamlet histories

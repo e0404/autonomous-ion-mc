@@ -237,8 +237,9 @@ engine's stepped `T_dM` up to 1 mm; the worst U5 deviation is 1.5e-3.
   the table sizes, axes, domain, sha256, the contract, the solver tolerances, the bracket
   constants and widths, the interpolation estimate and the table coverage (overall and per
   material).
-* **Not included.** Nuclear interactions, fragmentation and secondary ions (`nuclear=True` fails
-  closed for z >= 2). No validation statement is made here beyond the CI rows of the test suite
+* **Not included in this electromagnetic model.** Nuclear interactions, fragmentation and secondary ions are the
+  separate ion + nuclear model of V3-009 (python backend, `nuclear=True`, decision 0047), which this page does not
+  describe. No validation statement is made here beyond the CI rows of the test suite
   (`tests/ionmc/test_v3_008_rows_ci.py`).
 
 ## Sources and units
