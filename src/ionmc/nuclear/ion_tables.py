@@ -223,6 +223,11 @@ class NuclearIonTable:
             pin = DATASETS.get(sid)
             if pin is None or pin.sha256 != rec["sha256"]:
                 raise NuclearTablePinError(f"nuclear-ion table {table_id}: source {sid} pin")
+            for fld in ("version", "role"):  # the builder writes these from DATASETS[sid]
+                if rec[fld] != getattr(pin, fld):
+                    raise NuclearTableStaleError(
+                        f"nuclear-ion table {table_id}: source {sid} {fld} differs from registry"
+                    )
         if info.get("schema") != SCHEMA or info.get("builder_version") != BUILDER_VERSION:
             raise NuclearTableStaleError(
                 f"nuclear-ion table {table_id}: format mismatch (schema {info.get('schema')!r}, "

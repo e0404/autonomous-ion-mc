@@ -224,6 +224,8 @@ def test_source_set_is_enforced_exactly(good: tuple[Any, Any, Path]) -> None:
         ("srcextra", _src(lambda s: s.update(bogus=dict(s[first]))), "unknown id.*bogus"),
         ("srctype", _src(lambda s: s[first].update(version=3)), "version is not a non-empty"),
         ("srcrole", _src(lambda s: s[first].update(role="")), "role is not a non-empty"),
+        ("srcver", _src(lambda s: s[first].update(version="other version")), "version differs"),
+        ("srcrel", _src(lambda s: s[first].update(role="evaluation")), "role differs"),
         ("srcsha", _src(lambda s: s[first].update(sha256="xyz")), "64-hex"),
         ("srckeys", _src(lambda s: s[first].update(note="x")), "exactly sha256"),
     ]

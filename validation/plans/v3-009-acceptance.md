@@ -819,5 +819,11 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   `--strict` for `nuclear-ion` and ignored them, and `nuclear-ion` was undocumented; these options are now refused and
   the target is documented. `src/ionmc/nuclear/ion_tables.py` is a bound module of the S3a records, so the records are
   regenerated at the clean fix commit in a follow-up commit (two-step binding). logged runs s5c-fix2 (CI-like: 117 passed, 23 skipped; cli12 alone 13 passed), s5c-loader2 (LV tier: 115 passed + the expected record-binding failure before regeneration) and s5c-loader2-ci (97 passed, 18 skipped + the same expected failure); test helpers updated: tests/ionmc/test_v3_009_ion_table.py `_write` pins the complete SOURCE_IDS set; the order-dependent bare import in test_tally_and_influence_refusal_reason replaced by an importlib load (passes alone).
+- 2026-12-01 (S5c fix 3, review REVIEW-9dd23451942347f18ed10bdf556c952d on 1c5b78df; one finding): the loader compared
+  only the sha256 of each source record with the registry; version and role were only required to be non-empty, so a
+  resealed sidecar could replace a canonical version or relabel a calibration/construction source as evaluation. Fixed:
+  sha256, version and role are compared against the registry, with tests using valid-but-wrong strings.
+  `src/ionmc/nuclear/ion_tables.py` is a bound module, so the S3a records are regenerated again at the clean fix commit
+  (two-step binding). logged runs s5c-loader3 (LV tier: 41 passed + the expected record-binding failure before regeneration) and s5c-loader3-ci (27 passed, 14 skipped + the same); sha256 (NuclearTablePinError), version and role (NuclearTableStaleError naming the source and the field) are compared against DATASETS[sid], the registry the builder reads; the full table ca653279 still loads.
 
 Not a clinical claim.
