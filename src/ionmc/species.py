@@ -119,6 +119,20 @@ def transported_ids() -> tuple[int, ...]:
     return tuple(s.id for s in REGISTRY if s.transported)
 
 
+def ion_nuclear_species(projectile: Projectile) -> tuple[Species, ...]:
+    """Transported species of an ion + nuclear run (decision 0047 section 8), in id order: the
+    primary and every registered species with ``Z <= Z_P`` and ``A <= A_P`` (the products of
+    Z- and A-conserving events), including the Z = 1 secondaries (p, d, t) and the appended
+    fragment species (ids >= 7)."""
+    return tuple(
+        s
+        for s in REGISTRY
+        if s.projectile is not None
+        and s.projectile.z <= projectile.z
+        and s.projectile.a <= projectile.a
+    )
+
+
 def producible(projectile: Projectile, nuclear: bool = False) -> frozenset[tuple[str, str]]:
     """Engine capability: the ``(species name, generation)`` pairs the engine can create from a
     source of ``projectile``. Without nuclear interactions (V3-004): the source projectile as a
@@ -131,6 +145,16 @@ def producible(projectile: Projectile, nuclear: bool = False) -> frozenset[tuple
     base = {(species_of_projectile(projectile).name, "primary")}
     if not nuclear:
         return frozenset(base)
+    if projectile.z >= 2:  # ion + nuclear (V3-009, decision 0047 section 8)
+        return frozenset(
+            base
+            | {
+                (s.name, "secondary")
+                for s in ion_nuclear_species(projectile)
+                if s.projectile != projectile
+            }
+            | {(NUCLEAR_LOCAL, "secondary")}
+        )
     if projectile != PROTON:
         raise ValueError("nuclear interactions are implemented for a proton source only")
     return frozenset(

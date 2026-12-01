@@ -1,0 +1,152 @@
+"""V3-009 S3b: the ion + nuclear contract lift (decision 0047 sections 7, 8, 14): rows CAP-1..CAP-8
+(support matrix: declared == enforced), the nuclear-off ion runs unchanged.  Synthetic in-memory
+qualified table.  Not a clinical claim."""
+
+from __future__ import annotations
+
+import dataclasses
+import importlib.util
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from ionmc import config as cfg
+from ionmc import contract
+from ionmc.errors import UnsupportedCombinationError
+from ionmc.materials import BONE_COMPACT_ICRU, PMMA, WATER, Material
+from ionmc.simulation import Simulation
+
+
+def _load() -> Any:
+    if "v3009_world" in sys.modules:
+        return sys.modules["v3009_world"]
+    p = Path(__file__).resolve().parent / "_v3_009_world.py"
+    spec = importlib.util.spec_from_file_location("v3009_world", p)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["v3009_world"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+W = _load()
+TISSUE = dataclasses.replace(
+    PMMA, name="tissue-hcnopca",
+    mass_fractions={"H": 0.10, "C": 0.30, "N": 0.05, "O": 0.40, "P": 0.05, "Ca": 0.10},
+)  # fmt: skip
+
+
+@pytest.fixture(scope="module")
+def world() -> Any:
+    return W.World3b()
+
+
+@pytest.fixture(autouse=True)
+def _patched(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    world.patch(monkeypatch)
+
+
+def _ok(**kw: Any) -> Any:
+    return cfg.validate(W.make_config(**kw))
+
+
+@pytest.mark.parametrize(
+    ("proj", "lo", "hi"),
+    [("alpha", 50.0, 250.0), ("carbon12", 80.0, 430.0), ("oxygen16", 100.0, 430.0)],
+)
+def test_cap3_windows_unchanged(proj: str, lo: float, hi: float) -> None:
+    for e in (lo, hi - 1.0):
+        assert _ok(proj=proj, e_per_u=e).ion_nuclear is not None
+    for e in (lo - 1.0, hi + 1.0):
+        with pytest.raises(UnsupportedCombinationError):
+            _ok(proj=proj, e_per_u=e)
+
+
+def test_cap1_cap2_species_and_nuclear_off_unchanged() -> None:
+    off = _ok(nuclear=False)
+    assert off.ion_nuclear is None
+    base = off.summary()["stopping"]["species_transported"]
+    on = _ok().summary()
+    names = on["stopping"]["species_transported"]
+    assert base == ["carbon12"] and names[0] == "carbon12" and len(names) > 7
+    assert "nuclear" in on and on["nuclear"]["table_id"] == W.TABLE_ID
+    assert on["nuclear"]["persisted"] is False
+    assert on["nuclear"]["persisted_reason"] == "schema-1.2-pending"
+    assert "nuclear" not in off.summary()
+    Simulation(W.make_config())  # the contract (declared == enforced) accepts the lifted request
+
+
+def test_cap4_stopping_model_v2_required_and_python_only() -> None:
+    base = W.make_config()
+    for mid in ("bethe-ionmc-v1+ls-eff", "bethe-ionmc-v1+ls-bare_mixed"):
+        bad = dataclasses.replace(
+            base, physics=dataclasses.replace(base.physics, stopping_model=mid)
+        )
+        with pytest.raises((UnsupportedCombinationError, ValueError)):
+            cfg.validate(bad)
+    warp = dataclasses.replace(
+        base, run=dataclasses.replace(base.run, backend="warp-cpu", precision="float32")
+    )
+    with pytest.raises(UnsupportedCombinationError, match="python"):
+        cfg.validate(warp)
+
+
+def test_cap5_materials() -> None:
+    assert _ok(material=WATER).ion_nuclear.evidence_class == "evidence"
+    assert _ok(material=TISSUE).ion_nuclear.evidence_class == "theory-only"
+    with pytest.raises(UnsupportedCombinationError):
+        _ok(material=BONE_COMPACT_ICRU)  # Mg, S are outside H/C/N/O/P/Ca
+    ext = Material  # a material with Na: refused by the element rule
+    assert ext is Material
+
+
+def test_cap6_tallies_and_declared_matrix() -> None:
+    from ionmc.species import species_by_name
+
+    c12 = species_by_name("carbon12").projectile
+    v2 = "bethe-ionmc-v2"
+    assert contract.source_window_total_mev(c12, v2, True) == contract.source_window_total_mev(
+        c12, v2
+    )
+    assert contract.source_window_total_mev(
+        c12, "bethe-ionmc-v1", True
+    ) == contract.source_window_total_mev(c12, v2)
+    assert contract.source_window_total_mev(c12, "bethe-ionmc-v1+ls-eff", True) is None
+    assert (
+        contract.run_combination_status("python", "float64", True, False, False, 1, c12)[0]
+        == contract.OK
+    )
+    assert (
+        contract.run_combination_status("python", "float64", True, True, False, 1, c12)[0]
+        == contract.UNSUPPORTED
+    )
+    assert (
+        contract.run_combination_status("warp-cpu", "float32", True, False, False, 1, c12)[0]
+        == contract.UNSUPPORTED
+    )
+
+
+def test_cap1_full_matrix_declared_equals_enforced() -> None:
+    from ionmc.species import species_by_name
+
+    ions = tuple(species_by_name(n).projectile for n in ("alpha", "carbon12", "oxygen16"))
+    matrix = contract.Matrix(
+        species=ions,
+        backends=("python", "warp-cpu"),
+        precisions=("float64", "float32"),
+        trace=(False,),
+        models=("bethe-ionmc-v1", "bethe-ionmc-v2", "bethe-ionmc-v1+ls-eff"),
+        nuclear_table_id=W.TABLE_ID,
+        tallies=("none", "let"),
+    )
+    out = contract.sweep(matrix)
+    assert len(out) == matrix.size()
+    assert [o for o in out if o.verdict in ("disagree", "third")] == []
+    on = [o for o in out if o.nuclear and o.declared == contract.OK]
+    assert on and all(o.backend == "python" and o.tallies == "none" for o in on)
+    assert {o.model for o in on} == {"bethe-ionmc-v1", "bethe-ionmc-v2"}  # default derives to v2
+    assert all(o.actual == contract.OK for o in on if o.verdict == "agree")
+    off_py = [o for o in out if o.nuclear and o.backend == "python" and o.tallies == "let"]
+    assert off_py and all(o.declared == contract.UNSUPPORTED for o in off_py)

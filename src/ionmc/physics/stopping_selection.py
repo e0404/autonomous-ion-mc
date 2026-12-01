@@ -91,19 +91,26 @@ class StoppingSelection:
     observed: tuple[str, str] | None = None  # (spec_of id, spec_sha256) at selection time
     cache_dir: str | None = None  # the cache directory of a tabulated source (run provenance)
 
-    def effective_id(self, projectile: Projectile) -> str:
-        return effective_model_id(self.requested_id, projectile)
+    def effective_id(self, projectile: Projectile, ion_nuclear: bool = False) -> str:
+        return effective_model_id(self.requested_id, projectile, ion_nuclear)
 
-    def effective_spec(self, projectile: Projectile) -> StoppingModelSpec:
-        """The spec in effect for ``projectile`` (the default's for a z = 1 LS variant)."""
-        eid = self.effective_id(projectile)
+    def effective_spec(
+        self, projectile: Projectile, ion_nuclear: bool = False
+    ) -> StoppingModelSpec:
+        """The spec in effect for ``projectile`` (the default's for a z = 1 LS variant; v2 for the
+        default id of an ion + nuclear run)."""
+        eid = self.effective_id(projectile, ion_nuclear)
         if eid != self.requested_id:
             return _models.STOPPING_MODELS[eid]
         return self.spec
 
 
-def effective_model_id(requested_id: str, projectile: Projectile) -> str:
-    """Effective id: the requested one, except a z = 1 projectile with an LS variant (ROLE-3)."""
+def effective_model_id(requested_id: str, projectile: Projectile, ion_nuclear: bool = False) -> str:
+    """Effective id: the requested one, except a z = 1 projectile with an LS variant (ROLE-3) and
+    the default id of an ion + nuclear run, which resolves to ``bethe-ionmc-v2`` (0047 section 7,
+    rule ``ion-nuclear-v2-default``)."""
+    if ion_nuclear and projectile.z >= 2 and requested_id == DEFAULT_STOPPING_MODEL_ID:
+        return _models.BETHE_V2_ID
     if projectile.z == 1 and requested_id in LS_VARIANT_IDS:
         return DEFAULT_STOPPING_MODEL_ID
     return requested_id
@@ -473,6 +480,7 @@ def identity_block(
     content_sha256: str | None = None,
     range_construction: str | None = None,
     materials: Sequence[Material] = (),
+    ion_nuclear: bool = False,
 ) -> dict[str, Any]:
     """The block ``EffectiveConfig.summary()["stopping"]`` (outside the table hash).
 
@@ -488,8 +496,8 @@ def identity_block(
     from ionmc.physics.stopping_evidence import STOPPING_CIRCULAR_ROWS  # noqa: PLC0415
     from ionmc.transport.tables import RANGE_CONSTRUCTION  # noqa: PLC0415
 
-    eid = sel.effective_id(projectile)
-    spec = sel.effective_spec(projectile)
+    eid = sel.effective_id(projectile, ion_nuclear)
+    spec = sel.effective_spec(projectile, ion_nuclear)
     ls_requested = str(sel.spec.options.get("ls", "off"))
     ls_effective = ls_requested if projectile.z >= 2 else "off"
     digest = spec_sha256(spec)

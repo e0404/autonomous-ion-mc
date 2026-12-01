@@ -46,6 +46,7 @@ from ionmc.sources import (
     canonical_table_sha256,
     envelope_of,
 )
+from ionmc.species import ion_nuclear_species, species_by_name
 
 EQUAL, DERIVED, UNUSED, REQUESTED_ONLY = "equal", "derived", "unused", "requested-only"
 CLASSES = (EQUAL, DERIVED, UNUSED, REQUESTED_ONLY)
@@ -117,7 +118,8 @@ RECONCILIATION_TABLE: tuple[Row, ...] = (
         "stopping-model",
         "physics.stopping_model physics.stopping",
         "/stopping/model_id_requested /stopping/model_id_effective",
-        "equal:equal derived:ls-variant-z1-default derived:user-object-id",
+        "equal:equal derived:ls-variant-z1-default derived:user-object-id "
+        "derived:ion-nuclear-v2-default",
         "exactly one of the two is required (decision 0044 section 2); absence fails at "
         "PhysicsOptions construction and is not a resolution",
     ),  # fmt: skip
@@ -576,6 +578,8 @@ def _row_stopping(c: _Ctx, z: int) -> None:
     got = c.need("stopping.model_id_effective", rid, "/stopping/model_id_effective")
     if is_object:
         want, cls, rule = rid, DERIVED, "user-object-id"
+    elif z >= 2 and rph["nuclear"] and rid == DEFAULT_STOPPING_MODEL_ID:
+        want, cls, rule = _cfg.BETHE_V2_ID, DERIVED, "ion-nuclear-v2-default"
     elif z == 1 and rid in LS_VARIANT_IDS:
         want, cls, rule = DEFAULT_STOPPING_MODEL_ID, DERIVED, "ls-variant-z1-default"
     else:
@@ -588,6 +592,11 @@ def _row_stopping(c: _Ctx, z: int) -> None:
     species = [c.rq["source"]["projectile"] if isinstance(c.rq["source"]["projectile"], str)
                else c.rq["source"]["projectile"]["name"],
                *([frozen.DEUTERON_NAME] if nuclear else [])]  # fmt: skip
+    if nuclear and z >= 2:  # ion + nuclear (0047 section 8): primary first, then the registry
+        prim = species_by_name(species[0]).projectile
+        assert prim is not None  # Z <= Z_P, A <= A_P, id order
+        species = [species[0], *(s.name for s in ion_nuclear_species(prim)
+                                 if s.name != species[0])]  # fmt: skip
     c.equal("stopping.species_transported (deuteron added for nuclear runs)", species,
             "/stopping/species_transported")  # fmt: skip
     has_water = pointer_resolves(eff, "/tables/water_row")
@@ -913,8 +922,12 @@ def source_window_total_mev(
     """Supported source energy window [MeV total, inclusive; E0 + 6 sigma_E must stay inside] of a
     species with a stopping model at default cutoffs; ``None`` when the model's domain excludes the
     species or the combination is refused whatever the energy (an ion with nuclear)."""
+    if nuclear and species.z >= 2 and model_id == DEFAULT_STOPPING_MODEL_ID:
+        model_id = _cfg.BETHE_V2_ID  # rule ion-nuclear-v2-default
     dom = STOPPING_MODELS[model_id].domain
-    if species.name not in dom.species or (nuclear and species.z >= 2):
+    if species.name not in dom.species:
+        return None
+    if nuclear and species.z >= 2 and model_id != _cfg.BETHE_V2_ID:  # v2 required (0047 section 7)
         return None
     if nuclear and "deuteron" not in dom.species:  # secondary deuterons need a table
         return None
@@ -943,8 +956,8 @@ def run_combination_status(
     over backend x precision x {nuclear, tallies, trace, workers}."""
     if backend not in _cfg.BACKENDS or precision not in _cfg.PRECISIONS:
         return UNSUPPORTED, "unknown-backend-or-precision"
-    if nuclear and species.z >= 2:
-        return UNSUPPORTED, "nuclear-ion"
+    if nuclear and species.z >= 2 and tallies:
+        return UNSUPPORTED, "ion-nuclear-tallies-pending"
     if nuclear and backend != "python":
         return UNSUPPORTED, "nuclear-python-only"
     if backend == "python" and precision == "float32":
@@ -1113,8 +1126,8 @@ def _declare(case: Mapping[str, Any]) -> tuple[str, str]:
     window = source_window_total_mev(sp, model, case["nuclear"])
     if window is None:
         return UNSUPPORTED, "species-or-nuclear-not-in-model-domain"
-    if sp.z >= 2 and case["nuclear"]:
-        return UNSUPPORTED, "nuclear-ion"
+    if sp.z >= 2 and case["nuclear"] and case.get("influence", False):
+        return UNSUPPORTED, "ion-nuclear-influence-pending"
     mat = case["material"]
     if (STOPPING_MODELS[model].kind == "tabulated" and mat is not None
             and mat.name != "water"):  # fmt: skip

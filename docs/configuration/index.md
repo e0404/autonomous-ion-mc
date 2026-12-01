@@ -244,7 +244,7 @@ A user stopping object exists only in the API.
 
 | Key | Type | Required | Default | Meaning |
 |---|---|---|---|---|
-| `nuclear` | bool | yes | | nuclear interactions (proton source and python backend only) |
+| `nuclear` | bool | yes | | nuclear interactions (python backend only; ion sources need `bethe-ionmc-v2` or the default id, which resolves to it) |
 | `stopping_model` | string | yes | | registered stopping model id |
 | `straggling` | bool | no | true | energy-loss straggling |
 | `straggling_model` | string | no | bohr_gamma_v1 | straggling model (`bohr_gamma_v1` or `bohr_gauss_clamped_gamma_v1`) |
@@ -348,7 +348,7 @@ The table is `ionmc.contract.RECONCILIATION_TABLE`; each run records the outcome
 | `geometry-box` | `geometry` | derived `box-to-voxel` |
 | `geometry-voxel` | `geometry` | equal `equal` |
 | `scoring` | `scoring` | equal `equal` |
-| `stopping-model` | `physics.stopping_model`, `physics.stopping` | equal `equal`; derived `ls-variant-z1-default`; derived `user-object-id` |
+| `stopping-model` | `physics.stopping_model`, `physics.stopping` | equal `equal`; derived `ls-variant-z1-default`; derived `user-object-id`; derived `ion-nuclear-v2-default` (requested default id `bethe-ionmc-v1`, effective `bethe-ionmc-v2`, only for an ion + nuclear run) |
 | `stopping-identity` | `physics.nuclear`, `tallies` | derived `deuteron-and-water-row` |
 | `ls` | `physics.stopping.options.ls` | derived `ls-z1-off`; equal `equal` |
 | `physics-flags` | `physics.nuclear`, `physics.straggling`, `physics.multiple_scattering`, `physics.delta_electrons` | equal `equal` |

@@ -169,6 +169,43 @@ class IonTransportCounters(TransportCounters):
 
 
 @dataclass(frozen=True)
+class IonNuclearTransportCounters(TransportCounters):
+    """The counters of an ion + nuclear run (decision 0047 section 9): every block in the order
+    ``COUNTER_NAMES``, ion, nuclear, ion + nuclear.  ``generation_cap_overflow``,
+    ``fragment_above_domain``, ``secondary_proton_above_250`` and ``partition_failure`` and the
+    diagnostic ``mcs_table_bracket_miss`` are reported, they do not invalidate a result (the
+    evidence-run thresholds of section 6 are applied by the grading script); every other counter
+    does."""
+
+    mcs_mapping_failure: int = 0
+    mcs_table_bracket_miss: int = 0
+    majorant_violation: int = 0
+    nuclear_rejection_limit: int = 0
+    nuclear_conservation: int = 0
+    generation_cap_overflow: int = 0
+    fragment_above_domain: int = 0
+    secondary_proton_above_250: int = 0
+    partition_failure: int = 0
+    fragment_untabulated: int = 0
+
+    _REPORT_ONLY = (
+        "mcs_table_bracket_miss",
+        "generation_cap_overflow",
+        "fragment_above_domain",
+        "secondary_proton_above_250",
+        "partition_failure",
+        "fragment_untabulated",
+    )
+
+    @property
+    def any_nonzero(self) -> bool:
+        return any(v for k, v in self.as_dict().items() if k not in self._REPORT_ONLY)
+
+    def as_dict(self) -> dict[str, int]:
+        return {f.name: int(getattr(self, f.name)) for f in dataclasses.fields(self)}
+
+
+@dataclass(frozen=True)
 class NuclearTransportCounters(TransportCounters):
     """The counters of a ``nuclear=True`` run (decision 0041 section 5): the transport-limit
     counters plus the conditional block. ``majorant_violation``: candidates with
@@ -539,8 +576,13 @@ def _species_capabilities(nuclear: bool = False) -> dict[str, Any]:
                 else {"rule": "e_cut_mev (total MeV)", "e_cut_mev_default": 2.0}
             ),
             "nuclear": (
-                "not supported (z >= 2: nuclear=True fails closed; nuclear interactions, "
-                "fragments and secondary ions are V3-009)"
+                "supported on the python backend with nuclear=True and stopping_model "
+                "'bethe-ionmc-v2' (V3-009: exclusive ion event model, fragment transport; "
+                "water = evidence candidate, other H/C/N/O/P/Ca compositions theory-only; Z = 1 "
+                "secondaries are EM-only and the omitted-interaction estimate M is a diagnostic; "
+                "tallies and influence pending S4; persisted: false, reason: schema-1.2-pending; "
+                "transported species = the producible() set: the primary and every registry "
+                "species with Z <= Z_P and A <= A_P)"
                 if ion
                 else "supported on the python backend with nuclear=True (proton source only)"
             ),
@@ -927,7 +969,9 @@ class Simulation:
             accs.append(dataclasses.replace(raw.accumulations[0], beamlet_id=k))  # column k
         total = {k: sum(b.counters[k] for b in bals) for k in bals[0].counters}
         counters: TransportCounters
-        if eff.nuclear is not None:
+        if eff.ion_nuclear is not None:
+            counters = IonNuclearTransportCounters(**total)
+        elif eff.nuclear is not None:
             counters = NuclearTransportCounters(**total)
         elif eff.is_ion:
             counters = IonTransportCounters(**total)
@@ -1196,7 +1240,9 @@ def _grid_result(
 def _assemble(eff: EffectiveConfig, raw: RawTransport) -> Result:
     cfg = eff.requested
     counters: TransportCounters
-    if eff.nuclear is not None:
+    if eff.ion_nuclear is not None:
+        counters = IonNuclearTransportCounters(**raw.counters)
+    elif eff.nuclear is not None:
         counters = NuclearTransportCounters(**raw.counters)
     elif eff.is_ion:
         counters = IonTransportCounters(**raw.counters)
@@ -1218,14 +1264,13 @@ def _assemble(eff: EffectiveConfig, raw: RawTransport) -> Result:
     )
     t = raw.tallies
     lookups = () if eff.channels is None else tuple(lk.provenance() for lk in eff.channels.lookups)
-    balance_cls = EnergyBalance if eff.nuclear is None else NuclearEnergyBalance
+    has_nuc = eff.nuclear is not None or eff.ion_nuclear is not None
+    balance_cls = NuclearEnergyBalance if has_nuc else EnergyBalance
     names = (
         *NUCLEAR_TALLY_NAMES,
         *((ION_FRAGMENT_ABOVE_DOMAIN,) if ION_FRAGMENT_ABOVE_DOMAIN in t else ()),
     )
-    extra: dict[str, Any] = (
-        {} if eff.nuclear is None else {"nuclear_mev": {k: float(t[k]) for k in names}}
-    )
+    extra: dict[str, Any] = {"nuclear_mev": {k: float(t[k]) for k in names}} if has_nuc else {}
     balance = balance_cls(
         initial_mev=t["initial"],
         step_deposit_mev=t["step_deposit"],

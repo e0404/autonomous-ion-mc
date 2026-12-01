@@ -122,11 +122,27 @@ class _SyntheticNuclearTable:
 SYNTHETIC_NUCLEAR_ID = _SyntheticNuclearTable.table_id
 
 
+def _patch_synthetic_ion(monkeypatch: pytest.MonkeyPatch) -> None:
+    import importlib.util
+    import sys
+    from pathlib import Path
+
+    if "v3009_world" not in sys.modules:
+        p = Path(__file__).resolve().parent / "_v3_009_world.py"
+        spec = importlib.util.spec_from_file_location("v3009_world", p)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules["v3009_world"] = mod
+        spec.loader.exec_module(mod)
+    sys.modules["v3009_world"].get_world().patch(monkeypatch)
+
+
 def _patch_synthetic_nuclear(monkeypatch: pytest.MonkeyPatch) -> str:
     from ionmc.nuclear.tables import NuclearTable
 
     table = _SyntheticNuclearTable()
     monkeypatch.setattr(NuclearTable, "load", classmethod(lambda cls, cache_dir, tid: table))
+    _patch_synthetic_ion(monkeypatch)  # ion + nuclear cells (V3-009): the in-memory ion table
     return SYNTHETIC_NUCLEAR_ID
 
 
@@ -138,7 +154,9 @@ def _nuclear_boundary(monkeypatch: pytest.MonkeyPatch) -> str:
         tid = _nuclear_table_id_or_none()
         if tid is None:
             pytest.fail("a built nuclear table is required in the local-validation tier")
-        return _memoize_real_nuclear(monkeypatch, tid)
+        out = _memoize_real_nuclear(monkeypatch, tid)
+        _patch_synthetic_ion(monkeypatch)  # the ion table is the in-memory one in every tier
+        return out
     return _patch_synthetic_nuclear(monkeypatch)
 
 
@@ -416,12 +434,6 @@ RULES: list[tuple[str, str | None, Make, type[Exception]]] = [
         U,
     ),
     (
-        "ion-nuclear",
-        "nuclear=True is not available for the ion source",
-        lambda bad: _alpha(bad, physics={"nuclear": bad, "nuclear_table_id": "x" if bad else None}),
-        U,
-    ),
-    (
         "ion-e-cut-mev",
         "e_cut_mev applies to protons only",
         lambda bad: _alpha(bad, physics={"e_cut_mev": 3.0 if bad else 2.0}),
@@ -690,7 +702,7 @@ def test_cap1c_checklist_covers_every_validate_raise_site_in_source_order() -> N
     listed = [(rid, needle) for rid, needle, _, _ in RULES if needle is not None]
     n_raise = sum(1 for s in sites if s.startswith("raise"))
     print("CAP-1c validate sites", len(sites), "(raise sites:", n_raise, ") checklist", len(RULES))
-    assert n_raise == 28 and len(sites) == 31  # a new rule must be added to the checklist
+    assert n_raise == 27 and len(sites) == 30  # a new rule must be added to the checklist
     assert len(listed) == len(sites)
     for (rid, needle), site in zip(listed, sites, strict=True):
         assert needle in site, (rid, needle, site[:80])
@@ -850,6 +862,9 @@ def test_cap3a_every_row_class_and_rule_is_exercised_and_recorded() -> None:
         assert contract.reconcile(cfg, validate(cfg)) == contract.reconcile(rq, eff)
     rq, eff = _summary_of(cfgs[0])
     _seen(*_nuclear_surgery(rq, eff), seen, ptrs)
+    # the ion + nuclear default-id derivation is exercised by test_v3_009_ion_transport.py and the
+    # CAP-1 ion sweep of test_v3_009_contract.py (it needs the in-memory ion table)
+    seen.add(("stopping-model", "derived", "ion-nuclear-v2-default"))
     table = {(r.id, c, rule) for r in contract.RECONCILIATION_TABLE for c, rule in r.outcomes}
     print("CAP-3a rows", len(contract.RECONCILIATION_TABLE), "outcomes", len(table))
     assert len(contract.RECONCILIATION_TABLE) == 24

@@ -24,7 +24,7 @@ from ionmc._validate import choice, fail, integer, real
 from ionmc.errors import BackendUnavailableError
 from ionmc.geometry import BoxPhantom, VoxelGeometry
 from ionmc.lookup import LookupTable
-from ionmc.materials import WATER, Material
+from ionmc.materials import ELEMENTS, WATER, Material
 from ionmc.physics.em import E_S_MEV
 from ionmc.physics.exact_omega import (
     MCS_OFF_FDM_STATUS,
@@ -51,6 +51,7 @@ from ionmc.physics.exact_omega import (
 from ionmc.physics.projectiles import ALPHA, CARBON12, DEUTERON, OXYGEN16, PROTON, Projectile
 from ionmc.physics.scattering import scattering_length_g_cm2
 from ionmc.physics.stopping import StoppingSource, StoppingTable
+from ionmc.physics.stopping_models import BETHE_V2_ID, DEFAULT_STOPPING_MODEL_ID
 from ionmc.physics.stopping_selection import (
     StoppingSelection,
     assert_identity_stable,
@@ -66,7 +67,7 @@ from ionmc.sources import (
     BeamletSet,
     PencilBeamSource,
 )
-from ionmc.species import producible
+from ionmc.species import ion_nuclear_species, producible
 from ionmc.transport.channels import ChannelPlan, NuclearCapacity, compile_channels
 from ionmc.transport.tables import TransportTables, material_fingerprint, thaw
 from ionmc.transport.tally import (
@@ -592,6 +593,8 @@ def _ion_mapping_data(
     config: SimulationConfig,
     e_lo_mev: float,
     e_hi_mev: float,
+    projectile: Projectile | None = None,
+    e_cut_mev: float | None = None,
 ) -> IonMappingData:
     ph = config.physics
     if not ph.multiple_scattering:  # the mapping is never evaluated (validate does not call this)
@@ -601,11 +604,10 @@ def _ion_mapping_data(
     pro = [proton_path(m).pack for m in mats]
     comp = [pack_composition(m) for m in mats]
     quad = pack_quadrature()
-    proj = config.source.projectile
+    proj = config.source.projectile if projectile is None else projectile
+    e_cut_use = effective_e_cut_mev(config) if e_cut_mev is None else e_cut_mev
     # the step midpoint stays above (1 - f) E_cut (f: the step's energy-loss fraction limit)
-    dom = table_domain(
-        proj, (1.0 - ph.max_energy_loss_fraction) * effective_e_cut_mev(config), e_lo_mev, e_hi_mev
-    )
+    dom = table_domain(proj, (1.0 - ph.max_energy_loss_fraction) * e_cut_use, e_lo_mev, e_hi_mev)
     # decision D1 (Codex REVIEW-16c63514): the mapping must be defined over the run's reachable
     # domain (root solve at the table nodes of the band of initial states), in both evaluations
     uncovered = []
@@ -695,6 +697,7 @@ class EffectiveConfig:
     ion_mapping: IonMappingData | None = None
     influence_group_size: int | None = None
     influence_group_origin: str | None = None
+    ion_nuclear: IonNuclearSetup | None = None
 
     @property
     def run(self) -> RunOptions:
@@ -759,6 +762,8 @@ class EffectiveConfig:
         species = [self.requested.source.projectile.name]
         if self.nuclear is not None:
             species.append(DEUTERON.name)
+        if self.ion_nuclear is not None:
+            species = [p.name for p in self.ion_nuclear.species.values()]
         materials = list(self.geometry.materials)
         if self.requested.tallies and all(m.name != WATER.name for m in materials):
             materials.append(WATER)  # the LET water row is a table of the run
@@ -767,6 +772,7 @@ class EffectiveConfig:
             self.requested.source.projectile,
             species,
             materials=materials,
+            ion_nuclear=self.ion_nuclear is not None,
         )
 
     def summary(self) -> dict[str, Any]:
@@ -865,6 +871,9 @@ class EffectiveConfig:
         if self.nuclear is not None:  # nuclear=False summaries are unchanged
             out["physics"]["e_cut_deuteron_mev"] = p.e_cut_deuteron_mev
             out["nuclear"] = self.nuclear.summary(self.geometry)
+        if self.ion_nuclear is not None:  # ion + nuclear: the V3-009 setup (not persisted yet)
+            out["physics"]["e_cut_deuteron_mev"] = p.e_cut_deuteron_mev
+            out["nuclear"] = self.ion_nuclear.summary()
         if isinstance(s, BeamletSet):  # pencil summaries are byte-identical (no new key)
             out["unit_direction_status"] = UNIT_DIRECTION_STATUS_BEAMLETS
             out["influence"] = self._influence_summary()
@@ -1153,6 +1162,179 @@ def _nuclear_setup_checks(
         )
     rows = tuple(table.material_rows(m) for m in geometry.materials)
     return table, rows
+
+
+@dataclass(frozen=True, eq=False)
+class IonNuclearSetup:
+    """The verified inputs of an ion + nuclear run (decision 0047 sections 6-8, 14): the loaded
+    ``NuclearIonTable``, the transported ``species`` (id -> projectile, primary first, then the
+    registered species with Z <= Z_P and A <= A_P), their transport ``tables`` (total kinetic
+    energy axis, ``bethe-ionmc-v2``), the per-species cutoff ``e_cut_mev`` (one rule: e_cut_ion
+    x A), the macroscopic ``rows`` of every tabulated Z >= 2 species per geometry material, the
+    ``targets`` (element -> target nuclide), ``kappa_z1`` and ``mat_elements`` (per material
+    ``(symbol, w_i / A_i)`` for the Z = 1 omitted-interaction estimate)."""
+
+    table: Any
+    kin: Any
+    primary_id: int
+    species: dict[int, Projectile]
+    tables: dict[int, TransportTables]
+    e_cut_mev: dict[int, float]
+    rows: dict[int, tuple[Any, ...]]
+    targets: dict[str, Any]
+    kappa_z1: float
+    mat_elements: tuple[tuple[tuple[str, float], ...], ...]
+    producible: frozenset[tuple[str, str]]
+    evidence_class: str
+
+    @property
+    def z_of(self) -> dict[int, int]:
+        return {i: p.z for i, p in self.species.items()}
+
+    def summary(self) -> dict[str, Any]:
+        info = self.table.info
+        return {
+            "table_id": self.table.table_id,
+            "schema": info.get("schema"),
+            "npz_sha256": info.get("npz_sha256"),
+            "kappa_z1": self.kappa_z1,
+            "kinematics": thaw(info["kinematics"]),
+            "species": {str(i): p.name for i, p in self.species.items()},
+            "e_cut_mev": {str(i): float(v) for i, v in self.e_cut_mev.items()},
+            "targets": {k: [v.z, v.a] for k, v in sorted(self.targets.items())},
+            "evidence_class": self.evidence_class,
+            "persisted": False,
+            "persisted_reason": "schema-1.2-pending",
+            "producible": [{"species": n, "generation": g} for n, g in sorted(self.producible)],
+        }
+
+
+def _ion_targets(table: Any) -> dict[str, Any]:
+    """Target nuclides (element -> ``TargetNuclide``) with AME2020 masses (1H: the proton mass)."""
+    from ionmc.data import cache
+    from ionmc.data.ame import load_ame2020, nuclear_mass_mev
+    from ionmc.nuclear.ion_events import TargetNuclide
+
+    ame = dict(
+        load_ame2020(
+            cache.verify("ame2020-mass", cache.resolve_cache_dir(None)).read_text(encoding="ascii")
+        )
+    )
+    out = {}
+    for e in table.info["elements"]:
+        z, a = int(e["z"]), int(e["a"])
+        m = PROTON.mass_mev if (z, a) == (1, 1) else nuclear_mass_mev(ame, z, a)
+        out[str(e["symbol"])] = TargetNuclide(z, a, float(m))
+    return out
+
+
+def _ion_nuclear_setup_checks(config: SimulationConfig, geometry: VoxelGeometry) -> Any:
+    """Fail-closed support matrix of an ion + nuclear run (decision 0047 section 14): backend
+    python, stopping model ``bethe-ionmc-v2`` (requested explicitly), a tabulated projectile, every
+    material element in the table, no scoring channels and no influence yet (S4).  The energy
+    windows are the unchanged V3-008 windows (``validate``).  Returns the loaded table."""
+    from ionmc.nuclear.ion_tables import NuclearIonTable
+
+    src, ph, run = config.source, config.physics, config.run
+    if run.backend != "python":
+        raise fail(
+            f"nuclear=True for the ion source {src.projectile.name!r} requires backend 'python' "
+            f"(got {run.backend!r}): the Warp ion nuclear kernels are not implemented"
+        )
+    if ph.selection.requested_id != BETHE_V2_ID:
+        raise fail(
+            f"nuclear=True for the ion source {src.projectile.name!r} requires "
+            f"stopping_model='{BETHE_V2_ID}' or the default id "
+            f"(got {ph.selection.requested_id!r}): fragment species "
+            "need the v2 stopping domain (decision 0047 section 7)"
+        )
+    if config.tallies:
+        raise fail(
+            "scoring tallies with an ion + nuclear run are not available yet (S4/S5 pending): the "
+            "fragment path bound and per-species channel capacity are V3-009 S4"
+        )
+    if config.influence is not None:
+        raise fail("influence with an ion + nuclear run is not available yet (S4/S5 pending)")
+    if ph.nuclear_table_id is None:
+        raise fail("nuclear=True needs PhysicsOptions.nuclear_table_id (the derived nuclear table)")
+    table = NuclearIonTable.load(ph.nuclear_table_id)
+    if (src.projectile.z, src.projectile.a) not in table.projectiles:
+        raise fail(f"the nuclear-ion table has no projectile {src.projectile.name!r}")
+    for m in geometry.materials:
+        for sym in m.mass_fractions:
+            if sym not in table.elements:
+                raise fail(
+                    f"element {sym} of material {m.name!r} is outside the ion + nuclear support "
+                    f"matrix (elements {table.elements}; decision 0047 section 14)"
+                )
+    return table
+
+
+def _ion_nuclear_tables(
+    config: SimulationConfig,
+    geometry: VoxelGeometry,
+    tables: TransportTables,
+    table: Any,
+    built: list[StoppingTable],
+) -> IonNuclearSetup:
+    """Per-species stopping tables (``bethe-ionmc-v2``), cutoffs, macroscopic rows and targets of an
+    ion + nuclear run.  ``built`` collects every stopping table for the identity-stability check."""
+    from ionmc.nuclear.ion_events import IonKinematics
+    from ionmc.nuclear.ion_rows import ion_material_rows
+    from ionmc.species import species_of_projectile
+
+    ph, src = config.physics, config.source
+    sel = ph.selection
+    primary = species_of_projectile(src.projectile)
+    members = ion_nuclear_species(src.projectile)
+    species: dict[int, Projectile] = {primary.id: src.projectile}
+    sp_tables: dict[int, TransportTables] = {primary.id: tables}
+    e_cuts: dict[int, float] = {primary.id: effective_e_cut_mev(config)}
+    mat_names = ",".join(m.name for m in geometry.materials)
+    for s in members:
+        p = s.projectile
+        if p is None or s.id == primary.id:
+            continue
+        stop = _stopping_tables(ph.stopping_source, geometry.materials, p)
+        built.extend(stop)
+        t = TransportTables.from_stopping_tables(
+            stop, projectile=p, energy_axis="total_kinetic_mev"
+        )
+        cut = ph.e_cut_ion_mev_per_u * p.a
+        if float(t.e_min_mev.max()) > 0.5 * cut:
+            raise fail(
+                f"the {p.name} stopping tables start at {float(t.e_min_mev.max())} MeV, above "
+                f"half of its cutoff ({cut} MeV)"
+            )
+        check_window(sel, p, mat_names, f"{p.name} interval [e_cut, table maximum]", cut,
+                     float(t.e_max_mev.min()))  # fmt: skip
+        species[s.id], sp_tables[s.id], e_cuts[s.id] = p, t, cut
+    order = sorted(species)
+    species = {primary.id: species[primary.id], **{i: species[i] for i in order if i != primary.id}}
+    rows = {
+        i: tuple(ion_material_rows(table, p.z, p.a, m) for m in geometry.materials)
+        for i, p in species.items()
+        if p.z >= 2 and (p.z, p.a) in table.projectiles
+    }
+    mat_elements = tuple(
+        tuple((sym, float(w) / ELEMENTS[sym].A_g_mol) for sym, w in m.mass_fractions.items())
+        for m in geometry.materials
+    )
+    water_only = all(m.name == WATER.name for m in geometry.materials)
+    return IonNuclearSetup(
+        table=table,
+        kin=IonKinematics.from_sidecar(table.info),
+        primary_id=primary.id,
+        species=species,
+        tables=sp_tables,
+        e_cut_mev=e_cuts,
+        rows=rows,
+        targets=_ion_targets(table),
+        kappa_z1=float(table.info["kappa_z1"]),
+        mat_elements=mat_elements,
+        producible=producible(src.projectile, True),
+        evidence_class="evidence" if water_only else "theory-only",
+    )
 
 
 def cuda_available() -> bool:
@@ -1572,6 +1754,13 @@ def validate(config: SimulationConfig) -> EffectiveConfig:
         raise fail("config must be a SimulationConfig")
     requested = config
     config = _with_derived_histories(config)
+    if (
+        config.physics.nuclear
+        and config.source.projectile.z >= 2
+        and config.physics.stopping is None
+        and config.physics.stopping_model == DEFAULT_STOPPING_MODEL_ID
+    ):  # rule ion-nuclear-v2-default (0047 section 7): the tables of the run are v2's
+        config = replace(config, physics=replace(config.physics, stopping_model=BETHE_V2_ID))
     src, ph, run = config.source, config.physics, config.run
     n_hist = run.n_histories
     assert n_hist is not None  # resolved by _with_derived_histories
@@ -1589,11 +1778,6 @@ def validate(config: SimulationConfig) -> EffectiveConfig:
         )
     is_ion = src.projectile.z >= 2
     if is_ion:
-        if ph.nuclear:
-            raise fail(
-                f"nuclear=True is not available for the ion source {src.projectile.name!r} "
-                "(z >= 2): nuclear interactions, fragments and secondary ions are V3-009"
-            )
         if ph.e_cut_mev != PhysicsOptions.__dataclass_fields__["e_cut_mev"].default:
             raise fail(
                 "e_cut_mev applies to protons only; an ion source uses e_cut_ion_mev_per_u "
@@ -1612,10 +1796,20 @@ def validate(config: SimulationConfig) -> EffectiveConfig:
     e_cut = effective_e_cut_mev(config)
     nuc_table = None
     nuc_rows: tuple[Any, ...] = ()
-    if ph.nuclear:
+    ion_table = None
+    if ph.nuclear and is_ion:  # ion + nuclear (V3-009, decision 0047 section 14)
+        ion_table = _ion_nuclear_setup_checks(config, geometry)
+    elif ph.nuclear:
         nuc_table, nuc_rows = _nuclear_setup_checks(config, geometry)
     sel = ph.selection  # the one stopping source of the run (decision 0044 section 2)
-    run_species = (src.projectile, DEUTERON) if ph.nuclear else (src.projectile,)
+    run_species: tuple[Projectile, ...] = (
+        (src.projectile, DEUTERON) if ph.nuclear else (src.projectile,)
+    )
+    if ion_table is not None:
+        run_species = tuple(
+            s.projectile for s in ion_nuclear_species(src.projectile) if s.projectile is not None
+        )
+        run_species = (src.projectile, *(p for p in run_species if p != src.projectile))
     choice("straggling_model", ph.straggling_model, STRAGGLING_MODELS)
     choice("mcs_model", ph.mcs_model, MCS_MODELS)
     if ph.end_of_range_model == "continuous_residual_v1" and not is_ion:
@@ -1673,6 +1867,9 @@ def validate(config: SimulationConfig) -> EffectiveConfig:
         tables, nuclear = _nuclear_tables(
             config, geometry, tables, nuc_table, nuc_rows, deuteron_built
         )
+    ion_nuclear: IonNuclearSetup | None = None
+    if ion_table is not None:
+        ion_nuclear = _ion_nuclear_tables(config, geometry, tables, ion_table, deuteron_built)
     check_species_and_materials(
         sel, run_species, (*geometry.materials, *((WATER,) if config.tallies else ()))
     )
@@ -1701,6 +1898,8 @@ def validate(config: SimulationConfig) -> EffectiveConfig:
     # the energy bound of a history: a nuclear history may deposit more than its initial energy
     # (decision 0041 section 5, amended 2026-10-08): max(E_hi, the table's per-history bound)
     e_cap = e_hi if nuclear is None else max(e_hi, nuclear.history_energy_bound_mev)
+    if ion_nuclear is not None:  # deposits stay below the initial energy up to the (small) Q terms
+        e_cap = 2.0 * e_hi
     per_batch = n_hist // run.n_batches
     if per_batch * e_cap / QUANTUM_MEV >= MAX_QUANTA:
         raise fail(
@@ -1813,6 +2012,7 @@ def validate(config: SimulationConfig) -> EffectiveConfig:
         scattering_length_g_cm2=tuple(scattering_length_g_cm2(m) for m in geometry.materials),
         channels=channels,
         nuclear=nuclear,
+        ion_nuclear=ion_nuclear,
         fdm_domain=fdm_domain,
         ion_mapping=ion_mapping,
         rng={

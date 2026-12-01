@@ -337,7 +337,7 @@ def test_rows_water_and_refusals(world: World) -> None:
 def test_tally_block_order() -> None:
     assert tally.ION_NUCLEAR_COUNTER_NAMES == (
         "generation_cap_overflow", "fragment_above_domain", "secondary_proton_above_250",
-        "partition_failure",
+        "partition_failure", "fragment_untabulated",
     )  # fmt: skip
     names = tally.ION_NUCLEAR_TALLY_NAMES
     assert names[0] == "fragment_above_domain_energy" and "fragment_escaped_z8" in names
@@ -353,7 +353,8 @@ def test_tally_block_order() -> None:
         list(tally.COUNTER_NAMES) + list(tally.ION_COUNTER_NAMES)
         + list(tally.NUCLEAR_COUNTER_NAMES) + list(tally.ION_NUCLEAR_COUNTER_NAMES)
     )  # fmt: skip
-    assert raw.counters["partition_failure"] == n_c - 1
+    assert raw.counters["partition_failure"] == n_c - 2
+    assert raw.counters["fragment_untabulated"] == n_c - 1
     assert "m_num_t" in raw.tallies and "nuclear_binding" in raw.tallies
 
 

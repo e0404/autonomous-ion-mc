@@ -50,8 +50,9 @@ def run_transport(eff: EffectiveConfig, cache: dict[str, Any] | None = None) -> 
         n,
         len(eff.requested.scoring),
         channel_columns(eff),
-        eff.nuclear is not None,
+        eff.nuclear is not None or eff.ion_nuclear is not None,
         eff.is_ion,
+        eff.ion_nuclear is not None,
     )
     raw.diagnostics = build_diagnostics(
         parts, diag.track_end_positions, diag.escape_records, diag.trace_histories

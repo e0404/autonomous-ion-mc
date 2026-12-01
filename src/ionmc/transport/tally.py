@@ -123,6 +123,7 @@ ION_NUCLEAR_COUNTER_NAMES = (
     "fragment_above_domain",
     "secondary_proton_above_250",
     "partition_failure",
+    "fragment_untabulated",
 )
 """Counter block of an ion + nuclear run (decision 0047 section 9), appended after
 ``COUNTER_NAMES + ION_COUNTER_NAMES + NUCLEAR_COUNTER_NAMES``."""
