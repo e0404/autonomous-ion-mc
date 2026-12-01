@@ -82,7 +82,9 @@ from ionmc.transport.channels import (
 )
 from ionmc.transport.run import run_range, run_transport
 from ionmc.transport.tally import (
+    ION_NUCLEAR_TALLY_NAMES,
     NUCLEAR_TALLY_NAMES,
+    QUANTUM_MEV,
     BeamletAccumulation,
     BeamletBalance,
     BeamletRaw,
@@ -354,6 +356,12 @@ class GridResult:
     low_batch_count: bool
     batch_energy_mev: NDArray[np.float64]
     valid: bool
+    species_energy_mev: NDArray[np.float64] | None = None
+    """Ion + nuclear runs (0047 rule E): mean deposited energy per primary of every species slice,
+    shape ``(nx, ny, nz, 16)``, last axis ``2 (Z - 1) + (0 primary | 1 secondary)``; the sum over
+    the axis is ``energy_mev`` (to rounding). None for every other run."""
+    species_dose_gy: NDArray[np.float64] | None = None
+    """Dose of every species slice, shape of ``species_energy_mev`` (NaN where the mass is 0)."""
     quantities: Mapping[str, QuantityResult] = field(default_factory=lambda: MappingProxyType({}))
 
 
@@ -390,6 +398,9 @@ class Result:
     beamlet_raw: BeamletRaw | None = None
     """Raw per-beamlet balances and influence accumulators of a beamlet run (V3-007 S2; python
     backend; the CSC conversion and persistence are S4/S5), else None."""
+    ion_nuclear_tallies: Mapping[str, float] = field(default_factory=dict)
+    """The ``ION_NUCLEAR_TALLY_NAMES`` totals (MeV) of an ion + nuclear run (0047 section 9;
+    persisted by schema 1.2), empty otherwise."""
 
     def channel_batches(self, index: int) -> NDArray[np.int64]:
         """Integer per-batch accumulators ``[B, size]`` of channel ``index`` of the compiled plan
@@ -580,7 +591,8 @@ def _species_capabilities(nuclear: bool = False) -> dict[str, Any]:
                 "'bethe-ionmc-v2' (V3-009: exclusive ion event model, fragment transport; "
                 "water = evidence candidate, other H/C/N/O/P/Ca compositions theory-only; Z = 1 "
                 "secondaries are EM-only and the omitted-interaction estimate M is a diagnostic; "
-                "tallies and influence pending S4; persisted: false, reason: schema-1.2-pending; "
+                "scoring tallies and influence pending S5b/S6 (species dose slices are always "
+                "scored); persisted: true (schema 1.2); "
                 "transported species = the producible() set: the primary and every registry "
                 "species with Z <= Z_P and A <= A_P)"
                 if ion
@@ -1051,6 +1063,7 @@ def _with_timings(result: Result, timings: dict[str, float]) -> Result:
         channel_raw=result.channel_raw,
         lookups=result.lookups,
         beamlet_raw=result.beamlet_raw,
+        ion_nuclear_tallies=result.ion_nuclear_tallies,
     )
 
 
@@ -1201,6 +1214,7 @@ def _grid_result(
     eff: EffectiveConfig,
     valid: bool,
     quantities: Mapping[str, QuantityResult] | None = None,
+    species_quanta: NDArray[np.int64] | None = None,
 ) -> GridResult:
     run = eff.run
     stats = reduce_batches(batch_sums, eff.n_histories // run.n_batches)
@@ -1219,7 +1233,26 @@ def _grid_result(
     per_batch = (batch_sums / float(eff.n_histories // run.n_batches)).reshape(
         (run.n_batches, *shape)
     )
+    sp_en: NDArray[np.float64] | None = None
+    sp_dose: NDArray[np.float64] | None = None
+    if species_quanta is not None:  # (B, 16, V) integer quanta: the same reduction per slice
+        hpb = eff.n_histories // run.n_batches
+        sp_en = np.stack(
+            [
+                reduce_batches(species_quanta[:, k, :].astype(np.float64) * QUANTUM_MEV, hpb).mean
+                for k in range(species_quanta.shape[1])
+            ],
+            axis=-1,
+        ).reshape((*shape, species_quanta.shape[1]))
+        with np.errstate(divide="ignore", invalid="ignore"):
+            sp_dose = np.where(
+                (flat_mass > 0.0).reshape((*shape, 1)),
+                sp_en * scale.reshape((*shape, 1)),
+                np.nan,
+            )
     return GridResult(
+        species_energy_mev=sp_en,
+        species_dose_gy=sp_dose,
         name=grid.name,
         energy_mev=mean.reshape(shape),
         energy_std_mev=std.reshape(shape),
@@ -1251,6 +1284,7 @@ def _assemble(eff: EffectiveConfig, raw: RawTransport) -> Result:
     ood = 0 if raw.channels is None else raw.channels.lookup_out_of_domain
     pbe = 0 if raw.channels is None else raw.channels.path_bound_exceeded
     valid = not counters.any_nonzero and ood == 0 and pbe == 0
+    species_edep = raw.meta.get("species_edep")  # ion + nuclear integer quanta per slice
     used = set() if eff.channels is None else {c.grid for c in eff.channels.channels}
     grids = tuple(
         _grid_result(
@@ -1259,6 +1293,7 @@ def _assemble(eff: EffectiveConfig, raw: RawTransport) -> Result:
             eff,
             valid,
             _grid_quantities(i, eff, raw) if i in used else None,
+            None if species_edep is None else species_edep[i],
         )  # fmt: skip
         for i, g in enumerate(cfg.scoring)
     )
@@ -1300,8 +1335,11 @@ def _assemble(eff: EffectiveConfig, raw: RawTransport) -> Result:
         timings={},
         environment=_run_environment(eff, lookups),
         diagnostics=raw.diagnostics,
-        transport_report=raw.meta,
+        transport_report={k: v for k, v in raw.meta.items() if k != "species_edep"},
         channel_raw=raw.channels,
         lookups=lookups,
         beamlet_raw=raw.beamlets,
+        ion_nuclear_tallies=(
+            {k: float(t[k]) for k in ION_NUCLEAR_TALLY_NAMES} if eff.ion_nuclear is not None else {}
+        ),
     )

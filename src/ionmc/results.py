@@ -49,6 +49,7 @@ import numpy as np
 
 from ionmc import _result_schema_1_0 as frozen
 from ionmc import _result_schema_1_1 as frozen11
+from ionmc import _result_schema_1_2 as frozen12
 from ionmc import _result_shapes as shapes
 from ionmc import contract
 from ionmc import provenance as prov
@@ -88,6 +89,7 @@ from ionmc.scoring import (
     reduce_ratio,
 )
 from ionmc.simulation import (
+    IonNuclearTransportCounters,
     IonTransportCounters,
     NuclearEnergyBalance,
     NuclearTransportCounters,
@@ -121,9 +123,11 @@ SCHEMA = "ionmc.result"
 # WRITTEN_SCHEMA_VERSION is what save() emits for EVERY run since V3-007 S6a fix 2 (schema 1.1 =
 # 1.0 plus the optional beamlets/influence blocks; one written version, one rule per version).
 SCHEMA_VERSION = "1.0"
-WRITTEN_SCHEMA_VERSION = frozen11.SCHEMA_VERSION
-SCHEMA_VERSION_BEAMLETS = WRITTEN_SCHEMA_VERSION  # schema-1.1 rules
-KNOWN_VERSIONS = ("1.0", "1.1")
+# V3-009 S5a: the writer emits 1.2 for every run (decision 0047 section 13); 1.1 stays writable
+# (explicit schema_version) except for an ion + nuclear run.
+WRITTEN_SCHEMA_VERSION = frozen12.SCHEMA_VERSION
+SCHEMA_VERSION_BEAMLETS = frozen11.SCHEMA_VERSION  # the 1.1 rules (1.2 inherits them)
+KNOWN_VERSIONS = ("1.0", "1.1", "1.2")
 KIND = "transport"
 KIND_INFLUENCE = frozen11.KIND_INFLUENCE
 
@@ -173,6 +177,11 @@ UNITS_TABLE = {
 }
 
 # array-name allowlist: (base, units, definition) of every persisted array
+# schema 1.2, ion + nuclear runs only (decision 0047 rule E): one slice per (Z, class), last axis
+SPECIES_GRID_ARRAYS: dict[str, tuple[str, str]] = {
+    "species_energy_mev": ("MeV", "mean deposited energy per primary history, per species slice"),
+    "species_dose_gy": ("Gy", "dose per primary history, per species slice (NaN where mass is 0)"),
+}
 GRID_ARRAYS: dict[str, tuple[str, str]] = {
     "energy_mev": ("MeV", "mean deposited energy per primary history"),
     "energy_std_mev": ("MeV", "standard error of the mean of energy_mev (batch statistics)"),
@@ -317,7 +326,7 @@ def _member_pattern(origin: Mapping[str, Any]) -> re.Pattern[str] | None:
     if not isinstance(arr, str):
         return None
     sn = r"[a-z0-9_-]{1,20}"
-    if kind == "grid" and arr in GRID_ARRAYS:
+    if kind == "grid" and (arr in GRID_ARRAYS or arr in SPECIES_GRID_ARRAYS):
         return re.compile(rf"grid__{sn}__{re.escape(arr)}")
     if kind == "quantity" and arr in (*QUANTITY_ARRAYS, *QUANTITY_BATCH_ARRAYS):
         return re.compile(rf"grid__{sn}__q__{sn}__{re.escape(arr)}")
@@ -455,6 +464,21 @@ def _collect_arrays(result: Result, persist_batches: bool) -> list[_Arr]:
                     f"grid__{gs}__{base}",
                     np.ascontiguousarray(getattr(g, base)),
                     axes,
+                    g.name,
+                    units,
+                    definition,
+                    {"kind": "grid", "grid": g.name, "array": base},
+                )
+            )
+        for base, (units, definition) in SPECIES_GRID_ARRAYS.items():
+            data = getattr(g, base)
+            if data is None:
+                continue
+            out.append(
+                _Arr(
+                    f"grid__{gs}__{base}",
+                    np.ascontiguousarray(data),
+                    (*_SPATIAL, "species"),
                     g.name,
                     units,
                     definition,
@@ -709,8 +733,42 @@ def _balance(result: Result) -> dict[str, Any]:
     }
     d["closure_residual_mev"] = eb.closure_residual_mev
     if isinstance(eb, NuclearEnergyBalance):
-        d["nuclear_mev"] = {k: float(v) for k, v in sorted(eb.nuclear_mev.items())}
+        nuc = {k: float(v) for k, v in sorted(eb.nuclear_mev.items())}
+        if result.ion_nuclear_tallies:  # 1.2: the six nuclear keys plus the ion + nuclear block
+            nuc.pop(frozen12.ION_NUCLEAR_ADDITIVE, None)
+            d["ion_nuclear_mev"] = {
+                k: float(result.ion_nuclear_tallies[k]) for k in frozen12.ION_NUCLEAR_BALANCE_KEYS
+            }
+        d["nuclear_mev"] = nuc
     return d
+
+
+def _cons5(counters: Mapping[str, int], initial: float, above: float, n: int) -> dict[str, Any]:
+    """``counters_summary`` (src/ionmc/transport/run.py) of the persisted counters, the initial
+    energy, the above-domain energy and N: the one place the CONS-5 bounds are read from."""
+    from types import SimpleNamespace
+
+    from ionmc.transport.run import counters_summary
+
+    raw = SimpleNamespace(
+        counters=dict(counters), tallies={"initial": initial, "fragment_above_domain_energy": above}
+    )
+    return counters_summary(raw, n)
+
+
+def _ion_nuclear_accounting(result: Result) -> dict[str, Any]:
+    t, eb = result.ion_nuclear_tallies, result.energy_balance
+    initial = eb.initial_mev
+    out: dict[str, Any] = {f"m_num_{s}": float(t[f"m_num_{s}"]) for s in "pdt"}
+    for s in "pdt":
+        out[f"M_{s}_estimate"] = out[f"m_num_{s}"] / initial
+    out["M_estimate"] = sum(out[f"M_{s}_estimate"] for s in "pdt")
+    out["kappa_z1"] = float(result.effective_config.ion_nuclear.kappa_z1)  # type: ignore[union-attr]
+    out["cons5"] = _cons5(
+        result.counters.as_dict(), initial, float(t["fragment_above_domain_energy"]),
+        result.n_histories,
+    )  # fmt: skip
+    return out
 
 
 def _grid_stats(result: Result) -> list[dict[str, Any]]:
@@ -953,6 +1011,9 @@ def build_document(
         "units": dict(UNITS_TABLE),
         "arrays": [a.entry() for a in sorted(arrays, key=lambda x: x.name)],
     }
+    if result.ion_nuclear_tallies and schema_version == frozen12.SCHEMA_VERSION:
+        doc["accounting"]["ion_nuclear"] = _ion_nuclear_accounting(result)
+        doc["species_axis"] = [dict(r) for r in frozen12.SPECIES_AXIS]
     if is_bl:
         doc["beamlets"] = _beamlets_block(cfg, requested)
         if cfg.influence is not None:
@@ -1053,9 +1114,14 @@ def _honoured(result: Result, arrays: list[_Arr]) -> None:
     nuclear = cfg.physics.nuclear
     if nuclear != isinstance(result.energy_balance, NuclearEnergyBalance):
         raise _fail("nuclear request and nuclear energy balance disagree")
-    if nuclear != isinstance(result.counters, NuclearTransportCounters):
+    ion_nuc = result.effective_config.ion_nuclear is not None
+    if nuclear != isinstance(
+        result.counters, IonNuclearTransportCounters if ion_nuc else NuclearTransportCounters
+    ):
         raise _fail("nuclear request and nuclear counters disagree")
-    if nuclear != (result.effective_config.nuclear is not None):
+    if ion_nuc != bool(result.ion_nuclear_tallies):
+        raise _fail("ion + nuclear setup and ion + nuclear tallies disagree")
+    if nuclear != (result.effective_config.nuclear is not None or ion_nuc):
         raise _fail("nuclear request and nuclear setup of the effective configuration disagree")
 
 
@@ -1173,15 +1239,22 @@ def not_a_result_bundle(dest: Path) -> str | None:
 
 
 def _check_writable_version(result: Result, version: str) -> None:
-    if version == WRITTEN_SCHEMA_VERSION:
-        return
-    if version != SCHEMA_VERSION:
+    cfg = result.requested_config
+    is_beamlet = isinstance(cfg.source, BeamletSet)
+    ion_nuclear = bool(result.ion_nuclear_tallies)
+    if version not in KNOWN_VERSIONS:
         raise UnsupportedCombinationError(
             f"schema_version {version!r} cannot be written; admitted: "
-            f"{WRITTEN_SCHEMA_VERSION!r} and (float64 pencil runs only) {SCHEMA_VERSION!r}"
+            f"{WRITTEN_SCHEMA_VERSION!r}, {frozen11.SCHEMA_VERSION!r} and (float64 pencil runs "
+            f"only) {SCHEMA_VERSION!r}"
         )
-    cfg = result.requested_config
-    if isinstance(cfg.source, BeamletSet):
+    if ion_nuclear and version != WRITTEN_SCHEMA_VERSION:
+        raise UnsupportedCombinationError("ion + nuclear results require schema 1.2")
+    if ion_nuclear and is_beamlet:
+        raise UnsupportedCombinationError("schema-1.2 beamlets pending (S5b)")
+    if version != SCHEMA_VERSION:
+        return
+    if is_beamlet:
         raise UnsupportedCombinationError(
             "schema 1.0 cannot persist a beamlet-set run (its blocks are schema 1.1)"
         )
@@ -1190,11 +1263,6 @@ def _check_writable_version(result: Result, version: str) -> None:
             "schema 1.0 cannot persist a float32 run: its grid-level identity is a "
             "schema-1.1 rule (decision 0045 later observation)"
         )
-
-
-ION_NUCLEAR_REFUSAL = (
-    "ion + nuclear results require result schema 1.2 (V3-009 S5); not persistable at schema 1.1"
-)
 
 
 def save(
@@ -1209,8 +1277,9 @@ def save(
     schema_version: str = WRITTEN_SCHEMA_VERSION,
 ) -> Path:
     """Write ``result`` as a bundle directory at ``path`` (temporary sibling + atomic rename).
-    ``schema_version`` is "1.1" (default) or, only for a pencil source with float64 precision,
-    "1.0" (the byte-identical V3-006 document; used by the V3-006 golden generator, REP-2).
+    ``schema_version`` is "1.2" (default), "1.1" (not for an ion + nuclear run) or, only for a
+    pencil source with float64 precision, "1.0" (the byte-identical V3-006 document; used by the
+    V3-006 golden generator, REP-2).
     With ``overwrite`` an existing bundle is replaced and KEPT as ``<path>.previous-<token>``
     (``on_replaced`` receives where it is, or None if another process moved it). The writer
     deletes nothing: a write that fails after its temporary directory exists leaves it as
@@ -1219,9 +1288,6 @@ def save(
     if not isinstance(result, Result):
         raise TypeError(f"only a Result can be saved, not {type(result).__name__}")
     _check_writable_version(result, schema_version)
-    nuc_mev = getattr(result.energy_balance, "nuclear_mev", {})
-    if "fragment_above_domain_energy" in nuc_mev:  # ion + nuclear block (0047 section 9)
-        raise _fail(ION_NUCLEAR_REFUSAL)
     dest = Path(path)
     parent = dest.parent
     if not parent.is_dir():
@@ -1564,11 +1630,14 @@ def _check_manifest(m: dict[str, Any]) -> None:
             _need(_hex(f[k]), f"{w}.{k} is malformed")
 
 
-_DIAGNOSTIC_COUNTERS = frozenset({"mcs_table_bracket_miss"})  # never invalidates (simulation.py)
+_DIAGNOSTIC_COUNTERS = frozenset(
+    {"mcs_table_bracket_miss", *frozen12.ION_NUCLEAR_COUNTER_KEYS}
+)  # never invalidates (simulation.py)
 _COUNTER_KEYS = {
     "base": tuple(f.name for f in fields(TransportCounters)),
     "ion": tuple(f.name for f in fields(IonTransportCounters)),
     "nuclear": tuple(f.name for f in fields(NuclearTransportCounters)),
+    "ion_nuclear": tuple(f.name for f in fields(IonNuclearTransportCounters)),
 }
 _CHANNEL_COUNTER_KEYS = ("lookup_out_of_domain", "path_bound_exceeded")
 
@@ -1582,7 +1651,7 @@ def _invalidating(counters: Mapping[str, int], channel: Mapping[str, int]) -> li
 def _run_type(doc: Mapping[str, Any]) -> str:
     eff = doc["effective"]
     if "nuclear" in eff:
-        return "nuclear"
+        return "ion_nuclear" if eff["source"]["z"] >= 2 else "nuclear"
     return "ion" if eff["source"]["z"] >= 2 else "base"
 
 
@@ -1601,6 +1670,35 @@ def _is_num(v: Any) -> bool:
     return isinstance(v, int | float) and not isinstance(v, bool) and math.isfinite(v)
 
 
+def _close12(got: Any, want: float, what: str) -> None:
+    _need(_is_num(got) and abs(got - want) <= frozen12.RTOL_DERIVED * max(1.0, abs(want)),
+          f"{what} disagrees with its derivation")  # fmt: skip
+
+
+def _check_ion_nuclear(doc: dict[str, Any]) -> None:
+    """Tier-1 derived fields of the 1.2 ion + nuclear block (rel. 1e-12): ``M_s_estimate =
+    m_num_s / initial``, ``M_estimate`` their sum, ``kappa_z1`` bound to ``effective.nuclear``,
+    ``cons5`` recomputed from the counters and N."""
+    acc = doc["accounting"]
+    blk, eb = acc["ion_nuclear"], acc["energy_balance"]
+    initial = float(eb["initial_mev"])
+    _need(initial > 0.0, "accounting.ion_nuclear: initial_mev must be positive")
+    total = 0.0
+    for s in frozen12.ION_NUCLEAR_SPECIES:
+        m = blk[f"m_num_{s}"]
+        _need(_is_num(m) and m >= 0.0, f"accounting.ion_nuclear.m_num_{s}: expected a number >= 0")
+        _close12(blk[f"M_{s}_estimate"], m / initial, f"accounting.ion_nuclear.M_{s}_estimate")
+        total += m / initial
+    _close12(blk["M_estimate"], total, "accounting.ion_nuclear.M_estimate")
+    kz = doc["effective"]["nuclear"].get("kappa_z1")
+    _need(_is_num(blk["kappa_z1"]) and blk["kappa_z1"] == kz,
+          "accounting.ion_nuclear.kappa_z1 differs from effective.nuclear.kappa_z1")  # fmt: skip
+    want = _cons5(acc["counters"], initial,
+                  float(eb["ion_nuclear_mev"][frozen12.ION_NUCLEAR_ADDITIVE]),
+                  doc["run"]["n_histories"])  # fmt: skip
+    _need(blk["cons5"] == want, "accounting.ion_nuclear.cons5 differs from counters_summary")
+
+
 def _check_accounting(doc: dict[str, Any]) -> None:
     acc = doc["accounting"]
     rt = _run_type(doc)
@@ -1615,7 +1713,10 @@ def _check_accounting(doc: dict[str, Any]) -> None:
     if not (isinstance(acc["reasons"], list) and all(isinstance(r, str) for r in acc["reasons"])):
         raise _fail("accounting.reasons: expected a list of strings")
     eb = acc["energy_balance"]
-    want = {*_BALANCE_SCALARS, *_BALANCE_LISTS} | ({"nuclear_mev"} if rt == "nuclear" else set())
+    nuc_types = ("nuclear", "ion_nuclear")
+    want = {*_BALANCE_SCALARS, *_BALANCE_LISTS} | ({"nuclear_mev"} if rt in nuc_types else set())
+    if rt == "ion_nuclear":
+        want.add("ion_nuclear_mev")
     if not isinstance(eb, dict) or set(eb) != want:
         raise _fail(f"accounting.energy_balance: keys must be exactly {sorted(want)}")
     if not all(_is_num(eb[k]) for k in _BALANCE_SCALARS):
@@ -1623,10 +1724,27 @@ def _check_accounting(doc: dict[str, Any]) -> None:
     for k in _BALANCE_LISTS:
         if not (isinstance(eb[k], list) and all(_is_num(x) for x in eb[k])):
             raise _fail(f"accounting.energy_balance.{k}: expected a list of numbers")
-    if rt == "nuclear" and not (
+    if rt in nuc_types and not (
         isinstance(eb["nuclear_mev"], dict) and all(_is_num(x) for x in eb["nuclear_mev"].values())
     ):
         raise _fail("accounting.energy_balance.nuclear_mev: expected numbers")
+    if rt == "ion_nuclear":
+        ion = eb["ion_nuclear_mev"]
+        if not (
+            isinstance(ion, dict) and set(ion) == set(frozen12.ION_NUCLEAR_BALANCE_KEYS)
+            and all(_is_num(x) for x in ion.values())
+        ):  # fmt: skip
+            raise _fail(
+                "accounting.energy_balance.ion_nuclear_mev: keys must be exactly "
+                f"{list(frozen12.ION_NUCLEAR_BALANCE_KEYS)}"
+            )
+        blk = acc.get("ion_nuclear")
+        if not (isinstance(blk, dict) and set(blk) == set(frozen12.ION_NUCLEAR_ACCOUNTING_KEYS)):
+            raise _fail(
+                "accounting.ion_nuclear: keys must be exactly "
+                f"{list(frozen12.ION_NUCLEAR_ACCOUNTING_KEYS)}"
+            )
+        _check_ion_nuclear(doc)
 
 
 _CACHE_SOURCES = ("explicit", "IONMC_CACHE_DIR", "default", "not-used")
@@ -2080,7 +2198,7 @@ def _check_stopping_pins(doc: dict[str, Any]) -> None:
     declared = [_canonical(p) for p in spec.data]
     ls_req = str(req_spec.options.get("ls", "off"))
     cls = (rec.get("stopping_object", {}).get("class") if isinstance(rec, dict)
-           else frozen.REGISTERED_SOURCE_CLASS.get(st["model_id_requested"]))  # fmt: skip
+           else _REGISTERED_SOURCE_CLASS.get(st["model_id_requested"]))  # fmt: skip
     options = {**_canonical(req_spec.options), "class": cls,
                "ls_requested": ls_req,
                "ls_effective": ls_req if eff["source"]["z"] >= 2 else "off"}  # fmt: skip
@@ -2097,7 +2215,7 @@ def _check_stopping_pins(doc: dict[str, Any]) -> None:
         mats.append("water")  # the LET water row is a table of the run
     proj = eff["source"]["projectile"]
     mid = spec.model_id
-    window = frozen.REGISTERED_E_MAX_PER_U.get(mid)
+    window = _REGISTERED_E_MAX_PER_U.get(mid)
     if window is not None:
         for sp in st["species_transported"]:
             _need(sp in window, f"stopping model {mid!r} does not support projectile {sp!r}")
@@ -2108,7 +2226,8 @@ def _check_stopping_pins(doc: dict[str, Any]) -> None:
               >= frozen.REGISTERED_E_MIN_PER_U * (1.0 - 1e-12)
               and top / a_src <= window[proj] * (1.0 + 1e-12),
               "the source energy interval is outside the window of the stopping model")  # fmt: skip
-        if "nuclear" in eff:  # the deuteron cutoff and interval [e_cut_d, transport bound] (config)
+        if "nuclear" in eff and "transport_energy_bound_mev" in eff["nuclear"]:
+            # the deuteron cutoff and interval [e_cut_d, transport bound] (config; proton nuclear)
             ec_d, t_bound = eff["nuclear"]["e_cut_deuteron_mev"], eff["nuclear"][
                 "transport_energy_bound_mev"]  # fmt: skip
             d_a = frozen.PROJECTILES[frozen.DEUTERON_NAME][1]
@@ -2119,7 +2238,7 @@ def _check_stopping_pins(doc: dict[str, Any]) -> None:
                   and t_bound / d_a <= window[frozen.DEUTERON_NAME] * (1.0 + 1e-12)
                   and t_bound <= window[proj] * a_src,
                   "the deuteron interval is outside the window of the model")  # fmt: skip
-        _check_material_rule(doc, mats, frozen.REGISTERED_MATERIAL_RULE[mid])
+        _check_material_rule(doc, mats, _REGISTERED_MATERIAL_RULE[mid])
         resolved = {proj: {"e_min_per_u": frozen.REGISTERED_E_MIN_PER_U,
                            "e_max_per_u": window[proj]}}  # fmt: skip
         _need(st.get("domain_resolved") == (resolved if spec.kind == "tabulated" else None),
@@ -2231,6 +2350,15 @@ def _check_energy_structure(doc: dict[str, Any]) -> None:
         nuc_dest = (nuc["nuclear_local"] + nuc["nuclear_escaped_neutron"]
                     + nuc["nuclear_escaped_gamma"] + nuc["nuclear_binding"]
                     + nuc["nuclear_imbalance"])  # fmt: skip
+    ion = eb.get("ion_nuclear_mev")
+    if ion is not None:  # schema 1.2 ion + nuclear: the additive destination and the sub-terms
+        _need(isinstance(ion, dict) and set(ion) == set(frozen12.ION_NUCLEAR_BALANCE_KEYS)
+              and all(_is_num(v) and v >= 0 for v in ion.values()),
+              "energy_balance.ion_nuclear_mev: exact keys, all non-negative numbers")  # fmt: skip
+        nuc_dest += ion[frozen12.ION_NUCLEAR_ADDITIVE]
+        z_sum = sum(ion[f"fragment_escaped_z{z}"] for z in range(1, 9))
+        _need(z_sum <= eb["escaped_mev"] + 1e-9 * max(1.0, abs(eb["initial_mev"])),
+              "ion_nuclear_mev: sum of fragment_escaped_z exceeds escaped_mev")  # fmt: skip
     total = sum(eb[k] for k in ("step_deposit_mev", "cutoff_mev", "escaped_mev", "truncated_mev",
                                 "unaccounted_mev")) + nuc_dest  # fmt: skip
     tol = 1e-9 * max(1.0, abs(eb["initial_mev"]))
@@ -2239,7 +2367,7 @@ def _check_energy_structure(doc: dict[str, Any]) -> None:
     grid_total = eb["step_deposit_mev"] + eb["cutoff_mev"] + local
     gtol = 1e-9 * max(1.0, abs(grid_total))
     if (
-        doc.get("schema_version") == SCHEMA_VERSION_BEAMLETS
+        doc.get("schema_version") in (frozen11.SCHEMA_VERSION, frozen12.SCHEMA_VERSION)
         and doc.get("run", {}).get("precision") == "float32"
     ):
         # schema 1.1 ONLY (schema 1.0 keeps its frozen 1e-9 for every precision: version
@@ -2406,7 +2534,7 @@ def _check_channel_numerics(doc: dict[str, Any], got: list[dict[str, Any]]) -> N
         # stopping object it is a declared limit, so only E0 <= E_hi <= E0 + 6 sigma holds
         e0, sg = eff["source"]["kinetic_energy_mev"], eff["source"]["energy_sigma_mev"]
         e_hi, want = b["E_hi_mev"], e0 + 6.0 * sg
-        cap_u = frozen.REGISTERED_E_MAX_PER_U.get(eff["stopping"]["model_id_effective"], {}).get(
+        cap_u = _REGISTERED_E_MAX_PER_U.get(eff["stopping"]["model_id_effective"], {}).get(
             eff["source"]["projectile"])  # fmt: skip
         if cap_u is None:
             _need(e0 <= e_hi <= want, "bounds.E_hi_mev is outside [E0, E0 + 6 sigma_E]")
@@ -2516,7 +2644,11 @@ def _check_lookup_plan(doc: dict[str, Any], got: list[dict[str, Any]]) -> None:
     _need(tl["bounds"].get("f_max") == want, "effective.tallies.bounds.f_max is not the maximum")
 
 
+_REGISTERED_SOURCE_CLASS = {**frozen.REGISTERED_SOURCE_CLASS, **frozen12.REGISTERED_SOURCE_CLASS}
+_REGISTERED_E_MAX_PER_U = {**frozen.REGISTERED_E_MAX_PER_U, **frozen12.REGISTERED_E_MAX_PER_U}
+_REGISTERED_MATERIAL_RULE = {**frozen.REGISTERED_MATERIAL_RULE, **frozen12.REGISTERED_MATERIAL_RULE}
 _TOP_OPTIONAL = ("beamlets", "influence")  # schema 1.1, beamlet-set sources only
+_TOP_OPTIONAL_12 = frozen12.TOP_KEYS_1_2  # schema 1.2, ion + nuclear runs only
 
 
 def _is_beamlet_doc(doc: Mapping[str, Any]) -> bool:
@@ -2525,14 +2657,57 @@ def _is_beamlet_doc(doc: Mapping[str, Any]) -> bool:
     return isinstance(src, dict) and src.get("type") == "beamlets"
 
 
+def _check_ion_nuclear_keys(doc: dict[str, Any], version: str) -> None:
+    """Schema 1.2 keys: refused in 1.0/1.1 (naming the key); required in a 1.2 ion + nuclear
+    document and refused in any other 1.2 document."""
+    acc = doc.get("accounting")
+    acc = acc if isinstance(acc, dict) else {}
+    eb = acc.get("energy_balance")
+    eb = eb if isinstance(eb, dict) else {}
+    cn = acc.get("counters")
+    cn = cn if isinstance(cn, dict) else {}
+    found = (
+        [k for k in frozen12.TOP_KEYS_1_2 if k in doc]
+        + (["accounting.ion_nuclear"] if "ion_nuclear" in acc else [])
+        + (["energy_balance.ion_nuclear_mev"] if "ion_nuclear_mev" in eb else [])
+        + [f"counters.{k}" for k in frozen12.ION_NUCLEAR_COUNTER_KEYS if k in cn]
+    )
+    eff = doc.get("effective")
+    src = eff.get("source") if isinstance(eff, dict) else None
+    ion_nuc = (
+        isinstance(eff, dict) and "nuclear" in eff and isinstance(src, dict)
+        and isinstance(src.get("z"), int) and src["z"] >= 2
+    )  # fmt: skip
+    if version != frozen12.SCHEMA_VERSION:
+        if found:
+            raise _fail(f"key {found[0]!r} requires schema {frozen12.SCHEMA_VERSION}")
+        if ion_nuc:
+            raise _fail("ion + nuclear results require schema 1.2")
+        return
+    have = {"species_axis", "accounting.ion_nuclear", "energy_balance.ion_nuclear_mev"} & set(found)
+    if ion_nuc:
+        missing = {
+            "species_axis",
+            "accounting.ion_nuclear",
+            "energy_balance.ion_nuclear_mev",
+        } - have
+        if missing:
+            raise _fail(f"ion + nuclear document: missing {sorted(missing)}")
+        _need(doc["species_axis"] == [dict(r) for r in frozen12.SPECIES_AXIS],
+              "species_axis differs from the frozen species axis")  # fmt: skip
+    elif found:
+        raise _fail(f"key {found[0]!r} is only part of an ion + nuclear document")
+
+
 def _check_version_and_kind(doc: dict[str, Any]) -> None:
-    """Schema 1.0 and 1.1 are known ('1.2', '2.0' are refused); ``kind = "influence"`` and the
+    """Schema 1.0, 1.1 and 1.2 are known ('1.3', '2.0' are refused); ``kind = "influence"`` and the
     optional blocks exist only in 1.1 and only for a beamlet-set source (PER-3, PER-4)."""
     version, kind, is_bl = doc["schema_version"], doc["kind"], _is_beamlet_doc(doc)
     if version not in KNOWN_VERSIONS:
         raise _fail(f"unknown schema_version {version!r}; known: {KNOWN_VERSIONS}")
     if kind not in (KIND, KIND_INFLUENCE):
         raise _fail(f"unknown kind {kind!r}")
+    _check_ion_nuclear_keys(doc, version)
     if version == SCHEMA_VERSION:
         if kind != KIND:
             raise _fail(f"kind {kind!r} requires schema_version {SCHEMA_VERSION_BEAMLETS}")
@@ -2570,7 +2745,7 @@ def _check_version_and_kind(doc: dict[str, Any]) -> None:
 
 
 def _check_structure(doc: Any) -> None:
-    _keys(doc, _TOP, "result.json", _TOP_OPTIONAL)
+    _keys(doc, _TOP, "result.json", (*_TOP_OPTIONAL, *_TOP_OPTIONAL_12))
     if doc["schema"] != SCHEMA:
         raise _fail(f"schema {doc['schema']!r} is not {SCHEMA!r}")
     _check_version_and_kind(doc)
@@ -2583,7 +2758,7 @@ def _check_structure(doc: Any) -> None:
     for i, g in enumerate(st["grids"]):
         _keys(g, _GRIDSTAT, f"statistics.grids[{i}]")
     _check_statistics(st)
-    _keys(doc["accounting"], _ACC, "accounting")
+    _keys(doc["accounting"], _ACC, "accounting", ("ion_nuclear",))
     for k in ("requested", "effective", "units", "provenance"):
         if not isinstance(doc[k], dict):
             raise _fail(f"{k}: expected an object")
@@ -3314,6 +3489,15 @@ def _expected_catalogue(doc: dict[str, Any], gs: dict[str, str]) -> dict[tuple[A
                 (["batch"] if batch else []) + list(_SPATIAL),
                 units,
             )
+        if _run_type(doc) == "ion_nuclear":
+            for base, (units, _d) in SPECIES_GRID_ARRAYS.items():
+                exp[("grid", n, None, base)] = _Expect(
+                    f"grid__{gs[n]}__{base}",
+                    _F8,
+                    [*shape, frozen12.N_SPECIES],
+                    [*_SPATIAL, "species"],
+                    units,
+                )
         plan = _quantity_plan(plan_q, req, gi, shape)
         used: set[str] = set()
         for qi, (qn, q, qunits, shp, qdef) in enumerate(plan):
@@ -4143,6 +4327,19 @@ def _check_invariants(doc: dict[str, Any], arrays: dict[str, np.ndarray[Any, Any
             f"statistics.grids[{n!r}].n_sparse_voxels differs",
         )
     _check_array_invariants(doc, arrays, by)
+    if _run_type(doc) == "ion_nuclear":
+        for gname in scoring:
+            en = arrays[by[("grid", gname, None, "energy_mev")]]
+            sp = arrays[by[("grid", gname, None, "species_energy_mev")]]
+            ds = arrays[by[("grid", gname, None, "species_dose_gy")]]
+            dose = arrays[by[("grid", gname, None, "dose_gy")]]
+            tol = frozen12.RTOL_DERIVED * max(1.0, float(np.max(np.abs(en), initial=0.0)))
+            _need(bool(np.all(np.abs(sp.sum(axis=-1) - en) <= tol)),
+                  f"grid {gname!r}: species energy slices do not sum to energy_mev")  # fmt: skip
+            dtol = frozen12.RTOL_DERIVED * max(1.0, float(np.nanmax(np.abs(dose), initial=0.0)))
+            _need(bool(np.all(np.isnan(ds).any(axis=-1) == np.isnan(dose))
+                       and np.all(np.abs(np.nansum(ds, axis=-1) - np.nan_to_num(dose)) <= dtol)),
+                  f"grid {gname!r}: species dose slices do not sum to dose_gy")  # fmt: skip
     if _is_beamlet_doc(doc):
         _check_beamlet_bundle(doc, arrays, by)
     geo = {

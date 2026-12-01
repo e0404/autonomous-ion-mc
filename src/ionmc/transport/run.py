@@ -51,6 +51,7 @@ def run_transport(eff: EffectiveConfig, cache: dict[str, Any] | None = None) -> 
     else:
         parts = [run_range(eff, 0, n, cache)]
     diag = eff.requested.diagnostics
+    sp_parts = [p.meta.pop("species_edep") for p in parts if "species_edep" in p.meta]
     raw = merge_partials(
         parts,
         n,
@@ -68,6 +69,8 @@ def run_transport(eff: EffectiveConfig, cache: dict[str, Any] | None = None) -> 
         "partials": [dict(p.meta) for p in sorted(parts, key=lambda q: q.h0)],
     }
     raw.beamlets = parts[0].beamlets  # beamlet runs are single-process: one part
+    if sp_parts:  # ion + nuclear: integer quanta per (grid, batch, species slice, voxel)
+        raw.meta["species_edep"] = [sum(g) for g in zip(*sp_parts, strict=True)]
     return raw
 
 

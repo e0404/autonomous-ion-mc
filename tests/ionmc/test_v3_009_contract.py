@@ -72,8 +72,8 @@ def test_cap1_cap2_species_and_nuclear_off_unchanged() -> None:
     names = on["stopping"]["species_transported"]
     assert base == ["carbon12"] and names[0] == "carbon12" and len(names) > 7
     assert "nuclear" in on and on["nuclear"]["table_id"] == W.TABLE_ID
-    assert on["nuclear"]["persisted"] is False
-    assert on["nuclear"]["persisted_reason"] == "schema-1.2-pending"
+    # [2026-12-01, V3-009 S5a: schema 1.2] persisted now true, no reason
+    assert on["nuclear"]["persisted"] is True and "persisted_reason" not in on["nuclear"]
     assert "nuclear" not in off.summary()
     Simulation(W.make_config())  # the contract (declared == enforced) accepts the lifted request
 

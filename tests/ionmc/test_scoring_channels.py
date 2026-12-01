@@ -671,7 +671,9 @@ def test_capability_report_is_species_aware() -> None:
         assert (dom["unit"], dom["min"], dom["max"]) == ("MeV/u", lo, hi)
         assert d["cutoff"]["e_cut_effective_mev_default"] == E_CUT_ION_DEFAULT_MEV_PER_U * proj.a
         # V3-009 S3b: ion + nuclear is supported on python with bethe-ionmc-v2 (was refused)
-        assert d["nuclear"].startswith("supported") and "schema-1.2-pending" in d["nuclear"]
+        assert (
+            d["nuclear"].startswith("supported") and "persisted: true (schema 1.2)" in d["nuclear"]
+        )  # [2026-12-01, V3-009 S5a: schema 1.2]
         assert (
             "exact-Omega" in d["mcs"]["model"]
             and "fdm_extrapolated" in d["mcs"]["fdm_domain_status"]

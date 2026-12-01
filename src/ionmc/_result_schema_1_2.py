@@ -1,0 +1,108 @@
+"""Frozen rules of result schema ``ionmc.result/1.2`` (decision 0047 section 13, plan V3-009 S5a).
+
+Schema 1.2 is a MINOR bump of 1.1 (decision 0045: MINOR = optional blocks). It adds, for an ion +
+nuclear run (a nuclear run of a Z >= 2 projectile, run type ``ion_nuclear``) only, the blocks
+``accounting.energy_balance.ion_nuclear_mev``, ``accounting.ion_nuclear`` and the top-level
+``species_axis`` table, and the ion + nuclear counter keys. The writer emits 1.2 for every run
+(decision 0047 section 13); the reader accepts 1.0, 1.1 and 1.2. Every 1.0/1.1 rule, including the
+exactly-six-key ``energy_balance.nuclear_mev`` block, is unchanged (this module imports from 1.1
+and never edits it).
+
+Energy-balance closure of an ion + nuclear run (1.2): ``initial = step_deposit + cutoff + escaped +
+truncated + unaccounted + (signed nuclear destinations, alpha excluded) +
+fragment_above_domain_energy``. ``fragment_above_domain_energy`` is the only additive term of the
+block ``ion_nuclear_mev``; ``fragment_escaped_z1..z8`` are sub-terms of ``escaped``;
+``secondary_energy_p/d/t`` are report-only. Not a clinical claim.
+
+Like ``_result_schema_1_1`` this module is data only (numpy-free); the 1.1 rules stay in it.
+"""
+
+from __future__ import annotations
+
+SCHEMA_VERSION = "1.2"
+
+#: keys of ``accounting.energy_balance.ion_nuclear_mev`` (only the first is additive)
+ION_NUCLEAR_BALANCE_KEYS = (
+    "fragment_above_domain_energy",
+    *(f"fragment_escaped_z{z}" for z in range(1, 9)),
+    "secondary_energy_p",
+    "secondary_energy_d",
+    "secondary_energy_t",
+)
+#: the additive destination of the closure (the other keys are sub-terms or report-only)
+ION_NUCLEAR_ADDITIVE = "fragment_above_domain_energy"
+
+#: keys of ``accounting.ion_nuclear``: ``m_num_s`` numerators of the omitted-interaction estimate
+#: M (kappa inside the exponent, decision 0047 section 6), the derived ``M_s_estimate =
+#: m_num_s / initial_mev``, ``M_estimate`` their sum, ``kappa_z1`` (bound to the sidecar-derived
+#: ``effective.nuclear.kappa_z1``) and ``cons5`` (``counters_summary`` of the counters and N)
+ION_NUCLEAR_ACCOUNTING_KEYS = (
+    "m_num_p", "m_num_d", "m_num_t",
+    "M_p_estimate", "M_d_estimate", "M_t_estimate", "M_estimate",
+    "kappa_z1", "cons5",
+)  # fmt: skip
+ION_NUCLEAR_SPECIES = ("p", "d", "t")
+
+#: counters of an ion + nuclear run beyond the nuclear block (same names as the engine)
+ION_NUCLEAR_COUNTER_KEYS = (
+    "generation_cap_overflow",
+    "fragment_above_domain",
+    "secondary_proton_above_250",
+    "partition_failure",
+    "fragment_untabulated",
+)
+
+#: species axis of the per-species tallies: index = 2 (Z - 1) + c, Z = 1..8, class c in
+#: {primary = 0, secondary = 1}
+SPECIES_CLASSES = ("primary", "secondary")
+SPECIES_AXIS: tuple[dict[str, object], ...] = tuple(
+    {"index": 2 * (z - 1) + c, "z": z, "class": SPECIES_CLASSES[c]}
+    for z in range(1, 9)
+    for c in range(2)
+)
+N_SPECIES = len(SPECIES_AXIS)  # 16
+
+#: keys that exist in schema 1.2 only (a 1.0/1.1 document carrying one is refused)
+TOP_KEYS_1_2 = ("species_axis",)
+RTOL_DERIVED = 1e-12  # tier-1 relative tolerance of the derived ion + nuclear fields
+
+# registered model ``bethe-ionmc-v2`` (decision 0047 section 8; a data copy of the registry entry,
+# never read from the live engine): class, resolved window [MeV per nucleon] and material rule,
+# in the shape of the 1.0 tables ``REGISTERED_*``
+V2_MODEL_ID = "bethe-ionmc-v2"
+V2_SPECIES = (
+    "proton",
+    "deuteron",
+    "alpha",
+    "carbon12",
+    "oxygen16",
+    "triton",
+    "helium3",
+    "lithium6",
+    "lithium7",
+    "lithium8",
+    "lithium9",
+    "beryllium7",
+    "beryllium9",
+    "beryllium10",
+    "beryllium11",
+    "beryllium12",
+    "boron10",
+    "boron11",
+    "boron12",
+    "boron13",
+    "carbon10",
+    "carbon11",
+    "carbon13",
+    "carbon14",
+    "nitrogen12",
+    "nitrogen13",
+    "nitrogen14",
+    "nitrogen15",
+    "oxygen13",
+    "oxygen14",
+    "oxygen15",
+)
+REGISTERED_SOURCE_CLASS = {V2_MODEL_ID: "BetheStoppingSource"}
+REGISTERED_E_MAX_PER_U = {V2_MODEL_ID: dict.fromkeys(V2_SPECIES, 500.0)}
+REGISTERED_MATERIAL_RULE = {V2_MODEL_ID: "any"}

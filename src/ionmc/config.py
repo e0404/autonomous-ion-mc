@@ -20,6 +20,7 @@ from typing import Any, Literal
 
 import numpy as np
 
+from ionmc._result_schema_1_2 import N_SPECIES
 from ionmc._validate import choice, fail, integer, real
 from ionmc.errors import BackendUnavailableError
 from ionmc.geometry import BoxPhantom, VoxelGeometry
@@ -873,7 +874,7 @@ class EffectiveConfig:
         if self.nuclear is not None:  # nuclear=False summaries are unchanged
             out["physics"]["e_cut_deuteron_mev"] = p.e_cut_deuteron_mev
             out["nuclear"] = self.nuclear.summary(self.geometry)
-        if self.ion_nuclear is not None:  # ion + nuclear: the V3-009 setup (not persisted yet)
+        if self.ion_nuclear is not None:  # ion + nuclear: the V3-009 setup (persisted, schema 1.2)
             out["physics"]["e_cut_deuteron_mev"] = p.e_cut_deuteron_mev
             out["nuclear"] = self.ion_nuclear.summary()
         if isinstance(s, BeamletSet):  # pencil summaries are byte-identical (no new key)
@@ -1205,8 +1206,7 @@ class IonNuclearSetup:
             "e_cut_mev": {str(i): float(v) for i, v in self.e_cut_mev.items()},
             "targets": {k: [v.z, v.a] for k, v in sorted(self.targets.items())},
             "evidence_class": self.evidence_class,
-            "persisted": False,
-            "persisted_reason": "schema-1.2-pending",
+            "persisted": True,
             "producible": [{"species": n, "generation": g} for n, g in sorted(self.producible)],
         }
 
@@ -1640,7 +1640,7 @@ def allocation_terms(
     chunk = min(chunk_histories, longest)
     rows = n_histories if backend == "python" else chunk
     out = {
-        "grid": 8 * n_batches * total_voxels,
+        "grid": 8 * n_batches * total_voxels * (1 + (N_SPECIES if eff.ion_nuclear else 0)),
         "tally_rows": 8 * rows * w_t,
         "counter_rows": 4 * rows * w_c,
         "influence": 8 * group_size * n_batches * influence_voxels,
@@ -1844,8 +1844,14 @@ def validate(config: SimulationConfig) -> EffectiveConfig:
     if len(set(names)) != len(names):
         raise fail(f"scoring grid names must be unique, got {names}")
     bytes_per = 8  # int64 fixed-point accumulators on every backend
+    # an ion + nuclear run also holds one int64 array per species slice (decision 0047 rule E)
+    n_planes = 1 + (N_SPECIES if ion_table is not None else 0)
     accumulator_bytes = (
-        run.n_batches * sum(g.n_voxels for g in config.scoring) * bytes_per * run.cpu_workers
+        run.n_batches
+        * sum(g.n_voxels for g in config.scoring)
+        * bytes_per
+        * n_planes
+        * run.cpu_workers
     )
     if accumulator_bytes > run.memory_budget_bytes:
         raise fail(

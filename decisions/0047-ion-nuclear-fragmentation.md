@@ -389,6 +389,17 @@ old-version rejection of the new keys, 1.2 round-trip tests, and the forced abov
 regression (CONS-2 end-to-end). Until S5 an ion + nuclear result is not persistable: `save()` refuses it fail-closed
 ("schema 1.2 pending").
 
+[2026-12-01, implemented (S5a: pencil; beamlets S5b)] Schema 1.2 (`src/ionmc/_result_schema_1_2.py`,
+`src/ionmc/results.py`); the writer emits 1.2 for every run; 1.0/1.1 stay readable and reject the new keys. The 1.2
+ion + nuclear keys are `ion_nuclear_mev` {`fragment_above_domain_energy`, `fragment_escaped_z1..z8`,
+`secondary_energy_p/d/t`}; `accounting.ion_nuclear` {`m_num_p/d/t`, `M_p/d/t_estimate`, `M_estimate`, `kappa_z1`,
+`cons5`}; top-level `species_axis` (16 rows: index 2·(Z − 1) + class, Z = 1…8, class primary/secondary); the five
+ion-nuclear counters; per-grid `species_energy_mev` and `species_dose_gy` arrays (x, y, z, 16). The species dose
+slices are always scored for ion + nuclear runs by rule E: transported particles and their cutoff residuals deposit
+into their own (Z, class) slice; `nuclear_local` deposits go to the interacting parent's own (Z, class) slice. The
+memory budget counts 1 + 16 grid planes for ion + nuclear. Beamlet + ion nuclear save is refused until S5b;
+fluence/LET/lookup tallies wait for S6.
+
 ### 14. Support matrix and oxygen domain (S-PHYS-OXYGEN)
 
 One explicit support matrix (python backend, `bethe-ionmc-v2`): projectiles {4He, 12C, 16O} × materials {water;

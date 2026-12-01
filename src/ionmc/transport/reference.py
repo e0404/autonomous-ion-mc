@@ -194,6 +194,10 @@ def sample_source(
     return energy, (px, py, pz)
 
 
+N_SPECIES_SLICES = 16
+"""Species slices of an ion + nuclear run: index 2 (Z - 1) + (0 primary | 1 secondary), Z = 1..8."""
+
+
 def run_reference(eff: EffectiveConfig) -> RawTransport:
     """Transport ``n_histories`` primaries with the Python reference loop (float64)."""
     n = eff.n_histories
@@ -291,6 +295,14 @@ class _Reference:
         self.edep: list[NDArray[np.int64]] = [
             alloc_zeros("grid", (self.n_batches, g.n_voxels), np.int64) for g in self.grids
         ]
+        # ion + nuclear runs (decision 0047 rule E): the same integer quanta again, per species
+        # slice 2 (Z - 1) + (0 primary | 1 secondary), summing to ``edep`` exactly; None otherwise
+        self.edep_sp: list[NDArray[np.int64]] | None = (
+            [np.zeros((self.n_batches, N_SPECIES_SLICES, g.n_voxels), np.int64) for g in self.grids]
+            if eff.ion_nuclear is not None
+            else None
+        )
+        self._slice_override = -1
         self.outside = [0.0] * len(self.grids)
         self.quant = [0.0] * len(self.grids)
         self.tallies = dict.fromkeys(TALLY_NAMES, 0.0)
@@ -387,12 +399,20 @@ class _Reference:
             n = math.floor(de * QUANTUM_SCALE + 0.5)
             vox = (ix * ny + iy) * nz + iz
             self.edep[g][batch, vox] += n
+            if self.edep_sp is not None:
+                sl = self._slice_override
+                self.edep_sp[g][batch, sl if sl >= 0 else self._cur_slice(), vox] += n
             if g == self.infl_grid and self.infl is not None:
                 self.infl[self.infl_row, vox] += n
             self.quant[g] += de - n * QUANTUM_MEV
             return vox
         self.outside[g] += de
         return -1
+
+    def _cur_slice(self) -> int:
+        """Species slice of the particle being transported: the primary (generation 0) is class
+        "primary" at its own Z, every transported secondary class "secondary" at its own Z."""
+        return 2 * (self.z_cur - 1) + (1 if self.generation > 0 else 0)
 
     def _score_local(
         self, batch: int, g: int, vox: int, de: float, species: int = -1, gen: int = -1
@@ -415,8 +435,13 @@ class _Reference:
         species: int = -1,
         gen: int = -1,
     ) -> None:
-        """Point deposit (the energy left at the cutoff) in every grid."""
+        """Point deposit (the energy left at the cutoff) in every grid.  Ion + nuclear slice
+        (rule E): an explicit transported species deposits to its own (Z, class) slice (class from
+        ``gen``); the pseudo-species (nuclear_local) and the default go to the current particle,
+        the interacting parent."""
         r = self.R
+        if self.ion_nuc is not None and 0 <= species < PSEUDO_BASE:
+            self._slice_override = 2 * (self.ion_nuc.z_of[species] - 1) + (1 if gen > 0 else 0)
         p = self.V(r(pos[0]), r(pos[1]), r(pos[2]))
         for g, grid in enumerate(self.grids):
             nx, ny, nz = grid.shape
@@ -424,6 +449,7 @@ class _Reference:
             self._score_local(
                 batch, g, self._deposit_voxel(batch, g, ix, iy, iz, de), de, species, gen
             )
+        self._slice_override = -1
 
     def _deposit_leg(
         self,
@@ -755,6 +781,8 @@ class _Reference:
             h0, h1, tally_rows, counter_rows, self.edep, diagnostics,
             channel_acc=None if self.scorer is None else self.scorer.acc,
         )  # fmt: skip
+        if self.edep_sp is not None:
+            part.meta["species_edep"] = self.edep_sp
         release("tally_rows", tally_rows)
         release("counter_rows", counter_rows)
         part.beamlets = beamlets

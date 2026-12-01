@@ -490,7 +490,9 @@ def test_energy_balance_consumers_carry_fragment_above_domain_energy(tmp_path: P
     d = _balance_doc(0.0)
     del d["accounting"]["energy_balance"]["nuclear_mev"]["fragment_above_domain_energy"]
     results._check_energy_structure(d)  # the frozen key set is still accepted
-    # the writer refuses an ion + nuclear balance
+    # [2026-12-01, V3-009 S5a: schema 1.2] the writer no longer refuses an ion + nuclear result;
+    # a bare balance without the ion + nuclear tallies is refused as inconsistent, and the 1.2
+    # round trip is asserted in test_v3_009_schema12.py
     spec = importlib.util.spec_from_file_location(
         "_s3a_format_tests", Path(__file__).with_name("test_v3_006_results_format.py")
     )
@@ -499,7 +501,7 @@ def test_energy_balance_consumers_carry_fragment_above_domain_energy(tmp_path: P
     spec.loader.exec_module(fmt)
     res = fmt.make_result()
     bad = dataclasses.replace(res, energy_balance=with_col)
-    with pytest.raises(results.ResultFormatError, match="require result schema 1.2"):
+    with pytest.raises(results.ResultFormatError):
         results.save(bad, tmp_path / "ion-nuclear-bundle")
     assert not (tmp_path / "ion-nuclear-bundle").exists()
     results.save(res, tmp_path / "plain-bundle")  # control: a plain result still saves
