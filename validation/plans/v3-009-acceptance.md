@@ -768,5 +768,12 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   `SpeciesInfluence` class docstring is qualified (exact sum only at τ = 0). (3) minor: a coherent τ > 0 slice tamper
   regression (discarded energy, in-grid energy and fraction changed together) that fails specifically on the
   slice-sum-vs-composite reconciliation. logged runs s5b-fix2 (LV tier with cache: 57 passed; CI-like: 55 passed, 2 skipped) and s5b-docs2 (254 passed, 2 skipped; test_v3_006_docs.py 29 passed); the coherent tamper runs at tau = 0.5 (at 0.05 no slice discards in that configuration) and is refused with "in_grid_energy_mev do not sum to the composite"; 11 obsolete phrases asserted absent from docs/*.md (generated decision copies keep their historical wording); also fixed docs/getting-started/index.md and docs/development/program-plan.md legacy wording
+- 2026-12-01 (S5b fix 3, review REVIEW-c46adfa84b20414fb0f2de8af63147db on 902527e1; one finding):
+  `docs/getting-started/index.md` (~98) still claimed that every nonzero counter raises `TransportLimitError` and that
+  nuclear=True is rejected until nuclear interactions exist. Rewritten: the python backend supports proton and ion +
+  nuclear runs with the required table; the ion-nuclear counters are report-only under the CONS-5 bounds; the hard-limit
+  counters keep `TransportLimitError`. Negative docs assertions were added for the stale phrases. logged run s5b-docs3 (260 passed, 2 skipped); report-only counters verified in code: generation_cap_overflow,
+  fragment_above_domain, secondary_proton_above_250, partition_failure, fragment_untabulated, mcs_table_bracket_miss;
+  the hard-limit counters keep TransportLimitError unless allow_invalid_result is set.
 
 Not a clinical claim.

@@ -95,9 +95,16 @@ print(result.valid, dose.dose_gy.shape, result.energy_balance.relative_residual)
 
 `result.grid("dose")` holds the mean energy and dose per primary (`energy_mev`, `dose_gy`), their
 standard errors and the defined-value mask; `result.energy_balance` and `result.counters` report
-where the energy went and whether any transport limit was hit (a nonzero counter raises
-`TransportLimitError`). `nuclear` has no default and `nuclear=True` is rejected until nuclear
-interactions are implemented. See [transport engine](../architecture/transport.md) and
+where the energy went and whether any transport limit was hit. A nonzero hard-limit counter
+(`step_truncation`, `stall`, `straggling_rejection`, `genealogy_overflow`, `queue_overflow`,
+`source_energy_out_of_range`, `energy_inversion`, `accumulator_overflow`, `scoring_pieces_overflow`, the nuclear
+conditional counters, `mcs_mapping_failure`, and the channel counters `lookup_out_of_domain` and
+`path_bound_exceeded`) invalidates the result and raises `TransportLimitError` unless `allow_invalid_result` is set.
+The ion + nuclear counters `generation_cap_overflow`, `fragment_above_domain`, `secondary_proton_above_250`,
+`partition_failure` and `fragment_untabulated` (and `mcs_table_bracket_miss`) are report-only: they never raise and
+never invalidate a result; the CONS-5 bounds on them are checked by `counters_summary` in the LV tier. `nuclear` has
+no default; `nuclear=True` is supported on the python backend for protons (decision 0041) and for ions
+(V3-009, decision 0047) and is refused on a Warp backend. See [transport engine](../architecture/transport.md) and
 [EM transport](../physics/em-transport.md).
 
 ## Configuration files, results and the workflow

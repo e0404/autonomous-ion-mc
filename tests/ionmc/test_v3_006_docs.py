@@ -347,3 +347,22 @@ def test_doc1_configuration_names_ion_nuclear_memory_multipliers() -> None:
     text = _page("configuration/index.md")
     assert "17 planes" in text and "8 B S 17" in text
     assert "16 slices" in text and "8 G B V_inf 16" in text
+
+
+def test_doc1_no_stale_counter_or_nuclear_claims() -> None:
+    stale = (
+        "every nonzero counter raises",
+        "a nonzero counter raises\n`TransportLimitError`",
+        "a nonzero counter raises `TransportLimitError`",
+        "rejected until nuclear interactions are implemented",
+        "rejected until nuclear\ninteractions are implemented",
+    )
+    for path in sorted(DOCS.rglob("*.md")):
+        if "generated" in path.relative_to(DOCS).parts:
+            continue
+        text = path.read_text(encoding="utf-8")
+        for phrase in stale:
+            assert phrase not in text, (str(path), phrase)
+    gs = _page("getting-started/index.md")
+    for name in ("generation_cap_overflow", "fragment_untabulated", "report-only"):
+        assert name in gs, name
