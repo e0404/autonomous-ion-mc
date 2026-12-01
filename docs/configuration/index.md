@@ -238,8 +238,12 @@ At least one grid; the number of grids is limited. Grid arrays are written in C 
 
 `nuclear` has no default and `stopping_model` is required: a missing `stopping_model` is a
 `ConfigError` naming `physics.stopping_model`. Possible model ids: `bethe-ionmc-v1`,
-`bethe-ionmc-v1+ls-eff`, `bethe-ionmc-v1+ls-bare_mixed`, `nist-pstar-astar-water-2005` and
-`icru90-water-v1` (the tabulated ones need their cached datasets, see the [workflow](../workflow.md)).
+`bethe-ionmc-v1+ls-eff`, `bethe-ionmc-v1+ls-bare_mixed`, `bethe-ionmc-v2`,
+`nist-pstar-astar-water-2005` and `icru90-water-v1` (the tabulated ones need their cached datasets,
+see the [workflow](../workflow.md)). An explicit `bethe-ionmc-v2` is accepted for ion sources with
+or without nuclear; the default id `bethe-ionmc-v1` resolves to `bethe-ionmc-v2` for ion + nuclear
+runs (derived, rule "ion-nuclear-v2-default"); the LS variants, `icru90-water-v1` and
+`nist-pstar-astar-water-2005` are refused with ion + nuclear.
 A user stopping object exists only in the API.
 
 | Key | Type | Required | Default | Meaning |

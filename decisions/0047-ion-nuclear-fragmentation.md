@@ -276,13 +276,26 @@ limitation).
   the counter `fragment_above_domain` increments. An evidence run fails closed if the count exceeds 1e-4·N or the
   energy exceeds 1e-4 × `initial` (ENG).
 
-[2026-12-01, implemented (S3b), commit 339e0ba, CI run 46529536174 at 373f5e80] §6 is implemented on the python
+[2026-12-01, implemented (S3b), commit 339e0ba2; evidence: see the S3b evidence note at the end of this section] §6 is implemented on the python
 backend: Z ≥ 2 fragments re-interact and Z = 1 secondaries are EM-only, with the per-step M integrals of SR-1
 (partial; f_s ≤ 1). New fail-closed rule: a Z ≥ 2 fragment species absent from the table is counted in
 `fragment_untabulated`, and its energy is dropped like an above-domain fragment, under the CONS-5 bound ≤ 1e-4·N (0 on
 the full table by construction). The ion-MCS mapping is built lazily per fragment species over the source E/A band +
-10 %; an LV-tier MCS-on run of 12C at 200 MeV/u with 200 histories passes. Tallies and influence with ion + nuclear
+10 %; the LV-tier MCS-on test (12C at 200 MeV/u, 200 histories) passed in a logged local run, not yet bound by an
+exact-SHA validation record (evidence note below). Tallies and influence with ion + nuclear
 are refused fail-closed until S4/S5.
+
+S3b evidence (corrected 2026-12-01, S3b fix 2, review REVIEW-4a5e0a62ab9e459b8c5525775ca9633c): the pytest tests in
+`tests/ionmc/test_v3_009_contract.py` and `tests/ionmc/test_v3_009_ion_transport.py`, plus the logged local runs on
+the tree committed as 339e0ba2 under telemetry/test-logs: 20261130T231041Z-s3b-tests2 (LV tier, 270 passed),
+20261130T231315Z-s3b-tests2-ci (CI-like, 263 passed) and 20261130T234732Z-v3009-s3b-fix1-full-ci-like (the full
+CI-equivalent suite, 5096 passed; the record-binding test failed by design before the regeneration in 9cce1d5f). CI
+run 46529536174 is the S3a evidence at the parent commit 373f5e80, not S3b evidence. The CI run at the pushed S3b SHA
+is to be recorded in the next Status entry after the push. The LV MCS-on run is the LV-tier test
+`test_lv_mcs_on_carbon_with_fragments_runs_and_identity_closes` in `tests/ionmc/test_v3_009_ion_transport.py` (it
+skips in CI), executed in the logged run 20261130T231041Z-s3b-tests2 on that tree. No exact-SHA local-validation
+record exists for it yet; the S3b `record_local_validation` (suite name to be cited in the next Status entry) will
+bind it.
 
 ### 7. Stopping (D11): new model `bethe-ionmc-v2`
 

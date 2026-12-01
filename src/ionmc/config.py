@@ -73,6 +73,8 @@ from ionmc.transport.tables import TransportTables, material_fingerprint, thaw
 from ionmc.transport.tally import (
     COUNTER_NAMES,
     ION_COUNTER_NAMES,
+    ION_NUCLEAR_COUNTER_NAMES,
+    ION_NUCLEAR_TALLY_NAMES,
     MAX_QUANTA,
     N_FIXED_TALLIES,
     NUCLEAR_COUNTER_NAMES,
@@ -1624,7 +1626,10 @@ def allocation_terms(
     n_g = len(eff.requested.scoring)
     assert n_g == n_grids
     if backend == "python":  # python adds the nuclear blocks of a nuclear run
-        if eff.nuclear is not None:
+        if eff.ion_nuclear is not None:  # ion + nuclear: both blocks of the reference row layout
+            w_t += len(NUCLEAR_TALLY_NAMES) + len(ION_NUCLEAR_TALLY_NAMES)
+            w_c += len(NUCLEAR_COUNTER_NAMES) + len(ION_NUCLEAR_COUNTER_NAMES)
+        elif eff.nuclear is not None:
             w_t += len(NUCLEAR_TALLY_NAMES)
             w_c += len(NUCLEAR_COUNTER_NAMES)
     j_n = len(offsets) - 1

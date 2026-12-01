@@ -571,7 +571,9 @@ def validate_identity_block(
     Checks the keys, that every ``data_used`` pin is one of ``data_declared``, is a construction
     use, and names a table of a projectile that was transported (``transported`` overrides the
     block's own ``species_transported``): a pin of a projectile that was not transported is
-    rejected (PER-3 negative control); the requested/effective ids agree except the z = 1 LS no-op.
+    rejected (PER-3 negative control); the requested/effective ids agree except the z = 1 LS no-op
+    and the ion + nuclear default resolution ``bethe-ionmc-v1`` -> ``bethe-ionmc-v2`` (admitted only
+    when a Z >= 2 projectile and a further species it can produce were transported).
     """
     missing = [k for k in BLOCK_KEYS if k not in block]
     if missing:
@@ -592,5 +594,17 @@ def validate_identity_block(
                 f"was not transported in this run (transported: {sorted(run_species)})"
             )
     req, eff = block["model_id_requested"], block["model_id_effective"]
-    if req != eff and not (req in LS_VARIANT_IDS and eff == DEFAULT_STOPPING_MODEL_ID):
+    ls_noop = req in LS_VARIANT_IDS and eff == DEFAULT_STOPPING_MODEL_ID
+    v2_default = req == DEFAULT_STOPPING_MODEL_ID and eff == _models.BETHE_V2_ID
+    if v2_default:  # rule ion-nuclear-v2-default: only for a run that transports fragments
+        from ionmc.species import REGISTRY, producible  # noqa: PLC0415
+
+        v2_default = False
+        for sp in REGISTRY:
+            if sp.projectile is None or sp.projectile.z < 2 or sp.name not in run_species:
+                continue
+            others = {n for n, _ in producible(sp.projectile, True)} - {sp.name}
+            if others & run_species:  # a Z >= 2 primary plus a further producible species
+                v2_default = True
+    if req != eff and not (ls_noop or v2_default):
         raise ValueError(f"model_id_requested {req!r} differs from model_id_effective {eff!r}")
