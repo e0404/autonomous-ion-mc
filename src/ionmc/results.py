@@ -2678,6 +2678,8 @@ def _check_ion_nuclear_keys(doc: dict[str, Any], version: str) -> None:
         isinstance(eff, dict) and "nuclear" in eff and isinstance(src, dict)
         and isinstance(src.get("z"), int) and src["z"] >= 2
     )  # fmt: skip
+    if version == frozen12.SCHEMA_VERSION and ion_nuc and _is_beamlet_doc(doc):
+        raise _fail("schema-1.2 beamlets pending (S5b)")
     if version != frozen12.SCHEMA_VERSION:
         if found:
             raise _fail(f"key {found[0]!r} requires schema {frozen12.SCHEMA_VERSION}")
@@ -4252,6 +4254,34 @@ def _frozen_material_dict(name: str) -> dict[str, Any]:
     }  # fmt: skip
 
 
+def _check_species_slices(
+    gname: str,
+    en: np.ndarray[Any, Any],
+    sp: np.ndarray[Any, Any],
+    ds: np.ndarray[Any, Any],
+    mass: np.ndarray[Any, Any],
+) -> None:
+    """Schema 1.2 species arrays (last axis = the 16 slices), every slice bound: energy finite and
+    >= 0; dose of every slice = energy slice x (MEV_PER_G_TO_GY / mass) with NaN exactly where the
+    voxel mass is 0 (the formula of ``dose_gy``, rel. 1e-12); and the sum over the slices equals
+    ``energy_mev`` within 1e-12 of the grid maximum (the writer reduces each slice separately, so
+    the sum equals the composite to rounding, not bitwise)."""
+    pos = (mass > 0.0)[..., None]
+    _need(bool(np.all(np.isfinite(sp)) and np.all(sp >= 0.0)),
+          f"grid {gname!r}: species energy slices must be finite and non-negative")  # fmt: skip
+    tol = frozen12.RTOL_DERIVED * float(np.max(np.abs(en), initial=0.0))
+    _need(bool(np.all(np.abs(sp.sum(axis=-1) - en) <= tol)),
+          f"grid {gname!r}: species energy slices do not sum to energy_mev")  # fmt: skip
+    scale = np.where(pos, frozen.MEV_PER_G_TO_GY / np.where(pos, mass[..., None], 1.0), np.nan)
+    want = np.where(pos, sp * scale, np.nan)
+    _need(bool(np.array_equal(np.isnan(ds), np.isnan(want))),
+          f"grid {gname!r}: species dose NaN pattern differs from the voxel mass")  # fmt: skip
+    ok = ~np.isnan(want)
+    dtol = frozen12.RTOL_DERIVED * np.abs(want[ok]) + 1e-300
+    _need(bool(np.all(np.abs(ds[ok] - want[ok]) <= dtol)),
+          f"grid {gname!r}: species dose slices differ from the energy slices")  # fmt: skip
+
+
 def _check_invariants(doc: dict[str, Any], arrays: dict[str, np.ndarray[Any, Any]]) -> None:
     scoring = {g["name"]: tuple(g["shape"]) for g in doc["effective"].get("scoring", [])}
     nb = doc["run"]["n_batches"]
@@ -4332,14 +4362,8 @@ def _check_invariants(doc: dict[str, Any], arrays: dict[str, np.ndarray[Any, Any
             en = arrays[by[("grid", gname, None, "energy_mev")]]
             sp = arrays[by[("grid", gname, None, "species_energy_mev")]]
             ds = arrays[by[("grid", gname, None, "species_dose_gy")]]
-            dose = arrays[by[("grid", gname, None, "dose_gy")]]
-            tol = frozen12.RTOL_DERIVED * max(1.0, float(np.max(np.abs(en), initial=0.0)))
-            _need(bool(np.all(np.abs(sp.sum(axis=-1) - en) <= tol)),
-                  f"grid {gname!r}: species energy slices do not sum to energy_mev")  # fmt: skip
-            dtol = frozen12.RTOL_DERIVED * max(1.0, float(np.nanmax(np.abs(dose), initial=0.0)))
-            _need(bool(np.all(np.isnan(ds).any(axis=-1) == np.isnan(dose))
-                       and np.all(np.abs(np.nansum(ds, axis=-1) - np.nan_to_num(dose)) <= dtol)),
-                  f"grid {gname!r}: species dose slices do not sum to dose_gy")  # fmt: skip
+            mass = arrays[by[("grid", gname, None, "mass_g")]]
+            _check_species_slices(gname, en, sp, ds, mass)
     if _is_beamlet_doc(doc):
         _check_beamlet_bundle(doc, arrays, by)
     geo = {

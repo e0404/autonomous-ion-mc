@@ -298,7 +298,10 @@ class _Reference:
         # ion + nuclear runs (decision 0047 rule E): the same integer quanta again, per species
         # slice 2 (Z - 1) + (0 primary | 1 secondary), summing to ``edep`` exactly; None otherwise
         self.edep_sp: list[NDArray[np.int64]] | None = (
-            [np.zeros((self.n_batches, N_SPECIES_SLICES, g.n_voxels), np.int64) for g in self.grids]
+            [
+                alloc_zeros("grid", (self.n_batches, N_SPECIES_SLICES, g.n_voxels), np.int64)
+                for g in self.grids
+            ]
             if eff.ion_nuclear is not None
             else None
         )

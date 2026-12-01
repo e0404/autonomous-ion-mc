@@ -211,9 +211,7 @@ def test_per12_derived_fields_tampered(ion_bundle: Path, which: str) -> None:
         load(ion_bundle)
 
 
-def test_cons2_forced_above_domain_pencil_save_reopen(
-    patched: Any, tmp_path: Path
-) -> None:
+def test_cons2_forced_above_domain_pencil_save_reopen(patched: Any, tmp_path: Path) -> None:
     cfg = W.make_config(n=20, e_per_u=200.0)
     twin = Simulation(cfg).run()
     sim = Simulation(cfg)
@@ -308,12 +306,117 @@ def test_species_slice_memory_budget(patched: Any) -> None:
     new = old * (1 + frozen12.N_SPECIES)
 
     def with_budget(b: int) -> Any:
-        return dataclasses.replace(
-            base, run=dataclasses.replace(base.run, memory_budget_bytes=b)
-        )
+        return dataclasses.replace(base, run=dataclasses.replace(base.run, memory_budget_bytes=b))
 
     with pytest.raises(UnsupportedCombinationError, match="memory budget"):
         cfg.validate(with_budget(old))
     cfg.validate(with_budget(new))
     with pytest.raises(UnsupportedCombinationError, match="memory budget"):
         cfg.validate(with_budget(new - 1))
+
+
+def test_species_planes_are_recorded_allocations(patched: Any) -> None:
+    """MEM-9 input: the retained species planes go through ``alloc_zeros`` like the composite
+    grid, so an ion + nuclear run records 17 planes; a nuclear-off run still records one."""
+    from ionmc.config import validate
+    from ionmc.transport import reference as ref
+    from ionmc.transport.alloc import record_allocations
+
+    def grid_bytes(cfg: Any) -> int:
+        eff = validate(cfg)
+        with record_allocations() as rec:
+            ref.run_reference(eff)
+        return sum(n for kind, tag, n in rec.events if kind == "alloc" and tag == "grid")
+
+    on, off = W.make_config(n=8), W.make_config(n=8, nuclear=False)
+    plane = on.run.n_batches * sum(g.n_voxels for g in on.scoring) * 8
+    assert grid_bytes(on) == plane * (1 + frozen12.N_SPECIES)
+    assert grid_bytes(off) == plane
+
+
+def test_per12_ion_nuclear_beamlet_bundle_refused_by_reader(tmp_path: Path) -> None:
+    """A 1.2 beamlet bundle that marks ion + nuclear is refused until S5b (hand-built from the
+    V3-007 golden by flipping the marker)."""
+    import shutil
+
+    g = DATA / "v3_007" / "golden"
+    dst = tmp_path / "g"
+    shutil.copytree(g, dst, ignore=shutil.ignore_patterns("arrays"))
+    d = json.loads((dst / "result.json").read_text(encoding="utf-8"))
+    arrs = []
+    for e in d["arrays"]:
+        a = np.load(g / "arrays" / f"{e['name']}.npy", allow_pickle=False)
+        arrs.append(results._Arr(e["name"], a, tuple(e["axes"]), e["grid"], e["units"],
+                                 e["definition"], e["origin"]))  # fmt: skip
+    results.write_npz(dst / "arrays.npz", arrs, 0)
+    sha, size = results._sha256_path(dst / "arrays.npz")
+    d["files"]["arrays.npz"] = {"sha256": sha, "size": size}
+    d["schema_version"] = "1.2"
+    d["effective"]["nuclear"] = {"kappa_z1": 1.0}
+    d["effective"]["source"]["z"] = 6
+    (dst / "result.json").write_bytes(results.canonical_bytes(d))
+    with pytest.raises(ResultFormatError, match=r"schema-1\.2 beamlets pending \(S5b\)"):
+        load(dst)
+
+
+def _mutate_arrays(src: Path, dst: Path, fn: Any) -> Path:
+    """Edit arrays of a bundle and recompute every digest (only a semantic binding can catch it)."""
+    import shutil
+
+    from ionmc.configio import array_content_sha256
+
+    loaded = load(src)
+    d = copy.deepcopy(loaded.doc)
+    arrays = {k: np.array(v) for k, v in loaded.arrays.items()}
+    fn(arrays, d)
+    arrs = []
+    for e in d["arrays"]:
+        a = arrays[e["name"]]
+        e["content_sha256"] = array_content_sha256(a)
+        arrs.append(results._Arr(e["name"], a, tuple(e["axes"]), e["grid"], e["units"],
+                                 e["definition"], e["origin"]))  # fmt: skip
+    shutil.copytree(src, dst)
+    results.write_npz(dst / "arrays.npz", arrs)
+    sha, size = results._sha256_path(dst / "arrays.npz")
+    d["files"]["arrays.npz"] = {"sha256": sha, "size": size}
+    (dst / "result.json").write_bytes(results.canonical_bytes(d))
+    return dst
+
+
+def _species_names(doc: dict[str, Any]) -> tuple[str, str, str]:
+    by = {e["origin"]["array"]: e["name"] for e in doc["arrays"] if e["origin"]["kind"] == "grid"}
+    return by["species_energy_mev"], by["species_dose_gy"], by["mass_g"]
+
+
+def test_species_slices_tier1_tamper_regressions(ion_bundle: Path, tmp_path: Path) -> None:
+    load(ion_bundle)  # control: the valid bundle loads
+    e_n, d_n, m_n = _species_names(_doc(ion_bundle))
+
+    def moved_energy(a: dict[str, Any], _d: dict[str, Any]) -> None:
+        e = a[e_n]
+        k = np.unravel_index(np.argmax(e.sum(axis=-1)), e.shape[:-1])
+        delta = 0.5 * e[(*k, 0)] if e[(*k, 0)] > 0 else 0.5 * e[(*k,)].max()
+        i = int(np.argmax(e[k]))
+        j = 1 if i != 1 else 0
+        e[(*k, i)] -= delta  # compensating +-delta: the sum is unchanged
+        e[(*k, j)] += delta
+
+    def moved_dose(a: dict[str, Any], _d: dict[str, Any]) -> None:
+        ds = a[d_n]
+        k = np.unravel_index(np.nanargmax(np.nansum(ds, axis=-1)), ds.shape[:-1])
+        i = int(np.nanargmax(ds[k]))
+        j = 1 if i != 1 else 0
+        t = 0.5 * ds[(*k, i)]
+        ds[(*k, i)] -= t  # same total, redistributed
+        ds[(*k, j)] += t
+
+    def nan_one_slice(a: dict[str, Any], _d: dict[str, Any]) -> None:
+        a[d_n][(0, 0, 0, 3)] = np.nan if a[m_n][0, 0, 0] > 0 else 1.0
+
+    def negative(a: dict[str, Any], _d: dict[str, Any]) -> None:
+        a[e_n][(0, 0, 0, 3)] = -1e-30
+
+    for n, fn in enumerate((moved_energy, moved_dose, nan_one_slice, negative)):
+        b = _mutate_arrays(ion_bundle, tmp_path / f"t{n}", fn)
+        with pytest.raises(ResultFormatError):
+            load(b)
