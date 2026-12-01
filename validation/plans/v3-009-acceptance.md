@@ -749,5 +749,16 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   chunks): 328 passed, 1 skipped; CI-like: 319 passed, 10 skipped (114 s); 14 hooks; mypy clean (92 files). Full suite:
   Full suite: v3009-s5b-full-ci-like (empty cache, no IONMC_REQUIRE_DATA/LV_TIER): 5159 passed, 223 skipped, 2
   xfailed; the only failures are the environmental tests/ionmc/test_ion_em_p1c.py cases (skip in CI).
+- 2026-12-01 (S5b fix 1, review REVIEW-aecbab7072d746f4bf2c00b9d3aa9c08 on f8339d32; three findings): (1) important:
+  the species-slice validation returned before enforcing `in_grid_energy_mev` == kept + discarded per slice and never
+  reconciled the per-slice pre-threshold totals with the composite, so a digest-consistent bundle could alter a nonzero
+  slice's in-grid energy at τ = 0. Fixed: the identities are enforced per slice, and Σ slices == composite for the
+  τ-independent totals, with tamper regressions. (2) important: `docs/results/format.md` still said every run emits 1.1
+  and documented none of 1.2 (ion-nuclear blocks, species grid arrays, beamlet balance arrays, species influence
+  arrays); the workflow/architecture prose still said ion nuclear is refused and omitted `SpeciesInfluence` and
+  `ColumnSet.species`. Fixed: the docs carry the exact 1.2 key list, and the docs tests assert it against the
+  `_result_schema_1_2` constants. This pulls the S5c docs item forward; S5c keeps the CLI/report work and the remaining
+  docs (cli.md, configuration). (3) minor: the `plan_dose_by_species` docstring is qualified (exact sum only at τ = 0).
+  logged runs s5b-fix1 (LV tier with cache: 183 passed, 1 skipped) and s5b-fix1-ci (CI-like: 179 passed, 5 skipped); docs run s5b-docs (260 passed, 2 skipped); identities: per slice in_grid == kept + discarded at the 1.1 INF-7 tolerance for every tau, Σ slice in_grid == composite in_grid at 1e-12 of the composite maximum for every tau (tau-independent totals); kept/discarded sums are additive only at tau = 0 and are not asserted separately
 
 Not a clinical claim.

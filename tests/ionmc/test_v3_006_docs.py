@@ -287,3 +287,33 @@ def test_workflow_reproduction_procedure_is_executable(tmp_path: Path) -> None:
     page = (Path(__file__).parents[2] / "docs" / "workflow.md").read_text(encoding="utf-8")
     for phrase in ("configio.from_dict", "not-reconstructible", "InputManifest", "not-rederivable"):
         assert phrase in page, phrase
+
+
+def test_doc1_schema_12_keys_documented() -> None:
+    """Every key and array the schema-1.2 writer emits appears in the format page (V3-009 S5b)."""
+    from ionmc import _result_schema_1_2 as f12
+
+    text = _page("results/format.md")
+    assert "Schema 1.2" in text and f"`{f12.SCHEMA_VERSION}`" in text
+    for key in (
+        *f12.ION_NUCLEAR_BALANCE_KEYS,
+        *f12.ION_NUCLEAR_ACCOUNTING_KEYS,
+        *f12.ION_NUCLEAR_COUNTER_KEYS,
+        *f12.TOP_KEYS_1_2,
+        "species_energy_mev",
+        "species_dose_gy",
+        "ion_nuclear_mev",
+        "ColumnSet.species",
+        "plan_dose_by_species",
+        "SpeciesInfluence",
+        f12.V2_MODEL_ID,
+    ):
+        assert key in text, key
+    assert f"{f12.N_SPECIES} species" in text
+    for row in f12.SPECIES_AXIS:
+        assert str(row["class"]) in text
+    assert "influence__s00__" in text and "influence__s15__" in text
+    assert "Not a clinical claim." in text
+    assert "`1.3`" in text  # the writer refuses unknown versions
+    for page in ("workflow.md", "architecture/transport.md"):
+        assert "SpeciesInfluence" in _page(page), page

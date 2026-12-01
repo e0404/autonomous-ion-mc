@@ -635,6 +635,8 @@ class SpeciesInfluence:
         return self.composite.plan_uncertainty(weights)
 
     def plan_dose_by_species(self, weights: Any = None) -> list[F64]:
-        """The 16 plan-dose vectors of the species slices (same weights); their sum equals
-        :meth:`plan_dose` to rounding (1e-12 of the maximum)."""
+        """The 16 plan-dose vectors of the species slices (same weights). At threshold
+        tau = 0 their sum equals :meth:`plan_dose` to rounding (1e-12 of the maximum); for
+        tau > 0 only the bound |composite - sum of truncated slices| <= n_sp tau (column maximum
+        of the composite dose) applies."""
         return [m.plan_dose(weights) for m in self.slices]

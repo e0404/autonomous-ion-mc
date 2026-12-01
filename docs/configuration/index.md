@@ -122,7 +122,8 @@ Fail-closed rules (an `UnsupportedCombinationError` before any transport, exit c
 - beamlets with `cpu_workers` above 1 (one process only);
 - mixed projectiles, and an `n_histories` of a beamlet that is not a multiple of `n_batches`;
 - beamlets together with `nuclear = true` on a Warp backend (that combination is refused until V3-005B; the python
-  backend supports nuclear interactions for beamlets);
+  backend supports nuclear interactions for beamlets, including ion + nuclear beamlet runs, which are persisted as schema 1.2
+  with 16 species-slice influence matrices);
 - influence together with any diagnostic (`track_end_positions`, `escape_records`, `trace_histories`);
 - an explicit `group_size` outside [1, J] or above the allocation bound below, and a derived G that does not fit even
   at G = 1.

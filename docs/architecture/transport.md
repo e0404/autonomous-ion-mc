@@ -27,9 +27,9 @@ lookup scoring). The models are described in [EM transport](../physics/em-transp
 | `ionmc.transport.channel_device` | packs a `ChannelPlan` and the water row into the `ChannelData` struct of the kernels |
 | `ionmc.transport.parity_channels` | A11-HR comparison of linear channel profiles (`t12_compare`), ratio z report, A15 partition comparison |
 | `ionmc.config` | `PhysicsOptions`, `RunOptions`, `DiagnosticsOptions`, `InfluenceOptions`, `SimulationConfig`, `validate()` returning `EffectiveConfig` |
-| `ionmc.influence` | `InfluenceMatrix` (exported as `ionmc.InfluenceMatrix`): canonical CSC matrix, threshold accounting, `plan_dose`, `plan_uncertainty` |
+| `ionmc.influence` | `InfluenceMatrix` (exported as `ionmc.InfluenceMatrix`): canonical CSC matrix, threshold accounting, `plan_dose`, `plan_uncertainty`; `SpeciesInfluence`: the 16 species-slice matrices plus the composite of an ion + nuclear run (schema 1.2) |
 | `ionmc.transport.alloc` | the instrumentable payload allocation point (`alloc_zeros`, `alloc_device_zeros`, `release`, `record_allocations`) |
-| `ionmc.simulation` | `Simulation` (with `influence_columns()`), `Result`, `ColumnSet`, `GridResult`, `EnergyBalance`, `TransportCounters`, `capabilities()` |
+| `ionmc.simulation` | `Simulation` (with `influence_columns()`), `Result`, `ColumnSet` (with `species`), `GridResult`, `EnergyBalance`, `TransportCounters`, `capabilities()` |
 | `ionmc.rng.philox` | Philox4x32-10 as a Warp function (`make_philox(real)`) and over Python integers, counter encoding |
 | `ionmc.physics.kinematics`, `ionmc.physics.em` | shared Warp functions: kinematics, energy loss, straggling, scattering power, rotation |
 | `ionmc.physics.scattering` | scattering length `X_S` (NumPy) |
@@ -261,11 +261,10 @@ Each rule raises before any transport and nothing is clamped or substituted (tes
 
 * the projectile is neither exactly the canonical proton nor one of the ions alpha, carbon12,
   oxygen16 (all fields; projectile fields are validated when a `Projectile` is built; deuteron,
-  triton and He-3 fail closed); an ion source with `nuclear=True`, with `e_cut_mev` other than its
+  triton and He-3 fail closed); an ion source with `nuclear=True` outside the ion + nuclear model (python backend, registered model `bethe-ionmc-v2`, decision 0047; the tally modes other than `none` and LET/lookup tallies stay refused until V3-009 S6), with `e_cut_mev` other than its
   default, or with an energy outside its domain (see "Ion sources"); a stopping source that returns a table for another projectile or
   material than requested (the complete `Material` definition must be identical: composition,
-  density, I and density-effect parameters); `nuclear=True` on a non-proton source or on a Warp
-  backend; unknown model names;
+  density, I and density-effect parameters); `nuclear=True` on a Warp backend; unknown model names;
 * `backend="python"` with `float32`; `warp-cuda` without a usable CUDA device (`BackendUnavailableError`, no
   fallback); `cpu_workers > 1` on `warp-cuda`, more workers than histories or more than 256;
   accumulators (one private copy per worker process) above `memory_budget_bytes`;
@@ -701,7 +700,8 @@ the bundle in the [format reference](../results/format.md#schema-11-influence-bu
 | `ionmc.config.InfluenceOptions` | `grid`, `threshold_rel`, `group_size`, `persist_batches` |
 | `ionmc.InfluenceMatrix` | canonical CSC dose influence matrix with batch values, std, discarded accounting; `matvec`, `rmatvec`, `to_dense`, `plan_dose`, `plan_uncertainty`, `from_accumulation`, `from_dense` |
 | `Simulation.influence_columns(ids)` | diagnostic subset run returning a `ColumnSet` |
-| `ionmc.simulation.ColumnSet` | `beamlet_ids`, `offsets`, `influence`, `balances`, `counters`; not a `Result` |
+| `ionmc.influence.SpeciesInfluence` | `composite`, `slices` (16 `InfluenceMatrix`), `plan_dose`, `plan_uncertainty`, `plan_dose_by_species`, `from_loaded` |
+| `ionmc.simulation.ColumnSet` | `beamlet_ids`, `offsets`, `influence`, `balances`, `counters`, `species` (a `SpeciesInfluence` for an ion + nuclear set, else `None`); not a `Result` |
 
 Subset-column workflow: build the `Simulation` of the full beamlet configuration (so that validation, the device
 context and the offsets are those of the full run), call `influence_columns([3, 17])`, read `columns.influence`.

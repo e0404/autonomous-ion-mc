@@ -3325,6 +3325,11 @@ def _check_influence_arrays(
                   f"discarded accounting: a discarded dose of beamlet {int(j)} exceeds the "
                   "threshold")  # fmt: skip
     if species is not None:
+        # a slice obeys INF-7 energy bookkeeping per column: in-grid == kept + discarded
+        kept_s = np.array([math.fsum(en[int(ptr[j]) : int(ptr[j + 1])]) for j in range(n_beams)])
+        _need(bool(np.all(_rel_ok(ig, kept_s + de, frozen11.RTOL_INF7))),
+              "INF-7: in_grid_energy_mev differs from the column energy plus the discarded "
+              "energy (species slice)")  # fmt: skip
         return  # the slice is bound to the composite by _check_species_slices
     _need(canonical_bytes(inf["discarded"]) == canonical_bytes(_discarded_summary(cnt, df, dd)),
           "influence.discarded summary disagrees with the arrays")  # fmt: skip
@@ -3379,6 +3384,7 @@ def _check_influence_species_slices(
     keys_l: list[np.ndarray[Any, Any]] = []
     dose_l: list[np.ndarray[Any, Any]] = []
     sum_e = np.zeros(comp_key.shape[0])
+    sum_ig = np.zeros(n_beams)
     sum_b = np.zeros((doc["run"]["n_batches"], comp_key.shape[0])) if persisted else None
     for sp in names:
         try:
@@ -3390,6 +3396,7 @@ def _check_influence_species_slices(
             arrays[by[("influence", None, sp, "voxel")]],
         )
         key = np.repeat(np.arange(n_beams, dtype=np.int64), np.diff(ptr)) * n_vox + vox
+        sum_ig += arrays[by[("influence", None, sp, "in_grid_energy_mev")]]
         if tau > 0.0:  # documented bound below: collect the truncated slice doses
             keys_l.append(key)
             dose_l.append(arrays[by[("influence", None, sp, "dose_gy")]])
@@ -3403,6 +3410,15 @@ def _check_influence_species_slices(
         np.add.at(sum_e, pos, arrays[by[("influence", None, sp, "energy_mev")]])
         if sum_b is not None:
             np.add.at(sum_b.T, pos, arrays[by[("influence", None, sp, "batch_energy_mev")]].T)
+    # The pre-threshold in-grid energy per column is independent of tau (the energy a beamlet
+    # deposited on the influence grid before any truncation), so it is additive over the species
+    # for every tau; kept and discarded energies separately are additive only at tau = 0 (each
+    # slice truncates against its own column maximum), where discarded is zero and kept == in-grid.
+    ig_c = arrays[by[("influence", None, None, "in_grid_energy_mev")]]
+    tol_ig = frozen12.RTOL_DERIVED * max(float(np.max(ig_c)) if ig_c.size else 0.0, 1e-300)
+    _need(bool(np.all(np.abs(sum_ig - ig_c) <= tol_ig)),
+          "the species slices' in_grid_energy_mev do not sum to the composite in-grid energy "
+          "(1e-12)")  # fmt: skip
     if tau > 0.0:
         # tau > 0: |composite - sum of truncated slices| <= n_sp tau max_v composite[:, j] per dose
         # entry (each slice drops entries below tau times its own column maximum <= the

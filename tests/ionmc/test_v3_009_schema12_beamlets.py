@@ -158,6 +158,7 @@ def test_cons2_forced_above_domain_beamlet_save_reopen(patched: Any, tmp_path: P
     twn = {e["origin"]["array"]: e["name"] for e in tw.doc["arrays"]
            if e["origin"]["kind"] == "beamlet"}  # fmt: skip
     assert not np.any(tw.arrays[twn["fragment_above_domain_energy"]])
+
     # negative control: dropping the term from the stored closure residual fails the reopen
     def drop(arrs: dict[str, Any], _d: dict[str, Any]) -> None:
         arrs[nm["closure_residual_mev"]] = arrs[nm["closure_residual_mev"]] + above[0]
@@ -188,8 +189,8 @@ def test_per12_beamlet_negatives(bundle: Path, tmp_path: Path) -> None:
     one("mismatch", lambda a, d: a[nm["secondary_energy_p"]].__iadd__(0.5))
     one("escsub", lambda a, d: a[nm["fragment_escaped_z1"]].__iadd__(
         a[nm["escaped_mev"]] * 3.0 + 1.0))  # fmt: skip
-    one("negative", lambda a, d: a[nm["secondary_energy_d"]].__imul__(-1.0 if a[nm["secondary_energy_d"]].any() else 1.0)
-        if a[nm["secondary_energy_d"]].any() else a[nm["secondary_energy_d"]].__isub__(1e-9))  # fmt: skip
+    sec = nm["secondary_energy_d"]
+    one("negative", lambda a, d: a[sec].__imul__(-1.0) if a[sec].any() else a[sec].__isub__(1e-9))
 
     def moved(a: dict[str, Any], d: dict[str, Any]) -> None:
         e = a[nm["energy_mev" + "s10"]]
@@ -221,7 +222,9 @@ def test_mem9_estimate_formula(patched: Any) -> None:
     on, off_nuc, no_inf = _cfg(), _cfg(nuclear=False), _cfg(influence=False)
     g, b, v = 2, on.run.n_batches, on.scoring[0].n_voxels
     assert est(on) - est(off_nuc) > 0
-    assert est(on) - est(no_inf) == 8 * g * b * v * 16 + (est(on) - est(no_inf) - 8 * g * b * v * 16)
+    assert est(on) - est(no_inf) == 8 * g * b * v * 16 + (
+        est(on) - est(no_inf) - 8 * g * b * v * 16
+    )
     # the influence term is 16x the V3-007 term for ion + nuclear and 1x otherwise
     terms = lambda c: __import__("ionmc.config", fromlist=["x"]).allocation_terms(  # noqa: E731
         validate(c).run.backend, b, v, 1, validate(c), validate(c).n_histories,
@@ -293,3 +296,44 @@ def test_per12_negative_entry_in_nonnegative_beamlet_array_named(
 
     with pytest.raises(ResultFormatError, match=rf"beamlet__{key}"):
         load(_mutate_arrays(bundle, tmp_path / "neg", neg))
+
+
+def _nonzero_slice_ig(a: dict[str, Any], nm: dict[str, str]) -> str:
+    for k, v in nm.items():
+        if k.startswith("in_grid_energy_mev") and k != "in_grid_energy_mev" and a[v].any():
+            return k
+    raise AssertionError("no species slice with in-grid energy")
+
+
+@pytest.mark.parametrize("tau", [0.0, 0.05])
+def test_per12_slice_energy_identity_tampers(patched: Any, tmp_path: Path, tau: float) -> None:
+    """Per-slice in_grid == kept + discarded, and sum of slice in_grid == composite in_grid
+    (tau independent); the valid bundle loads, each tamper is refused with a named error."""
+    b = save(Simulation(_cfg(tau=tau)).run(), tmp_path / "ok")
+    load(b)
+    nm = _names(_doc(b))
+
+    def pick(a: dict[str, Any]) -> str:
+        return nm[_nonzero_slice_ig(a, nm)]
+
+    def ig(a: dict[str, Any], _d: dict[str, Any]) -> None:
+        v = a[pick(a)]
+        v[np.flatnonzero(v)[0]] *= 1.5
+
+    with pytest.raises(ResultFormatError, match="INF-7|in_grid_energy_mev"):
+        load(_mutate_arrays(b, tmp_path / "ig", ig))
+
+    def kept(a: dict[str, Any], _d: dict[str, Any]) -> None:
+        k = pick(a).replace("in_grid_energy_mev", "energy_mev")
+        a[k][0] *= 1.5
+
+    with pytest.raises(ResultFormatError):
+        load(_mutate_arrays(b, tmp_path / "kept", kept))
+
+    def total(a: dict[str, Any], _d: dict[str, Any]) -> None:
+        for k, v in nm.items():
+            if k.startswith("in_grid_energy_mev") and k != "in_grid_energy_mev":
+                a[v][:] = a[v] * 1.001
+
+    with pytest.raises(ResultFormatError):
+        load(_mutate_arrays(b, tmp_path / "tot", total))
