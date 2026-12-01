@@ -84,6 +84,31 @@ Prints `report.md` regenerated from the bundle (tier-1 load first). With `--chec
 but `report ok (N files)`: the regenerated `report.md` and every `plots/*.svg` are compared byte for byte
 with the files on disk, and a difference exits 6. Nothing is written.
 
+`verify` and `report` read every schema version the reader accepts (`1.0`, `1.1` and `1.2`); `run` writes `1.2`.
+The report and plots of a `1.0` or `1.1` bundle are unchanged by the schema-1.2 sections below (byte for byte).
+A defect of a `1.2` bundle (for example a species slice that no longer adds up to the composite energy) is a
+`ResultFormatError`: `verify`, `report` and `report --check` exit 6. `ionmc capabilities` reports `persisted: true`
+for ion + nuclear runs (schema 1.2).
+
+### Schema-1.2 report sections
+
+An ion + nuclear bundle (a nuclear run of a Z >= 2 projectile, pencil or beamlet, with or without an influence
+matrix) has these sections in `report.md`, after "Energy balance and counters". Not a clinical claim.
+
+| Section | Content |
+|---|---|
+| Species axis | the rule E sentence and, per grid, the 16 rows index / Z / class with the energy per history of each slice in MeV and its fraction of the total |
+| Ion-nuclear energy block | the `ion_nuclear_mev` keys with their role: `fragment_above_domain_energy` is the additive term of the closure, `fragment_escaped_z1` to `fragment_escaped_z8` are sub-terms of `escaped_mev`, `secondary_energy_p/d/t` are report-only; the sum over z of `fragment_escaped_z` against `escaped_mev` |
+| Omitted-interaction estimate | `m_num_p/d/t`, `M_p/d/t_estimate`, `M_estimate` and `kappa_z1`; M is a declared diagnostic estimate (`kappa_z1` is an estimate), not an error bound |
+| CONS-5 summary | `within_bounds`, the histories N, the violations (the offending keys, or none), the bound and fraction of each counter, the exact-zero counters and the counts |
+| Influence species slices | only for an influence bundle: per slice `nnz` and discarded entries, and the `plan_dose` identity line (maximum of the sum of the 16 slices minus the composite for unit weights, exact to rounding at `threshold_rel = 0`) |
+
+Two more SVGs are written for such a bundle (the profile axis is that of the other plots; undefined voxels are
+gaps): `plots/species__dose_depth.svg` (dose per history along the beam axis, summed over the lateral axes, one
+line per non-empty (Z, class) slice plus the composite) and `plots/species__distal.svg` (the dose of the non-empty
+Z < Z_P slices beyond the composite R80, the distal depth where the composite falls to 80 % of its maximum; the
+whole range if there is no such depth).
+
 ## Reader budgets
 
 `verify` and `report` take every budget of `ionmc.results.load` as a positive-integer option; an absent

@@ -408,6 +408,12 @@ slices `influence__s00..s15__<array>` carry the same 17 arrays and shapes as 1.1
 `beamlet__<k>` [J] for the 12 `ION_NUCLEAR_BALANCE_KEYS`; top-level `species_axis` (S5a). 1.1 documents carrying these
 arrays are refused. MEM-9: n_sp = 16 for ion + nuclear influence only.
 
+[2026-12-01, implemented (S5c: CLI/report)] `src/ionmc/report.py` renders the schema-1.2 ion + nuclear sections
+"Species axis", "Ion-nuclear energy block", "Omitted-interaction estimate" (M_*_estimate with kappa_z1, labelled an
+estimate), "CONS-5 summary" and "Influence species slices" (influence bundles), and the plots
+`species__dose_depth.svg` and `species__distal.svg`; `ionmc run/verify/report` handle 1.2 bundles; the 1.0 and 1.1
+golden reports regenerate byte-identical.
+
 ### 14. Support matrix and oxygen domain (S-PHYS-OXYGEN)
 
 One explicit support matrix (python backend, `bethe-ionmc-v2`): projectiles {4He, 12C, 16O} × materials {water;

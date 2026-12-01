@@ -308,6 +308,11 @@ A user stopping object exists only in the API.
 | `let_medium` | string | no | water | only `water` is supported |
 | `dose_reference` | string | no | medium | only `medium` is supported |
 
+Ion + nuclear runs (schema 1.2): the species dose and energy of every scoring grid (16 slices on the species axis)
+are always on and need no `[[tallies]]` entry; fluence, LET and lookup tallies for ion + nuclear runs are not
+persisted yet (V3-009 S6); an influence matrix of an ion + nuclear beamlet run is persisted (the composite and 16
+species slices).
+
 ## [[lookups]]
 
 User lookup tables are referenced by file, never embedded in the bundle.

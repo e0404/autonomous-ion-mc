@@ -331,6 +331,10 @@ OBSOLETE_PHRASES = (
     "both are schema 1.1",
     "The writer emits version `1.1` for every run",
     "`nuclear=True` on a non-proton source",
+    # [2026-12-01, V3-009 S5c: schema 1.2 docs/report] added: the CLI and results pages carry the
+    # species report sections and SVGs (pinned by test_v3_009_cli12.test_docs_format_lists_1_2_keys)
+    "schema-1.2-pending",
+    "schema 1.2 pending",
 )
 
 
