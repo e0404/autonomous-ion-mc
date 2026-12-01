@@ -7,11 +7,11 @@
     "src/ionmc/nuclear/ion_tables.py": "1bfda1bb97b4a86a97e63efcd5c676ea6d49298170831736e6c0c1272fa62eec",
     "src/ionmc/nuclear/ion_xs.py": "1454ca3286f3d2192416612320527b87e93791e874df16d29d32e9c7cc8bce47",
     "src/ionmc/physics/projectiles.py": "c2e9c12bd087b53ae7a56f123fac02504e2f31b716161d32ce050e518669f759",
-    "src/ionmc/species.py": "d9258901531dff9996539cb028f5bc2b043f1e2f97f0cb8cfb4f521395978107",
-    "src/ionmc/transport/tally.py": "714fe3f88ce9279ce33de7459b0b3cdee2cdc8ba43b325fd418d192207b0b01f",
+    "src/ionmc/species.py": "42ba06ccca88933ee16799dd71f32de285ab893bea127ad76b51c29dc82e9e6c",
+    "src/ionmc/transport/tally.py": "ff80e603575b0a71b4d18cb4ca2be7b422f162b16f3e6efde20ac11514d6aa88",
     "validation/results/nuclear/v3-009/s3a_fixture.py": "636bdf136d0520751eac75fe846b28c433da98e358b2be361b1f449eb9c12503"
   },
-  "computed_at_head": "e33180edda93b46f42c7630862b9918d96843e13",
+  "computed_at_head": "339e0ba20df74c67dad0294bcbe07663e54584e1",
   "cons6": [
     {
       "mean_draws": 1.141,
@@ -337,5 +337,5 @@
   "evt4_seed": 41,
   "note": "Synthetic table fixture; not a clinical claim.",
   "rows": "EVT-4 (report-only), CONS-6 rates (recorded)",
-  "src_ionmc_tree": "d7e8c49694531e2d0228344de70df85c55807b74"
+  "src_ionmc_tree": "f4672a1fb18c2516e045c4ade17f46acf8b17446"
 }

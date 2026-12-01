@@ -276,6 +276,14 @@ limitation).
   the counter `fragment_above_domain` increments. An evidence run fails closed if the count exceeds 1e-4·N or the
   energy exceeds 1e-4 × `initial` (ENG).
 
+[2026-12-01, implemented (S3b), commit 339e0ba, CI run 46529536174 at 373f5e80] §6 is implemented on the python
+backend: Z ≥ 2 fragments re-interact and Z = 1 secondaries are EM-only, with the per-step M integrals of SR-1
+(partial; f_s ≤ 1). New fail-closed rule: a Z ≥ 2 fragment species absent from the table is counted in
+`fragment_untabulated`, and its energy is dropped like an above-domain fragment, under the CONS-5 bound ≤ 1e-4·N (0 on
+the full table by construction). The ion-MCS mapping is built lazily per fragment species over the source E/A band +
+10 %; an LV-tier MCS-on run of 12C at 200 MeV/u with 200 histories passes. Tallies and influence with ion + nuclear
+are refused fail-closed until S4/S5.
+
 ### 7. Stopping (D11): new model `bethe-ionmc-v2`
 
 A new registered model `bethe-ionmc-v2`: the same Bethe implementation as `bethe-ionmc-v1` with the domain extended
@@ -284,6 +292,10 @@ to every transported species (p, d, t, 3He, α, and the Li…O isotopes of §8; 
 Ion + nuclear runs require `bethe-ionmc-v2` (default for that combination, `derived`); `bethe-ionmc-v1`,
 `icru90-water-v1` and `nist-pstar-astar-water-2005` with ion nuclear fail closed.
 
+[2026-12-01, implemented (S3b); dated clarification] The DEFAULT stopping id of an ion + nuclear run resolves to
+`bethe-ionmc-v2` by the reconciliation rule "ion-nuclear-v2-default", recorded as derived. Explicit `bethe-ionmc-v1`,
+the LS variants, `icru90-water-v1` and `nist-pstar-astar-water-2005` are refused (row CAP-4 PASS).
+
 ### 8. Species registry (append-only)
 
 Triton (2), helium3 (3) and alpha (4) become producible for ion + nuclear runs. New ids 7… are appended for the
@@ -291,6 +303,9 @@ isotopes the partition and channel tables can produce: the list is frozen in S2 
 supports with probability above the table floor, restricted to Z = 3…8 isotopes with a measured AME2020 mass
 (ENG). `producible(projectile, nuclear=True)` returns, for an ion source, the primary plus every registered species
 with Z ≤ Z_P as `secondary`, and `nuclear_local`.
+
+[2026-12-01, implemented (S3b)] The species appends and `producible()` per projectile are implemented;
+`species_transported` equals `producible()` (row CAP-2 PASS).
 
 ### 9. Energy bookkeeping and counters
 
@@ -318,6 +333,8 @@ Z ≥ 1, hence alive pieces ≤ Z_P = 8 for 16O (the pending stack ≤ 7). This 
 2A_P − 1 sketch. `MAX_PARTICLES = 32` is kept (warp untouched); CI row CAP-STACK drives an adversarial event
 (16O → 8 p + 8 n, then every Z ≥ 2 path) and asserts the bound; overflow stays fail-closed through
 `queue_overflow`/`genealogy_overflow`.
+
+[2026-12-01, implemented (S3b)] The stack bound holds: CAP-STACK PASS, `MAX_PARTICLES` = 32 unchanged.
 
 ### 11. LET (0040 unchanged in definition)
 
@@ -380,6 +397,10 @@ selection probability n_i σ_eff,i(E) / Σ_j n_j σ_eff,j(E) of each interaction
 (§6) keeps κ σ_R. In a compound material the excluded dropped share is therefore excluded per element and never
 redistributed between elements. The element probabilities are density-independent (ρ cancels); the interaction rate
 scales with ρ.
+
+[2026-12-01, implemented (S3b)] The support matrix is enforced before transport (CAP-3, CAP-5 PASS: tissue
+compositions accepted with `evidence_class` theory-only, Na refused, 16O at 99 MeV/u refused, warp refused); target
+nuclides and selection with σ_eff are implemented (CAP-8, CAP-9 PASS).
 
 ## Rejected alternatives (summary)
 
