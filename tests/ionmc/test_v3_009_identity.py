@@ -106,10 +106,7 @@ def _beamlet_cfg(**run: Any) -> cfg.SimulationConfig:
 
 def test_beamlet_allocation_widths_match_reference_rows() -> None:
     c = _beamlet_cfg()
-    try:
-        eff = cfg.validate(c)
-    except ConfigError as e:  # pragma: no cover - the contract refuses ion beamlets
-        pytest.skip(f"ion beamlets refused by the contract: {e}")
+    eff = cfg.validate(c)
     assert eff.ion_nuclear is not None
     r = ref._Reference(eff)
     n_g = len(eff.requested.scoring)

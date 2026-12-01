@@ -187,7 +187,7 @@ feature disabled or report-only by dated amendment)**
 
 | Row | What | Pass iff | Tier |
 |---|---|---|---|
-| CAP-1 | sweep over the 0045 contract matrix extended by {ion} × {nuclear on/off} × {pencil, beamlet} × {influence on/off} × {tally modes incl. the 0040 external lookup tallies}, with the expected accept/refuse outcome per cell persisted (ion × nuclear accepted on python only, refused on every warp backend) **[2026-12-01, S3b outcome; evidence: `tests/ionmc/test_v3_009_contract.py::test_cap1_full_matrix_declared_equals_enforced`, `::test_cap1_cap2_species_and_nuclear_off_unchanged`; logged local runs on 339e0ba2 per the S3b fix 2 Status entry; CI at the pushed S3b SHA pending]** full matrix sweep PASS (declared == enforced; ion × nuclear accepted on python only) | declared == enforced in every cell; outcomes equal the persisted expectation | CI |
+| CAP-1 | sweep over the 0045 contract matrix extended by {ion} × {nuclear on/off} × {pencil, beamlet} × {influence on/off} × {tally modes incl. the 0040 external lookup tallies}, with the expected accept/refuse outcome per cell persisted (ion × nuclear accepted on python only, refused on every warp backend) **[2026-12-01, S3b outcome; evidence: `tests/ionmc/test_v3_009_contract.py::test_cap1_full_matrix_declared_equals_enforced`, `::test_cap1_cap2_species_and_nuclear_off_unchanged`; logged local runs on 339e0ba2 per the S3b fix 2 Status entry; CI at the pushed S3b SHA pending]** full matrix sweep PASS (declared == enforced; ion × nuclear accepted on python only) [overstated: the S3b sweep covered only pencil / influence off / tallies none and let; superseded by the S3b fix 3 note] **[2026-12-01, S3b fix 3, review REVIEW-3d9bd860269b42a489bfea15267de568]** the sweep (`tests/ionmc/test_v3_009_contract.py::test_cap1_full_matrix_declared_equals_enforced`) spans sources {pencil, beamlets} × influence {off, on} × tallies {none, let, full} × backends {python, warp-cpu} × precisions × models {v1 default, v2, v1+ls-eff} × the domain classes: 3456 cells (1728 ion + nuclear), with no disagree or third verdict. Ion + nuclear outcome classes: OK only on python with influence off and tallies none (pencil and beamlets; v1-default and v2); influence on → "ion-nuclear-influence-pending"; pencil let/full → "ion-nuclear-tallies-pending"; beamlets let/full → the older V3-007 rule "beamlet-tallies" (takes precedence); warp-cpu → "nuclear-python-only"; out-of-window classes → "source-energy-domain"; v1+ls-eff refused everywhere. Sweep wall time ≈ 9 s. | declared == enforced in every cell; outcomes equal the persisted expectation | CI |
 | CAP-2 | `stopping.species_transported` for ion + nuclear lists the producible set; nuclear-options row for ions **[2026-12-01, S3b outcome; evidence: `tests/ionmc/test_v3_009_contract.py::test_cap1_cap2_species_and_nuclear_off_unchanged`, `tests/ionmc/test_v3_009_ion_transport.py::test_species_transported_equals_producible`; logged local runs on 339e0ba2 per the S3b fix 2 Status entry; CI at the pushed S3b SHA pending]** PASS (`species_transported` == `producible()`) | reconcile passes; mismatch refused | CI |
 | CAP-3 | O < 100 or > 430 MeV/u incl. E0 ± 6σ_E; He/C outside 0043 domains **[2026-12-01, S3b outcome; evidence: `tests/ionmc/test_v3_009_contract.py::test_cap3_windows_unchanged`; logged local runs on 339e0ba2 per the S3b fix 2 Status entry; CI at the pushed S3b SHA pending]** PASS (He 49/251, C 79/431, O 99/431 MeV/u and ±6σ crossing refused) | refused | CI |
 | CAP-4 | `bethe-ionmc-v1`, `icru90-water-v1`, `nist-pstar-astar-water-2005` with ion nuclear **[2026-12-01, S3b outcome; evidence: `tests/ionmc/test_v3_009_contract.py::test_cap4_stopping_model_v2_required_and_python_only`, `tests/ionmc/test_v3_009_ion_transport.py::test_default_stopping_id_resolves_to_v2_with_rule`; logged local runs on 339e0ba2 per the S3b fix 2 Status entry; CI at the pushed S3b SHA pending]** PASS; the default id resolves to `bethe-ionmc-v2` by the rule "ion-nuclear-v2-default" (derived); explicit v1, LS variants, icru90, nist refused | refused | CI |
@@ -596,7 +596,7 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   S3b and S4 tests operate on in-memory results; no evidence sample is drawn before S5 completes (the sample seal is
   S7).
 - 2026-12-01 (S3b execution record; commit 339e0ba2 [corrected by S3b fix 2: CI run 46529536174 at 373f5e80 is the S3a evidence at the parent commit, not S3b evidence; S3b evidence in the S3b fix 2 entry]; all rows CI, synthetic
-  qualified table over every Z ≥ 2 species, python backend): CAP-1 full matrix sweep PASS; CAP-2 PASS; CAP-3 energy
+  qualified table over every Z ≥ 2 species, python backend): CAP-1 full matrix sweep PASS [overstated, superseded by S3b fix 3]; CAP-2 PASS; CAP-3 energy
   windows PASS; CAP-4 PASS, with the default stopping id derived as `bethe-ionmc-v2` (rule "ion-nuclear-v2-default";
   0047 §7 dated clarification); CAP-5 support matrix PASS; CAP-6 PASS; CAP-7 PASS; CAP-8 PASS; CAP-9 PASS; CAP-STACK
   PASS (`MAX_PARTICLES` 32); CONS-2 end-to-end in memory PASS (control fails); CONS-4 PASS; LET-2 PASS; SR-1 partial
@@ -621,5 +621,16 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   (regression with a tight budget). (3) `validate_identity_block` admits exactly the "ion-nuclear-v2-default" transition
   when fragment species are transported; tampered variants are rejected. (4) The documentation's model-id list includes
   `bethe-ionmc-v2`.
+- 2026-12-01 (S3b fix 3, review REVIEW-3d9bd860269b42a489bfea15267de568 on 226ce559): finding: the CAP-1 sweep covered
+  only pencil / influence off / tallies none and let, so the S3b "full matrix" claim was overstated (old text kept and
+  marked). Resolution: the sweep (`tests/ionmc/test_v3_009_contract.py::test_cap1_full_matrix_declared_equals_enforced`)
+  spans sources {pencil, beamlets} × influence {off, on} × tallies {none, let, full} × backends {python, warp-cpu} ×
+  precisions × models {v1 default, v2, v1+ls-eff} × the domain classes: 3456 cells (1728 ion + nuclear), with no
+  disagree or third verdict. Ion + nuclear outcome classes: OK only on python with influence off and tallies none
+  (pencil and beamlets; v1-default and v2); influence on → "ion-nuclear-influence-pending"; pencil let/full →
+  "ion-nuclear-tallies-pending"; beamlets let/full → the older V3-007 rule "beamlet-tallies" (takes precedence);
+  warp-cpu → "nuclear-python-only"; out-of-window classes → "source-energy-domain"; v1+ls-eff refused everywhere. Sweep
+  wall time ≈ 9 s. The beamlet width test no longer skips on `ConfigError` (the ion + nuclear `BeamletSet` must
+  validate). Logged runs s3b-fix3: LV 190 passed; CI-like 187 passed, 3 skipped. No src change.
 
 Not a clinical claim.

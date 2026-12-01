@@ -129,6 +129,8 @@ def test_cap6_tallies_and_declared_matrix() -> None:
 
 
 def test_cap1_full_matrix_declared_equals_enforced() -> None:
+    from collections import Counter
+
     from ionmc.species import species_by_name
 
     ions = tuple(species_by_name(n).projectile for n in ("alpha", "carbon12", "oxygen16"))
@@ -139,14 +141,49 @@ def test_cap1_full_matrix_declared_equals_enforced() -> None:
         trace=(False,),
         models=("bethe-ionmc-v1", "bethe-ionmc-v2", "bethe-ionmc-v1+ls-eff"),
         nuclear_table_id=W.TABLE_ID,
-        tallies=("none", "let"),
+        tallies=("none", "let", "full"),
+        sources=("pencil", "beamlets"),
+        influence=(False, True),
     )
     out = contract.sweep(matrix)
     assert len(out) == matrix.size()
     assert [o for o in out if o.verdict in ("disagree", "third")] == []
-    on = [o for o in out if o.nuclear and o.declared == contract.OK]
-    assert on and all(o.backend == "python" and o.tallies == "none" for o in on)
-    assert {o.model for o in on} == {"bethe-ionmc-v1", "bethe-ionmc-v2"}  # default derives to v2
-    assert all(o.actual == contract.OK for o in on if o.verdict == "agree")
-    off_py = [o for o in out if o.nuclear and o.backend == "python" and o.tallies == "let"]
-    assert off_py and all(o.declared == contract.UNSUPPORTED for o in off_py)
+    nuc = [o for o in out if o.nuclear]
+    assert {o.source for o in nuc} == {"pencil", "beamlets"}
+    assert {o.tallies for o in nuc} == {"none", "let", "full"}
+    assert {o.influence for o in nuc} == {False, True}
+    ok = [o for o in nuc if o.declared == contract.OK]
+    assert ok and all(o.backend == "python" and o.tallies == "none" and not o.influence for o in ok)
+    assert {o.source for o in ok} == {"pencil", "beamlets"}
+    assert {o.model for o in ok} == {"bethe-ionmc-v1", "bethe-ionmc-v2"}  # default derives to v2
+    assert all(o.actual == contract.OK for o in ok if o.verdict == "agree")
+    # per dimension, on the ion + nuclear cells
+    assert all(
+        o.declared == contract.UNSUPPORTED for o in nuc if o.model == "bethe-ionmc-v1+ls-eff"
+    )
+    assert all(o.declared == contract.UNSUPPORTED for o in nuc if o.backend == "warp-cpu")
+    py_pencil_base = [o for o in nuc if o.backend == "python" and o.tallies == "none"]
+    inf_on = [o for o in py_pencil_base if o.influence and o.model != "bethe-ionmc-v1+ls-eff"]
+    assert inf_on and all(o.declared == contract.UNSUPPORTED for o in inf_on)
+    assert all("ion-nuclear-influence-pending" in o.rule for o in inf_on)
+    tal = [
+        o
+        for o in nuc
+        if o.backend == "python" and o.tallies in ("let", "full") and not o.influence
+        and o.model != "bethe-ionmc-v1+ls-eff"
+    ]  # fmt: skip
+    assert {o.tallies for o in tal} == {"let", "full"}
+    assert all(o.declared == contract.UNSUPPORTED for o in tal)
+    assert all(
+        ("ion-nuclear-tallies-pending" if o.source == "pencil" else "beamlet-tallies") in o.rule
+        for o in tal
+    )  # beamlet runs never score tallies (V3-007), so that older rule takes precedence
+    assert {o.source for o in tal} == {"pencil", "beamlets"}
+    # nuclear-off ion cells keep their expectations
+    off = [o for o in out if not o.nuclear]
+    assert any(o.declared == contract.OK and o.source == "beamlets" for o in off)
+    assert any(o.declared == contract.OK and o.source == "pencil" for o in off)
+    assert all(
+        o.declared == contract.UNSUPPORTED for o in off if o.influence and o.source == "pencil"
+    )
+    assert len(Counter((o.declared, o.rule) for o in nuc)) >= 6  # several outcome classes
