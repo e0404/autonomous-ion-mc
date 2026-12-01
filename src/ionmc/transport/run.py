@@ -10,7 +10,13 @@ from __future__ import annotations
 from typing import Any
 
 from ionmc.config import EffectiveConfig
-from ionmc.transport.tally import PartialTransport, RawTransport, build_diagnostics, merge_partials
+from ionmc.transport.tally import (
+    ION_NUCLEAR_COUNTER_NAMES,
+    PartialTransport,
+    RawTransport,
+    build_diagnostics,
+    merge_partials,
+)
 
 
 def channel_columns(eff: EffectiveConfig) -> int:
@@ -63,3 +69,49 @@ def run_transport(eff: EffectiveConfig, cache: dict[str, Any] | None = None) -> 
     }
     raw.beamlets = parts[0].beamlets  # beamlet runs are single-process: one part
     return raw
+
+
+CONS5_BOUNDS: dict[str, float] = {
+    "generation_cap_overflow": 1e-3,
+    "fragment_above_domain": 1e-4,
+    "fragment_untabulated": 1e-4,
+    "partition_failure": 1e-4,
+    "fragment_above_domain_energy_fraction": 1e-4,
+}
+"""Fail-closed bounds of row CONS-5 (validation plan v3-009; decision 0047 sections 5, 6, 9), the
+one place they are read from: counter fractions ``count / N`` and the energy fraction
+``fragment_above_domain_energy / initial``.  ``secondary_proton_above_250`` is counted and
+reported but has no frozen bound (0047 section 7: counted, not refused)."""
+
+
+def counters_summary(result: Any, n_histories: int) -> dict[str, Any]:
+    """CONS-5 bookkeeping of an ion + nuclear run: ``result`` is a :class:`RawTransport` (or an
+    object with a ``raw`` attribute holding one) and ``n_histories`` the number of histories N.
+
+    Returns the raw counts (``counts``), the fractions ``count / N`` (``fractions``, plus
+    ``fragment_above_domain_energy_fraction``), ``n_histories``, the ``bounds``, the sorted list of
+    violated keys (``violations``) and ``within_bounds``.  ``ValueError`` for N <= 0 or a run
+    without the ion + nuclear counters."""
+    raw = getattr(result, "raw", result)
+    if n_histories <= 0:
+        raise ValueError(f"counters_summary needs n_histories > 0, got {n_histories}")
+    keys = (*ION_NUCLEAR_COUNTER_NAMES,)
+    if (
+        any(k not in raw.counters for k in keys)
+        or "fragment_above_domain_energy" not in raw.tallies
+    ):
+        raise ValueError("counters_summary needs the counters of an ion + nuclear run")
+    counts = {k: int(raw.counters[k]) for k in keys}
+    fractions = {k: counts[k] / n_histories for k in keys}
+    initial = float(raw.tallies["initial"])
+    e_frac = float(raw.tallies["fragment_above_domain_energy"]) / initial if initial > 0 else 0.0
+    fractions["fragment_above_domain_energy_fraction"] = e_frac
+    violations = sorted(k for k, b in CONS5_BOUNDS.items() if fractions[k] > b)
+    return {
+        "n_histories": n_histories,
+        "counts": counts,
+        "fractions": fractions,
+        "bounds": dict(CONS5_BOUNDS),
+        "violations": violations,
+        "within_bounds": not violations,
+    }

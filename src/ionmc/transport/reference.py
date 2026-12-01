@@ -132,9 +132,11 @@ ION_EVENT_BLOCKS_PER_ATTEMPT = 17
 of the largest event (16O), four uniforms each (decision 0047 sections 4-5, design section 3)."""
 ION_EVENT_ATTEMPTS = 17  # 17 attempts = redraw_max 16 + 1 (``sample_ion_event`` attempts 1..17)
 ION_EVENT_BLOCKS = 1 + ION_EVENT_ATTEMPTS * ION_EVENT_BLOCKS_PER_ATTEMPT
-"""Blocks of one ion event (290): the draw block (attempt 0) plus 17 momentum attempts of 17 blocks
-each (``redraw_max`` 16 redraws = 17 draws); attempt ``a`` slot ``s`` uses block
-``nc + 1 + (a - 1) 17 + s // 4``, so the last block touched is ``nc + 289``."""
+"""Blocks reserved per ion event (290): the draw block (attempt 0) plus 17 momentum attempts of
+17 blocks each (``redraw_max`` 16 redraws = 17 draws; the stride 17 per attempt keeps the slot
+arithmetic ``nc + 1 + (a - 1) 17 + s // 4`` simple).  ``sample_ion_event`` emits at most 16
+products (64 slots, ``s // 4 <= 15``), so the last block ever touched is ``nc + 288``; the
+reservation pads one block."""
 ION_GENERATION_CAP = 3
 """Z >= 2 fragments interact up to this generation; deeper interaction points are suppressed and
 counted in ``generation_cap_overflow`` (decision 0047 section 6)."""

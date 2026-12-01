@@ -337,6 +337,11 @@ are present: `COUNTER_NAMES`, `ION_COUNTER_NAMES`, `NUCLEAR_COUNTER_NAMES`, then
 (`generation_cap_overflow`, `fragment_above_domain`, `secondary_proton_above_250`, `partition_failure`). With the
 exclusive model `nuclear_imbalance` is at rounding level (row CONS-2).
 
+[2026-12-01, implemented (S3b/S4)] The full energy identity of this section is implemented, including the additive
+`fragment_above_domain_energy` and the non-additive escape sub-terms `fragment_escaped_z1 … fragment_escaped_z8` (rows
+CONS-2 and CONS-4: `tests/ionmc/test_v3_009_ion_transport.py::test_cons2_cons4_end_to_end_and_forced_above_domain`, as
+named in the plan rows). Persistence of these columns is S5 (schema 1.2).
+
 ### 10. Stack capacity (D12)
 
 Bound: target fragments are deposited locally and neutrons are tallied without stacking, so every stacked particle
@@ -348,6 +353,11 @@ Z ≥ 1, hence alive pieces ≤ Z_P = 8 for 16O (the pending stack ≤ 7). This 
 `queue_overflow`/`genealogy_overflow`.
 
 [2026-12-01, implemented (S3b)] The stack bound holds: CAP-STACK PASS, `MAX_PARTICLES` = 32 unchanged.
+
+[2026-12-01, capacity re-derivation, S3b/S4] CAP-STACK passes and `MAX_PARTICLES` = 32 is unchanged. The Σ Z ≤ Z_P
+proof holds with the A-6 closure: the closure changes only momenta, never the product set. The Philox reservation per
+ion event is 290 blocks: 1 draw block plus 17 attempts × a 17-block stride. With at most 16 products the last
+production block is nc + 288, leaving one block of padding (S3b fix 5 corrected the earlier 273).
 
 ### 11. LET (0040 unchanged in definition)
 

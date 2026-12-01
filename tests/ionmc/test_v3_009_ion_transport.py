@@ -449,7 +449,9 @@ def test_event_block_reservation_is_tight_and_disjoint(
     from types import SimpleNamespace
 
     eff = _eff(world, monkeypatch, proj="carbon12", n=64, e_per_u=250.0)
-    assert ref.ION_EVENT_BLOCKS == 1 + (eff.ion_nuclear.kin.redraw_max + 1) * 17
+    n_att = eff.ion_nuclear.kin.redraw_max + 1
+    assert ref.ION_EVENT_BLOCKS == 1 + n_att * 17
+    assert ref.ION_EVENT_BLOCKS >= 1 + n_att * 17 - 1 + 1  # max touched block + 1 padding
     log: list[tuple[int, int, int]] = []
     real_u = ref._Reference._nuc_u
 
@@ -466,7 +468,7 @@ def test_event_block_reservation_is_tight_and_disjoint(
         uni(0, 0)
         h, gid, nc = log[mark]
         for att in range(1, kin.redraw_max + 2):
-            for slot in range(4 * 16 + 4):
+            for slot in range(4 * 16):  # 16 products x 4 slots, the sampler maximum
                 uni(att, slot)
         events.append((h, gid, nc, {b for hh, g, b in log[mark:] if (hh, g) == (h, gid)}))
         return SimpleNamespace(status="partition_failure")
@@ -477,7 +479,7 @@ def test_event_block_reservation_is_tight_and_disjoint(
     assert events
     for _h, _g, nc, blocks in events:
         assert blocks <= set(range(nc, nc + ref.ION_EVENT_BLOCKS))
-        assert max(blocks) == nc + ref.ION_EVENT_BLOCKS - 1
+        assert max(blocks) == nc + 288 == nc + ref.ION_EVENT_BLOCKS - 2  # one block of padding
     by_p: dict[tuple[int, int], list[tuple[int, set[int]]]] = {}
     for h, g, nc, blocks in events:
         by_p.setdefault((h, g), []).append((nc, blocks))
