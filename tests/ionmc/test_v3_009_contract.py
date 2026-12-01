@@ -128,6 +128,9 @@ def test_cap6_tallies_and_declared_matrix() -> None:
     )
 
 
+W_LS = ("bethe-ionmc-v1+ls-eff", "bethe-ionmc-v1+ls-bare_mixed")
+
+
 def test_cap1_full_matrix_declared_equals_enforced() -> None:
     from collections import Counter
 
@@ -136,10 +139,7 @@ def test_cap1_full_matrix_declared_equals_enforced() -> None:
     ions = tuple(species_by_name(n).projectile for n in ("alpha", "carbon12", "oxygen16"))
     matrix = contract.Matrix(
         species=ions,
-        backends=("python", "warp-cpu"),
-        precisions=("float64", "float32"),
-        trace=(False,),
-        models=("bethe-ionmc-v1", "bethe-ionmc-v2", "bethe-ionmc-v1+ls-eff"),
+        models=(*contract.Matrix.models, "bethe-ionmc-v2"),
         nuclear_table_id=W.TABLE_ID,
         tallies=("none", "let", "full"),
         sources=("pencil", "beamlets"),
@@ -158,19 +158,27 @@ def test_cap1_full_matrix_declared_equals_enforced() -> None:
     assert {o.model for o in ok} == {"bethe-ionmc-v1", "bethe-ionmc-v2"}  # default derives to v2
     assert all(o.actual == contract.OK for o in ok if o.verdict == "agree")
     # per dimension, on the ion + nuclear cells
+    assert {o.backend for o in nuc} == set(cfg.BACKENDS) and "warp-cuda" in cfg.BACKENDS
+    assert {o.trace for o in nuc} == {False, True}
+    assert {o.model for o in nuc} >= {"bethe-ionmc-v1+ls-eff", "bethe-ionmc-v1+ls-bare_mixed"}
+    assert all(o.declared == contract.UNSUPPORTED for o in nuc if o.backend != "python")
     assert all(
-        o.declared == contract.UNSUPPORTED for o in nuc if o.model == "bethe-ionmc-v1+ls-eff"
-    )
-    assert all(o.declared == contract.UNSUPPORTED for o in nuc if o.backend == "warp-cpu")
+        o.declared == contract.UNSUPPORTED for o in nuc if o.model in W_LS
+    )  # both LS variants
+    key = lambda o: (o.species, o.domain_class, o.backend, o.precision, o.tallies, o.model)  # noqa: E731
+    by_trace: dict[Any, set[tuple[str, str]]] = {}
+    for o in nuc:
+        by_trace.setdefault(key(o) + (o.source, o.influence), set()).add((o.declared, o.rule))
+    assert all(len(v) == 1 for v in by_trace.values())  # trace does not change a verdict
     py_pencil_base = [o for o in nuc if o.backend == "python" and o.tallies == "none"]
-    inf_on = [o for o in py_pencil_base if o.influence and o.model != "bethe-ionmc-v1+ls-eff"]
+    inf_on = [o for o in py_pencil_base if o.influence and o.model not in W_LS]
     assert inf_on and all(o.declared == contract.UNSUPPORTED for o in inf_on)
     assert all("ion-nuclear-influence-pending" in o.rule for o in inf_on)
     tal = [
         o
         for o in nuc
         if o.backend == "python" and o.tallies in ("let", "full") and not o.influence
-        and o.model != "bethe-ionmc-v1+ls-eff"
+        and o.model not in W_LS
     ]  # fmt: skip
     assert {o.tallies for o in tal} == {"let", "full"}
     assert all(o.declared == contract.UNSUPPORTED for o in tal)
