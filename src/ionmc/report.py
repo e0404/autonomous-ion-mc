@@ -313,7 +313,7 @@ def _r80(z: Sequence[float], y: np.ndarray[Any, Any]) -> float | None:
 
 
 def _species_plots(doc: Doc, arrays: Arrays, put: Any, axis: int) -> None:
-    """Schema 1.2 species plots (V3-009 S5c): the per-slice dose along the beam axis (laterally
+    """Schema 1.2 species plots (V3-009 S5c): the per-slice dose along the profile axis (laterally
     summed, one line per non-empty (Z, class) slice and the composite) and the fragment dose
     (Z < Z_P slices) beyond the composite R80. Undefined voxels stay NaN-masked."""
     grids = [g for g in _grid_names(doc)
@@ -337,8 +337,10 @@ def _species_plots(doc: Doc, arrays: Arrays, put: Any, axis: int) -> None:
         rows = [(i, zz, c) for i, zz, c in _species_slices(doc) if float(np.nanmax(
             np.where(np.isfinite(se[..., i]), se[..., i], 0.0))) > 0.0]  # fmt: skip
         suffix = "" if len(grids) == 1 else f"__{gs}"
-        fig = svg.Figure(f"Dose per species slice along {ax_name}, grid {g}",
+        fig = svg.Figure(f"Dose per species slice along the profile axis {ax_name}, grid {g}",
                          f"{ax_name} (mm), profile axis", "dose per history (Gy), laterally summed",
+                         "profile axis = the grid axis with the largest "
+                         "source-direction component; "
                          "one line per non-empty (Z, class) slice and the composite; "
                          "undefined voxels are gaps")  # fmt: skip
         profiles = {i: _lateral_sum(np.asarray(sd[..., i], dtype=np.float64), axis)
@@ -359,7 +361,8 @@ def _species_plots(doc: Doc, arrays: Arrays, put: Any, axis: int) -> None:
         )
         fig = svg.Figure(f"Fragment dose beyond R80, grid {g}", f"{ax_name} (mm), profile axis",
                          "dose per history (Gy), laterally summed",
-                         f"slices with Z < Z_P = {z_p}; {where}")  # fmt: skip
+                         f"slices with Z < Z_P = {z_p}; {where} "
+                         "(projection on the profile axis)")  # fmt: skip
         for i, zz, c in frag:
             fig.line(f"Z={zz} {c}", zk, profiles[i][keep])
         if not frag:

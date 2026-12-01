@@ -801,5 +801,11 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   runs s5c (CI-like: 420 passed, 28 skipped) and s5c-lv (447 passed, 1 skipped); strict docs build clean; 14 hooks; mypy
   clean. Full suite: v3009-s5c-full-ci-like (empty cache, no IONMC_REQUIRE_DATA/LV_TIER): 5175 passed, 223
   skipped, 2 xfailed; the only failures are the environmental tests/ionmc/test_ion_em_p1c.py cases (skip in CI).
+- 2026-12-01 (S5c fix 1, review REVIEW-1f45737b5e2a43bd854063a5b1ad8a93 on e231c90d; two findings): (1) important:
+  `docs/cli.md` repeated the CONS-5 overstatement ("the bound and fraction of each counter"). It is reworded to the
+  exact `CONS5_BOUNDS` / `CONS5_EXACT_ZERO` coverage, and the constants-derived docs test now also covers `docs/cli.md`.
+  (2) minor: the species profile axis was called the "beam axis", although the implementation projects on the Cartesian
+  grid axis with the largest source-direction component. It is relabelled "selected Cartesian profile axis" in the docs
+  and the report titles, with an oblique-source regression (direction (0.6, 0, 0.8) → axis z). logged run s5c-fix1c (CI-like: 46 passed); new tests test_doc1_cons5_coverage_cli_page_matches_run_constants and test_oblique_source_names_the_profile_axis; the 1.0/1.1 golden reports stay byte-identical.
 
 Not a clinical claim.

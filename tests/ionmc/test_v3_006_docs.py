@@ -388,3 +388,16 @@ def test_doc1_cons5_coverage_matches_run_constants() -> None:
         "secondary_proton_above_250"
         not in para.split("bounds the count fractions of exactly")[1].split("bounds the")[0]
     )
+
+
+def test_doc1_cons5_coverage_cli_page_matches_run_constants() -> None:
+    """[2026-12-01, V3-009 S5c fix 1] the CLI page states the CONS-5 coverage of the code."""
+    from ionmc.transport import run
+
+    row = next(ln for ln in _page("cli.md").splitlines() if ln.startswith("| CONS-5 summary"))
+    bounded = [k for k in run.CONS5_BOUNDS if not k.endswith("_fraction")]
+    for key in (*bounded, *run.CONS5_EXACT_ZERO, "fragment_above_domain_energy"):
+        assert f"`{key}`" in row, key
+    assert "`secondary_proton_above_250` is counted and reported with no frozen bound" in row
+    assert "the bound and fraction of each counter" not in _page("cli.md")
+    assert "beam axis" not in _page("cli.md").split("Schema-1.2 report sections")[1]

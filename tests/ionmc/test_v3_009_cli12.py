@@ -106,7 +106,7 @@ def patched(world: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
     import ionmc.configio as configio
 
     world.patch(monkeypatch)
-    # the synthetic table is not in any cache: the cache pre-check of the TOML loader is a no-op here
+    # the synthetic table is in no cache: the cache pre-check of the TOML loader is a no-op
     monkeypatch.setattr(configio, "_dataset_ids", lambda *a, **k: ())
     return world
 
@@ -159,7 +159,9 @@ def test_verify_and_report_ion_nuclear_pencil(
 
 def test_report_species_svgs(pencil: Path) -> None:
     doc = _doc(pencil)
-    sp_e = next(e["name"] for e in doc["arrays"] if e["origin"].get("array") == "species_energy_mev")
+    sp_e = next(
+        e["name"] for e in doc["arrays"] if e["origin"].get("array") == "species_energy_mev"
+    )
     arr = np.load(pencil / "arrays.npz")[sp_e]
     n_slices = int(sum(1 for i in range(16) if float(np.nanmax(arr[..., i])) > 0.0))
     for name in ("species__dose_depth", "species__distal"):
@@ -237,3 +239,15 @@ def test_docs_format_lists_1_2_keys() -> None:
     cli = (ROOT / "docs" / "cli.md").read_text(encoding="utf-8")
     for s in ("species__dose_depth.svg", "species__distal.svg", *(x[3:] for x in SECTIONS)):
         assert s in cli, s
+
+
+def test_oblique_source_names_the_profile_axis(patched: Any, tmp_path: Path) -> None:
+    text = PENCIL.replace("direction = [0.0, 0.0, 1.0]", "direction = [0.6, 0.0, 0.8]")
+    b = _run(tmp_path, text, "oblique")
+    assert _doc(b)["effective_extra"]["profile_axis"] == 2
+    for name in ("species__dose_depth", "species__distal"):
+        svg = (b / "plots" / f"{name}.svg").read_text(encoding="utf-8")
+        assert "z (mm), profile axis" in svg and "beam axis" not in svg
+    assert "largest source-direction component" in (
+        b / "plots" / "species__dose_depth.svg"
+    ).read_text(encoding="utf-8")
