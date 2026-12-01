@@ -400,6 +400,14 @@ into their own (Z, class) slice; `nuclear_local` deposits go to the interacting 
 memory budget counts 1 + 16 grid planes for ion + nuclear. Beamlet + ion nuclear save is refused until S5b;
 fluence/LET/lookup tallies wait for S6.
 
+[2026-12-01, implemented (S5b: beamlets + influence)] The ion + nuclear influence accumulator is [16, G·B, V_inf]
+int64 with the rule-E slice; the composite is the exact int64 sum of the 16 slices. `SpeciesInfluence`
+(`src/ionmc/influence.py`) holds the composite and the 16 slices, with `plan_dose`, `plan_uncertainty`,
+`plan_dose_by_species` and per-slice τ; persisted layout: the composite keeps the plain `influence__<array>` names;
+slices `influence__s00..s15__<array>` carry the same 17 arrays and shapes as 1.1 (origin name "sNN"); per-beamlet
+`beamlet__<k>` [J] for the 12 `ION_NUCLEAR_BALANCE_KEYS`; top-level `species_axis` (S5a). 1.1 documents carrying these
+arrays are refused. MEM-9: n_sp = 16 for ion + nuclear influence only.
+
 ### 14. Support matrix and oxygen domain (S-PHYS-OXYGEN)
 
 One explicit support matrix (python backend, `bethe-ionmc-v2`): projectiles {4He, 12C, 16O} × materials {water;

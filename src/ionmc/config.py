@@ -1255,8 +1255,6 @@ def _ion_nuclear_setup_checks(config: SimulationConfig, geometry: VoxelGeometry)
             "scoring tallies with an ion + nuclear run are not available yet (S4/S5 pending): the "
             "fragment path bound and per-species channel capacity are V3-009 S4"
         )
-    if config.influence is not None:
-        raise fail("influence with an ion + nuclear run is not available yet (S4/S5 pending)")
     if ph.nuclear_table_id is None:
         raise fail("nuclear=True needs PhysicsOptions.nuclear_table_id (the derived nuclear table)")
     table = NuclearIonTable.load(ph.nuclear_table_id)
@@ -1643,7 +1641,13 @@ def allocation_terms(
         "grid": 8 * n_batches * total_voxels * (1 + (N_SPECIES if eff.ion_nuclear else 0)),
         "tally_rows": 8 * rows * w_t,
         "counter_rows": 4 * rows * w_c,
-        "influence": 8 * group_size * n_batches * influence_voxels,
+        # MEM-9 (V3-009 S5b): an ion + nuclear influence run accumulates one int64 plane per
+        # species slice (rule E, decision 0047 section 13); every other run keeps 8 G B V_inf
+        "influence": 8
+        * group_size
+        * n_batches
+        * influence_voxels
+        * (N_SPECIES if eff.ion_nuclear is not None and influence_voxels > 0 else 1),
     }
     if backend == "warp-cuda":
         out["cuda_readback"] = max(8 * chunk * w_t + 4 * chunk * w_c, out["influence"])
@@ -1669,6 +1673,8 @@ def allocation_estimate(
         warp-cuda: warp-cpu + max(8 chunk W_t + 4 chunk W_c, 8 G B V_inf)
         python   : 8 B S + 8 N W_t + 4 N W_c + 8 G B V_inf
 
+    where the influence term is 8 G B V_inf n_sp with n_sp = 16 (``N_SPECIES``, the species slices)
+    for an ion + nuclear influence run and n_sp = 1 otherwise (MEM-9),
     with B = ``n_batches``, S = ``total_voxels``, N = ``n_histories``, V_inf =
     ``influence_voxels``, chunk = min(``chunk_histories``, longest group range) over the groups
     ``[g G, (g+1) G)`` of ``offsets`` (int, length J + 1) and the row widths W_t, W_c read from

@@ -248,6 +248,11 @@ def test_tally_and_influence_refusal_reason(world: Any, monkeypatch: pytest.Monk
     tal = dataclasses.replace(base, tallies=contract._tally_mode("let", "carbon12"))
     with pytest.raises(UnsupportedCombinationError, match="S4/S5 pending"):
         cfg.validate(tal)
+    # [2026-12-01, V3-009 S5b] influence is no longer refused for ion + nuclear (the LET/lookup
+    # tally refusal above stays until S6): a beamlet influence run validates.
+    from test_v3_009_schema12_beamlets import _cfg
+
+    cfg.validate(_cfg())
 
 
 def test_species_transported_equals_producible(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -29,6 +29,14 @@ ION_NUCLEAR_BALANCE_KEYS = (
     "secondary_energy_d",
     "secondary_energy_t",
 )
+
+
+def beamlet_entry(name: str) -> tuple[str, str, tuple[str, ...], str]:
+    """Catalogue row of ``beamlet__<name>`` for a key of ``ION_NUCLEAR_BALANCE_KEYS`` (an ion +
+    nuclear beamlet run, schema 1.2 only, MeV)."""
+    return ("<f8", "MeV", ("beamlet",), f"{name} summed over the histories of the beamlet")
+
+
 #: the additive destination of the closure (the other keys are sub-terms or report-only)
 ION_NUCLEAR_ADDITIVE = "fragment_above_domain_energy"
 

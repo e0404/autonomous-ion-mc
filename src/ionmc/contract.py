@@ -1126,8 +1126,6 @@ def _declare(case: Mapping[str, Any]) -> tuple[str, str]:
     window = source_window_total_mev(sp, model, case["nuclear"])
     if window is None:
         return UNSUPPORTED, "species-or-nuclear-not-in-model-domain"
-    if sp.z >= 2 and case["nuclear"] and case.get("influence", False):
-        return UNSUPPORTED, "ion-nuclear-influence-pending"
     mat = case["material"]
     if (STOPPING_MODELS[model].kind == "tabulated" and mat is not None
             and mat.name != "water"):  # fmt: skip

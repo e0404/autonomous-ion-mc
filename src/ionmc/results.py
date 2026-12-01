@@ -71,7 +71,7 @@ from ionmc.configio import (
 )
 from ionmc.errors import UnsupportedCombinationError
 from ionmc.geometry import VoxelGeometry
-from ionmc.influence import InfluenceMatrix
+from ionmc.influence import InfluenceMatrix, SpeciesInfluence, slice_name
 from ionmc.lookup import LookupTable
 from ionmc.physics.stopping_models import (
     DATASET_OF,
@@ -117,6 +117,7 @@ from ionmc.transport.channels import (
     _spectrum_spec,
     fe_exponent,
 )
+from ionmc.transport.species_raw import SpeciesBeamletRaw
 
 SCHEMA = "ionmc.result"
 # SCHEMA_VERSION is the FROZEN V3-006 schema 1.0 (readable, strict: rel 1e-9 for every precision);
@@ -335,8 +336,17 @@ def _member_pattern(origin: Mapping[str, Any]) -> re.Pattern[str] | None:
     if kind == "diagnostic" and (arr in DIAGNOSTIC_ARRAYS or arr.startswith("trace_")):
         return re.compile(rf"diag__{re.escape(arr)}")
     if kind == "influence" and arr in frozen11.INFLUENCE_ARRAYS:
-        return re.compile(rf"influence__{re.escape(arr)}")
-    if kind == "beamlet" and (arr in frozen11.BEAMLET_ARRAYS or arr in frozen.NUCLEAR_TALLY_NAMES):
+        sp = origin.get("name")  # schema 1.2: the species slice s00..s15 of an ion + nuclear run
+        if sp is None:
+            return re.compile(rf"influence__{re.escape(arr)}")
+        if isinstance(sp, str) and re.fullmatch(r"s(0[0-9]|1[0-5])", sp):
+            return re.compile(rf"influence__{sp}__{re.escape(arr)}")
+        return None
+    if kind == "beamlet" and (
+        arr in frozen11.BEAMLET_ARRAYS
+        or arr in frozen.NUCLEAR_TALLY_NAMES
+        or arr in frozen12.ION_NUCLEAR_BALANCE_KEYS
+    ):
         return re.compile(rf"beamlet__{re.escape(arr)}")
     return None
 
@@ -555,17 +565,23 @@ def _collect_arrays(result: Result, persist_batches: bool) -> list[_Arr]:
     return out
 
 
-def _bl_arr(prefix: str, base: str, data: Any, table: Mapping[str, Any]) -> _Arr:
+def _bl_arr(
+    prefix: str, base: str, data: Any, table: Mapping[str, Any], species: str | None = None
+) -> _Arr:
     dtype, units, axes, definition = table[base]
     a = np.ascontiguousarray(data, dtype=np.dtype(dtype))
     kind = "influence" if prefix == "influence" else "beamlet"
     origin = {"kind": kind, "array": base}
-    return _Arr(f"{prefix}__{base}", a, axes, None, units, definition, origin)
+    if species is None:
+        return _Arr(f"{prefix}__{base}", a, axes, None, units, definition, origin)
+    origin["name"] = species  # schema 1.2 species slice "s<idx>" of the influence arrays
+    return _Arr(f"{prefix}__{species}__{base}", a, axes, None, units, definition, origin)
 
 
-def _influence_matrix(result: Result) -> InfluenceMatrix:
+def _influence_matrix(result: Result) -> InfluenceMatrix | SpeciesInfluence:
     """The canonical CSC matrix of a beamlet run with ``InfluenceOptions`` (from the sparse exact
-    accumulations of ``result.beamlet_raw``, plan section B.4/B.5)."""
+    accumulations of ``result.beamlet_raw``, plan section B.4/B.5); a :class:`SpeciesInfluence`
+    (composite + 16 slices, V3-009 S5b) for an ion + nuclear run."""
     cfg = result.requested_config
     inf, raw = cfg.influence, result.beamlet_raw
     assert inf is not None and isinstance(cfg.source, BeamletSet)
@@ -574,16 +590,17 @@ def _influence_matrix(result: Result) -> InfluenceMatrix:
     g = next((x for x in result.grids if x.name == inf.grid), None)
     if g is None:
         raise _fail(f"influence grid {inf.grid!r} is not a scoring grid of the result")
-    return InfluenceMatrix.from_accumulation(
-        raw,
-        grid_shape=g.energy_mev.shape,
-        mass_g=g.mass_g,
-        n_batches=result.n_batches,
-        threshold_rel=inf.threshold_rel,
-        persist_batches=inf.persist_batches,
-        weights=[b.weight for b in cfg.source.beamlets],
-        labels=[b.label for b in cfg.source.beamlets],
-    )
+    kw: dict[str, Any] = {
+        "grid_shape": g.energy_mev.shape, "mass_g": g.mass_g, "n_batches": result.n_batches,
+        "threshold_rel": inf.threshold_rel, "persist_batches": inf.persist_batches,
+        "weights": [b.weight for b in cfg.source.beamlets],
+        "labels": [b.label for b in cfg.source.beamlets],
+    }  # fmt: skip
+    if result.ion_nuclear_tallies:
+        if not isinstance(raw, SpeciesBeamletRaw):
+            raise _fail("an ion + nuclear influence run must carry its species accumulations")
+        return SpeciesInfluence.from_accumulation(raw, **kw)
+    return InfluenceMatrix.from_accumulation(raw, **kw)
 
 
 def _beamlet_arrays(result: Result) -> list[_Arr]:
@@ -630,15 +647,24 @@ def _beamlet_arrays(result: Result) -> list[_Arr]:
         nuc_t = {n: frozen11.nuclear_entry(n) for n in frozen.NUCLEAR_TALLY_NAMES}
         for n in frozen.NUCLEAR_TALLY_NAMES:
             out.append(_bl_arr("beamlet", n, [b.tallies[n] for b in bal], nuc_t))
+    if result.ion_nuclear_tallies:  # 1.2: the per-beamlet ion + nuclear balance terms
+        for n in frozen12.ION_NUCLEAR_BALANCE_KEYS:
+            out.append(_bl_arr("beamlet", n, [b.tallies[n] for b in bal],
+                               {n: frozen12.beamlet_entry(n)}))  # fmt: skip
     if inf is not None:
-        m = _influence_matrix(result)
+        mm = _influence_matrix(result)
+        comp = mm.composite if isinstance(mm, SpeciesInfluence) else mm
+        mats: list[tuple[str | None, InfluenceMatrix]] = [(None, comp)]
+        if isinstance(mm, SpeciesInfluence):
+            mats += [(slice_name(i), m) for i, m in enumerate(mm.slices)]
         ti = frozen11.INFLUENCE_ARRAYS
-        for base in ti:
-            if base == "batch_energy_mev":
-                if m.batch_energy_mev is not None:
-                    out.append(_bl_arr("influence", base, m.batch_energy_mev, ti))
-                continue
-            out.append(_bl_arr("influence", base, getattr(m, base), ti))
+        for sp, m in mats:
+            for base in ti:
+                if base == "batch_energy_mev":
+                    if m.batch_energy_mev is not None:
+                        out.append(_bl_arr("influence", base, m.batch_energy_mev, ti, sp))
+                    continue
+                out.append(_bl_arr("influence", base, getattr(m, base), ti, sp))
     return out
 
 
@@ -887,7 +913,11 @@ def _influence_block(
     inf = cfg.influence
     assert inf is not None
     g = next(x for x in cfg.scoring if x.name == inf.grid)
-    by = {a.origin["array"]: a.data for a in arrays if a.origin["kind"] == "influence"}
+    by = {
+        a.origin["array"]: a.data
+        for a in arrays
+        if a.origin["kind"] == "influence" and "name" not in a.origin  # the composite arrays
+    }
     es = summary["influence"]
     return {
         "grid": inf.grid,
@@ -1056,7 +1086,11 @@ def _honoured_influence(cfg: SimulationConfig, arrays: list[_Arr]) -> None:
     """PER-9, writer side: influence requested => every influence array is present (the batch
     array iff ``persist_batches``); no influence request => no influence array; a beamlet run has
     its ``beamlet__*`` arrays and a pencil run none."""
-    have = {a.origin["array"] for a in arrays if a.origin["kind"] == "influence"}
+    have = {
+        a.origin["array"]
+        for a in arrays
+        if a.origin["kind"] == "influence" and "name" not in a.origin
+    }
     want = set(frozen11.INFLUENCE_ARRAYS) if cfg.influence is not None else set()
     if cfg.influence is not None and not cfg.influence.persist_batches:
         want.discard("batch_energy_mev")
@@ -1250,8 +1284,6 @@ def _check_writable_version(result: Result, version: str) -> None:
         )
     if ion_nuclear and version != WRITTEN_SCHEMA_VERSION:
         raise UnsupportedCombinationError("ion + nuclear results require schema 1.2")
-    if ion_nuclear and is_beamlet:
-        raise UnsupportedCombinationError("schema-1.2 beamlets pending (S5b)")
     if version != SCHEMA_VERSION:
         return
     if is_beamlet:
@@ -2657,6 +2689,9 @@ def _is_beamlet_doc(doc: Mapping[str, Any]) -> bool:
     return isinstance(src, dict) and src.get("type") == "beamlets"
 
 
+_BEAMLET_12_NAMES = frozenset(f"beamlet__{k}" for k in frozen12.ION_NUCLEAR_BALANCE_KEYS)
+
+
 def _check_ion_nuclear_keys(doc: dict[str, Any], version: str) -> None:
     """Schema 1.2 keys: refused in 1.0/1.1 (naming the key); required in a 1.2 ion + nuclear
     document and refused in any other 1.2 document."""
@@ -2666,20 +2701,25 @@ def _check_ion_nuclear_keys(doc: dict[str, Any], version: str) -> None:
     eb = eb if isinstance(eb, dict) else {}
     cn = acc.get("counters")
     cn = cn if isinstance(cn, dict) else {}
+    _entries = doc["arrays"] if isinstance(doc.get("arrays"), list) else []
     found = (
         [k for k in frozen12.TOP_KEYS_1_2 if k in doc]
         + (["accounting.ion_nuclear"] if "ion_nuclear" in acc else [])
         + (["energy_balance.ion_nuclear_mev"] if "ion_nuclear_mev" in eb else [])
         + [f"counters.{k}" for k in frozen12.ION_NUCLEAR_COUNTER_KEYS if k in cn]
-    )
+        + [
+            e["name"] for e in _entries
+            if isinstance(e, dict) and isinstance(e.get("name"), str)
+            and (re.fullmatch(r"influence__s\d\d__\w+", e["name"])
+                 or e["name"] in _BEAMLET_12_NAMES)
+        ]  # the 1.2 beamlet / species-slice arrays
+    )  # fmt: skip
     eff = doc.get("effective")
     src = eff.get("source") if isinstance(eff, dict) else None
     ion_nuc = (
         isinstance(eff, dict) and "nuclear" in eff and isinstance(src, dict)
         and isinstance(src.get("z"), int) and src["z"] >= 2
     )  # fmt: skip
-    if version == frozen12.SCHEMA_VERSION and ion_nuc and _is_beamlet_doc(doc):
-        raise _fail("schema-1.2 beamlets pending (S5b)")
     if version != frozen12.SCHEMA_VERSION:
         if found:
             raise _fail(f"key {found[0]!r} requires schema {frozen12.SCHEMA_VERSION}")
@@ -3046,7 +3086,7 @@ def _check_beamlet_bundle(
     ``kind = "influence"``, the CSC arrays (``_check_influence_arrays``)."""
     beams = _beamlet_rows(doc)
     n_j = np.array([b.n_histories for b in beams], dtype=np.int64)
-    n_beams = len(beams)
+    n_beams = n_beamlets_ = len(beams)
 
     def a(base: str) -> np.ndarray[Any, Any]:
         return _bl(arrays, by, "beamlet", base)
@@ -3100,6 +3140,25 @@ def _check_beamlet_bundle(
                 <= 1e-9 * max(1.0, abs(eb["nuclear_mev"][k])),
                 f"beamlet__{k} does not sum to the composite energy_balance.nuclear_mev.{k}",
             )
+    ion_nuc = _run_type(doc) == "ion_nuclear"
+    if ion_nuc:
+        # schema 1.2: every per-beamlet ion + nuclear balance term is finite and >= 0, sums to the
+        # composite energy_balance.ion_nuclear_mev entry (1e-9), the fragment_escaped_z* are
+        # sub-terms of escaped (their sum never exceeds it) and the above-domain energy is an
+        # additive destination of the closure
+        inb = {k: np.asarray(a(k), dtype=np.float64) for k in frozen12.ION_NUCLEAR_BALANCE_KEYS}
+        for k, v in inb.items():
+            _need(v.shape == (n_beamlets_,) and bool(np.all(np.isfinite(v))),
+                  f"beamlet__{k}: expected {n_beamlets_} finite values")  # fmt: skip
+            _need(bool(np.all(v >= 0.0)), f"beamlet__{k} must be non-negative")
+            ref = eb["ion_nuclear_mev"][k]
+            _need(abs(math.fsum(v) - ref) <= 1e-9 * max(1.0, abs(ref)),
+                  f"beamlet__{k} does not sum to the composite "
+                  f"energy_balance.ion_nuclear_mev.{k}")  # fmt: skip
+        esc_z = sum(inb[f"fragment_escaped_z{z}"] for z in range(1, 9))
+        _need(bool(np.all(esc_z <= s["escaped_mev"] * (1 + 1e-9) + 1e-9)),
+              "sum of beamlet__fragment_escaped_z* exceeds beamlet__escaped_mev")  # fmt: skip
+        nuc_other = nuc_other + inb[frozen12.ION_NUCLEAR_ADDITIVE]
     resid = (s["initial_mev"] - s["deposited_mev"] - s["escaped_mev"] - s["truncated_mev"]
              - s["unaccounted_mev"] - nuc_other)  # fmt: skip
     tol = 1e-9 * np.maximum(1.0, np.abs(s["initial_mev"]))
@@ -3139,6 +3198,8 @@ def _check_beamlet_bundle(
                        eb["quantization_mev"][gi])  # fmt: skip
     if "influence" in doc:
         _check_influence_arrays(doc, arrays, by, n_j, s["deposited_mev"], out_a, qua_a)
+        if ion_nuc:
+            _check_influence_species_slices(doc, arrays, by, n_j, s["deposited_mev"], out_a, qua_a)
 
 
 def _check_influence_arrays(
@@ -3149,7 +3210,12 @@ def _check_influence_arrays(
     deposited: np.ndarray[Any, Any],
     outside: np.ndarray[Any, Any],
     quant: np.ndarray[Any, Any],
+    species: str | None = None,
 ) -> None:
+    """CSC arrays of the influence matrix: the composite (plain names) or, with ``species`` set
+    (``"s<idx>"``, schema 1.2), one species slice, for which the bindings to the beamlet balances
+    (INF-7, composite identity, ``influence.nnz`` / ``discarded`` summary) are checked on the
+    composite only."""
     inf, nb = doc["influence"], doc["run"]["n_batches"]
     gname = inf["grid"]
     gnames = [g["name"] for g in doc["effective"]["scoring"]]
@@ -3158,7 +3224,7 @@ def _check_influence_arrays(
     n_beams = int(n_j.shape[0])
 
     def g(base: str) -> np.ndarray[Any, Any]:
-        return _bl(arrays, by, "influence", base)
+        return arrays[by[("influence", None, species, base)]]
 
     ptr, voxel = g("indptr"), g("voxel")
     nnz = int(voxel.shape[0])
@@ -3169,7 +3235,7 @@ def _check_influence_arrays(
     _need(int(ptr[0]) == 0 and int(ptr[-1]) == nnz,
           f"influence__indptr must start at 0 and end at nnz = {nnz}")  # fmt: skip
     _need(bool(np.all(np.diff(ptr) >= 0)), "influence__indptr is not monotone non-decreasing")
-    _need(inf["nnz"] == nnz, "influence.nnz disagrees with the arrays")
+    _need(species is not None or inf["nnz"] == nnz, "influence.nnz disagrees with the arrays")
     if nnz:
         _need(int(voxel.min()) >= 0 and int(voxel.max()) < n_vox,
               "influence__voxel holds an index outside the influence grid")  # fmt: skip
@@ -3258,6 +3324,8 @@ def _check_influence_arrays(
             _need(float(dmax[j]) <= tau * top * (1.0 + 1e-9),
                   f"discarded accounting: a discarded dose of beamlet {int(j)} exceeds the "
                   "threshold")  # fmt: skip
+    if species is not None:
+        return  # the slice is bound to the composite by _check_species_slices
     _need(canonical_bytes(inf["discarded"]) == canonical_bytes(_discarded_summary(cnt, df, dd)),
           "influence.discarded summary disagrees with the arrays")  # fmt: skip
     # ---- INF-7: kept + discarded energy is what the beamlet deposited in the grid
@@ -3281,6 +3349,88 @@ def _check_influence_arrays(
           "INF-7: in-grid energy + outside + quantization differs from the deposited energy "
           "of a beamlet")  # fmt: skip
     _check_composite_identity(doc, arrays, by, n_j, total)
+
+
+def _check_influence_species_slices(
+    doc: dict[str, Any],
+    arrays: dict[str, np.ndarray[Any, Any]],
+    by: Mapping[Any, str],
+    n_j: np.ndarray[Any, Any],
+    deposited: np.ndarray[Any, Any],
+    outside: np.ndarray[Any, Any],
+    quant: np.ndarray[Any, Any],
+) -> None:
+    """Schema 1.2 ion + nuclear influence: every species slice obeys the per-array rules of the
+    composite (finite >= 0 energies, dose derived with the exact NaN pattern, CSC structure,
+    batch statistics, discarded accounting), and the slices sum to the composite (rule D of
+    decision 0047 section 13): the energies and, if persisted, the batch values to 1e-12 of the
+    maximum, entry by entry (a slice entry without a composite entry, or a composite entry that no
+    slice explains, is refused)."""
+    n_vox, persisted = (
+        int(doc["influence"]["n_voxels"]),
+        "batch_energy_mev" in {k[3] for k in by if k[0] == "influence" and k[2] is None},
+    )
+    n_beams = int(n_j.shape[0])
+    comp_ptr = arrays[by[("influence", None, None, "indptr")]]
+    comp_vox = arrays[by[("influence", None, None, "voxel")]]
+    comp_key = np.repeat(np.arange(n_beams, dtype=np.int64), np.diff(comp_ptr)) * n_vox + comp_vox
+    names = [slice_name(int(r["index"])) for r in frozen12.SPECIES_AXIS]  # type: ignore[call-overload]
+    tau = float(doc["influence"]["threshold_rel"])
+    keys_l: list[np.ndarray[Any, Any]] = []
+    dose_l: list[np.ndarray[Any, Any]] = []
+    sum_e = np.zeros(comp_key.shape[0])
+    sum_b = np.zeros((doc["run"]["n_batches"], comp_key.shape[0])) if persisted else None
+    for sp in names:
+        try:
+            _check_influence_arrays(doc, arrays, by, n_j, deposited, outside, quant, sp)
+        except ResultFormatError as exc:
+            raise _fail(f"species slice {sp}: {exc}") from exc
+        ptr, vox = (
+            arrays[by[("influence", None, sp, "indptr")]],
+            arrays[by[("influence", None, sp, "voxel")]],
+        )
+        key = np.repeat(np.arange(n_beams, dtype=np.int64), np.diff(ptr)) * n_vox + vox
+        if tau > 0.0:  # documented bound below: collect the truncated slice doses
+            keys_l.append(key)
+            dose_l.append(arrays[by[("influence", None, sp, "dose_gy")]])
+            continue
+        pos = np.searchsorted(comp_key, key)
+        ok = pos < comp_key.shape[0]
+        ok[ok] = comp_key[pos[ok]] == key[ok]
+        _need(bool(np.all(ok)),
+              f"species slice {sp}: an entry has no composite entry "
+              "(slice/composite mismatch)")  # fmt: skip
+        np.add.at(sum_e, pos, arrays[by[("influence", None, sp, "energy_mev")]])
+        if sum_b is not None:
+            np.add.at(sum_b.T, pos, arrays[by[("influence", None, sp, "batch_energy_mev")]].T)
+    if tau > 0.0:
+        # tau > 0: |composite - sum of truncated slices| <= n_sp tau max_v composite[:, j] per dose
+        # entry (each slice drops entries below tau times its own column maximum <= the
+        # composite maximum); entries with an undefined (NaN) dose are not thresholded
+        cd = arrays[by[("influence", None, None, "dose_gy")]]
+        allk = np.concatenate([comp_key, *keys_l])
+        uk, inv = np.unique(allk, return_inverse=True)
+        sd, cdv = np.zeros(uk.shape[0]), np.zeros(uk.shape[0])
+        np.add.at(sd, inv[comp_key.shape[0] :], np.nan_to_num(np.concatenate(dose_l)))
+        cdv[inv[: comp_key.shape[0]]] = np.nan_to_num(cd)
+        colmax = np.zeros(n_beams)
+        for j in range(n_beams):
+            c = cd[int(comp_ptr[j]) : int(comp_ptr[j + 1])]
+            c = c[np.isfinite(c)]
+            colmax[j] = float(c.max()) if c.size else 0.0
+        bound = len(names) * tau * colmax[uk // n_vox] * (1.0 + 1e-9)
+        _need(bool(np.all(np.abs(cdv - sd) <= bound + 1e-300)),
+              "the species slices differ from the composite by more than n_sp tau of the column "
+              "maximum (slice/composite mismatch)")  # fmt: skip
+        return
+    en = arrays[by[("influence", None, None, "energy_mev")]]
+    tol = frozen12.RTOL_DERIVED * max(float(np.max(en)) if en.size else 0.0, 1e-300)
+    _need(bool(np.all(np.abs(sum_e - en) <= tol)),
+          "the species slices do not sum to the composite influence energy (1e-12)")  # fmt: skip
+    if sum_b is not None:
+        bt = arrays[by[("influence", None, None, "batch_energy_mev")]]
+        _need(bool(np.all(np.abs(sum_b - bt) <= tol)),
+              "the species slices do not sum to the composite batch energies (1e-12)")  # fmt: skip
 
 
 def _check_composite_identity(
@@ -3569,15 +3719,27 @@ def _expected_beamlet_arrays(doc: dict[str, Any], exp: dict[tuple[Any, ...], _Ex
             exp[("beamlet", None, None, n)] = _Expect(
                 f"beamlet__{n}", {dt}, shape(axes), list(axes), units, definition=defn
             )
+    ion_nuc = _run_type(doc) == "ion_nuclear"
+    if ion_nuc:  # schema 1.2: the per-beamlet ion + nuclear balance terms
+        for n in frozen12.ION_NUCLEAR_BALANCE_KEYS:
+            dt, units, axes, defn = frozen12.beamlet_entry(n)
+            exp[("beamlet", None, None, n)] = _Expect(
+                f"beamlet__{n}", {dt}, shape(axes), list(axes), units, definition=defn
+            )
     if not has_inf:
         return
     persisted = doc["influence"]["batches"]["status"] == "persisted"
-    for base, (dt, units, axes, defn) in frozen11.INFLUENCE_ARRAYS.items():
-        if base == "batch_energy_mev" and not persisted:
-            continue
-        exp[("influence", None, None, base)] = _Expect(
-            f"influence__{base}", {dt}, shape(axes), list(axes), units, definition=defn
-        )
+    names: list[str | None] = [None]
+    if ion_nuc:  # the composite (plain names) plus the 16 species slices s00..s15
+        names += [slice_name(r["index"]) for r in frozen12.SPECIES_AXIS]  # type: ignore[arg-type]
+    for sp in names:
+        for base, (dt, units, axes, defn) in frozen11.INFLUENCE_ARRAYS.items():
+            if base == "batch_energy_mev" and not persisted:
+                continue
+            exp[("influence", None, sp, base)] = _Expect(
+                f"influence__{base}" if sp is None else f"influence__{sp}__{base}",
+                {dt}, shape(axes), list(axes), units, definition=defn,
+            )  # fmt: skip
 
 
 def _grid_meta(g: Mapping[str, Any]) -> tuple[Any, ...]:

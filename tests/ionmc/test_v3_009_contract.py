@@ -153,7 +153,12 @@ def test_cap1_full_matrix_declared_equals_enforced() -> None:
     assert {o.tallies for o in nuc} == {"none", "let", "full"}
     assert {o.influence for o in nuc} == {False, True}
     ok = [o for o in nuc if o.declared == contract.OK]
-    assert ok and all(o.backend == "python" and o.tallies == "none" and not o.influence for o in ok)
+    # [2026-12-01, V3-009 S5b] ion + nuclear beamlet influence is OK on python (was: influence
+    # always refused); an influence cell of a pencil source stays refused
+    # ("influence-needs-beamlets")
+    assert ok and all(o.backend == "python" and o.tallies == "none" for o in ok)
+    assert all(o.source == "beamlets" for o in ok if o.influence)
+    assert any(o.influence for o in ok)
     assert {o.source for o in ok} == {"pencil", "beamlets"}
     assert {o.model for o in ok} == {"bethe-ionmc-v1", "bethe-ionmc-v2"}  # default derives to v2
     assert all(o.actual == contract.OK for o in ok if o.verdict == "agree")
@@ -168,12 +173,20 @@ def test_cap1_full_matrix_declared_equals_enforced() -> None:
     key = lambda o: (o.species, o.domain_class, o.backend, o.precision, o.tallies, o.model)  # noqa: E731
     by_trace: dict[Any, set[tuple[str, str]]] = {}
     for o in nuc:
+        if o.influence and o.trace:
+            # [2026-12-01, V3-009 S5b] influence + trace is refused by the V3-007 rule
+            # "influence-diagnostics", which the lifted "ion-nuclear-influence-pending" masked
+            assert o.declared == contract.UNSUPPORTED
+            continue
         by_trace.setdefault(key(o) + (o.source, o.influence), set()).add((o.declared, o.rule))
     assert all(len(v) == 1 for v in by_trace.values())  # trace does not change a verdict
     py_pencil_base = [o for o in nuc if o.backend == "python" and o.tallies == "none"]
     inf_on = [o for o in py_pencil_base if o.influence and o.model not in W_LS]
-    assert inf_on and all(o.declared == contract.UNSUPPORTED for o in inf_on)
-    assert all("ion-nuclear-influence-pending" in o.rule for o in inf_on)
+    # [2026-12-01, V3-009 S5b] ion + nuclear influence is lifted (16 species slices): the rule
+    # "ion-nuclear-influence-pending" is gone and a python beamlet influence cell is no longer
+    # refused for that reason; the remaining refusals (domain, material) are unchanged.
+    assert inf_on and not any("ion-nuclear-influence-pending" in o.rule for o in inf_on)
+    assert any(o.declared != contract.UNSUPPORTED for o in inf_on if o.source == "beamlets")
     tal = [
         o
         for o in nuc

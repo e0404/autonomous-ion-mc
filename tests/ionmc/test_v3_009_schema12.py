@@ -334,29 +334,8 @@ def test_species_planes_are_recorded_allocations(patched: Any) -> None:
     assert grid_bytes(off) == plane
 
 
-def test_per12_ion_nuclear_beamlet_bundle_refused_by_reader(tmp_path: Path) -> None:
-    """A 1.2 beamlet bundle that marks ion + nuclear is refused until S5b (hand-built from the
-    V3-007 golden by flipping the marker)."""
-    import shutil
-
-    g = DATA / "v3_007" / "golden"
-    dst = tmp_path / "g"
-    shutil.copytree(g, dst, ignore=shutil.ignore_patterns("arrays"))
-    d = json.loads((dst / "result.json").read_text(encoding="utf-8"))
-    arrs = []
-    for e in d["arrays"]:
-        a = np.load(g / "arrays" / f"{e['name']}.npy", allow_pickle=False)
-        arrs.append(results._Arr(e["name"], a, tuple(e["axes"]), e["grid"], e["units"],
-                                 e["definition"], e["origin"]))  # fmt: skip
-    results.write_npz(dst / "arrays.npz", arrs, 0)
-    sha, size = results._sha256_path(dst / "arrays.npz")
-    d["files"]["arrays.npz"] = {"sha256": sha, "size": size}
-    d["schema_version"] = "1.2"
-    d["effective"]["nuclear"] = {"kappa_z1": 1.0}
-    d["effective"]["source"]["z"] = 6
-    (dst / "result.json").write_bytes(results.canonical_bytes(d))
-    with pytest.raises(ResultFormatError, match=r"schema-1\.2 beamlets pending \(S5b\)"):
-        load(dst)
+# [2026-12-01, V3-009 S5b] test_per12_ion_nuclear_beamlet_bundle_refused_by_reader removed: the
+# reader refusal is lifted (tests/ionmc/test_v3_009_schema12_beamlets.py).
 
 
 def _mutate_arrays(src: Path, dst: Path, fn: Any) -> Path:

@@ -79,6 +79,7 @@ from ionmc.transport.channels import (
 from ionmc.transport.funcs import BIG_LENGTH_MM, make_transport_funcs
 from ionmc.transport.run import channel_columns
 from ionmc.transport.scoring_ref import ReferenceChannelScorer
+from ionmc.transport.species_raw import SpeciesBeamletRaw
 from ionmc.transport.tally import (
     COUNTER_NAMES,
     END_CUTOFF,
@@ -359,8 +360,10 @@ class _Reference:
             self.offsets_list = [int(x) for x in self.beamlet_set.offsets()]
             self.beamlet_dirs = [b.unit_direction() for b in self.beamlet_set.beamlets]
         self.infl_grid = -1  # index of the influence grid (-1: no influence)
-        self.infl: NDArray[np.int64] | None = None  # int64 [G B, V_inf], allocated by run_range
+        # int64 [G B, V_inf] (ion + nuclear: [N_SPECIES_SLICES, G B, V_inf]), allocated by run_range
+        self.infl: NDArray[np.int64] | None = None
         self.infl_row = 0  # row of the history being transported
+        self.infl_slices: list[tuple[BeamletAccumulation, ...]] = []  # per beamlet, ion + nuclear
         if cfg.influence is not None:
             self.infl_grid = [g.name for g in self.grids].index(cfg.influence.grid)
         # scoring channels (decision 0040): None without tallies, then the qualified path is
@@ -406,7 +409,11 @@ class _Reference:
                 sl = self._slice_override
                 self.edep_sp[g][batch, sl if sl >= 0 else self._cur_slice(), vox] += n
             if g == self.infl_grid and self.infl is not None:
-                self.infl[self.infl_row, vox] += n
+                if self.edep_sp is not None:  # rule E (decision 0047 section 13), as ``edep_sp``
+                    sl = self._slice_override
+                    self.infl[sl if sl >= 0 else self._cur_slice(), self.infl_row, vox] += n
+                else:
+                    self.infl[self.infl_row, vox] += n
             self.quant[g] += de - n * QUANTUM_MEV
             return vox
         self.outside[g] += de
@@ -720,6 +727,7 @@ class _Reference:
         group = 0  # beamlet group being accumulated (influence)
         group_size = self.eff.influence_group_size or 1
         accs: list[BeamletAccumulation] = []
+        self.infl_slices = []
         if bs is not None and self.infl_grid >= 0:
             if h0 not in self.offsets_list or h1 not in self.offsets_list:
                 raise ValueError("an influence run transports whole beamlets (aligned range)")
@@ -730,7 +738,9 @@ class _Reference:
                 if self.infl_grid >= 0:
                     if self.infl is None:  # the one dense group accumulator of the run (plan B.3)
                         v_inf = self.grids[self.infl_grid].n_voxels
-                        shape = (group_size * self.n_batches, v_inf)
+                        shape: tuple[int, ...] = (group_size * self.n_batches, v_inf)
+                        if self.edep_sp is not None:  # MEM-9: one accumulator per species slice
+                            shape = (N_SPECIES_SLICES, *shape)
                         self.infl = alloc_zeros("influence", shape, np.int64)
                         group = j // group_size
                     elif j // group_size != group:
@@ -817,7 +827,24 @@ class _Reference:
         j_lo, j_hi = offs.index(self.h_base), offs.index(self.h_end)  # beamlets of the range
         for j in range(max(j0, j_lo), min(j0 + group_size, j_hi)):
             local = j - j0
-            accs.append(BeamletAccumulation.from_dense(j, self.infl[local * b : (local + 1) * b]))
+            rows = slice(local * b, (local + 1) * b)
+            if self.infl.ndim == 3:
+                # ion + nuclear (MEM-9): the composite is the EXACT int64 slice sum (the V3-007
+                # shape and quanta, so every composite consumer is unchanged); the 16 slices are
+                # kept beside it, per beamlet
+                # the slices are extracted first, then summed IN PLACE into slice 0 (this beamlet's
+                # rows are zeroed by ``fill`` below): no extra accumulator buffer (MEM-9)
+                self.infl_slices.append(
+                    tuple(
+                        BeamletAccumulation.from_dense(j, self.infl[k, rows])
+                        for k in range(self.infl.shape[0])
+                    )
+                )
+                for k in range(1, self.infl.shape[0]):
+                    self.infl[0, rows] += self.infl[k, rows]
+                accs.append(BeamletAccumulation.from_dense(j, self.infl[0, rows]))
+            else:
+                accs.append(BeamletAccumulation.from_dense(j, self.infl[rows]))
         self.infl.fill(0)
 
     def _beamlet_raw(
@@ -862,6 +889,17 @@ class _Reference:
                 )
             )
         inf = self.cfg.influence
+        if self.infl_slices:  # ion + nuclear influence: the 16 species slices beside the composite
+            return SpeciesBeamletRaw(
+                offsets=np.array(offs, dtype=np.int64),
+                group_size=self.eff.influence_group_size,
+                balances=tuple(balances),
+                accumulations=tuple(accs),
+                influence_grid=None if inf is None else inf.grid,
+                species_accumulations=tuple(
+                    tuple(per[k] for per in self.infl_slices) for k in range(N_SPECIES_SLICES)
+                ),
+            )
         return BeamletRaw(
             offsets=np.array(offs, dtype=np.int64),
             group_size=self.eff.influence_group_size,

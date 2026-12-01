@@ -44,7 +44,7 @@ from ionmc.config import (
 )
 from ionmc.environment import describe_environment
 from ionmc.errors import TransportLimitError, UnsupportedCombinationError
-from ionmc.influence import InfluenceMatrix
+from ionmc.influence import InfluenceMatrix, SpeciesInfluence
 from ionmc.lookup import AXES as LOOKUP_AXES
 from ionmc.lookup import AXIS_SPACINGS as LOOKUP_AXIS_SPACINGS
 from ionmc.physics.exact_omega import (
@@ -81,6 +81,7 @@ from ionmc.transport.channels import (
     PIECE_COUNT_NAME,
 )
 from ionmc.transport.run import run_range, run_transport
+from ionmc.transport.species_raw import SpeciesBeamletRaw
 from ionmc.transport.tally import (
     ION_NUCLEAR_TALLY_NAMES,
     NUCLEAR_TALLY_NAMES,
@@ -591,8 +592,8 @@ def _species_capabilities(nuclear: bool = False) -> dict[str, Any]:
                 "'bethe-ionmc-v2' (V3-009: exclusive ion event model, fragment transport; "
                 "water = evidence candidate, other H/C/N/O/P/Ca compositions theory-only; Z = 1 "
                 "secondaries are EM-only and the omitted-interaction estimate M is a diagnostic; "
-                "scoring tallies and influence pending S5b/S6 (species dose slices are always "
-                "scored); persisted: true (schema 1.2); "
+                "scoring tallies pending S6; influence as 16 species slices + composite (S5b; "
+                "species dose slices are always scored); persisted: true (schema 1.2); "
                 "transported species = the producible() set: the primary and every registry "
                 "species with Z <= Z_P and A <= A_P)"
                 if ion
@@ -888,6 +889,7 @@ class ColumnSet:
     influence: InfluenceMatrix
     balances: tuple[BeamletBalance, ...]
     counters: TransportCounters
+    species: SpeciesInfluence | None = None  # ion + nuclear: the 16 slice columns (CAP-10b)
 
 
 class Simulation:
@@ -973,12 +975,18 @@ class Simulation:
         offs = bs.offsets()
         accs: list[BeamletAccumulation] = []
         bals: list[BeamletBalance] = []
+        sp_accs: list[list[BeamletAccumulation]] = []
         for k, j in enumerate(ids):
             part = run_range(eff, int(offs[j]), int(offs[j + 1]), self._device_context)
             raw = part.beamlets
             assert raw is not None and len(raw.accumulations) == 1 and len(raw.balances) == 1
             bals.append(raw.balances[0])
             accs.append(dataclasses.replace(raw.accumulations[0], beamlet_id=k))  # column k
+            if isinstance(raw, SpeciesBeamletRaw):  # ion + nuclear: the 16 slice columns as well
+                if not sp_accs:
+                    sp_accs = [[] for _ in raw.species_accumulations]
+                for sl, per in zip(sp_accs, raw.species_accumulations, strict=True):
+                    sl.append(dataclasses.replace(per[0], beamlet_id=k))
         total = {k: sum(b.counters[k] for b in bals) for k in bals[0].counters}
         counters: TransportCounters
         if eff.ion_nuclear is not None:
@@ -995,17 +1003,24 @@ class Simulation:
                 f"transport limits violated {nonzero}; no ColumnSet is returned"
             )
         grid = next(g for g in cfg.scoring if g.name == infl.grid)
+        kw: dict[str, Any] = {
+            "grid_shape": grid.shape, "mass_g": voxel_mass_g(grid, eff.geometry),
+            "n_batches": cfg.run.n_batches, "threshold_rel": infl.threshold_rel,
+            "persist_batches": infl.persist_batches,
+            "weights": [bs.beamlets[j].weight for j in ids],
+            "labels": [bs.beamlets[j].label for j in ids],
+        }  # fmt: skip
+        if sp_accs:
+            ssub = SpeciesBeamletRaw(
+                offs, eff.influence_group_size, tuple(bals), tuple(accs), infl.grid,
+                tuple(tuple(sl) for sl in sp_accs),
+            )  # fmt: skip
+            species = SpeciesInfluence.from_accumulation(ssub, **kw)
+            return ColumnSet(
+                tuple(ids), offs[ids].copy(), species.composite, tuple(bals), counters, species
+            )
         sub = BeamletRaw(offs, eff.influence_group_size, tuple(bals), tuple(accs), infl.grid)
-        matrix = InfluenceMatrix.from_accumulation(
-            sub,
-            grid_shape=grid.shape,
-            mass_g=voxel_mass_g(grid, eff.geometry),
-            n_batches=cfg.run.n_batches,
-            threshold_rel=infl.threshold_rel,
-            persist_batches=infl.persist_batches,
-            weights=[bs.beamlets[j].weight for j in ids],
-            labels=[bs.beamlets[j].label for j in ids],
-        )
+        matrix = InfluenceMatrix.from_accumulation(sub, **kw)
         return ColumnSet(tuple(ids), offs[ids].copy(), matrix, tuple(bals), counters)
 
 
