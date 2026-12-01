@@ -367,6 +367,14 @@ neutrons, cutoff residuals and nuclear-local deposits are excluded and go to `ed
 S3 adds per-species water rows and the species dispatch of `water_state`; the 0040:409-414 concern is closed by row
 LET-2 and a dated note in 0040.
 
+[2026-12-01, path bounds implemented (S6a)] For ion + nuclear runs the per-species path-bound terms of the 0040 tally
+machinery are derived at run time from the existing table (`src/ionmc/transport/ion_path_terms.py`, rule
+"ion-nuclear-path-terms-v1"; no builder or table-id change). N_s,max = m_s·(1 + (cap − 1)·⌊Z_P/2⌋), with m_s the
+maximum number of pieces of s per event, from charge conservation and the generation cap; T_lab,max,s = the
+`bethe-ionmc-v2` domain cap 500 MeV/u × A_s (the 6σ × 3-generation kinematic bound exceeds it everywhere); Q_min = 0
+for 12C/16O. B_L = 1.25 Σ (primary + Σ_s N_s,max·mpb_s(T_lab,max,s)); the runtime `path_bound_exceeded` check stays
+the backstop. The bound is loose but rigorous (limitation 14).
+
 ### 12. Data registry and roles
 
 Builder `ionmc data build nuclear-ion` → `<cache>/derived/nuclear-ion-<id>.npz` + JSON sidecar; id = sha256 of the
@@ -413,6 +421,11 @@ arrays are refused. MEM-9: n_sp = 16 for ion + nuclear influence only.
 estimate), "CONS-5 summary" and "Influence species slices" (influence bundles), and the plots
 `species__dose_depth.svg` and `species__distal.svg`; `ionmc run/verify/report` handle 1.2 bundles; the 1.0 and 1.1
 golden reports regenerate byte-identical.
+
+[2026-12-01, dated clarification, V3-009 S6a: path-term provenance] Schema 1.2 `accounting.ion_nuclear` gains
+`path_terms_rule` (string) and `path_terms` (species → `n_max`, `t_lab_max_mev`, `mpb_mm`); the numeric terms also
+appear in `tallies.bounds` (`path_term:<species>:…`, `Q_min_mev`). No evidence bundle existed before this
+clarification.
 
 ### 14. Support matrix and oxygen domain (S-PHYS-OXYGEN)
 
@@ -503,6 +516,10 @@ nuclides and selection with σ_eff are implemented (CAP-8, CAP-9 PASS).
     [2026-11-30, A-6 scope: the single-σ0 Goldhaber form overestimates large-mass-loss fragment widths by up to
     ≈ 16 % against the Greiner widths and would still fail EVT-6 (2 of 4) under A-6; not a tuning target; no
     ΔA-dependent width in V3-009.]
+14. Path-bound precision (S6a): the per-species path bound is rigorous but loose (B_L ≈ 2.84e5 mm for 12C 200
+    MeV/u against ≈ 136 mm for the primary alone), which coarsens the adaptive LET quanta. The precision floor holds
+    at N = 3000, B = 10 for 16O 430 MeV/u (L quanta ≥ 2^-16 mm; an inflated bound is refused at validation); the bound
+    is to be tightened in S6b/S7 if the LET quanta prove too coarse.
 
 ## Uncertainty
 

@@ -782,6 +782,18 @@ def _cons5(counters: Mapping[str, int], initial: float, above: float, n: int) ->
     return counters_summary(raw, n)
 
 
+def _path_terms(result: Result) -> dict[str, dict[str, float]]:
+    """Per-species path-bound terms of the run (empty without scoring tallies), read from the
+    effective ``tallies.bounds`` keys ``path_term:<species>:<field>``."""
+    ch = result.effective_config.channels
+    out: dict[str, dict[str, float]] = {}
+    for k, v in sorted(({} if ch is None else ch.bounds).items()):
+        if k.startswith("path_term:"):
+            _, sp, field = k.split(":")
+            out.setdefault(sp, {})[field] = float(v)
+    return out
+
+
 def _ion_nuclear_accounting(result: Result) -> dict[str, Any]:
     t, eb = result.ion_nuclear_tallies, result.energy_balance
     initial = eb.initial_mev
@@ -790,6 +802,10 @@ def _ion_nuclear_accounting(result: Result) -> dict[str, Any]:
         out[f"M_{s}_estimate"] = out[f"m_num_{s}"] / initial
     out["M_estimate"] = sum(out[f"M_{s}_estimate"] for s in "pdt")
     out["kappa_z1"] = float(result.effective_config.ion_nuclear.kappa_z1)  # type: ignore[union-attr]
+    from ionmc.transport.ion_path_terms import PATH_TERMS_RULE
+
+    out["path_terms_rule"] = PATH_TERMS_RULE  # [2026-12-01, V3-009 S6a: path-term provenance]
+    out["path_terms"] = _path_terms(result)
     out["cons5"] = _cons5(
         result.counters.as_dict(), initial, float(t["fragment_above_domain_energy"]),
         result.n_histories,

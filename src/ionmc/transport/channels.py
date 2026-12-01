@@ -538,10 +538,15 @@ def _spectrum_spec(name: str, edges: tuple[float, ...]) -> SpectrumSpec:
     )
 
 
-def _species_row(species: tuple[str, ...] | None, *, include_pseudo: bool) -> tuple[int, ...]:
+def _species_row(
+    species: tuple[str, ...] | None,
+    *,
+    include_pseudo: bool,
+    extra_ids: frozenset[int] = frozenset(),
+) -> tuple[int, ...]:
     row = [0] * N_SPECIES_SLOTS
     if species is None:
-        for i in transported_ids():
+        for i in (*transported_ids(), *sorted(extra_ids)):
             row[i] = 1
         if include_pseudo:
             row[species_by_name(NUCLEAR_LOCAL).id] = 1
@@ -556,7 +561,9 @@ def _generation_range(generation: str) -> tuple[int, int]:
 
 
 def _check_species_generation(
-    req: TallyRequest, producible: frozenset[tuple[str, str]]
+    req: TallyRequest,
+    producible: frozenset[tuple[str, str]],
+    ion_ids: frozenset[int] = frozenset(),
 ) -> list[str]:
     """Fail closed for unknown or unproducible species and generations; return the species names
     the request selects (``None`` means every producible species)."""
@@ -566,7 +573,7 @@ def _check_species_generation(
                 sp = species_by_name(name)
             except ValueError as exc:
                 raise fail(f"tally {req.name!r}: {exc}") from exc
-            if not sp.transported and req.quantity not in ("edep", "dose"):
+            if not (sp.transported or sp.id in ion_ids) and req.quantity not in ("edep", "dose"):
                 raise fail(
                     f"tally {req.name!r}: pseudo-species {name!r} is not transported and "
                     "carries no LET, fluence or lookup contribution"
@@ -655,6 +662,26 @@ class NuclearCapacity:
     path_terms: dict[str, tuple[float, float]]
 
 
+@dataclass(frozen=True, eq=False)
+class IonCapacity:
+    """The ion + nuclear inputs of the capacity bounds (V3-009 S6a): ``path_terms`` the per-species
+    ``(N_s,max, T_lab,max,s)`` of :func:`ionmc.transport.ion_path_terms.ion_nuclear_path_terms`
+    (rule ``path_terms_rule``), ``species_tables`` the transport tables of every term's species
+    (species name -> tables), ``history_energy_bound_mev`` = ``max(E_hi, E_hi - Q_min)`` with
+    ``q_min_mev`` the most exothermic event, ``species_ids`` the ids the channels may select
+    (the transported set of the run, fragments included) and ``slice_planes`` the species slice
+    planes held per scoring grid.  The water-ramp envelopes (LS, LS2, ES) still cover the primary
+    only: LET quantities are refused until S6b."""
+
+    path_terms: dict[str, tuple[float, float]]
+    path_terms_rule: str
+    species_tables: dict[str, TransportTables]
+    history_energy_bound_mev: float
+    q_min_mev: float
+    species_ids: frozenset[int]
+    slice_planes: int
+
+
 def _combine_envelopes(envs: Sequence[dict[str, float]]) -> dict[str, float]:
     """Min / max of the water-ramp envelopes of several species (a single one is returned as
     is, so the proton-only path is unchanged)."""
@@ -701,6 +728,7 @@ def compile_channels(
     max_step_mm: float | None = None,
     nuclear: NuclearCapacity | None = None,
     continuous_residual: bool = False,
+    ion: IonCapacity | None = None,
 ) -> ChannelPlan:
     """Compile ``requests`` into a :class:`ChannelPlan` (deduplicated, ordered by grid, with
     offsets, quanta and memory guard) or raise ``UnsupportedCombinationError``.
@@ -728,11 +756,16 @@ def compile_channels(
         raise fail(f"tally request names must be unique, got {names}")
 
     hpb = n_histories // n_batches
+    ion_ids = frozenset() if ion is None else ion.species_ids
+    if ion is not None and nuclear is not None:
+        raise fail("a run is either proton + nuclear or ion + nuclear")
     # transported species of the bounds: (water table, tables, cutoff, mass number)
     # e_top: the largest energy of one particle (stopping-table coverage, envelopes); e_hist: the
     # energy bound of a whole history (the E, ES and FE accumulators)
     e_top = e_hi_mev if nuclear is None else max(e_hi_mev, nuclear.transport_energy_bound_mev)
     e_hist = e_top if nuclear is None else max(e_hi_mev, nuclear.history_energy_bound_mev)
+    if ion is not None:
+        e_hist = max(e_hi_mev, ion.history_energy_bound_mev)
     # the third entry e_lo: the envelopes cover the scored midpoint energies from e_lo / 2; with the
     # continuous residual the residual sub-steps are scored down to the table floor (module doc)
     e_lo_env = e_cut_mev
@@ -783,7 +816,7 @@ def compile_channels(
                 f"tally {req.name!r}: dose_reference {req.dose_reference!r} is not supported; "
                 "dose is dose-to-medium, dose-to-water needs a dedicated channel kind"
             )
-        selected = _check_species_generation(req, producible)
+        selected = _check_species_generation(req, producible, ion_ids)
         gi = grid_index[req.grid]
         used_grids.add(gi)
         gen = _generation_range(req.generation)
@@ -833,7 +866,7 @@ def compile_channels(
                     kind,
                     _gi,
                     cls,
-                    _species_row(_req.species, include_pseudo=pseudo),
+                    _species_row(_req.species, include_pseudo=pseudo, extra_ids=ion_ids),
                     _gen,
                     li,
                     sp,
@@ -886,7 +919,7 @@ def compile_channels(
                 "N",
                 gi,
                 CLASS_STEP,
-                _species_row(None, include_pseudo=False),
+                _species_row(None, include_pseudo=False, extra_ids=ion_ids),
                 (0, GEN_MAX),
                 -1,
                 None,
@@ -897,7 +930,7 @@ def compile_channels(
                 "N",
                 gi,
                 CLASS_LOCAL,
-                _species_row(None, include_pseudo=True),
+                _species_row(None, include_pseudo=True, extra_ids=ion_ids),
                 (0, GEN_MAX),
                 -1,
                 None,
@@ -908,7 +941,7 @@ def compile_channels(
                 "E",
                 gi,
                 CLASS_LOCAL,
-                _species_row(None, include_pseudo=True),
+                _species_row(None, include_pseudo=True, extra_ids=ion_ids),
                 (0, GEN_MAX),
                 -1,
                 None,
@@ -936,6 +969,7 @@ def compile_channels(
                 r_max,
                 _stopping_ratio_max(t, m, w, rho_min, 0.5 * ec, e_top, k, env["amp"]),
             )
+    path_terms_rec: dict[str, float] = {}
     # Per-history path bound B_L (a runtime-CHECKED assumption, decision 0040 section 4): the
     # heterogeneous CSDA path with a 25 % straggling margin. Neither straggling sampler
     # guarantees that a history stops within any multiple of its CSDA path (the legacy sampler
@@ -954,9 +988,19 @@ def compile_channels(
     # particles of a history. B_L = 1.25 (mpb(E_hi) + sum_s N_s,max mpb_s(T_lab,max,s)), s in
     # {p, d}, N_s,max and T_lab,max,s from the nuclear table (path_terms), mpb_s on the species'
     # own tables; the same runtime check ``path_bound_exceeded`` backstops it.
-    if nuclear is None:
+    b_l_terms: dict[str, float]
+    if ion is not None:  # per-species terms of the run (ionmc.transport.ion_path_terms)
+        b_l_terms = {"primary": mixed_path_bound_mm(tables, rho_min_of, e_hi_mev)}
+        for key, (n_max, t_max) in sorted(ion.path_terms.items()):
+            mpb_s = mixed_path_bound_mm(ion.species_tables[key], rho_min_of, t_max)
+            b_l_terms[key] = float(n_max) * mpb_s
+            path_terms_rec[f"path_term:{key}:n_max"] = float(n_max)
+            path_terms_rec[f"path_term:{key}:t_lab_max_mev"] = float(t_max)
+            path_terms_rec[f"path_term:{key}:mpb_mm"] = mpb_s
+        b_l = STRAGGLING_MARGIN * sum(b_l_terms.values())
+    elif nuclear is None:
         b_l = STRAGGLING_MARGIN * mixed_path_bound_mm(tables, rho_min_of, e_hi_mev)
-        b_l_terms: dict[str, float] = {}
+        b_l_terms = {}
     else:
         sp_tables = {"p": tables, "d": nuclear.deuteron_tables}
         b_l_terms = {"primary": mixed_path_bound_mm(tables, rho_min_of, e_hi_mev)}
@@ -974,7 +1018,10 @@ def compile_channels(
         "LS": b_ls,
         "LS2": s_max * b_ls,  # S_bar^2 <= S_bar_max^2 on every piece
         "ES": s_max * e_hist,  # sum(eps S) <= S_bar_max sum(eps), sum(eps) <= E_hi (conservation)
-        "N": float(max_steps) * 2.0 * scoring_pieces * (1 if nuclear is None else MAX_PARTICLES),
+        "N": float(max_steps)
+        * 2.0
+        * scoring_pieces
+        * (1 if nuclear is None and ion is None else MAX_PARTICLES),
     }
     if hpb * e_hist / QUANTUM_MEV >= MAX_QUANTA:
         raise fail(
@@ -1046,7 +1093,8 @@ def compile_channels(
         offset += size
 
     total_voxels = sum(g.n_voxels for g in grids)
-    memory = n_batches * (total_voxels + offset) * 8 * cpu_workers
+    planes = 0 if ion is None else ion.slice_planes  # species slice planes of every grid
+    memory = n_batches * (total_voxels * (1 + planes) + offset) * 8 * cpu_workers
     if memory > memory_budget_bytes:
         raise fail(
             f"per-batch accumulators including {len(channels)} scoring channels need {memory} "
@@ -1088,6 +1136,13 @@ def compile_channels(
         "f_max": f_max,
         "E_hi_mev": e_hi_mev,
     }
+    if ion is not None:
+        bounds["E_bound_mev"] = e_hist
+        bounds["Q_min_mev"] = ion.q_min_mev
+        bounds.update(path_terms_rec)
+        for term, v in b_l_terms.items():
+            bounds[f"B_L_term_{term}_mm"] = STRAGGLING_MARGIN * v
+        bounds["max_particles"] = float(MAX_PARTICLES)
     if nuclear is not None:
         bounds["E_bound_mev"] = e_hist
         for term, v in b_l_terms.items():  # the terms of B_L, with the straggling margin

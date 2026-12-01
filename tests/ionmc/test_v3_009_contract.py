@@ -120,8 +120,11 @@ def test_cap6_tallies_and_declared_matrix() -> None:
     )
     assert (
         contract.run_combination_status("python", "float64", True, True, False, 1, c12)[0]
-        == contract.UNSUPPORTED
-    )
+        == contract.OK
+    )  # [2026-12-01, V3-009 S6a] dose/fluence tallies are OK for a pencil ion + nuclear run
+    assert contract.run_combination_status(
+        "python", "float64", True, True, False, 1, c12, True
+    ) == (contract.UNSUPPORTED, "ion-nuclear-let-lookup-pending")
     assert (
         contract.run_combination_status("warp-cpu", "float32", True, False, False, 1, c12)[0]
         == contract.UNSUPPORTED
@@ -141,7 +144,7 @@ def test_cap1_full_matrix_declared_equals_enforced() -> None:
         species=ions,
         models=(*contract.Matrix.models, "bethe-ionmc-v2"),
         nuclear_table_id=W.TABLE_ID,
-        tallies=("none", "let", "full"),
+        tallies=("none", "dose", "let", "full"),
         sources=("pencil", "beamlets"),
         influence=(False, True),
     )
@@ -150,13 +153,16 @@ def test_cap1_full_matrix_declared_equals_enforced() -> None:
     assert [o for o in out if o.verdict in ("disagree", "third")] == []
     nuc = [o for o in out if o.nuclear]
     assert {o.source for o in nuc} == {"pencil", "beamlets"}
-    assert {o.tallies for o in nuc} == {"none", "let", "full"}
+    assert {o.tallies for o in nuc} == {"none", "dose", "let", "full"}
     assert {o.influence for o in nuc} == {False, True}
     ok = [o for o in nuc if o.declared == contract.OK]
     # [2026-12-01, V3-009 S5b] ion + nuclear beamlet influence is OK on python (was: influence
     # always refused); an influence cell of a pencil source stays refused
     # ("influence-needs-beamlets")
-    assert ok and all(o.backend == "python" and o.tallies == "none" for o in ok)
+    # [2026-12-01, V3-009 S6a] a pencil dose + fluence cell is OK on python as well; LET/lookup
+    # modes stay refused ("ion-nuclear-let-lookup-pending")
+    assert ok and all(o.backend == "python" and o.tallies in ("none", "dose") for o in ok)
+    assert any(o.tallies == "dose" and o.source == "pencil" for o in ok)
     assert all(o.source == "beamlets" for o in ok if o.influence)
     assert any(o.influence for o in ok)
     assert {o.source for o in ok} == {"pencil", "beamlets"}
@@ -195,8 +201,10 @@ def test_cap1_full_matrix_declared_equals_enforced() -> None:
     ]  # fmt: skip
     assert {o.tallies for o in tal} == {"let", "full"}
     assert all(o.declared == contract.UNSUPPORTED for o in tal)
+    # [2026-12-01, V3-009 S6a] the pencil rule is "ion-nuclear-let-lookup-pending" (was
+    # "ion-nuclear-tallies-pending")
     assert all(
-        ("ion-nuclear-tallies-pending" if o.source == "pencil" else "beamlet-tallies") in o.rule
+        ("ion-nuclear-let-lookup-pending" if o.source == "pencil" else "beamlet-tallies") in o.rule
         for o in tal
     )  # beamlet runs never score tallies (V3-007), so that older rule takes precedence
     assert {o.source for o in tal} == {"pencil", "beamlets"}

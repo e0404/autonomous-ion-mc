@@ -246,7 +246,9 @@ def test_tally_and_influence_refusal_reason(world: Any, monkeypatch: pytest.Monk
     from ionmc import contract
 
     tal = dataclasses.replace(base, tallies=contract._tally_mode("let", "carbon12"))
-    with pytest.raises(UnsupportedCombinationError, match="S4/S5 pending"):
+    with pytest.raises(
+        UnsupportedCombinationError, match="ion-nuclear-let-lookup-pending"
+    ):  # [2026-12-01, V3-009 S6a]
         cfg.validate(tal)
     # [2026-12-01, V3-009 S5b] influence is no longer refused for ion + nuclear (the LET/lookup
     # tally refusal above stays until S6): a beamlet influence run validates.

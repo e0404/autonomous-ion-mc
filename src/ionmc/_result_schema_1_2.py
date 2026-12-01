@@ -47,8 +47,12 @@ ION_NUCLEAR_ADDITIVE = "fragment_above_domain_energy"
 ION_NUCLEAR_ACCOUNTING_KEYS = (
     "m_num_p", "m_num_d", "m_num_t",
     "M_p_estimate", "M_d_estimate", "M_t_estimate", "M_estimate",
-    "kappa_z1", "cons5",
+    "kappa_z1", "cons5", "path_terms_rule", "path_terms",
 )  # fmt: skip
+# [2026-12-01, V3-009 S6a: path-term provenance] ``path_terms_rule`` (string, the derivation rule
+# of the per-species fragment path-bound terms, "ion-nuclear-path-terms-v1") and ``path_terms``
+# (mapping species -> {n_max, t_lab_max_mev, mpb_mm}; empty without scoring tallies) extend the
+# 1.2 block; no evidence bundle exists yet, so no frozen record is invalidated.
 ION_NUCLEAR_SPECIES = ("p", "d", "t")
 
 #: counters of an ion + nuclear run beyond the nuclear block (same names as the engine)

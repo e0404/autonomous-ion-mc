@@ -950,14 +950,15 @@ def energy_for_class(window: tuple[float, float], domain_class: str) -> float:
 
 def run_combination_status(
     backend: str, precision: str, nuclear: bool, tallies: bool, trace: bool, workers: int,
-    species: Any = PROTON,
+    species: Any = PROTON, let_lookup: bool = False,
 ) -> tuple[str, str]:  # fmt: skip
     """(status, rule) of a run combination at an in-domain energy: the predicates of ``validate``
-    over backend x precision x {nuclear, tallies, trace, workers}."""
+    over backend x precision x {nuclear, tallies, trace, workers}; ``let_lookup``: the tallies
+    include LET, lookup or spectrum quantities (refused for ion + nuclear until V3-009 S6b)."""
     if backend not in _cfg.BACKENDS or precision not in _cfg.PRECISIONS:
         return UNSUPPORTED, "unknown-backend-or-precision"
-    if nuclear and species.z >= 2 and tallies:
-        return UNSUPPORTED, "ion-nuclear-tallies-pending"
+    if nuclear and species.z >= 2 and tallies and let_lookup:  # [2026-12-01, V3-009 S6a]
+        return UNSUPPORTED, "ion-nuclear-let-lookup-pending"
     if nuclear and backend != "python":
         return UNSUPPORTED, "nuclear-python-only"
     if backend == "python" and precision == "float32":
@@ -1079,7 +1080,10 @@ class Matrix:
     backends: tuple[str, ...] = tuple(_cfg.BACKENDS)
     precisions: tuple[str, ...] = tuple(_cfg.PRECISIONS)
     nuclear: tuple[bool, ...] = (False, True)
-    tallies: tuple[str, ...] = ("none", "let")  # modes: none | let | full (every quantity + lookup)
+    tallies: tuple[str, ...] = (
+        "none",
+        "let",
+    )  # modes: none | dose | let | full (every quantity + lookup)
     trace: tuple[bool, ...] = (False, True)
     models: tuple[str, ...] = ("bethe-ionmc-v1", "bethe-ionmc-v1+ls-eff",
                                "bethe-ionmc-v1+ls-bare_mixed")  # fmt: skip
@@ -1140,7 +1144,8 @@ def _declare(case: Mapping[str, Any]) -> tuple[str, str]:
     else:
         status, rule = run_combination_status(case["backend"], case["precision"],
                                               case["nuclear"], case["tallies"] != "none",
-                                              case["trace"], case["workers"], sp)  # fmt: skip
+                                              case["trace"], case["workers"], sp,
+                                              case["tallies"] in ("let", "full"))  # fmt: skip
     if status == UNSUPPORTED:
         return status, rule
     lo, hi = window
@@ -1174,6 +1179,8 @@ def _tally_mode(mode: str, species: str = "proton") -> tuple[Any, ...]:
         return ()
     if mode == "let":
         return (TallyRequest("let", "dose", "let_d"),)
+    if mode == "dose":  # dose and fluence only (ion + nuclear pencil runs, V3-009 S6a)
+        return (TallyRequest("dose", "dose", "dose"), TallyRequest("flu", "dose", "fluence"))
     if mode != "full":
         raise ValueError(f"unknown tally mode {mode!r}")
     g = "dose"

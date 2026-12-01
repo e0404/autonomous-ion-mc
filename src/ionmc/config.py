@@ -69,7 +69,7 @@ from ionmc.sources import (
     PencilBeamSource,
 )
 from ionmc.species import ion_nuclear_species, producible
-from ionmc.transport.channels import ChannelPlan, NuclearCapacity, compile_channels
+from ionmc.transport.channels import ChannelPlan, IonCapacity, NuclearCapacity, compile_channels
 from ionmc.transport.tables import TransportTables, material_fingerprint, thaw
 from ionmc.transport.tally import (
     COUNTER_NAMES,
@@ -113,6 +113,9 @@ CHANNEL_BACKENDS: tuple[str, ...] = ("python", "warp-cpu", "warp-cuda")
 """Backends that implement the scoring channels of decision 0040; a configuration with tallies is
 rejected on every other backend, so a requested tally is never silently ignored."""
 NUCLEAR_MAX_ENERGY_MEV = 250.0
+ION_NUCLEAR_TALLY_QUANTITIES = frozenset({"edep", "dose", "fluence"})
+"""Scoring quantities of an ion + nuclear pencil run (V3-009 S6a); the LET, lookup and spectrum
+quantities need the per-species water rows (S6b): refused (ion-nuclear-let-lookup-pending)."""
 
 MAX_BEAMLETS = 4096
 """Largest number J of beamlets of a ``BeamletSet`` (decision 0046; ESTIMATE-justified by the
@@ -1012,6 +1015,7 @@ def _compile_tallies(
     scoring_pieces: int,
     water: StoppingTable | None,
     nuclear: NuclearSetup | None = None,
+    ion_nuclear: IonNuclearSetup | None = None,
 ) -> ChannelPlan | None:
     """Fail-closed validation and compilation of the scoring requests (None without tallies)."""
     if not config.tallies:
@@ -1020,6 +1024,7 @@ def _compile_tallies(
         return None
     assert water is not None
     src, ph, run = config.source, config.physics, config.run
+    ion_cap = None if ion_nuclear is None else _ion_capacity(ion_nuclear, e_hi_mev)
     plan = compile_channels(
         config.tallies,
         config.lookups,
@@ -1040,11 +1045,36 @@ def _compile_tallies(
         max_step_mm=ph.max_step_mm,
         nuclear=None if nuclear is None else nuclear.capacity,
         continuous_residual=effective_end_of_range_model(config) == "continuous_residual_v1",
+        ion=ion_cap,
     )
     unused = {lk.name for lk in config.lookups} - {t.lookup for t in config.tallies}
     if unused:
         raise fail(f"lookup tables {sorted(unused)} are not used by any tally request")
     return plan
+
+
+def _ion_capacity(setup: IonNuclearSetup, e_hi_mev: float) -> IonCapacity:
+    """Capacity inputs of an ion + nuclear run: the per-species path terms derived from the table
+    (``ion_path_terms``), the exothermic energy bound and the species slice planes."""
+    from ionmc.transport.ion_path_terms import (
+        PATH_TERMS_RULE,
+        ion_nuclear_path_terms,
+        ion_nuclear_q_min_mev,
+    )
+
+    prim = setup.species[setup.primary_id]
+    terms = ion_nuclear_path_terms(setup.table, prim, e_hi_mev)
+    by_name = {p.name: setup.tables[i] for i, p in setup.species.items()}
+    q_min = ion_nuclear_q_min_mev(setup.table, prim)
+    return IonCapacity(
+        path_terms=terms,
+        path_terms_rule=PATH_TERMS_RULE,
+        species_tables={k: by_name[k] for k in terms},
+        history_energy_bound_mev=max(e_hi_mev, e_hi_mev - q_min),
+        q_min_mev=q_min,
+        species_ids=frozenset(setup.species),
+        slice_planes=N_SPECIES,
+    )
 
 
 def _water_table(
@@ -1250,10 +1280,12 @@ def _ion_nuclear_setup_checks(config: SimulationConfig, geometry: VoxelGeometry)
             f"(got {ph.selection.requested_id!r}): fragment species "
             "need the v2 stopping domain (decision 0047 section 7)"
         )
-    if config.tallies:
+    pending = sorted({str(t.quantity) for t in config.tallies} - ION_NUCLEAR_TALLY_QUANTITIES)
+    if pending:  # rule ion-nuclear-let-lookup-pending (V3-009 S6a; LET and lookup channels are S6b)
         raise fail(
-            "scoring tallies with an ion + nuclear run are not available yet (S4/S5 pending): the "
-            "fragment path bound and per-species channel capacity are V3-009 S4"
+            f"tally quantities {pending} with an ion + nuclear run are not available yet "
+            "(rule ion-nuclear-let-lookup-pending, V3-009 S6b): supported are "
+            f"{sorted(ION_NUCLEAR_TALLY_QUANTITIES)}"
         )
     if ph.nuclear_table_id is None:
         raise fail("nuclear=True needs PhysicsOptions.nuclear_table_id (the derived nuclear table)")
@@ -2001,7 +2033,15 @@ def validate(config: SimulationConfig) -> EffectiveConfig:
             )
 
     channels = _compile_tallies(
-        config, geometry, tables, e_hi, max_steps, scoring_pieces, water_table, nuclear
+        config,
+        geometry,
+        tables,
+        e_hi,
+        max_steps,
+        scoring_pieces,
+        water_table,
+        nuclear,
+        ion_nuclear,
     )
     if channels is not None and run.backend not in CHANNEL_BACKENDS:
         raise fail(
