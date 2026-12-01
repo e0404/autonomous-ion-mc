@@ -34,7 +34,7 @@ from ionmc.data import cache
 from ionmc.data.registry import DATASETS
 from ionmc.errors import UnsupportedCombinationError
 from ionmc.nuclear.build import table_id as compute_table_id
-from ionmc.nuclear.ion_build import BUILDER_VERSION, QUALIFICATION_FIELDS, SCHEMA
+from ionmc.nuclear.ion_build import BUILDER_VERSION, QUALIFICATION_FIELDS, SCHEMA, SOURCE_IDS
 from ionmc.nuclear.ion_calibration import NDZ
 from ionmc.nuclear.ion_partition import N_CAND
 from ionmc.nuclear.tables import (
@@ -140,6 +140,8 @@ def _validate_arrays(table_id: str, info: dict[str, Any], arrays: dict[str, NDAr
     a_out = (
         cc[..., 0] + cc[..., 1] + 2 * cc[..., 2] + 3 * cc[..., 3] + 3 * cc[..., 4] + 4 * cc[..., 5]
     )
+    if np.any(cc < 0):  # a signed null transformation would pass the algebra below
+        raise bad("a partition multiplicity is negative")
     ok = (pz == za[..., 0][..., None] + z_out) & (pa == za[..., 1][..., None] + a_out)
     if not np.all(ok[live[..., None] & (w > 0.0)]):
         raise bad("a partition candidate does not conserve Z and A")
@@ -165,6 +167,35 @@ def _assert_registered_channels(
             )
 
 
+def _check_source_records(table_id: str, sources: Any) -> None:
+    """The sidecar must carry exactly the canonical source set, each with string version, role
+    and a 64-hex sha256 (the pin comparison itself follows in the loader)."""
+
+    def bad(msg: str) -> NuclearTableStaleError:
+        return NuclearTableStaleError(f"nuclear-ion table {table_id}: {msg}")
+
+    if not isinstance(sources, dict):
+        raise bad("sources record missing or not a mapping")
+    missing = [s for s in SOURCE_IDS if s not in sources]
+    if missing:
+        raise bad(f"sources missing required id(s) {missing}")
+    extra = sorted(str(s) for s in sources if s not in SOURCE_IDS)
+    if extra:
+        raise bad(f"sources has unknown id(s) {extra}")
+    for sid in SOURCE_IDS:
+        rec = sources[sid]
+        if not isinstance(rec, dict) or set(rec) != {"sha256", "version", "role"}:
+            raise bad(f"source {sid} record must have exactly sha256, version, role")
+        sha = rec["sha256"]
+        if not (
+            isinstance(sha, str) and len(sha) == 64 and all(c in "0123456789abcdef" for c in sha)
+        ):
+            raise bad(f"source {sid} sha256 is not a 64-hex string")
+        for k in ("version", "role"):
+            if not (isinstance(rec[k], str) and rec[k]):
+                raise bad(f"source {sid} {k} is not a non-empty string")
+
+
 class NuclearIonTable:
     """A loaded, verified, frozen nuclear-ion table."""
 
@@ -187,6 +218,7 @@ class NuclearIonTable:
         info = json.loads(json_path.read_text(encoding="utf-8"))
         if hashlib.sha256(raw).hexdigest() != info.get("npz_sha256"):
             raise NuclearTableStaleError(f"nuclear-ion table {table_id}: npz bytes changed (stale)")
+        _check_source_records(table_id, info.get("sources"))
         for sid, rec in info["sources"].items():
             pin = DATASETS.get(sid)
             if pin is None or pin.sha256 != rec["sha256"]:

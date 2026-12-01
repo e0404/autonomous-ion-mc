@@ -78,9 +78,10 @@ def mini(
 
 
 def _write(tmp: Path, arrays: Any, meta: Any, opts: B.IonBuildOptions) -> Any:
+    # [2026-12-01, V3-009 S5c fix 2: loader requires the complete source set]
     src = {
         s: {"sha256": DATASETS[s].sha256, "version": DATASETS[s].version, "role": DATASETS[s].role}
-        for s in ("ame2020-mass",)
+        for s in B.SOURCE_IDS
     }
     return B.write_ion_table(tmp / "derived", arrays, meta, [(6, 12), (2, 4)], ELEMS, opts, src)
 

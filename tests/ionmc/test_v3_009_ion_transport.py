@@ -250,9 +250,13 @@ def test_tally_and_influence_refusal_reason(world: Any, monkeypatch: pytest.Monk
         cfg.validate(tal)
     # [2026-12-01, V3-009 S5b] influence is no longer refused for ion + nuclear (the LET/lookup
     # tally refusal above stays until S6): a beamlet influence run validates.
-    from test_v3_009_schema12_beamlets import _cfg
-
-    cfg.validate(_cfg())
+    # Loaded by path: tests/ionmc has no __init__.py, so a plain import is order-dependent.
+    bp = Path(__file__).resolve().parent / "test_v3_009_schema12_beamlets.py"
+    bspec = importlib.util.spec_from_file_location("v3009_schema12_beamlets", bp)
+    assert bspec is not None and bspec.loader is not None
+    beamlets = importlib.util.module_from_spec(bspec)
+    bspec.loader.exec_module(beamlets)
+    cfg.validate(beamlets._cfg())
 
 
 def test_species_transported_equals_producible(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -807,5 +807,17 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   (2) minor: the species profile axis was called the "beam axis", although the implementation projects on the Cartesian
   grid axis with the largest source-direction component. It is relabelled "selected Cartesian profile axis" in the docs
   and the report titles, with an oblique-source regression (direction (0.6, 0, 0.8) → axis z). logged run s5c-fix1c (CI-like: 46 passed); new tests test_doc1_cons5_coverage_cli_page_matches_run_constants and test_oblique_source_names_the_profile_axis; the 1.0/1.1 golden reports stay byte-identical.
+- 2026-12-01 (S5c fix 2, review REVIEW-79d7883035f44ffc83cc33bf595639b2 on cf4c4a2b; four findings): (1) important:
+  the distal-species plot assumed that depth increases with the coordinate (R80 search toward larger indices; distal =
+  coordinates ≥ R80) and ignored the sign of the dominant source-direction component. The profile is now oriented by
+  that sign, with negative-axis regressions. (2) important: the ion-table loader did not reject negative partition
+  multiplicities: a signed null transformation (n + 1, p + 1, d − 1) passes the Z/A checks, while the runtime list
+  multiplication emits no products for the negative count. Every partition count is now required to be ≥ 0, with a
+  resealed malformed-table test. (3) important: the loader validated source pins only for the sidecar entries present,
+  not for the complete canonical `SOURCE_IDS` set. The exact required set with its version/role/hash fields is now
+  enforced, with omission tests. (4) minor: `data build` accepted `--points-per-decade`, `--diagnostic-events` and
+  `--strict` for `nuclear-ion` and ignored them, and `nuclear-ion` was undocumented; these options are now refused and
+  the target is documented. `src/ionmc/nuclear/ion_tables.py` is a bound module of the S3a records, so the records are
+  regenerated at the clean fix commit in a follow-up commit (two-step binding). logged runs s5c-fix2 (CI-like: 117 passed, 23 skipped; cli12 alone 13 passed), s5c-loader2 (LV tier: 115 passed + the expected record-binding failure before regeneration) and s5c-loader2-ci (97 passed, 18 skipped + the same expected failure); test helpers updated: tests/ionmc/test_v3_009_ion_table.py `_write` pins the complete SOURCE_IDS set; the order-dependent bare import in test_tally_and_influence_refusal_reason replaced by an importlib load (passes alone).
 
 Not a clinical claim.

@@ -251,3 +251,62 @@ def test_oblique_source_names_the_profile_axis(patched: Any, tmp_path: Path) -> 
     assert "largest source-direction component" in (
         b / "plots" / "species__dose_depth.svg"
     ).read_text(encoding="utf-8")
+
+
+def _distal(b: Path) -> tuple[str, float, int]:
+    """The svg text, the R80 of its note [mm] and the number of points of its first line."""
+    import re
+
+    t = (b / "plots" / "species__distal.svg").read_text(encoding="utf-8")
+    m = re.search(r"R80 = ([-0-9.e+]+) mm", t)
+    assert m is not None, "R80 undefined"
+    pts = re.findall(r'points="([^"]*)"', t)
+    return t, float(m.group(1)), len(pts[0].split()) if pts else 0
+
+
+@pytest.mark.parametrize(
+    ("pos", "direction", "mirror_pos", "mirror_dir", "axis"),
+    [("0.0, 0.0, 55.0", "0.0, 0.0, -1.0", "0.0, 0.0, -5.0", "0.0, 0.0, 1.0", 2),
+     ("0.0, 0.0, 55.0", "-0.6, 0.0, -0.8", "0.0, 0.0, -5.0", "0.6, 0.0, 0.8", 2)],
+)  # fmt: skip
+def test_negative_direction_distal_is_downstream(
+    patched: Any,
+    tmp_path: Path,
+    pos: str,
+    direction: str,
+    mirror_pos: str,
+    mirror_dir: str,
+    axis: int,
+) -> None:
+    """A beam along -z (or an oblique with a negative dominant component): R80 is defined and the
+    distal side is the downstream side; the mirrored positive-direction run is the control."""
+    low = PENCIL.replace(
+        "kinetic_energy_mev = 2400.0", "kinetic_energy_mev = 1200.0"
+    )  # stops in the box
+    neg = low.replace("position_mm = [0.0, 0.0, -5.0]", f"position_mm = [{pos}]")
+    neg = neg.replace("direction = [0.0, 0.0, 1.0]", f"direction = [{direction}]")
+    ctl = low.replace("direction = [0.0, 0.0, 1.0]", f"direction = [{mirror_dir}]")
+    bn, bc = _run(tmp_path, neg, "neg"), _run(tmp_path, ctl, "ctl")
+    assert _doc(bn)["effective_extra"]["profile_axis"] == axis
+    tn, r_neg, n_neg = _distal(bn)
+    _tc, r_pos, n_pos = _distal(bc)
+    assert "downstream (along the source direction) of the composite R80" in tn
+    # the grid is symmetric about z = 25 mm: the mirrored run has R80' = 50 - R80 (one voxel) and
+    # keeps the same downstream voxels (the wrong, proximal side would keep the complement)
+    assert abs(r_neg - (50.0 - r_pos)) <= 10.0
+    assert abs(n_neg - n_pos) <= 1
+
+
+def test_nuclear_ion_refuses_the_proton_build_options(capsys: pytest.CaptureFixture[str]) -> None:
+    for opt in (["--points-per-decade", "10"], ["--diagnostic-events", "5"], ["--strict"]):
+        assert main(["data", "build", "nuclear-ion", *opt]) == 2
+        err = capsys.readouterr().err
+        assert opt[0] in err and "nuclear-proton only" in err
+
+
+def test_nuclear_ion_build_accepts_cache_dir_only(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Smoke: the documented option reaches the builder (an empty cache: exit 1, no build)."""
+    assert main(["data", "build", "nuclear-ion", "--cache-dir", str(tmp_path)]) == 1
+    assert "error:" in capsys.readouterr().err

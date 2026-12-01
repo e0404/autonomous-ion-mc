@@ -312,6 +312,19 @@ def _r80(z: Sequence[float], y: np.ndarray[Any, Any]) -> float | None:
     return None
 
 
+def _direction_sign(doc: Doc, axis: int) -> float:
+    """Sign of the component of the source direction along the profile axis (beamlet 0 of a
+    beamlet set, as for the axis itself); +1 when it cannot be read."""
+    src = doc.get("requested", {}).get("source", {})
+    d = src.get("direction")
+    if d is None and src.get("beamlets"):
+        d = src["beamlets"][0].get("direction")
+    try:
+        return -1.0 if float(d[axis]) < 0.0 else 1.0
+    except (TypeError, IndexError, ValueError, KeyError):
+        return 1.0
+
+
 def _species_plots(doc: Doc, arrays: Arrays, put: Any, axis: int) -> None:
     """Schema 1.2 species plots (V3-009 S5c): the per-slice dose along the profile axis (laterally
     summed, one line per non-empty (Z, class) slice and the composite) and the fragment dose
@@ -350,19 +363,25 @@ def _species_plots(doc: Doc, arrays: Arrays, put: Any, axis: int) -> None:
         fig.line("composite", z, comp)
         put(f"species__dose_depth{suffix}", fig.render())
 
-        r80 = _r80(z, comp)
+        # downstream = along the source direction: a negative component reverses the profile
+        sgn = -1.0 if _direction_sign(doc, axis) < 0 else 1.0
+        if sgn < 0:
+            r80 = _r80(z[::-1], comp[::-1])
+        else:
+            r80 = _r80(z, comp)
         frag = [(i, zz, c) for i, zz, c in rows if zz < z_p]
-        keep = [k for k, zk in enumerate(z) if r80 is None or zk >= r80]
+        keep = [k for k, zk in enumerate(z) if r80 is None or sgn * zk >= sgn * r80]
         zk = [z[k] for k in keep]
         where = (
-            "beyond the composite R80 = " + _f(r80) + " mm"
+            "downstream (along the source direction) of the composite R80 = " + _f(r80) + " mm"
             if r80 is not None
             else "composite R80 undefined (no distal fall to 80 %): the whole range is shown"
         )
         fig = svg.Figure(f"Fragment dose beyond R80, grid {g}", f"{ax_name} (mm), profile axis",
                          "dose per history (Gy), laterally summed",
                          f"slices with Z < Z_P = {z_p}; {where} "
-                         "(projection on the profile axis)")  # fmt: skip
+                         "(projection on the profile axis; distal = downstream along the source "
+                         "direction)")  # fmt: skip
         for i, zz, c in frag:
             fig.line(f"Z={zz} {c}", zk, profiles[i][keep])
         if not frag:

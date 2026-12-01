@@ -20,10 +20,15 @@ so stdout can be piped.
 
 ## data
 
-`ionmc data list | fetch ID | verify ID | path ID | import PATH --dataset ID | build nuclear-proton`.
+`ionmc data list | fetch ID | verify ID | path ID | import PATH --dataset ID | build nuclear-proton | build nuclear-ion`.
 `list`, `fetch`, `verify` and `path` take `--cache-dir` and (except `list`) `--offline`; see
 [getting started](getting-started/index.md#external-data) and the [data layer](architecture/data-layer.md).
 They exit with 0, 1 (an error message on stderr) or 2 (usage).
+
+`ionmc data build nuclear-proton [--cache-dir DIR] [--points-per-decade N] [--diagnostic-events N] [--strict]`
+builds the proton table; `ionmc data build nuclear-ion [--cache-dir DIR]` builds the ion table (decision 0047) and
+takes `--cache-dir` only: `--points-per-decade`, `--diagnostic-events` and `--strict` apply to `nuclear-proton` and are
+refused for `nuclear-ion` (exit 2, a message on stderr).
 
 ## run
 

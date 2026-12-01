@@ -60,6 +60,7 @@ def _reseal(
     mutate: Any = None,
     drop: tuple[str, ...] = (),
     sync_manifest: bool = False,
+    mutate_info: Any = None,
 ) -> str:
     w, res, tmp = good
     with np.load(io.BytesIO(res.npz_path.read_bytes()), allow_pickle=False) as z:
@@ -74,6 +75,8 @@ def _reseal(
     info["npz_sha256"] = sha
     if sync_manifest:  # the manifest follows the arrays: only the canonical schema can refuse
         info["npz_arrays"] = {k: [list(v.shape), str(v.dtype)] for k, v in sorted(arrays.items())}
+    if mutate_info is not None:
+        mutate_info(info)
     info["table_id"] = compute_table_id(info)
     tid = info["table_id"]
     (out / f"nuclear-ion-{tid}.npz").write_bytes(tmp_npz.read_bytes())
@@ -178,3 +181,55 @@ def test_canonical_schema_and_cdf_consistency_with_resealed_manifest(
             _load(good, tag, tid)
     tid = _reseal(good, "okfull", sync_manifest=True)  # control: a synced reseal loads
     assert _load(good, "okfull", tid).table_id == tid
+
+
+def _signed_null(a: dict[str, Any]) -> None:
+    """n += 1, p += 1, d -= 1 keeps Z and A algebraically conserved."""
+    p, t, g, c = _live(a)
+    j = int(np.argmax(a["part_w"][p, t, g, c]))
+    cnt = a["part_counts"]
+    cnt[p, t, g, c, j, 0] += 1
+    cnt[p, t, g, c, j, 1] += 1
+    cnt[p, t, g, c, j, 2] -= 1
+
+
+def test_negative_partition_multiplicity_is_refused(good: tuple[Any, Any, Path]) -> None:
+    tid = _reseal(good, "negok")
+    assert _load(good, "negok", tid).table_id == tid  # control: unmodified table loads
+
+    # the live candidate may already hold deuterons; force a negative count robustly
+    def mut(a: dict[str, Any]) -> None:
+        p, t, g, c = _live(a)
+        j = int(np.argmax(a["part_w"][p, t, g, c]))
+        a["part_counts"][p, t, g, c, j, 2] = 0
+        _signed_null(a)
+
+    tid = _reseal(good, "neg", mut)
+    with pytest.raises(NuclearTableStaleError, match="multiplicity is negative"):
+        _load(good, "neg", tid)
+
+
+def _src(f: Any) -> Any:
+    def mut(info: dict[str, Any]) -> None:
+        f(info["sources"])
+
+    return mut
+
+
+def test_source_set_is_enforced_exactly(good: tuple[Any, Any, Path]) -> None:
+    first = B.SOURCE_IDS[0]
+    cases: list[tuple[str, Any, str]] = [
+        ("srcdrop", _src(lambda s: s.pop(first)), f"missing required id.*{first}"),
+        ("srcempty", _src(lambda s: s.clear()), "missing required"),
+        ("srcextra", _src(lambda s: s.update(bogus=dict(s[first]))), "unknown id.*bogus"),
+        ("srctype", _src(lambda s: s[first].update(version=3)), "version is not a non-empty"),
+        ("srcrole", _src(lambda s: s[first].update(role="")), "role is not a non-empty"),
+        ("srcsha", _src(lambda s: s[first].update(sha256="xyz")), "64-hex"),
+        ("srckeys", _src(lambda s: s[first].update(note="x")), "exactly sha256"),
+    ]
+    for tag, mut, why in cases:
+        tid = _reseal(good, tag, mutate_info=mut)
+        with pytest.raises(NuclearTableStaleError, match=why):
+            _load(good, tag, tid)
+    tid = _reseal(good, "srcok", mutate_info=_src(lambda s: None))
+    assert _load(good, "srcok", tid).table_id == tid  # control
