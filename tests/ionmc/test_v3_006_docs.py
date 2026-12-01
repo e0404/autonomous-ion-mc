@@ -347,6 +347,19 @@ def test_doc1_no_obsolete_ion_nuclear_or_schema_claims() -> None:
             assert phrase not in text, (str(path), phrase)
 
 
+def test_doc1_ion_nuclear_tally_subset_documented() -> None:
+    """[2026-12-01, V3-009 S6a fix 1] The S6a subset is documented; the blanket refusal is gone."""
+    for path in sorted(DOCS.rglob("*.md")):
+        if "generated" in path.relative_to(DOCS).parts:
+            continue
+        text = path.read_text(encoding="utf-8")
+        assert "modes other than `none`" not in text, str(path)
+        assert "refused until V3-009\nS6" not in text and "refused until V3-009 S6)" not in text
+    fmt = _page("results/format.md")
+    assert "pencil dose and fluence tallies are accepted on the python backend" in fmt
+    assert "`ion-nuclear-let-lookup-pending`" in fmt and "`beamlet-tallies`" in fmt
+
+
 def test_doc1_configuration_names_ion_nuclear_memory_multipliers() -> None:
     text = _page("configuration/index.md")
     assert "17 planes" in text and "8 B S 17" in text

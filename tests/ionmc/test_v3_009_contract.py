@@ -216,3 +216,47 @@ def test_cap1_full_matrix_declared_equals_enforced() -> None:
         o.declared == contract.UNSUPPORTED for o in off if o.influence and o.source == "pencil"
     )
     assert len(Counter((o.declared, o.rule) for o in nuc)) >= 6  # several outcome classes
+
+
+@pytest.mark.parametrize("nuclear", [False, True])
+@pytest.mark.parametrize("proj", ["alpha", "carbon12", "oxygen16"])
+def test_capability_report_tallies_equal_the_contract_accepted_set(
+    proj: str, nuclear: bool
+) -> None:
+    """[2026-12-01, V3-009 S6a fix 1] (Codex REVIEW-a35bd99d) The public capability report of an
+    ion source lists exactly the quantities the contract accepts in that mode (each quantity
+    validated singly), the refused ones with the contract rule, and for nuclear=True the
+    producible() set with the fragment secondaries."""
+    import ionmc
+    from ionmc.scoring import TALLY_QUANTITIES
+    from ionmc.species import producible, species_by_name
+
+    sp = species_by_name(proj).projectile
+    assert sp is not None
+    full = {t.quantity: t for t in contract._tally_mode("full", proj)}
+    assert set(full) == set(TALLY_QUANTITIES)
+    base = W.make_config(proj=proj, nuclear=nuclear)
+    accepted = []
+    for q in TALLY_QUANTITIES:
+        c = dataclasses.replace(
+            base,
+            tallies=(full[q],),
+            lookups=(contract._synthetic_lookup(),) if "lookup" in q else (),
+        )
+        try:
+            cfg.validate(c)
+            accepted.append(q)
+        except UnsupportedCombinationError as exc:
+            assert nuclear and "ion-nuclear-let-lookup-pending" in str(exc), (q, exc)
+    entry = ionmc.capabilities(nuclear=nuclear)["species_details"][proj]["tallies"]
+    assert entry["quantities"] == accepted
+    assert {(d["species"], d["generation"]) for d in entry["producible"]} == set(
+        producible(sp, nuclear=nuclear)
+    )
+    if nuclear:
+        assert set(entry["refused_quantities"]) == set(TALLY_QUANTITIES) - set(accepted)
+        assert set(entry["refused_quantities"].values()) == {"ion-nuclear-let-lookup-pending"}
+        assert set(accepted) == {"edep", "dose", "fluence"}
+        assert len(entry["producible"]) > 1  # the fragment secondaries are reported
+    else:
+        assert "refused_quantities" not in entry and accepted == list(TALLY_QUANTITIES)

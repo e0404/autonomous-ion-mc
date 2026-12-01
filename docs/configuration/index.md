@@ -309,8 +309,8 @@ A user stopping object exists only in the API.
 | `dose_reference` | string | no | medium | only `medium` is supported |
 
 Ion + nuclear runs (schema 1.2): the species dose and energy of every scoring grid (16 slices on the species axis)
-are always on and need no `[[tallies]]` entry; fluence, LET and lookup tallies for ion + nuclear runs are not
-persisted yet (V3-009 S6); an influence matrix of an ion + nuclear beamlet run is persisted (the composite and 16
+are always on and need no `[[tallies]]` entry; pencil dose and fluence tallies are accepted for ion + nuclear runs (S6a); LET, lookup
+and spectrum tallies are refused (rule `ion-nuclear-let-lookup-pending`) until S6b; an influence matrix of an ion + nuclear beamlet run is persisted (the composite and 16
 species slices).
 
 ## [[lookups]]

@@ -856,5 +856,16 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   plus ≈ 10 s added to the CAP-1 sweep) exceed the ≤ 0.1 min S6a target and are recorded against the V3-009 total of ≤ 2
   min. LV run s6a: 332 passed, 2 stale expectations fixed afterwards LV rerun after the two expectation fixes: v3009-s6a-lv-rerun (LV tier with cache, ten files incl. the S6a, schema-1.2, scoring, contract and record tests): 304 passed in 190 s.; CI-like on 4 files: 37 passed,
   2 skipped; 14 hooks; mypy clean. Full suite: v3009-s6a-full-ci-like (empty cache, no IONMC_REQUIRE_DATA/LV_TIER): 5197 passed, 223 skipped, 2 xfailed; the only failures are the environmental tests/ionmc/test_ion_em_p1c.py cases (skip in CI).
+- 2026-12-01 (S6a fix 1, review REVIEW-a35bd99d121d4060a550587fd9d039fa on e212ed52; four findings): (1) important:
+  ion + nuclear dose/fluence results could not be reopened reliably. The reader re-derived the channel species rows
+  without the fragment ids, read the proton-nuclear-only `history_energy_bound_mev`, and omitted the 16 species planes
+  from its memory re-computation. Fixed: the three derivations are mode-aware and shared with `compile_channels`, with a
+  save/load regression. (2) important: `path_terms_rule` and `path_terms` were not validated by `_check_ion_nuclear`.
+  Fixed: the canonical rule is required, and the mapping is exact with finite non-negative fields bound to
+  `effective.tallies.bounds`, with tamper regressions. (3) important: the capability report called `producible` with
+  nuclear off for ions and listed every tally quantity, although LET/lookup are refused until S6b. Fixed: the report is
+  derived from the contract's accepted set per (source, mode), with `producible(nuclear=True)` for ion + nuclear; stale
+  tests updated. (4) minor: `docs/results/format.md` still said every ion + nuclear tally mode other than none is
+  refused. Fixed: the S6a subset is documented, with negative and positive docs assertions. logged runs s6a-fix1 (LV tier: 371 passed, 1 skipped, before lint-only edits) and s6a-fix1-ci (CI-like: 365 passed, 7 skipped), s6a-cap (CI-like: 200 passed, 2 skipped); reader derivations: species rows via the same _species_row as compile_channels with the ion_nuclear_species ids (effective.nuclear.species must equal that set), energy bound max(E_hi, E_hi − Q_min) with Q_min from effective.tallies.bounds, memory nvox·17 + total; _check_path_terms binds path_terms to the path_term:<species>:<field> bounds keys; the capability report derives accepted quantities from config.ION_NUCLEAR_TALLY_QUANTITIES and the refusal rule from contract.run_combination_status; docs fixed at docs/results/format.md:415, workflow.md:212, architecture/transport.md:264/479, configuration/index.md:312.
 
 Not a clinical claim.

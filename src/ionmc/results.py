@@ -105,7 +105,7 @@ from ionmc.sources import (
     canonical_table_sha256,
     envelope_of,
 )
-from ionmc.species import producible, species_by_name
+from ionmc.species import ion_nuclear_species, producible, species_by_name
 from ionmc.transport.channels import (
     CLASS_LOCAL,
     CLASS_STEP,
@@ -1723,6 +1723,43 @@ def _close12(got: Any, want: float, what: str) -> None:
           f"{what} disagrees with its derivation")  # fmt: skip
 
 
+def _check_path_terms(doc: dict[str, Any], blk: dict[str, Any]) -> None:
+    """``accounting.ion_nuclear.path_terms_rule`` equals the frozen rule id and ``path_terms`` is
+    exactly the per-species ``{n_max, t_lab_max_mev, mpb_mm}`` of the
+    ``path_term:<species>:<field>`` entries of ``effective.tallies.bounds`` (the species and every
+    value bound by equality)."""
+    from ionmc.transport.ion_path_terms import PATH_TERMS_RULE
+
+    _need(blk["path_terms_rule"] == PATH_TERMS_RULE,
+          "accounting.ion_nuclear.path_terms_rule differs from the path-term rule")  # fmt: skip
+    tl = doc["effective"]["tallies"]
+    bounds = {} if tl is None else tl["bounds"]
+    want: dict[str, dict[str, Any]] = {}
+    for k, v in bounds.items():
+        if k.startswith("path_term:"):
+            parts = k.split(":")
+            _need(len(parts) == 3 and parts[2] in _PATH_TERM_FIELDS,
+                  f"effective.tallies.bounds.{k}: malformed path-term key")  # fmt: skip
+            want.setdefault(parts[1], {})[parts[2]] = v
+    got = blk["path_terms"]
+    _need(isinstance(got, dict) and set(got) == set(want),
+          "accounting.ion_nuclear.path_terms: species differ from the tallies bounds")  # fmt: skip
+    for sp, rec in got.items():
+        w = f"accounting.ion_nuclear.path_terms.{sp}"
+        _need(isinstance(rec, dict) and set(rec) == set(_PATH_TERM_FIELDS)
+              and set(want[sp]) == set(_PATH_TERM_FIELDS),
+              f"{w}: keys must be exactly {list(_PATH_TERM_FIELDS)}")  # fmt: skip
+        n = rec["n_max"]
+        _need(_is_num(n) and n >= 0 and float(n) == int(n), f"{w}.n_max: expected an integer >= 0")
+        for f in _PATH_TERM_FIELDS:
+            _need(_is_num(rec[f]) and rec[f] >= 0.0, f"{w}.{f}: expected a finite number >= 0")
+            _need(_is_num(want[sp][f]) and rec[f] == want[sp][f],
+                  f"{w}.{f} differs from effective.tallies.bounds")  # fmt: skip
+
+
+_PATH_TERM_FIELDS = ("n_max", "t_lab_max_mev", "mpb_mm")
+
+
 def _check_ion_nuclear(doc: dict[str, Any]) -> None:
     """Tier-1 derived fields of the 1.2 ion + nuclear block (rel. 1e-12): ``M_s_estimate =
     m_num_s / initial``, ``M_estimate`` their sum, ``kappa_z1`` bound to ``effective.nuclear``,
@@ -1741,6 +1778,7 @@ def _check_ion_nuclear(doc: dict[str, Any]) -> None:
     kz = doc["effective"]["nuclear"].get("kappa_z1")
     _need(_is_num(blk["kappa_z1"]) and blk["kappa_z1"] == kz,
           "accounting.ion_nuclear.kappa_z1 differs from effective.nuclear.kappa_z1")  # fmt: skip
+    _check_path_terms(doc, blk)
     want = _cons5(acc["counters"], initial,
                   float(eb["ion_nuclear_mev"][frozen12.ION_NUCLEAR_ADDITIVE]),
                   doc["run"]["n_histories"])  # fmt: skip
@@ -2459,21 +2497,37 @@ def _derive_channel_plan(
     return derive_channel_plan(doc["requested"], names)
 
 
+def _ion_species_ids(rq: Mapping[str, Any]) -> frozenset[int]:
+    """The species ids an ion + nuclear run transports (``IonCapacity.species_ids``: the registry
+    species with Z <= Z_P and A <= A_P, ``ion_nuclear_species``), derived from the requested block;
+    empty for every other run type. These are the fragment ids ``compile_channels`` adds to the
+    default and automatic species rows."""
+    pr = rq["source"]["projectile"]
+    prj = species_by_name(pr if isinstance(pr, str) else pr["name"]).projectile
+    if not (rq["physics"]["nuclear"] and prj is not None and prj.z >= 2):
+        return frozenset()
+    return frozenset(s.id for s in ion_nuclear_species(prj))
+
+
 def derive_channel_plan(
     rq: Mapping[str, Any], lnames: Sequence[str]
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int, int]:
     """``(channels, quantities, total_size, n_residual_columns)`` that ``compile_channels`` builds
-    from the requested tallies, grids and lookup units: the channel specs, their deduplication
-    and order, the automatic channels of every used grid, the sizes, offsets and the quantity
-    definitions. The numerical quanta and bounds (``k``, ``bound_per_history``) are not derived."""
+    from the requested tallies, grids and lookup units (the species rows of an ion + nuclear run
+    carry its transported fragment ids, ``_ion_species_ids``): the channel specs, their
+    deduplication and order, the automatic channels of every used grid, the sizes, offsets and
+    the quantity definitions. The numerical quanta and bounds (``k``, ``bound_per_history``) are
+    not derived."""
     grids = rq["scoring"]
     gi_of = {g["name"]: i for i, g in enumerate(grids)}
     lunits = [r["units"] for r in rq.get("lookups", [])]
+    extra_ids = _ion_species_ids(rq)
     specs: dict[tuple[Any, ...], dict[str, Any]] = {}
 
     def get(kind: str, gi: int, cls: int, species: Any, gen: tuple[int, int], li: int = -1,
             sp: Any = None, pseudo: bool = False) -> tuple[Any, ...]:  # fmt: skip
-        row = _species_row(None if species is None else tuple(species), include_pseudo=pseudo)
+        row = _species_row(None if species is None else tuple(species), include_pseudo=pseudo,
+                           extra_ids=extra_ids)  # fmt: skip
         key = (kind, gi, cls, row, gen, li, None if sp is None else (sp.edges, sp.log))
         specs.setdefault(key, {"kind": kind, "grid": gi, "class_mask": cls, "row": row,
                                "gen": gen, "li": li, "sp": sp})  # fmt: skip
@@ -2570,6 +2624,7 @@ def _check_channel_numerics(doc: dict[str, Any], got: list[dict[str, Any]]) -> N
     eff, tl = doc["effective"], doc["effective"]["tallies"]
     b = tl["bounds"]
     nuclear = "nuclear" in eff
+    ion_run = _run_type(doc) == "ion_nuclear"
     try:
         hpb = doc["run"]["n_histories"] // doc["run"]["n_batches"]
         ebs = {c["bound_per_history"] for c in got if c["kind"] == "E"}
@@ -2589,8 +2644,13 @@ def _check_channel_numerics(doc: dict[str, Any], got: list[dict[str, Any]]) -> N
         else:
             _need(e_hi == min(want, cap_u * eff["source"]["a"]),
                   "bounds.E_hi_mev differs from min(E0 + 6 sigma_E, table maximum)")  # fmt: skip
-        if nuclear:  # e_hist = max(E_hi, the persisted nuclear history-energy bound)
+        if ion_run:  # e_hist = max(E_hi, E_hi - Q_min) (config._ion_capacity), Q_min recorded
+            q_min = b["Q_min_mev"]
+            _need(_is_num(q_min), "effective.tallies.bounds.Q_min_mev: expected a finite number")
+            e_nuc = max(e_hi, e_hi - q_min)
+        elif nuclear:  # e_hist = max(E_hi, the persisted nuclear history-energy bound)
             e_nuc = max(e_hi, eff["nuclear"]["history_energy_bound_mev"])
+        if nuclear:
             _need(b["E_bound_mev"] == e_hist == e_nuc
                   and float(b["max_particles"]) == frozen.NUCLEAR_MAX_PARTICLES,
                   "effective.tallies.bounds energy bound or particle limit differs")  # fmt: skip
@@ -2636,6 +2696,13 @@ def _check_channel_plan(doc: dict[str, Any]) -> None:
         return
     _need(tl is not None, "effective.tallies is null although tallies were requested")
     assert tl is not None
+    ion_ids = _ion_species_ids(rq)
+    if ion_ids:  # the persisted transported set is the registry rule of the projectile
+        sp = doc["effective"]["nuclear"].get("species")
+        _need(
+            isinstance(sp, dict) and {k for k in sp} == {str(i) for i in ion_ids},
+            "effective.nuclear.species differs from the transported species of the projectile",
+        )
     channels, quantities, total, n_res = _derive_channel_plan(doc)
     got = tl["channels"]
     _need(len(got) == len(channels), "effective.tallies.channels differ from the requested plan")
@@ -2651,10 +2718,11 @@ def _check_channel_plan(doc: dict[str, Any]) -> None:
     )
     run = doc["run"]
     nvox = sum(int(g["shape"][0]) * int(g["shape"][1]) * int(g["shape"][2]) for g in rq["scoring"])
+    planes = frozen12.N_SPECIES if _run_type(doc) == "ion_nuclear" else 0  # species slice planes
     want = {
         "n_channels": len(channels), "total_size": total, "n_residual_columns": n_res,
         "histories_per_batch": run["n_histories"] // run["n_batches"],
-        "memory_bytes": run["n_batches"] * (nvox + total) * 8 * run["cpu_workers"],
+        "memory_bytes": run["n_batches"] * (nvox * (1 + planes) + total) * 8 * run["cpu_workers"],
     }  # fmt: skip
     _need({k: tl[k] for k in want} == want, "effective.tallies sizes differ from the plan")
     _need(tl["lookups"] == doc["provenance"]["data"]["lookups"],

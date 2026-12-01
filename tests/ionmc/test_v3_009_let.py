@@ -65,8 +65,8 @@ def _independent(table: Any, zp: int, ap: int, e_hi: float, cap: bool = True) ->
                 cnt = [int(x) for x in a["part_counts"][ip, it, ig, ic, j]]
                 fz, fa = int(a["chan_za"][ip, ic, 0]), int(a["chan_za"][ip, ic, 1])
                 pcs = [] if (fz, fa) == (0, 0) else [((fz, fa), 1)]
-                pcs += [(k, n) for k, n in zip(
-                    [(1, 1), (1, 2), (1, 3), (2, 3), (2, 4)], cnt[1:], strict=True) if n]  # fmt: skip
+                za5 = [(1, 1), (1, 2), (1, 3), (2, 3), (2, 4)]
+                pcs += [(k, n) for k, n in zip(za5, cnt[1:], strict=True) if n]
                 for (z, aa), n in pcs:
                     best[z, aa] = max(best.get((z, aa), 0), n)
                     sp = s0 * math.sqrt(aa * (aq - aa) / (aq - 1))
@@ -126,8 +126,15 @@ def test_path_terms_are_upper_bounds(world: Any, name: str, e_per_u: float) -> N
         el = elems[int(rng.integers(len(elems)))]
         try:
             ev = IE.sample_ion_event(
-                world.table, pr.z, pr.a, el, world.targets[el], e_hi, (0.0, 0.0, 1.0),
-                lambda _a, _s: float(rng.random()), IE.IonKinematics.from_sidecar(world.table.info),
+                world.table,
+                pr.z,
+                pr.a,
+                el,
+                world.targets[el],
+                e_hi,
+                (0.0, 0.0, 1.0),
+                lambda _a, _s: float(rng.random()),
+                IE.IonKinematics.from_sidecar(world.table.info),
                 world.mass,
             )
         except UnsupportedCombinationError:
@@ -154,7 +161,8 @@ def test_exothermic_bound_is_max_of_ehi_and_ehi_minus_qmin(world: Any) -> None:
     qs = [0.0]
     for zq, aq, frag, cnt in P.event_support(world.table, pr.z, pr.a):
         m = (IE.registry_mass_mev(*frag) if frag != (0, 0) else 0.0) + sum(
-            n * IE.registry_mass_mev(*pc) for pc, n in zip(IE.PIECES, cnt, strict=True))
+            n * IE.registry_mass_mev(*pc) for pc, n in zip(IE.PIECES, cnt, strict=True)
+        )
         qs.append(m - IE.registry_mass_mev(zq, aq))  # fmt: skip
     assert q == min(qs)
 
@@ -199,9 +207,7 @@ def test_forced_long_path_sets_path_bound_exceeded(
     eff = _tallied(world, monkeypatch, "carbon12", 200.0, 8, 4)
     ok = ref.run_reference(eff)
     assert ok.channels is not None and ok.channels.path_bound_exceeded == 0
-    forced = dataclasses.replace(
-        eff, channels=dataclasses.replace(eff.channels, path_bound_mm=1.0)
-    )
+    forced = dataclasses.replace(eff, channels=dataclasses.replace(eff.channels, path_bound_mm=1.0))
     raw = ref.run_reference(forced)
     assert raw.channels is not None and raw.channels.path_bound_exceeded > 0
 

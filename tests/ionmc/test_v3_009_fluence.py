@@ -43,7 +43,9 @@ def world() -> Any:
 C12 = species_by_name("carbon12").projectile
 
 
-def _config(world: Any, mp: pytest.MonkeyPatch, tallies: tuple[TallyRequest, ...], **run: Any) -> Any:
+def _config(
+    world: Any, mp: pytest.MonkeyPatch, tallies: tuple[TallyRequest, ...], **run: Any
+) -> Any:
     world.patch(mp)
     c = W.make_config("carbon12", 200.0, n=8)
     return dataclasses.replace(
@@ -64,19 +66,15 @@ def test_species_fluence_request_expands_z_slice() -> None:
         "carbon10", "carbon11")  # fmt: skip
 
 
-def test_species_fluence_sums_to_total_fluence(
-    world: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    slices = tuple(
-        z_slice_fluence_request(f"z{z}", "dose", z, C12, "all") for z in range(1, 7)
-    )
+def test_species_fluence_sums_to_total_fluence(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    slices = tuple(z_slice_fluence_request(f"z{z}", "dose", z, C12, "all") for z in range(1, 7))
     tal = (TallyRequest("flu", "dose", "fluence"), *slices)
     eff = cfg.validate(_config(world, monkeypatch, tal))
     raw = ref.run_reference(eff)
     assert raw.channels is not None and raw.channels.path_bound_exceeded == 0
     plan = eff.channels
     q = {x.name: x for x in plan.quantities}
-    scale = {i: float(2.0 ** -c.k) for i, c in enumerate(plan.channels)}
+    scale = {i: float(2.0**-c.k) for i, c in enumerate(plan.channels)}
     acc = raw.channels.acc.sum(axis=0).astype(np.float64)
 
     def vec(name: str) -> np.ndarray:

@@ -451,7 +451,7 @@ def _tally_capabilities(nuclear: bool = False) -> dict[str, Any]:
         "producible_by_source": {
             proj.name: [
                 {"species": n, "generation": g}
-                for n, g in sorted(producible(proj, nuclear=nuclear and proj.z == 1))
+                for n, g in sorted(producible(proj, nuclear=nuclear))
             ]
             for proj in (PROTON, *ION_PROJECTILES)
         },
@@ -555,14 +555,45 @@ def _proton_energy_domain() -> dict[str, Any]:
     }
 
 
+def _source_tallies(pairs: list[tuple[str, str]], ion: bool, nuclear: bool) -> dict[str, Any]:
+    """Per-source tally capability of a mode ([2026-12-01, V3-009 S6a fix 1]): for an ion source
+    with ``nuclear=True`` the accepted quantities are ``config.ION_NUCLEAR_TALLY_QUANTITIES`` (what
+    ``validate`` enforces and the CAP-1 sweep checks) and the others are listed as refused with the
+    contract rule; every other mode accepts every quantity."""
+    from ionmc.config import ION_NUCLEAR_TALLY_QUANTITIES
+    from ionmc.contract import run_combination_status
+
+    accepted = [
+        q for q in TALLY_QUANTITIES if not (ion and nuclear) or q in ION_NUCLEAR_TALLY_QUANTITIES
+    ]
+    entry: dict[str, Any] = {
+        "producible": [{"species": n, "generation": g} for n, g in pairs],
+        "quantities": accepted,
+        "note": (
+            "primary generation of the source species only; other species and "
+            "generation 'secondary' fail closed"
+            if not nuclear
+            else "primary and nuclear secondaries (protons, deuterons, nuclear_local)"
+            if not ion
+            else "primary and nuclear secondaries (every transported species, "
+            "species_transported == producible())"
+        ),
+    }
+    if ion and nuclear:
+        rule = run_combination_status(
+            "python", "float64", True, True, False, 1, ION_PROJECTILES[0], True
+        )[1]
+        entry["refused_quantities"] = {q: rule for q in TALLY_QUANTITIES if q not in accepted}
+    return entry
+
+
 def _species_capabilities(nuclear: bool = False) -> dict[str, Any]:
     """Per-species capability matrix, derived from the objects that enforce it
     (``ION_PROJECTILES``, ``ION_DOMAIN_MEV_PER_U``, ``producible``, ``validate``)."""
     out: dict[str, Any] = {}
-    channel_quantities = list(TALLY_QUANTITIES)
     for proj in (PROTON, *ION_PROJECTILES):
         ion = proj.z >= 2
-        pairs = sorted(producible(proj, nuclear=nuclear and not ion))
+        pairs = sorted(producible(proj, nuclear=nuclear))  # ion + nuclear: fragments included
         entry: dict[str, Any] = {
             "symbol": proj.symbol,
             "z": proj.z,
@@ -655,16 +686,7 @@ def _species_capabilities(nuclear: bool = False) -> dict[str, Any]:
                 if ion
                 else "tabulated (Bethe, NIST PSTAR) or analytic"
             ),
-            "tallies": {
-                "producible": [{"species": n, "generation": g} for n, g in pairs],
-                "quantities": channel_quantities,
-                "note": (
-                    "primary generation of the source species only; other species and "
-                    "generation 'secondary' fail closed"
-                    if not nuclear or ion
-                    else "primary and nuclear secondaries (protons, deuterons, nuclear_local)"
-                ),
-            },
+            "tallies": _source_tallies(pairs, ion=ion, nuclear=nuclear),
         }
         out[proj.name] = entry
     return out
@@ -679,9 +701,7 @@ def _species_roles(nuclear: bool = False) -> dict[str, list[str]]:
     sources = [PROTON, *ION_PROJECTILES]
     secondary: set[str] = set()
     for proj in sources:
-        secondary |= {
-            n for n, g in producible(proj, nuclear=nuclear and proj.z == 1) if g == "secondary"
-        }
+        secondary |= {n for n, g in producible(proj, nuclear=nuclear) if g == "secondary"}
     transported = {sp.name for sp in REGISTRY if sp.transported}
     return {
         "source": [p.name for p in sources],

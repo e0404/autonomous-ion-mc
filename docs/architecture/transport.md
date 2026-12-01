@@ -261,7 +261,7 @@ Each rule raises before any transport and nothing is clamped or substituted (tes
 
 * the projectile is neither exactly the canonical proton nor one of the ions alpha, carbon12,
   oxygen16 (all fields; projectile fields are validated when a `Projectile` is built; deuteron,
-  triton and He-3 fail closed); an ion source with `nuclear=True` outside the ion + nuclear model (python backend, registered model `bethe-ionmc-v2`, decision 0047; the tally modes other than `none` and LET/lookup tallies stay refused until V3-009 S6), with `e_cut_mev` other than its
+  triton and He-3 fail closed); an ion source with `nuclear=True` outside the ion + nuclear model (python backend, registered model `bethe-ionmc-v2`, decision 0047; pencil dose and fluence tallies are accepted (S6a); LET, lookup and spectrum tallies stay refused, rule `ion-nuclear-let-lookup-pending`, until S6b), with `e_cut_mev` other than its
   default, or with an energy outside its domain (see "Ion sources"); a stopping source that returns a table for another projectile or
   material than requested (the complete `Material` definition must be identical: composition,
   density, I and density-effect parameters); `nuclear=True` on a Warp backend; unknown model names;
@@ -476,8 +476,9 @@ enforce it). The ion stopping models are electromagnetic; nuclear interactions o
   default; see "End of range"), or locally with `end_of_range_model="point_v1"`.
 * **Nuclear interactions.** Supported on the python backend only: a proton source (decision 0041) and, since
   V3-009, an ion source with `nuclear=True` (ion + nuclear run: fragmentation and transported secondaries, registered
-  model `bethe-ionmc-v2`, decision 0047, schema 1.2). The tally modes other than `none` and the LET and lookup tallies
-  of an ion + nuclear run stay refused until V3-009 S6. Secondary protons and heavier Z = 1 secondaries are
+  model `bethe-ionmc-v2`, decision 0047, schema 1.2). Of the tallies of an ion + nuclear run,
+  pencil dose and fluence are accepted (S6a); LET, lookup and spectrum tallies stay refused (rule
+  `ion-nuclear-let-lookup-pending`) until S6b. Secondary protons and heavier Z = 1 secondaries are
   transported with electromagnetic physics only.
 * **Multiple scattering.** The model is `differential_moliere`; for z >= 2 the ion's `f_dM` is
   obtained through the exact-Omega mapping of the ion state to a proton-equivalent state

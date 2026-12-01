@@ -399,3 +399,92 @@ def test_species_slices_tier1_tamper_regressions(ion_bundle: Path, tmp_path: Pat
         b = _mutate_arrays(ion_bundle, tmp_path / f"t{n}", fn)
         with pytest.raises(ResultFormatError):
             load(b)
+
+
+def test_path_terms_provenance_tamper_regressions(patched: Any, tmp_path: Path) -> None:
+    """REVIEW-a35bd99d (2): path_terms_rule and path_terms are bound to the frozen rule id and to
+    the effective.tallies.bounds path_term keys."""
+    from ionmc.scoring import TallyRequest
+
+    cfg = W.make_config(n=16, e_per_u=200.0)
+    cfg = dataclasses.replace(cfg, tallies=(TallyRequest("d", "dose", "dose"),))
+    b = save(Simulation(cfg).run(), tmp_path / "pt")
+    load(b)  # control
+    species = sorted(_doc(b)["accounting"]["ion_nuclear"]["path_terms"])
+    assert species, "the run carries per-species path terms"
+    s0 = species[0]
+
+    def rule(d: dict[str, Any]) -> None:
+        d["accounting"]["ion_nuclear"]["path_terms_rule"] += "-x"
+
+    def acc_only(d: dict[str, Any]) -> None:
+        d["accounting"]["ion_nuclear"]["path_terms"][s0]["mpb_mm"] *= 1.5
+
+    def bound_only(d: dict[str, Any]) -> None:
+        d["effective"]["tallies"]["bounds"][f"path_term:{s0}:t_lab_max_mev"] *= 1.5
+
+    def added(d: dict[str, Any]) -> None:
+        d["accounting"]["ion_nuclear"]["path_terms"]["bogus"] = dict(
+            d["accounting"]["ion_nuclear"]["path_terms"][s0]
+        )
+
+    def removed(d: dict[str, Any]) -> None:
+        del d["accounting"]["ion_nuclear"]["path_terms"][s0]
+
+    def bad_n(d: dict[str, Any]) -> None:
+        d["accounting"]["ion_nuclear"]["path_terms"][s0]["n_max"] = -1
+
+    for i, fn in enumerate((rule, acc_only, bound_only, added, removed, bad_n)):
+        dst = tmp_path / f"pt{i}"
+        import shutil
+
+        shutil.copytree(b, dst)
+        _mutate(dst, fn)
+        with pytest.raises(ResultFormatError):
+            load(dst)
+
+
+def test_ion_nuclear_dose_and_species_fluence_save_reopen(patched: Any, tmp_path: Path) -> None:
+    """REVIEW-a35bd99d (1): an ion + nuclear run with a dose tally and a species fluence tally
+    (Z-slice request) reopens with the channels of the in-memory plan; a tampered species row, an
+    energy bound or the memory is refused."""
+    from ionmc.scoring import TallyRequest, z_slice_fluence_request
+    from ionmc.species import species_by_name
+
+    proj = species_by_name("carbon12").projectile
+    cfg = W.make_config(n=16, e_per_u=200.0)
+    cfg = dataclasses.replace(cfg, tallies=(
+        TallyRequest("d", "dose", "dose"),
+        z_slice_fluence_request("f2", "dose", 2, proj, "all"),
+    ))  # fmt: skip
+    res = Simulation(cfg).run()
+    b = save(res, tmp_path / "ds")
+    loaded = load(b)
+    mem = res.effective_config.channels
+    assert mem is not None
+    got = loaded.doc["effective"]["tallies"]
+    assert [c["species"] for c in got["channels"]] == [
+        [i for i, v in enumerate(c.species) if v] for c in mem.channels
+    ]
+    assert got["memory_bytes"] == mem.memory_bytes
+    assert any(len(c["species"]) > 2 for c in got["channels"])  # default rows hold fragment ids
+
+    def species(d: dict[str, Any]) -> None:
+        c = next(c for c in d["effective"]["tallies"]["channels"] if c["kind"] == "N")
+        c["species"] = c["species"][:-1]
+
+    def energy(d: dict[str, Any]) -> None:
+        bd = d["effective"]["tallies"]["bounds"]
+        bd["Q_min_mev"] = -1.0 - abs(bd["Q_min_mev"])  # a larger exothermic bound, E_bound stale
+
+    def memory(d: dict[str, Any]) -> None:
+        d["effective"]["tallies"]["memory_bytes"] -= 8
+
+    import shutil
+
+    for i, fn in enumerate((species, energy, memory)):
+        dst = tmp_path / f"dsx{i}"
+        shutil.copytree(b, dst)
+        _mutate(dst, fn)
+        with pytest.raises(ResultFormatError):
+            load(dst)

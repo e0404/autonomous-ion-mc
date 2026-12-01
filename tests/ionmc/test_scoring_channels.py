@@ -712,7 +712,7 @@ def test_capability_report_sections_agree(nuclear: bool) -> None:
         return {(e["species"], e["generation"]) for e in entries}
 
     for proj in sources:
-        expected = set(producible(proj, nuclear=nuclear and proj.z == 1))
+        expected = set(producible(proj, nuclear=nuclear))  # [2026-12-01, V3-009 S6a fix 1]
         assert pairs(t["producible_by_source"][proj.name]) == expected, proj.name
         assert pairs(cap["species_details"][proj.name]["tallies"]["producible"]) == expected
     # the top-level list is the proton scope, stated and cross-checked
@@ -728,8 +728,9 @@ def test_capability_report_sections_agree(nuclear: bool) -> None:
     assert set(roles["producible_secondary"]) == secondary & transported
     assert set(roles["producible_pseudo"]) == secondary - transported
     if nuclear:
-        assert set(roles["producible_secondary"]) == {"proton", "deuteron"}
-        assert roles["producible_pseudo"] == ["nuclear_local"]
+        # [2026-12-01, V3-009 S6a fix 1] the ion fragment secondaries are producible too
+        assert {"proton", "deuteron", "triton", "helium3"} <= set(roles["producible_secondary"])
+        assert "nuclear_local" in roles["producible_pseudo"]
         assert pairs(cap["nuclear"]["producible"]) == pairs(t["producible"])
         assert "secondary" in t["generations"]["accepted"]
     else:
