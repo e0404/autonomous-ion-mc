@@ -84,6 +84,10 @@ one place they are read from: counter fractions ``count / N`` and the energy fra
 reported but has no frozen bound (0047 section 7: counted, not refused)."""
 
 
+CONS5_EXACT_ZERO: tuple[str, ...] = ("queue_overflow", "genealogy_overflow")
+"""Counters that must be exactly 0 in every LV run (row CONS-5), read with ``CONS5_BOUNDS``."""
+
+
 def counters_summary(result: Any, n_histories: int) -> dict[str, Any]:
     """CONS-5 bookkeeping of an ion + nuclear run: ``result`` is a :class:`RawTransport` (or an
     object with a ``raw`` attribute holding one) and ``n_histories`` the number of histories N.
@@ -101,17 +105,20 @@ def counters_summary(result: Any, n_histories: int) -> dict[str, Any]:
         or "fragment_above_domain_energy" not in raw.tallies
     ):
         raise ValueError("counters_summary needs the counters of an ion + nuclear run")
-    counts = {k: int(raw.counters[k]) for k in keys}
+    counts = {k: int(raw.counters[k]) for k in (*CONS5_EXACT_ZERO, *keys)}
     fractions = {k: counts[k] / n_histories for k in keys}
     initial = float(raw.tallies["initial"])
     e_frac = float(raw.tallies["fragment_above_domain_energy"]) / initial if initial > 0 else 0.0
     fractions["fragment_above_domain_energy_fraction"] = e_frac
-    violations = sorted(k for k, b in CONS5_BOUNDS.items() if fractions[k] > b)
+    violations = sorted(
+        [k for k, b in CONS5_BOUNDS.items() if fractions[k] > b]
+        + [k for k in CONS5_EXACT_ZERO if counts[k] != 0]
+    )
     return {
         "n_histories": n_histories,
         "counts": counts,
         "fractions": fractions,
-        "bounds": dict(CONS5_BOUNDS),
+        "bounds": {**CONS5_BOUNDS, "exact_zero": list(CONS5_EXACT_ZERO)},
         "violations": violations,
         "within_bounds": not violations,
     }

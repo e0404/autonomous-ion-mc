@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from ionmc import config as cfg
-from ionmc.transport.run import CONS5_BOUNDS, counters_summary, run_transport
+from ionmc.transport.run import CONS5_BOUNDS, CONS5_EXACT_ZERO, counters_summary, run_transport
 
 
 def _load() -> Any:
@@ -44,9 +44,14 @@ def raw(world: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
 
 def test_summary_is_finite_and_within_bounds(raw: Any) -> None:
     s = counters_summary(raw, 16)
-    assert s["n_histories"] == 16 and s["bounds"] == CONS5_BOUNDS
+    assert s["n_histories"] == 16 and s["bounds"] == {
+        **CONS5_BOUNDS,
+        "exact_zero": list(CONS5_EXACT_ZERO),
+    }
     assert all(math.isfinite(v) and v >= 0 for v in s["fractions"].values())
     assert set(CONS5_BOUNDS) <= set(s["fractions"])
+    assert CONS5_EXACT_ZERO == ("queue_overflow", "genealogy_overflow")
+    assert all(s["counts"][k] == 0 for k in CONS5_EXACT_ZERO)
     assert s["within_bounds"] is True and s["violations"] == []
     assert counters_summary(type("R", (), {"raw": raw})(), 16) == s  # accepts a wrapper
 
@@ -64,3 +69,11 @@ def test_forced_counter_names_the_offending_key(raw: Any) -> None:
 def test_zero_histories_raises(raw: Any) -> None:
     with pytest.raises(ValueError, match="n_histories"):
         counters_summary(raw, 0)
+
+
+@pytest.mark.parametrize("name", ["queue_overflow", "genealogy_overflow"])
+def test_exact_zero_counters_are_violations(raw: Any, name: str) -> None:
+    bad = copy.deepcopy(raw)
+    bad.counters[name] = 1
+    s = counters_summary(bad, 16)
+    assert not s["within_bounds"] and s["violations"] == [name] and s["counts"][name] == 1

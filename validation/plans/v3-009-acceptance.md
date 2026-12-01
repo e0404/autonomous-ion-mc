@@ -659,13 +659,23 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   REVIEW-7f97b36b7279413a9ca7d88e1dbd2ee9 and local validation VAL-20261201-021741-223188. Review chain:
   REVIEW-4a5e0a62, REVIEW-3d9bd860, REVIEW-611384fd, REVIEW-a51edbd0 (all changes_required, fixed as S3b fix 2–5),
   REVIEW-7f97b36b (pass). Full suite: 5102 passed; the only non-passing cases are the environmental P1c cases. CI run at
-  036fd335: <pending, filled in the S4 execution record>.
+  036fd335: <pending, filled in the S4 execution record>. PR #97 merge state CLEAN at 036fd335 (checks passed); the exact CI record of
+  run 46559985148 is read after the S4 push.
 - 2026-12-01 (S4 execution record; bookkeeping closure, no new physics): (a) REG-2: the fixture needs no move
   (digests identical, verified in S3b). (b) CONS-5 in-memory accessor `counters_summary()` with the bounds of the CONS-5
   row: `queue_overflow` = 0 and `genealogy_overflow` = 0; `partition_failure`/N ≤ 1e-4; `generation_cap_overflow`/N ≤
   1e-3; `fragment_above_domain`/N ≤ 1e-4; `fragment_above_domain_energy` ≤ 1e-4 × `initial` (value reported); plus the
-  S3b rule `fragment_untabulated`/N ≤ 1e-4 (S3b execution record). The implemented values (worker report): the accessor `counters_summary(result, n_histories)` and `CONS5_BOUNDS` live in `src/ionmc/transport/run.py` (RawTransport carries no N, so N is an explicit argument; N ≤ 0 raises `ValueError`); the bounds are the frozen ones: `generation_cap_overflow`/N ≤ 1e-3, `fragment_above_domain`/N ≤ 1e-4, `fragment_untabulated`/N ≤ 1e-4, `partition_failure`/N ≤ 1e-4, `fragment_above_domain_energy`/`initial` ≤ 1e-4; `secondary_proton_above_250`/N is reported but has no frozen bound (0047 counts it, never refuses) and is not in `CONS5_BOUNDS`; `within_bounds` names the offending key. (c) The capability-text sentence "species_transported equals producible()" already holds
+  S3b rule `fragment_untabulated`/N ≤ 1e-4 (S3b execution record). The implemented values (worker report): the accessor `counters_summary(result, n_histories)` and `CONS5_BOUNDS` live in `src/ionmc/transport/run.py` (RawTransport carries no N, so N is an explicit argument; N ≤ 0 raises `ValueError`); the bounds are the frozen ones: `generation_cap_overflow`/N ≤ 1e-3, `fragment_above_domain`/N ≤ 1e-4, `fragment_untabulated`/N ≤ 1e-4, `partition_failure`/N ≤ 1e-4, `fragment_above_domain_energy`/`initial` ≤ 1e-4; `secondary_proton_above_250`/N is reported but has no frozen bound (0047 counts it, never refuses) and is not in `CONS5_BOUNDS`; `within_bounds` names the offending key. [S4 fix 1: plus the exact-zero checks `CONS5_EXACT_ZERO` = (`queue_overflow`,
+  `genealogy_overflow`), reported in `counts` and listed as violations] (c) The capability-text sentence "species_transported equals producible()" already holds
   (CAP-2, S3b). (d) The REVIEW-7f97b36b minor finding (Philox padding wording) is fixed in S4 (0047 §10 marker: 290
   blocks, last production block nc + 288, one block padding). Tests: `tests/ionmc/test_v3_009_counters.py` (a synthetic 12C run within bounds; a forced counter above a bound gives `within_bounds` False naming the key; N = 0 raises); the regression `test_event_block_reservation_is_tight_and_disjoint` drives the 64-slot maximum (maximum touched block nc + 288; the 290-block reservation pads one block; docstring corrected, the REVIEW-7f97b36b minor). Logged runs s4-counters: LV 48 passed; CI-like 45 passed, 3 skipped; 14 hooks; mypy clean. CONS-5 row marked "accessor implemented (S4); LV evaluation in S7".
+- 2026-12-01 (S4 fix 1, review REVIEW-c74ec20fa0cf4c3f84435cb5940f97fd on 7182d1f2): (1) important:
+  `counters_summary()` checked only the ion-nuclear counters, while the frozen CONS-5 row also requires `queue_overflow`
+  = 0 and `genealogy_overflow` = 0 (`COUNTER_NAMES`). Fixed by an exact-zero section `CONS5_EXACT_ZERO` =
+  (`queue_overflow`, `genealogy_overflow`) in `src/ionmc/transport/run.py`, read from the same place as `CONS5_BOUNDS`,
+  reported in `counts`, with violations listed and `bounds` gaining an "exact_zero" entry; regressions force each
+  overflow to 1, giving `within_bounds` False naming the key. (2) minor: the docstring of
+  `test_event_block_reservation_is_tight_and_disjoint` is corrected (maximum touched block nc + 288; nc + 289 is
+  intentional padding). Tests: logged runs s4-fix1 (LV tier with cache: 30 passed; CI-like: 28 passed, 2 skipped).
 
 Not a clinical claim.

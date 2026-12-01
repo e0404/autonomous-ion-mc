@@ -444,8 +444,9 @@ def test_event_block_reservation_is_tight_and_disjoint(
     world: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """17 momentum attempts (redraw_max 16 + 1) all infeasible: every Philox block the event
-    touches lies in [nc, nc + ION_EVENT_BLOCKS), the last one is touched, and the next candidate
-    of the particle (at nc + ION_EVENT_BLOCKS) touches a disjoint set."""
+    touches lies in [nc, nc + ION_EVENT_BLOCKS), the maximum touched block is nc + 288 (nc + 289
+    is the intentional padding), and the next candidate of the particle (at nc + ION_EVENT_BLOCKS)
+    touches a disjoint set."""
     from types import SimpleNamespace
 
     eff = _eff(world, monkeypatch, proj="carbon12", n=64, e_per_u=250.0)
