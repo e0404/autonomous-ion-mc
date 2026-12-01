@@ -438,3 +438,50 @@ def test_full_table_never_leaves_a_fragment_untabulated() -> None:
         c = dataclasses.replace(c, physics=dataclasses.replace(c.physics, nuclear_table_id=tid))
         raw = ref.run_reference(cfg.validate(c))
         assert raw.counters["fragment_untabulated"] == 0, proj
+
+
+def test_event_block_reservation_is_tight_and_disjoint(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """17 momentum attempts (redraw_max 16 + 1) all infeasible: every Philox block the event
+    touches lies in [nc, nc + ION_EVENT_BLOCKS), the last one is touched, and the next candidate
+    of the particle (at nc + ION_EVENT_BLOCKS) touches a disjoint set."""
+    from types import SimpleNamespace
+
+    eff = _eff(world, monkeypatch, proj="carbon12", n=64, e_per_u=250.0)
+    assert ref.ION_EVENT_BLOCKS == 1 + (eff.ion_nuclear.kin.redraw_max + 1) * 17
+    log: list[tuple[int, int, int]] = []
+    real_u = ref._Reference._nuc_u
+
+    def spy(self: Any, h: int, gid: int, block: int) -> Any:
+        log.append((h, gid, block))
+        return real_u(self, h, gid, block)
+
+    events: list[tuple[int, int, int, set[int]]] = []
+
+    def failing(
+        table: Any, z: int, a: int, elem: Any, tgt: Any, t: Any, d: Any, uni: Any, kin: Any
+    ) -> Any:
+        mark = len(log)
+        uni(0, 0)
+        h, gid, nc = log[mark]
+        for att in range(1, kin.redraw_max + 2):
+            for slot in range(4 * 16 + 4):
+                uni(att, slot)
+        events.append((h, gid, nc, {b for hh, g, b in log[mark:] if (hh, g) == (h, gid)}))
+        return SimpleNamespace(status="partition_failure")
+
+    monkeypatch.setattr(ref._Reference, "_nuc_u", spy)
+    monkeypatch.setattr(IE, "sample_ion_event", failing)
+    ref._Reference(eff).run_range(0, 64)
+    assert events
+    for _h, _g, nc, blocks in events:
+        assert blocks <= set(range(nc, nc + ref.ION_EVENT_BLOCKS))
+        assert max(blocks) == nc + ref.ION_EVENT_BLOCKS - 1
+    by_p: dict[tuple[int, int], list[tuple[int, set[int]]]] = {}
+    for h, g, nc, blocks in events:
+        by_p.setdefault((h, g), []).append((nc, blocks))
+    nxt = [(a, b) for v in by_p.values() for a, b in zip(v, v[1:], strict=False)]
+    assert nxt, "no particle had two candidates"
+    for (nc1, b1), (nc2, b2) in nxt:
+        assert nc2 >= nc1 + ref.ION_EVENT_BLOCKS and not (b1 & b2)

@@ -643,5 +643,17 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   same error on a host without a CUDA device (no not-evaluated cells; `validate` is a pre-transport check). Trace on/off
   gives an identical (declared, rule) pair for every ion + nuclear cell; both LS variants are refused with ion +
   nuclear. Logged runs s3b-fix4: LV 190 passed (85 s); CI-like 187 passed, 3 skipped (57 s). No src change.
+- 2026-12-01 (S3b fix 5, review REVIEW-a51edbd0be984efc9ae73b110062ae0b on 2ada4489): finding: in
+  `src/ionmc/transport/reference.py` the ion-event Philox reservation `ION_EVENT_BLOCKS` was 1 + 16·17 = 273, while the
+  17 momentum attempts (redraw_max 16 + 1) span blocks nc … nc + 289, so after a `partition_failure` the next nuclear
+  candidate's blocks overlapped attempt 17's (RNG independence violated in the accepted, bounded `partition_failure`
+  path). Fix: `ION_EVENT_ATTEMPTS` = 17, `ION_EVENT_BLOCKS` = 1 + 17·17 = 290; regression
+  `test_event_block_reservation_is_tight_and_disjoint` (the constant equals 1 + (kin.redraw_max + 1)·17 from the loaded
+  table's kinematics; the uni callback is driven over every attempt and slot by patching `sample_ion_event`; touched
+  blocks lie in [nc, nc + 290), the last block nc + 289 is touched, and the next candidate is disjoint). No ion +
+  nuclear digest is frozen anywhere; REG-1/REG-2 and `test_v3_008_rows_ci` are unchanged (nuclear-off runs draw nothing
+  new). Logged runs s3b-fix5: LV 255 passed, 3 skipped; CI-like 252 passed, 6 skipped. The S3a records are unaffected:
+  reference.py is not a bound module, and each record binds the tree at its `computed_at_head` commit. Decision 0047
+  states no per-event block count and is unchanged.
 
 Not a clinical claim.
