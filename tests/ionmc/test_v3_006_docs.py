@@ -366,3 +366,21 @@ def test_doc1_no_stale_counter_or_nuclear_claims() -> None:
     gs = _page("getting-started/index.md")
     for name in ("generation_cap_overflow", "fragment_untabulated", "report-only"):
         assert name in gs, name
+
+
+def test_doc1_cons5_coverage_matches_run_constants() -> None:
+    from ionmc.transport import run
+
+    text = _page("getting-started/index.md")
+    start = text.index("`counters_summary()`")
+    para = text[start : text.index("\n\n", start)].replace("\n", " ")
+    bounded = [k for k in run.CONS5_BOUNDS if not k.endswith("_fraction")]
+    for key in (*bounded, *run.CONS5_EXACT_ZERO, "fragment_above_domain_energy"):
+        assert f"`{key}`" in para, key
+    assert "`secondary_proton_above_250` is counted and reported with no frozen bound" in para
+    assert "`mcs_table_bracket_miss` is outside CONS-5" in para
+    assert "bounds the count fractions of exactly" in para
+    assert (
+        "secondary_proton_above_250"
+        not in para.split("bounds the count fractions of exactly")[1].split("bounds the")[0]
+    )

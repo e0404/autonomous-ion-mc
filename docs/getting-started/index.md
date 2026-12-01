@@ -101,8 +101,12 @@ where the energy went and whether any transport limit was hit. A nonzero hard-li
 conditional counters, `mcs_mapping_failure`, and the channel counters `lookup_out_of_domain` and
 `path_bound_exceeded`) invalidates the result and raises `TransportLimitError` unless `allow_invalid_result` is set.
 The ion + nuclear counters `generation_cap_overflow`, `fragment_above_domain`, `secondary_proton_above_250`,
-`partition_failure` and `fragment_untabulated` (and `mcs_table_bracket_miss`) are report-only: they never raise and
-never invalidate a result; the CONS-5 bounds on them are checked by `counters_summary` in the LV tier. `nuclear` has
+`partition_failure` and `fragment_untabulated` never raise and never invalidate a result; `mcs_table_bracket_miss` is
+likewise report-only. In the LV tier `counters_summary()` (row CONS-5) bounds the count fractions of exactly
+`generation_cap_overflow`, `fragment_above_domain`, `fragment_untabulated` and `partition_failure`, bounds the
+`fragment_above_domain_energy` fraction, and requires `queue_overflow` and `genealogy_overflow` to be zero.
+`secondary_proton_above_250` is counted and reported with no frozen bound, and `mcs_table_bracket_miss` is outside
+CONS-5. `nuclear` has
 no default; `nuclear=True` is supported on the python backend for protons (decision 0041) and for ions
 (V3-009, decision 0047) and is refused on a Warp backend. See [transport engine](../architecture/transport.md) and
 [EM transport](../physics/em-transport.md).

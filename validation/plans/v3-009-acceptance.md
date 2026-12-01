@@ -771,9 +771,17 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
 - 2026-12-01 (S5b fix 3, review REVIEW-c46adfa84b20414fb0f2de8af63147db on 902527e1; one finding):
   `docs/getting-started/index.md` (~98) still claimed that every nonzero counter raises `TransportLimitError` and that
   nuclear=True is rejected until nuclear interactions exist. Rewritten: the python backend supports proton and ion +
-  nuclear runs with the required table; the ion-nuclear counters are report-only under the CONS-5 bounds; the hard-limit
+  nuclear runs with the required table; the ion-nuclear counters are report-only [corrected by S5b fix 4: `CONS5_BOUNDS` covers `generation_cap_overflow`, `fragment_above_domain`, `fragment_untabulated`, `partition_failure` (count fractions) and the `fragment_above_domain_energy` fraction; `CONS5_EXACT_ZERO` covers `queue_overflow` and `genealogy_overflow`; `secondary_proton_above_250` is reported with no frozen bound; `mcs_table_bracket_miss` is report-only and outside CONS-5]; the hard-limit
   counters keep `TransportLimitError`. Negative docs assertions were added for the stale phrases. logged run s5b-docs3 (260 passed, 2 skipped); report-only counters verified in code: generation_cap_overflow,
   fragment_above_domain, secondary_proton_above_250, partition_failure, fragment_untabulated, mcs_table_bracket_miss;
   the hard-limit counters keep TransportLimitError unless allow_invalid_result is set.
+- 2026-12-01 (S5b fix 4, review REVIEW-0952a7815a20411bb88d9466d7790d55 on 86f269c4; one finding): the S5b fix 3
+  sentence (in `docs/getting-started/index.md` and this plan) listed the report-only counters as bounded by CONS-5,
+  which overstates coverage. Fixed: the docs sentence is corrected (`CONS5_BOUNDS`: four count fractions plus the
+  above-domain energy fraction; `CONS5_EXACT_ZERO`: `queue_overflow`, `genealogy_overflow`; `secondary_proton_above_250`
+  reported without a frozen bound; `mcs_table_bracket_miss` report-only, outside CONS-5), and the docs assertion is
+  derived from `CONS5_BOUNDS`/`CONS5_EXACT_ZERO`; the S5b fix 3 entry carries a bracketed correction. logged runs s5b-docs4 and s5b-docs4-final (36 passed; test_v3_006_docs.py 31 passed after a
+  ruff-format fix); the docs assertion test_doc1_cons5_coverage_matches_run_constants derives the bounded keys from
+  run.CONS5_BOUNDS and CONS5_EXACT_ZERO.
 
 Not a clinical claim.
