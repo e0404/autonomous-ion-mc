@@ -661,7 +661,12 @@ def test_capability_report_is_species_aware() -> None:
     for s in REGISTRY:
         if s.transported:
             assert (s.name in det) != (s.name in unsupported), s.name
-    assert unsupported == {"deuteron", "triton", "helium3"}
+    # [2026-12-01, V3-009 S6a fix 2] every registry species with a projectile that is no source
+    assert (
+        unsupported
+        == {s.name for s in REGISTRY if s.projectile is not None and s.name not in det}
+        >= {"deuteron", "triton", "helium3"}
+    )
     assert det["proton"]["energy_domain"]["unit"].startswith("MeV")
     assert "supported" in det["proton"]["nuclear"]
     for proj in ION_PROJECTILES:
@@ -723,30 +728,43 @@ def test_capability_report_sections_agree(nuclear: bool) -> None:
         n for proj in sources for n, g in pairs(t["producible_by_source"][proj.name])
         if g == "secondary"
     }  # fmt: skip
-    transported = {sp.name for sp in REGISTRY if sp.transported}
+    # [2026-12-01, V3-009 S6a fix 2] roles follow the projectile (pseudo-species: none), not the
+    # static transported flag; the fragment nuclides are transported secondaries of an ion source
+    with_projectile = {sp.name for sp in REGISTRY if sp.projectile is not None}
     roles = cap["species_roles"]
-    assert set(roles["producible_secondary"]) == secondary & transported
-    assert set(roles["producible_pseudo"]) == secondary - transported
+    assert set(roles["producible_secondary"]) == secondary & with_projectile
+    assert set(roles["producible_pseudo"]) == secondary - with_projectile
+    for proj in sources:
+        want = {n for n, g in pairs(t["producible_by_source"][proj.name]) if g == "secondary"}
+        assert set(roles["secondary_by_source"][proj.name]) == want & with_projectile
     if nuclear:
-        # [2026-12-01, V3-009 S6a fix 1] the ion fragment secondaries are producible too
         assert {"proton", "deuteron", "triton", "helium3"} <= set(roles["producible_secondary"])
-        assert "nuclear_local" in roles["producible_pseudo"]
+        assert roles["producible_pseudo"] == ["nuclear_local"]
         assert pairs(cap["nuclear"]["producible"]) == pairs(t["producible"])
+        for proj in sources:
+            assert cap["nuclear"]["secondaries_by_source"][proj.name] == sorted(
+                roles["secondary_by_source"][proj.name] + ["nuclear_local"]
+            )
+        by = roles["secondary_by_source"]
+        assert {"boron11", "lithium7"} <= set(by["carbon12"])
+        assert "helium3" in by["alpha"] and "boron11" not in by["alpha"]
+        assert "oxygen16" not in by["carbon12"] and by["proton"] == ["proton", "deuteron"]
         assert "secondary" in t["generations"]["accepted"]
     else:
         assert roles["producible_secondary"] == roles["producible_pseudo"] == []
+        assert all(v == [] for v in roles["secondary_by_source"].values())
         assert "nuclear" not in cap and t["generations"]["rejected"] == ["secondary"]
-    # unsupported species: every transported non-source species, and its secondary status is
-    # the one of species_roles (deuteron is producible with nuclear=True, never unproducible)
+    # unsupported species: every non-source species with a projectile, its secondary status is
+    # the one of species_roles
     unsupported = {u["species"]: u for u in cap["unsupported_species"]}
-    assert set(unsupported) == transported - set(names) == {"deuteron", "triton", "helium3"}
+    assert set(unsupported) == with_projectile - set(names)
+    assert {"deuteron", "triton", "helium3", "boron11", "lithium7"} <= set(unsupported)
     for name, u in unsupported.items():
         assert u["as_source"].startswith("not supported")
         producible_here = name in roles["producible_secondary"]
         assert u["as_secondary"].startswith("producible" if producible_here else "not producible")
-    assert unsupported["deuteron"]["as_secondary"].startswith(
-        "producible" if nuclear else "not producible"
-    )
+    if nuclear:
+        assert "carbon12" in unsupported["boron11"]["as_secondary"]
     json.dumps(cap)
 
 

@@ -118,3 +118,86 @@ V2_SPECIES = (
 REGISTERED_SOURCE_CLASS = {V2_MODEL_ID: "BetheStoppingSource"}
 REGISTERED_E_MAX_PER_U = {V2_MODEL_ID: dict.fromkeys(V2_SPECIES, 500.0)}
 REGISTERED_MATERIAL_RULE = {V2_MODEL_ID: "any"}
+
+
+# [2026-12-01, V3-009 S6a fix 2 (REVIEW-98b086d2)] Engine definitions frozen for the 1.2 reader, so
+# that the tier-1 derivations never depend on the mutable live registry or rule constants. A change
+# of the live values (tests/ionmc/test_v3_009_schema12.py drift test) needs a schema 1.3 decision.
+#: rule id of the per-species path terms of the ion + nuclear block
+PATH_TERMS_RULE = "ion-nuclear-path-terms-v1"
+#: species name -> id of the 1.2 registry (ids 0..30 ions, 64 the pseudo-species nuclear_local)
+SPECIES_IDS: dict[str, int] = {
+    "proton": 0,
+    "deuteron": 1,
+    "triton": 2,
+    "helium3": 3,
+    "alpha": 4,
+    "carbon12": 5,
+    "oxygen16": 6,
+    "lithium6": 7,
+    "lithium7": 8,
+    "lithium8": 9,
+    "lithium9": 10,
+    "beryllium7": 11,
+    "beryllium9": 12,
+    "beryllium10": 13,
+    "beryllium11": 14,
+    "beryllium12": 15,
+    "boron10": 16,
+    "boron11": 17,
+    "boron12": 18,
+    "boron13": 19,
+    "carbon10": 20,
+    "carbon11": 21,
+    "carbon13": 22,
+    "carbon14": 23,
+    "nitrogen12": 24,
+    "nitrogen13": 25,
+    "nitrogen14": 26,
+    "nitrogen15": 27,
+    "oxygen13": 28,
+    "oxygen14": 29,
+    "oxygen15": 30,
+    "nuclear_local": 64,
+}
+N_SPECIES_SLOTS = 65  # channel species-row width
+TRANSPORTED_IDS = (0, 1, 2, 3, 4, 5, 6)  # the transported species of a run without fragments
+NUCLEAR_LOCAL_ID = 64
+#: ion + nuclear projectile -> the transported species ids (Z <= Z_P, A <= A_P, id order)
+ION_NUCLEAR_SPECIES_IDS: dict[str, tuple[int, ...]] = {
+    "alpha": (0, 1, 2, 3, 4),
+    "carbon12": (0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 20, 21),
+    "oxygen16": (
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+    ),
+}

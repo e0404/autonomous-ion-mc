@@ -260,3 +260,25 @@ def test_capability_report_tallies_equal_the_contract_accepted_set(
         assert len(entry["producible"]) > 1  # the fragment secondaries are reported
     else:
         assert "refused_quantities" not in entry and accepted == list(TALLY_QUANTITIES)
+
+
+def test_capability_report_fragment_roles_follow_the_producible_matrix() -> None:
+    """[2026-12-01, V3-009 S6a fix 2] (Codex REVIEW-98b086d2) Fragment nuclides are listed as
+    transported secondaries of an ion + nuclear source (derived from producible), never as
+    pseudo-species; nuclear off lists none."""
+    import ionmc
+    from ionmc.species import REGISTRY, producible, species_by_name
+
+    on, off = ionmc.capabilities(nuclear=True), ionmc.capabilities()
+    for proj in ("alpha", "carbon12", "oxygen16"):
+        sp = species_by_name(proj).projectile
+        assert sp is not None
+        want = {n for n, g in producible(sp, nuclear=True) if g == "secondary"}
+        listed = set(on["species_roles"]["secondary_by_source"][proj])
+        assert listed == {n for n in want if species_by_name(n).projectile is not None}
+        assert set(on["nuclear"]["secondaries_by_source"][proj]) == want
+        assert off["species_roles"]["secondary_by_source"][proj] == []
+    assert "helium3" in on["species_roles"]["secondary_by_source"]["alpha"]
+    assert {"boron11", "lithium7"} <= set(on["species_roles"]["secondary_by_source"]["carbon12"])
+    pseudo = {s.name for s in REGISTRY if s.projectile is None}
+    assert set(on["species_roles"]["producible_pseudo"]) <= pseudo == {"nuclear_local"}

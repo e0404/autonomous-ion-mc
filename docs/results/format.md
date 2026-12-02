@@ -412,7 +412,7 @@ unchanged). The writer emits `1.2` for every run; a pencil or beamlet run that i
 the keys below. A reader accepts `1.0`, `1.1` and `1.2`; a `1.0` or `1.1` document carrying a `1.2` key is refused.
 The constants of this section are those of the frozen module `ionmc._result_schema_1_2`; the test
 `tests/ionmc/test_v3_006_docs.py` checks the page against them. Ion + nuclear runs are python-backend only, and the
-tally subset of V3-009 S6a applies: pencil dose and fluence tallies are accepted on the python backend (V3-009 S6a); LET, full/lookup and spectrum tallies stay refused (rule `ion-nuclear-let-lookup-pending`) until S6b; beamlets with tallies are refused (rule `beamlet-tallies`) (the species
+tally subset of V3-009 S6a applies: pencil edep, dose and fluence tallies are accepted on the python backend (V3-009 S6a); LET, full/lookup and spectrum tallies stay refused (rule `ion-nuclear-let-lookup-pending`) until S6b; beamlets with tallies are refused (rule `beamlet-tallies`) (the species
 dose slices below are always scored). The default stopping model of an ion + nuclear run is derived (rule
 `ion-nuclear-v2-default`): requested `bethe-ionmc-v1`, effective `bethe-ionmc-v2`.
 

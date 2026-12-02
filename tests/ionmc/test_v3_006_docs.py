@@ -355,9 +355,33 @@ def test_doc1_ion_nuclear_tally_subset_documented() -> None:
         text = path.read_text(encoding="utf-8")
         assert "modes other than `none`" not in text, str(path)
         assert "refused until V3-009\nS6" not in text and "refused until V3-009 S6)" not in text
+    from ionmc.config import ION_NUCLEAR_TALLY_QUANTITIES as ACC
+    from ionmc.config import ION_PROJECTILES
+    from ionmc.species import producible
+
+    quantities = ", ".join(
+        f"{q}" for q in ("edep", "dose", "fluence") if q in ACC
+    )  # the accepted set, in the documented order
+    assert set(quantities.split(", ")) == set(ACC)
+    sentence = "pencil edep, dose and fluence tallies are accepted on the python backend"
+    assert quantities == "edep, dose, fluence"
+    for page in (
+        "results/format.md",
+        "workflow.md",
+        "architecture/transport.md",
+        "configuration/index.md",
+    ):
+        assert "pencil edep, dose and fluence" in _page(page), page
     fmt = _page("results/format.md")
-    assert "pencil dose and fluence tallies are accepted on the python backend" in fmt
+    assert sentence in fmt
     assert "`ion-nuclear-let-lookup-pending`" in fmt and "`beamlet-tallies`" in fmt
+    transport = _page("architecture/transport.md")
+    sample = {"carbon12": ("boron11", "lithium7"), "alpha": ("helium3",)}
+    for proj in ION_PROJECTILES:
+        names = {n for n, g in producible(proj, nuclear=True) if g == "secondary"}
+        for n in sample.get(proj.name, ()):
+            assert n in names and n.rstrip("0123456789") in transport
+    assert "secondary_by_source" in transport and "nuclear_local" in transport
 
 
 def test_doc1_configuration_names_ion_nuclear_memory_multipliers() -> None:

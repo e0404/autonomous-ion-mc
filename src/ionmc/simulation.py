@@ -511,15 +511,22 @@ E_CUT_DEUTERON_DEFAULT_MEV = 4.0  # PhysicsOptions.e_cut_deuteron_mev (checked b
 def _nuclear_capabilities() -> dict[str, Any]:
     """The ``nuclear`` section of the capability report (only with ``nuclear=True``)."""
     pairs = sorted(producible(PROTON, nuclear=True))
+    by_source = {
+        proj.name: sorted(n for n, g in producible(proj, nuclear=True) if g == "secondary")
+        for proj in (PROTON, *ION_PROJECTILES)
+    }  # [2026-12-01, V3-009 S6a fix 2] source-aware: the fragments of an ion source included
     return {
         "backends": ["python"],
         "warp_backends": "not before V3-005B (rejected before transport)",
-        "source": "proton only; E0 + 6 sigma_E <= 250 MeV",
+        "source": "proton (E0 + 6 sigma_E <= 250 MeV) and, for ions, the ion + nuclear model "
+        "(python, bethe-ionmc-v2, decision 0047); 'producible' and 'secondaries' are the proton "
+        "scope, 'secondaries_by_source' the matrix of every source",
         "stopping": "analytic Bethe (deuteron table needed); 'nist-star' is rejected",
         "table": "derived nuclear-proton table by id (loaded, re-hashed, source pins checked)",
         "elements": "every element of every material needs an evaluated or surrogate entry",
         "producible": [{"species": n, "generation": g} for n, g in pairs],
         "secondaries": ["proton", "deuteron"],
+        "secondaries_by_source": by_source,
         "local_deposit": "nuclear_local (alpha, residual recoil; generation = parent + 1)",
         "deuteron_cutoff_mev_default": E_CUT_DEUTERON_DEFAULT_MEV,
         "max_particles_per_history": MAX_PARTICLES,
@@ -692,45 +699,62 @@ def _species_capabilities(nuclear: bool = False) -> dict[str, Any]:
     return out
 
 
-def _species_roles(nuclear: bool = False) -> dict[str, list[str]]:
+def _species_roles(nuclear: bool = False) -> dict[str, Any]:
     """The species by role (derived from ``ION_PROJECTILES``, ``producible`` and the registry):
-    ``source`` the primary source species; ``producible_secondary`` the transported species that
-    a source of the report's mode can produce as secondaries (generation >= 1; with
-    ``nuclear=True`` the nuclear secondaries of a proton source); ``producible_pseudo`` the
-    pseudo-species (local deposits, not transported) that can be produced."""
+    ``source`` the primary source species; ``producible_secondary`` the species with a projectile
+    that a source of the report's mode can produce as secondaries (generation 'secondary'; with
+    ``nuclear=True`` the nuclear secondaries of a proton source and the fragment nuclides of an ion
+    source: they are transported in that mode although the static ``Species.transported`` flag is
+    False); ``producible_pseudo`` the pseudo-species (no projectile: local deposits) that can be
+    produced; ``secondary_by_source`` the per-source secondary list [2026-12-01, V3-009 S6a fix 2].
+    """
     sources = [PROTON, *ION_PROJECTILES]
-    secondary: set[str] = set()
-    for proj in sources:
-        secondary |= {n for n, g in producible(proj, nuclear=nuclear) if g == "secondary"}
-    transported = {sp.name for sp in REGISTRY if sp.transported}
+    per = {
+        proj.name: {n for n, g in producible(proj, nuclear=nuclear) if g == "secondary"}
+        for proj in sources
+    }
+    secondary = set().union(*per.values())
     return {
         "source": [p.name for p in sources],
-        "producible_secondary": [sp.name for sp in REGISTRY if sp.name in secondary & transported],
-        "producible_pseudo": [
-            sp.name for sp in REGISTRY if sp.name in secondary and sp.name not in transported
+        "producible_secondary": [
+            sp.name for sp in REGISTRY if sp.name in secondary and sp.projectile is not None
         ],
+        "producible_pseudo": [
+            sp.name for sp in REGISTRY if sp.name in secondary and sp.projectile is None
+        ],
+        "secondary_by_source": {
+            n: [sp.name for sp in REGISTRY if sp.name in v and sp.projectile is not None]
+            for n, v in per.items()
+        },
     }
 
 
 def _unsupported_species(nuclear: bool = False) -> list[dict[str, str]]:
-    """Registry species with a transport path that are not supported as a primary source, with
-    their status as a producible secondary in the report's mode (``nuclear``): a species that a
-    proton source produces with ``nuclear=True`` (deuteron) is reported as producible there."""
+    """Registry species with a projectile that are not supported as a primary source, with their
+    status as a producible secondary in the report's mode (``nuclear``), derived from the
+    per-source matrix of ``_species_roles`` (deuteron from a proton source, the fragment nuclides
+    from the ion sources)."""
     supported = {PROTON.name, *(p.name for p in ION_PROJECTILES)}
-    secondary = set(_species_roles(nuclear)["producible_secondary"])
-    return [
-        {
-            "species": s.name,
-            "as_source": "not supported (fails closed)",
-            "as_secondary": (
-                "producible (nuclear secondary of a proton source, nuclear=True, decision 0041)"
-                if s.name in secondary
-                else "not producible (a request fails closed)"
-            ),
-        }
-        for s in REGISTRY
-        if s.transported and s.name not in supported
-    ]
+    by_source = _species_roles(nuclear)["secondary_by_source"]
+    out = []
+    for s in REGISTRY:
+        if s.projectile is None or s.name in supported:
+            continue
+        srcs = [n for n, v in by_source.items() if s.name in v]
+        out.append(
+            {
+                "species": s.name,
+                "as_source": "not supported (fails closed)",
+                "as_secondary": (
+                    "producible (nuclear secondary of "
+                    + ", ".join(srcs)
+                    + " sources, nuclear=True, decisions 0041/0047)"
+                    if srcs
+                    else "not producible (a request fails closed)"
+                ),
+            }
+        )
+    return out
 
 
 def capabilities(nuclear: bool = False) -> dict[str, Any]:

@@ -488,3 +488,50 @@ def test_ion_nuclear_dose_and_species_fluence_save_reopen(patched: Any, tmp_path
         _mutate(dst, fn)
         with pytest.raises(ResultFormatError):
             load(dst)
+
+
+def test_reader_uses_frozen_engine_definitions(
+    patched: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """REVIEW-98b086d2: tier 1 of the 1.2 reader reads only the frozen rule id and species rows;
+    drift of the live constant or registry neither breaks a valid bundle nor weakens the check."""
+    import shutil
+
+    from ionmc import species as sp
+    from ionmc.scoring import TallyRequest
+    from ionmc.transport import ion_path_terms as ipt
+
+    cfg = dataclasses.replace(W.make_config(n=16, e_per_u=200.0),
+                              tallies=(TallyRequest("d", "dose", "dose"),))  # fmt: skip
+    b = save(Simulation(cfg).run(), tmp_path / "fz")
+    load(b)
+    # (a) a drifted live rule id: the valid bundle loads, the tampered one is still refused
+    monkeypatch.setattr(ipt, "PATH_TERMS_RULE", "ion-nuclear-path-terms-v2")
+    load(b)
+    bad = tmp_path / "fz_bad"
+    shutil.copytree(b, bad)
+    _mutate(bad, lambda d: d["accounting"]["ion_nuclear"].__setitem__(
+        "path_terms_rule", "ion-nuclear-path-terms-v2"))  # fmt: skip
+    with pytest.raises(ResultFormatError):
+        load(bad)
+    # (b) an eligible fragment appended to the live registry: the frozen rows still apply
+    extra = dataclasses.replace(sp.REGISTRY[-2], name="lithium5x", id=31, transported=False)
+    monkeypatch.setattr(sp, "REGISTRY", (*sp.REGISTRY[:-1], extra, sp.REGISTRY[-1]))
+    load(b)
+
+
+def test_frozen_engine_definitions_equal_the_live_ones_today() -> None:
+    """Drift test (2026-12-01): a live change of the path-terms rule or of the species ids needs a
+    conscious schema 1.3 decision, not a silent change of what 1.2 means."""
+    from ionmc import species as sp
+    from ionmc.transport.ion_path_terms import PATH_TERMS_RULE
+
+    assert frozen12.PATH_TERMS_RULE == PATH_TERMS_RULE
+    assert frozen12.SPECIES_IDS == {s.name: s.id for s in sp.REGISTRY}
+    assert frozen12.TRANSPORTED_IDS == sp.transported_ids()
+    assert frozen12.NUCLEAR_LOCAL_ID == sp.species_by_name(sp.NUCLEAR_LOCAL).id
+    assert frozen12.N_SPECIES_SLOTS == sp.N_SPECIES_SLOTS
+    for n, ids in frozen12.ION_NUCLEAR_SPECIES_IDS.items():
+        prj = sp.species_by_name(n).projectile
+        assert prj is not None
+        assert ids == tuple(s.id for s in sp.ion_nuclear_species(prj))

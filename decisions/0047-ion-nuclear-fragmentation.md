@@ -281,21 +281,26 @@ backend: Z ≥ 2 fragments re-interact and Z = 1 secondaries are EM-only, with t
 (partial; f_s ≤ 1). New fail-closed rule: a Z ≥ 2 fragment species absent from the table is counted in
 `fragment_untabulated`, and its energy is dropped like an above-domain fragment, under the CONS-5 bound ≤ 1e-4·N (0 on
 the full table by construction). The ion-MCS mapping is built lazily per fragment species over the source E/A band +
-10 %; the LV-tier MCS-on test (12C at 200 MeV/u, 200 histories) passed in a logged local run, not yet bound by an
-exact-SHA validation record (evidence note below). Tallies and influence with ion + nuclear
-are refused fail-closed until S4/S5.
+10 %; the LV-tier MCS-on test (12C at 200 MeV/u, 200 histories) passed in a logged local run [2026-12-02, correction: bound by the
+signed local validation VAL-20261201-021741-223188 at 036fd335; evidence note below]. Tallies and influence with ion + nuclear
+were refused fail-closed at S3b. [2026-12-02, current state] On python, ion + nuclear pencil runs accept the
+tally quantities edep, dose and fluence (incl. species fluence; S6a) and beamlet runs accept influence (S5b); LET and
+lookup quantities are refused ("ion-nuclear-let-lookup-pending") until S6b; the spectrum quantity
+(`fluence_spectrum`) is refused under the same rule and stays refused in V3-009 (no frozen row needs it); beamlets
+with tallies stay refused ("beamlet-tallies", V3-007); pencil + influence stays refused.
 
 S3b evidence (corrected 2026-12-01, S3b fix 2, review REVIEW-4a5e0a62ab9e459b8c5525775ca9633c): the pytest tests in
 `tests/ionmc/test_v3_009_contract.py` and `tests/ionmc/test_v3_009_ion_transport.py`, plus the logged local runs on
 the tree committed as 339e0ba2 under telemetry/test-logs: 20261130T231041Z-s3b-tests2 (LV tier, 270 passed),
 20261130T231315Z-s3b-tests2-ci (CI-like, 263 passed) and 20261130T234732Z-v3009-s3b-fix1-full-ci-like (the full
 CI-equivalent suite, 5096 passed; the record-binding test failed by design before the regeneration in 9cce1d5f). CI
-run 46529536174 is the S3a evidence at the parent commit 373f5e80, not S3b evidence. The CI run at the pushed S3b SHA
-is to be recorded in the next Status entry after the push. The LV MCS-on run is the LV-tier test
+run 46529536174 is the S3a evidence at the parent commit 373f5e80, not S3b evidence. [2026-12-02] CI: run 46559985148 at
+036fd335 (first CI exposure of the S3b commits; PR #97 CLEAN) superseded by the green run 46569236148 at 66e63ea3.
+The LV MCS-on run is the LV-tier test
 `test_lv_mcs_on_carbon_with_fragments_runs_and_identity_closes` in `tests/ionmc/test_v3_009_ion_transport.py` (it
-skips in CI), executed in the logged run 20261130T231041Z-s3b-tests2 on that tree. No exact-SHA local-validation
-record exists for it yet; the S3b `record_local_validation` (suite name to be cited in the next Status entry) will
-bind it.
+skips in CI), executed in the logged run 20261130T231041Z-s3b-tests2 on that tree. [2026-12-02, dated correction] It is
+bound by the signed exact-SHA local validation VAL-20261201-021741-223188 at 036fd335 (S3b validation and push
+entry of the plan).
 
 ### 7. Stopping (D11): new model `bethe-ionmc-v2`
 
@@ -520,6 +525,10 @@ nuclides and selection with σ_eff are implemented (CAP-8, CAP-9 PASS).
     MeV/u against ≈ 136 mm for the primary alone), which coarsens the adaptive LET quanta. The precision floor holds
     at N = 3000, B = 10 for 16O 430 MeV/u (L quanta ≥ 2^-16 mm; an inflated bound is refused at validation); the bound
     is to be tightened in S6b/S7 if the LET quanta prove too coarse.
+15. Spectrum tallies (2026-12-02, orchestrator decision): the `fluence_spectrum` quantity is refused for ion + nuclear
+    runs in V3-009 (rule "ion-nuclear-spectrum-unsupported" from S6b), so the tally mode "full" stays refused for
+    ion + nuclear; no frozen row requires spectra (plan rows and this decision checked). A documented limitation, not
+    a pending item.
 
 ## Uncertainty
 

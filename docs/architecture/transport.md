@@ -261,7 +261,7 @@ Each rule raises before any transport and nothing is clamped or substituted (tes
 
 * the projectile is neither exactly the canonical proton nor one of the ions alpha, carbon12,
   oxygen16 (all fields; projectile fields are validated when a `Projectile` is built; deuteron,
-  triton and He-3 fail closed); an ion source with `nuclear=True` outside the ion + nuclear model (python backend, registered model `bethe-ionmc-v2`, decision 0047; pencil dose and fluence tallies are accepted (S6a); LET, lookup and spectrum tallies stay refused, rule `ion-nuclear-let-lookup-pending`, until S6b), with `e_cut_mev` other than its
+  triton and He-3 fail closed); an ion source with `nuclear=True` outside the ion + nuclear model (python backend, registered model `bethe-ionmc-v2`, decision 0047; pencil edep, dose and fluence tallies are accepted (S6a); LET, lookup and spectrum tallies stay refused, rule `ion-nuclear-let-lookup-pending`, until S6b), with `e_cut_mev` other than its
   default, or with an energy outside its domain (see "Ion sources"); a stopping source that returns a table for another projectile or
   material than requested (the complete `Material` definition must be identical: composition,
   density, I and density-effect parameters); `nuclear=True` on a Warp backend; unknown model names;
@@ -477,7 +477,7 @@ enforce it). The ion stopping models are electromagnetic; nuclear interactions o
 * **Nuclear interactions.** Supported on the python backend only: a proton source (decision 0041) and, since
   V3-009, an ion source with `nuclear=True` (ion + nuclear run: fragmentation and transported secondaries, registered
   model `bethe-ionmc-v2`, decision 0047, schema 1.2). Of the tallies of an ion + nuclear run,
-  pencil dose and fluence are accepted (S6a); LET, lookup and spectrum tallies stay refused (rule
+  pencil edep, dose and fluence are accepted (S6a); LET, lookup and spectrum tallies stay refused (rule
   `ion-nuclear-let-lookup-pending`) until S6b. Secondary protons and heavier Z = 1 secondaries are
   transported with electromagnetic physics only.
 * **Multiple scattering.** The model is `differential_moliere`; for z >= 2 the ion's `f_dM` is
@@ -507,12 +507,20 @@ enforce it). The ion stopping models are electromagnetic; nuclear interactions o
   `"bare_mixed"` are opt-in and recorded as requested and effective modes outside the table hash);
   NIST ASTAR serves alpha in water only; there is no NIST table for carbon12 and oxygen16.
 * **Tallies.** The scoring channels of decision 0040 are available for ions on the backends that implement them
-  (`CHANNEL_BACKENDS`); the producible species of an ion source is the source species at generation `primary`
-  only (another species or generation `secondary` fails closed).
+  (`CHANNEL_BACKENDS`). With `nuclear=False` the producible species of an ion source is the source species at
+  generation `primary` only (another species or generation `secondary` fails closed). With `nuclear=True` it is
+  `producible(projectile, nuclear=True)`: the primary and the secondaries of the table below (the report entry
+  `species_details[<source>]["tallies"]` lists them; `refused_quantities` lists the refused ones).
+* **Fragment secondaries.** Per source with `nuclear=True` (`capabilities(nuclear=True)["species_roles"]
+  ["secondary_by_source"]`, derived from `producible`; every one is transported in that mode, and `nuclear_local`
+  is the only pseudo-species, a species without a projectile): proton source: proton, deuteron; alpha: proton,
+  deuteron, triton, helium3; carbon12: proton, deuteron, triton, helium3, alpha, lithium6-9, beryllium7, 9-12,
+  boron10-12, carbon10 and carbon11; oxygen16: the same plus boron13, carbon12-14, nitrogen12-15 and oxygen13-15.
+  With `nuclear=False` no source lists a secondary.
 * **Species roles.** `capabilities()["species_roles"]` lists the primary source species and, per report mode,
-  the producible secondary species (`nuclear=True`: proton and deuteron from a proton source) and pseudo-species;
-  `unsupported_species` lists the transported registry species that are not a source (deuteron, triton,
-  helium3) with their status as a secondary in that mode (deuteron producible with `nuclear=True`). A test
+  the producible secondary species and pseudo-species (by the absence of a projectile, not by the static
+  `transported` flag); `unsupported_species` lists every registry species with a projectile that is not a source
+  with its status as a secondary in that mode (the sources that produce it with `nuclear=True`). A test
   checks that all sections agree for `nuclear` False and True.
 
 ## Nuclear interactions (decision 0041, python reference backend)

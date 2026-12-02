@@ -105,7 +105,7 @@ from ionmc.sources import (
     canonical_table_sha256,
     envelope_of,
 )
-from ionmc.species import ion_nuclear_species, producible, species_by_name
+from ionmc.species import producible, species_by_name
 from ionmc.transport.channels import (
     CLASS_LOCAL,
     CLASS_STEP,
@@ -113,7 +113,6 @@ from ionmc.transport.channels import (
     LOCAL_PIECE_COUNT_NAME,
     PIECE_COUNT_NAME,
     _generation_range,
-    _species_row,
     _spectrum_spec,
     fe_exponent,
 )
@@ -1728,9 +1727,7 @@ def _check_path_terms(doc: dict[str, Any], blk: dict[str, Any]) -> None:
     exactly the per-species ``{n_max, t_lab_max_mev, mpb_mm}`` of the
     ``path_term:<species>:<field>`` entries of ``effective.tallies.bounds`` (the species and every
     value bound by equality)."""
-    from ionmc.transport.ion_path_terms import PATH_TERMS_RULE
-
-    _need(blk["path_terms_rule"] == PATH_TERMS_RULE,
+    _need(blk["path_terms_rule"] == frozen12.PATH_TERMS_RULE,
           "accounting.ion_nuclear.path_terms_rule differs from the path-term rule")  # fmt: skip
     tl = doc["effective"]["tallies"]
     bounds = {} if tl is None else tl["bounds"]
@@ -2498,15 +2495,31 @@ def _derive_channel_plan(
 
 
 def _ion_species_ids(rq: Mapping[str, Any]) -> frozenset[int]:
-    """The species ids an ion + nuclear run transports (``IonCapacity.species_ids``: the registry
-    species with Z <= Z_P and A <= A_P, ``ion_nuclear_species``), derived from the requested block;
-    empty for every other run type. These are the fragment ids ``compile_channels`` adds to the
-    default and automatic species rows."""
+    """The species ids an ion + nuclear run transports (``IonCapacity.species_ids``), from the
+    frozen 1.2 table ``ION_NUCLEAR_SPECIES_IDS`` (never the live registry) by the requested
+    projectile; empty for every other run type. These are the fragment ids ``compile_channels``
+    adds to the default and automatic species rows."""
     pr = rq["source"]["projectile"]
-    prj = species_by_name(pr if isinstance(pr, str) else pr["name"]).projectile
-    if not (rq["physics"]["nuclear"] and prj is not None and prj.z >= 2):
+    name = pr if isinstance(pr, str) else pr["name"]
+    if not rq["physics"]["nuclear"]:
         return frozenset()
-    return frozenset(s.id for s in ion_nuclear_species(prj))
+    return frozenset(frozen12.ION_NUCLEAR_SPECIES_IDS.get(name, ()))
+
+
+def _frozen_species_row(
+    species: tuple[str, ...] | None, *, include_pseudo: bool, extra_ids: frozenset[int]
+) -> tuple[int, ...]:
+    """``channels._species_row`` on the frozen 1.2 species ids."""
+    row = [0] * frozen12.N_SPECIES_SLOTS
+    if species is None:
+        for i in (*frozen12.TRANSPORTED_IDS, *sorted(extra_ids)):
+            row[i] = 1
+        if include_pseudo:
+            row[frozen12.NUCLEAR_LOCAL_ID] = 1
+    else:
+        for n in species:
+            row[frozen12.SPECIES_IDS[n]] = 1
+    return tuple(row)
 
 
 def derive_channel_plan(
@@ -2526,8 +2539,8 @@ def derive_channel_plan(
 
     def get(kind: str, gi: int, cls: int, species: Any, gen: tuple[int, int], li: int = -1,
             sp: Any = None, pseudo: bool = False) -> tuple[Any, ...]:  # fmt: skip
-        row = _species_row(None if species is None else tuple(species), include_pseudo=pseudo,
-                           extra_ids=extra_ids)  # fmt: skip
+        row = _frozen_species_row(None if species is None else tuple(species),
+                                  include_pseudo=pseudo, extra_ids=extra_ids)  # fmt: skip
         key = (kind, gi, cls, row, gen, li, None if sp is None else (sp.edges, sp.log))
         specs.setdefault(key, {"kind": kind, "grid": gi, "class_mask": cls, "row": row,
                                "gen": gen, "li": li, "sp": sp})  # fmt: skip
