@@ -896,5 +896,10 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   required stopping id `bethe-ionmc-v2`, the generation cap, the 0047 path-term rule and capacity, the applicable
   cutoffs, a reference to the CONS-5 bounds), every value read from the place `validate` reads it; tests compare the
   ion block with the enforced setup, and the proton block stays unchanged. logged run s6a-cap3 (CI-like: 218 passed, 2 skipped; capability tests re-run after a line-length edit: 11 passed); the ion block nuclear.ion reads sources from config.ION_PROJECTILES, table_builder/table_schema from ion_build, stopping_model_required from stopping_models.BETHE_V2_ID, generation_cap from ion_path_terms, max_particles_per_history from channels.MAX_PARTICLES, path_terms_rule from ion_path_terms, the cutoff default from PhysicsOptions, cons5 bounds from transport.run; the proton fields carry a scope note.
+- 2026-12-02 (S6a validation and push): signed passing review REVIEW-98a2f6d156a940b5b24512a66f1d425f on 923edc3e;
+  local validation VAL-20261202-100132-DB8F25; pushed 923edc3e (62 commits ahead of develop). Review chain:
+  REVIEW-a35bd99d, REVIEW-98b086d2, REVIEW-7721bcac (changes_required, fixed as S6a fix 1–3), REVIEW-98a2f6d1 (pass).
+  CI at 923edc3e: pending (recorded in the next entry; the tests-job duration is to be compared with the 27.7 min of
+  the previous run).
 
 Not a clinical claim.

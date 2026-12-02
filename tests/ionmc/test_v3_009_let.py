@@ -226,3 +226,62 @@ def test_precision_floor_n3000_b10(world: Any, monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr("ionmc.transport.ion_path_terms.ion_nuclear_path_terms", inflated)
     with pytest.raises(UnsupportedCombinationError):
         _tallied(world, monkeypatch, "oxygen16", 430.0, 3000, 10)
+
+
+# --- S6b step 0: LET-3 regression fixture (produced by the code under test, not an independent
+# reference) ---
+
+_LET3_DIR = Path(__file__).resolve().parents[2] / "validation/results/nuclear/v3-009"
+
+
+def _let3_module() -> Any:
+    name = "v3009_let3_fixture"
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(name, _LET3_DIR / "let3_fixture.py")
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_let3_nuclear_off_bitwise_vs_fixture() -> None:
+    """LET-3: the nuclear-off ion LET channel arrays of the current tree are bitwise equal to the
+    committed fixture (regression guard, not an independent reference)."""
+    import json
+
+    mod = _let3_module()
+    rec = json.loads((_LET3_DIR / "let3-fixture.json").read_text())
+    assert "not an independent reference" in rec["note"]
+    assert [
+        (c["projectile"], c["e_per_u_mev"], c["n_histories"], c["seed"]) for c in rec["cases"]
+    ] == [tuple(c) for c in mod.CASES]
+    now = mod.compute_cases()
+    assert now == rec["cases"]
+    assert all(c["quantities"]["let_d"]["n_defined"] > 0 for c in now)
+
+
+@pytest.mark.skipif(not LV, reason="SHA binding verified in the LV tier (full-history clone)")
+def test_let3_fixture_bound_commit_is_reachable_and_blobs_match() -> None:
+    """LV tier: the bound commit is reachable, its ``src/ionmc`` tree equals the recorded tree and
+    every bound blob the recorded hash."""
+    import hashlib
+    import json
+    import subprocess
+
+    mod = _let3_module()
+    rec = json.loads((_LET3_DIR / "let3-fixture.json").read_text())
+    commit = rec["computed_at_head"]
+
+    def git(*a: str) -> bytes:
+        return subprocess.run(["git", *a], cwd=mod.REPO, check=True, capture_output=True).stdout
+
+    try:
+        tree = git("rev-parse", f"{commit}:src/ionmc").decode().strip()
+    except (subprocess.CalledProcessError, OSError):
+        pytest.fail(f"bound commit {commit} is unreachable in the LV-tier clone")
+    assert tree == rec["src_ionmc_tree"]
+    assert set(rec["bound_sha256"]) == set(mod.BOUND_MODULES)
+    for rel, sha in rec["bound_sha256"].items():
+        assert hashlib.sha256(git("show", f"{commit}:{rel}")).hexdigest() == sha, rel
