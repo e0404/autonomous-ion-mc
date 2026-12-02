@@ -889,5 +889,12 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   check live == frozen today, so a future change forces a conscious 1.3 decision. (3) minor: the docs understated the
   accepted set (edep, dose, fluence), and the transport page still said primary-only / p-d-only. Fixed: the exact sets
   are documented, with derived assertions. logged runs s6a-fix2 (LV tier: 373 passed, 1 skipped) and s6a-fix2-ci (367 passed, 7 skipped), s6a-cap2 (CI-like: 201 passed, 2 skipped); frozen in _result_schema_1_2: PATH_TERMS_RULE, the species name → id map, the transported ids, the nuclear_local id, the 65 slots and ION_NUCLEAR_SPECIES_IDS for alpha/carbon12/oxygen16; the capability report gains secondary_by_source and secondaries_by_source (carbon12 lists boron11 and lithium7, alpha lists helium3, nuclear-off none; 27 unsupported-species entries, was 3).
+- 2026-12-02 (S6a fix 3, review REVIEW-7721bcacafca47e2853fc99e31902788 on 0b5a3e08; one finding): important: the
+  shared nuclear capability block still described only the proton path (table "nuclear-proton", the
+  deuteron-specific cutoff, capacity citing 0041) although ion sources are in scope. Fixed in `src/ionmc/simulation.py`:
+  the block is per source class with explicit ion fields (table family nuclear-ion with the builder/schema constants,
+  required stopping id `bethe-ionmc-v2`, the generation cap, the 0047 path-term rule and capacity, the applicable
+  cutoffs, a reference to the CONS-5 bounds), every value read from the place `validate` reads it; tests compare the
+  ion block with the enforced setup, and the proton block stays unchanged. logged run s6a-cap3 (CI-like: 218 passed, 2 skipped; capability tests re-run after a line-length edit: 11 passed); the ion block nuclear.ion reads sources from config.ION_PROJECTILES, table_builder/table_schema from ion_build, stopping_model_required from stopping_models.BETHE_V2_ID, generation_cap from ion_path_terms, max_particles_per_history from channels.MAX_PARTICLES, path_terms_rule from ion_path_terms, the cutoff default from PhysicsOptions, cons5 bounds from transport.run; the proton fields carry a scope note.
 
 Not a clinical claim.

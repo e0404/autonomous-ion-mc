@@ -282,3 +282,48 @@ def test_capability_report_fragment_roles_follow_the_producible_matrix() -> None
     assert {"boron11", "lithium7"} <= set(on["species_roles"]["secondary_by_source"]["carbon12"])
     pseudo = {s.name for s in REGISTRY if s.projectile is None}
     assert set(on["species_roles"]["producible_pseudo"]) <= pseudo == {"nuclear_local"}
+
+
+@pytest.mark.parametrize("proj", ["alpha", "carbon12", "oxygen16"])
+def test_capability_ion_nuclear_block_equals_the_enforced_setup(proj: str) -> None:
+    """[2026-12-02, V3-009 S6a fix 3] (Codex REVIEW-7721bcac) The ion counterpart of the nuclear
+    capability fields states the enforced ion setup, never the proton table or decision 0041."""
+    import json
+
+    import ionmc
+    from ionmc.nuclear.ion_build import BUILDER_VERSION, SCHEMA
+    from ionmc.transport.channels import MAX_PARTICLES
+    from ionmc.transport.ion_path_terms import PATH_TERMS_RULE
+    from ionmc.transport.reference import ION_GENERATION_CAP
+
+    eff = _ok(proj=proj)
+    setup, summ = eff.ion_nuclear, eff.summary()["nuclear"]
+    blk = ionmc.capabilities(nuclear=True)["nuclear"]["ion"]
+    assert proj in blk["sources"]
+    assert (
+        blk["table_family"] == "nuclear-ion" and blk["table_schema"] == SCHEMA
+    )  # the synthetic sidecar carries none
+    assert blk["table_builder"] == BUILDER_VERSION
+    assert (
+        eff.requested.physics.selection.requested_id
+        == blk["stopping_model_required"]
+        == "bethe-ionmc-v2"
+    )
+    assert blk["generation_cap"] == ION_GENERATION_CAP
+    assert blk["max_particles_per_history"] == MAX_PARTICLES
+    assert blk["path_terms_rule"] == PATH_TERMS_RULE
+    for sid, cut in setup.e_cut_mev.items():  # the declared rule reproduces every enforced cutoff
+        assert cut == blk["cutoff_mev_per_u_default"] * setup.species[sid].a
+        assert summ["e_cut_mev"][str(sid)] == cut
+    assert set(blk["cons5_bounds"]) >= {"generation_cap_overflow", "partition_failure"}
+    text = json.dumps(blk)
+    assert "nuclear-proton" not in text and "0041" not in text
+
+
+def test_capability_proton_nuclear_fields_unchanged_beside_the_ion_block() -> None:
+    import ionmc
+
+    blk = ionmc.capabilities(nuclear=True)["nuclear"]
+    assert blk["table"].startswith("derived nuclear-proton table")
+    assert "decision 0041" in blk["capacity"] and blk["deuteron_cutoff_mev_default"] == 4.0
+    assert "proton source only" in blk["scope_of_the_fields_above"]

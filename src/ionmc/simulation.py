@@ -508,6 +508,41 @@ def _tally_capabilities(nuclear: bool = False) -> dict[str, Any]:
 E_CUT_DEUTERON_DEFAULT_MEV = 4.0  # PhysicsOptions.e_cut_deuteron_mev (checked by a test)
 
 
+def _ion_nuclear_capabilities() -> dict[str, Any]:
+    """The ion-source counterpart of the proton nuclear fields (decision 0047); every value is
+    read from the constant the validation or the engine reads it from."""
+    from ionmc.config import PhysicsOptions
+    from ionmc.nuclear.ion_build import BUILDER_VERSION, SCHEMA
+    from ionmc.physics.stopping_models import BETHE_V2_ID
+    from ionmc.transport.ion_path_terms import PATH_TERMS_RULE, generation_cap
+    from ionmc.transport.run import CONS5_BOUNDS, CONS5_EXACT_ZERO
+
+    return {
+        "sources": [p.name for p in ION_PROJECTILES],
+        "table_family": "nuclear-ion",
+        "table": "derived nuclear-ion table by id (NuclearIonTable: loaded, re-hashed, "
+        "source pins and qualification checked)",
+        "table_builder": BUILDER_VERSION,
+        "table_schema": SCHEMA,
+        "stopping_model_required": BETHE_V2_ID,
+        "stopping_model_rule": "ion-nuclear-v2-default (decision 0047 section 7)",
+        "generation_cap": generation_cap(),
+        "max_particles_per_history": MAX_PARTICLES,
+        "path_terms_rule": PATH_TERMS_RULE,
+        "capacity": "per-species path terms and the exothermic energy bound follow decision "
+        "0047 (rule 'path_terms_rule'); MAX_PARTICLES bounds the particles of one history",
+        "cutoff_rule": "e_cut_ion_mev_per_u x A per transported species (a secondary proton "
+        "therefore uses e_cut_ion_mev_per_u x 1)",
+        "cutoff_mev_per_u_default": PhysicsOptions.__dataclass_fields__[
+            "e_cut_ion_mev_per_u"
+        ].default,
+        "e_cut_mev_applies": "proton sources only; refused for an ion source unless default",
+        "cons5_bounds": dict(CONS5_BOUNDS),
+        "cons5_exact_zero": list(CONS5_EXACT_ZERO),
+        "cons5_reference": "row CONS-5 (validation plan v3-009; decision 0047 sections 5, 6, 9)",
+    }
+
+
 def _nuclear_capabilities() -> dict[str, Any]:
     """The ``nuclear`` section of the capability report (only with ``nuclear=True``)."""
     pairs = sorted(producible(PROTON, nuclear=True))
@@ -531,6 +566,8 @@ def _nuclear_capabilities() -> dict[str, Any]:
         "deuteron_cutoff_mev_default": E_CUT_DEUTERON_DEFAULT_MEV,
         "max_particles_per_history": MAX_PARTICLES,
         "capacity": "B_L and the E bound follow decision 0041 section 5 (amended 2026-10-08)",
+        "scope_of_the_fields_above": "proton source only (decision 0041); ion sources: see 'ion'",
+        "ion": _ion_nuclear_capabilities(),
     }
 
 
