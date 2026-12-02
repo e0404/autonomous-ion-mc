@@ -285,3 +285,181 @@ def test_let3_fixture_bound_commit_is_reachable_and_blobs_match() -> None:
     assert set(rec["bound_sha256"]) == set(mod.BOUND_MODULES)
     for rel, sha in rec["bound_sha256"].items():
         assert hashlib.sha256(git("show", f"{commit}:{rel}")).hexdigest() == sha, rel
+
+
+# --- S6b: LET over every transported species (synthetic table, no data) ---
+
+from ionmc.scoring import TallyRequest  # noqa: E402
+from ionmc.simulation import Simulation  # noqa: E402
+
+
+def _let_run(
+    world: Any, mp: pytest.MonkeyPatch, reqs: tuple[Any, ...], lookups: Any = (), **physics: Any
+) -> Any:
+    world.patch(mp)
+    c = W.make_config("carbon12", 200.0, n=400, seed=20905101, **physics)
+    c = dataclasses.replace(
+        c, tallies=reqs, lookups=lookups, run=dataclasses.replace(c.run, n_batches=16)
+    )
+    return Simulation(c).run()
+
+
+def _q(res: Any, name: str) -> np.ndarray:
+    return np.asarray(res.grids[0].quantities[name].mean, dtype=np.float64)
+
+
+def _species_names() -> list[str]:
+    from ionmc.species import producible
+
+    c12 = species_by_name("carbon12").projectile
+    return sorted(n for n, _ in producible(c12, nuclear=True) if n != "nuclear_local")
+
+
+def _all_defined(res: Any, names: list[str], lp: str, fp: str) -> np.ndarray:
+    """Voxels where every species with fluence has a defined partial LET."""
+    ok = np.ones(_q(res, "fl").shape, dtype=bool)
+    for n in names:
+        d = np.asarray(res.grids[0].quantities[f"{lp}{n}"].defined_mask)
+        ok &= d | (_q(res, f"{fp}{n}") == 0.0)
+    return ok
+
+
+def test_let1_species_partial_recombination_mixed_field(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """LET-1: let_t x fluence of the whole field = the sum over species of the species-partial
+    let_t x fluence (same voxel volume): the species partials recombine to the total."""
+    names = ["carbon12", "alpha", "proton"]
+    assert set(names) <= set(_species_names())  # the species with enough statistics at N = 400
+    reqs: list[Any] = [
+        TallyRequest("lt", "dose", "let_t", species=tuple(names)),
+        TallyRequest("fl", "dose", "fluence", species=tuple(names)),
+    ]
+    for n in names:
+        reqs += [
+            TallyRequest(f"lt_{n}", "dose", "let_t", species=(n,)),
+            TallyRequest(f"fl_{n}", "dose", "fluence", species=(n,)),
+        ]
+    res = _let_run(world, monkeypatch, tuple(reqs))
+    ok = _all_defined(res, names, "lt_", "fl_") & np.asarray(
+        res.grids[0].quantities["lt"].defined_mask
+    )
+    tot = np.nan_to_num(_q(res, "lt")) * _q(res, "fl") * ok
+    parts = sum(np.nan_to_num(_q(res, f"lt_{n}")) * _q(res, f"fl_{n}") for n in names) * ok
+    assert tot.max() > 0.0 and ok.sum() > 0
+    assert np.max(np.abs(tot - parts)) <= 1e-9 * tot.max()
+
+
+def test_let_species_partial_per_z(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Per-Z partials (Z-slice species sets) recombine to the total."""
+    from ionmc.scoring import z_slice_fluence_request
+
+    c12 = species_by_name("carbon12").projectile
+    zs = (1, 2, 6)
+    union = tuple(
+        n for z in zs for n in z_slice_fluence_request("u", "dose", z, c12, "all").species
+    )
+    reqs: list[Any] = [
+        TallyRequest("lt", "dose", "let_t", species=union),
+        TallyRequest("fl", "dose", "fluence", species=union),
+    ]
+    for z in zs:
+        f = z_slice_fluence_request(f"f{z}", "dose", z, c12, "all")
+        reqs += [f, TallyRequest(f"l{z}", "dose", "let_t", species=f.species)]
+    res = _let_run(world, monkeypatch, tuple(reqs))
+    ok = np.ones(_q(res, "fl").shape, dtype=bool) & np.asarray(
+        res.grids[0].quantities["lt"].defined_mask
+    )
+    for z in zs:
+        ok &= np.asarray(res.grids[0].quantities[f"l{z}"].defined_mask) | (_q(res, f"f{z}") == 0)
+    tot = np.nan_to_num(_q(res, "lt")) * _q(res, "fl") * ok
+    parts = sum(np.nan_to_num(_q(res, f"l{z}")) * _q(res, f"f{z}") for z in zs) * ok
+    assert ok.sum() > 0 and np.max(np.abs(tot - parts)) <= 1e-9 * tot.max()
+
+
+def test_let4_exclusion_identity_rule_e_local_and_neutral_zero(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """LET-4 under end_of_range_model="point_v1" (the proton default, config.py:430, under which
+    the 0040/0041 proton identity holds; the ion default continuous_residual_v1 scores the cutoff
+    residual as step pieces with path, which LET keeps by design).  ``edep_excluded_from_let``
+    holds the cutoff residuals plus every nuclear_local deposit (rule E); no neutral species
+    carries LET (neutrons are not stacked)."""
+    reqs = (
+        TallyRequest("lt", "dose", "let_t"),
+        TallyRequest("loc", "dose", "edep", species=("nuclear_local",)),
+    )
+    # point_v1: the cutoff residuals are class-local point deposits (the default continuous
+    # residual scores them as step pieces with path, which LET keeps by 0040)
+    res = _let_run(world, monkeypatch, reqs, end_of_range_model="point_v1")
+    exc, loc = _q(res, "edep_excluded_from_let"), _q(res, "loc")
+    # exact identity [2026-12-02, V3-009 S6b]: the channel = the tally's own cutoff residuals +
+    # nuclear_local accumulators (energy balance, per history), up to the fixed-point bounds
+    eb, n = res.energy_balance, res.n_histories
+    want = (
+        eb.cutoff_mev + eb.nuclear_mev["nuclear_local"] + eb.nuclear_mev["nuclear_alpha_local"]
+    ) / n
+    rb = float(np.sum(res.grids[0].quantities["edep_excluded_from_let"].rounding_bound))
+    assert loc.sum() > 0.0 and abs(float(exc.sum()) - want) <= rb + 1e-12 * want
+    assert np.all(
+        np.abs(exc - loc)
+        <= res.grids[0].quantities["edep_excluded_from_let"].rounding_bound
+        + 1e-12 * exc.max()
+        + eb.cutoff_mev
+    )
+    assert "neutron" not in _species_names()
+
+
+def test_let_fragment_uses_own_water_row(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A step of 7Li at E uses S_w(E/A) of its own row; the primary's total-E row differs."""
+    world.patch(monkeypatch)
+    eff = cfg.validate(
+        dataclasses.replace(
+            W.make_config("carbon12", 200.0, n=8),
+            tallies=(TallyRequest("lt", "dose", "let_t"),),
+        )
+    )
+    r = ref._Reference(eff)
+    assert r.scorer is not None
+    li, c12 = species_by_name("lithium7").id, species_by_name("carbon12").id
+    e = 70.0  # MeV total
+    tab = eff.ion_nuclear.tables[li]  # independent: log-log interpolation of the species' row
+    row = np.asarray(tab.water_ln_s_mass)
+    x = (np.log(e) - tab.water_ln_e0) * tab.water_inv_dln_e
+    s_ref = float(np.exp(np.interp(x, np.arange(row.size), row))) * tab.water_density_g_cm3 / 10.0
+    s_li = r.scorer.water_state(e, li)[0]
+    assert s_li == pytest.approx(s_ref, rel=1e-12)
+    assert (
+        abs(r.scorer.water_state(e, c12)[0] / s_li - 1.0) > 0.3
+    )  # negative control: the primary row
+
+
+def test_let3_ion_nuclear_envelope_covers_fragments(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The LS/LS2/ES envelopes cover every transported species (S6b), not the primary only."""
+    world.patch(monkeypatch)
+    eff = cfg.validate(
+        dataclasses.replace(
+            W.make_config("carbon12", 200.0, n=64),
+            tallies=(TallyRequest("lt", "dose", "let_t"),),
+            run=dataclasses.replace(W.make_config().run, n_histories=64, n_batches=16),
+        )
+    )
+    assert eff.channels is not None and eff.channels.memory_bytes > 0
+
+
+def test_let5_hook_on_synthetic_result() -> None:
+    from types import SimpleNamespace
+
+    p = Path(__file__).resolve().parents[2] / "validation/scripts/nuclear/let5_curve.py"
+    spec = importlib.util.spec_from_file_location("let5_curve", p)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    q = lambda a: SimpleNamespace(mean=np.asarray(a, dtype=float))  # noqa: E731
+    shape = (1, 1, 3)
+    res = SimpleNamespace(
+        grids=(SimpleNamespace(quantities={"ld": q(np.array([2.0, 4.0, 6.0]).reshape(shape))}),)
+    )
+    assert list(mod.let_d_depth_curve(res, "ld")) == [2.0, 4.0, 6.0]

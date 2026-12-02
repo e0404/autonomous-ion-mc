@@ -209,8 +209,7 @@ context of the `Simulation`, so a second call does not rebuild the kernel, table
 validation enforces, so a configuration outside it is refused before transport with
 `UnsupportedCombinationError` (exit 4) or `BackendUnavailableError` (exit 5), never run with a changed
 backend, precision or model. Examples are nuclear interactions with an ion source on a Warp backend (an ion + nuclear run
-is python-backend only, and pencil edep, dose and fluence tallies are accepted (V3-009 S6a), LET, lookup and spectrum tallies are refused until
-S6b, rule `ion-nuclear-let-lookup-pending`), nuclear interactions on a Warp backend, an energy outside the domain of the selected stopping model and a species the model does not
+is python-backend only, and pencil edep, dose, fluence, LET (`let_t`, `let_d`, `let_d_eps`) and lookup tallies are accepted (V3-009 S6a/S6b), the fluence spectrum is refused, rule `ion-nuclear-spectrum-unsupported`), nuclear interactions on a Warp backend, an energy outside the domain of the selected stopping model and a species the model does not
 cover. A requested feature that would leave no trace in the result is an error, not a thinner bundle.
 
 Not a clinical claim.

@@ -807,6 +807,40 @@ def _influence_species(doc: Doc, arrays: Arrays) -> list[str]:
     return [*out, ""]
 
 
+def _species_tally_rows(doc: Doc, arrays: Arrays) -> list[str]:
+    """LET and fluence tallies of a schema-1.2 ion + nuclear bundle per species set / Z
+    ([2026-12-02, V3-009 S6b]): for every such tally the mean over the defined voxels and the
+    profile of its mean along the selected Cartesian profile axis (laterally averaged over the
+    defined voxels)."""
+    axis = int(doc["effective_extra"].get("profile_axis", 2))
+    spec = {t["name"]: t for t in doc["requested"].get("tallies", [])}
+    rows: list[list[Any]] = []
+    for e in doc["arrays"]:
+        o = e["origin"]
+        if o.get("kind") != "quantity" or o.get("array") != "mean":
+            continue
+        if o.get("quantity") not in ("let_t", "let_d", "let_d_eps", "fluence"):
+            continue
+        a = np.asarray(arrays[e["name"]], dtype=np.float64)
+        m = _find(doc, arrays, "quantity", o.get("grid"), "defined_mask", o.get("index"))
+        d = np.isfinite(a) if m is None else np.asarray(m, dtype=bool)
+        other = tuple(i for i in range(a.ndim) if i != axis)
+        cnt = d.sum(axis=other)
+        prof = np.where(cnt > 0, np.where(d, a, 0.0).sum(axis=other) / np.maximum(cnt, 1), np.nan)
+        t = spec.get(o.get("name"), {})
+        sel = t.get("species")
+        rows.append([
+            _txt(o.get("name")), _txt(o.get("quantity")), _txt(o.get("grid")),
+            "all" if sel is None else _txt(", ".join(sel)),
+            _f(float(a[d].mean())) if d.any() else "undefined",
+            _f([None if not np.isfinite(x) else float(x) for x in prof]),
+        ])  # fmt: skip
+    if not rows:
+        return []
+    head = ["tally", "quantity", "grid", "species", "mean (defined voxels)", "profile along axis"]
+    return ["## Species LET and fluence tallies", "", *_table(head, rows), ""]
+
+
 def _schema12(doc: Doc, arrays: Arrays) -> list[str]:
     """The schema-1.2 ion + nuclear sections; empty for any other document (1.0/1.1 reports are
     byte-identical to their pre-1.2 form)."""
@@ -814,6 +848,7 @@ def _schema12(doc: Doc, arrays: Arrays) -> list[str]:
         return []
     out = _species_section(doc, arrays)
     out += _ion_nuclear_block(doc)
+    out += _species_tally_rows(doc, arrays)
     if doc.get("influence") and doc.get("kind") == "influence":
         out += _influence_species(doc, arrays)
     return out

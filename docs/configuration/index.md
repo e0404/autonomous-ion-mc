@@ -309,8 +309,7 @@ A user stopping object exists only in the API.
 | `dose_reference` | string | no | medium | only `medium` is supported |
 
 Ion + nuclear runs (schema 1.2): the species dose and energy of every scoring grid (16 slices on the species axis)
-are always on and need no `[[tallies]]` entry; pencil edep, dose and fluence tallies are accepted for ion + nuclear runs (S6a); LET, lookup
-and spectrum tallies are refused (rule `ion-nuclear-let-lookup-pending`) until S6b; an influence matrix of an ion + nuclear beamlet run is persisted (the composite and 16
+are always on and need no `[[tallies]]` entry; pencil edep, dose, fluence, LET (`let_t`, `let_d`, `let_d_eps`) and lookup tallies are accepted for ion + nuclear runs (S6a/S6b); lookup tables may use Z keys (`Z=6`, expanded before transport); the fluence spectrum is refused (rule `ion-nuclear-spectrum-unsupported`); an influence matrix of an ion + nuclear beamlet run is persisted (the composite and 16
 species slices).
 
 ## [[lookups]]
@@ -321,6 +320,8 @@ User lookup tables are referenced by file, never embedded in the bundle.
 |---|---|---|---|
 | `file` | string | yes | JSON table file; a relative path resolves against the directory of the config file |
 | `sha256` | string | yes | sha256 of the file, mandatory |
+
+A species key of the table file may be a Z key (`Z=6`): it is expanded when the file is loaded to every species the run can produce from the source with that charge, the table holds the expanded per-species values, and the record `LookupTable.z_key_expansion` (`{"Z=6": [species...]}`) is derived from the file on every load and never written to the configuration [2026-12-02, V3-009 S6b-1].
 
 ## [output]
 

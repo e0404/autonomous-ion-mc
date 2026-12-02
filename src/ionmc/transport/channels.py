@@ -55,7 +55,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
@@ -63,8 +63,9 @@ from numpy.typing import NDArray
 
 from ionmc._frozen import freeze_array
 from ionmc._validate import fail
+from ionmc.errors import UnsupportedCombinationError
 from ionmc.geometry import VoxelGeometry
-from ionmc.lookup import LookupTable
+from ionmc.lookup import LookupTable, lookup_capable
 from ionmc.physics.projectiles import Projectile
 from ionmc.physics.stopping import StoppingTable
 from ionmc.scoring import ScoringGrid, TallyRequest
@@ -76,7 +77,13 @@ from ionmc.species import (
     transported_ids,
 )
 from ionmc.transport.tables import TransportTables
-from ionmc.transport.tally import MAX_QUANTA, QUANTUM_MEV
+from ionmc.transport.tally import (
+    ION_NUCLEAR_TALLY_NAMES,
+    MAX_QUANTA,
+    N_FIXED_TALLIES,
+    NUCLEAR_TALLY_NAMES,
+    QUANTUM_MEV,
+)
 
 KINDS = ("E", "L", "LS", "LS2", "ES", "FE", "FL", "N")
 CLASS_STEP = 1
@@ -283,6 +290,11 @@ def adaptive_exponent(histories_per_batch: int, bound_per_history: float) -> int
     while math.ldexp(total, k) >= math.ldexp(1.0, CAPACITY_EXPONENT):  # float edge cases
         k -= 1
     return int(k)
+
+
+class QuantumFloorError(UnsupportedCombinationError):
+    """A channel quantum above the precision floor (rule ``let-quantum-floor`` of the contract):
+    too many histories per batch for the compile-time bounds of this configuration."""
 
 
 def fe_exponent(f_max: float) -> int:
@@ -610,7 +622,9 @@ def _check_lookup(
     sub-steps below the floor (``continuous_residual_v1``) are scored at the floor, their lookups
     clamped by definition and not counted as out-of-domain (``CLASS_RESIDUAL_FLOOR``), so a table
     whose domain starts exactly at the floor is complete."""
-    need = [s for s in selected if s in {p for p, _ in producible}]
+    need = [
+        s for s in selected if s in {p for p, _ in producible} and lookup_capable(s)
+    ]  # the pseudo-species nuclear_local carries no lookup contribution
     missing = [s for s in need if s not in table.values]
     if missing:
         raise fail(
@@ -670,8 +684,10 @@ class IonCapacity:
     (species name -> tables), ``history_energy_bound_mev`` = ``max(E_hi, E_hi - Q_min)`` with
     ``q_min_mev`` the most exothermic event, ``species_ids`` the ids the channels may select
     (the transported set of the run, fragments included) and ``slice_planes`` the species slice
-    planes held per scoring grid.  The water-ramp envelopes (LS, LS2, ES) still cover the primary
-    only: LET quantities are refused until S6b."""
+    planes held per scoring grid.  ``species_water`` (name -> water stopping table, total kinetic
+    energy axis of that species) and ``species_e_cut_mev`` (name -> cutoff) extend the water-ramp
+    envelopes (LS, LS2, ES) from the primary only (S6a) to every transported species of the
+    path-terms set (V3-009 S6b: LET over all species, each at its own water row)."""
 
     path_terms: dict[str, tuple[float, float]]
     path_terms_rule: str
@@ -680,6 +696,8 @@ class IonCapacity:
     q_min_mev: float
     species_ids: frozenset[int]
     slice_planes: int
+    species_water: dict[str, StoppingTable] = field(default_factory=dict)
+    species_e_cut_mev: dict[str, float] = field(default_factory=dict)
 
 
 def _combine_envelopes(envs: Sequence[dict[str, float]]) -> dict[str, float]:
@@ -771,8 +789,9 @@ def compile_channels(
     e_lo_env = e_cut_mev
     if continuous_residual:
         e_lo_env = min(e_cut_mev, 2.0 * float(tables.e_min_mev.min()))
-    sp_list: list[tuple[StoppingTable, TransportTables, float, int]] = [
-        (water, tables, e_lo_env, a)
+    # (water table, tables, cutoff, mass number, largest particle energy of the species)
+    sp_list: list[tuple[StoppingTable, TransportTables, float, int, float]] = [
+        (water, tables, e_lo_env, a, e_top)
     ]
     if nuclear is not None:
         sp_list.append(
@@ -781,14 +800,21 @@ def compile_channels(
                 nuclear.deuteron_tables,
                 nuclear.e_cut_deuteron_mev,
                 nuclear.deuteron_tables.projectile.a,
+                e_top,
             )
         )
-    env = _combine_envelopes([water_ramp_envelope(w, t, ec, e_top, k) for w, t, ec, k in sp_list])
+    if ion is not None:  # every transported species at its own water row, up to its own T_lab,max
+        for nm, w_s in ion.species_water.items():
+            t_s = ion.species_tables[nm]
+            if t_s is not tables:
+                e_s = min(e_top, ion.path_terms[nm][1])
+                sp_list.append((w_s, t_s, ion.species_e_cut_mev[nm], t_s.projectile.a, e_s))
+    env = _combine_envelopes([water_ramp_envelope(w, t, ec, et, k) for w, t, ec, k, et in sp_list])
     s_min, s_max, s_ref = env["s_bar_min"], env["s_bar_max"], env["s_ref"]
-    e_floor_per_u = min(float(t.e_min_mev.max()) / k for _, t, _, k in sp_list)
-    e_hi_per_u = max(e_top / k for _, _, _, k in sp_list)
+    e_floor_per_u = min(float(t.e_min_mev.max()) / k for _, t, _, k, _ in sp_list)
+    e_hi_per_u = max(et / k for _, _, _, k, et in sp_list)
     env_floor = _combine_envelopes(
-        [water_ramp_envelope(w, t, float(t.e_min_mev.max()), e_top, k) for w, t, _, k in sp_list]
+        [water_ramp_envelope(w, t, float(t.e_min_mev.max()), et, k) for w, t, _, k, et in sp_list]
     )
     s_floor_min, s_floor_max = env_floor["s_bar_min"], env_floor["s_bar_max"]
 
@@ -833,7 +859,11 @@ def compile_channels(
                 e_floor_per_u, e_hi_per_u, s_floor_min, s_floor_max,
             )  # fmt: skip
             # per-channel domain (review 67f03e06 b): only the species this request selects
-            need_sp = [s for s in selected if s in {p for p, _ in producible}]
+            # ion + nuclear (V3-009 S6b, CAP-11): ONE common quantum for every species-partial
+            # accumulator of a table (the largest value over all its producible species), so that
+            # a species-keyed table and a species-blind one are bitwise identical in integer space
+            pick = [p for p, _ in producible] if ion is not None else selected
+            need_sp = [s for s in pick if s in {p for p, _ in producible} and lookup_capable(s)]
             f_req = max(float(table.values[s].max()) for s in need_sp)
             if f_req > 0.0 and not (
                 math.ldexp(1.0, FE_F_MIN_EXPONENT) <= f_req <= math.ldexp(1.0, FE_F_MAX_EXPONENT)
@@ -964,10 +994,10 @@ def compile_channels(
             continue
         rho_min = float(dens[mask].min())
         rho_min_of[m] = rho_min
-        for w, t, ec, k in sp_list:
+        for w, t, ec, k, et in sp_list:
             r_max = max(
                 r_max,
-                _stopping_ratio_max(t, m, w, rho_min, 0.5 * ec, e_top, k, env["amp"]),
+                _stopping_ratio_max(t, m, w, rho_min, 0.5 * ec, et, k, env["amp"]),
             )
     path_terms_rec: dict[str, float] = {}
     # Per-history path bound B_L (a runtime-CHECKED assumption, decision 0040 section 4): the
@@ -1060,7 +1090,7 @@ def compile_channels(
             checks.add((s.kind, k_of[s.kind], u))
     for kind, k, u in sorted(checks):
         if math.ldexp(1.0, -k) > math.ldexp(u, FLOOR_EXPONENT):
-            raise fail(
+            raise QuantumFloorError(
                 f"channel kind {kind}: the quantum 2^-{k} is above the precision floor "
                 f"2^-16 u (u = {u:g}); too many histories per batch ({hpb}) for this "
                 "configuration: increase n_batches or reduce n_histories"
@@ -1095,10 +1125,23 @@ def compile_channels(
     total_voxels = sum(g.n_voxels for g in grids)
     planes = 0 if ion is None else ion.slice_planes  # species slice planes of every grid
     memory = n_batches * (total_voxels * (1 + planes) + offset) * 8 * cpu_workers
-    if memory > memory_budget_bytes:
+    rows_bytes = 0  # persisted ``memory_bytes`` (schema 1.2 reader formula) excludes the rows
+    if ion is not None:  # [2026-12-02, V3-009 S6b] the per-history python rows over N (the S6a
+        # open point): N_FIXED_TALLIES + 2 n_grids + residual columns + nuclear and ion-nuclear
+        # tally columns, 8 bytes each, one row per history held in the reference driver
+        row_cols = (
+            N_FIXED_TALLIES
+            + 2 * len(grids)
+            + res_col
+            + len(NUCLEAR_TALLY_NAMES)
+            + len(ION_NUCLEAR_TALLY_NAMES)
+        )
+        rows_bytes = n_histories * row_cols * 8
+    if memory + rows_bytes > memory_budget_bytes:
         raise fail(
             f"per-batch accumulators including {len(channels)} scoring channels need {memory} "
-            f"bytes (one private copy per worker process), above the memory budget of "
+            f"bytes (one private copy per worker process) plus {rows_bytes} bytes of "
+            f"per-history rows, above the memory budget of "
             f"{memory_budget_bytes} bytes (reduce n_batches, the grids, the spectra or workers)"
         )
 

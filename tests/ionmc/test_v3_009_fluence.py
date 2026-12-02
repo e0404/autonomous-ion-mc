@@ -92,6 +92,14 @@ def test_memory_tight_budget_twin(world: Any, monkeypatch: pytest.MonkeyPatch) -
     tal = (TallyRequest("flu", "dose", "fluence"),)
     eff = cfg.validate(_config(world, monkeypatch, tal))
     new = eff.channels.memory_bytes
+    from ionmc.transport.tally import ION_NUCLEAR_TALLY_NAMES, N_FIXED_TALLIES, NUCLEAR_TALLY_NAMES
+
+    cols = (
+        N_FIXED_TALLIES + 2 * len(eff.requested.scoring) + eff.channels.n_residual
+        + len(NUCLEAR_TALLY_NAMES) + len(ION_NUCLEAR_TALLY_NAMES)
+    )  # fmt: skip
+    new += int(eff.run.n_histories) * 8 * cols  # + per-history rows [2026-12-02, V3-009 S6b]
+    assert new > eff.channels.memory_bytes
     g = eff.requested.scoring
     n_vox = sum(x.n_voxels for x in g)
     old = new - eff.run.n_batches * n_vox * 8 * 16 * eff.run.cpu_workers  # without the 16 planes
@@ -109,5 +117,8 @@ def test_let_lookup_refused_dose_fluence_accepted(
     world: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cfg.validate(_config(world, monkeypatch, (TallyRequest("d", "dose", "dose"),)))
-    with pytest.raises(UnsupportedCombinationError, match="ion-nuclear-let-lookup-pending"):
-        cfg.validate(_config(world, monkeypatch, (TallyRequest("l", "dose", "let_d"),)))
+    cfg.validate(_config(world, monkeypatch, (TallyRequest("l", "dose", "let_d"),)))
+    # [2026-12-02, V3-009 S6b] LET is accepted; the spectrum stays refused
+    spec = TallyRequest("s", "dose", "fluence_spectrum", energy_edges_mev_per_u=(1.0, 100.0))
+    with pytest.raises(UnsupportedCombinationError, match="ion-nuclear-spectrum-unsupported"):
+        cfg.validate(_config(world, monkeypatch, (spec,)))

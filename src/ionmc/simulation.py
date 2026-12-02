@@ -628,6 +628,16 @@ def _source_tallies(pairs: list[tuple[str, str]], ion: bool, nuclear: bool) -> d
             "python", "float64", True, True, False, 1, ION_PROJECTILES[0], True
         )[1]
         entry["refused_quantities"] = {q: rule for q in TALLY_QUANTITIES if q not in accepted}
+        entry["conditional"] = {  # [2026-12-02, V3-009 S6b] documented open finding
+            "rule": "let-quantum-floor",
+            "quantities": [q for q in accepted if q.startswith(("let_", "lookup_"))],
+            "note": (
+                "LET and lookup tallies are refused when the LS/LS2/FE quantum exceeds the "
+                "precision floor (too many histories per batch for the compile-time bounds); at "
+                "the frozen N = 3000, B = 10 the carbon and oxygen main and held-out cases "
+                "currently hit the floor (helium passes)"
+            ),
+        }
     return entry
 
 

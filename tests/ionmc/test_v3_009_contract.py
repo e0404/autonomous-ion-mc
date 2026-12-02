@@ -124,7 +124,7 @@ def test_cap6_tallies_and_declared_matrix() -> None:
     )  # [2026-12-01, V3-009 S6a] dose/fluence tallies are OK for a pencil ion + nuclear run
     assert contract.run_combination_status(
         "python", "float64", True, True, False, 1, c12, True
-    ) == (contract.UNSUPPORTED, "ion-nuclear-let-lookup-pending")
+    ) == (contract.UNSUPPORTED, "ion-nuclear-spectrum-unsupported")  # [2026-12-02, V3-009 S6b]
     assert (
         contract.run_combination_status("warp-cpu", "float32", True, False, False, 1, c12)[0]
         == contract.UNSUPPORTED
@@ -144,7 +144,7 @@ def test_cap1_full_matrix_declared_equals_enforced() -> None:
         species=ions,
         models=(*contract.Matrix.models, "bethe-ionmc-v2"),
         nuclear_table_id=W.TABLE_ID,
-        tallies=("none", "dose", "let", "full"),
+        tallies=("none", "dose", "let", "let-lookup", "full"),
         sources=("pencil", "beamlets"),
         influence=(False, True),
     )
@@ -153,7 +153,7 @@ def test_cap1_full_matrix_declared_equals_enforced() -> None:
     assert [o for o in out if o.verdict in ("disagree", "third")] == []
     nuc = [o for o in out if o.nuclear]
     assert {o.source for o in nuc} == {"pencil", "beamlets"}
-    assert {o.tallies for o in nuc} == {"none", "dose", "let", "full"}
+    assert {o.tallies for o in nuc} == {"none", "dose", "let", "let-lookup", "full"}
     assert {o.influence for o in nuc} == {False, True}
     ok = [o for o in nuc if o.declared == contract.OK]
     # [2026-12-01, V3-009 S5b] ion + nuclear beamlet influence is OK on python (was: influence
@@ -161,7 +161,19 @@ def test_cap1_full_matrix_declared_equals_enforced() -> None:
     # ("influence-needs-beamlets")
     # [2026-12-01, V3-009 S6a] a pencil dose + fluence cell is OK on python as well; LET/lookup
     # modes stay refused ("ion-nuclear-let-lookup-pending")
-    assert ok and all(o.backend == "python" and o.tallies in ("none", "dose") for o in ok)
+    # [2026-12-02, V3-009 S6b] pencil let and let-lookup cells are OK on python; "full" (it
+    # contains fluence_spectrum) stays refused ("ion-nuclear-spectrum-unsupported")
+    assert ok and all(
+        o.backend == "python" and o.tallies in ("none", "dose", "let", "let-lookup") for o in ok
+    )
+    # [2026-12-02, V3-009 S6b] the expectation is derived: a LET/lookup pencil cell is OK or hits
+    # the LS/LS2/FE quantum floor (rule "let-quantum-floor", the function validate uses)
+    ll = [o for o in nuc if o.source == "pencil" and o.tallies in ("let", "let-lookup")
+          and o.backend == "python" and o.model in ("bethe-ionmc-v1", "bethe-ionmc-v2")
+          and not o.influence and (o.declared != contract.UNSUPPORTED
+                                   or o.rule == "let-quantum-floor")]  # fmt: skip
+    assert ll and all(o.rule in ("supported", "let-quantum-floor") for o in ll)
+    assert all(o.tallies in ("let", "let-lookup") for o in nuc if o.rule == "let-quantum-floor")
     assert any(o.tallies == "dose" and o.source == "pencil" for o in ok)
     assert all(o.source == "beamlets" for o in ok if o.influence)
     assert any(o.influence for o in ok)
@@ -196,15 +208,16 @@ def test_cap1_full_matrix_declared_equals_enforced() -> None:
     tal = [
         o
         for o in nuc
-        if o.backend == "python" and o.tallies in ("let", "full") and not o.influence
+        if o.backend == "python" and o.tallies == "full" and not o.influence
         and o.model not in W_LS
     ]  # fmt: skip
-    assert {o.tallies for o in tal} == {"let", "full"}
+    assert {o.tallies for o in tal} == {"full"}
     assert all(o.declared == contract.UNSUPPORTED for o in tal)
     # [2026-12-01, V3-009 S6a] the pencil rule is "ion-nuclear-let-lookup-pending" (was
     # "ion-nuclear-tallies-pending")
     assert all(
-        ("ion-nuclear-let-lookup-pending" if o.source == "pencil" else "beamlet-tallies") in o.rule
+        ("ion-nuclear-spectrum-unsupported" if o.source == "pencil" else "beamlet-tallies")
+        in o.rule
         for o in tal
     )  # beamlet runs never score tallies (V3-007), so that older rule takes precedence
     assert {o.source for o in tal} == {"pencil", "beamlets"}
@@ -247,7 +260,7 @@ def test_capability_report_tallies_equal_the_contract_accepted_set(
             cfg.validate(c)
             accepted.append(q)
         except UnsupportedCombinationError as exc:
-            assert nuclear and "ion-nuclear-let-lookup-pending" in str(exc), (q, exc)
+            assert nuclear and "ion-nuclear-spectrum-unsupported" in str(exc), (q, exc)
     entry = ionmc.capabilities(nuclear=nuclear)["species_details"][proj]["tallies"]
     assert entry["quantities"] == accepted
     assert {(d["species"], d["generation"]) for d in entry["producible"]} == set(
@@ -255,8 +268,8 @@ def test_capability_report_tallies_equal_the_contract_accepted_set(
     )
     if nuclear:
         assert set(entry["refused_quantities"]) == set(TALLY_QUANTITIES) - set(accepted)
-        assert set(entry["refused_quantities"].values()) == {"ion-nuclear-let-lookup-pending"}
-        assert set(accepted) == {"edep", "dose", "fluence"}
+        assert set(entry["refused_quantities"].values()) == {"ion-nuclear-spectrum-unsupported"}
+        assert set(accepted) == set(TALLY_QUANTITIES) - {"fluence_spectrum"}
         assert len(entry["producible"]) > 1  # the fragment secondaries are reported
     else:
         assert "refused_quantities" not in entry and accepted == list(TALLY_QUANTITIES)

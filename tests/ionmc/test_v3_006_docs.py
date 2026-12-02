@@ -360,21 +360,30 @@ def test_doc1_ion_nuclear_tally_subset_documented() -> None:
     from ionmc.species import producible
 
     quantities = ", ".join(
-        f"{q}" for q in ("edep", "dose", "fluence") if q in ACC
-    )  # the accepted set, in the documented order
-    assert set(quantities.split(", ")) == set(ACC)
-    sentence = "pencil edep, dose and fluence tallies are accepted on the python backend"
-    assert quantities == "edep, dose, fluence"
+        f"{q}" for q in ("edep", "dose", "fluence", "let_t", "let_d", "let_d_eps") if q in ACC
+    )  # the accepted set (the lookup quantities follow), in the documented order
+    sentence = "pencil edep, dose, fluence, LET (`let_t`, `let_d`, `let_d_eps`) and lookup tallies"
+    assert set(quantities.split(", ")) | {"lookup_sum", "lookup_dose_avg"} == set(ACC)
+    assert "fluence_spectrum" not in ACC
     for page in (
         "results/format.md",
         "workflow.md",
         "architecture/transport.md",
         "configuration/index.md",
     ):
-        assert "pencil edep, dose and fluence" in _page(page), page
+        assert "pencil edep, dose, fluence, LET" in _page(page), page
+        # [2026-12-02, V3-009 S6b] the obsolete S6a wording is gone
+        assert "ion-nuclear-let-lookup-pending" not in _page(page), page
+        assert "pencil edep, dose and fluence" not in _page(page), page
+        assert "ion-nuclear-spectrum-unsupported" in _page(page), page
     fmt = _page("results/format.md")
     assert sentence in fmt
-    assert "`ion-nuclear-let-lookup-pending`" in fmt and "`beamlet-tallies`" in fmt
+    assert "`ion-nuclear-spectrum-unsupported`" in fmt and "`beamlet-tallies`" in fmt
+    from ionmc import _result_schema_1_2 as frozen12
+
+    assert "lookup_z_keys" in frozen12.ION_NUCLEAR_ACCOUNTING_KEYS
+    assert all(f"`{k}`" in fmt for k in frozen12.ION_NUCLEAR_ACCOUNTING_KEYS if k != "cons5")
+    assert "lookup_z_keys` the original Z-key form" in fmt
     transport = _page("architecture/transport.md")
     sample = {"carbon12": ("boron11", "lithium7"), "alpha": ("helium3",)}
     for proj in ION_PROJECTILES:

@@ -1180,7 +1180,10 @@ ALLOWLIST: dict[Event, tuple[str, int]] = {
     ("configio.py", "to_dict", "<root>:config.source"): (PER, 1),
     # V3-007 S6a: the spot-file manifest entry binds the canonical beamlet table (per-beamlet)
     ("configio.py", "InputManifest.verify", "<bare>"): (PER, 2),  # 2 occurrences
-    ("configio.py", "InputManifest.verify", "<root>:config.source"): (PER, 2),  # 2 occurrences
+    ("configio.py", "InputManifest.verify", "<root>:config.source"): (PER, 3),  # 3 occurrences
+    # [2026-12-02, V3-009 S6b-1: 1 new reader, all envelope]: the Z-key expansion set of a reloaded
+    # lookup file reads the projectile species only (common to every beamlet of a set)
+    ("configio.py", "InputManifest.verify", _PROJ): (ENV, 1),
     ("configio.py", "load_toml_full", "<bare>"): (PER, 2),  # 2 occurrences
     ("configio.py", "load_toml_full", "<root>:config.source"): (PER, 2),  # 2 occurrences
     ("configio.py", "spots_items", "<param>:spots_items.source"): (PER, 1),
@@ -1355,7 +1358,9 @@ def test_beam2_audit_inventory_equals_the_allowlist() -> None:
 def test_beam2_inventory_size_is_pinned() -> None:
     """Decision 0046 quotes the inventory size (occurrences counted per key)."""
     got = (len(ALLOWLIST), sum(n for _c, n in ALLOWLIST.values()))
-    assert got == (246, 394)  # S6b: Simulation.influence_columns (beamlet columns)
+    # S6b: Simulation.influence_columns (beamlet columns)
+    # [2026-12-02, V3-009 S6b-1: 1 new reader (+2 occurrences), all envelope]
+    assert got == (247, 396)
 
 
 def test_beam2_a_duplicate_occurrence_in_the_repository_fails_naming_the_scope() -> None:

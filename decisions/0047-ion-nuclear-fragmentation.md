@@ -380,6 +380,27 @@ maximum number of pieces of s per event, from charge conservation and the genera
 for 12C/16O. B_L = 1.25 Σ (primary + Σ_s N_s,max·mpb_s(T_lab,max,s)); the runtime `path_bound_exceeded` check stays
 the backstop. The bound is loose but rigorous (limitation 14).
 
+[2026-12-02, implemented (S6b-1), uncommitted at this marker] Pencil ion + nuclear LET and lookup tallies on python:
+every transported charged species is scored with its own water row (the S6a scorer used the primary's row for every
+species, a defect no result carried because LET was refused until S6b-1); LS/LS2/ES envelopes over every transported
+species up to its own T_lab,max; lookup tables keyed by species, with a Z-key input form expanded to the producible
+isotopes before transport (§13); the lookup channels of a run share one common quantum. `fluence_spectrum` is refused
+("ion-nuclear-spectrum-unsupported"; limitation 15). Exclusion (LET-4): exact under `point_v1`; under the ion default
+`continuous_residual_v1` the cutoff residual stays in LET (limitation 16). The precision floor refuses the C/O frozen
+cases at N = 3000, B = 10 (limitation 14 correction); remedy below.
+
+[2026-12-02, planned (S6b-2), not implemented] (a) Path rule "ion-nuclear-path-terms-v2": B_L = 1.25·(mpb(E_hi) +
+min(Σ_s N_s,max·mpb_s(T_lab,max,s), E_avail/S*_min)), with E_avail the history energy bound max(E_hi, E_hi − Q_min)
+and S*_min the numeric minimum of the linear stopping power over every transported species, every material present
+(at its lowest density) and E ∈ [E_floor, T_lab,max,s], attained at bin ends of the log-log rows. Justification: the
+scored path of a history is at most its total electromagnetic energy loss divided by S*_min, and that loss is at most
+E_avail (§9 identity); like v1, it is a checked assumption with the 1.25 margin and the runtime backstop
+`path_bound_exceeded`. The persisted rule is a frozen set {v1, v2}; the writer emits v2. (b) Per-species LS2 quanta:
+for ion + nuclear runs every LS2 channel is stored as single-(species, class) sub-accumulators, each with its own
+bound and exponent; the multi-species value is their exact recombination at the finest common power-of-two quantum
+(integer arithmetic), so the species-partial identity (LET-1) stays exact; the precision floor keeps the global unit u
+and is checked for every kind. Proton runs (0040/0041) keep the single quantum.
+
 ### 12. Data registry and roles
 
 Builder `ionmc data build nuclear-ion` → `<cache>/derived/nuclear-ion-<id>.npz` + JSON sidecar; id = sha256 of the
@@ -431,6 +452,11 @@ golden reports regenerate byte-identical.
 `path_terms_rule` (string) and `path_terms` (species → `n_max`, `t_lab_max_mev`, `mpb_mm`); the numeric terms also
 appear in `tallies.bounds` (`path_term:<species>:…`, `Q_min_mev`). No evidence bundle existed before this
 clarification.
+
+[2026-12-02, dated clarification, V3-009 S6b: lookup Z-key provenance] A lookup table may be given in a Z-keyed form;
+it is expanded to the producible isotope ids before transport and persisted expanded, and the Z-key form is recorded
+in schema 1.2 `accounting.ion_nuclear.lookup_z_keys` (frozen keys, writer and reader validation). Attribution stays
+per true species id. No evidence bundle existed before this clarification.
 
 ### 14. Support matrix and oxygen domain (S-PHYS-OXYGEN)
 
@@ -524,11 +550,20 @@ nuclides and selection with σ_eff are implemented (CAP-8, CAP-9 PASS).
 14. Path-bound precision (S6a): the per-species path bound is rigorous but loose (B_L ≈ 2.84e5 mm for 12C 200
     MeV/u against ≈ 136 mm for the primary alone), which coarsens the adaptive LET quanta. The precision floor holds
     at N = 3000, B = 10 for 16O 430 MeV/u (L quanta ≥ 2^-16 mm; an inflated bound is refused at validation); the bound
-    is to be tightened in S6b/S7 if the LET quanta prove too coarse.
+    is to be tightened in S6b/S7 if the LET quanta prove too coarse. [2026-12-02, dated correction: "the precision
+    floor holds" covered kind L only; under the v1 bound kind LS2 is above the floor for every C and O frozen case
+    (C 200/300/400, O 150/250/300/400 MeV/u) at N = 3000, B = 10 with LET + lookup tallies; He 120/180/220 pass. Such
+    a run is refused fail-closed (let-quantum-floor); remedy planned in S6b-2 (§11); N and B stay frozen; a case still
+    failing after S6b-2 gets LET-5 recorded as a limitation for that case.]
 15. Spectrum tallies (2026-12-02, orchestrator decision): the `fluence_spectrum` quantity is refused for ion + nuclear
     runs in V3-009 (rule "ion-nuclear-spectrum-unsupported" from S6b), so the tally mode "full" stays refused for
     ion + nuclear; no frozen row requires spectra (plan rows and this decision checked). A documented limitation, not
     a pending item.
+16. LET end-of-range convention (2026-12-02, S6b-1): ion runs default to `continuous_residual_v1`, which scores the
+    cutoff residual as step pieces with a path, kept in LET by the V3-008 convention (encoded in the LET-3 fixture).
+    The LET-4 identity `edep_excluded_from_let` = cutoff + nuclear_local is exact under `point_v1`, the end-of-range
+    model 0040 defined it with, and is tested there; under the default the cutoff residual is part of the mixed-field
+    LET, and the LET-5 curves carry it (in the LET-4 test configuration 5.94 MeV of cutoff energy over 400 histories).
 
 ## Uncertainty
 

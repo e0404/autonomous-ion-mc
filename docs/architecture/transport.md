@@ -261,7 +261,7 @@ Each rule raises before any transport and nothing is clamped or substituted (tes
 
 * the projectile is neither exactly the canonical proton nor one of the ions alpha, carbon12,
   oxygen16 (all fields; projectile fields are validated when a `Projectile` is built; deuteron,
-  triton and He-3 fail closed); an ion source with `nuclear=True` outside the ion + nuclear model (python backend, registered model `bethe-ionmc-v2`, decision 0047; pencil edep, dose and fluence tallies are accepted (S6a); LET, lookup and spectrum tallies stay refused, rule `ion-nuclear-let-lookup-pending`, until S6b), with `e_cut_mev` other than its
+  triton and He-3 fail closed); an ion source with `nuclear=True` outside the ion + nuclear model (python backend, registered model `bethe-ionmc-v2`, decision 0047; pencil edep, dose, fluence, LET (`let_t`, `let_d`, `let_d_eps`) and lookup tallies are accepted (S6a/S6b); the fluence spectrum stays refused, rule `ion-nuclear-spectrum-unsupported`), with `e_cut_mev` other than its
   default, or with an energy outside its domain (see "Ion sources"); a stopping source that returns a table for another projectile or
   material than requested (the complete `Material` definition must be identical: composition,
   density, I and density-effect parameters); `nuclear=True` on a Warp backend; unknown model names;
@@ -477,8 +477,8 @@ enforce it). The ion stopping models are electromagnetic; nuclear interactions o
 * **Nuclear interactions.** Supported on the python backend only: a proton source (decision 0041) and, since
   V3-009, an ion source with `nuclear=True` (ion + nuclear run: fragmentation and transported secondaries, registered
   model `bethe-ionmc-v2`, decision 0047, schema 1.2). Of the tallies of an ion + nuclear run,
-  pencil edep, dose and fluence are accepted (S6a); LET, lookup and spectrum tallies stay refused (rule
-  `ion-nuclear-let-lookup-pending`) until S6b. Secondary protons and heavier Z = 1 secondaries are
+  pencil edep, dose, fluence, LET and lookup are accepted (S6a/S6b: LET over every transported charged species, each step at the species' own water row; the LS/LS2/ES envelopes cover all species; the per-history python rows over N are counted in the memory check); the fluence spectrum stays refused (rule
+  `ion-nuclear-spectrum-unsupported`). Secondary protons and heavier Z = 1 secondaries are
   transported with electromagnetic physics only.
 * **Multiple scattering.** The model is `differential_moliere`; for z >= 2 the ion's `f_dM` is
   obtained through the exact-Omega mapping of the ion state to a proton-equivalent state

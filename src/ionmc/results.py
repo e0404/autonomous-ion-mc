@@ -805,6 +805,15 @@ def _ion_nuclear_accounting(result: Result) -> dict[str, Any]:
 
     out["path_terms_rule"] = PATH_TERMS_RULE  # [2026-12-01, V3-009 S6a: path-term provenance]
     out["path_terms"] = _path_terms(result)
+    out["lookup_z_keys"] = {  # [2026-12-02, V3-009 S6b: lookup Z-key provenance]
+        lk.name: {k: list(v) for k, v in lk.z_key_expansion.items()}
+        for lk in (
+            ()
+            if result.effective_config.channels is None
+            else result.effective_config.channels.lookups
+        )
+        if lk.z_key_expansion
+    }
     out["cons5"] = _cons5(
         result.counters.as_dict(), initial, float(t["fragment_above_domain_energy"]),
         result.n_histories,
@@ -1757,6 +1766,36 @@ def _check_path_terms(doc: dict[str, Any], blk: dict[str, Any]) -> None:
 _PATH_TERM_FIELDS = ("n_max", "t_lab_max_mev", "mpb_mm")
 
 
+def _check_lookup_z_keys(doc: dict[str, Any], blk: dict[str, Any]) -> None:
+    """``accounting.ion_nuclear.lookup_z_keys`` ([2026-12-02, V3-009 S6b: lookup Z-key
+    provenance]): lookup name -> ``{"Z=<z>": sorted species names}``; every name is a species of
+    that persisted (expanded) lookup with charge z, and no species is listed twice."""
+    from ionmc.species import species_by_name
+
+    got = blk["lookup_z_keys"]
+    _need(isinstance(got, dict), "accounting.ion_nuclear.lookup_z_keys: expected an object")
+    have = {x["name"]: set(x["species"]) for x in doc["provenance"]["data"]["lookups"]}
+    for name, rec in got.items():
+        w = f"accounting.ion_nuclear.lookup_z_keys.{name}"
+        _need(name in have and isinstance(rec, dict) and bool(rec), f"{w}: not a persisted lookup")
+        seen: set[str] = set()
+        for key, names in rec.items():
+            _need(isinstance(key, str) and re.fullmatch(r"Z=[0-9]+", key) is not None,
+                  f"{w}: key {key!r} must be 'Z=<integer>'")  # fmt: skip
+            _need(isinstance(names, list) and names == sorted(set(names)) and bool(names)
+                  and all(isinstance(n, str) for n in names),
+                  f"{w}.{key}: sorted species names")  # fmt: skip
+            z = int(key[2:])
+            for n in names:
+                try:
+                    sp = species_by_name(n).projectile
+                except ValueError:
+                    sp = None
+                ok = sp is not None and sp.z == z and n in have[name] and n not in seen
+                _need(ok, f"{w}.{key}: species {n!r} is not a persisted species of Z = {z}")
+                seen.add(n)
+
+
 def _check_ion_nuclear(doc: dict[str, Any]) -> None:
     """Tier-1 derived fields of the 1.2 ion + nuclear block (rel. 1e-12): ``M_s_estimate =
     m_num_s / initial``, ``M_estimate`` their sum, ``kappa_z1`` bound to ``effective.nuclear``,
@@ -1776,6 +1815,7 @@ def _check_ion_nuclear(doc: dict[str, Any]) -> None:
     _need(_is_num(blk["kappa_z1"]) and blk["kappa_z1"] == kz,
           "accounting.ion_nuclear.kappa_z1 differs from effective.nuclear.kappa_z1")  # fmt: skip
     _check_path_terms(doc, blk)
+    _check_lookup_z_keys(doc, blk)
     want = _cons5(acc["counters"], initial,
                   float(eb["ion_nuclear_mev"][frozen12.ION_NUCLEAR_ADDITIVE]),
                   doc["run"]["n_histories"])  # fmt: skip

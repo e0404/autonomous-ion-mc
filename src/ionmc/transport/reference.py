@@ -373,7 +373,8 @@ class _Reference:
             self.scorer = ReferenceChannelScorer(
                 eff.channels, self.grids, self.n_batches, tables=self.tab,
                 a_nucleon=cfg.source.projectile.a,
-            )  # fmt: skip
+                species_tables=None if eff.ion_nuclear is None else eff.ion_nuclear.tables,
+            )  # fmt: skip  # ion + nuclear: every species at its own water row (V3-009 S6b)
             self.species_id = species_of_projectile(cfg.source.projectile).id
 
     # -- table reads (shared bin location and interpolation, numpy memory access) -------------
@@ -559,6 +560,11 @@ class _Reference:
             else:
                 self._deposit_point_grid(batch, g, p0, deposit)
 
+    def _let_species(self) -> int:
+        """Species id of the scorer's step state: the current particle of an ion + nuclear run (its
+        own water row, V3-009 S6b); 0 elsewhere (the proton path is unchanged)."""
+        return self.species_id if self.ion_nuc is not None else 0
+
     def _residual_energy(self, m: int, r_g_cm2: float) -> float:
         """Energy at the remaining range ``r_g_cm2`` of the end-of-range segment: the table
         inverse above the range of the table floor, the constant-S start-range convention
@@ -678,10 +684,12 @@ class _Reference:
                     if self.scorer is not None:
                         e_lo = math.exp(float(t.ln_e0[m]))
                         if e_k < e_lo:  # below the table floor: the constant floor state
-                            self.scorer.begin_floor_step(e_lo)
+                            self.scorer.begin_floor_step(e_lo, self._let_species())
                             cls = CLASS_STEP | CLASS_RESIDUAL_FLOOR
                         else:
-                            self.scorer.begin_step(0.5 * (e_prev + e_k), de, l_sub)
+                            self.scorer.begin_step(
+                                0.5 * (e_prev + e_k), de, l_sub, self._let_species()
+                            )
                     for g in range(len(self.grids)):
                         self._deposit_leg(batch, g, pk, u, l_sub, de, l_sub, 0.0, 1.0, 1.0, cls)
                 e_prev = e_k
@@ -1691,7 +1699,7 @@ class _Reference:
             walk = deposit > 0.0 or (self.scorer is not None and s_act > 0.0)
             if walk:
                 if self.scorer is not None and s_act > 0.0:
-                    if self.nuc is None:
+                    if self.nuc is None and self.ion_nuc is None:
                         self.scorer.begin_step(energy - 0.5 * mean_f, mean_f, s_act)
                     else:  # the species' water row and mass number
                         self.scorer.begin_step(energy - 0.5 * mean_f, mean_f, s_act, species)

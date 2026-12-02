@@ -113,9 +113,13 @@ CHANNEL_BACKENDS: tuple[str, ...] = ("python", "warp-cpu", "warp-cuda")
 """Backends that implement the scoring channels of decision 0040; a configuration with tallies is
 rejected on every other backend, so a requested tally is never silently ignored."""
 NUCLEAR_MAX_ENERGY_MEV = 250.0
-ION_NUCLEAR_TALLY_QUANTITIES = frozenset({"edep", "dose", "fluence"})
-"""Scoring quantities of an ion + nuclear pencil run (V3-009 S6a); the LET, lookup and spectrum
-quantities need the per-species water rows (S6b): refused (ion-nuclear-let-lookup-pending)."""
+ION_NUCLEAR_TALLY_QUANTITIES = frozenset(
+    {"edep", "dose", "fluence", "let_t", "let_d", "let_d_eps", "lookup_sum", "lookup_dose_avg"}
+)
+"""Scoring quantities of an ion + nuclear pencil run (V3-009 S6a/S6b): edep, dose, fluence, the LET
+quantities over every transported charged species (each species' own water row) and the lookup
+quantities.  ``fluence_spectrum`` stays refused (rule ion-nuclear-spectrum-unsupported; documented
+V3-009 limitation: no frozen row needs it)."""
 
 MAX_BEAMLETS = 4096
 """Largest number J of beamlets of a ``BeamletSet`` (decision 0046; ESTIMATE-justified by the
@@ -1024,7 +1028,7 @@ def _compile_tallies(
         return None
     assert water is not None
     src, ph, run = config.source, config.physics, config.run
-    ion_cap = None if ion_nuclear is None else _ion_capacity(ion_nuclear, e_hi_mev)
+    ion_cap = None if ion_nuclear is None else _ion_capacity(ion_nuclear, e_hi_mev, config)
     plan = compile_channels(
         config.tallies,
         config.lookups,
@@ -1053,7 +1057,7 @@ def _compile_tallies(
     return plan
 
 
-def _ion_capacity(setup: IonNuclearSetup, e_hi_mev: float) -> IonCapacity:
+def _ion_capacity(setup: IonNuclearSetup, e_hi_mev: float, config: SimulationConfig) -> IonCapacity:
     """Capacity inputs of an ion + nuclear run: the per-species path terms derived from the table
     (``ion_path_terms``), the exothermic energy bound and the species slice planes."""
     from ionmc.transport.ion_path_terms import (
@@ -1074,6 +1078,12 @@ def _ion_capacity(setup: IonNuclearSetup, e_hi_mev: float) -> IonCapacity:
         q_min_mev=q_min,
         species_ids=frozenset(setup.species),
         slice_planes=N_SPECIES,
+        species_water={
+            p.name: w
+            for p in setup.species.values()
+            if p.name in terms and (w := _water_table(config, p)) is not None
+        },
+        species_e_cut_mev={p.name: setup.e_cut_mev[i] for i, p in setup.species.items()},
     )
 
 
@@ -1280,11 +1290,11 @@ def _ion_nuclear_setup_checks(config: SimulationConfig, geometry: VoxelGeometry)
             f"(got {ph.selection.requested_id!r}): fragment species "
             "need the v2 stopping domain (decision 0047 section 7)"
         )
-    pending = sorted({str(t.quantity) for t in config.tallies} - ION_NUCLEAR_TALLY_QUANTITIES)
-    if pending:  # rule ion-nuclear-let-lookup-pending (V3-009 S6a; LET and lookup channels are S6b)
+    unsupported = sorted({str(t.quantity) for t in config.tallies} - ION_NUCLEAR_TALLY_QUANTITIES)
+    if unsupported:  # rule ion-nuclear-spectrum-unsupported (V3-009 S6b)
         raise fail(
-            f"tally quantities {pending} with an ion + nuclear run are not available yet "
-            "(rule ion-nuclear-let-lookup-pending, V3-009 S6b): supported are "
+            f"tally quantities {unsupported} are not supported with an ion + nuclear run "
+            "(rule ion-nuclear-spectrum-unsupported): supported are "
             f"{sorted(ION_NUCLEAR_TALLY_QUANTITIES)}"
         )
     if ph.nuclear_table_id is None:
@@ -1330,8 +1340,8 @@ def _ion_nuclear_tables(
         stop = _stopping_tables(ph.stopping_source, geometry.materials, p)
         built.extend(stop)
         t = TransportTables.from_stopping_tables(
-            stop, projectile=p, energy_axis="total_kinetic_mev"
-        )
+            stop, water=_water_table(config, p), projectile=p, energy_axis="total_kinetic_mev"
+        )  # the species' own water row for the LET (None without tallies)
         cut = ph.e_cut_ion_mev_per_u * p.a
         if float(t.e_min_mev.max()) > 0.5 * cut:
             raise fail(

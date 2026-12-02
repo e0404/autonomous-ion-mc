@@ -950,15 +950,15 @@ def energy_for_class(window: tuple[float, float], domain_class: str) -> float:
 
 def run_combination_status(
     backend: str, precision: str, nuclear: bool, tallies: bool, trace: bool, workers: int,
-    species: Any = PROTON, let_lookup: bool = False,
+    species: Any = PROTON, spectrum: bool = False,
 ) -> tuple[str, str]:  # fmt: skip
     """(status, rule) of a run combination at an in-domain energy: the predicates of ``validate``
-    over backend x precision x {nuclear, tallies, trace, workers}; ``let_lookup``: the tallies
-    include LET, lookup or spectrum quantities (refused for ion + nuclear until V3-009 S6b)."""
+    over backend x precision x {nuclear, tallies, trace, workers}; ``spectrum``: the tallies
+    include the fluence spectrum (refused for ion + nuclear, V3-009 S6b)."""
     if backend not in _cfg.BACKENDS or precision not in _cfg.PRECISIONS:
         return UNSUPPORTED, "unknown-backend-or-precision"
-    if nuclear and species.z >= 2 and tallies and let_lookup:  # [2026-12-01, V3-009 S6a]
-        return UNSUPPORTED, "ion-nuclear-let-lookup-pending"
+    if nuclear and species.z >= 2 and tallies and spectrum:  # [2026-12-02, V3-009 S6b]
+        return UNSUPPORTED, "ion-nuclear-spectrum-unsupported"
     if nuclear and backend != "python":
         return UNSUPPORTED, "nuclear-python-only"
     if backend == "python" and precision == "float32":
@@ -1145,14 +1145,33 @@ def _declare(case: Mapping[str, Any]) -> tuple[str, str]:
         status, rule = run_combination_status(case["backend"], case["precision"],
                                               case["nuclear"], case["tallies"] != "none",
                                               case["trace"], case["workers"], sp,
-                                              case["tallies"] in ("let", "full"))  # fmt: skip
+                                              case["tallies"] == "full")  # fmt: skip
     if status == UNSUPPORTED:
         return status, rule
     lo, hi = window
     e = case["energy_mev"]
     if not lo <= e <= hi:
         return UNSUPPORTED, "source-energy-domain"
+    if (status == OK and case["nuclear"] and sp.z >= 2 and case["tallies"] in ("let", "let-lookup")
+            and case.get("source", "pencil") == "pencil"):  # fmt: skip
+        # [2026-12-02, V3-009 S6b] LET/lookup of ion + nuclear are conditional on the LS/LS2/FE
+        # quantum floor, evaluated by the function ``validate`` uses (compile_channels)
+        from ionmc.transport.channels import QuantumFloorError
+
+        try:
+            _cfg.validate(build_config(case))
+        except QuantumFloorError:
+            return UNSUPPORTED, "let-quantum-floor"
+        except Exception:  # noqa: BLE001 - any other refusal is the enforced side's verdict
+            pass
     return status, rule
+
+
+def _all_ion_species() -> Any:
+    """Every registered ion species (the ion + nuclear fragments included)."""
+    from ionmc.species import REGISTRY
+
+    return [s for s in REGISTRY if s.projectile is not None]
 
 
 def _synthetic_lookup() -> Any:
@@ -1160,7 +1179,9 @@ def _synthetic_lookup() -> Any:
     reaches (0 to 10 000 keV/um; no file, no cache)."""
     from ionmc.lookup import LookupTable, resample_uniform
 
-    names = sorted({*(sp.name for sp in SPECIES), "deuteron"})
+    names = sorted(
+        {*(sp.name for sp in SPECIES), "deuteron", *(s.name for s in _all_ion_species())}
+    )
     axis, values, record = resample_uniform(
         [0.0, 100.0, 5000.0, 10000.0], {n: [1.0, 1.1, 1.3, 1.4] for n in names}, n_points=5,
         spacing="linear",
@@ -1171,8 +1192,9 @@ def _synthetic_lookup() -> Any:
 
 
 def _tally_mode(mode: str, species: str = "proton") -> tuple[Any, ...]:
-    """The tallies of a sweep mode: none, one LET, or one of every quantity (with the lookup); the
-    species-filtered quantity names the swept beam, the only species every engine produces."""
+    """The tallies of a sweep mode: none, dose, one LET, one of every quantity (with the lookup),
+    or "let-lookup" (every quantity but the spectrum); the species-filtered quantity names the
+    swept beam, the only species every engine produces."""
     from ionmc.scoring import TallyRequest
 
     if mode == "none":
@@ -1181,19 +1203,19 @@ def _tally_mode(mode: str, species: str = "proton") -> tuple[Any, ...]:
         return (TallyRequest("let", "dose", "let_d"),)
     if mode == "dose":  # dose and fluence only (ion + nuclear pencil runs, V3-009 S6a)
         return (TallyRequest("dose", "dose", "dose"), TallyRequest("flu", "dose", "fluence"))
-    if mode != "full":
+    if mode not in ("full", "let-lookup"):
         raise ValueError(f"unknown tally mode {mode!r}")
     g = "dose"
     return (
         TallyRequest("edep", g, "edep"), TallyRequest("dose", g, "dose"),
         TallyRequest("flu", g, "fluence"), TallyRequest("lt", g, "let_t"),
-        TallyRequest("ld", g, "let_d", generation="primary"),
+        TallyRequest("ld", g, "let_d", generation="all"),
         TallyRequest("lde", g, "let_d_eps", species=(species,)),
         TallyRequest("ls", g, "lookup_sum", lookup="synthetic"),
         TallyRequest("lda", g, "lookup_dose_avg", lookup="synthetic"),
         TallyRequest("spec", g, "fluence_spectrum",
                      energy_edges_mev_per_u=(1.0, 101.0, 201.0, 301.0, 401.0)),
-    )  # fmt: skip
+    )[: -1 if mode == "let-lookup" else None]  # fmt: skip
 
 
 def build_config(case: Mapping[str, Any]) -> Any:
@@ -1230,7 +1252,7 @@ def build_config(case: Mapping[str, Any]) -> Any:
         ),  # fmt: skip
         _cfg.DiagnosticsOptions(trace_histories=1 if case["trace"] else 0),
         tallies=_tally_mode(case["tallies"], sp.name),
-        lookups=(_synthetic_lookup(),) if case["tallies"] == "full" else (),
+        lookups=(_synthetic_lookup(),) if case["tallies"] in ("full", "let-lookup") else (),
         influence=_cfg.InfluenceOptions("dose") if case.get("influence", False) else None,
     )
 
@@ -1270,7 +1292,11 @@ def sweep(matrix: Matrix | None = None) -> list[Outcome]:
                     actual = OK
                     verdict = "agree" if declared == OK else "disagree"
             except (UnsupportedCombinationError, BackendUnavailableError) as exc:
-                actual = type(exc).__name__
+                actual = (
+                    UNSUPPORTED
+                    if isinstance(exc, UnsupportedCombinationError)
+                    else type(exc).__name__
+                )
                 verdict = "agree" if actual == declared else "disagree"
             except Exception as exc:  # noqa: BLE001 - a third outcome is the failure being hunted
                 actual, verdict = f"third:{type(exc).__name__}", "third"
