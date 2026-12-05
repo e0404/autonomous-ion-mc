@@ -51,9 +51,9 @@ def channel_merge_overflows(parts: list[PartialTransport]) -> bool:
 
 
 def checked_merge_partials(parts: list[PartialTransport], *args: Any) -> RawTransport:
-    """:func:`merge_partials` after the int64 pre-validation of the channel accumulators; a sum
-    that would leave the int64 range is counted in ``accumulator_overflow`` (invalidating the
-    result, as for a per-partial overflow) and never wraps silently."""
+    """:func:`merge_partials` after the pre-validation of the channel accumulators; a sum that
+    reaches ``MAX_QUANTA`` (2**62) or goes negative is counted in ``accumulator_overflow``
+    (invalidating the result, as for a per-partial overflow) and never wraps silently."""
     if channel_merge_overflows(parts):
         i = COUNTER_NAMES.index("accumulator_overflow")
         first = min(parts, key=lambda q: q.h0)

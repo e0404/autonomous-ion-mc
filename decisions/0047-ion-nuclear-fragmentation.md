@@ -411,11 +411,12 @@ C 200/300/400 4.77, O 150 4.77, O 250/300/400 2.38); the v2 bound alone (single 
 history accounts its path per (species, class), a child exceeding its own bound invalidates the result through the
 invalidating counter, and the partial merges of the accumulators are overflow-checked.
 
-[2026-12-05, S6b-1 fix 2: deterministic table path] The persisted transport-table path evaluates its transcendental
-functions (log, exp, log1p, expm1) element-wise with scalar libm instead of vectorised numpy, whose SIMD kernels
-(AVX-512 vs AVX2) differ at the ULP level between hosts and flipped LS/LS2 roundings on the CI runner (LET-3). The
-LET definitions are unchanged; the generating host's tables, the LET-3 fixture and the REG-1/REG-2 digests are
-bitwise unchanged; a source guard test keeps numpy transcendentals off that path.
+[2026-12-05, S6b-1 fix 2/fix 3: deterministic table path] The CI run 47534624847 showed last-digit differences of
+let_t/let_d/let_d_eps on the GitHub runner; the suspected cause (unproven locally: numpy's vectorised log/exp kernels
+under AVX-512 dispatch in the table construction) is removed by evaluating the complete source-to-table path with
+scalar libm; confirmation pending the exact-head CI run. The LET definitions are unchanged; the generating host's
+tables, the LET-3 fixture and the REG-1/REG-2 digests are bitwise unchanged; a source guard test keeps numpy
+transcendentals off that path.
 
 ### 12. Data registry and roles
 
@@ -597,6 +598,11 @@ nuclides and selection with σ_eff are implemented (CAP-8, CAP-9 PASS).
     The LET-4 identity `edep_excluded_from_let` = cutoff + nuclear_local is exact under `point_v1`, the end-of-range
     model 0040 defined it with, and is tested there; under the default the cutoff residual is part of the mixed-field
     LET, and the LET-5 curves carry it (in the LET-4 test configuration 5.94 MeV of cutoff energy over 400 histories).
+17. Platform determinism of the tables (2026-12-05, S6b-1 fix 3): platform determinism of the persisted
+    stopping/transport tables (scalar libm) is established for the `bethe-ionmc-v1`/`v2` construction path only; the
+    Lindhard–Sørensen corrections (`lindhard_sorensen.py`, used by the LS variants), `stopping_icru90.py` and
+    `exact_omega.py` remain vectorised and are outside the V3-009 persisted path; a bitwise CI check of those paths is
+    a follow-up item for a later task.
 
 ## Uncertainty
 

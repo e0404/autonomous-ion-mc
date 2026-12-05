@@ -42,7 +42,7 @@ from __future__ import annotations
 
 import hashlib
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -191,24 +191,51 @@ def kinematics(
     return beta2, bg2, tmax
 
 
+# platform-deterministic: numpy's SIMD log/exp/log10/power kernels differ by ULPs across CPU
+# dispatch (AVX-512 SVML vs scalar), see CI run 47534624847. Every transcendental of the
+# source-to-transport table path (Bethe construction, grid, range) is evaluated element-wise with
+# scalar libm (``math``). ``np.sqrt`` and squares are IEEE correctly rounded and stay vectorised.
+def _scalar_map(fn: Callable[[float], float], x: ArrayLike) -> NDArray[np.float64]:
+    a = np.asarray(x, dtype=np.float64)
+    return np.array([fn(v) for v in a.ravel().tolist()], dtype=np.float64).reshape(a.shape)
+
+
+def _plog(x: ArrayLike) -> NDArray[np.float64]:
+    return _scalar_map(math.log, x)
+
+
+def _pexp(x: ArrayLike) -> NDArray[np.float64]:
+    return _scalar_map(math.exp, x)
+
+
+def _plog10(x: ArrayLike) -> NDArray[np.float64]:
+    return _scalar_map(math.log10, x)
+
+
+def _ppow(x: ArrayLike, p: float) -> NDArray[np.float64]:
+    """Element-wise ``x ** p`` (libm pow) for a scalar exponent."""
+    return _scalar_map(lambda v: math.pow(v, p), x)
+
+
 def density_effect(bg2: NDArray[np.float64], material: Material) -> NDArray[np.float64]:
     """Sternheimer density-effect delta (dimensionless) at ``(beta*gamma)^2``; 0 if no data."""
     sp = material.sternheimer
     if sp is None:
         return np.zeros_like(bg2)
-    x = 0.5 * np.log10(bg2)
+    x = 0.5 * _plog10(bg2)
     ln10 = math.log(10.0)
     delta = np.where(x >= sp.x1, 2.0 * ln10 * x - sp.cbar, 0.0)
     mid = (x >= sp.x0) & (x < sp.x1)
-    delta_mid = 2.0 * ln10 * x - sp.cbar + sp.a * np.maximum(sp.x1 - x, 0.0) ** sp.m
+    delta_mid = 2.0 * ln10 * x - sp.cbar + sp.a * _ppow(np.maximum(sp.x1 - x, 0.0), sp.m)
     return np.where(mid, delta_mid, delta)
 
 
 def _shell_c(eta: NDArray[np.float64], i_ev: float) -> NDArray[np.float64]:
     """Bichsel/ICRU 49 shell correction C (dimensionless) for one atom, I in eV; eta >= 0.13."""
     e = np.maximum(eta, ETA_SHELL_MIN)
-    t1 = 0.422377 * e**-2 + 0.0304043 * e**-4 - 0.00038106 * e**-6
-    t2 = 3.858019 * e**-2 - 0.1667989 * e**-4 + 0.00157955 * e**-6
+    em2, em4, em6 = _ppow(e, -2.0), _ppow(e, -4.0), _ppow(e, -6.0)
+    t1 = 0.422377 * em2 + 0.0304043 * em4 - 0.00038106 * em6
+    t2 = 3.858019 * em2 - 0.1667989 * em4 + 0.00157955 * em6
     return t1 * 1e-6 * i_ev**2 + t2 * 1e-9 * i_ev**3
 
 
@@ -269,7 +296,7 @@ def pierce_blann_charge(beta: NDArray[np.float64], projectile: Projectile) -> ND
     The callable keeps its historical name.
     """
     z = float(projectile.z)
-    q: NDArray[np.float64] = z * (1.0 - np.exp(-125.0 * beta * z ** (-2.0 / 3.0)))
+    q: NDArray[np.float64] = z * (1.0 - _pexp(-125.0 * beta * z ** (-2.0 / 3.0)))
     return q
 
 
@@ -313,7 +340,7 @@ def bethe_mass_stopping(
     i_ev = material.mean_excitation_eV
     i_mev = i_ev * 1e-6
     bracket = (
-        0.5 * np.log(2.0 * ELECTRON_MASS_MEV * bg2 * tmax / i_mev**2)
+        0.5 * _plog(2.0 * ELECTRON_MASS_MEV * bg2 * tmax / i_mev**2)
         - beta2
         - 0.5 * density_effect(bg2, material)
     )
@@ -443,7 +470,12 @@ class StoppingTable:
 def log_grid(e_min: float, e_max: float, points_per_decade: int) -> NDArray[np.float64]:
     """Log-spaced energy grid [MeV/u] from ``e_min`` to ``e_max`` (inclusive)."""
     n = max(2, int(math.ceil(points_per_decade * math.log10(e_max / e_min))) + 1)
-    return np.geomspace(e_min, e_max, n)
+    # the algorithm of np.geomspace (10 ** linspace(log10 lo, log10 hi), exact end points) with
+    # scalar libm log10 / pow
+    y = np.linspace(math.log10(e_min), math.log10(e_max), n)
+    g = _scalar_map(lambda v: math.pow(10.0, v), y)
+    g[0], g[-1] = e_min, e_max
+    return g
 
 
 RANGE_CONSTRUCTION = "exact-loglog-quadrature-v1"
@@ -502,7 +534,7 @@ def build_table(
         raise ValueError(
             "energies must be positive and increase; stopping powers and start range positive"
         )
-    inc = exact_loglog_range_increments(np.log(e), np.log(s), float(projectile.a))
+    inc = exact_loglog_range_increments(_plog(e), _plog(s), float(projectile.a))
     r = start_range_g_cm2 + np.concatenate(([0.0], np.cumsum(inc)))
     metadata = {**metadata, "range_construction": RANGE_CONSTRUCTION}
     rho = material.density_g_cm3

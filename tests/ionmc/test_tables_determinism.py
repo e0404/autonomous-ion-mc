@@ -63,3 +63,58 @@ def test_range_increments_function_has_no_numpy_transcendentals() -> None:
     code = "\n".join(line.split("#", 1)[0] for line in body.splitlines())
     assert not re.search(r"\bnp\.(log|exp|expm1|log1p|log2|log10|power|sqrt)\s*\(", code)
     assert "math.expm1" in code and "math.exp" in code
+
+
+def test_bethe_source_path_has_no_numpy_transcendentals() -> None:
+    """The source-to-transport path in stopping.py (grid, Bethe stopping power, range assembly)
+    uses scalar libm; np.sqrt and squares (IEEE correctly rounded) are allowed."""
+    import inspect
+
+    from ionmc.physics import stopping as st
+
+    pat = re.compile(
+        r"\bnp\.(log|exp|log10|log1p|expm1|power|log2|geomspace|logspace)\s*\(|\bnp\.maximum\([^)]*\)\s*\*\*"
+    )
+    fns = (
+        st.log_grid,
+        st.density_effect,
+        st._shell_c,
+        st.pierce_blann_charge,
+        st.bethe_mass_stopping,
+        st.build_table,
+        st.BetheStoppingSource.table,
+        st.exact_loglog_range_increments,
+    )
+    for fn in fns:
+        src = inspect.getsource(fn)
+        body = src.split('"""', 2)[2] if '"""' in src else src
+        code = "\n".join(line.split("#", 1)[0] for line in body.splitlines())
+        hits = [m.group(0) for m in pat.finditer(code)]
+        assert not hits, (fn.__name__, hits)
+
+
+def test_stopping_table_from_bethe_spec_matches_scalar_math_bitwise() -> None:
+    """Start from the Bethe spec: rebuild the grid, S and range with plain ``math`` loops and
+    compare bitwise with the production StoppingTable (proton and alpha, water)."""
+    from ionmc.physics.stopping import K_MEV_CM2_MOL  # noqa: F401  (documents the model constant)
+
+    src = BetheStoppingSource()
+    for proj in (PROTON, ALPHA):
+        t = src.table(WATER, proj)
+        n = t.energy_per_u.size
+        lo, hi = math.log10(src.e_min_per_u), math.log10(src.e_max_per_u)
+        grid = np.array([math.pow(10.0, float(v)) for v in np.linspace(lo, hi, n)])
+        grid[0], grid[-1] = src.e_min_per_u, src.e_max_per_u
+        assert np.array_equal(t.energy_per_u, grid)
+        ln_e = np.array([math.log(float(v)) for v in grid])
+        ln_s = np.array([math.log(float(v)) for v in t.s_el_mass])
+        f = math.log(float(proj.a)) + ln_e - ln_s
+        h, d = np.diff(ln_e), np.diff(f)
+        inc = np.empty(n - 1)
+        for i in range(n - 1):
+            ratio = (
+                1.0 + d[i] * (0.5 + d[i] / 6.0) if abs(d[i]) < 1.0e-8 else math.expm1(d[i]) / d[i]
+            )
+            inc[i] = h[i] * math.exp(f[i]) * ratio
+        r0 = float(t.csda_range_g_cm2[0])
+        assert np.array_equal(t.csda_range_g_cm2, r0 + np.concatenate(([0.0], np.cumsum(inc))))
