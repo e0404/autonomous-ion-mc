@@ -929,5 +929,14 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   He 120/180/220 pass; C 200/300/400 quantum 2^-16 above the floor; O 150/250/300/400 quantum 2^-14 above the floor
   (remedy S6b-2). Logged runs s6b-tests-ci (199 passed, 3 skipped) and s6b-tests-lv (201 passed, 1 failed: the
   species-blind test before its fix; test_v3_009_lookup.py 6 passed after). LV rerun v3009-s6b1-lv-rerun (LV tier with cache, ten files incl. the LET-3 fixture, docs, scoring-channel, cli12 and record tests): 222 passed in 200 s. Full suite: v3009-s6b1-full-ci-like (empty cache, no IONMC_REQUIRE_DATA/LV_TIER): 5225 passed, 224 skipped, 2 xfailed, plus one new failure test_v3_006_configio::test_cfg1_every_field_of_every_config_dataclass_is_generated_and_round_trips (the derived LookupTable.z_key_expansion was not produced by the config I/O load; fixed: configio passes producible_names to LookupTable.from_file, Z-keyed config added to the generator list, run s6b1-configio 191 passed, 24 skipped); the confirming full suite is v3009-s6b1-full-ci-like-2 (numbers in the commit message).
+- 2026-12-05 (S6b-1 fix 1, review REVIEW-686e6852430a46a09e6a7cef56426361 on eb15f4c3; three findings): (1) important:
+  `_check_lookup_z_keys` validated historical 1.2 bundles with the live species registry. Fixed: the species → (Z, A,
+  class) mapping is frozen in `_result_schema_1_2`, with a drift test and a registry-monkeypatch test on a non-empty
+  `lookup_z_keys`. (2) important: a species-filtered lookup with a subset table could raise `KeyError` in the
+  common-quantum calculation. Fixed: the common maximum is taken over the selected species' rows (or a named
+  refusal), with a subset-table regression. (3) important: the mixed-field envelope applied the continuous-residual
+  lower bound min(cutoff, 2·table_floor) only to the primary, not to the fragment species, so `s_max` and the exponents
+  could miss fragment stopping powers between the table floor and half the cutoff. Fixed: the bound is applied per
+  species, with a discriminating envelope test. logged runs s6b1-fix1-reader (LV tier: 469 passed, 1 skipped; CI-like: 461 passed, 9 skipped — six files incl. the contract tests after the resolver refactor) and s6b1-fix1-channels (LV tier: 154 passed, 6 skipped; CI-like: 153 passed, 7 skipped — seven channel/scoring/V3-009 files incl. the LET-3 fixture test); frozen SPECIES_ZA (name → Z, A, transported) in _result_schema_1_2; contract.reconcile gains keyword-only species_resolver / ion_nuclear_species_fn (live defaults) and the 1.2 reader passes the frozen twins (no module-attribute swap); the common lookup quantum is the maximum over the selected species' rows; per-species continuous-residual lower bound min(cutoff_s, 2·table_floor_s) with a discriminating lithium7 envelope test (fails with the bound disabled).
 
 Not a clinical claim.

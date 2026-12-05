@@ -535,3 +535,60 @@ def test_frozen_engine_definitions_equal_the_live_ones_today() -> None:
         prj = sp.species_by_name(n).projectile
         assert prj is not None
         assert ids == tuple(s.id for s in sp.ion_nuclear_species(prj))
+
+
+def test_frozen_species_za_equals_the_live_registry_today() -> None:
+    """Drift test [2026-12-05, V3-009 S6b-1 fix 1]: the frozen 1.2 species -> (Z, A, transported)
+    table equals the live registry of every ion species today."""
+    from ionmc import species as sp
+
+    live = {
+        s.name: (s.projectile.z, s.projectile.a, s.transported)
+        for s in sp.REGISTRY
+        if s.projectile is not None
+    }
+    assert frozen12.SPECIES_ZA == live
+    assert set(frozen12.SPECIES_ZA) == set(frozen12.SPECIES_IDS) - {"nuclear_local"}
+
+
+def test_lookup_z_keys_check_uses_frozen_species_table(
+    patched: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """[2026-12-05, V3-009 S6b-1 fix 1] a valid bundle with non-empty lookup_z_keys loads after
+    the live registry drifted (species removed); a tampered Z key is still refused."""
+    import shutil
+
+    from ionmc import species as sp
+    from ionmc.lookup import LookupTable
+    from ionmc.scoring import TallyRequest
+
+    f = tmp_path / "zt.json"
+    f.write_text(json.dumps({
+        "name": "zt", "quantity": "q", "units": "1", "axis": "let_water_kev_um",
+        "axis_spacing": "linear", "axis_values": [0.0, 2500.0, 5000.0, 7500.0, 10000.0],
+        "species": {f"Z={z}": [1.0 + 0.1 * z] * 5 for z in (1, 2, 3, 4, 5, 6)},
+        "citation": "c", "license": "CC0-1.0", "source": "test", "synthetic": True,
+    }))  # fmt: skip
+    cfg0 = W.make_config("carbon12", 200.0, n=16, seed=20905102)
+    prod = sorted(n for n, _ in sp.producible(cfg0.source.projectile, nuclear=True))
+    from ionmc.lookup import lookup_capable
+
+    t = LookupTable.from_file(f, producible_names=[n for n in prod if lookup_capable(n)])
+    req = TallyRequest("ls", "dose", "lookup_sum", lookup="zt")
+    cfg = dataclasses.replace(cfg0, lookups=(t,), tallies=(req,))
+    b = save(Simulation(cfg).run(), tmp_path / "zk")
+    assert load(b).doc["accounting"]["ion_nuclear"]["lookup_z_keys"]["zt"]
+    # live registry drift: the fragment species no longer resolve live
+    # a REAL registry drift: a fragment dropped, another renamed (the live tables rebuilt)
+    fr = [s for s in sp.REGISTRY if s.id >= 7 and s.projectile is not None]
+    renamed = dataclasses.replace(fr[1], name="lithium7_renamed")
+    drifted = tuple(renamed if s.id == fr[1].id else s for s in sp.REGISTRY if s.id != fr[0].id)
+    monkeypatch.setattr(sp, "REGISTRY", drifted)
+    monkeypatch.setattr(sp, "_BY_NAME", {s.name: s for s in drifted})
+    load(b)
+    bad = tmp_path / "zk_bad"
+    shutil.copytree(b, bad)
+    _mutate(bad, lambda d: d["accounting"]["ion_nuclear"]["lookup_z_keys"]["zt"].update(
+        {"Z=6": d["accounting"]["ion_nuclear"]["lookup_z_keys"]["zt"].pop("Z=5")}))  # fmt: skip
+    with pytest.raises(ResultFormatError):
+        load(bad)

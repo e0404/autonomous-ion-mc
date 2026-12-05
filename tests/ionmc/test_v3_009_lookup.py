@@ -105,6 +105,21 @@ def test_missing_producible_isotope_refused_before_transport(
         cfg.validate(c)
 
 
+def test_subset_table_species_filtered_runs_and_absent_row_refused(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A proton-only table with species=("proton",) runs (the common quantum covers the selected
+    rows only, review 686e6852 (2)); a request selecting a species absent from the table is
+    refused before transport with an error naming it."""
+    tab = _table({"proton": 1.0}, "tp")
+    ok = (TallyRequest("p", "dose", "lookup_sum", lookup="tp", species=("proton",)),)
+    res = Simulation(_run(monkeypatch, world, ok, (tab,))).run()
+    assert np.asarray(res.grids[0].quantities["p"].mean).sum() > 0.0
+    bad = (TallyRequest("h", "dose", "lookup_sum", lookup="tp", species=("helium4",)),)
+    with pytest.raises(UnsupportedCombinationError, match="helium4"):
+        cfg.validate(_run(monkeypatch, world, bad, (tab,)))
+
+
 def test_lookup_attribution_per_true_species(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     ones, two_p = {n: 1.0 for n in NAMES}, {n: (2.0 if n == "proton" else 1.0) for n in NAMES}
     reqs = (
@@ -164,7 +179,7 @@ def test_save_reopen_preserves_request_effective_and_table_hash(
     assert lk["content_sha256"] == t.content_sha256 and lk["file_sha256"] == t.file_sha256
     assert set(lk["species"]) == set(NAMES) and "Z=6" not in lk["species"]
     assert len(doc["requested"]["lookups"]) == 1
-    # [2026-12-02, V3-009 S6b: lookup Z-key provenance] field name: accounting.ion_nuclear.lookup_z_keys
+    # [2026-12-02, V3-009 S6b: lookup Z-key provenance] field: accounting.ion_nuclear.lookup_z_keys
     assert set(doc["provenance"]["data"]["lookups"][0]["species"]) == set(NAMES)
     zk = doc["accounting"]["ion_nuclear"]["lookup_z_keys"]
     assert zk == {"zt": {k: list(v) for k, v in t.z_key_expansion.items()}}

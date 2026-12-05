@@ -808,7 +808,13 @@ def compile_channels(
             t_s = ion.species_tables[nm]
             if t_s is not tables:
                 e_s = min(e_top, ion.path_terms[nm][1])
-                sp_list.append((w_s, t_s, ion.species_e_cut_mev[nm], t_s.projectile.a, e_s))
+                # the continuous-residual lower bound per species, from the species' own table
+                # (the same min(E_cut_s, 2 E_floor_s) rule as the primary): runtime scoring
+                # transports every species down to its own table floor
+                ec_s = ion.species_e_cut_mev[nm]
+                if continuous_residual:
+                    ec_s = min(ec_s, 2.0 * float(t_s.e_min_mev.min()))
+                sp_list.append((w_s, t_s, ec_s, t_s.projectile.a, e_s))
     env = _combine_envelopes([water_ramp_envelope(w, t, ec, et, k) for w, t, ec, k, et in sp_list])
     s_min, s_max, s_ref = env["s_bar_min"], env["s_bar_max"], env["s_ref"]
     e_floor_per_u = min(float(t.e_min_mev.max()) / k for _, t, _, k, _ in sp_list)
@@ -859,11 +865,12 @@ def compile_channels(
                 e_floor_per_u, e_hi_per_u, s_floor_min, s_floor_max,
             )  # fmt: skip
             # per-channel domain (review 67f03e06 b): only the species this request selects
-            # ion + nuclear (V3-009 S6b, CAP-11): ONE common quantum for every species-partial
-            # accumulator of a table (the largest value over all its producible species), so that
-            # a species-keyed table and a species-blind one are bitwise identical in integer space
-            pick = [p for p, _ in producible] if ion is not None else selected
-            need_sp = [s for s in pick if s in {p for p, _ in producible} and lookup_capable(s)]
+            # ion + nuclear (V3-009 S6b, CAP-11): ONE common quantum per request, the largest
+            # value over the SELECTED species' rows (the ones scored; _check_lookup has refused
+            # a selected species without a row, so no absent row is indexed). A species-blind
+            # table has identical rows, so its maximum equals that of a species-keyed table with
+            # the same rows and the bitwise identity holds for every selection.
+            need_sp = [s for s in selected if s in {p for p, _ in producible} and lookup_capable(s)]
             f_req = max(float(table.values[s].max()) for s in need_sp)
             if f_req > 0.0 and not (
                 math.ldexp(1.0, FE_F_MIN_EXPONENT) <= f_req <= math.ldexp(1.0, FE_F_MAX_EXPONENT)

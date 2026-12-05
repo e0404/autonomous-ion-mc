@@ -1770,8 +1770,6 @@ def _check_lookup_z_keys(doc: dict[str, Any], blk: dict[str, Any]) -> None:
     """``accounting.ion_nuclear.lookup_z_keys`` ([2026-12-02, V3-009 S6b: lookup Z-key
     provenance]): lookup name -> ``{"Z=<z>": sorted species names}``; every name is a species of
     that persisted (expanded) lookup with charge z, and no species is listed twice."""
-    from ionmc.species import species_by_name
-
     got = blk["lookup_z_keys"]
     _need(isinstance(got, dict), "accounting.ion_nuclear.lookup_z_keys: expected an object")
     have = {x["name"]: set(x["species"]) for x in doc["provenance"]["data"]["lookups"]}
@@ -1787,11 +1785,8 @@ def _check_lookup_z_keys(doc: dict[str, Any], blk: dict[str, Any]) -> None:
                   f"{w}.{key}: sorted species names")  # fmt: skip
             z = int(key[2:])
             for n in names:
-                try:
-                    sp = species_by_name(n).projectile
-                except ValueError:
-                    sp = None
-                ok = sp is not None and sp.z == z and n in have[name] and n not in seen
+                za = frozen12.SPECIES_ZA.get(n)  # frozen 1.2 table, never the live registry
+                ok = za is not None and za[0] == z and n in have[name] and n not in seen
                 _need(ok, f"{w}.{key}: species {n!r} is not a persisted species of Z = {z}")
                 seen.add(n)
 
@@ -2409,25 +2404,59 @@ def _check_materials(doc: dict[str, Any]) -> None:
               )  # fmt: skip
 
 
+@dataclass(frozen=True)
+class _FrozenSpecies:
+    """A species of the frozen 1.2 table: just what ``contract.reconcile`` reads."""
+
+    name: str
+    id: int
+    z: int
+    a: int
+
+    @property
+    def projectile(self) -> _FrozenSpecies:
+        return self
+
+
+def _frozen_species(name: str) -> _FrozenSpecies:
+    if name not in frozen12.SPECIES_ZA:
+        raise ValueError(f"unknown species {name!r}")
+    z, a, _ = frozen12.SPECIES_ZA[name]
+    return _FrozenSpecies(name, frozen12.SPECIES_IDS[name], z, a)
+
+
+def _frozen_ion_nuclear_species(prim: Any) -> tuple[_FrozenSpecies, ...]:
+    """Frozen twin of ``species.ion_nuclear_species`` (Z <= Z_P, A <= A_P, id order, ions only)."""
+    fs = (_frozen_species(n) for n in frozen12.SPECIES_ZA)
+    return tuple(sorted((f for f in fs if f.z <= prim.z and f.a <= prim.a), key=lambda f: f.id))
+
+
 def _check_reconciliation(doc: dict[str, Any]) -> None:
     """Fields of ``effective`` that need no table, lookup or stopping object, bound to their
     ``requested`` counterpart by the frozen reconciliation table of decision 0045 section 4:
     the one implementation ``contract.reconcile`` that ``Simulation`` and ``save`` also call. The
     persisted ``effective_extra.resolutions`` must be exactly its output."""
     eff, rq = doc["effective"], doc["requested"]
-    try:
-        res = contract.reconcile(
-            rq,
-            eff,
-            contract.evidence_from_origins(
-                (
-                    e["origin"],
-                    e["content_sha256"] if e["origin"]["kind"] == "geometry" else None,
-                    tuple(int(n) for n in e["shape"]),
-                )
-                for e in doc["arrays"]
-            ),  # fmt: skip
+    evidence = contract.evidence_from_origins(
+        (
+            e["origin"],
+            e["content_sha256"] if e["origin"]["kind"] == "geometry" else None,
+            tuple(int(n) for n in e["shape"]),
         )
+        for e in doc["arrays"]
+    )
+    try:
+        if doc.get("schema_version") == frozen12.SCHEMA_VERSION:
+            # [2026-12-05, V3-009 S6b-1 fix 1] 1.2: the frozen species table, never the live one
+            res = contract.reconcile(
+                rq,
+                eff,
+                evidence,
+                species_resolver=_frozen_species,
+                ion_nuclear_species_fn=_frozen_ion_nuclear_species,
+            )
+        else:
+            res = contract.reconcile(rq, eff, evidence)
     except UnsupportedCombinationError as exc:
         head = (
             "effective.scoring disagrees with requested.scoring"

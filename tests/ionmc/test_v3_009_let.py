@@ -437,8 +437,37 @@ def test_let_fragment_uses_own_water_row(world: Any, monkeypatch: pytest.MonkeyP
 def test_let3_ion_nuclear_envelope_covers_fragments(
     world: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The LS/LS2/ES envelopes cover every transported species (S6b), not the primary only."""
+    """The LS/LS2/ES envelopes cover every transported species down to its OWN continuous-residual
+    bound min(E_cut_s, 2 E_floor_s) (review 686e6852 (3)).  A fragment whose runtime water row has
+    a smooth stopping-power peak between its table floor and half its cutoff must raise s_max to
+    at least that peak (the primary-only / raw-cutoff bound omits it)."""
     world.patch(monkeypatch)
+    real = cfg._ion_capacity
+    seen: dict[str, float] = {}
+
+    def patched(setup: Any, e_hi_mev: float, config: Any) -> Any:
+        cap = real(setup, e_hi_mev, config)
+        nm = "lithium7"
+        t = cap.species_tables[nm]
+        floor = float(t.e_min_mev.min())
+        ec = 12.0 * floor  # a cutoff well above the floor: the window [floor, ec/2] is wide
+        cuts = dict(cap.species_e_cut_mev)
+        cuts[nm] = ec
+        # the runtime row scaled up (a uniform shift, slopes unchanged) so that this species' S
+        # dominates the primary; S falls with E above the floor, so its maximum over the window
+        # [floor, ec/2] lies above everything the raw-cutoff bound [ec/2, E_hi] sees
+        row = np.array(t.water_ln_s_mass, dtype=np.float64) + 3.5
+        ln_e = t.water_ln_e0 + np.arange(row.size) / t.water_inv_dln_e
+        win = (ln_e >= math.log(floor)) & (ln_e <= math.log(0.5 * ec))
+        above = ln_e >= math.log(0.5 * ec)
+        assert win.any() and row[win].max() > row[above].max() + 0.05
+        peak = float(np.exp(row[win].max())) * t.water_density_g_cm3 / 10.0
+        seen["peak"] = peak
+        tables = dict(cap.species_tables)
+        tables[nm] = dataclasses.replace(t, water_ln_s_mass=row)
+        return dataclasses.replace(cap, species_tables=tables, species_e_cut_mev=cuts)
+
+    monkeypatch.setattr(cfg, "_ion_capacity", patched)
     eff = cfg.validate(
         dataclasses.replace(
             W.make_config("carbon12", 200.0, n=64),
@@ -447,6 +476,8 @@ def test_let3_ion_nuclear_envelope_covers_fragments(
         )
     )
     assert eff.channels is not None and eff.channels.memory_bytes > 0
+    s_max = eff.channels.bounds["S_w_max_mev_per_mm"]
+    assert s_max >= seen["peak"] > 0.0
 
 
 def test_let5_hook_on_synthetic_result() -> None:

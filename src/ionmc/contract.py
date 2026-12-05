@@ -26,7 +26,7 @@ from __future__ import annotations
 import hashlib
 import itertools
 import json
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -343,9 +343,18 @@ def _differ(what: str, requested: Any, effective: Any) -> UnsupportedCombination
 
 class _Ctx:
     def __init__(
-        self, rq: Mapping[str, Any], eff: Mapping[str, Any], evidence: Mapping[str, Any]
+        self,
+        rq: Mapping[str, Any],
+        eff: Mapping[str, Any],
+        evidence: Mapping[str, Any],
+        species_resolver: Callable[[str], Any] = species_by_name,
+        ion_nuclear_species_fn: Callable[[Any], Any] = ion_nuclear_species,
     ) -> None:
         self.rq, self.eff, self.evidence = rq, eff, evidence
+        self.species_resolver, self.ion_nuclear_species_fn = (
+            species_resolver,
+            ion_nuclear_species_fn,
+        )
         self.out: list[Resolution] = []
 
     def need(self, what: str, requested: Any, pointer: str) -> Any:
@@ -593,9 +602,9 @@ def _row_stopping(c: _Ctx, z: int) -> None:
                else c.rq["source"]["projectile"]["name"],
                *([frozen.DEUTERON_NAME] if nuclear else [])]  # fmt: skip
     if nuclear and z >= 2:  # ion + nuclear (0047 section 8): primary first, then the registry
-        prim = species_by_name(species[0]).projectile
+        prim = c.species_resolver(species[0]).projectile
         assert prim is not None  # Z <= Z_P, A <= A_P, id order
-        species = [species[0], *(s.name for s in ion_nuclear_species(prim)
+        species = [species[0], *(s.name for s in c.ion_nuclear_species_fn(prim)
                                  if s.name != species[0])]  # fmt: skip
     c.equal("stopping.species_transported (deuteron added for nuclear runs)", species,
             "/stopping/species_transported")  # fmt: skip
@@ -844,7 +853,12 @@ def evidence_from_effective(effective: _cfg.EffectiveConfig) -> dict[str, Any]:
 
 
 def reconcile(
-    requested: Any, effective: Any, evidence: Mapping[str, Any] | None = None
+    requested: Any,
+    effective: Any,
+    evidence: Mapping[str, Any] | None = None,
+    *,
+    species_resolver: Callable[[str], Any] = species_by_name,
+    ion_nuclear_species_fn: Callable[[Any], Any] = ion_nuclear_species,
 ) -> tuple[Resolution, ...]:
     """Requested -> effective reconciliation (decision 0045 section 4 item 3), pure.
 
@@ -857,7 +871,12 @@ def reconcile(
     effective summary does not: the content digests of the voxel material-index and density arrays
     and the diagnostics realised. Without it (a bare-dict call) the request itself stands in for
     it, so those two comparisons are trivial; ``Simulation``, ``save`` and ``load`` always pass
-    it."""
+    it.
+
+    ``species_resolver`` / ``ion_nuclear_species_fn`` (default: the live registry functions) are
+    how the species rows resolve a name and the transported set of an ion + nuclear projectile;
+    the schema-1.2 reader passes its frozen twins so a drifted live registry cannot change what a
+    historical bundle means ([2026-12-05, V3-009 S6b-1 fix 1])."""
     if isinstance(requested, _cfg.SimulationConfig):
         from ionmc.configio import to_dict
 
@@ -876,7 +895,7 @@ def reconcile(
                                 requested["diagnostics"]["trace_histories"],
                                 effective["n_histories"])},
         }  # fmt: skip
-    c = _Ctx(requested, effective, evidence)
+    c = _Ctx(requested, effective, evidence, species_resolver, ion_nuclear_species_fn)
     try:
         z = int(pointer_get(effective, "/source/z"))
     except (TypeError, ValueError) as exc:
