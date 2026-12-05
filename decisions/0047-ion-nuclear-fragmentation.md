@@ -418,6 +418,10 @@ scalar libm; confirmation pending the exact-head CI run. The LET definitions are
 tables, the LET-3 fixture and the REG-1/REG-2 digests are bitwise unchanged; a source guard test keeps numpy
 transcendentals off that path.
 
+[2026-12-05, S6b-1 fix 5: performance, values unchanged] The sequential `bloch_term` sum is replaced by a resolution of
+numpy's pairwise-summation recursion on integer block sizes with exactly-rounded adds (`_pairwise_col_sum`), bitwise
+identical to `np.sum` (tested); the 32-table hash identity holds; the table build time is restored (60 builds 0.22 s).
+
 ### 12. Data registry and roles
 
 Builder `ionmc data build nuclear-ion` → `<cache>/derived/nuclear-ion-<id>.npz` + JSON sidecar; id = sha256 of the
@@ -523,6 +527,13 @@ scales with ρ.
 [2026-12-01, implemented (S3b)] The support matrix is enforced before transport (CAP-3, CAP-5 PASS: tissue
 compositions accepted with `evidence_class` theory-only, Na refused, 16O at 99 MeV/u refused, warp refused); target
 nuclides and selection with σ_eff are implemented (CAP-8, CAP-9 PASS).
+
+[2026-12-05, implemented (S7a), uncommitted at this marker: diagnostic controls] The negative controls of the plan are a
+diagnostic-only option `PhysicsOptions.nuclear_control` (none | sigma_r_x1p10 | fragments_local | zero_widths |
+partial_zpm1_x1p5; `src/ionmc/nuclear_controls.py`): never a default, refused unless ion + nuclear on python and named,
+persisted as `effective.nuclear.nuclear_control` and `nuclear_control_rule` (omitted when "none"; dated 1.2
+clarification). `fragments_local` books every charged product to `nuclear_local` at the interaction point (§6
+transport disabled for the control only); `partial_zpm1_x1p5` preserves σ_eff (§3, §14). No physics default changes.
 
 ## Rejected alternatives (summary)
 

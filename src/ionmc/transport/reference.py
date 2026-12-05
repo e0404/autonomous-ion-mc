@@ -270,6 +270,7 @@ class _Reference:
             self.map_eval = im.evaluation
             self.map_tab = None if im.table is None else im.table.tolist()
         self.trunc_diag = ph.truncated_hinge_diagnostic
+        self.frag_local = "fragments_local" in ph.nuclear_control.split("+")  # diagnostic control
         self.straggle_attempt = (
             self.EM.straggle_attempt_gamma
             if ph.straggling_model == "bohr_gamma_v1"
@@ -1197,11 +1198,15 @@ class _Reference:
         gen = self.generation + 1
         t_sum = 0.0
         n_children = 0
+        local_extra = 0.0  # kinetic energy of the products of the fragments_local control
         for pr in ev.products:
             tt = float(pr.t_lab_mev)
             t_sum += tt
             if pr.species_id == IE.SPECIES_NEUTRON:
                 nt["nuclear_escaped_neutron"] += tt
+                continue
+            if self.frag_local:  # DIAGNOSTIC control fragments_local: not stacked, booked locally
+                local_extra += tt
                 continue
             sid = int(pr.species_id)
             assert sid >= 0 and sid in it.species, "unregistered product (loader invariant)"
@@ -1239,7 +1244,7 @@ class _Reference:
                 (pos[0], pos[1], pos[2], float(d[0]), float(d[1]), float(d[2]), tt, float(sid),
                  float(cid), float(gen), float(vox[0]), float(vox[1]), float(vox[2]), pv)
             )  # fmt: skip
-        local = ev.t_res_mev + ev.e_star_mev
+        local = ev.t_res_mev + ev.e_star_mev + local_extra
         nt["nuclear_local"] += local
         nt["nuclear_binding"] += ev.q_mev
         self._deposit_point(batch, pos, local, PSEUDO_BASE, gen)

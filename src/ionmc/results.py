@@ -2303,6 +2303,13 @@ def _check_effective_binding(doc: dict[str, Any]) -> None:
     if "nuclear" in eff:
         _bind(ph["e_cut_deuteron_mev"] == rph["e_cut_deuteron_mev"], "physics.e_cut_deuteron_mev")
         _need(ph["e_cut_deuteron_mev"] > 0, "effective.physics.e_cut_deuteron_mev must be positive")
+        ctl = eff["nuclear"].get("nuclear_control")
+        if ctl is not None:  # the 1.2 ion + nuclear block [2026-12-05, V3-009 S7a]
+            _need(
+                ctl in frozen12.NUCLEAR_CONTROLS,
+                f"effective.nuclear.nuclear_control {ctl!r} is not one of the frozen controls",
+            )
+            _bind(ctl == rph.get("nuclear_control", "none"), "effective.nuclear.nuclear_control")
     smid = rph["stopping_model"]
     if isinstance(smid, str):
         _bind(eff["stopping"]["model_id_requested"] == smid, "effective.stopping model id")

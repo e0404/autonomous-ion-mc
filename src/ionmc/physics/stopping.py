@@ -41,6 +41,7 @@ All arithmetic is float64.
 from __future__ import annotations
 
 import hashlib
+import itertools
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -197,7 +198,7 @@ def kinematics(
 # scalar libm (``math``). ``np.sqrt`` and squares are IEEE correctly rounded and stay vectorised.
 def _scalar_map(fn: Callable[[float], float], x: ArrayLike) -> NDArray[np.float64]:
     a = np.asarray(x, dtype=np.float64)
-    return np.array([fn(v) for v in a.ravel().tolist()], dtype=np.float64).reshape(a.shape)
+    return np.fromiter(map(fn, a.ravel().tolist()), dtype=np.float64, count=a.size).reshape(a.shape)
 
 
 def _plog(x: ArrayLike) -> NDArray[np.float64]:
@@ -214,7 +215,9 @@ def _plog10(x: ArrayLike) -> NDArray[np.float64]:
 
 def _ppow(x: ArrayLike, p: float) -> NDArray[np.float64]:
     """Element-wise ``x ** p`` (libm pow) for a scalar exponent."""
-    return _scalar_map(lambda v: math.pow(v, p), x)
+    a = np.asarray(x, dtype=np.float64)
+    vals = map(math.pow, a.ravel().tolist(), itertools.repeat(p))
+    return np.fromiter(vals, dtype=np.float64, count=a.size).reshape(a.shape)
 
 
 def density_effect(bg2: NDArray[np.float64], material: Material) -> NDArray[np.float64]:
@@ -275,28 +278,62 @@ def _pairwise_row_sum(t: NDArray[np.float64]) -> NDArray[np.float64]:
     """Row sums of ``t`` [rows, N] in numpy's pairwise order, written out with element-wise adds
     (each exactly rounded, so the result is independent of any SIMD reduction kernel). The order
     is that of ``np.sum(t, axis=1)`` (pairwise blocks of 128 with 8 interleaved accumulators), so
-    the production values are unchanged; the check against ``np.sum`` is in the tests."""
+    the production values are unchanged; the check against ``np.sum`` is in the tests.
+    The columns are taken from the contiguous transpose (one contiguous vector per summand)."""
+    return _pairwise_col_sum(np.ascontiguousarray(t.T))
 
-    def pw(lo: int, n: int) -> NDArray[np.float64]:
-        if n < 8:
-            res = np.zeros(t.shape[0])
-            for i in range(n):
-                res = res + t[:, lo + i]
-            return res
+
+def _pairwise_col_sum(cols: NDArray[np.float64]) -> NDArray[np.float64]:
+    """:func:`_pairwise_row_sum` of ``cols.T`` given the summands as rows (``cols[i]`` = summand
+    ``i`` for every output): same order, no transpose copy.
+
+    The recursion of numpy's pairwise sum is resolved on the integer block sizes first; the leaf
+    blocks of equal size are then accumulated together (8 interleaved accumulators per leaf, each
+    add an exactly rounded element-wise add), and the leaf results are combined in tree order."""
+    leaves: list[tuple[int, int]] = []  # (lo, n) of every leaf block, in order
+
+    def split(lo: int, n: int) -> None:
         if n <= 128:
-            r = [t[:, lo + j].copy() for j in range(8)]
-            for i in range(8, n - (n % 8), 8):
-                for j in range(8):
-                    r[j] = r[j] + t[:, lo + i + j]
-            res = ((r[0] + r[1]) + (r[2] + r[3])) + ((r[4] + r[5]) + (r[6] + r[7]))
-            for i in range(n - (n % 8), n):
-                res = res + t[:, lo + i]
-            return res
+            leaves.append((lo, n))
+            return
         n2 = n // 2
         n2 -= n2 % 8
-        return pw(lo, n2) + pw(lo + n2, n - n2)
+        split(lo, n2)
+        split(lo + n2, n - n2)
 
-    return pw(0, t.shape[1])
+    n_total = cols.shape[0]
+    split(0, n_total)
+    leaf_sum: dict[int, NDArray[np.float64]] = {}
+    by_size: dict[int, list[int]] = {}
+    for lo, n in leaves:
+        by_size.setdefault(n, []).append(lo)
+    for n, los in by_size.items():
+        starts = np.asarray(los)[:, None]  # [leaves, 1]
+        if n < 8:
+            res = np.zeros((len(los), cols.shape[1]))
+            for i in range(n):
+                res += cols[starts[:, 0] + i]
+        else:
+            lane = np.arange(8)
+            r = cols[starts + lane]  # [leaves, 8, outputs]
+            for i in range(8, n - (n % 8), 8):
+                r += cols[starts + (i + lane)]
+            res = ((r[:, 0] + r[:, 1]) + (r[:, 2] + r[:, 3])) + (
+                (r[:, 4] + r[:, 5]) + (r[:, 6] + r[:, 7])
+            )
+            for i in range(n - (n % 8), n):
+                res += cols[starts[:, 0] + i]
+        for k, lo in enumerate(los):
+            leaf_sum[lo] = res[k]
+
+    def combine(lo: int, n: int) -> NDArray[np.float64]:
+        if n <= 128:
+            return leaf_sum[lo]
+        n2 = n // 2
+        n2 -= n2 % 8
+        return combine(lo, n2) + combine(lo + n2, n - n2)
+
+    return combine(0, n_total)
 
 
 def bloch_term(beta2: NDArray[np.float64], q: NDArray[np.float64]) -> NDArray[np.float64]:
@@ -309,10 +346,10 @@ def bloch_term(beta2: NDArray[np.float64], q: NDArray[np.float64]) -> NDArray[np
     n = np.arange(1, n_terms + 1, dtype=np.float64)
     shape = y2.shape
     flat = y2.reshape(-1)
-    s = np.zeros_like(flat)
-    for start in range(0, flat.size, 256):
-        chunk = flat[start : start + 256, None]
-        s[start : start + 256] = _pairwise_row_sum(1.0 / (n * (n * n + chunk)))
+    nn = n[:, None]
+    # summand i for every grid point is one contiguous row; each element is the same IEEE
+    # expression as before and each output keeps its own pairwise order
+    s = _pairwise_col_sum(1.0 / (nn * (nn * nn + flat[None, :])))
     s += 0.5 / (n_terms + 0.5) ** 2
     return (-flat * s).reshape(shape)
 

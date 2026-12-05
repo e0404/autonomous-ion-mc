@@ -667,6 +667,10 @@ def _row_physics(c: _Ctx, z: int) -> None:
         c.equal("physics.e_cut_deuteron_mev", rph["e_cut_deuteron_mev"],
                 "/physics/e_cut_deuteron_mev")  # fmt: skip
         ptrs = ["/physics/e_cut_deuteron_mev"]
+        if ion:  # [2026-12-05, V3-009 S7a] the diagnostic control provenance (default "none")
+            c.equal("physics.nuclear_control", rph.get("nuclear_control", "none"),
+                    "/nuclear/nuclear_control")  # fmt: skip
+            ptrs.append("/nuclear/nuclear_control")
         if rph["nuclear_table_id"] is not None:
             c.equal("physics.nuclear_table_id", rph["nuclear_table_id"], "/nuclear/table_id")
             ptrs.append("/nuclear/table_id")

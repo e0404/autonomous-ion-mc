@@ -1,0 +1,43 @@
+"""V3-009 S7a: observables on synthetic arrays with known answers.  Not a clinical claim."""
+
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+
+import numpy as np
+
+spec = importlib.util.spec_from_file_location(
+    "_v3009_obs",
+    Path(__file__).resolve().parents[2] / "validation/scripts/nuclear/v3009_observables.py",
+)
+assert spec is not None and spec.loader is not None
+OBS = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(OBS)
+
+
+def test_r80_r20_linear_falloff_and_tail() -> None:
+    z = OBS.centres(400, 1.0)
+    y = np.where(z < 100.0, 1.0, np.clip(1.0 - (z - 100.0) / 20.0, 0.0, 1.0))
+    r80, r20, w = OBS.r80_r20(z, y)
+    assert abs(r80 - 104.0) < 1e-9 and abs(r20 - 116.0) < 1e-9 and abs(w - 12.0) < 1e-9
+    t = OBS.tail_fractions(z, np.ones(400), 100.0)
+    assert len(t) == 10 and abs(sum(t) - 100.0 / 400.0) < 1e-12 and t[0] == 0.025
+    assert np.isnan(OBS.distal_depth(z, np.ones(400), 0.8))
+
+
+def test_survival_planes_and_moments() -> None:
+    f = np.exp(-np.arange(200) / 100.0)
+    s = OBS.survival(f)
+    assert abs(float(np.mean(s[:3])) - 1.0) < 1e-12
+    v = OBS.plane_values(f, 200.0, 2.0)
+    assert np.allclose(v, [f[OBS.plane_index(200.0, q, 2.0, 200)] for q in OBS.PLANE_FRACTIONS])
+    x = OBS.centres(20, 5.0) - 50.0
+    fl = np.zeros((20, 20, 2))
+    fl[:, :, 0] = 1.0
+    m2 = OBS.lateral_second_moment(fl, x, x)
+    assert abs(m2[0] - 2.0 * float(np.mean(x**2))) < 1e-9 and np.isnan(m2[1])
+    rows = np.array([[1.0, 2.0], [3.0, 4.0]])
+    assert np.allclose(OBS.batch_se(rows), [1.0, 1.0])
+    e = np.arange(24.0).reshape(2, 3, 4)
+    assert np.array_equal(OBS.idd(e), e.sum(axis=(0, 1)))

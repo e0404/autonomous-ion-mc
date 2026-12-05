@@ -1,0 +1,156 @@
+"""V3-009 S7a: the driver's frozen case/shard/seed plan (pure python).  The shard/combine
+subcommands are not implemented yet.  Not a clinical claim."""
+
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+
+from ionmc import nuclear_controls as NC
+
+ROOT = Path(__file__).resolve().parents[2]
+spec = importlib.util.spec_from_file_location(
+    "_v3009_driver", ROOT / "validation/scripts/nuclear/v3009_driver.py"
+)
+assert spec is not None and spec.loader is not None
+DRV = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(DRV)
+
+
+def test_cases_are_the_frozen_table() -> None:
+    assert [DRV.CASES[i] for i in range(1, 8)] == [
+        ("He", 120.0), ("He", 220.0), ("C", 200.0), ("C", 400.0),
+        ("O", 150.0), ("O", 300.0), ("O", 400.0),
+    ]  # fmt: skip
+    assert [DRV.CASES[i] for i in (8, 9, 10)] == [("He", 180.0), ("C", 300.0), ("O", 250.0)]
+    assert [DRV.CASES[i] for i in (11, 12, 13)] == [("He", 220.0), ("C", 400.0), ("O", 400.0)]
+
+
+def test_plan_seeds_unique_and_in_family() -> None:
+    plan = DRV.shard_plan()
+    seeds = [p["seed"] for p in plan]
+    assert len(seeds) == len(set(seeds))
+    assert all(20900000 <= s <= 20904999 for s in seeds)
+    assert all(p["control"] in NC.CONTROLS for p in plan)
+    assert {p["control"] for p in plan if p["unit"].startswith("case")} == {"none"}
+
+
+# --- shard / combine / summarise on the synthetic table (tiny, MS off) ----------------------------
+import importlib.util as _ilu  # noqa: E402
+import json  # noqa: E402
+import sys  # noqa: E402
+
+import numpy as np  # noqa: E402
+import pytest  # noqa: E402
+
+
+def _world() -> object:
+    if "v3009_world" in sys.modules:
+        return sys.modules["v3009_world"]
+    p = Path(__file__).resolve().parent / "_v3_009_world.py"
+    sp = _ilu.spec_from_file_location("v3009_world", p)
+    assert sp is not None and sp.loader is not None
+    mod = _ilu.module_from_spec(sp)
+    sys.modules["v3009_world"] = mod
+    sp.loader.exec_module(mod)
+    return mod
+
+
+@pytest.fixture(scope="module")
+def shards(tmp_path_factory: pytest.TempPathFactory):
+    W = _world()
+    mp = pytest.MonkeyPatch()
+    W.get_world().patch(mp)  # type: ignore[attr-defined]
+    tmp = tmp_path_factory.mktemp("cache")
+    mp.setattr(DRV, "CACHE", tmp)
+    out: dict = {"files": [], "W": W, "extra": {"multiple_scattering": False}, "plans": []}
+    for s in range(2):
+        p = {**DRV.rehearsal_plan()[0], "unit": "case3", "control": "none", "ion": "C",
+             "e_per_u": 200.0, "shard": s, "seed": 20905004 + s, "n": 4, "batches": 2}  # fmt: skip
+        rec, part = DRV.run_shard(p, W.TABLE_ID, out["extra"], f"RUN-{s}")  # type: ignore[attr-defined]
+        out["files"].append(DRV.write_partial(rec, part, True))
+        out["plans"].append(p)
+    yield out
+    mp.undo()
+
+
+def _comb(shards: dict, files: list | None = None) -> dict:
+    loaded = [DRV.load_partial(f) for f in (files or shards["files"])]
+    return DRV.combine(loaded, shards["W"].TABLE_ID, shards["extra"])  # type: ignore[attr-defined]
+
+
+def test_combine_exact_integers_ratios_and_summary(shards: dict) -> None:
+    from ionmc import results
+    from ionmc.config import validate
+
+    W = shards["W"]
+    loaded = [DRV.load_partial(f) for f in shards["files"]]
+    c1, c2 = _comb(shards), _comb(shards)
+    assert np.array_equal(c1["arrays"]["idd__batch_energy"], c2["arrays"]["idd__batch_energy"])
+    res = c1["result"]
+    acc = res.channel_raw.acc
+    assert acc.dtype == np.int64
+    for j, (_, part) in enumerate(loaded):  # integer accumulators: the shard rows, bitwise
+        assert np.array_equal(acc[2 * j : 2 * j + 2], part.channel_acc)
+    shard_nums = []
+    for (_rec, part), p in zip(loaded, shards["plans"], strict=True):
+        eff = validate(DRV.build_config(p, 4, 2, p["seed"], W.TABLE_ID, shards["extra"]))
+        shard_nums.append(results._quantity_batches(DRV._finish(eff, [part])))
+    qb = results._quantity_batches(res)
+    for key, (num, den) in qb.items():
+        assert np.array_equal(num, np.concatenate([d[key][0] for d in shard_nums], axis=0)), key
+        if den is not None:
+            assert np.array_equal(den, np.concatenate([d[key][1] for d in shard_nums], axis=0))
+    assert c1["meta"]["combine_rule"] == "exact-int-concat-v1"
+    assert c1["meta"]["run_ids"] == ["RUN-0", "RUN-1"]
+    assert len(c1["meta"]["input_partial_digests"]) == 2
+    sm = DRV.summarise(c1, W.TABLE_ID)
+    assert sm["effective_control"] == "none" and sm["n"] == 8
+    assert sm["seeds"] == [20905004, 20905005] and sm["run_ids"] == ["RUN-0", "RUN-1"]
+    cs = sm["counters_summary"]
+    assert len(cs["per_shard"]) == 2 and cs["combined"]["n_histories"] == 8
+    assert len(sm["let_d_depth_curve_kev_um"]) == 400
+    assert set(sm["fluence_per_z_2mm"]) == {str(z) for z in range(1, 7)}
+    json.dumps(sm, default=float)
+
+
+def test_different_k_or_plan_refused(shards: dict) -> None:
+    loaded = [DRV.load_partial(f) for f in shards["files"]]
+    bad = [loaded[0], ({**loaded[1][0], "sig": [["N", 0, "1.0", 0, 1]]}, loaded[1][1])]
+    with pytest.raises(SystemExit, match="refused"):
+        DRV.combine(bad, shards["W"].TABLE_ID, shards["extra"])  # type: ignore[attr-defined]
+    bad2 = [loaded[0], ({**loaded[1][0], "plan": {**loaded[1][0]["plan"], "e_per_u": 300.0}},
+                        loaded[1][1])]  # fmt: skip
+    with pytest.raises(SystemExit, match="refused"):
+        DRV.combine(bad2, shards["W"].TABLE_ID, shards["extra"])  # type: ignore[attr-defined]
+
+
+def test_tampered_partial_refused(shards: dict) -> None:
+    f = shards["files"][0]
+    meta = json.loads(f.read_text())
+    meta["n"] = 999
+    bad = f.with_name("bad-s0.json")
+    bad.write_text(json.dumps(meta))
+    with pytest.raises(SystemExit, match="tampered"):
+        DRV.load_partial(bad)
+    pkl = f.parent / meta["pkl"]
+    (f.parent / "tam.pkl").write_bytes(pkl.read_bytes() + b"x")
+    meta2 = json.loads(f.read_text())
+    meta2["pkl"] = "tam.pkl"
+    (f.parent / "tam-s0.json").write_text(json.dumps(meta2))
+    with pytest.raises(SystemExit, match="tampered"):
+        DRV.load_partial(f.parent / "tam-s0.json")
+
+
+def test_project_and_rehearsal_plan() -> None:
+    rp = DRV.rehearsal_plan()
+    assert rp[0]["seed"] == 20905006 and len({p["seed"] for p in rp}) == len(rp)
+    assert not {p["seed"] for p in rp} & set(DRV.SMOKE_CONSUMED)
+    assert all(
+        p["n"] == (100 if p["unit"] in ("case11", "case12", "case13") else 30) for p in rp[:-1]
+    )
+    units = {p["unit"] for p in DRV.shard_plan() if p["unit"] != "prof1"}
+    rate = [{"unit": u, "throughput_hist_per_s": 1.0} for u in units]
+    pr = DRV.project(rate, 16.0)
+    assert pr["missing"] == []
+    assert pr["hours_with_extra_controls"] > pr["hours_without_extra_controls"]

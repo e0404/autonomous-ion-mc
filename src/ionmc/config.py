@@ -20,6 +20,7 @@ from typing import Any, Literal
 
 import numpy as np
 
+from ionmc import nuclear_controls as _nuclear_controls
 from ionmc._result_schema_1_2 import N_SPECIES
 from ionmc._validate import choice, fail, integer, real
 from ionmc.errors import BackendUnavailableError
@@ -91,6 +92,7 @@ MCS_MAPPING_EVALS = ("table", "root")
 """Evaluations of the exact-Omega mapping for z >= 2 (decision 0043 section 3, "Evaluation"):
 ``"table"`` the bilinear ``pv_eq/pv`` tabulation (default), ``"root"`` the per-step root solve."""
 DELTA_ELECTRON_MODELS = ("local",)
+NUCLEAR_CONTROLS = _nuclear_controls.CONTROLS
 BACKENDS = ("python", "warp-cpu", "warp-cuda")
 PRECISIONS = ("float32", "float64")
 MAX_REJECTION_ATTEMPTS = 64
@@ -181,6 +183,11 @@ class PhysicsOptions:
     kinetic energy; ``range_alpha`` and ``range_rho_f_mm`` parametrise the Geant4 range step
     function; steps shorter than ``short_step_fraction`` of the residual range use the
     linear loss ``S(E_mid) t`` with ``E_mid = E - S(E) t / 2`` (midpoint rule).
+    ``nuclear_control`` (default ``"none"``; V3-009 S7a) names one DIAGNOSTIC-ONLY perturbation of
+    the
+    ion + nuclear model for the negative-control rows (``ionmc.nuclear_controls``); refused unless
+    the run is an ion (Z >= 2) + nuclear run on the python backend, recorded in
+    ``effective.nuclear.nuclear_control`` and never a default.
     ``truncated_hinge_diagnostic`` (default off, a diagnostic for the T14 negative control, not a
     physics model) is "truncate-first": the planned step ends at the first
     plane the straight line reaches, the angle is sampled for that length, leg 2 is not cut again
@@ -229,6 +236,7 @@ class PhysicsOptions:
     mcs_mapping_eval: str = "table"
     end_of_range_model: str = "default"
     stopping_model: str | None = None
+    nuclear_control: str = "none"
 
     def __post_init__(self) -> None:
         for name in ("nuclear", "straggling", "multiple_scattering", "truncated_hinge_diagnostic"):
@@ -244,6 +252,9 @@ class PhysicsOptions:
             if not isinstance(getattr(self, name), str):
                 raise fail(f"{name} must be a string")
         choice("mcs_mapping_eval", self.mcs_mapping_eval, MCS_MAPPING_EVALS)
+        if not isinstance(self.nuclear_control, str):
+            raise fail("nuclear_control must be a string")
+        choice("nuclear_control", self.nuclear_control, NUCLEAR_CONTROLS)
         choice("end_of_range_model", self.end_of_range_model, END_OF_RANGE_MODELS)
         if self.stopping is not None and not (
             hasattr(self.stopping, "table") and hasattr(self.stopping, "name")
@@ -1229,6 +1240,7 @@ class IonNuclearSetup:
     mat_elements: tuple[tuple[tuple[str, float], ...], ...]
     producible: frozenset[tuple[str, str]]
     evidence_class: str
+    nuclear_control: str = "none"  # diagnostic-only control (ionmc.nuclear_controls), default none
 
     @property
     def z_of(self) -> dict[int, int]:
@@ -1246,6 +1258,8 @@ class IonNuclearSetup:
             "e_cut_mev": {str(i): float(v) for i, v in self.e_cut_mev.items()},
             "targets": {k: [v.z, v.a] for k, v in sorted(self.targets.items())},
             "evidence_class": self.evidence_class,
+            "nuclear_control_rule": _nuclear_controls.CONTROL_RULES[self.nuclear_control],
+            "nuclear_control": self.nuclear_control,  # [2026-12-05, V3-009 S7a: control provenance]
             "persisted": True,
             "producible": [{"species": n, "generation": g} for n, g in sorted(self.producible)],
         }
@@ -1353,8 +1367,12 @@ def _ion_nuclear_tables(
         species[s.id], sp_tables[s.id], e_cuts[s.id] = p, t, cut
     order = sorted(species)
     species = {primary.id: species[primary.id], **{i: species[i] for i in order if i != primary.id}}
+    kin0 = IonKinematics.from_sidecar(table.info)  # the frozen-constant check, before any control
+    rows_table, table, kin, ctl = _nuclear_controls.apply_nuclear_control(
+        table, kin0, ph.nuclear_control
+    )
     rows = {
-        i: tuple(ion_material_rows(table, p.z, p.a, m) for m in geometry.materials)
+        i: tuple(ion_material_rows(rows_table, p.z, p.a, m) for m in geometry.materials)
         for i, p in species.items()
         if p.z >= 2 and (p.z, p.a) in table.projectiles
     }
@@ -1365,7 +1383,7 @@ def _ion_nuclear_tables(
     water_only = all(m.name == WATER.name for m in geometry.materials)
     return IonNuclearSetup(
         table=table,
-        kin=IonKinematics.from_sidecar(table.info),
+        kin=kin,
         primary_id=primary.id,
         species=species,
         tables=sp_tables,
@@ -1376,6 +1394,7 @@ def _ion_nuclear_tables(
         mat_elements=mat_elements,
         producible=producible(src.projectile, True),
         evidence_class="evidence" if water_only else "theory-only",
+        nuclear_control=ctl["control"],
     )
 
 
@@ -1850,6 +1869,11 @@ def validate(config: SimulationConfig) -> EffectiveConfig:
     nuc_table = None
     nuc_rows: tuple[Any, ...] = ()
     ion_table = None
+    if ph.nuclear_control != "none" and not (ph.nuclear and is_ion):
+        raise fail(
+            f"nuclear_control={ph.nuclear_control!r} is a diagnostic of an ion (Z >= 2) + nuclear "
+            "run (nuclear=True, python backend); it is refused otherwise"
+        )
     if ph.nuclear and is_ion:  # ion + nuclear (V3-009, decision 0047 section 14)
         ion_table = _ion_nuclear_setup_checks(config, geometry)
     elif ph.nuclear:

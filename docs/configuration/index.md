@@ -276,6 +276,7 @@ A user stopping object exists only in the API.
 | `e_cut_deuteron_mev` | float | no | 4.0 | deuteron cutoff for nuclear runs, MeV |
 | `nuclear_table_id` | string | no | none | nuclear table id (needed with `nuclear = true`) |
 | `e_cut_ion_mev_per_u` | float | no | 2.0 | cutoff of an ion source, MeV per nucleon |
+| `nuclear_control` | string | no | none | diagnostic-only control of an ion + nuclear run (V3-009 S7a): `none`, `sigma_r_x1p10`, `fragments_local`, `zero_widths` or `partial_zpm1_x1p5`; never a default, refused otherwise |
 | `mcs_mapping_eval` | string | no | table | evaluation of the ion scattering mapping (`table` or `root`) |
 | `end_of_range_model` | string | no | default | `default`, `point_v1` or `continuous_residual_v1` (ions only) |
 
@@ -398,5 +399,9 @@ A feature that was requested but has no effective implementation object (tallies
 nuclear without a nuclear setup, lookups without lookup channels, multiple scattering without a scattering
 model, straggling without a straggling model) is refused. `ionmc capabilities` prints the declared
 capability matrix; what a configuration outside it does is described in the [workflow](../workflow.md).
+
+### Diagnostic nuclear controls (V3-009 S7a)
+
+`physics.nuclear_control` (default `none`) names one diagnostic-only perturbation of the ion + nuclear model for the negative-control rows of the V3-009 validation plan: `sigma_r_x1p10`, `fragments_local`, `zero_widths` or `partial_zpm1_x1p5` (rules in `ionmc.nuclear_controls`). It is never a default, is refused unless the run is an ion (Z >= 2) + nuclear run on the python backend, and is recorded in `effective.nuclear.nuclear_control`.
 
 Not a clinical claim.

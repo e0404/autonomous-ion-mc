@@ -491,17 +491,23 @@ _ARRAY_FIELDS = (
 # evaluated element-wise with scalar libm (``math``), which is dispatch-independent.
 def _plog(x: Any) -> NDArray[np.float64]:
     a = np.asarray(x, dtype=np.float64)
-    return np.array([math.log(v) for v in a.ravel().tolist()], dtype=np.float64).reshape(a.shape)
+    return np.fromiter(map(math.log, a.ravel().tolist()), dtype=np.float64, count=a.size).reshape(
+        a.shape
+    )
 
 
 def _pexp(x: Any) -> NDArray[np.float64]:
     a = np.asarray(x, dtype=np.float64)
-    return np.array([math.exp(v) for v in a.ravel().tolist()], dtype=np.float64).reshape(a.shape)
+    return np.fromiter(map(math.exp, a.ravel().tolist()), dtype=np.float64, count=a.size).reshape(
+        a.shape
+    )
 
 
 def _plog1p(x: Any) -> NDArray[np.float64]:
     a = np.asarray(x, dtype=np.float64)
-    return np.array([math.log1p(v) for v in a.ravel().tolist()], dtype=np.float64).reshape(a.shape)
+    return np.fromiter(map(math.log1p, a.ravel().tolist()), dtype=np.float64, count=a.size).reshape(
+        a.shape
+    )
 
 
 def _exact_inverse(

@@ -1,0 +1,1102 @@
+{
+ "schema": 1,
+ "family": "frag9",
+ "base": 20900000,
+ "entries": [
+  {
+   "seed": 20905001,
+   "r": null,
+   "k": null,
+   "unit": "let3-fixture",
+   "shard": 0,
+   "purpose": "LET-3 fixture (non-evidence)",
+   "status": "consumed",
+   "run_id": null
+  },
+  {
+   "seed": 20905002,
+   "r": null,
+   "k": null,
+   "unit": "let3-fixture",
+   "shard": 0,
+   "purpose": "LET-3 fixture (non-evidence)",
+   "status": "consumed",
+   "run_id": null
+  },
+  {
+   "seed": 20905003,
+   "r": null,
+   "k": null,
+   "unit": "let3-fixture",
+   "shard": 0,
+   "purpose": "LET-3 fixture (non-evidence)",
+   "status": "consumed",
+   "run_id": null
+  },
+  {
+   "seed": 20905004,
+   "r": null,
+   "k": null,
+   "unit": "smoke",
+   "shard": 0,
+   "purpose": "local smoke, non-evidence: CI test seed of tests/ionmc/test_v3_009_driver.py (synthetic table)",
+   "status": "consumed",
+   "run_id": null,
+   "log_dir": "telemetry/test-logs (S7a local runs, 2026-12-05)"
+  },
+  {
+   "seed": 20905005,
+   "r": null,
+   "k": null,
+   "unit": "smoke",
+   "shard": 0,
+   "purpose": "local smoke, non-evidence: CI test seed of tests/ionmc/test_v3_009_driver.py (synthetic table)",
+   "status": "consumed",
+   "run_id": null,
+   "log_dir": "telemetry/test-logs (S7a local runs, 2026-12-05)"
+  },
+  {
+   "seed": 20905028,
+   "r": null,
+   "k": null,
+   "unit": "smoke",
+   "shard": 0,
+   "purpose": "local smoke, non-evidence: local smoke: case3 shard 0, real table, 10 histories (S7a, code f56e177 + worktree)",
+   "status": "consumed",
+   "run_id": null,
+   "log_dir": "telemetry/test-logs (S7a local runs, 2026-12-05)"
+  },
+  {
+   "seed": 20905029,
+   "r": null,
+   "k": null,
+   "unit": "smoke",
+   "shard": 0,
+   "purpose": "local smoke, non-evidence: local smoke: case3 shard 1, real table, 10 histories (S7a, code f56e177 + worktree)",
+   "status": "consumed",
+   "run_id": null,
+   "log_dir": "telemetry/test-logs (S7a local runs, 2026-12-05)"
+  },
+  {
+   "seed": 20905058,
+   "r": null,
+   "k": null,
+   "unit": "smoke",
+   "shard": 0,
+   "purpose": "local smoke, non-evidence: local smoke: prof1 --rehearsal --n 4, real table (S7a, code f56e177 + worktree)",
+   "status": "consumed",
+   "run_id": null,
+   "log_dir": "telemetry/test-logs (S7a local runs, 2026-12-05)"
+  },
+  {
+   "seed": 20900100,
+   "r": 1,
+   "k": 0,
+   "unit": "case1",
+   "shard": 0,
+   "purpose": "evidence none",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20900101,
+   "r": 1,
+   "k": 1,
+   "unit": "case1",
+   "shard": 1,
+   "purpose": "evidence none",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20900110,
+   "r": 1,
+   "k": 10,
+   "unit": "case2",
+   "shard": 0,
+   "purpose": "evidence none",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20900111,
+   "r": 1,
+   "k": 11,
+   "unit": "case2",
+   "shard": 1,
+   "purpose": "evidence none",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20900120,
+   "r": 1,
+   "k": 20,
+   "unit": "case3",
+   "shard": 0,
+   "purpose": "evidence none",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20900121,
+   "r": 1,
+   "k": 21,
+   "unit": "case3",
+   "shard": 1,
+   "purpose": "evidence none",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20900130,
+   "r": 1,
+   "k": 30,
+   "unit": "case4",
+   "shard": 0,
+   "purpose": "evidence none",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20900131,
+   "r": 1,
+   "k": 31,
+   "unit": "case4",
+   "shard": 1,
+   "purpose": "evidence none",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20900140,
+   "r": 1,
+   "k": 40,
+   "unit": "case5",
+   "shard": 0,
+   "purpose": "evidence none",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20900141,
+   "r": 1,
+   "k": 41,
+   "unit": "case5",
+   "shard": 1,
+   "purpose": "evidence none",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20900150,
+   "r": 1,
+   "k": 50,
+   "unit": "case6",
+   "shard": 0,
+   "purpose": "evidence none",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20900151,
+   "r": 1,
+   "k": 51,
+   "unit": "case6",
+   "shard": 1,
+   "purpose": "evidence none",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20900160,
+   "r": 1,
+   "k": 60,
+   "unit": "case7",
+   "shard": 0,
+   "purpose": "evidence none",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20900161,
+   "r": 1,
+   "k": 61,
+   "unit": "case7",
+   "shard": 1,
+   "purpose": "evidence none",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20900200,
+   "r": 2,
+   "k": 0,
+   "unit": "case8",
+   "shard": 0,
+   "purpose": "evidence none",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20900201,
+   "r": 2,
+   "k": 1,
+   "unit": "case8",
+   "shard": 1,
+   "purpose": "evidence none",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20900210,
+   "r": 2,
+   "k": 10,
+   "unit": "case9",
+   "shard": 0,
+   "purpose": "evidence none",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20900211,
+   "r": 2,
+   "k": 11,
+   "unit": "case9",
+   "shard": 1,
+   "purpose": "evidence none",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20900220,
+   "r": 2,
+   "k": 20,
+   "unit": "case10",
+   "shard": 0,
+   "purpose": "evidence none",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20900221,
+   "r": 2,
+   "k": 21,
+   "unit": "case10",
+   "shard": 1,
+   "purpose": "evidence none",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20900600,
+   "r": 6,
+   "k": 0,
+   "unit": "case11",
+   "shard": 0,
+   "purpose": "evidence none",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20900601,
+   "r": 6,
+   "k": 1,
+   "unit": "case11",
+   "shard": 1,
+   "purpose": "evidence none",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20900610,
+   "r": 6,
+   "k": 10,
+   "unit": "case12",
+   "shard": 0,
+   "purpose": "evidence none",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20900611,
+   "r": 6,
+   "k": 11,
+   "unit": "case12",
+   "shard": 1,
+   "purpose": "evidence none",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20900620,
+   "r": 6,
+   "k": 20,
+   "unit": "case13",
+   "shard": 0,
+   "purpose": "evidence none",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20900621,
+   "r": 6,
+   "k": 21,
+   "unit": "case13",
+   "shard": 1,
+   "purpose": "evidence none",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20900300,
+   "r": 3,
+   "k": 0,
+   "unit": "att-He",
+   "shard": 0,
+   "purpose": "evidence sigma_r_x1p10",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20900301,
+   "r": 3,
+   "k": 1,
+   "unit": "att-He",
+   "shard": 1,
+   "purpose": "evidence sigma_r_x1p10",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20900310,
+   "r": 3,
+   "k": 10,
+   "unit": "att-C",
+   "shard": 0,
+   "purpose": "evidence sigma_r_x1p10",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20900311,
+   "r": 3,
+   "k": 11,
+   "unit": "att-C",
+   "shard": 1,
+   "purpose": "evidence sigma_r_x1p10",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20900320,
+   "r": 3,
+   "k": 20,
+   "unit": "att-O",
+   "shard": 0,
+   "purpose": "evidence sigma_r_x1p10",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20900321,
+   "r": 3,
+   "k": 21,
+   "unit": "att-O",
+   "shard": 1,
+   "purpose": "evidence sigma_r_x1p10",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20900400,
+   "r": 4,
+   "k": 0,
+   "unit": "dist-C",
+   "shard": 0,
+   "purpose": "evidence fragments_local",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20900410,
+   "r": 4,
+   "k": 10,
+   "unit": "dist-O",
+   "shard": 0,
+   "purpose": "evidence fragments_local",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20900500,
+   "r": 5,
+   "k": 0,
+   "unit": "lat-O",
+   "shard": 0,
+   "purpose": "evidence zero_widths",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20901000,
+   "r": 10,
+   "k": 0,
+   "unit": "buildz-He",
+   "shard": 0,
+   "purpose": "evidence partial_zpm1_x1p5",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20901010,
+   "r": 10,
+   "k": 10,
+   "unit": "buildz-C",
+   "shard": 0,
+   "purpose": "evidence partial_zpm1_x1p5",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20901020,
+   "r": 10,
+   "k": 20,
+   "unit": "buildz-O",
+   "shard": 0,
+   "purpose": "evidence partial_zpm1_x1p5",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20901100,
+   "r": 11,
+   "k": 0,
+   "unit": "tdfulln-C",
+   "shard": 0,
+   "purpose": "evidence none nuclear-off",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20901101,
+   "r": 11,
+   "k": 1,
+   "unit": "tdfulln-C",
+   "shard": 1,
+   "purpose": "evidence none nuclear-off",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20901110,
+   "r": 11,
+   "k": 10,
+   "unit": "tdfulln-O",
+   "shard": 0,
+   "purpose": "evidence none nuclear-off",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20901111,
+   "r": 11,
+   "k": 11,
+   "unit": "tdfulln-O",
+   "shard": 1,
+   "purpose": "evidence none nuclear-off",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20901200,
+   "r": 12,
+   "k": 0,
+   "unit": "thinctl-He",
+   "shard": 0,
+   "purpose": "evidence partial_zpm1_x1p5",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20901210,
+   "r": 12,
+   "k": 10,
+   "unit": "thinctl-C",
+   "shard": 0,
+   "purpose": "evidence partial_zpm1_x1p5",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20901220,
+   "r": 12,
+   "k": 20,
+   "unit": "thinctl-O",
+   "shard": 0,
+   "purpose": "evidence partial_zpm1_x1p5",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20900800,
+   "r": 8,
+   "k": 0,
+   "unit": "prof1",
+   "shard": 0,
+   "purpose": "evidence none",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905006,
+   "r": null,
+   "k": null,
+   "unit": "att-C",
+   "shard": 0,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905007,
+   "r": null,
+   "k": null,
+   "unit": "att-C",
+   "shard": 1,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905008,
+   "r": null,
+   "k": null,
+   "unit": "att-He",
+   "shard": 0,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905009,
+   "r": null,
+   "k": null,
+   "unit": "att-He",
+   "shard": 1,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905010,
+   "r": null,
+   "k": null,
+   "unit": "att-O",
+   "shard": 0,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905011,
+   "r": null,
+   "k": null,
+   "unit": "att-O",
+   "shard": 1,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905012,
+   "r": null,
+   "k": null,
+   "unit": "buildz-C",
+   "shard": 0,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905013,
+   "r": null,
+   "k": null,
+   "unit": "buildz-C",
+   "shard": 1,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905014,
+   "r": null,
+   "k": null,
+   "unit": "buildz-He",
+   "shard": 0,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905015,
+   "r": null,
+   "k": null,
+   "unit": "buildz-He",
+   "shard": 1,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905016,
+   "r": null,
+   "k": null,
+   "unit": "buildz-O",
+   "shard": 0,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905017,
+   "r": null,
+   "k": null,
+   "unit": "buildz-O",
+   "shard": 1,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905018,
+   "r": null,
+   "k": null,
+   "unit": "case1",
+   "shard": 0,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905019,
+   "r": null,
+   "k": null,
+   "unit": "case1",
+   "shard": 1,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905020,
+   "r": null,
+   "k": null,
+   "unit": "case10",
+   "shard": 0,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905021,
+   "r": null,
+   "k": null,
+   "unit": "case10",
+   "shard": 1,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905022,
+   "r": null,
+   "k": null,
+   "unit": "case11",
+   "shard": 0,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905023,
+   "r": null,
+   "k": null,
+   "unit": "case11",
+   "shard": 1,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905024,
+   "r": null,
+   "k": null,
+   "unit": "case12",
+   "shard": 0,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905025,
+   "r": null,
+   "k": null,
+   "unit": "case12",
+   "shard": 1,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905026,
+   "r": null,
+   "k": null,
+   "unit": "case13",
+   "shard": 0,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905027,
+   "r": null,
+   "k": null,
+   "unit": "case13",
+   "shard": 1,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905030,
+   "r": null,
+   "k": null,
+   "unit": "case2",
+   "shard": 0,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905031,
+   "r": null,
+   "k": null,
+   "unit": "case2",
+   "shard": 1,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905032,
+   "r": null,
+   "k": null,
+   "unit": "case3",
+   "shard": 0,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905033,
+   "r": null,
+   "k": null,
+   "unit": "case3",
+   "shard": 1,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905034,
+   "r": null,
+   "k": null,
+   "unit": "case4",
+   "shard": 0,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905035,
+   "r": null,
+   "k": null,
+   "unit": "case4",
+   "shard": 1,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905036,
+   "r": null,
+   "k": null,
+   "unit": "case5",
+   "shard": 0,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905037,
+   "r": null,
+   "k": null,
+   "unit": "case5",
+   "shard": 1,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905038,
+   "r": null,
+   "k": null,
+   "unit": "case6",
+   "shard": 0,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905039,
+   "r": null,
+   "k": null,
+   "unit": "case6",
+   "shard": 1,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905040,
+   "r": null,
+   "k": null,
+   "unit": "case7",
+   "shard": 0,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905041,
+   "r": null,
+   "k": null,
+   "unit": "case7",
+   "shard": 1,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905042,
+   "r": null,
+   "k": null,
+   "unit": "case8",
+   "shard": 0,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905043,
+   "r": null,
+   "k": null,
+   "unit": "case8",
+   "shard": 1,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905044,
+   "r": null,
+   "k": null,
+   "unit": "case9",
+   "shard": 0,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905045,
+   "r": null,
+   "k": null,
+   "unit": "case9",
+   "shard": 1,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905046,
+   "r": null,
+   "k": null,
+   "unit": "dist-C",
+   "shard": 0,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905047,
+   "r": null,
+   "k": null,
+   "unit": "dist-C",
+   "shard": 1,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905048,
+   "r": null,
+   "k": null,
+   "unit": "dist-O",
+   "shard": 0,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905049,
+   "r": null,
+   "k": null,
+   "unit": "dist-O",
+   "shard": 1,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905050,
+   "r": null,
+   "k": null,
+   "unit": "lat-O",
+   "shard": 0,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905051,
+   "r": null,
+   "k": null,
+   "unit": "lat-O",
+   "shard": 1,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905052,
+   "r": null,
+   "k": null,
+   "unit": "tdfulln-C",
+   "shard": 0,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905053,
+   "r": null,
+   "k": null,
+   "unit": "tdfulln-C",
+   "shard": 1,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905054,
+   "r": null,
+   "k": null,
+   "unit": "tdfulln-O",
+   "shard": 0,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905055,
+   "r": null,
+   "k": null,
+   "unit": "tdfulln-O",
+   "shard": 1,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905056,
+   "r": null,
+   "k": null,
+   "unit": "thinctl-C",
+   "shard": 0,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905057,
+   "r": null,
+   "k": null,
+   "unit": "thinctl-C",
+   "shard": 1,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905059,
+   "r": null,
+   "k": null,
+   "unit": "thinctl-He",
+   "shard": 0,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905060,
+   "r": null,
+   "k": null,
+   "unit": "thinctl-He",
+   "shard": 1,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905061,
+   "r": null,
+   "k": null,
+   "unit": "thinctl-O",
+   "shard": 0,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905062,
+   "r": null,
+   "k": null,
+   "unit": "thinctl-O",
+   "shard": 1,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20905063,
+   "r": null,
+   "k": null,
+   "unit": "prof1",
+   "shard": 0,
+   "purpose": "rehearsal (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  }
+ ]
+}

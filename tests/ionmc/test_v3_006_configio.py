@@ -396,6 +396,9 @@ def test_cfg1_every_field_of_every_config_dataclass_is_generated_and_round_trips
         ALPHA_BOX,
         BEAMLET_INFLUENCE,  # V3-007 S1: BeamletSet, Beamlet, InfluenceOptions
         zk,  # [2026-12-02, V3-009 S6b-1] LookupTable.z_key_expansion (derived from a Z-keyed file)
+        dataclasses.replace(  # [2026-12-05, V3-009 S7a] the diagnostic nuclear_control field
+            ALPHA_BOX, physics=dataclasses.replace(ALPHA_BOX.physics, nuclear_control="zero_widths")
+        ),
     ]
     expected_classes = {
         "SimulationConfig",

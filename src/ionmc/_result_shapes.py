@@ -219,6 +219,8 @@ ION_NUCLEAR = (
             "e_cut_mev": mapping("num"),
             "targets": mapping(lst("int", 2)),
             "evidence_class": "str",
+            "nuclear_control": "str",
+            "nuclear_control_rule": "str",
             "persisted": "bool",
             "producible": lst(rec({"species": "str", "generation": "any"})),
         }

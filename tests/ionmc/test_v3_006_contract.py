@@ -445,6 +445,12 @@ RULES: list[tuple[str, str | None, Make, type[Exception]]] = [
         lambda bad: _cfg(ALPHA, 100.0 if bad else 400.0, physics={"multiple_scattering": False}),
         U,
     ),
+    (  # [2026-12-05, V3-009 S7a: nuclear_control refusals]
+        "nuclear-control-ion-nuclear-only",
+        "is a diagnostic of an ion",
+        lambda bad: _cfg(physics={"nuclear_control": "zero_widths" if bad else "none"}),
+        U,
+    ),
     (
         "straggling-model-choice",
         'choice("straggling_model"',
@@ -702,7 +708,10 @@ def test_cap1c_checklist_covers_every_validate_raise_site_in_source_order() -> N
     listed = [(rid, needle) for rid, needle, _, _ in RULES if needle is not None]
     n_raise = sum(1 for s in sites if s.startswith("raise"))
     print("CAP-1c validate sites", len(sites), "(raise sites:", n_raise, ") checklist", len(RULES))
-    assert n_raise == 27 and len(sites) == 30  # a new rule must be added to the checklist
+    assert (
+        n_raise == 28 and len(sites) == 31
+    )  # [2026-12-05, V3-009 S7a: nuclear_control refusals; was 27 / 30]
+    # a new rule must be added to the checklist
     assert len(listed) == len(sites)
     for (rid, needle), site in zip(listed, sites, strict=True):
         assert needle in site, (rid, needle, site[:80])

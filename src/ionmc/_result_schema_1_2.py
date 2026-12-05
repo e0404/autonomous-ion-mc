@@ -57,6 +57,14 @@ ION_NUCLEAR_ACCOUNTING_KEYS = (
 # of the per-species fragment path-bound terms, "ion-nuclear-path-terms-v1") and ``path_terms``
 # (mapping species -> {n_max, t_lab_max_mev, mpb_mm}; empty without scoring tallies) extend the
 # 1.2 block; no evidence bundle exists yet, so no frozen record is invalidated.
+# [2026-12-05, V3-009 S7a: diagnostic control provenance]
+# ``effective.nuclear.nuclear_control`` (string,
+# one of ``NUCLEAR_CONTROLS``; "none" for every evidence run) records the diagnostic-only control of
+# the run; bound to ``requested.physics.nuclear_control`` (absent = "none").  No evidence bundle
+# exists yet, so no frozen record is invalidated.
+NUCLEAR_CONTROLS = (
+    "none", "sigma_r_x1p10", "fragments_local", "zero_widths", "partial_zpm1_x1p5",
+)  # fmt: skip
 ION_NUCLEAR_SPECIES = ("p", "d", "t")
 
 #: counters of an ion + nuclear run beyond the nuclear block (same names as the engine)
