@@ -180,6 +180,18 @@ class ReferenceChannelScorer:
                 continue
             if not (c.gen_lo <= gen <= c.gen_hi):
                 continue
+            if (
+                c.recombined_from
+            ):  # [2026-12-05, S6b-2] scored by its single-species sub-accumulators
+                # (selected by the piece's species and generation, i.e. the step's species and
+                # class); a piece no sub-accumulator takes would be lost silently: invalidate
+                if not any(
+                    plan.species_match[j, species]
+                    and plan.channels[j].gen_lo <= gen <= plan.channels[j].gen_hi
+                    for j in c.recombined_from
+                ):
+                    self.lookup_ood += 1
+                continue
             f = 1.0
             col = c.offset + vox
             if c.kind == "FE":

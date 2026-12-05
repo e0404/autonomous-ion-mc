@@ -79,6 +79,7 @@ from ionmc.transport.channels import (
     MAX_PARTICLES,
     MAX_SPECTRUM_BINS,
     PIECE_COUNT_NAME,
+    recombined_sums,
 )
 from ionmc.transport.run import run_range, run_transport
 from ionmc.transport.species_raw import SpeciesBeamletRaw
@@ -410,6 +411,11 @@ class Result:
         if plan is None or self.channel_raw is None:
             raise KeyError("this result has no scoring channels")
         c = plan.channels[index]
+        if c.recombined_from:
+            raise KeyError(
+                f"channel {index} is the exact recombination of the sub-accumulators "
+                f"{list(c.recombined_from)} (no integer accumulator of its own)"
+            )
         out: NDArray[np.int64] = self.channel_raw.acc[:, c.offset : c.offset + c.size].copy()
         return out
 
@@ -1178,6 +1184,8 @@ def _channel_sums(eff: EffectiveConfig, ch: ChannelRaw, index: int) -> NDArray[n
     """Per-batch sums ``[B, size]`` of channel ``index`` in the channel unit (float64)."""
     assert eff.channels is not None
     c = eff.channels.channels[index]
+    if c.recombined_from:  # exact big-integer recombination, converted to float64 once
+        return recombined_sums(eff.channels, ch.acc, index)
     block = ch.acc[:, c.offset : c.offset + c.size].astype(np.float64)
     return block * c.quantum
 
@@ -1242,7 +1250,7 @@ def _grid_quantities(gi: int, eff: EffectiveConfig, raw: RawTransport) -> dict[s
         sc = np.repeat(scale, bins) if bins > 1 else scale
         mean = stats.mean * sc
         std = np.sqrt(stats.variance_of_mean) * sc
-        bound = np.repeat(n_pp(ci), bins) * (c.quantum / 2.0) * sc
+        bound = np.repeat(n_pp(ci), bins) * (plan.rounding_quantum(ci) / 2.0) * sc
         defined = mean > 0.0
         if positive_scale_only:
             defined = defined & np.repeat(mass > 0.0, bins)
@@ -1289,8 +1297,8 @@ def _grid_quantities(gi: int, eff: EffectiveConfig, raw: RawTransport) -> dict[s
             xbar = xs.mean(axis=0) / hpb
             ybar = ys.mean(axis=0) / hpb
             bound = ratio_rounding_bound(
-                xbar, n_pp(qd.numerator) * (cn.quantum / 2.0),
-                ybar, n_pp(qd.denominator) * (cd.quantum / 2.0), st.mean,
+                xbar, n_pp(qd.numerator) * (plan.rounding_quantum(qd.numerator) / 2.0),
+                ybar, n_pp(qd.denominator) * (plan.rounding_quantum(qd.denominator) / 2.0), st.mean,
             )  # fmt: skip
             bound = np.where(st.defined_mask, bound, np.nan)  # inf stays inf where defined
             out[req.name] = QuantityResult(

@@ -151,6 +151,15 @@ chunk size, because the accumulation is in integers. The same estimate function 
 memory audit (row MEM-1). Pencil configurations keep the earlier check (`B` times the voxels times 8 bytes times
 `cpu_workers`).
 
+**Ion + nuclear pencil runs with LET tallies (V3-009 S6b-2).** The per-batch accumulators of a pencil run also hold
+the LS2 channels (numerators of `let_d`) as single-species sub-accumulators, one int64 column block per (species,
+class) key (about 18 for 12C and 31 for 16O), and each sub-accumulator has its own residual column in the
+per-history rows of the reference driver. `compile_channels` counts all of them in `memory_bytes` and in the
+per-history rows, so the budget check refuses before any allocation (twin test: the old budget and the new budget
+minus one are refused, the new one is accepted). The persisted bundle holds the raw sub-accumulators as int64
+arrays `batch_sub_NN` of the quantity (with `persist_batches`). `allocation_estimate` is the beamlet estimate and
+has no channel term (beamlet runs accept no scoring tallies).
+
 The rule **does not bound**: the geometry, tables, grid descriptors, the per-beamlet parameter and offset arrays and
 dummy arrays; the end-state arrays of the python path and the end-phase copies of the Warp path; reduction temporaries;
 diagnostic arrays (diagnostics are refused with influence); the retained sparse output of earlier groups and the

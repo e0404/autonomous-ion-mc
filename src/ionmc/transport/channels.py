@@ -55,7 +55,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
@@ -76,6 +76,7 @@ from ionmc.species import (
     species_of_projectile,
     transported_ids,
 )
+from ionmc.transport.ion_path_terms import energy_path_bound
 from ionmc.transport.tables import TransportTables
 from ionmc.transport.tally import (
     ION_NUCLEAR_TALLY_NAMES,
@@ -146,6 +147,11 @@ class Channel:
     k: int
     bound_per_history: float
     residual_column: int
+    recombined_from: tuple[int, ...] = ()
+    """[2026-12-05, V3-009 S6b-2] Indices of the single-species LS2 sub-accumulators this channel
+    is the exact recombination of (ion + nuclear runs). Such a channel is never scored directly,
+    holds no data of its own (``residual_column`` -1) and its ``k`` is the finest ``k`` of its
+    sub-accumulators (see :func:`recombine_ls2`); empty for every ordinary channel."""
 
     @property
     def quantum(self) -> float:
@@ -192,6 +198,15 @@ class ChannelPlan:
         """Indices of the channels of ``kind`` on grid ``grid``."""
         return [i for i, c in enumerate(self.channels) if c.kind == kind and c.grid == grid]
 
+    def rounding_quantum(self, ci: int) -> float:
+        """Largest per-piece rounding quantum of channel ``ci`` (its own quantum, or the coarsest
+        quantum of the sub-accumulators of a recombined channel: each piece is rounded once, in
+        one sub-accumulator)."""
+        c = self.channels[ci]
+        if not c.recombined_from:
+            return c.quantum
+        return max(self.channels[j].quantum for j in c.recombined_from)
+
     def count_channel(self, grid: int, class_mask: int) -> int:
         """Index of the automatic piece-count channel (kind N) of ``grid`` for the class
         ``class_mask`` (``CLASS_STEP`` or ``CLASS_LOCAL``)."""
@@ -234,6 +249,7 @@ class ChannelPlan:
                     "offset": c.offset,
                     "k": c.k,
                     "bound_per_history": c.bound_per_history,
+                    **({"recombined_from": list(c.recombined_from)} if c.recombined_from else {}),
                 }
                 for c in self.channels
             ],
@@ -290,6 +306,59 @@ def adaptive_exponent(histories_per_batch: int, bound_per_history: float) -> int
     while math.ldexp(total, k) >= math.ldexp(1.0, CAPACITY_EXPONENT):  # float edge cases
         k -= 1
     return int(k)
+
+
+def recombine_ls2(subs: Sequence[tuple[Any, int]]) -> tuple[Any, int]:
+    """Exact recombination of fixed-point sub-accumulators ``(a_sigma int64, k_sigma)`` with value
+    ``a_sigma 2^-k_sigma`` (every quantum a power of two) to the finest common quantum
+    ``K = max k_sigma``: ``A = sum_sigma a_sigma 2^(K - k_sigma)`` is an exact integer, computed
+    with Python big integers (an object array), and the value is ``A 2^-K`` exactly. Returns
+    ``(A, K)``; the only rounding of the whole chain is the final conversion of ``A 2^-K`` to
+    float64 (once, by :func:`recombined_sums`)."""
+    k_top = max(k for _, k in subs)
+    total: Any = None
+    for a, k in subs:
+        t = np.asarray(a).astype(object) * (1 << (k_top - k))
+        total = t if total is None else total + t
+    return total, int(k_top)
+
+
+def recombined_sums(plan: ChannelPlan, acc: NDArray[np.int64], ci: int) -> NDArray[np.float64]:
+    """Per-batch sums ``[B, size]`` (float64, channel unit) of the recombined channel ``ci``:
+    the exact big-integer recombination of its sub-accumulators, converted once. The one reader
+    of every consumer (tally readout, results writer, report)."""
+    c = plan.channels[ci]
+    subs = [
+        (acc[:, plan.channels[j].offset : plan.channels[j].offset + plan.channels[j].size],
+         plan.channels[j].k)
+        for j in c.recombined_from
+    ]  # fmt: skip
+    a, k = recombine_ls2(subs)
+    if k != c.k:
+        raise fail(f"recombined channel {ci}: k {c.k} differs from the finest sub-accumulator {k}")
+    out: NDArray[np.float64] = a.astype(np.float64) * math.ldexp(1.0, -k)
+    return out
+
+
+_DECOMPOSE_LS2 = True
+"""Test hook: False compiles ion + nuclear LS2 channels with the single quantum (negative
+control of the floor re-evaluation tests); never changed by the library."""
+
+
+def ls2_sub_parts(
+    row_ids: Sequence[int], gen: tuple[int, int], proj_id: int, secondary_ids: Sequence[int]
+) -> list[tuple[int, tuple[int, int]]]:
+    """The ``(species id, generation range)`` sub-accumulators of an LS2 channel (rule of schema
+    1.2, S6b-2): the primary class ``(projectile id, (0, 0))`` if the channel selects generation 0
+    and the projectile, then one secondary ``(id, (max(lo, 1), hi))`` per selected species of the
+    path-terms set, in increasing id order."""
+    lo, hi = gen
+    out: list[tuple[int, tuple[int, int]]] = []
+    if lo <= 0 and proj_id in row_ids:
+        out.append((proj_id, (0, 0)))
+    if hi >= 1:
+        out.extend((i, (max(lo, 1), hi)) for i in sorted(row_ids) if i in secondary_ids)
+    return out
 
 
 class QuantumFloorError(UnsupportedCombinationError):
@@ -817,6 +886,21 @@ def compile_channels(
                 sp_list.append((w_s, t_s, ec_s, t_s.projectile.a, e_s))
     env = _combine_envelopes([water_ramp_envelope(w, t, ec, et, k) for w, t, ec, k, et in sp_list])
     s_min, s_max, s_ref = env["s_bar_min"], env["s_bar_max"], env["s_ref"]
+    # [2026-12-05, V3-009 S6b-2] the water-ramp envelope of every LS2 sub-accumulator: the primary
+    # at its own row up to E_top, each secondary species of the path-terms set at its own row up
+    # to its own T_lab,max,s (the runtime-continuous-residual lower bound as above)
+    sub_env: dict[str, dict[str, float]] = {}
+    if ion is not None and _DECOMPOSE_LS2:
+        sub_env["primary"] = water_ramp_envelope(water, tables, e_lo_env, e_top, a)
+        for nm in ion.path_terms:
+            t_s = ion.species_tables[nm]
+            ec_s = ion.species_e_cut_mev[nm]
+            if continuous_residual:
+                ec_s = min(ec_s, 2.0 * float(t_s.e_min_mev.min()))
+            sub_env[nm] = water_ramp_envelope(
+                ion.species_water[nm], t_s, ec_s, min(e_top, ion.path_terms[nm][1]),
+                t_s.projectile.a,
+            )  # fmt: skip
     e_floor_per_u = min(float(t.e_min_mev.max()) / k for _, t, _, k, _ in sp_list)
     e_hi_per_u = max(et / k for _, _, _, k, et in sp_list)
     env_floor = _combine_envelopes(
@@ -987,6 +1071,37 @@ def compile_channels(
     if any(s.kind == "FE" and s.f_max <= 0.0 for s in specs.values()):
         raise fail("a lookup table with no positive value cannot be used (all values are zero)")
 
+    # [2026-12-05, V3-009 S6b-2] ion + nuclear runs: every LS2 channel is the exact recombination
+    # of single (species, class) sub-accumulators (ordinary LS2 specs, shared by key between
+    # overlapping requests, appended after all requested channels in this order); an LS2 spec
+    # that already is one sub-accumulator is scored directly.
+    sub_label: dict[tuple[Any, ...], str] = {}  # atomic LS2 spec key -> "primary" | species name
+    children_of: dict[tuple[Any, ...], list[tuple[Any, ...]]] = {}
+    if ion is not None and _DECOMPOSE_LS2:
+        proj_id = species_of_projectile(projectile).id
+        sec_of = {species_by_name(nm).id: nm for nm in ion.path_terms}
+        for pkey, ps in list(specs.items()):
+            if ps.kind != "LS2":
+                continue
+            row_ids = [i for i, v in enumerate(ps.species) if v]
+            parts = ls2_sub_parts(row_ids, ps.gen, proj_id, tuple(sec_of))
+            kids = [
+                get(_Spec("LS2", ps.grid, ps.class_mask,
+                          tuple(int(i == sid) for i in range(len(ps.species))), g, ps.lookup,
+                          ps.spectrum))
+                for sid, g in parts
+            ]  # fmt: skip
+            if len(kids) == 1 and kids[0] == pkey:
+                kid_id = parts[0][0]
+                sub_label[pkey] = "primary" if kid_id == proj_id and parts[0][1] == (0, 0) \
+                    else sec_of[kid_id]  # fmt: skip
+            elif kids:
+                children_of[pkey] = kids
+        for ckeys in children_of.values():
+            for ck in ckeys:
+                cs = specs[ck]
+                sid = next(i for i, v in enumerate(cs.species) if v)
+                sub_label[ck] = "primary" if (sid == proj_id and cs.gen == (0, 0)) else sec_of[sid]
     ordered = sorted(specs.values(), key=lambda s: s.grid)  # stable: creation order inside a grid
     if len(ordered) > MAX_CHANNELS:
         raise fail(f"{len(ordered)} channels exceed the limit of {MAX_CHANNELS}")
@@ -1026,6 +1141,7 @@ def compile_channels(
     # {p, d}, N_s,max and T_lab,max,s from the nuclear table (path_terms), mpb_s on the species'
     # own tables; the same runtime check ``path_bound_exceeded`` backstops it.
     b_l_terms: dict[str, float]
+    e_bound_mm = math.inf  # ion + nuclear: the energy-conservation bound of the secondaries
     if ion is not None:  # per-species terms of the run (ionmc.transport.ion_path_terms)
         b_l_terms = {"primary": mixed_path_bound_mm(tables, rho_min_of, e_hi_mev)}
         for key, (n_max, t_max) in sorted(ion.path_terms.items()):
@@ -1034,7 +1150,16 @@ def compile_channels(
             path_terms_rec[f"path_term:{key}:n_max"] = float(n_max)
             path_terms_rec[f"path_term:{key}:t_lab_max_mev"] = float(t_max)
             path_terms_rec[f"path_term:{key}:mpb_mm"] = mpb_s
-        b_l = STRAGGLING_MARGIN * sum(b_l_terms.values())
+        # rule ion-nuclear-path-terms-v2 [2026-12-05, V3-009 S6b-2]: the secondary part is capped
+        # by energy conservation, sum_s l_s <= E_avail / S*_min (ion_path_terms.energy_path_bound)
+        secondary_sum = sum(v for k, v in b_l_terms.items() if k != "primary")
+        s_min_lin, e_bound_mm = energy_path_bound(
+            ion.species_tables, rho_min_of, ion.path_terms, ion.history_energy_bound_mev
+        )
+        path_terms_rec["path_term:energy:e_avail_mev"] = float(ion.history_energy_bound_mev)
+        path_terms_rec["path_term:energy:s_min_lin"] = s_min_lin
+        path_terms_rec["path_term:energy:bound_mm"] = e_bound_mm
+        b_l = STRAGGLING_MARGIN * (b_l_terms["primary"] + min(secondary_sum, e_bound_mm))
     elif nuclear is None:
         b_l = STRAGGLING_MARGIN * mixed_path_bound_mm(tables, rho_min_of, e_hi_mev)
         b_l_terms = {}
@@ -1077,6 +1202,24 @@ def compile_channels(
     if "FL" in present:  # spectra share the exponent of L (sum over bins = L bitwise)
         k_of["FL"] = k_of["L"]
 
+    # LS2 sub-accumulators: own bound (primary 1.25 mpb(E_hi); secondary 1.25 min(count bound,
+    # energy bound)), own S_bar_max, own exponent
+    sub_bounds: dict[str, tuple[float, float]] = {}  # label -> (B_L,sigma, S_bar_max,sigma)
+    for lab in sorted(set(sub_label.values())):
+        if lab == "primary":
+            b_sig = STRAGGLING_MARGIN * b_l_terms["primary"]
+        else:
+            b_sig = STRAGGLING_MARGIN * min(b_l_terms[lab], e_bound_mm)
+        sub_bounds[lab] = (b_sig, sub_env[lab]["s_bar_max"])
+    sub_kb: dict[tuple[Any, ...], tuple[int, float]] = {}
+    for sk, lab in sub_label.items():
+        b_sig, sb = sub_bounds[lab]
+        bnd = sb * (sb * b_sig)
+        sub_kb[sk] = (adaptive_exponent(hpb, bnd), bnd)
+    for lab, (b_sig, sb) in sub_bounds.items():
+        path_terms_rec[f"ls2_sub:{lab}:b_l_mm"] = b_sig
+        path_terms_rec[f"ls2_sub:{lab}:s_bar_max"] = sb
+
     # FE: bound, exponent and floor per channel from the table values of its own species
     for s in ordered:
         if s.kind == "FE":
@@ -1085,14 +1228,18 @@ def compile_channels(
             fe_of[s.key()] = (s_k, s_bound)
 
     # --- precision floor ------------------------------------------------------------------
+    # (the unit u is the GLOBAL one, also for the LS2 sub-accumulators: the floor is not
+    # reinterpreted per species, S6b-2 decision 3)
     checks: set[tuple[str, int, float]] = set()
     for s in ordered:
-        if s.kind == "N":
+        if s.kind == "N" or s.key() in children_of:  # a recombined channel holds no data
             continue
         u = 1.0 * s_ref ** _FLOOR_POWER[s.kind]
         if s.kind == "FE":
             u *= s.f_max
             checks.add(("FE", fe_of[s.key()][0], u))
+        elif s.key() in sub_kb:
+            checks.add((f"LS2[{sub_label[s.key()]}]", sub_kb[s.key()][0], u))
         else:
             checks.add((s.kind, k_of[s.kind], u))
     for kind, k, u in sorted(checks):
@@ -1111,7 +1258,7 @@ def compile_channels(
     for s in ordered:
         n_vox = grids[s.grid].n_voxels
         size = n_vox * (s.spectrum.n_bins + 2 if s.spectrum is not None else 1)
-        if s.kind == "N":
+        if s.kind == "N" or s.key() in children_of:
             rc = -1
         else:
             rc = res_col
@@ -1119,6 +1266,10 @@ def compile_channels(
         key_to_index[s.key()] = len(channels)
         if s.kind == "FE":
             k_c, b_c = fe_of[s.key()]
+        elif s.key() in sub_kb:
+            k_c, b_c = sub_kb[s.key()]
+        elif s.key() in children_of:  # recombined: the finest sub-accumulator quantum
+            k_c, b_c = max(sub_kb[ck][0] for ck in children_of[s.key()]), bound[s.kind]
         else:
             k_c, b_c = k_of[s.kind], bound[s.kind]
         channels.append(
@@ -1129,6 +1280,10 @@ def compile_channels(
         )  # fmt: skip
         offset += size
 
+    for pk, ckeys in children_of.items():
+        channels[key_to_index[pk]] = replace(
+            channels[key_to_index[pk]], recombined_from=tuple(key_to_index[ck] for ck in ckeys)
+        )
     total_voxels = sum(g.n_voxels for g in grids)
     planes = 0 if ion is None else ion.slice_planes  # species slice planes of every grid
     memory = n_batches * (total_voxels * (1 + planes) + offset) * 8 * cpu_workers

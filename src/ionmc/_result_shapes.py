@@ -157,7 +157,9 @@ _CHANNEL = rec(
         "offset": "int",
         "k": "int",
         "bound_per_history": "num",
-    }
+        "recombined_from": lst("int"),  # [2026-12-05, V3-009 S6b-2] LS2 recombination only
+    },
+    optional=("recombined_from",),
 )
 _QUANTITY = rec(
     {

@@ -401,6 +401,13 @@ bound and exponent; the multi-species value is their exact recombination at the 
 (integer arithmetic), so the species-partial identity (LET-1) stays exact; the precision floor keeps the global unit u
 and is checked for every kind. Proton runs (0040/0041) keep the single quantum.
 
+[2026-12-05, implemented (S6b-2), uncommitted at this marker] (a) and (b) above are implemented: per-(species, class)
+LS2 sub-accumulators with exact big-integer recombination (`recombine_ls2`; LET-1 exact), the floor per
+sub-accumulator with the global u, and the v2 bound `energy_path_bound` (E_avail/S*_min; S*_min at bin ends). B_L v1 →
+v2: 12C 400 MeV/u 284174 → 22330 mm; 16O 400 MeV/u 465612 → 29572 mm. Sub-accumulator keys: He 5, C 18, O 31. On the
+real table ca653279 at N = 3000, B = 10 every frozen case passes the floor (LS2 margins: He 120 316, He 180/220 153,
+C 200/300/400 4.77, O 150 4.77, O 250/300/400 2.38); the v2 bound alone (single quantum) would still fail O 250/300/400.
+
 ### 12. Data registry and roles
 
 Builder `ionmc data build nuclear-ion` → `<cache>/derived/nuclear-ion-<id>.npz` + JSON sidecar; id = sha256 of the
@@ -457,6 +464,13 @@ clarification.
 it is expanded to the producible isotope ids before transport and persisted expanded, and the Z-key form is recorded
 in schema 1.2 `accounting.ion_nuclear.lookup_z_keys` (frozen keys, writer and reader validation). Attribution stays
 per true species id. No evidence bundle existed before this clarification.
+
+[2026-12-05, dated clarification, V3-009 S6b-2: per-species LS2 sub-accumulators and the path-term rule set] For
+ion + nuclear runs the raw LS2 sub-accumulators are persisted as int64 `batch_sub_NN` arrays next to the float64
+`batch_num` and a `recombined_from` index; the reader re-sums them exactly and requires bitwise equality with the
+persisted recombined value. `path_terms_rule` takes a value of the frozen set {"ion-nuclear-path-terms-v1",
+"ion-nuclear-path-terms-v2"}; the writer emits v2 and the reader recomputes B_L by the recorded rule. No ion +
+nuclear evidence bundle existed before this clarification.
 
 ### 14. Support matrix and oxygen domain (S-PHYS-OXYGEN)
 
@@ -555,6 +569,10 @@ nuclides and selection with σ_eff are implemented (CAP-8, CAP-9 PASS).
     (C 200/300/400, O 150/250/300/400 MeV/u) at N = 3000, B = 10 with LET + lookup tallies; He 120/180/220 pass. Such
     a run is refused fail-closed (let-quantum-floor); remedy planned in S6b-2 (§11); N and B stay frozen; a case still
     failing after S6b-2 gets LET-5 recorded as a limitation for that case.]
+    [2026-12-05, S6b-2 update: with the per-species LS2 quanta and the v2 bound (§11) the floor holds for every
+    frozen case at N = 3000, B = 10 on the real table ca653279 (LS2 margins: He 120 316, He 180/220 153, C 200/300/400
+    4.77, O 150 4.77, O 250/300/400 2.38); B_L is tighter (12C 400 MeV/u 22330 mm, 16O 400 MeV/u 29572 mm) but remains
+    a checked assumption with the runtime backstop.]
 15. Spectrum tallies (2026-12-02, orchestrator decision): the `fluence_spectrum` quantity is refused for ion + nuclear
     runs in V3-009 (rule "ion-nuclear-spectrum-unsupported" from S6b), so the tally mode "full" stays refused for
     ion + nuclear; no frozen row requires spectra (plan rows and this decision checked). A documented limitation, not

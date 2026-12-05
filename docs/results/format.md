@@ -190,6 +190,25 @@ excluded from the tier-2 comparison when only placeholder tables are available:
 `effective.tallies.bounds.f_max`, `effective.tallies.lookups[*].content_sha256` and
 `effective_extra.lookup_plan[*].f_max`.
 
+### Schema 1.2 clarification: per-species LS2 sub-accumulators and path-term rule v2
+
+[2026-12-05, V3-009 S6b-2: per-species LS2 sub-accumulators] In an ion + nuclear run every LS2 channel (the
+numerator of `let_d`) is the exact recombination of single-species sub-accumulators, one per (species, class):
+the primary class is the projectile at generation 0, the secondary class every path-term species at generations
+of at least 1. The sub-accumulators are ordinary int64 channels of `effective.tallies.channels` (one species,
+their own `k` and `bound_per_history`), appended after the requested channels in increasing species id order
+and shared by key between overlapping requests. The recombined channel carries the extra key `recombined_from`
+(the channel indices of its sub-accumulators), has no residual column, its `k` is the largest `k` of its
+sub-accumulators, and its value is the exact big-integer sum A 2^-K converted once to float64. The per-key
+bounds are `effective.tallies.bounds.ls2_sub:<label>:b_l_mm` and `ls2_sub:<label>:s_bar_max` (label `primary` or
+the species name): `bound_per_history` = `s_bar_max`^2 `b_l_mm` and `k` = `adaptive_exponent(histories_per_batch,
+bound)`; the reader recomputes both and the indices, and checks the quantum floor with the global unit. The raw
+int64 sub-accumulators are not persisted, so the reader verifies the plan that fixes the recombination, not the
+summed values. Path-term rule `ion-nuclear-path-terms-v2` adds `effective.tallies.bounds.path_term:energy:e_avail_mev`,
+`path_term:energy:s_min_lin` and `path_term:energy:bound_mm` (energy-conservation bound of the secondary path,
+`bound_mm` = `e_avail_mev` / `s_min_lin`) and `B_L` = 1.25 (mpb(E_hi) + min(sum N_s mpb_s, `bound_mm`)); v1 is the sum
+without the minimum.
+
 ## Schema 1.1 — influence bundles
 
 Version `1.1` is a MINOR change of `1.0` (decision 0045: a MINOR change adds optional blocks and arrays and
@@ -421,7 +440,7 @@ dose slices below are always scored). The default stopping model of an ion + nuc
 | Key | Content |
 |---|---|
 | `accounting.energy_balance.ion_nuclear_mev` | the keys `fragment_above_domain_energy`, `fragment_escaped_z1`, `fragment_escaped_z2`, `fragment_escaped_z3`, `fragment_escaped_z4`, `fragment_escaped_z5`, `fragment_escaped_z6`, `fragment_escaped_z7`, `fragment_escaped_z8`, `secondary_energy_p`, `secondary_energy_d`, `secondary_energy_t` (MeV). Closure: `initial = step_deposit + cutoff + escaped + truncated + unaccounted + (signed nuclear destinations, alpha excluded) + fragment_above_domain_energy`. Only `fragment_above_domain_energy` is additive; `fragment_escaped_z1` to `fragment_escaped_z8` are sub-terms of `escaped`; `secondary_energy_p`, `secondary_energy_d` and `secondary_energy_t` are report-only |
-| `accounting.ion_nuclear` | the keys `m_num_p`, `m_num_d`, `m_num_t`, `M_p_estimate`, `M_d_estimate`, `M_t_estimate`, `M_estimate`, `kappa_z1`, `cons5`, `path_terms_rule`, `path_terms`, `lookup_z_keys`: `m_num_p`, `m_num_d`, `m_num_t` are the numerators of the omitted-interaction estimate (kappa inside the integral), `M_p_estimate` = `m_num_p` / initial energy (likewise d and t), `M_estimate` their sum, `kappa_z1` the sidecar-derived `effective.nuclear.kappa_z1`, and `path_terms_rule` the derivation rule of the per-species fragment path-bound terms (`ion-nuclear-path-terms-v1`, [2026-12-01, V3-009 S6a: path-term provenance]), `path_terms` their values per species (`n_max`, `t_lab_max_mev`, `mpb_mm`; empty without scoring tallies), `lookup_z_keys` the original Z-key form of a lookup table (lookup name -> `{"Z=6": [expanded species names]}`, empty without a Z-keyed lookup; the persisted requested and effective lookups hold the expanded species only, [2026-12-02, V3-009 S6b: lookup Z-key provenance]), and `cons5` the `counters_summary` of the CONS-5 checks: counts, fractions, bounds (including `exact_zero`), `violations` and `within_bounds` |
+| `accounting.ion_nuclear` | the keys `m_num_p`, `m_num_d`, `m_num_t`, `M_p_estimate`, `M_d_estimate`, `M_t_estimate`, `M_estimate`, `kappa_z1`, `cons5`, `path_terms_rule`, `path_terms`, `lookup_z_keys`: `m_num_p`, `m_num_d`, `m_num_t` are the numerators of the omitted-interaction estimate (kappa inside the integral), `M_p_estimate` = `m_num_p` / initial energy (likewise d and t), `M_estimate` their sum, `kappa_z1` the sidecar-derived `effective.nuclear.kappa_z1`, and `path_terms_rule` the derivation rule of the per-species fragment path-bound terms (the writer emits `ion-nuclear-path-terms-v2`, the reader accepts the frozen set `ion-nuclear-path-terms-v1` and `ion-nuclear-path-terms-v2`, [2026-12-01, V3-009 S6a: path-term provenance], [2026-12-05, V3-009 S6b-2: path-term rule v2]), `path_terms` their values per species (`n_max`, `t_lab_max_mev`, `mpb_mm`; empty without scoring tallies), `lookup_z_keys` the original Z-key form of a lookup table (lookup name -> `{"Z=6": [expanded species names]}`, empty without a Z-keyed lookup; the persisted requested and effective lookups hold the expanded species only, [2026-12-02, V3-009 S6b: lookup Z-key provenance]), and `cons5` the `counters_summary` of the CONS-5 checks: counts, fractions, bounds (including `exact_zero`), `violations` and `within_bounds` |
 | counters | the five ion + nuclear counters `generation_cap_overflow`, `fragment_above_domain`, `secondary_proton_above_250`, `partition_failure`, `fragment_untabulated`, alongside the nuclear counters |
 | `species_axis` | a table of 16 rows `{index, z, class}`: `index = 2 (Z - 1) + c` for Z = 1 to 8 and class `primary` (c = 0) or `secondary` (c = 1) |
 

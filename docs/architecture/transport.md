@@ -575,6 +575,24 @@ Nuclear interactions apply to primary protons only (decision 0041, approximation
   `00e8031d…`; B_L(250 MeV, water) = 2489 mm). `validate()` rejects before transport an unsupported
   element, E0 + 6 sigma_E > 250 MeV (at runtime every sampled source energy above 250 MeV is counted in `source_energy_out_of_range` and invalidates the result), a non-proton source, `nist-star`, any warp backend, and a missing,
   stale or mis-pinned table.
+* **Ion + nuclear LET quanta and path bound (V3-009 S6b-2).**
+  - *Per-species LS2 sub-accumulators.* A single quantum for the LS2 channel cannot serve the heaviest
+    `S_bar_max^2` and the lightest species' path at once. For an ion + nuclear run every LS2 channel is the exact
+    recombination of single (species, class) sub-accumulators: the primary (projectile, generation 0) with
+    `B_L,P = 1.25 mpb(E_hi)` and the secondary species `s` with `B_L,s = 1.25 min(N_s,max mpb_s, E_avail / S*_min)`,
+    each with the water-ramp `S_bar_max` of its own species and its own exponent `k_sigma`.
+  - *Exact recombination.* All quanta are powers of two: with `K = max k_sigma` the sum
+    `A = sum a_sigma 2^(K - k_sigma)` is an exact Python integer and the value is `A 2^-K`, converted once to
+    float64 (`recombine_ls2`). So the species partials sum to the total bitwise in integer space; every piece is
+    rounded once, at its sub-accumulator quantum.
+  - *Global floor unit.* The precision floor `2^-k <= 2^-16 u` is checked for every sub-accumulator with the global
+    unit `u = 1 mm S_ref^2` of the run (the minimum `S_ref` over the species), as for every other kind; the 0040
+    floor is not reinterpreted. Proton and nuclear-off ion runs keep the single quantum (bitwise unchanged).
+  - *Path-term rule v2.* `B_L = 1.25 (mpb(E_hi) + min(sum_s N_s,max mpb_s(T_max,s), E_avail / S*_min))`: the
+    secondary path obeys energy conservation, `sum l <= E_avail / S*_min`, where `S*_min` is the minimum linear
+    stopping power over every transported species, material (at rho_min) and energy in `[E_floor, T_max,s]`
+    (attained at bin ends: ln S is linear in ln E per bin). It is a checked assumption like `B_L` itself, with the
+    unchanged backstop `path_bound_exceeded`. Terms are recorded as `path_term:energy:*` in the tallies bounds.
 * **Declared approximations** (decision 0041, "Approximations and known limitations", with the numbers
   of its Outcome section for the table `00e8031d…`):
   - LA150 p+C is up to about -18 % below measurements at 100 MeV (227 mb against 245-275 mb); the p+O

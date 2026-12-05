@@ -100,7 +100,7 @@ def test_path_terms_derived_equal_independent_recomputation(
     e_hi = e_per_u * pr.a
     got = P.ion_nuclear_path_terms(world.table, pr, e_hi)
     assert got == _independent(world.table, pr.z, pr.a, e_hi)
-    assert P.PATH_TERMS_RULE == "ion-nuclear-path-terms-v1"
+    assert P.PATH_TERMS_RULE == "ion-nuclear-path-terms-v2"
     # the cap is the domain top for every light species (the governing bound)
     for sp, (_n, t) in got.items():
         a = species_by_name(sp).projectile.a
@@ -224,6 +224,11 @@ def test_precision_floor_n3000_b10(world: Any, monkeypatch: pytest.MonkeyPatch) 
         return {s: (n * 1e12, t) for s, (n, t) in real(*a, **k).items()}
 
     monkeypatch.setattr("ionmc.transport.ion_path_terms.ion_nuclear_path_terms", inflated)
+    # v2: the energy-conservation bound caps the count terms, so the energy bound is inflated too
+    monkeypatch.setattr(
+        "ionmc.transport.channels.energy_path_bound",
+        lambda *a, **k: (1e-30, 1e30),
+    )
     with pytest.raises(UnsupportedCombinationError):
         _tallied(world, monkeypatch, "oxygen16", 430.0, 3000, 10)
 
@@ -494,3 +499,265 @@ def test_let5_hook_on_synthetic_result() -> None:
         grids=(SimpleNamespace(quantities={"ld": q(np.array([2.0, 4.0, 6.0]).reshape(shape))}),)
     )
     assert list(mod.let_d_depth_curve(res, "ld")) == [2.0, 4.0, 6.0]
+
+
+# --- S6b-2: per-species LS2 sub-accumulators, path-term rule v2, floor re-evaluation -------------
+
+FROZEN_CASES = (
+    ("alpha", 120.0), ("alpha", 180.0), ("alpha", 220.0),
+    ("carbon12", 200.0), ("carbon12", 300.0), ("carbon12", 400.0),
+    ("oxygen16", 150.0), ("oxygen16", 250.0), ("oxygen16", 300.0), ("oxygen16", 400.0),
+)  # fmt: skip
+REAL_TABLE_ID = "ca653279b480d10806985603705784b31a602298be45d8557dd56238bbc74706"
+
+
+def _floor_config(proj: str, e_per_u: float, table_id: str | None = None) -> Any:
+    from ionmc.lookup import LookupTable, lookup_capable, resample_uniform
+    from ionmc.scoring import TallyRequest
+    from ionmc.species import producible
+
+    pr = species_by_name(proj).projectile
+    names = sorted(n for n, _ in producible(pr, nuclear=True) if lookup_capable(n))
+    axis, vals, rec = resample_uniform(
+        [0.0, 100.0, 5000.0, 10000.0], {n: [1.0] * 4 for n in names}, n_points=5, spacing="linear"
+    )
+    lk = LookupTable("lk", "q", "1", "let_water_kev_um", "linear", axis, vals, "c", "CC0-1.0",
+                     "built in the test", True, resampling=rec)  # fmt: skip
+    c = W.make_config(proj, e_per_u, n=3000)
+    if table_id is not None:
+        c = dataclasses.replace(
+            c, physics=dataclasses.replace(c.physics, nuclear_table_id=table_id)
+        )
+    tallies = (
+        TallyRequest("dose", "dose", "dose"),
+        TallyRequest("lt", "dose", "let_t"),
+        TallyRequest("ld", "dose", "let_d"),
+        TallyRequest("le", "dose", "let_d_eps"),
+        TallyRequest("flu", "dose", "fluence"),
+        TallyRequest("ls", "dose", "lookup_sum", lookup="lk"),
+    )
+    return dataclasses.replace(
+        c, tallies=tallies, lookups=(lk,), run=dataclasses.replace(c.run, n_batches=10)
+    )
+
+
+def _margins(plan: Any) -> list[tuple[str, int, float]]:
+    """(kind[species ids], k, margin = 2^-16 u / quantum) of every data-holding channel."""
+    from ionmc.transport.channels import _FLOOR_POWER
+
+    s_ref = plan.bounds["S_w_ref_mev_per_mm"]
+    out = []
+    for c in plan.channels:
+        if c.kind in ("N", "FE") or c.recombined_from:
+            continue
+        ids = [i for i, v in enumerate(c.species) if v]
+        lab = c.kind + (f"{ids}g{c.gen_lo}-{c.gen_hi}" if c.kind == "LS2" else "")
+        u = s_ref ** _FLOOR_POWER[c.kind]
+        out.append((lab, c.k, math.ldexp(u, -16) / c.quantum))
+    return out
+
+
+def _floor_sweep(mp: pytest.MonkeyPatch | None, table_id: str | None) -> None:
+    import re
+
+    from ionmc.transport import channels as CH
+
+    for proj, e in FROZEN_CASES:
+        c = _floor_config(proj, e, table_id)
+        eff = cfg.validate(c)  # A + B: no QuantumFloorError
+        m = _margins(eff.channels)
+        assert all(x[2] >= 1.0 for x in m)
+        by_kind: dict[str, float] = {}
+        for lab, _k, mg in m:
+            by_kind[lab.split("[")[0]] = min(by_kind.get(lab.split("[")[0], math.inf), mg)
+        ls2 = [x for x in m if x[0].startswith("LS2")]
+        with pytest.MonkeyPatch.context() as q:  # B only: the single quantum, v2 bound
+            q.setattr(CH, "_DECOMPOSE_LS2", False)
+            try:
+                cfg.validate(c)
+                before = "pass"
+            except UnsupportedCombinationError as exc:
+                before = "FAIL " + (re.search(r"quantum (2\^-\d+)", str(exc)) or [""])[0]
+        print(
+            f"FLOOR {proj} {e:g}: A+B pass; margins per kind "
+            + ", ".join(f"{k}={v:.3g}" for k, v in sorted(by_kind.items()))
+            + f"; LS2 keys {len(ls2)} k {min(x[1] for x in ls2)}..{max(x[1] for x in ls2)}"
+            + f"; B only (single quantum): {before}; B_L={eff.channels.bounds['B_L_mm']:.4g}"
+        )
+
+
+def test_let_floor_all_frozen_cases_synthetic(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    world.patch(monkeypatch)
+    _floor_sweep(None, None)
+
+
+def test_let_floor_negative_control_single_quantum_raises(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ionmc.transport import channels as CH
+    from ionmc.transport.channels import QuantumFloorError
+
+    world.patch(monkeypatch)
+    monkeypatch.setattr(CH, "_DECOMPOSE_LS2", False)
+    with pytest.raises(QuantumFloorError):
+        cfg.validate(_floor_config("oxygen16", 400.0))
+
+
+@pytest.mark.skipif(not LV, reason="real table ca653279 (LV tier, cache)")
+def test_let_floor_all_frozen_cases_real_table() -> None:
+    """The sweep on the committed table ca653279. The path terms depend only on the live-event
+    support and the kinematics sidecar (not on cross-section values), which the synthetic world
+    reproduces, so B_L and the margins equal the synthetic ones; the identity of the loaded table
+    is asserted here instead."""
+    cache = os.environ.get("IONMC_CACHE_DIR")
+    path = None if not cache else Path(cache) / "derived" / f"nuclear-ion-{REAL_TABLE_ID}.json"
+    if path is None or not path.exists():
+        pytest.skip(f"the committed table {REAL_TABLE_ID[:8]} is not in IONMC_CACHE_DIR")
+    from ionmc.nuclear.ion_tables import NuclearIonTable
+
+    real = NuclearIonTable.load(REAL_TABLE_ID, cache)
+    assert real.table_id == REAL_TABLE_ID and real.table_id != W.TABLE_ID
+    assert real is not W.World3b().table
+    eff = cfg.validate(_floor_config("carbon12", 400.0, REAL_TABLE_ID))
+    assert eff.summary()["nuclear"]["table_id"] == REAL_TABLE_ID
+    pr = species_by_name("carbon12").projectile
+    terms = P.ion_nuclear_path_terms(real, pr, 400.0 * pr.a)
+    for sp, (n, t) in terms.items():
+        assert eff.channels.bounds[f"path_term:{sp}:n_max"] == n
+        assert eff.channels.bounds[f"path_term:{sp}:t_lab_max_mev"] == t
+    _floor_sweep(None, REAL_TABLE_ID)
+
+
+def _capture_energy_bound(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    from ionmc.transport import channels as CH
+
+    rec: dict[str, Any] = {}
+    real = CH.energy_path_bound
+
+    def wrap(*a: Any, **k: Any) -> Any:
+        rec["args"] = a
+        return real(*a, **k)
+
+    monkeypatch.setattr(CH, "energy_path_bound", wrap)
+    return rec
+
+
+def test_energy_bound_s_min_is_bin_end_minimum(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The node/end minimum S*_min is <= an independent dense-grid minimum of every species and
+    material over [E_floor, T_max,s] (and equals it up to the grid resolution)."""
+    world.patch(monkeypatch)
+    rec = _capture_energy_bound(monkeypatch)
+    eff = cfg.validate(_floor_config("carbon12", 400.0))
+    tabs, rho, terms, e_av = rec["args"]
+    s_node, bound = P.energy_path_bound(tabs, rho, terms, e_av)
+    assert eff.channels.bounds["path_term:energy:s_min_lin"] == s_node
+    assert bound == e_av / s_node
+    dense = math.inf
+    for nm, (_n, t_max) in terms.items():
+        t = tabs[nm]
+        for m in rho:
+            nodes = np.exp(t.ln_e0[m] + np.arange(int(t.n_e)) / t.inv_dln_e[m])
+            lo = min(float(nodes[0]), t_max)
+            ln_e = np.linspace(math.log(lo), math.log(t_max), 20001)
+            s = np.exp(np.interp(ln_e, t.ln_e0[m] + np.arange(int(t.n_e)) / t.inv_dln_e[m],
+                                 t.ln_s_mass[m])) * rho[m] / 10.0  # fmt: skip
+            dense = min(dense, float(s.min()))
+    assert s_node <= dense * (1.0 + 1e-12)
+    assert dense <= s_node * 1.01
+
+
+def test_v2_bound_le_v1_and_no_history_exceeds_it(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    eff = _tallied(world, monkeypatch, "carbon12", 200.0, 8, 4)
+    b = eff.channels.bounds
+    v1 = b["B_L_term_primary_mm"] + sum(
+        v for k, v in b.items() if k.startswith("B_L_term_") and k != "B_L_term_primary_mm"
+    )
+    assert b["B_L_mm"] <= v1 * (1 + 1e-12)
+    assert b["B_L_mm"] == 1.25 * (
+        b["B_L_term_primary_mm"] / 1.25
+        + min(
+            sum(b[f"path_term:{s}:n_max"] * b[f"path_term:{s}:mpb_mm"]
+                for s in {k.split(":")[1] for k in b if k.startswith("path_term:")} - {"energy"}),
+            b["path_term:energy:bound_mm"],
+        )
+    )  # fmt: skip
+    ok = ref.run_reference(eff)
+    assert ok.channels is not None and ok.channels.path_bound_exceeded == 0  # max L_h <= B_L v2
+
+
+def test_recombination_exact_bigint() -> None:
+    from fractions import Fraction
+
+    from ionmc.transport.channels import recombine_ls2
+
+    rng = np.random.default_rng(3)
+    for _ in range(20):
+        subs = [
+            (rng.integers(-(2**62), 2**62, size=(3, 4), dtype=np.int64), int(rng.integers(-3, 41)))
+            for _ in range(int(rng.integers(1, 7)))
+        ]
+        a, k = recombine_ls2(subs)
+        assert k == max(kk for _, kk in subs)
+        for idx in np.ndindex(3, 4):
+            want = sum(Fraction(int(x[idx])) / Fraction(2) ** kk for x, kk in subs)
+            assert Fraction(int(a[idx])) / Fraction(2) ** k == want
+
+
+def test_let1_exact_with_sub_accumulators(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The recombined LS2 channel is, in integer space, exactly the sum of its sub-accumulators."""
+    from fractions import Fraction
+
+    from ionmc.transport.channels import recombined_sums
+
+    res = _let_run(world, monkeypatch, (TallyRequest("ld", "dose", "let_d"),))
+    plan, acc = res.effective_config.channels, res.channel_raw.acc
+    par = [i for i, c in enumerate(plan.channels) if c.recombined_from]
+    assert len(par) == 1 and len(plan.channels[par[0]].recombined_from) >= 3
+    got = recombined_sums(plan, acc, par[0])
+    c = plan.channels[par[0]]
+    for b in range(acc.shape[0]):
+        for v in (int(np.argmax(got[b])), 0):
+            want = sum(
+                Fraction(int(acc[b, plan.channels[j].offset + v]))
+                / Fraction(2) ** plan.channels[j].k
+                for j in c.recombined_from
+            )
+            assert got[b, v] == float(want)
+    assert got.max() > 0.0
+    # LET_d ratio from the recombined values (finite where defined)
+    assert np.isfinite(np.nanmax(_q(res, "ld")))
+
+
+def test_memory_let_d_sub_accumulators_tight_budget_twin(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ionmc.transport.tally import ION_NUCLEAR_TALLY_NAMES, N_FIXED_TALLIES, NUCLEAR_TALLY_NAMES
+
+    tal = (TallyRequest("ld", "dose", "let_d"),)
+
+    def conf(budget: int | None = None) -> Any:
+        world.patch(monkeypatch)
+        c = W.make_config("carbon12", 200.0, n=8)
+        c = dataclasses.replace(c, tallies=tal, run=dataclasses.replace(c.run, n_batches=4))
+        if budget is not None:
+            c = dataclasses.replace(c, run=dataclasses.replace(c.run, memory_budget_bytes=budget))
+        return c
+
+    eff = cfg.validate(conf())
+    pl = eff.channels
+    cols = (N_FIXED_TALLIES + 2 * len(eff.requested.scoring) + pl.n_residual
+            + len(NUCLEAR_TALLY_NAMES) + len(ION_NUCLEAR_TALLY_NAMES))  # fmt: skip
+    new = pl.memory_bytes + int(eff.run.n_histories) * 8 * cols
+    kids = {j for c in pl.channels for j in c.recombined_from}
+    assert len(kids) >= 3
+    n_vox = sum(g.n_voxels for g in eff.requested.scoring)
+    old = new - (eff.run.n_batches * n_vox * 8 * eff.run.cpu_workers + int(eff.run.n_histories) * 8
+                 ) * len(kids)  # without the sub-accumulators  # fmt: skip
+    for budget, ok in ((old, False), (new - 1, False), (new, True)):
+        if ok:
+            cfg.validate(conf(budget))
+        else:
+            with pytest.raises(UnsupportedCombinationError):
+                cfg.validate(conf(budget))

@@ -506,12 +506,12 @@ def test_reader_uses_frozen_engine_definitions(
     b = save(Simulation(cfg).run(), tmp_path / "fz")
     load(b)
     # (a) a drifted live rule id: the valid bundle loads, the tampered one is still refused
-    monkeypatch.setattr(ipt, "PATH_TERMS_RULE", "ion-nuclear-path-terms-v2")
+    monkeypatch.setattr(ipt, "PATH_TERMS_RULE", "ion-nuclear-path-terms-v1")
     load(b)
     bad = tmp_path / "fz_bad"
     shutil.copytree(b, bad)
     _mutate(bad, lambda d: d["accounting"]["ion_nuclear"].__setitem__(
-        "path_terms_rule", "ion-nuclear-path-terms-v2"))  # fmt: skip
+        "path_terms_rule", "ion-nuclear-path-terms-v1"))  # fmt: skip
     with pytest.raises(ResultFormatError):
         load(bad)
     # (b) an eligible fragment appended to the live registry: the frozen rows still apply
@@ -526,7 +526,9 @@ def test_frozen_engine_definitions_equal_the_live_ones_today() -> None:
     from ionmc import species as sp
     from ionmc.transport.ion_path_terms import PATH_TERMS_RULE
 
-    assert frozen12.PATH_TERMS_RULE == PATH_TERMS_RULE
+    assert PATH_TERMS_RULE in frozen12.PATH_TERMS_RULES  # the frozen set {v1, v2}
+    assert PATH_TERMS_RULE == "ion-nuclear-path-terms-v2"  # the writer emits v2
+    assert frozen12.PATH_TERMS_RULES == {"ion-nuclear-path-terms-v1", "ion-nuclear-path-terms-v2"}
     assert frozen12.SPECIES_IDS == {s.name: s.id for s in sp.REGISTRY}
     assert frozen12.TRANSPORTED_IDS == sp.transported_ids()
     assert frozen12.NUCLEAR_LOCAL_ID == sp.species_by_name(sp.NUCLEAR_LOCAL).id
@@ -592,3 +594,128 @@ def test_lookup_z_keys_check_uses_frozen_species_table(
         {"Z=6": d["accounting"]["ion_nuclear"]["lookup_z_keys"]["zt"].pop("Z=5")}))  # fmt: skip
     with pytest.raises(ResultFormatError):
         load(bad)
+
+
+# --- [2026-12-05, V3-009 S6b-2] per-species LS2 sub-accumulators and path-term rule v2 ----------
+
+
+@pytest.fixture
+def let_bundle(patched: Any, tmp_path: Path) -> Path:
+    from ionmc.scoring import TallyRequest
+
+    c = dataclasses.replace(
+        W.make_config(n=16, e_per_u=200.0),
+        tallies=(TallyRequest("ld", "dose", "let_d"), TallyRequest("flu", "dose", "fluence")),
+    )
+    return save(Simulation(c).run(), tmp_path / "let")
+
+
+def _ls2(d: dict[str, Any]) -> tuple[list[dict[str, Any]], int, list[int]]:
+    ch = d["effective"]["tallies"]["channels"]
+    par = next(i for i, c in enumerate(ch) if c["kind"] == "LS2" and "recombined_from" in c)
+    return ch, par, ch[par]["recombined_from"]
+
+
+def test_s6b2_round_trip_and_recombined_layout(let_bundle: Path) -> None:
+    load(let_bundle)
+    ch, par, kids = _ls2(_doc(let_bundle))
+    assert len(kids) >= 3 and all(k > par for k in kids)
+    assert ch[par]["k"] == max(ch[k]["k"] for k in kids)
+    assert all("recombined_from" not in ch[k] and len(ch[k]["species"]) == 1 for k in kids)
+    b = _doc(let_bundle)["effective"]["tallies"]["bounds"]
+    assert any(k.startswith("ls2_sub:primary:") for k in b) and "path_term:energy:bound_mm" in b
+    assert _doc(let_bundle)["accounting"]["ion_nuclear"]["path_terms_rule"].endswith("-v2")
+
+
+def _s6b2_tamper(let_bundle: Path, tmp_path: Path, fn: Any, tag: str) -> None:
+    import shutil
+
+    dst = tmp_path / tag
+    shutil.copytree(let_bundle, dst)
+    _mutate(dst, fn)
+    with pytest.raises(ResultFormatError):
+        load(dst)
+
+
+def test_s6b2_tamper_regressions(let_bundle: Path, tmp_path: Path) -> None:
+    def sub_k(d: dict[str, Any]) -> None:
+        ch, _p, kids = _ls2(d)
+        ch[kids[0]]["k"] -= 1
+
+    def rec_k(d: dict[str, Any]) -> None:
+        ch, p, _k = _ls2(d)
+        ch[p]["k"] += 1
+
+    def rec_idx(d: dict[str, Any]) -> None:
+        ch, p, kids = _ls2(d)
+        ch[p]["recombined_from"] = kids[:-1]
+
+    def rule(d: dict[str, Any]) -> None:
+        d["accounting"]["ion_nuclear"]["path_terms_rule"] = "ion-nuclear-path-terms-v1"
+
+    def rule_junk(d: dict[str, Any]) -> None:
+        d["accounting"]["ion_nuclear"]["path_terms_rule"] = "ion-nuclear-path-terms-v3"
+
+    def sbar(d: dict[str, Any]) -> None:
+        b = d["effective"]["tallies"]["bounds"]
+        b["ls2_sub:primary:s_bar_max"] *= 1.5
+
+    def energy(d: dict[str, Any]) -> None:
+        d["effective"]["tallies"]["bounds"]["path_term:energy:bound_mm"] *= 2.0
+
+    for i, fn in enumerate((sub_k, rec_k, rec_idx, rule, rule_junk, sbar, energy)):
+        _s6b2_tamper(let_bundle, tmp_path, fn, f"t{i}")
+
+
+def test_s6b2_v1_rule_is_accepted_by_its_own_recomputation() -> None:
+    """A v1 record (no energy term, B_L = 1.25 (mpb + sum N mpb_s)) passes the rule check and
+    fails under v2; the frozen set holds both."""
+    from ionmc.results import _check_b_l_rule
+
+    b = {"B_L_term_primary_mm": 1.25 * 100.0, "path_term:proton:n_max": 4.0,
+         "path_term:proton:mpb_mm": 50.0, "E_bound_mev": 2400.0}  # fmt: skip
+    b["B_L_mm"] = 1.25 * (100.0 + 200.0)
+    _check_b_l_rule("ion-nuclear-path-terms-v1", b)
+    with pytest.raises(ResultFormatError):
+        _check_b_l_rule("ion-nuclear-path-terms-v2", b)
+    b2 = {**b, "path_term:energy:e_avail_mev": 2400.0, "path_term:energy:s_min_lin": 0.25,
+          "path_term:energy:bound_mm": 9600.0}  # fmt: skip
+    _check_b_l_rule("ion-nuclear-path-terms-v2", b2)  # min(200, 9600) = 200: same B_L
+    with pytest.raises(ResultFormatError):
+        _check_b_l_rule("ion-nuclear-path-terms-v1", b2)
+
+
+def _sub_names(d: dict[str, Any]) -> list[str]:
+    return sorted(e["name"] for e in d["arrays"] if e["origin"]["array"].startswith("batch_sub_"))
+
+
+def test_s6b2_persists_raw_sub_accumulators_and_reader_reverifies(
+    let_bundle: Path, tmp_path: Path
+) -> None:
+    d = _doc(let_bundle)
+    ch, _par, kids = _ls2(d)
+    names = _sub_names(d)
+    assert len(names) == len(kids) >= 3
+    loaded = load(let_bundle)
+    assert all(loaded.arrays[n].dtype == np.int64 for n in names)
+    num = next(e["name"] for e in d["arrays"]
+               if e["origin"]["array"] == "batch_num" and e["origin"]["name"] == "ld")  # fmt: skip
+    from ionmc.transport.channels import recombine_ls2
+
+    subs = [(loaded.arrays[n].reshape(loaded.arrays[n].shape[0], -1), ch[j]["k"])
+            for n, j in zip(names, kids, strict=True)]  # fmt: skip
+    a, k = recombine_ls2(subs)
+    assert np.array_equal(loaded.arrays[num].reshape(a.shape), a.astype(np.float64) * 2.0**-k)
+
+    def bump_sub(arrays: dict[str, Any], _d: dict[str, Any]) -> None:
+        n = next(x for x in names if arrays[x].any())
+        arrays[n] = arrays[n].copy()
+        arrays[n].flat[int(np.argmax(arrays[n]))] += 1
+
+    def bump_num(arrays: dict[str, Any], _d: dict[str, Any]) -> None:
+        arrays[num] = arrays[num] * (1.0 + 1e-6)
+
+    for i, fn in enumerate((bump_sub, bump_num)):
+        dst = _mutate_arrays(let_bundle, tmp_path / f"arr{i}", fn)
+        with pytest.raises(ResultFormatError):
+            load(dst)

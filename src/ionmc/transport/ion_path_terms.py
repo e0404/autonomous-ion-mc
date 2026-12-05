@@ -14,8 +14,13 @@ from typing import Any
 
 import numpy as np
 
-PATH_TERMS_RULE = "ion-nuclear-path-terms-v1"
-"""Name of the derivation rule of :func:`ion_nuclear_path_terms`, recorded in the result."""
+PATH_TERMS_RULE = "ion-nuclear-path-terms-v2"
+"""Name of the derivation rule of the path terms and of ``B_L``, recorded in the result.
+
+``v1`` (S6a): ``B_L = 1.25 (mpb(E_hi) + sum_s N_s,max mpb_s(T_lab,max,s))``.
+``v2`` (S6b-2, [2026-12-05]): the secondary part is capped by energy conservation,
+``B_L = 1.25 (mpb(E_hi) + min(sum_s N_s,max mpb_s(T_lab,max,s), E_avail / S*_min))``
+(:func:`energy_path_bound`).  The terms ``N_s,max`` and ``T_lab,max,s`` are those of v1."""
 DOMAIN_TOP_MEV_PER_U = 500.0
 """Top of the ``bethe-ionmc-v2`` stopping domain [MeV/u]: no species is transported above it."""
 T_MARGIN_REL = 0.05
@@ -119,6 +124,48 @@ def ion_nuclear_path_terms(
             t_max = min(t_max, cap_per_u * k[1])
         out[name_of[k]] = (float(m_s[k] * n_events), float(t_max))
     return out
+
+
+def energy_path_bound(
+    species_tables: dict[str, Any],
+    rho_min_of: dict[int, float],
+    path_terms: dict[str, tuple[float, float]],
+    e_avail_mev: float,
+) -> tuple[float, float]:
+    """``(S*_min, E_avail / S*_min)`` [MeV/mm, mm]: the energy-conservation bound of the path of
+    the SECONDARY particles of a history (rule ``ion-nuclear-path-terms-v2``).
+
+    Proof.  The scored path of a particle is ``l = int dE / S_lin(E)`` along its CSDA steps (a
+    sub-floor residual step is scored at ``S(E_floor)``), so ``sum l <= (energy lost
+    electromagnetically) / S*_min`` where ``S*_min`` is the minimum of the linear stopping power
+    ``rho_min,m S_mass,m(E) / 10`` over every transported species ``s`` of ``path_terms``, every
+    material ``m`` present (at its lowest density) and every energy ``E`` in
+    ``[E_floor, T_lab,max,s]``.  The electromagnetic loss of all charged particles of a history
+    is at most ``E_avail`` (energy conservation, ``IonCapacity.history_energy_bound_mev``).
+    The minimum is attained at bin ends: the runtime rows are log-log piecewise linear, so on
+    every bin ``ln S`` is linear in ``ln E`` and ``S`` is monotone; below the lowest node a row is
+    clamped (constant), above ``T_lab,max,s`` it is not used.  So it suffices to evaluate every
+    material at the union of all nodes inside the range and at the two range ends.  Like ``B_L``
+    this bound holds up to straggling (a step may lose less than ``l S``), a CHECKED assumption
+    with the 1.25 margin of the caller and the runtime backstop ``path_bound_exceeded``."""
+    s_min = math.inf
+    for name, (_n_max, t_max) in path_terms.items():
+        t = species_tables[name]
+        mats = sorted(rho_min_of)
+        n = int(t.n_e)
+        nodes = {m: np.exp(t.ln_e0[m] + np.arange(n) / t.inv_dln_e[m]) for m in mats}
+        e_floor = float(min(nodes[m][0] for m in mats))
+        pts = np.concatenate([nodes[m] for m in mats] + [np.array([e_floor, float(t_max)])])
+        pts = np.unique(pts[(pts >= e_floor) & (pts <= float(t_max))])
+        ln_pts = np.log(pts)
+        for m in mats:
+            s_lin = np.exp(
+                np.interp(ln_pts, t.ln_e0[m] + np.arange(n) / t.inv_dln_e[m], t.ln_s_mass[m])
+            ) * (rho_min_of[m] / 10.0)
+            s_min = min(s_min, float(s_lin.min()))
+    if not (s_min > 0.0 and math.isfinite(s_min)):
+        raise ValueError(f"the minimum linear stopping power must be positive, got {s_min}")
+    return s_min, float(e_avail_mev) / s_min
 
 
 def ion_nuclear_q_min_mev(table: Any, projectile: Any) -> float:

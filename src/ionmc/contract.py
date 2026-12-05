@@ -774,7 +774,11 @@ def _row_requests(c: _Ctx) -> None:
             if r.get(k) != e.get(k):
                 raise _differ(f"lookups[{i}].{k}", r.get(k), e.get(k))
     try:
-        channels, quantities, total, n_res = derive_channel_plan(c.rq, [e["name"] for e in lk])
+        from ionmc.results import _secondary_names
+
+        channels, quantities, total, n_res = derive_channel_plan(
+            c.rq, [e["name"] for e in lk], _secondary_names(plan.get("bounds", {}))
+        )
     except (KeyError, ValueError, TypeError, ResultFormatError) as exc:
         raise _differ("tallies (channel plan derivation)", len(tallies), repr(exc)) from exc
     got = plan.get("channels", [])

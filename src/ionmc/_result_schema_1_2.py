@@ -127,8 +127,38 @@ REGISTERED_MATERIAL_RULE = {V2_MODEL_ID: "any"}
 # [2026-12-01, V3-009 S6a fix 2 (REVIEW-98b086d2)] Engine definitions frozen for the 1.2 reader, so
 # that the tier-1 derivations never depend on the mutable live registry or rule constants. A change
 # of the live values (tests/ionmc/test_v3_009_schema12.py drift test) needs a schema 1.3 decision.
-#: rule id of the per-species path terms of the ion + nuclear block
-PATH_TERMS_RULE = "ion-nuclear-path-terms-v1"
+#: rule ids of the per-species path terms of the ion + nuclear block that the reader accepts
+#: ([2026-12-05, V3-009 S6b-2: path-term rule v2]: v1 is the S6a rule; the writer emits v2 only)
+PATH_TERMS_RULES = frozenset({"ion-nuclear-path-terms-v1", "ion-nuclear-path-terms-v2"})
+#: straggling margin of the per-history path bound B_L
+STRAGGLING_MARGIN = 1.25
+
+
+# [2026-12-05, V3-009 S6b-2: per-species LS2 sub-accumulators] In an ion + nuclear run every LS2
+# channel is the exact recombination of single-species sub-accumulators (ordinary int64 channels
+# with their own ``k`` and ``bound_per_history``), appended in this order after all requested
+# channels and shared by key (kind, grid, class, species, generation); the recombined channel
+# carries ``recombined_from`` (the channel indices, in this order), no residual column, ``k`` =
+# the largest ``k`` of its sub-accumulators, and its value is the exact big-integer sum
+# ``A 2^-K`` converted once to float64.
+def ls2_sub_parts(
+    row_ids: tuple[int, ...] | list[int],
+    gen: tuple[int, int],
+    proj_id: int,
+    secondary_ids: tuple[int, ...] | list[int],
+) -> list[tuple[int, tuple[int, int]]]:
+    """``(species id, generation range)`` of the sub-accumulators of an LS2 channel: the primary
+    ``(projectile, (0, 0))`` if generation 0 and the projectile are selected, then every selected
+    path-term species as secondary ``(id, (max(lo, 1), hi))`` in id order."""
+    lo, hi = gen
+    out: list[tuple[int, tuple[int, int]]] = []
+    if lo <= 0 and proj_id in row_ids:
+        out.append((proj_id, (0, 0)))
+    if hi >= 1:
+        out.extend((i, (max(lo, 1), hi)) for i in sorted(row_ids) if i in secondary_ids)
+    return out
+
+
 #: species name -> id of the 1.2 registry (ids 0..30 ions, 64 the pseudo-species nuclear_local)
 SPECIES_IDS: dict[str, int] = {
     "proton": 0,

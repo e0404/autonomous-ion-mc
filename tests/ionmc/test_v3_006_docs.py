@@ -384,6 +384,19 @@ def test_doc1_ion_nuclear_tally_subset_documented() -> None:
     assert "lookup_z_keys" in frozen12.ION_NUCLEAR_ACCOUNTING_KEYS
     assert all(f"`{k}`" in fmt for k in frozen12.ION_NUCLEAR_ACCOUNTING_KEYS if k != "cons5")
     assert "lookup_z_keys` the original Z-key form" in fmt
+    # [2026-12-05, V3-009 S6b-2] sub-accumulator and path-term rule v2 keys
+    for key in (
+        "recombined_from",
+        "ls2_sub:<label>:b_l_mm",
+        "ls2_sub:<label>:s_bar_max",
+        "path_term:energy:e_avail_mev",
+        "path_term:energy:s_min_lin",
+        "path_term:energy:bound_mm",
+        "ion-nuclear-path-terms-v2",
+        "S6b-2: per-species LS2 sub-accumulators",
+    ):
+        assert key in fmt, key
+    assert all(r in fmt for r in frozen12.PATH_TERMS_RULES)
     transport = _page("architecture/transport.md")
     sample = {"carbon12": ("boron11", "lithium7"), "alpha": ("helium3",)}
     for proj in ION_PROJECTILES:
@@ -395,6 +408,10 @@ def test_doc1_ion_nuclear_tally_subset_documented() -> None:
 
 def test_doc1_configuration_names_ion_nuclear_memory_multipliers() -> None:
     text = _page("configuration/index.md")
+    assert "S6b-2" in text and "batch_sub_NN" in text and "sub-accumulators" in text
+    tr = _page("architecture/transport.md")
+    for key in ("recombine_ls2", "E_avail / S*_min", "global", "path_term:energy"):
+        assert key in tr, key
     assert "17 planes" in text and "8 B S 17" in text
     assert "16 slices" in text and "8 G B V_inf 16" in text
 

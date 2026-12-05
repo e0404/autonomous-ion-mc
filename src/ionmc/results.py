@@ -319,6 +319,9 @@ class _Arr:
 
 
 _SPATIAL = ("x", "y", "z")
+#: [2026-12-05, V3-009 S6b-2] raw LS2 sub-accumulators of a quantity: ``batch_sub_NN`` (NN = the
+#: position in ``recombined_from``), int64 ``[n_batches, *grid]`` in units of the sub's quantum
+_SUB_ARRAY_RE = re.compile(r"batch_sub_\d\d")
 
 
 def _member_pattern(origin: Mapping[str, Any]) -> re.Pattern[str] | None:
@@ -328,7 +331,9 @@ def _member_pattern(origin: Mapping[str, Any]) -> re.Pattern[str] | None:
     sn = r"[a-z0-9_-]{1,20}"
     if kind == "grid" and (arr in GRID_ARRAYS or arr in SPECIES_GRID_ARRAYS):
         return re.compile(rf"grid__{sn}__{re.escape(arr)}")
-    if kind == "quantity" and arr in (*QUANTITY_ARRAYS, *QUANTITY_BATCH_ARRAYS):
+    if kind == "quantity" and (
+        arr in (*QUANTITY_ARRAYS, *QUANTITY_BATCH_ARRAYS) or _SUB_ARRAY_RE.fullmatch(arr)
+    ):
         return re.compile(rf"grid__{sn}__q__{sn}__{re.escape(arr)}")
     if kind == "geometry" and arr in GEOMETRY_ARRAYS:
         return re.compile(rf"geometry__{re.escape(arr)}")
@@ -457,6 +462,27 @@ def _lookup_plan(result: Result) -> list[dict[str, Any]]:
     return out
 
 
+def _sub_accumulators(result: Result, grid: Any, qname: str) -> list[np.ndarray[Any, Any]]:
+    """Raw int64 sub-accumulators ``[B, *grid]`` of the LS2 numerator of quantity ``qname`` of an
+    ion + nuclear run, in the order of ``recombined_from`` (empty for every other quantity)."""
+    eff, ch = result.effective_config, result.channel_raw
+    plan = eff.channels
+    if plan is None or ch is None:
+        return []
+    for qd in plan.quantities:
+        if qd.request.grid == grid.name and qd.request.name == qname:
+            c = plan.channels[qd.numerator]
+            return [
+                np.ascontiguousarray(
+                    ch.acc[
+                        :, plan.channels[j].offset : plan.channels[j].offset + plan.channels[j].size
+                    ].reshape(result.n_batches, *np.shape(grid.energy_mev))
+                )
+                for j in c.recombined_from
+            ]
+    return []
+
+
 def _collect_arrays(result: Result, persist_batches: bool) -> list[_Arr]:
     out: list[_Arr] = []
     qbatch = _quantity_batches(result) if persist_batches else {}
@@ -518,6 +544,25 @@ def _collect_arrays(result: Result, persist_batches: bool) -> list[_Arr]:
                     )
                 )
             if (g.name, qname) in qbatch:
+                for jj, sub in enumerate(_sub_accumulators(result, g, qname)):
+                    out.append(
+                        _Arr(
+                            f"grid__{gs}__q__{qs}__batch_sub_{jj:02d}",
+                            sub,
+                            ("batch", *axes),
+                            g.name,
+                            "count",
+                            f"{q.definition} [batch_sub_{jj:02d}]",
+                            {
+                                "kind": "quantity",
+                                "grid": g.name,
+                                "name": q.name,
+                                "quantity": q.quantity,
+                                "index": qi,
+                                "array": f"batch_sub_{jj:02d}",
+                            },
+                        )
+                    )
                 num, den = qbatch[(g.name, qname)]
                 for base, data in (("batch_num", num), ("batch_den", den)):
                     if data is None:
@@ -789,7 +834,8 @@ def _path_terms(result: Result) -> dict[str, dict[str, float]]:
     for k, v in sorted(({} if ch is None else ch.bounds).items()):
         if k.startswith("path_term:"):
             _, sp, field = k.split(":")
-            out.setdefault(sp, {})[field] = float(v)
+            if sp != "energy":  # the v2 energy term lives in tallies.bounds (_check_path_terms)
+                out.setdefault(sp, {})[field] = float(v)
     return out
 
 
@@ -1125,6 +1171,12 @@ def _honoured_influence(cfg: SimulationConfig, arrays: list[_Arr]) -> None:
         raise _fail("beamlet arrays present iff the source is a beamlet set")
 
 
+def _writer_secondary(result: Result) -> list[str] | None:
+    """The path-term species of the run's compiled plan (None without one)."""
+    ch = result.effective_config.channels
+    return None if ch is None else _secondary_names(ch.bounds)
+
+
 def _honoured(result: Result, arrays: list[_Arr]) -> None:
     """Every requested feature left its trace (decision 0045 section 4 item 4): tally arrays for
     every request, nuclear tallies iff nuclear, trace arrays iff requested. A missing trace is an
@@ -1132,7 +1184,12 @@ def _honoured(result: Result, arrays: list[_Arr]) -> None:
     cfg = result.requested_config
     _honoured_influence(cfg, arrays)
     req = to_dict(cfg)
-    plan_q = {q["name"]: q for q in derive_channel_plan(req, [lk.name for lk in cfg.lookups])[1]}
+    plan_q = {
+        q["name"]: q
+        for q in derive_channel_plan(
+            req, [lk.name for lk in cfg.lookups], _writer_secondary(result)
+        )[1]
+    }
     ents: dict[tuple[Any, Any], dict[str, _Arr]] = {}
     for a in arrays:
         if a.origin["kind"] == "quantity":
@@ -1736,7 +1793,8 @@ def _check_path_terms(doc: dict[str, Any], blk: dict[str, Any]) -> None:
     exactly the per-species ``{n_max, t_lab_max_mev, mpb_mm}`` of the
     ``path_term:<species>:<field>`` entries of ``effective.tallies.bounds`` (the species and every
     value bound by equality)."""
-    _need(blk["path_terms_rule"] == frozen12.PATH_TERMS_RULE,
+    rule = blk["path_terms_rule"]
+    _need(rule in frozen12.PATH_TERMS_RULES,
           "accounting.ion_nuclear.path_terms_rule differs from the path-term rule")  # fmt: skip
     tl = doc["effective"]["tallies"]
     bounds = {} if tl is None else tl["bounds"]
@@ -1744,9 +1802,13 @@ def _check_path_terms(doc: dict[str, Any], blk: dict[str, Any]) -> None:
     for k, v in bounds.items():
         if k.startswith("path_term:"):
             parts = k.split(":")
+            if len(parts) == 3 and parts[1] == "energy":
+                continue  # the v2 energy term, checked below
             _need(len(parts) == 3 and parts[2] in _PATH_TERM_FIELDS,
                   f"effective.tallies.bounds.{k}: malformed path-term key")  # fmt: skip
             want.setdefault(parts[1], {})[parts[2]] = v
+    if tl is not None:
+        _check_b_l_rule(rule, bounds)
     got = blk["path_terms"]
     _need(isinstance(got, dict) and set(got) == set(want),
           "accounting.ion_nuclear.path_terms: species differ from the tallies bounds")  # fmt: skip
@@ -1764,6 +1826,40 @@ def _check_path_terms(doc: dict[str, Any], blk: dict[str, Any]) -> None:
 
 
 _PATH_TERM_FIELDS = ("n_max", "t_lab_max_mev", "mpb_mm")
+_ENERGY_TERM_FIELDS = ("e_avail_mev", "s_min_lin", "bound_mm")
+
+
+def _secondary_names(bounds: Mapping[str, Any]) -> list[str]:
+    """Path-term species names (secondary species of an ion + nuclear run) of a bounds block."""
+    return sorted({k.split(":")[1] for k in bounds if k.startswith("path_term:")} - {"energy"})
+
+
+def _check_b_l_rule(rule: str, bounds: Mapping[str, Any]) -> None:
+    """``B_L_mm`` recomputed by the recorded path-term rule from the ``path_term:*`` entries of
+    ``effective.tallies.bounds`` ([2026-12-05, V3-009 S6b-2]): ``v1``: ``1.25 (mpb(E_hi) +
+    sum_s N_s mpb_s)``; ``v2``: ``1.25 (mpb(E_hi) + min(sum_s N_s mpb_s, E_avail / S*_min))`` with
+    ``bound_mm = E_avail / S*_min`` and ``E_avail = E_bound_mev``. ``1.25 mpb(E_hi)`` is the
+    recorded ``B_L_term_primary_mm`` (a declared table-derived limit)."""
+    try:
+        marg = frozen12.STRAGGLING_MARGIN
+        sec = sum(float(bounds[f"path_term:{sp}:n_max"]) * float(bounds[f"path_term:{sp}:mpb_mm"])
+                  for sp in _secondary_names(bounds))  # fmt: skip
+        prim = float(bounds["B_L_term_primary_mm"])
+        if rule == "ion-nuclear-path-terms-v2":
+            e = {f: bounds[f"path_term:energy:{f}"] for f in _ENERGY_TERM_FIELDS}
+            _need(all(_is_num(v) and v > 0.0 for v in e.values()),
+                  "bounds.path_term:energy: expected positive numbers")  # fmt: skip
+            _need(e["e_avail_mev"] == bounds["E_bound_mev"],
+                  "path_term:energy:e_avail_mev differs from bounds.E_bound_mev")  # fmt: skip
+            _close12(e["bound_mm"], e["e_avail_mev"] / e["s_min_lin"], "path_term:energy:bound_mm")
+            want = prim + marg * min(sec, e["bound_mm"])
+        else:
+            _need(not any(k.startswith("path_term:energy:") for k in bounds),
+                  "a v1 path-term record carries no energy term")  # fmt: skip
+            want = prim + marg * sec
+        _close12(bounds["B_L_mm"], want, "effective.tallies.bounds.B_L_mm")
+    except (KeyError, TypeError, ValueError) as exc:
+        raise _fail(f"effective.tallies path-term bounds are inconsistent: {exc}") from exc
 
 
 def _check_lookup_z_keys(doc: dict[str, Any], blk: dict[str, Any]) -> None:
@@ -2560,7 +2656,9 @@ def _derive_channel_plan(
     """The channel plan of a document: ``derive_channel_plan`` of its ``requested`` block with the
     lookup names of ``provenance.data.lookups``."""
     names = [x["name"] for x in doc["provenance"]["data"]["lookups"]]
-    return derive_channel_plan(doc["requested"], names)
+    tl = doc.get("effective", {}).get("tallies")
+    sec = None if not tl else _secondary_names(tl.get("bounds", {}))
+    return derive_channel_plan(doc["requested"], names, sec)
 
 
 def _ion_species_ids(rq: Mapping[str, Any]) -> frozenset[int]:
@@ -2592,14 +2690,17 @@ def _frozen_species_row(
 
 
 def derive_channel_plan(
-    rq: Mapping[str, Any], lnames: Sequence[str]
+    rq: Mapping[str, Any], lnames: Sequence[str], secondary: Sequence[str] | None = None
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int, int]:
     """``(channels, quantities, total_size, n_residual_columns)`` that ``compile_channels`` builds
     from the requested tallies, grids and lookup units (the species rows of an ion + nuclear run
     carry its transported fragment ids, ``_ion_species_ids``): the channel specs, their
     deduplication and order, the automatic channels of every used grid, the sizes, offsets and
     the quantity definitions. The numerical quanta and bounds (``k``, ``bound_per_history``) are
-    not derived."""
+    not derived. ``secondary`` (ion + nuclear runs): the path-term species names (the secondary
+    species of the run, from the persisted bounds); with it every LS2 channel is expanded into its
+    single-species sub-accumulators (``frozen12.ls2_sub_parts``) and carries ``recombined_from``
+    ([2026-12-05, V3-009 S6b-2: per-species LS2 sub-accumulators])."""
     grids = rq["scoring"]
     gi_of = {g["name"]: i for i, g in enumerate(grids)}
     lunits = [r["units"] for r in rq.get("lookups", [])]
@@ -2665,6 +2766,25 @@ def derive_channel_plan(
         get("N", gi, frozen.CLASS_STEP, None, (0, frozen.GEN_MAX))
         get("N", gi, frozen.CLASS_LOCAL, None, (0, frozen.GEN_MAX), pseudo=True)
         get("E", gi, frozen.CLASS_LOCAL, None, (0, frozen.GEN_MAX), pseudo=True)
+    children: dict[tuple[Any, ...], list[tuple[Any, ...]]] = {}
+    if secondary is not None and extra_ids:
+        pr = rq["source"]["projectile"]
+        proj_id = frozen12.SPECIES_IDS[pr if isinstance(pr, str) else pr["name"]]
+        sec_ids = tuple(frozen12.SPECIES_IDS[n] for n in secondary)
+        for key, s in list(specs.items()):
+            if s["kind"] != "LS2":
+                continue
+            row_ids = [i for i, v in enumerate(s["row"]) if v]
+            kids: list[tuple[Any, ...]] = []
+            for sid, g in frozen12.ls2_sub_parts(row_ids, s["gen"], proj_id, sec_ids):
+                row = tuple(int(i == sid) for i in range(len(s["row"])))
+                ck = ("LS2", s["grid"], s["class_mask"], row, g, s["li"], None)
+                specs.setdefault(ck, {"kind": "LS2", "grid": s["grid"],
+                                      "class_mask": s["class_mask"], "row": row, "gen": g,
+                                      "li": s["li"], "sp": None})  # fmt: skip
+                kids.append(ck)
+            if kids and not (len(kids) == 1 and kids[0] == key):
+                children[key] = kids
     ordered = sorted(specs.items(), key=lambda kv: kv[1]["grid"])
     channels: list[dict[str, Any]] = []
     index: dict[tuple[Any, ...], int] = {}
@@ -2683,7 +2803,9 @@ def derive_channel_plan(
             "size": size, "offset": offset,
         })  # fmt: skip
         offset += size
-        n_res += s["kind"] != "N"
+        n_res += s["kind"] != "N" and key not in children
+    for pk, kids2 in children.items():
+        channels[index[pk]]["recombined_from"] = [index[ck] for ck in kids2]
     quantities = [
         {"name": t["name"], "kind": kind, "numerator": index[num],
          "denominator": None if den is None else index[den], "units": units, "definition": defn}
@@ -2748,9 +2870,12 @@ def _check_channel_numerics(doc: dict[str, Any], got: list[dict[str, Any]]) -> N
                  "LS2": b["B_LS2"], "ES": b["B_ES"]}  # fmt: skip
         k_l = frozen.adaptive_exponent(hpb, b_l) if any(
             c["kind"] in ("L", "FL") for c in got) else 0  # fmt: skip
+        sub_mode = ion_run and any(k.startswith("ls2_sub:") for k in b)
+        if sub_mode:
+            _check_ls2_sub_accumulators(doc, got, hpb)
         for c in got:
             kind = c["kind"]
-            if kind == "FE":
+            if kind == "FE" or (sub_mode and kind == "LS2"):
                 continue
             if kind == "E":
                 k = frozen.E_QUANTUM_EXPONENT
@@ -2765,6 +2890,78 @@ def _check_channel_numerics(doc: dict[str, Any], got: list[dict[str, Any]]) -> N
                   "bound per history differs from the recomputed plan")  # fmt: skip
     except (KeyError, TypeError, ValueError) as exc:
         raise _fail(f"effective.tallies numerical plan is inconsistent: {exc}") from exc
+
+
+def _recombine_ls2(subs: list[tuple[Any, int]]) -> tuple[Any, int]:
+    """Exact recombination ``A = sum a_s 2^(K - k_s)`` (Python integers, an object array) with
+    ``K = max k_s``; the value is ``A 2^-K`` (converted once to float64 by the caller). The
+    persisted ``batch_sub_NN`` arrays of a quantity are int64 in units of ``2^-k_s``
+    ([2026-12-05, V3-009 S6b-2]); the frozen twin of ``channels.recombine_ls2``."""
+    k_top = max(k for _, k in subs)
+    total: Any = None
+    for a, k in subs:
+        t = np.asarray(a).astype(object) * (1 << (k_top - k))
+        total = t if total is None else total + t
+    return total, int(k_top)
+
+
+def _check_ls2_sub_accumulators(doc: dict[str, Any], got: list[dict[str, Any]], hpb: int) -> None:
+    """[2026-12-05, V3-009 S6b-2: per-species LS2 sub-accumulators] Numerics of the LS2 channels of
+    an ion + nuclear run. Every single-species sub-accumulator (a LS2 channel without
+    ``recombined_from``) has the label ``primary`` (projectile, generation (0, 0)) or its species
+    name, ``bound_per_history = S_bar_max^2 B_L,sigma`` from the recorded
+    ``ls2_sub:<label>:{s_bar_max,b_l_mm}`` and ``k = adaptive_exponent(hpb, bound)``;
+    ``B_L,sigma`` is ``B_L_term_primary_mm`` (primary) or ``1.25 min(N_s mpb_s, bound_mm)``
+    (secondary, the v2 rule). A recombined channel has ``k`` = the largest ``k`` of its
+    sub-accumulators and the global ``B_LS2``. The recorded labels are exactly the used ones. The
+    raw int64 sub-accumulators are not persisted, so the recombined values cannot be re-summed:
+    the reader verifies the plan (indices, per-key bounds and exponents) that fixes the
+    recombination ``A 2^-K`` of ``recombine_ls2``."""
+    b = doc["effective"]["tallies"]["bounds"]
+    pr = doc["requested"]["source"]["projectile"]
+    proj_id = frozen12.SPECIES_IDS[pr if isinstance(pr, str) else pr["name"]]
+    name_of = {v: k for k, v in frozen12.SPECIES_IDS.items()}
+    used: set[str] = set()
+    try:
+        for c in got:
+            if c["kind"] != "LS2":
+                continue
+            rec = c.get("recombined_from")
+            if rec is not None:
+                _need(isinstance(rec, list) and len(rec) > 0
+                      and all(isinstance(j, int) for j in rec),
+                      "recombined_from: expected a non-empty list of channel indices")  # fmt: skip
+                subs = [got[j] for j in rec]
+                _need(all(x["kind"] == "LS2" and "recombined_from" not in x for x in subs)
+                      and len(set(rec)) == len(rec),
+                      "recombined_from: entries must be distinct LS2 sub-accumulators")  # fmt: skip
+                _need(c["k"] == max(x["k"] for x in subs) and c["bound_per_history"] == b["B_LS2"],
+                      "recombined LS2 channel: k or bound differs from its subs")  # fmt: skip
+                continue
+            ids = c["species"]
+            _need(len(ids) == 1, "LS2 sub-accumulator: expected exactly one species")
+            lab = "primary" if ids[0] == proj_id and c["generation"] == [0, 0] else name_of[ids[0]]
+            used.add(lab)
+            sb, bl = b[f"ls2_sub:{lab}:s_bar_max"], b[f"ls2_sub:{lab}:b_l_mm"]
+            _need(_is_num(sb) and sb > 0.0 and _is_num(bl) and bl > 0.0,
+                  f"ls2_sub:{lab}: expected positive numbers")  # fmt: skip
+            if lab == "primary":
+                _need(bl == b["B_L_term_primary_mm"], "ls2_sub:primary:b_l_mm differs from B_L")
+            else:
+                _need(_is_num(b["path_term:energy:bound_mm"]), "no v2 energy term for a sub-key")
+                want = frozen12.STRAGGLING_MARGIN * min(
+                    float(b[f"path_term:{lab}:n_max"]) * float(b[f"path_term:{lab}:mpb_mm"]),
+                    b["path_term:energy:bound_mm"])  # fmt: skip
+                _need(bl == want, f"ls2_sub:{lab}:b_l_mm differs from its path terms")
+            bound = sb * (sb * bl)
+            k_want = frozen.adaptive_exponent(hpb, bound)
+            _need(c["bound_per_history"] == bound and c["k"] == k_want,
+                  f"LS2 sub-accumulator {lab}: the quantum exponent or the bound differs from "
+                  "the recomputed plan")  # fmt: skip
+        recorded = {k.split(":")[1] for k in b if k.startswith("ls2_sub:")}
+        _need(recorded == used, "ls2_sub bounds entries differ from the sub-accumulators used")
+    except (KeyError, TypeError, ValueError, IndexError) as exc:
+        raise _fail(f"effective.tallies LS2 sub-accumulator plan is inconsistent: {exc}") from exc
 
 
 def _check_channel_plan(doc: dict[str, Any]) -> None:
@@ -3807,7 +4004,8 @@ def _expected_catalogue(doc: dict[str, Any], gs: dict[str, str]) -> dict[tuple[A
     req, eff = doc["requested"], doc["effective"]
     nb = doc["run"]["n_batches"]
     persisted = doc["statistics"]["batch_arrays"]["status"] == "persisted"
-    plan_q = {q["name"]: q for q in _derive_channel_plan(doc)[1]}
+    d_channels, d_quantities = _derive_channel_plan(doc)[:2]
+    plan_q = {q["name"]: q for q in d_quantities}
     qbatch = doc["statistics"]["quantity_batch_arrays"]["status"] == "persisted"
     exp: dict[tuple[Any, ...], _Expect] = {}
     for gi, g in enumerate(eff["scoring"]):
@@ -3849,6 +4047,13 @@ def _expected_catalogue(doc: dict[str, Any], gs: dict[str, str]) -> dict[tuple[A
                     exp[("quantity", n, qn, base)] = _Expect(
                         f"grid__{gs[n]}__q__{qs}__{base}", _F8, [nb, *shp], ["batch", *axes],
                         "channel-unit", q, qi, f"{qdef} [{base}]",
+                    )  # fmt: skip
+                nci = plan_q.get(qn, {}).get("numerator")
+                n_sub = 0 if nci is None else len(d_channels[nci].get("recombined_from", ()))
+                for jj in range(n_sub):
+                    exp[("quantity", n, qn, f"batch_sub_{jj:02d}")] = _Expect(
+                        f"grid__{gs[n]}__q__{qs}__batch_sub_{jj:02d}", {"<i8"}, [nb, *shp],
+                        ["batch", *axes], "count", q, qi, f"{qdef} [batch_sub_{jj:02d}]",
                     )  # fmt: skip
     geom = eff["geometry"]
     gshape = list(geom["shape"])
@@ -4184,7 +4389,10 @@ def _check_rounding_bound(
         for cls, n in pp.items():
             if c["class_mask"] & cls:
                 total = total + n
-        return total * (math.ldexp(1.0, -c["k"]) / 2.0)
+        k_c = c["k"]
+        if c.get("recombined_from"):  # each piece is rounded once, at its sub-accumulator quantum
+            k_c = min(chans[j]["k"] for j in c["recombined_from"])
+        return total * (math.ldexp(1.0, -k_c) / 2.0)
 
     num = arrays[by[("quantity", gname, qname, "batch_num")]].reshape(nb, -1)
     if den_ci is None:
@@ -4221,6 +4429,20 @@ def _check_quantity_batches(
     )
     num = arrays[by[("quantity", gname, qname, "batch_num")]].reshape(nb, -1)
     w = f"quantity {qname!r} of grid {gname!r}: batch arrays"
+    num_ci = _quantity_channels(doc, gname, qname)[0]
+    rec = doc["effective"]["tallies"]["channels"][num_ci].get("recombined_from")
+    if rec:  # [2026-12-05, V3-009 S6b-2] re-verify the recombined value from the sub-accumulators
+        chans = doc["effective"]["tallies"]["channels"]
+        subs = [
+            (arrays[by[("quantity", gname, qname, f"batch_sub_{jj:02d}")]].reshape(nb, -1),
+             chans[j]["k"])
+            for jj, j in enumerate(rec)
+        ]  # fmt: skip
+        a_int, k_top = _recombine_ls2(subs)
+        _need(k_top == chans[num_ci]["k"], f"{w}: recombination exponent differs from the plan")
+        want_num = a_int.astype(np.float64) * math.ldexp(1.0, -k_top)
+        _need(bool(np.array_equal(num, want_num)),
+              f"{w}: the recombined value differs from its sub-accumulators")  # fmt: skip
     den_key = ("quantity", gname, qname, "batch_den")
     _need(bool(np.all(np.isfinite(num)) and np.all(num >= 0)),
           f"{w} are not finite and non-negative")  # fmt: skip
