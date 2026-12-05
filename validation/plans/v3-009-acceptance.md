@@ -983,5 +983,11 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   guard: `path_bound_exceeded` checked only the total path against the global B_L, and the parallel partial merges
   added int64 values unchecked. Fixed: per-(species, class) path accounting per history, with the invalidating counter
   when any child exceeds its own bound, checked merges, and adversarial tests. logged runs s6b2-fix1-reader (LV tier: 399 passed; CI-like: 393 passed) and s6b2-fix1-guard (LV tier: 174 passed; CI-like: 123 passed, 4 skipped); READABLE_PATH_TERMS_RULES = {v2} with _require_readable_rule before any plan derivation; ChannelPlan.sub_path_bound_mm per channel, the scorer accumulates the per-child path per history and sets path_bound_exceeded when any child exceeds its bound (rule ls2-sub-path-guard; the Warp kernels carry no such guard because ion + nuclear runs are python-only); the int64 merge pre-check channel_merge_overflows / checked_merge_partials in run.py (exact Python-integer partial sums; a range violation counts accumulator_overflow and invalidates the result) with a forced-overflow test; no tally.py edit.
+- 2026-12-05 (S6b-2 fix 2, review REVIEW-0ee6979e0b32479eabddc6114a5348b5 on 809e5374; two findings): (1) important:
+  the merge guard compared against the int64 limit instead of the accumulator capacity `MAX_QUANTA` = 2^62 (with the
+  >= semantics of `rows_to_partial_many`). Fixed, with an end-to-end test of `checked_merge_partials` and the
+  counter. (2) important: `channel_merge_overflows` converted whole channel arrays to object dtype (unbounded
+  temporary memory in every multi-worker run). Fixed: bounded, vectorised int64 overflow detection folded into the
+  sequential merge, no object arrays, with a memory assertion. logged runs s6b2-fix2 (LV tier: 165 passed; CI-like: 143 passed, 22 skipped); the guard compares the running merged sum against tally.MAX_QUANTA (2^62, >= semantics); the check is int64-only, chunked at 2^20 elements, a bounded second pass over the partials (peak memory asserted with tracemalloc on a 10^6-element channel); end-to-end test of checked_merge_partials (accumulator_overflow incremented; normal merge bitwise unchanged).
 
 Not a clinical claim.

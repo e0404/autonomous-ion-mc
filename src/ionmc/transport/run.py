@@ -15,28 +15,38 @@ from ionmc.config import EffectiveConfig
 from ionmc.transport.tally import (
     COUNTER_NAMES,
     ION_NUCLEAR_COUNTER_NAMES,
+    MAX_QUANTA,
     PartialTransport,
     RawTransport,
     build_diagnostics,
     merge_partials,
 )
 
-_INT64_MAX = int(np.iinfo(np.int64).max)
+_CHECK_CHUNK = 1 << 20  # elements per vectorized chunk (bounds the temporaries)
 
 
 def channel_merge_overflows(parts: list[PartialTransport]) -> bool:
-    """True if the integer sum of the channel accumulators of ``parts`` leaves the int64 range in
-    any column (exact Python-integer partial sums in the merge order, so an intermediate wrap of
-    ``merge_partials`` is also seen). [2026-12-05, V3-009 S6b-2 fix 1] ``merge_partials`` adds
-    int64 unchecked; this pre-validation closes that hole without editing it."""
+    """True if the integer sum of the channel accumulators of ``parts`` reaches
+    ``tally.MAX_QUANTA`` (the accumulator capacity; ``rows_to_partial_many`` treats ``>=
+    MAX_QUANTA`` or a negative value as invalid) or goes negative at any step of the merge order.
+    [2026-12-05, V3-009 S6b-2 fix 1] ``merge_partials`` adds int64 unchecked; this pre-validation
+    closes that hole without editing it. Pure int64 numpy, chunked (temporaries are a few chunks,
+    never an object array): the running sum ``a`` stays in ``[0, MAX_QUANTA)`` while no violation
+    is found, so ``b > MAX_QUANTA - 1 - a`` and ``b < -a`` cannot themselves wrap."""
     accs = [p.channel_acc for p in sorted(parts, key=lambda q: q.h0) if p.channel_acc is not None]
     if len(accs) < 2:
         return False
-    total = accs[0].astype(object)
-    for a in accs[1:]:
-        total = total + a.astype(object)
-        if (total > _INT64_MAX).any() or (total < -_INT64_MAX - 1).any():
+    top = np.int64(MAX_QUANTA - 1)
+    flat = [np.ravel(x) for x in accs]
+    for lo in range(0, flat[0].size, _CHECK_CHUNK):
+        run = flat[0][lo : lo + _CHECK_CHUNK].copy()
+        if (run < 0).any() or (run > top).any():
             return True
+        for f in flat[1:]:
+            b = f[lo : lo + _CHECK_CHUNK]
+            if ((b > top - run) | (b < -run)).any():
+                return True
+            run += b
     return False
 
 

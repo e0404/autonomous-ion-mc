@@ -785,20 +785,63 @@ def test_ls2_sub_path_guard_child_bound_below_global(
     assert clean.channels is not None and clean.channels.path_bound_exceeded == 0
 
 
-def test_channel_merge_overflow_detected_and_normal_merge_unchanged() -> None:
-    """checked_merge_partials: two partials whose channel accumulators sum past INT64_MAX are
-    invalidated through accumulator_overflow (never wrapped silently); normal partials merge
-    bitwise as before."""
-    from ionmc.transport.run import channel_merge_overflows
+def _chan_part(h0: int, v: Any, size: int = 2) -> Any:
     from ionmc.transport.tally import COUNTER_NAMES, PartialTransport
 
-    def part(h0: int, h1: int, v: int) -> PartialTransport:
-        return PartialTransport(
-            h0, h1, [], [0] * len(COUNTER_NAMES), [], None, {}, np.array([[v, 1]], dtype=np.int64)
-        )
+    acc = np.full((1, size), 1, dtype=np.int64)
+    acc[0, 0] = v
+    return PartialTransport(h0, h0 + 1, [], [0] * len(COUNTER_NAMES), [], None, {}, acc)
 
-    big = 2**62 - 1
-    assert channel_merge_overflows([part(0, 1, big), part(1, 2, big), part(2, 3, big)])
-    assert channel_merge_overflows([part(0, 1, -(2**62)), part(1, 2, -(2**62)), part(2, 3, -5)])
-    assert not channel_merge_overflows([part(0, 1, big), part(1, 2, 1)])
-    assert not channel_merge_overflows([part(0, 1, big)])
+
+def test_channel_merge_overflow_threshold_is_max_quanta() -> None:
+    from ionmc.transport.run import channel_merge_overflows
+    from ionmc.transport.tally import MAX_QUANTA
+
+    m = MAX_QUANTA
+    assert not channel_merge_overflows([_chan_part(0, m - 2), _chan_part(1, 1)])  # sum m - 1
+    assert channel_merge_overflows([_chan_part(0, m - 1), _chan_part(1, 1)])  # sum == m
+    assert channel_merge_overflows([_chan_part(0, m - 1), _chan_part(1, m - 1), _chan_part(2, 5)])
+    assert channel_merge_overflows([_chan_part(0, 2**63 - 1), _chan_part(1, 2**63 - 1)])  # wrap
+    assert channel_merge_overflows([_chan_part(0, 5), _chan_part(1, -6)])  # negative
+    assert not channel_merge_overflows([_chan_part(0, m - 1)])
+
+
+def _e2e_parts(a: int, b: int) -> list[Any]:
+    from ionmc.transport.tally import COUNTER_NAMES, N_FIXED_TALLIES, PartialTransport
+
+    out = []
+    for h0, v in enumerate((a, b)):
+        acc = np.array([[v, 1]], dtype=np.int64)
+        comps = [[0.0] for _ in range(N_FIXED_TALLIES + 2)]
+        out.append(PartialTransport(h0, h0 + 1, comps, [0] * len(COUNTER_NAMES), [], None, {}, acc))
+    return out
+
+
+def test_checked_merge_partials_end_to_end() -> None:
+    """Sums reaching MAX_QUANTA are counted in accumulator_overflow of the merged result;
+    normal partials merge bitwise as merge_partials alone."""
+    from ionmc.transport.run import checked_merge_partials
+    from ionmc.transport.tally import MAX_QUANTA, merge_partials
+
+    bad = checked_merge_partials(_e2e_parts(MAX_QUANTA - 1, 1), 2, 0, 2)
+    assert bad.channels is not None and bad.counters["accumulator_overflow"] >= 1
+    ok_parts = _e2e_parts(MAX_QUANTA - 2, 1)
+    ref_raw = merge_partials(_e2e_parts(MAX_QUANTA - 2, 1), 2, 0, 2)
+    ok = checked_merge_partials(ok_parts, 2, 0, 2)
+    assert ok.counters["accumulator_overflow"] == ref_raw.counters["accumulator_overflow"] == 0
+    assert ok.channels is not None and ref_raw.channels is not None
+    assert np.array_equal(ok.channels.acc, ref_raw.channels.acc)
+
+
+def test_channel_merge_check_allocates_no_object_array() -> None:
+    import tracemalloc
+
+    from ionmc.transport.run import channel_merge_overflows
+
+    n = 10**6
+    parts = [_chan_part(h, 3, size=n) for h in range(3)]
+    tracemalloc.start()
+    assert not channel_merge_overflows(parts)
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert peak < 16 * 8 * (1 << 20)  # a few chunks of int64; an object array would be >= 24 MB
