@@ -598,8 +598,11 @@ nuclides and selection with σ_eff are implemented (CAP-8, CAP-9 PASS).
     The LET-4 identity `edep_excluded_from_let` = cutoff + nuclear_local is exact under `point_v1`, the end-of-range
     model 0040 defined it with, and is tested there; under the default the cutoff residual is part of the mixed-field
     LET, and the LET-5 curves carry it (in the LET-4 test configuration 5.94 MeV of cutoff energy over 400 histories).
-17. Platform determinism of the tables (2026-12-05, S6b-1 fix 3): platform determinism of the persisted
-    stopping/transport tables (scalar libm) is established for the `bethe-ionmc-v1`/`v2` construction path only; the
+17. Platform determinism of the tables (2026-12-05, S6b-1 fix 3; reworded 2026-12-05, S6b-1 fix 4, review
+    REVIEW-e9dbfd10): the persisted `bethe-ionmc-v1`/`v2` table path is evaluated with scalar libm and is
+    bitwise-invariant between the vectorised and scalar paths on the generating host (32 tables hashed identically);
+    cross-platform (CPU-dispatch) invariance is the goal and its confirmation is pending the exact-head CI run; glibc
+    libm versions may still differ between hosts (a residual limitation). The scope is that path only; the
     Lindhard–Sørensen corrections (`lindhard_sorensen.py`, used by the LS variants), `stopping_icru90.py` and
     `exact_omega.py` remain vectorised and are outside the V3-009 persisted path; a bitwise CI check of those paths is
     a follow-up item for a later task.

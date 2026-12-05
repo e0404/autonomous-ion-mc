@@ -65,9 +65,10 @@ class TransportTables:
     ``ln_e_of_r`` has ``n_r`` columns. ``ln_e0``/``inv_dln_e`` and ``ln_r0``/``inv_dln_r``
     locate the uniform grids. ``identity`` lists the source and I-value per material and
     ``sha256`` hashes all numerical content. The hashed arrays are float64 results of ``exp``,
-    ``expm1`` and ``log`` whose last bits depend on the platform libm, so ``sha256`` is machine
-    specific: it is the provenance of a run on one machine (equal for equal inputs there), not
-    an identity across machines. The portable identity is the ``identity`` dict (source,
+    ``expm1`` and ``log`` evaluated with scalar libm (``math``): bitwise-invariant between the
+    vectorised and scalar paths on this host; cross-platform confirmation pending the exact-head
+    CI run; glibc libm versions may still differ, so ``sha256`` is the provenance of a run, not a
+    proven identity across machines. The portable identity is the ``identity`` dict (source,
     content and material hashes, grid limits, range construction).
     """
 

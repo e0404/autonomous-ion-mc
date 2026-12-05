@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 import re
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -66,19 +67,27 @@ def test_range_increments_function_has_no_numpy_transcendentals() -> None:
 
 
 def test_bethe_source_path_has_no_numpy_transcendentals() -> None:
-    """The source-to-transport path in stopping.py (grid, Bethe stopping power, range assembly)
-    uses scalar libm; np.sqrt and squares (IEEE correctly rounded) are allowed."""
+    """The source-to-transport path in stopping.py (grid, Bethe stopping power and every callee,
+    range assembly) uses scalar libm and explicit-order sums: no numpy log/exp/log10/power and no
+    numpy floating-point reduction. np.sqrt, squares and np.cumsum (sequential) are deterministic
+    (IEEE correctly rounded / fixed order) and allowed."""
     import inspect
 
     from ionmc.physics import stopping as st
 
     pat = re.compile(
-        r"\bnp\.(log|exp|log10|log1p|expm1|power|log2|geomspace|logspace)\s*\(|\bnp\.maximum\([^)]*\)\s*\*\*"
+        r"\bnp\.(log|exp|log10|log1p|expm1|power|log2|geomspace|logspace|sum|mean|prod|dot|"
+        r"einsum|add\.reduce)\s*\(|\.(sum|mean|prod)\(|\bnp\.maximum\([^)]*\)\s*\*\*"
     )
     fns = (
         st.log_grid,
+        st.kinematics,
         st.density_effect,
         st._shell_c,
+        st.shell_correction_over_z,
+        st.barkas_term,
+        st.bloch_term,
+        st._pairwise_row_sum,
         st.pierce_blann_charge,
         st.bethe_mass_stopping,
         st.build_table,
@@ -93,11 +102,115 @@ def test_bethe_source_path_has_no_numpy_transcendentals() -> None:
         assert not hits, (fn.__name__, hits)
 
 
-def test_stopping_table_from_bethe_spec_matches_scalar_math_bitwise() -> None:
-    """Start from the Bethe spec: rebuild the grid, S and range with plain ``math`` loops and
-    compare bitwise with the production StoppingTable (proton and alpha, water)."""
-    from ionmc.physics.stopping import K_MEV_CM2_MOL  # noqa: F401  (documents the model constant)
+def test_pairwise_row_sum_equals_numpy_sum_order() -> None:
+    """The explicit pairwise order reproduces np.sum(axis=1) bitwise (production unchanged)."""
+    from ionmc.physics.stopping import _pairwise_row_sum
 
+    rng = np.random.default_rng(3)
+    n = np.arange(1, 2001, dtype=np.float64)
+    for rows in (1, 7, 256):
+        t = 1.0 / (n * (n * n + rng.uniform(1e-3, 3.0, (rows, 1))))
+        assert np.array_equal(_pairwise_row_sum(t), np.sum(t, axis=1))
+    for width in (1, 5, 8, 9, 100, 128, 129, 1000):
+        t = rng.uniform(0.0, 1.0, (4, width))
+        assert np.array_equal(_pairwise_row_sum(t), np.sum(t, axis=1)), width
+
+
+def _scalar_pairwise(a: list[float]) -> float:
+    """numpy's pairwise summation order for a 1-D list, on Python floats (test reproduction of
+    the PRODUCTION order, whose point here is dispatch invariance, not formula independence)."""
+
+    def pw(lo: int, n: int) -> float:
+        if n < 8:
+            res = 0.0
+            for i in range(n):
+                res += a[lo + i]
+            return res
+        if n <= 128:
+            r = a[lo : lo + 8]
+            for i in range(8, n - (n % 8), 8):
+                for j in range(8):
+                    r[j] += a[lo + i + j]
+            res = ((r[0] + r[1]) + (r[2] + r[3])) + ((r[4] + r[5]) + (r[6] + r[7]))
+            for i in range(n - (n % 8), n):
+                res += a[lo + i]
+            return res
+        n2 = n // 2
+        n2 -= n2 % 8
+        return pw(lo, n2) + pw(lo + n2, n - n2)
+
+    return pw(0, len(a))
+
+
+def _scalar_bethe_s(e_per_u: float, proj: Any, mat: Any) -> float:
+    """The Bethe mass stopping power of one energy with scalar ``math`` only (default options:
+    shell, Barkas, Bloch, Mott, effective charge, ls off). The formula is written out here;
+    constants and tabulated data come from the production spec. Operation ORDER follows the
+    production evaluation (documented: bitwise equality is the point)."""
+    import ionmc.physics.stopping as st
+
+    e = e_per_u * proj.a
+    gamma = 1.0 + e / proj.mass_mev
+    bg2 = gamma * gamma - 1.0
+    beta2 = bg2 / (gamma * gamma)
+    ratio = st.ELECTRON_MASS_MEV / proj.mass_mev
+    tmax = 2.0 * st.ELECTRON_MASS_MEV * bg2 / (1.0 + 2.0 * gamma * ratio + ratio * ratio)
+    beta = math.sqrt(beta2)
+    z = float(proj.z)
+    q = z * (1.0 - math.exp(-125.0 * beta * z ** (-2.0 / 3.0))) if proj.z >= 2 else z
+    i_mev = mat.mean_excitation_eV * 1e-6
+    sp = mat.sternheimer
+    delta = 0.0
+    if sp is not None:
+        x = 0.5 * math.log10(bg2)
+        ln10 = math.log(10.0)
+        if x >= sp.x1:
+            delta = 2.0 * ln10 * x - sp.cbar
+        elif x >= sp.x0:
+            delta = 2.0 * ln10 * x - sp.cbar + sp.a * math.pow(max(sp.x1 - x, 0.0), sp.m)
+    bracket = 0.5 * math.log(2.0 * st.ELECTRON_MASS_MEV * bg2 * tmax / i_mev**2) - beta2
+    bracket = bracket - 0.5 * delta
+    eta = max(math.sqrt(bg2), st.ETA_SHELL_MIN)
+    shell = 0.0
+    for el, w in mat._fractions:
+        ef = w * el.Z / el.A_g_mol / mat.z_over_a
+        t1 = (
+            0.422377 * math.pow(eta, -2.0)
+            + 0.0304043 * math.pow(eta, -4.0)
+            - 0.00038106 * math.pow(eta, -6.0)
+        )
+        t2 = (
+            3.858019 * math.pow(eta, -2.0)
+            - 0.1667989 * math.pow(eta, -4.0)
+            + 0.00157955 * math.pow(eta, -6.0)
+        )
+        c = t1 * 1e-6 * el.I_eV**2 + t2 * 1e-9 * el.I_eV**3
+        shell += ef * c / el.Z
+    bracket = bracket - shell
+    total, n_atoms = 0.0, 0.0
+    for el, w in mat._fractions:
+        n_i = w / el.A_g_mol
+        n_atoms += n_i
+        xx = beta2 / (st.ALPHA_FS**2 * el.Z)
+        wv = st._barkas_b(el.Z) / math.sqrt(xx)
+        f = float(np.interp(wv, st._BARKAS_F[:, 0], st._BARKAS_F[:, 1]))
+        if wv > st._W_MAX:
+            f = f * (st._W_MAX / wv)
+        total += n_i * f / (math.sqrt(el.Z * xx) * xx)
+    bracket = bracket + 1.29 * q * total / n_atoms
+    y2 = (q * st.ALPHA_FS) ** 2 / beta2
+    terms = [1.0 / (float(k) * (float(k) * float(k) + y2)) for k in range(1, 2001)]
+    ssum = _scalar_pairwise(terms) + 0.5 / (2000.5) ** 2
+    bracket = bracket + (-y2 * ssum)
+    if proj.z >= 2:
+        bracket = bracket + 0.5 * math.pi * st.ALPHA_FS * beta * q
+    return st.K_MEV_CM2_MOL * q**2 * mat.z_over_a / beta2 * bracket
+
+
+def test_stopping_table_from_bethe_spec_matches_scalar_math_bitwise() -> None:
+    """Independent scalar reconstruction from the Bethe spec: grid, the full mass stopping power
+    (formula written out above, no call into the production evaluation) and the exact range, all
+    with plain ``math``; bitwise equal to the production StoppingTable (proton and alpha, water)."""
     src = BetheStoppingSource()
     for proj in (PROTON, ALPHA):
         t = src.table(WATER, proj)
@@ -106,8 +219,10 @@ def test_stopping_table_from_bethe_spec_matches_scalar_math_bitwise() -> None:
         grid = np.array([math.pow(10.0, float(v)) for v in np.linspace(lo, hi, n)])
         grid[0], grid[-1] = src.e_min_per_u, src.e_max_per_u
         assert np.array_equal(t.energy_per_u, grid)
+        s = np.array([_scalar_bethe_s(float(v), proj, WATER) for v in grid])
+        assert np.array_equal(t.s_el_mass, s)
         ln_e = np.array([math.log(float(v)) for v in grid])
-        ln_s = np.array([math.log(float(v)) for v in t.s_el_mass])
+        ln_s = np.array([math.log(float(v)) for v in s])
         f = math.log(float(proj.a)) + ln_e - ln_s
         h, d = np.diff(ln_e), np.diff(f)
         inc = np.empty(n - 1)
@@ -116,5 +231,5 @@ def test_stopping_table_from_bethe_spec_matches_scalar_math_bitwise() -> None:
                 1.0 + d[i] * (0.5 + d[i] / 6.0) if abs(d[i]) < 1.0e-8 else math.expm1(d[i]) / d[i]
             )
             inc[i] = h[i] * math.exp(f[i]) * ratio
-        r0 = float(t.csda_range_g_cm2[0])
+        r0 = proj.a * float(grid[0]) / float(s[0])
         assert np.array_equal(t.csda_range_g_cm2, r0 + np.concatenate(([0.0], np.cumsum(inc))))

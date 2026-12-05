@@ -271,6 +271,34 @@ def barkas_term(
     return 1.29 * q * total / n_atoms
 
 
+def _pairwise_row_sum(t: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Row sums of ``t`` [rows, N] in numpy's pairwise order, written out with element-wise adds
+    (each exactly rounded, so the result is independent of any SIMD reduction kernel). The order
+    is that of ``np.sum(t, axis=1)`` (pairwise blocks of 128 with 8 interleaved accumulators), so
+    the production values are unchanged; the check against ``np.sum`` is in the tests."""
+
+    def pw(lo: int, n: int) -> NDArray[np.float64]:
+        if n < 8:
+            res = np.zeros(t.shape[0])
+            for i in range(n):
+                res = res + t[:, lo + i]
+            return res
+        if n <= 128:
+            r = [t[:, lo + j].copy() for j in range(8)]
+            for i in range(8, n - (n % 8), 8):
+                for j in range(8):
+                    r[j] = r[j] + t[:, lo + i + j]
+            res = ((r[0] + r[1]) + (r[2] + r[3])) + ((r[4] + r[5]) + (r[6] + r[7]))
+            for i in range(n - (n % 8), n):
+                res = res + t[:, lo + i]
+            return res
+        n2 = n // 2
+        n2 -= n2 % 8
+        return pw(lo, n2) + pw(lo + n2, n - n2)
+
+    return pw(0, t.shape[1])
+
+
 def bloch_term(beta2: NDArray[np.float64], q: NDArray[np.float64]) -> NDArray[np.float64]:
     """Bloch term ``-y^2 sum_n 1/(n(n^2+y^2))`` (dimensionless), ``y = q alpha/beta``.
 
@@ -284,7 +312,7 @@ def bloch_term(beta2: NDArray[np.float64], q: NDArray[np.float64]) -> NDArray[np
     s = np.zeros_like(flat)
     for start in range(0, flat.size, 256):
         chunk = flat[start : start + 256, None]
-        s[start : start + 256] = np.sum(1.0 / (n * (n * n + chunk)), axis=1)
+        s[start : start + 256] = _pairwise_row_sum(1.0 / (n * (n * n + chunk)))
     s += 0.5 / (n_terms + 0.5) ** 2
     return (-flat * s).reshape(shape)
 
