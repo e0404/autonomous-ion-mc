@@ -74,6 +74,8 @@ class ReferenceChannelScorer:
         self.acc = np.zeros((n_batches, plan.total_size), dtype=np.int64)
         self.residual = np.zeros(plan.n_residual)
         self.lookup_ood = 0
+        self.sub_path: dict[int, float] = {}
+        self.sub_path_exceeded = 0
         self._scale = [math.ldexp(1.0, c.k) for c in plan.channels]
         self._quantum = [math.ldexp(1.0, -c.k) for c in plan.channels]
         self._kind = [KIND_CODES[c.kind] for c in plan.channels]
@@ -94,6 +96,8 @@ class ReferenceChannelScorer:
         """Zero the per-history residual columns and the out-of-domain count."""
         self.residual = np.zeros(self.plan.n_residual)
         self.lookup_ood = 0
+        self.sub_path = {}  # channel index -> scored path (mm) of this history
+        self.sub_path_exceeded = 0  # 1: a LS2 sub-accumulator path exceeded its own B_L,sigma
 
     def _a_of(self, species: int) -> int:
         """Mass number of ``species`` (the constructor's ``a_nucleon`` without companions)."""
@@ -205,6 +209,13 @@ class ReferenceChannelScorer:
                 b = int(SC.spectrum_bin(e_bar / self._piece_a(species), a0, inv, nb, lg))
                 col = c.offset + vox * (nb + 2) + b
             x = float(SC.channel_value(self._kind[ci], eps, length, m1, m2, s_bar, f))
+            if plan.sub_path_bound_mm and plan.sub_path_bound_mm[ci] < math.inf:
+                # rule ls2-sub-path-guard: the capacity proof of this sub-accumulator assumes the
+                # scored path of its (species, class) is within B_L,sigma in every history
+                path = self.sub_path.get(ci, 0.0) + length
+                self.sub_path[ci] = path
+                if path > plan.sub_path_bound_mm[ci]:
+                    self.sub_path_exceeded = 1
             n = math.floor(x * self._scale[ci] + 0.5)
             self.acc[batch, col] += n
             if c.residual_column >= 0:

@@ -1788,14 +1788,31 @@ def _close12(got: Any, want: float, what: str) -> None:
           f"{what} disagrees with its derivation")  # fmt: skip
 
 
+def _require_readable_rule(doc: Mapping[str, Any]) -> None:
+    """[2026-12-05, V3-009 S6b-2 fix 1] Refuse a recorded path-term rule the 1.2 reader cannot read,
+    before any channel-plan derivation: v1 (historical name, no bundle of that layout is readable)
+    and any unknown rule string. Documents without an ion + nuclear block are not concerned."""
+    acc = doc.get("accounting")
+    blk = acc.get("ion_nuclear") if isinstance(acc, Mapping) else None
+    if not isinstance(blk, Mapping) or "path_terms_rule" not in blk:
+        return
+    rule = blk["path_terms_rule"]
+    if rule in frozen12.READABLE_PATH_TERMS_RULES:
+        return
+    if rule in frozen12.PATH_TERMS_RULES:
+        raise _fail(f"path_terms_rule {rule}: no bundle of this layout is readable; "
+                    "the frozen 1.2 rule is ion-nuclear-path-terms-v2")  # fmt: skip
+    raise _fail(f"accounting.ion_nuclear.path_terms_rule {rule!r}: unknown path-term rule; "
+                "the frozen 1.2 rule is ion-nuclear-path-terms-v2")  # fmt: skip
+
+
 def _check_path_terms(doc: dict[str, Any], blk: dict[str, Any]) -> None:
     """``accounting.ion_nuclear.path_terms_rule`` equals the frozen rule id and ``path_terms`` is
     exactly the per-species ``{n_max, t_lab_max_mev, mpb_mm}`` of the
     ``path_term:<species>:<field>`` entries of ``effective.tallies.bounds`` (the species and every
     value bound by equality)."""
+    _require_readable_rule(doc)
     rule = blk["path_terms_rule"]
-    _need(rule in frozen12.PATH_TERMS_RULES,
-          "accounting.ion_nuclear.path_terms_rule differs from the path-term rule")  # fmt: skip
     tl = doc["effective"]["tallies"]
     bounds = {} if tl is None else tl["bounds"]
     want: dict[str, dict[str, Any]] = {}
@@ -2655,6 +2672,7 @@ def _derive_channel_plan(
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int, int]:
     """The channel plan of a document: ``derive_channel_plan`` of its ``requested`` block with the
     lookup names of ``provenance.data.lookups``."""
+    _require_readable_rule(doc)
     names = [x["name"] for x in doc["provenance"]["data"]["lookups"]]
     tl = doc.get("effective", {}).get("tallies")
     sec = None if not tl else _secondary_names(tl.get("bounds", {}))

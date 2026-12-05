@@ -130,6 +130,10 @@ REGISTERED_MATERIAL_RULE = {V2_MODEL_ID: "any"}
 #: rule ids of the per-species path terms of the ion + nuclear block that the reader accepts
 #: ([2026-12-05, V3-009 S6b-2: path-term rule v2]: v1 is the S6a rule; the writer emits v2 only)
 PATH_TERMS_RULES = frozenset({"ion-nuclear-path-terms-v1", "ion-nuclear-path-terms-v2"})
+#: [2026-12-05, V3-009 S6b-2 fix 1] the rule ids the 1.2 reader can READ: v1 bundles (single LS2
+#: channel, no ``recombined_from`` or ``batch_sub_*``) were never persisted as evidence and are
+#: refused
+READABLE_PATH_TERMS_RULES = frozenset({"ion-nuclear-path-terms-v2"})
 #: straggling margin of the per-history path bound B_L
 STRAGGLING_MARGIN = 1.25
 

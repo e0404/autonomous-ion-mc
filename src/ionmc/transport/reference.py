@@ -77,7 +77,7 @@ from ionmc.transport.channels import (
     MAX_PARTICLES,
 )
 from ionmc.transport.funcs import BIG_LENGTH_MM, make_transport_funcs
-from ionmc.transport.run import channel_columns
+from ionmc.transport.run import channel_columns, checked_merge_partials
 from ionmc.transport.scoring_ref import ReferenceChannelScorer
 from ionmc.transport.species_raw import SpeciesBeamletRaw
 from ionmc.transport.tally import (
@@ -105,7 +105,6 @@ from ionmc.transport.tally import (
     RawTransport,
     build_diagnostics,
     exact_components,
-    merge_partials,
     rows_to_partial,
 )
 
@@ -204,7 +203,7 @@ def run_reference(eff: EffectiveConfig) -> RawTransport:
     n = eff.n_histories
     part = run_reference_range(eff, 0, n)
     diag = eff.requested.diagnostics
-    raw = merge_partials(
+    raw = checked_merge_partials(
         [part],
         n,
         len(eff.requested.scoring),
@@ -774,7 +773,9 @@ class _Reference:
             if self.scorer is not None:
                 tally_rows[row, c_chan : c_chan + n_chan_cols - 2] = self.scorer.residual
                 tally_rows[row, c_chan + n_chan_cols - 2] = self.scorer.lookup_ood
-                tally_rows[row, c_chan + n_chan_cols - 1] = self.path_exceeded
+                tally_rows[row, c_chan + n_chan_cols - 1] = (
+                    self.path_exceeded or self.scorer.sub_path_exceeded
+                )  # global B_L or any LS2 sub-accumulator bound (ls2-sub-path-guard)
             if self.ntally_names:
                 tally_rows[row, -n_nuc_t:] = [self.ntallies[k] for k in self.ntally_names]
             counter_rows[row] = [self.counters[k] for k in self.counter_names]

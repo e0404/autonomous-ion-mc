@@ -407,6 +407,9 @@ sub-accumulator with the global u, and the v2 bound `energy_path_bound` (E_avail
 v2: 12C 400 MeV/u 284174 → 22330 mm; 16O 400 MeV/u 465612 → 29572 mm. Sub-accumulator keys: He 5, C 18, O 31. On the
 real table ca653279 at N = 3000, B = 10 every frozen case passes the floor (LS2 margins: He 120 316, He 180/220 153,
 C 200/300/400 4.77, O 150 4.77, O 250/300/400 2.38); the v2 bound alone (single quantum) would still fail O 250/300/400.
+[2026-12-05, S6b-2 fix 1] Each per-(species, class) LS2 bound is a runtime-checked assumption like B_L: every
+history accounts its path per (species, class), a child exceeding its own bound invalidates the result through the
+invalidating counter, and the partial merges of the accumulators are overflow-checked.
 
 ### 12. Data registry and roles
 
@@ -471,6 +474,12 @@ ion + nuclear runs the raw LS2 sub-accumulators are persisted as int64 `batch_su
 persisted recombined value. `path_terms_rule` takes a value of the frozen set {"ion-nuclear-path-terms-v1",
 "ion-nuclear-path-terms-v2"}; the writer emits v2 and the reader recomputes B_L by the recorded rule. No ion +
 nuclear evidence bundle existed before this clarification.
+
+[2026-12-05, dated clarification, V3-009 S6b-2 fix 1 (review REVIEW-8e632771); supersedes the rule-set sentence
+above] The readable rule set is {"ion-nuclear-path-terms-v2"} only: a bundle recording v1 is refused with a named
+`ResultFormatError` before any plan derivation, because the v2 sub-accumulator layout cannot be derived from a v1
+bundle and no evidence bundle was ever persisted under v1 (the S6a/S6b-1 writer produced test artefacts only; the
+sample seal is S7). `PATH_TERMS_RULES` keeps both names as the historical record.
 
 ### 14. Support matrix and oxygen domain (S-PHYS-OXYGEN)
 

@@ -193,6 +193,11 @@ class ChannelPlan:
     histories_per_batch: int
     path_bound_mm: float = math.inf
     """``B_L``: the per-history path length every history must not exceed (checked at runtime)."""
+    sub_path_bound_mm: tuple[float, ...] = ()
+    """[2026-12-05, V3-009 S6b-2 fix 1] Per channel (empty without LS2 sub-accumulators): the
+    per-history path ``B_L,sigma`` of the single (species, class) LS2 sub-accumulator that the
+    int64 capacity proof of that channel assumes, ``inf`` for every other channel. The scored
+    path of each sub-accumulator is checked against it at runtime (rule ``ls2-sub-path-guard``)."""
 
     def channel_index(self, kind: str, grid: int) -> list[int]:
         """Indices of the channels of ``kind`` on grid ``grid``."""
@@ -1140,6 +1145,18 @@ def compile_channels(
     # particles of a history. B_L = 1.25 (mpb(E_hi) + sum_s N_s,max mpb_s(T_lab,max,s)), s in
     # {p, d}, N_s,max and T_lab,max,s from the nuclear table (path_terms), mpb_s on the species'
     # own tables; the same runtime check ``path_bound_exceeded`` backstops it.
+    # Rule ls2-sub-path-guard [2026-12-05, V3-009 S6b-2 fix 1]: the per-species LS2 sub-
+    # accumulators have their own, much smaller, bounds B_L,sigma (see ``sub_bounds`` below) and
+    # their own capacity proofs. The global check above does not protect them (under straggling
+    # one species, e.g. a non-interacting primary, can exceed B_L,sigma while the total stays
+    # below B_L), so the scorer also accumulates, per history, the scored path of every LS2
+    # sub-accumulator and counts the history in the SAME ``path_bound_exceeded`` column when
+    # any sub-accumulator's path exceeds its own B_L,sigma (``ChannelPlan.sub_path_bound_mm``).
+    # The global check stays. The Warp kernels carry no per-child guard because ion + nuclear
+    # runs are python-only (the contract refuses them on Warp). The merge of the channel
+    # accumulators is pre-validated in int64 (run.checked_merge_partials).
+    # Together: either every history satisfies every bound (the proofs
+    # hold as compiled) or the result is invalid.
     b_l_terms: dict[str, float]
     e_bound_mm = math.inf  # ion + nuclear: the energy-conservation bound of the secondaries
     if ion is not None:  # per-species terms of the run (ionmc.transport.ion_path_terms)
@@ -1252,6 +1269,7 @@ def compile_channels(
 
     # --- offsets, sizes, residual columns ---------------------------------------------------
     channels: list[Channel] = []
+    sub_path_bounds: list[float] = []
     key_to_index: dict[tuple[Any, ...], int] = {}
     offset = 0
     res_col = 0
@@ -1264,6 +1282,7 @@ def compile_channels(
             rc = res_col
             res_col += 1
         key_to_index[s.key()] = len(channels)
+        sub_path_bounds.append(sub_bounds[sub_label[s.key()]][0] if s.key() in sub_kb else math.inf)
         if s.kind == "FE":
             k_c, b_c = fe_of[s.key()]
         elif s.key() in sub_kb:
@@ -1366,4 +1385,5 @@ def compile_channels(
         memory_bytes=memory,
         histories_per_batch=hpb,
         path_bound_mm=b_l,
+        sub_path_bound_mm=tuple(sub_path_bounds) if sub_kb else (),
     )

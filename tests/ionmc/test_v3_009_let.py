@@ -761,3 +761,44 @@ def test_memory_let_d_sub_accumulators_tight_budget_twin(
         else:
             with pytest.raises(UnsupportedCombinationError):
                 cfg.validate(conf(budget))
+
+
+def test_ls2_sub_path_guard_child_bound_below_global(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule ls2-sub-path-guard: a history whose primary path exceeds ITS OWN child bound but not
+    the global B_L invalidates the result through the same counter; the normal run does not."""
+    res = _let_run(world, monkeypatch, (TallyRequest("ld", "dose", "let_d"),))
+    plan = res.effective_config.channels
+    subs = [i for i, b in enumerate(plan.sub_path_bound_mm) if b < float("inf")]
+    assert subs and all(plan.sub_path_bound_mm[i] <= plan.path_bound_mm for i in subs)
+    assert res.channel_raw.path_bound_exceeded == 0
+    # force every child bound far below the scored path, global bound untouched
+    tiny = tuple(1e-6 if b < float("inf") else b for b in plan.sub_path_bound_mm)
+    forced_plan = dataclasses.replace(plan, sub_path_bound_mm=tiny)
+    assert forced_plan.path_bound_mm == plan.path_bound_mm
+    eff = dataclasses.replace(res.effective_config, channels=forced_plan)
+    raw = ref.run_reference(eff)
+    assert raw.channels is not None and raw.channels.path_bound_exceeded > 0
+    # the unmodified plan on the same configuration stays clean
+    clean = ref.run_reference(res.effective_config)
+    assert clean.channels is not None and clean.channels.path_bound_exceeded == 0
+
+
+def test_channel_merge_overflow_detected_and_normal_merge_unchanged() -> None:
+    """checked_merge_partials: two partials whose channel accumulators sum past INT64_MAX are
+    invalidated through accumulator_overflow (never wrapped silently); normal partials merge
+    bitwise as before."""
+    from ionmc.transport.run import channel_merge_overflows
+    from ionmc.transport.tally import COUNTER_NAMES, PartialTransport
+
+    def part(h0: int, h1: int, v: int) -> PartialTransport:
+        return PartialTransport(
+            h0, h1, [], [0] * len(COUNTER_NAMES), [], None, {}, np.array([[v, 1]], dtype=np.int64)
+        )
+
+    big = 2**62 - 1
+    assert channel_merge_overflows([part(0, 1, big), part(1, 2, big), part(2, 3, big)])
+    assert channel_merge_overflows([part(0, 1, -(2**62)), part(1, 2, -(2**62)), part(2, 3, -5)])
+    assert not channel_merge_overflows([part(0, 1, big), part(1, 2, 1)])
+    assert not channel_merge_overflows([part(0, 1, big)])

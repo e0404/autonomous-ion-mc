@@ -529,6 +529,7 @@ def test_frozen_engine_definitions_equal_the_live_ones_today() -> None:
     assert PATH_TERMS_RULE in frozen12.PATH_TERMS_RULES  # the frozen set {v1, v2}
     assert PATH_TERMS_RULE == "ion-nuclear-path-terms-v2"  # the writer emits v2
     assert frozen12.PATH_TERMS_RULES == {"ion-nuclear-path-terms-v1", "ion-nuclear-path-terms-v2"}
+    assert frozen12.READABLE_PATH_TERMS_RULES == {"ion-nuclear-path-terms-v2"}
     assert frozen12.SPECIES_IDS == {s.name: s.id for s in sp.REGISTRY}
     assert frozen12.TRANSPORTED_IDS == sp.transported_ids()
     assert frozen12.NUCLEAR_LOCAL_ID == sp.species_by_name(sp.NUCLEAR_LOCAL).id
@@ -665,6 +666,27 @@ def test_s6b2_tamper_regressions(let_bundle: Path, tmp_path: Path) -> None:
 
     for i, fn in enumerate((sub_k, rec_k, rec_idx, rule, rule_junk, sbar, energy)):
         _s6b2_tamper(let_bundle, tmp_path, fn, f"t{i}")
+
+
+def test_s6b2_fix1_v1_and_unknown_rules_are_refused_by_name(
+    let_bundle: Path, tmp_path: Path
+) -> None:
+    import shutil
+
+    load(let_bundle)  # the valid v2 bundle loads
+    for tag, rule, msg in (
+        ("v1", "ion-nuclear-path-terms-v1", "no bundle of this layout is readable"),
+        ("v3", "ion-nuclear-path-terms-v3", "unknown path-term rule"),
+    ):
+        dst = tmp_path / tag
+        shutil.copytree(let_bundle, dst)
+
+        def edit(d: dict[str, Any], rule: str = rule) -> None:
+            d["accounting"]["ion_nuclear"]["path_terms_rule"] = rule
+
+        _mutate(dst, edit)
+        with pytest.raises(ResultFormatError, match=msg):
+            load(dst)
 
 
 def test_s6b2_v1_rule_is_accepted_by_its_own_recomputation() -> None:

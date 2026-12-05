@@ -973,5 +973,15 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   sub-accumulator test 3.5 s), recorded against the V3-009 total. CI-like run 517 passed, 9 skipped; LV 524 passed, 1
   skipped before the last item; hooks; mypy clean; the LET-3 fixture test is green locally (the CI determinism fix is
   S6b-1 fix 2). LV rerun s6b2-lv2 (LV tier with cache, the S6b set + schema12/schema12_beamlets/docs/scoring_channels/v3_007_persist/let_offline/results_format incl. the LET-3 fixture test): 525 passed, 1 skipped (287 s); CI-like s6b2-ci3: 517 passed, 9 skipped (223 s). Full suite: v3009-s6b2-full-ci-like (empty cache, no IONMC_REQUIRE_DATA/LV_TIER): 5241 passed, 225 skipped, 2 xfailed; the only failures are the environmental tests/ionmc/test_ion_em_p1c.py cases (skip in CI).
+- 2026-12-05 (S6b-2 fix 1, review REVIEW-8e632771090749a396bf4ec674727c1f on acc37b7e; two findings): (1) important:
+  the 1.2 reader claimed to accept `path_terms_rule` v1 bundles but derived the v2 (sub-accumulator) layout regardless
+  of the recorded rule. Decision (orchestrator, dated 2026-12-05, supersedes s6b2-design DECIDED 5 and the 0047 §13
+  S6b-2 clarification on this point): the readable rule set is {"ion-nuclear-path-terms-v2"} only; a bundle recording
+  v1 is refused with a named `ResultFormatError` before any plan derivation. Justification: no evidence bundle was ever
+  persisted under v1 (the S6a/S6b-1 writer produced test artefacts only; the sample seal is S7). `PATH_TERMS_RULES`
+  stays the historical name set for documentation. (2) important: the per-species LS2 capacity bounds had no runtime
+  guard: `path_bound_exceeded` checked only the total path against the global B_L, and the parallel partial merges
+  added int64 values unchecked. Fixed: per-(species, class) path accounting per history, with the invalidating counter
+  when any child exceeds its own bound, checked merges, and adversarial tests. logged runs s6b2-fix1-reader (LV tier: 399 passed; CI-like: 393 passed) and s6b2-fix1-guard (LV tier: 174 passed; CI-like: 123 passed, 4 skipped); READABLE_PATH_TERMS_RULES = {v2} with _require_readable_rule before any plan derivation; ChannelPlan.sub_path_bound_mm per channel, the scorer accumulates the per-child path per history and sets path_bound_exceeded when any child exceeds its bound (rule ls2-sub-path-guard; the Warp kernels carry no such guard because ion + nuclear runs are python-only); the int64 merge pre-check channel_merge_overflows / checked_merge_partials in run.py (exact Python-integer partial sums; a range violation counts accumulator_overflow and invalidates the result) with a forced-overflow test; no tally.py edit.
 
 Not a clinical claim.

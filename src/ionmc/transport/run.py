@@ -9,14 +9,47 @@ from __future__ import annotations
 
 from typing import Any
 
+import numpy as np
+
 from ionmc.config import EffectiveConfig
 from ionmc.transport.tally import (
+    COUNTER_NAMES,
     ION_NUCLEAR_COUNTER_NAMES,
     PartialTransport,
     RawTransport,
     build_diagnostics,
     merge_partials,
 )
+
+_INT64_MAX = int(np.iinfo(np.int64).max)
+
+
+def channel_merge_overflows(parts: list[PartialTransport]) -> bool:
+    """True if the integer sum of the channel accumulators of ``parts`` leaves the int64 range in
+    any column (exact Python-integer partial sums in the merge order, so an intermediate wrap of
+    ``merge_partials`` is also seen). [2026-12-05, V3-009 S6b-2 fix 1] ``merge_partials`` adds
+    int64 unchecked; this pre-validation closes that hole without editing it."""
+    accs = [p.channel_acc for p in sorted(parts, key=lambda q: q.h0) if p.channel_acc is not None]
+    if len(accs) < 2:
+        return False
+    total = accs[0].astype(object)
+    for a in accs[1:]:
+        total = total + a.astype(object)
+        if (total > _INT64_MAX).any() or (total < -_INT64_MAX - 1).any():
+            return True
+    return False
+
+
+def checked_merge_partials(parts: list[PartialTransport], *args: Any) -> RawTransport:
+    """:func:`merge_partials` after the int64 pre-validation of the channel accumulators; a sum
+    that would leave the int64 range is counted in ``accumulator_overflow`` (invalidating the
+    result, as for a per-partial overflow) and never wraps silently."""
+    if channel_merge_overflows(parts):
+        i = COUNTER_NAMES.index("accumulator_overflow")
+        first = min(parts, key=lambda q: q.h0)
+        first.counter_sums = list(first.counter_sums)
+        first.counter_sums[i] += 1
+    return merge_partials(parts, *args)
 
 
 def channel_columns(eff: EffectiveConfig) -> int:
@@ -52,7 +85,7 @@ def run_transport(eff: EffectiveConfig, cache: dict[str, Any] | None = None) -> 
         parts = [run_range(eff, 0, n, cache)]
     diag = eff.requested.diagnostics
     sp_parts = [p.meta.pop("species_edep") for p in parts if "species_edep" in p.meta]
-    raw = merge_partials(
+    raw = checked_merge_partials(
         parts,
         n,
         len(eff.requested.scoring),
