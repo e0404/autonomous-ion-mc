@@ -287,3 +287,163 @@ def test_workflow_reproduction_procedure_is_executable(tmp_path: Path) -> None:
     page = (Path(__file__).parents[2] / "docs" / "workflow.md").read_text(encoding="utf-8")
     for phrase in ("configio.from_dict", "not-reconstructible", "InputManifest", "not-rederivable"):
         assert phrase in page, phrase
+
+
+def test_doc1_schema_12_keys_documented() -> None:
+    """Every key and array the schema-1.2 writer emits appears in the format page (V3-009 S5b)."""
+    from ionmc import _result_schema_1_2 as f12
+
+    text = _page("results/format.md")
+    assert "Schema 1.2" in text and f"`{f12.SCHEMA_VERSION}`" in text
+    for key in (
+        *f12.ION_NUCLEAR_BALANCE_KEYS,
+        *f12.ION_NUCLEAR_ACCOUNTING_KEYS,
+        *f12.ION_NUCLEAR_COUNTER_KEYS,
+        *f12.TOP_KEYS_1_2,
+        "species_energy_mev",
+        "species_dose_gy",
+        "ion_nuclear_mev",
+        "ColumnSet.species",
+        "plan_dose_by_species",
+        "SpeciesInfluence",
+        f12.V2_MODEL_ID,
+    ):
+        assert key in text, key
+    assert f"{f12.N_SPECIES} species" in text
+    for row in f12.SPECIES_AXIS:
+        assert str(row["class"]) in text
+    assert "influence__s00__" in text and "influence__s15__" in text
+    assert "Not a clinical claim." in text
+    assert "`1.3`" in text  # the writer refuses unknown versions
+    for page in ("workflow.md", "architecture/transport.md"):
+        assert "SpeciesInfluence" in _page(page), page
+
+
+OBSOLETE_PHRASES = (
+    "an ion source with `nuclear=True` fails closed",
+    "fails closed for z >= 2",
+    "fails for Z >= 2",
+    "fails for Z ≥ 2",
+    "The ion models are electromagnetic only",
+    "Protons only: an ion source",
+    "all beamlet bundles are schema 1.1",
+    "every run emits schema 1.1",
+    "both are schema 1.1",
+    "The writer emits version `1.1` for every run",
+    "`nuclear=True` on a non-proton source",
+    # [2026-12-01, V3-009 S5c: schema 1.2 docs/report] added: the CLI and results pages carry the
+    # species report sections and SVGs (pinned by test_v3_009_cli12.test_docs_format_lists_1_2_keys)
+    "schema-1.2-pending",
+    "schema 1.2 pending",
+)
+
+
+def test_doc1_no_obsolete_ion_nuclear_or_schema_claims() -> None:
+    for path in sorted(DOCS.rglob("*.md")):
+        if "generated" in path.relative_to(DOCS).parts:
+            continue  # frozen decision copies keep their historical wording
+        text = path.read_text(encoding="utf-8")
+        for phrase in OBSOLETE_PHRASES:
+            assert phrase not in text, (str(path), phrase)
+
+
+def test_doc1_ion_nuclear_tally_subset_documented() -> None:
+    """[2026-12-01, V3-009 S6a fix 1] The S6a subset is documented; the blanket refusal is gone."""
+    for path in sorted(DOCS.rglob("*.md")):
+        if "generated" in path.relative_to(DOCS).parts:
+            continue
+        text = path.read_text(encoding="utf-8")
+        assert "modes other than `none`" not in text, str(path)
+        assert "refused until V3-009\nS6" not in text and "refused until V3-009 S6)" not in text
+    from ionmc.config import ION_NUCLEAR_TALLY_QUANTITIES as ACC
+    from ionmc.config import ION_PROJECTILES
+    from ionmc.species import producible
+
+    quantities = ", ".join(
+        f"{q}" for q in ("edep", "dose", "fluence", "let_t", "let_d", "let_d_eps") if q in ACC
+    )  # the accepted set (the lookup quantities follow), in the documented order
+    sentence = "pencil edep, dose, fluence, LET (`let_t`, `let_d`, `let_d_eps`) and lookup tallies"
+    assert set(quantities.split(", ")) | {"lookup_sum", "lookup_dose_avg"} == set(ACC)
+    assert "fluence_spectrum" not in ACC
+    for page in (
+        "results/format.md",
+        "workflow.md",
+        "architecture/transport.md",
+        "configuration/index.md",
+    ):
+        assert "pencil edep, dose, fluence, LET" in _page(page), page
+        # [2026-12-02, V3-009 S6b] the obsolete S6a wording is gone
+        assert "ion-nuclear-let-lookup-pending" not in _page(page), page
+        assert "pencil edep, dose and fluence" not in _page(page), page
+        assert "ion-nuclear-spectrum-unsupported" in _page(page), page
+    fmt = _page("results/format.md")
+    assert sentence in fmt
+    assert "`ion-nuclear-spectrum-unsupported`" in fmt and "`beamlet-tallies`" in fmt
+    from ionmc import _result_schema_1_2 as frozen12
+
+    assert "lookup_z_keys" in frozen12.ION_NUCLEAR_ACCOUNTING_KEYS
+    assert all(f"`{k}`" in fmt for k in frozen12.ION_NUCLEAR_ACCOUNTING_KEYS if k != "cons5")
+    assert "lookup_z_keys` the original Z-key form" in fmt
+    transport = _page("architecture/transport.md")
+    sample = {"carbon12": ("boron11", "lithium7"), "alpha": ("helium3",)}
+    for proj in ION_PROJECTILES:
+        names = {n for n, g in producible(proj, nuclear=True) if g == "secondary"}
+        for n in sample.get(proj.name, ()):
+            assert n in names and n.rstrip("0123456789") in transport
+    assert "secondary_by_source" in transport and "nuclear_local" in transport
+
+
+def test_doc1_configuration_names_ion_nuclear_memory_multipliers() -> None:
+    text = _page("configuration/index.md")
+    assert "17 planes" in text and "8 B S 17" in text
+    assert "16 slices" in text and "8 G B V_inf 16" in text
+
+
+def test_doc1_no_stale_counter_or_nuclear_claims() -> None:
+    stale = (
+        "every nonzero counter raises",
+        "a nonzero counter raises\n`TransportLimitError`",
+        "a nonzero counter raises `TransportLimitError`",
+        "rejected until nuclear interactions are implemented",
+        "rejected until nuclear\ninteractions are implemented",
+    )
+    for path in sorted(DOCS.rglob("*.md")):
+        if "generated" in path.relative_to(DOCS).parts:
+            continue
+        text = path.read_text(encoding="utf-8")
+        for phrase in stale:
+            assert phrase not in text, (str(path), phrase)
+    gs = _page("getting-started/index.md")
+    for name in ("generation_cap_overflow", "fragment_untabulated", "report-only"):
+        assert name in gs, name
+
+
+def test_doc1_cons5_coverage_matches_run_constants() -> None:
+    from ionmc.transport import run
+
+    text = _page("getting-started/index.md")
+    start = text.index("`counters_summary()`")
+    para = text[start : text.index("\n\n", start)].replace("\n", " ")
+    bounded = [k for k in run.CONS5_BOUNDS if not k.endswith("_fraction")]
+    for key in (*bounded, *run.CONS5_EXACT_ZERO, "fragment_above_domain_energy"):
+        assert f"`{key}`" in para, key
+    assert "`secondary_proton_above_250` is counted and reported with no frozen bound" in para
+    assert "`mcs_table_bracket_miss` is outside CONS-5" in para
+    assert "bounds the count fractions of exactly" in para
+    assert (
+        "secondary_proton_above_250"
+        not in para.split("bounds the count fractions of exactly")[1].split("bounds the")[0]
+    )
+
+
+def test_doc1_cons5_coverage_cli_page_matches_run_constants() -> None:
+    """[2026-12-01, V3-009 S5c fix 1] the CLI page states the CONS-5 coverage of the code."""
+    from ionmc.transport import run
+
+    row = next(ln for ln in _page("cli.md").splitlines() if ln.startswith("| CONS-5 summary"))
+    bounded = [k for k in run.CONS5_BOUNDS if not k.endswith("_fraction")]
+    for key in (*bounded, *run.CONS5_EXACT_ZERO, "fragment_above_domain_energy"):
+        assert f"`{key}`" in row, key
+    assert "`secondary_proton_above_250` is counted and reported with no frozen bound" in row
+    assert "the bound and fraction of each counter" not in _page("cli.md")
+    assert "beam axis" not in _page("cli.md").split("Schema-1.2 report sections")[1]

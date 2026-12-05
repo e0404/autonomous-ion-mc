@@ -1,0 +1,154 @@
+# V3-009 S1 verification record (2026-11-30)
+
+Scope: the P-rows of `validation/plans/v3-009-acceptance.md` (section D) and the calibration decision of decision
+0047 section 3, fixed before any sample is drawn. Sources are cited from the orchestrator research notes of
+2026-11-30 (not committed): `s1-sources-A.md`, `s1-sources-B.md`, `s1-acquisitions.md`, `s2-charge-radii.md`,
+`literature-check.md`. No table is stored in Git; the materialized sources are in the ignored reference cache,
+addressed by the sha256 below. This record is a verification record of a software experiment, not a clinical claim.
+
+## 1. P-row outcomes
+
+| Row | Outcome | Consequence |
+|---|---|---|
+| P-TRIP | VERIFIED at the primary TPs (TP-3621, TP-1999-209726): every constant of decision 0047 section 2 matches. Discrepancies recorded, no formula amended (they are TP text): (i) X_m and R_c belong to TP-1999-209726 (light systems), not TP-3621, and TP-3621 fixes T1 = 40; (ii) the proton rule differs between the TPs (TP-3621 D = 2.05; TP-1999 D = 1.85 + 0.16/(1 + exp((500 - E)/200)), T1 = 23): primary-proton transport keeps the decision 0041 tables (unchanged); the Z = 1 omitted-interaction ESTIMATE of row SR-1 (not an error bound) uses the TP-1999 p + X rule (eq. (10), T1 = 23, D = 1.85 + 0.16/(1 + exp((500 - E)/200)); S1 fix 2, the decision 0047 A-1 convention; TP-3621 D = 2.05 superseded) for p, TP-1999 eq. (11) for d and max(deuteron rule, 3He rule of eq. (12)) for t, and the 0041 tables are not used for it; (iii) neither TP names the source of r_rms; (iv) the triton has no TP-1999 rule (the SR-1 estimate takes max(deuteron rule, 3He rule of eq. (12)), ENG, conservative). | Formulas frozen as read. Unit wording of E_cm differs between the TPs (MeV vs A MeV) and is a source inconsistency. R_c = 1 for unlisted pairs and the application of X_m to charged projectiles are not stated in the TP (UNVERIFIABLE; carried as construction assumptions of S2, recorded as limitations). |
+| P-RAD (new sub-row of P-TRIP) | r_i = 1.29 r_rms; r_rms from the IAEA NDS nuclear charge radii CSV (Angeli and Marinova 2013 + updates), role construction. The table holds 19 of the 22 needed nuclides; 11C, 13N and 15O are absent. | Substitution rule "r_rms of the nearest measured isobar of the same element (12C, 14N, 16O)" (ENG, limitation). Proton radius: CODATA 2018 0.8414(19) fm (NIST allascii_2018.txt; the table's older 0.8783 fm is NOT used). Deuteron: CODATA 2018 2.12799(74) fm. Every other nuclide: the table's own value with its uncertainty, transcribed by S2. The triton sigma_R of the SR-1 omitted-interaction estimate (not an error bound) is max(deuteron rule, 3He rule of TP-1999 eq. (12)) (ENG, limitation); it is never used for transport (tritons are EM-only). Updated 2026-11-30 (S2c stage 1): measured radii now 23 nuclides, including 8Li, 9Li, 11Be and 14C (IAEA CSV rows). The generic rule (nearest measured, non-preliminary isotope of the same element, ties to the heavier; ENG) replaces "nearest isobar"; ten nuclides use it (see `species-support.json`, `radius_substituted`: 12Be, 12B, 13B, 10C, 11C, 12N, 13N, 13O, 14O, 15O). Preliminary CSV values are excluded. |
+| P-GOLD | (S1 fix 1, 2026-11-30, before any sample; Codex REVIEW-b93a6315) Primary source: FRAGM, arXiv:2501.14354 Table 1 (12C at 300 MeV/u; role construction, acquisition 211e6ac1b4c34d35a848150294f49f0b): sigma_par 10B 133 +/- 6, 11B 100 +/- 7, 9Be 137 +/- 8, 7Be 168 +/- 6 MeV/c. The Goldhaber form sigma^2 = sigma0^2 A_F (12 - A_F)/11 gives sigma0,i = 98.6 +/- 4.4, 100.0 +/- 7.0, 87.4 +/- 5.1, 94.2 +/- 3.4 MeV/c; inverse-variance weighted mean 94.6 +/- 2.2 MeV/c, chi^2 = 3.4 for 3 degrees of freedom. Cross-check: the experimental systematics 90 MeV/c (Greiner PRL 35 (1975) 152; Viyogi PRL 42 (1979) 33, as quoted by arXiv:nucl-ex/0203010, secondary). Goldhaber's own Fermi-gas estimate 112-116 MeV/c is NOT used. | sigma0 = 94.6 +/- 2.2 MeV/c frozen as the construction constant (decision 0047 section 5). Limitation: measured for 12C at 300 MeV/u and applied to 4He, 16O and every energy. The FRAGM widths are construction data, so they are no longer an independent check of row EVT-2. |
+| P-MORR | Shift of -8 MeV/c per removed nucleon: UNVERIFIABLE (coefficient and sign not readable; only a qualitative linear decrease is verified). Width (150^2/3) dA verified (secondary, arXiv:1111.1862) and consistent with the Goldhaber form at small dA. | Else-branch: parallel shift = 0, limitation recorded. Only the Goldhaber form is sampled. Updated 2026-11-30 (S2c stage 1): the shift is no longer 0; amendment A-3 determines it by the four-momentum closure, with the -8 MeV/c per removed nucleon only a report-only comparison (EVT-4). |
+| P-VANB | Value + citation (secondary, arXiv:nucl-ex/0702050): sigma_D = 190-220 MeV/c for 16O at 92.5 and 117.5 MeV/u (Van Bibber PRL 43 (1979) 840). | sigma_D = 200 MeV/c frozen as a construction constant. Limitation: verified only near 100 MeV/u; the source notes an energy dependence; not verified at 200-430 MeV/u. |
+| P-SIHV | Secondary only (Geant4 v10.7.4 G4IonsSihverCrossSection, r0 = 1.36 fm, b0 form as coded); primary PRC 47 1225 not read. Proton-nucleus variant and Sihver partials: UNVERIFIABLE. | Report-only Sihver row stays PRESENT, labelled "secondary-verified (Geant4 code), primary not read". Not used for construction; route (b) of decision 0047 section 3 is closed. |
+| P-PART | NUCFRG2 TP-3533 partition rule VERIFIED at the primary: one nucleon removed per 10 MeV excitation, helium maximised first, other light isotopes in order of decreasing binding energy, p/n from charge and mass conservation. The TP states that its 12C light-fragment isotopic distributions are "improperly distributed". | Construction route (a) CHOSEN (decision 0047 section 3). The TP statement is the reason the calibration path matters. |
+| P-WIDE | No published two-component parametrisation at 200-430 MeV/u is readable (Dudouet 2013 at 95 MeV/u gives a Gaussian + exponential form; role exploratory). | The wide Z = 1 component is ABSENT (limitation). Light-fragment angular widths come from the Goldhaber + Van Bibber transverse width only. |
+| P-DATA | Per projectile, see section 3. | Tolerance set fixed per projectile before any sample: 4He calibrated, 12C calibrated, 16O uncalibrated. |
+
+## 2. Acquisitions (reference-data role, code_sha 7ecce78a, 2026-11-30)
+
+Licence basis in one phrase: NTRS = API field copyright.determinationType "GOV_PUBLIC_USE_PERMITTED" (a textual
+public-domain statement was not read); arXiv = arXiv open access (copyright with the authors/journal); EXFOR = IAEA
+NDS open compilation (terms page not read); IAEA radii CSV = IAEA NDS open download (terms not read).
+
+| role | item | sha256 | bytes | acquisition_id |
+|---|---|---|---|---|
+| construction | Tripathi TP-3621 (1997), NTRS 19970011098; NTRS API field | 870b7012c754b4155cce8e3e284c80838bd4fa7a65394b66619351a85c9e88a4 | 627072 | 5087f0aa4b96411aa48721b1a8ab4c76 |
+| construction | Tripathi TP-1999-209726 (light systems), NTRS 20000004258; NTRS API field | 033c6414848609e3717e50a83714c9175c3893cf9699f4423dc87757924582a8 | 520218 | 69895898147447488dc88bdff5a0d55a |
+| construction | NUCFRG2 TP-3533 (1995), NTRS 19960003438, partition rule; NTRS API field | b92c992112ee72f9ad41ca3a2a89b6527bd9fc55d00ab6ad92ba61af95d99e49 | 615422 | 9872a9c34ea54e14a7c45616260e46c3 |
+| calibration | Toshito 2007 (PRC 75 054606), arXiv:nucl-ex/0703043; arXiv open | 6433902a4b4f5fd11b2f952203200b570f15638646cb120b497a80d6ee375ded | 829158 | cdd709bf202a41728621331e0159b37a |
+| calibration | EXFOR O1044 Golovchenko 2002 (PRC 66 014609); EXFOR open | 7e94d5a449e7eaebdfefdb355b2be3bbffef0c6490ee5e551eeb1e86671bf373 | 12150 | 7578a58ff6cd4c87a78be7c7e03a6eb4 |
+| calibration | EXFOR O2435 Horst 2017 (PRC 96 024624), 4He + 12C; EXFOR open | bc6580e87fa7ad2a5e218009f6b390c4724f2d4aa611ee49ff8d2f820d33c501 | 7209 | 494b13c5d229435ca012ea03bee93b21 |
+| calibration | EXFOR O2441 Horst 2019 (PRC 99 014603), 4He on C/H/Si/O; EXFOR open | 44b31396da342eb5c3575c106fd1604c2dd7338327706e24d33caf037be62b06 | 28836 | 1191f91b24f64bbcbb7a2637906375ee |
+| construction | arXiv:nucl-ex/0203010 (Goldhaber form, sigma0 systematics); arXiv open | 121be7026757ae0cf864d2ca94860e1e5142a53515488d985ca0ba531ae969c9 | 149244 | 9ff6663d029e4e50b49f2a6a8fa7a763 |
+| construction | arXiv:1111.1862 (Morrissey width); arXiv open | 6229c051b7ab7b40ed75542152983c8232c74f41193e106ea8693d8fa4eeb440 | 502482 | f648b2ac062c4f1da4a2a79ebff00e84 |
+| construction | arXiv:nucl-ex/0702050 (Van Bibber transverse form, sigma_D); arXiv open | 69315775f78ccb7e350d2fe41c2991ec31ddbb104903d88a49f2ee39827ea019 | 972458 | 627e9be5e4924cdb81b6718f252f3b81 |
+| construction | arXiv:2501.14354 (12C 300 MeV/u fragment widths, FRAGM); arXiv open | cb2356408643f31417d8c2a1a6548eba15c47b7d78fc02b1898067eef78edfe4 | 12480461 | 211e6ac1b4c34d35a848150294f49f0b |
+| exploratory | Dudouet 2013 (PRC 88 024606), arXiv:1306.0378, 95 MeV/u; arXiv open | a35073d46fc75ad86625762d0a1f6295df6b5a5ec3d33df8dfa43748ecfcc629 | 2507403 | 8d231400cb694a10b4f28c92d8069310 |
+| construction | IAEA NDS nuclear charge radii CSV (Angeli and Marinova 2013 + updates; P-RAD); IAEA NDS open | 683d028dae93235376ddf7a345f736561ee7c0dba070091912c034bdf740eee6 | 28869 | 56c49d70ff304835b6196b5d9e169b29 |
+
+Already pinned by decision 0041 (reuse, no new acquisition): AME2020 mass_1.mas20.txt sha256
+e8599c6d7f724fac91934e59f1b9de8fb8f63e820f4b39456b790665ed2a3307 (acquisition e92c13e7..., 2026-10-07).
+
+## 3. Per-projectile calibration decision (P-DATA, D2 switch)
+
+| Projectile | Verified thin-target data | Decision |
+|---|---|---|
+| 12C | Toshito 2007 (water, 200-400 MeV/u, total charge-changing + partial by dZ; Tables I-IV); EXFOR O1044 (12C on water/C/CH2, about 110-250 MeV/u, total + partial by element) | Calibrated tolerance set |
+| 4He | EXFOR O2435 (Horst 2017, 4He + 12C, TCC and mass-changing); EXFOR O2441 (Horst 2019, C/H/Si/O targets, TCC and mass-changing) | Calibrated tolerance set |
+| 16O | None. `grep -c -E '8-O|O-16'` on EXFOR O1044 (sha256 7e94d5a4...) returns 0: its REACTION lines hold only 6-C-12 projectile rows. The notes found no other readable 16O data set. | UNCALIBRATED tolerance set (wider tolerances of plan section B.4) |
+
+## 4. Unreadable primaries (recorded UNVERIFIABLE, not acquired)
+
+Goldhaber 1974 (PLB 53 306), Greiner 1975, Viyogi 1979, Morrissey 1989, Van Bibber 1979 (all read only as quoted by
+the secondary sources above), Sihver 1993, Kox 1987 (and Kox's tabulated c(E); Geant4's B_c as coded lacks the 1.44
+MeV fm factor, primary definition unread), Zeitlin 2007/2011, Webber 1990, Schall 1996, Haettner 2013, Matsufuji 2005,
+TP-3656 (neutron model); the EXFOR terms page and the AMDC index (HTTP 403); AME2020 terms of use; the choice between
+rct2 and rct2_1 files. Goldhaber-formula alternatives (pF = 118 or 95 MeV/c in other studies) are context only.
+
+## 5. QUAL-6 outcome (S2b)
+
+Records (committed with S2b, never re-graded): `qual6-attempt-1.json` and `qual6-attempt-2.json` in this directory;
+they hold the per-point values for the 12 frozen printed TP-3533 Table 3 values. Source of this section: the S2b
+diagnostic records and the scratchpad notes of 2026-11-30.
+
+| Attempt | Unbound-fraction rule | Points within 10 % | Verdict |
+|---|---|---|---|
+| 1 | engineering rule not in the TP: shift the unbound fraction to A_F - 1 before the charge split (piled cross section onto A = 7) | 5 of 12 | FAIL |
+| 2 | TP-consistent: Rudstam split first, then A = 9 / 2.6 and A = 7 x 1.25, then the unbound fractions reassigned to their particle-decay products | 4 of 12 | FAIL |
+
+Diagnostic pattern (12C + C 250 MeV/u). 11B matches (57.3 vs printed 56.3 mb), but 11C is 10.6 vs printed 56.2 mb,
+because the printed single-nucleon-removal charge split is about 50/50 while the transcribed Rudstam formula (eq. 30)
+gives 11C : 11B of about 0.18, although it reproduces the printed 10B : 10Be : 10C ratios at dA = 2. The printed
+sigma(dA) falls with dA (about 113, 61, ..., 32 mb at dA = 5) while the transcription gives a nearly flat 68, 67, 67,
+64, 60, 53 mb, and the surface-energy ambiguities change nothing material. The TP-3533 implementation therefore used
+rules the report does not state, and fitting them to the printed outputs is forbidden.
+
+Amendment: plan v3-009 Status "2026-11-30 (S2b, QUAL-6 outcome and amendment A-2)" and decision 0047 Amendments A-2.
+The construction is "NUCFRG2-type (transcribed, not reproduced)"; the 16O fragment rows carry the flag "construction
+not source-reproduced".
+
+### 5.1 S2b fix 1 (2026-11-30, before any sample; Codex REVIEW-acb79aee)
+
+Attempts 1 and 2 averaged the excitation energy of eq. (23) before the nonlinear binning, whereas TP-3533 p.5 averages
+the cross sections of two dA(b) curves (E_x = E'_x and E_x = 0, probability 1/2 each): they evaluated a mis-transcribed
+model. Attempt 1 is preserved, not reproducible from committed code and excluded from the causal argument; attempt 2
+is superseded (mean-E_x treatment).
+
+| Attempt | Evaluation | Points within 10 % | Verdict |
+|---|---|---|---|
+| 3 (`qual6-attempt-3.json`, reproducible by `tests/ionmc/test_v3_009_ion_partition.py::test_qual6_attempt3_record_reproducible`) | branch-wise dA(b), N_R over every fragment incl. light pieces | 3 of 12 (12C Z = 5 at 403 and 418 MeV/u; 16O Z = 7 at 441 MeV/u) | FAIL |
+
+Relative differences in the frozen case order: -0.775, -0.171, -0.162, -0.139, +0.014, -0.366, +0.015, -0.692, +0.073,
+-0.139, -0.149, -0.316. 12C + C 250 MeV/u: sigma(dA = 1...6) = 81.1, 50.8, 37.9, 31.6, 28.5, 26.9 mb; 11C = 12.6 vs
+printed 56.2 mb and 11B = 68.4 vs printed 56.3 mb, so the printed near-equal dA = 1 charge split is still not
+produced by the transcribed Rudstam formula (which reproduces the printed dA = 2 isotope ratios); N_R = 1.019 [superseded by S2b fix 2]. The
+conclusion is unchanged: "NUCFRG2-type (transcribed, not reproduced)" (decision 0047 A-2 with its S2b fix 1 paragraph).
+
+(S2b fix 2, 2026-11-30, Codex REVIEW-1c490fb0) N_R is now computed with the model's absorption cross section sigma_abs
+= Tripathi sigma_R and the denominator Sum A_j sigma_j over EVERY inclusive fragment yield (light pieces, dropped
+shares as single nucleons, branch-mixture weighted): 12C + C 250 MeV/u sigma_abs = 858.96 mb, Sum A_j sigma_j = 4293.7
+mb, N_R = 2.4006 (the earlier N_R = 1.019 with a retained-yield sigma_abs of 357.3 mb is superseded); 16O + C 441
+MeV/u sigma_abs = 994.48 mb, N_R = 1.897. N_R > 1 because the TP drops the central full-disintegration region for r_P
+>= r_T; N_R is diagnostic, not applied. The light-particle partitions are branch-specific mixtures (up to four
+candidates per channel, weights by branch sigma share). None of the 12 QUAL-6 values changed (3 of 12, FAIL). The
+attempt-3 record carries the module and ion_xs hashes, the clean commit and src/ionmc tree named in the record itself (`computed_at_head`, `src_ionmc_tree`, verified by the reproducibility test; the record is regenerated at a clean commit whenever ion_xs.py or ion_partition.py change — S2b fix 3b at 41b3797b, S2c stage 1 at b0fa134f; the first binding statement naming 3e4c9016 was wrong and is superseded) and the gate wording "every one of
+the 12 values within 10 %", and every diagnostic is reproduced by the committed test.
+
+## 6. QUAL-7 input provenance: Toshito 2007 transcription check (S2c stage 2, 2026-11-30)
+
+`src/ionmc/nuclear/data/toshito_2007_table3.json` (Table III of Toshito et al., PRC 75 (2007) 054606, partial
+charge-changing cross sections of 12C in water, ΔZ = 1–3; the paper does not present ΔZ = 4, 5) was transcribed by the
+S2c worker and independently re-read from 200 dpi renders of the cached arXiv PDF by a second agent on 2026-11-30:
+all 11 entries (9 "our measurements" rows and 2 Ref. [5] rows; 44 numbers incl. energies, ranges, cross sections,
+uncertainties; units MeV/nucleon and mb; ΔZ labels; water target) AGREE. The JSON now names PDF page 15 (page 14 holds Tables I and II) and records
+this second check; it holds Table III only (Table I totals are not used by the frozen calibration). The JSON file itself
+is NOT hashed into the table sidecar. The sidecar binds (i) in `sources` the nine registered datasets (sha256, version,
+role), among them the Toshito PDF `toshito-2007-arxiv`, and (ii) in `calibration` the derived quantities per projectile:
+status, reason, factors by ΔZ and element, the groups (factor, number of points), every data point used (value,
+uncertainty, energy, source label, uncalibrated and calibrated model values, residual, tolerance), the Q range per
+element, `e_lo_mev_u` and the A-4 ramp text. Any change of the transcription that alters a used value therefore changes
+the table id through the `calibration` block. Not a clinical claim.
+
+
+## 7. S3a execution records (2026-11-30)
+
+| Record | Row | Verdict |
+|---|---|---|
+| `evt5-attempt-1.json` | EVT-5 (12C → 11B + p, 300 MeV/u, O, 2e4 events) | (a), (b), (d) PASS; (c) width ratio 0.9424 FAIL against 5 % (gating FAIL stands, A-5 revised) |
+| `evt4-cons6-record.json` | EVT-4 (report-only closure shift) | recorded; the first S3a values were lab-frame shifts (an error); the corrected projectile-frame values are those of S3a fix 1 (plan EVT-4 note) |
+| `evt4-cons6-record.json` | CONS-6 (four-momentum closure) | PASS in every event; `partition_failure` 0; redraw rates 0 on C/N/O/P/Ca, on H 4He 0.017, 12C 0.110, 16O 0.193; no-recoil control fails as required |
+| `evt6-attempt-1.json` | EVT-6 (held-out Greiner 2.1 GeV/u widths) | FAIL, 1 of 4 within tolerance (3 required), all within 25 %; preserved, never re-graded |
+
+Amendments: decision 0047 A-3 (closure), A-5 and A-5 revised (EVT-5(c) and EVT-6 FAILs stand; integration needs an
+operator authorization of the retained failures, V3-008 I3 precedent), limitations 12 and 13.
+
+### 7.1 All S3a records after A-6 (S3a fix 2, 2026-11-30)
+
+| Model | Record | Row | Verdict | Reproducibility / binding |
+|---|---|---|---|---|
+| A-3 (superseded) | `evt5-attempt-1.json` | EVT-5 | (a), (b), (d) PASS; (c) FAIL 0.9424 | kept; tagged `superseded_by_amendment` A-6, `reproducible_at_commit` 7f0f42e4; reproducibility test removed |
+| A-3 (superseded) | `evt6-attempt-1.json` | EVT-6 | FAIL, 1 of 4 | kept; tagged `superseded_by_amendment` A-6, `reproducible_at_commit` 7f0f42e4; reproducibility test removed |
+| A-6 | `evt5prime-attempt-1.json` | EVT-5′ | PASS (a)-(d); width ratio 1.0000000000000002 | reproduced by the committed test |
+| A-6 | `evt7-attempt-1.json` | EVT-7 | PASS; sigma0,eff 94.26 / 94.27 MeV/c vs 93.5 +/- 7.9 / 97.4 +/- 8.0 | reproduced by the committed test |
+| A-6 | `evt4-cons6-record.json` (regenerated) | CONS-6 / EVT-4 | CONS-6 PASS (partition_failure 0); EVT-4 report-only (light-piece shifts -27.6 to -65.8 MeV/c per removed nucleon) | reproduced by the committed test |
+
+Under the A-6 integration rule the A-3 FAILs are retained as records of the superseded closure; no waiver is needed
+(decision 0047 A-6 outcome paragraph).
+
+Not a clinical claim.

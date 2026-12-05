@@ -80,6 +80,7 @@ from ionmc.physics.projectiles import PROJECTILES, Projectile
 from ionmc.physics.stopping_models import spec_sha256
 from ionmc.scoring import ScoringGrid, TallyRequest
 from ionmc.sources import Beamlet, BeamletSet, PencilBeamSource
+from ionmc.species import producible
 
 SCHEMA = "ionmc.config"
 SCHEMA_VERSION = "1.0"
@@ -825,7 +826,13 @@ class InputManifest:
                 self._check_geometry_file(f, config, kp)
             if f.path is not None and f.role.startswith("lookup:"):
                 try:
-                    reloaded = LookupTable.from_file(f.path, expected_sha256=f.sha256)
+                    reloaded = LookupTable.from_file(
+                        f.path,
+                        expected_sha256=f.sha256,
+                        producible_names=_producible_names(
+                            config.source.projectile, config.physics.nuclear
+                        ),
+                    )
                 except (
                     UnsupportedCombinationError,
                     OSError,
@@ -1213,8 +1220,21 @@ def _resolve_material(name: str, mats: Mapping[str, Material], kp: str) -> Mater
     return m
 
 
+def _producible_names(projectile: Projectile, nuclear: bool) -> tuple[str, ...]:
+    """Species a run of ``projectile`` can produce (the Z-key expansion set of a lookup file); empty
+    for a combination the validation refuses later with its own message."""
+    try:
+        return tuple(sorted({n for n, _ in producible(projectile, nuclear=nuclear)}))
+    except ValueError:
+        return ()
+
+
 def _lookups_from(
-    v: Any, manifest: InputManifest | None, base_dir: Path | None, built: _Built
+    v: Any,
+    manifest: InputManifest | None,
+    base_dir: Path | None,
+    built: _Built,
+    producible_names: tuple[str, ...] = (),
 ) -> tuple[LookupTable, ...]:
     out: list[LookupTable] = []
     for i, item in enumerate(_seq(v, "lookups")):
@@ -1225,7 +1245,9 @@ def _lookups_from(
             item = {k: x for k, x in item.items() if k != "units"}
         src = _read_source(item, kp, manifest, base_dir, None)
         try:
-            table = LookupTable.from_file(src.path, expected_sha256=src.sha256)
+            table = LookupTable.from_file(
+                src.path, expected_sha256=src.sha256, producible_names=producible_names
+            )
         except (UnsupportedCombinationError, OSError, ValueError, TypeError, KeyError) as exc:
             raise ConfigError(kp, f"{type(exc).__name__}: {exc}") from exc
         if declared is not None and declared != table.units:
@@ -1620,7 +1642,15 @@ def _from_dict(
         _construct(TallyRequest, f"tallies[{i}]", _read(t, f"tallies[{i}]", TALLY_FIELDS))
         for i, t in enumerate(_table_list(top.get("tallies", []), "tallies"))
     )
-    lookups = _lookups_from(top.get("lookups", []), manifest, base_dir, built)
+    # [2026-12-02, V3-009 S6b-1] Z-keyed lookup entries (``Z=6``) expand to the species the run can
+    # produce from this source (LookupTable.z_key_expansion is derived from the file, never written)
+    lookups = _lookups_from(
+        top.get("lookups", []),
+        manifest,
+        base_dir,
+        built,
+        _producible_names(source.projectile, physics.nuclear),
+    )
     influence = None
     if "influence" in top:
         influence = _construct(

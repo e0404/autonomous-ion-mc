@@ -1,8 +1,11 @@
 # Results format reference
 
-Schema `ionmc.result`. The writer emits version `1.1` for every run since V3-007: kind `transport` for a pencil run
-and for a beamlet run without influence options, kind `influence` for a beamlet run with `[influence]` (see
-[Schema 1.1](#schema-11-influence-bundles)). Version `1.0` bundles written by V3-006 stay readable and strict.
+Schema `ionmc.result`. The writer emits version `1.2` for every run since V3-009 S5 (`1.1` since V3-007): kind
+`transport` for a pencil run and for a beamlet run without influence options, kind `influence` for a beamlet run with
+`[influence]` (see [Schema 1.1](#schema-11-influence-bundles)). Schema 1.2 adds the ion + nuclear blocks and arrays of
+[Schema 1.2](#schema-12-ion-nuclear-bundles); a non-ion-nuclear run has none of them. Version `1.0` bundles written by
+V3-006 and `1.1` bundles written by V3-007 stay readable, each under its own frozen rules. The writer refuses any
+version it does not know (for example `1.3`).
 A reader accepts exactly the versions it knows; a MINOR change adds optional blocks and a MAJOR change breaks the
 format. `save(..., schema_version="1.0")` exists for float64 pencil runs only (the V3-006 golden generator). The
 constants below are those of `ionmc.results` and of the frozen schema modules; the documentation tests
@@ -17,7 +20,7 @@ final newline. Top-level keys:
 | Key | Content |
 |---|---|
 | `schema` | `ionmc.result` |
-| `schema_version` | `1.1` (written since V3-007; `1.0` bundles of V3-006 stay readable) |
+| `schema_version` | `1.2` (written since V3-009; `1.0` and `1.1` bundles stay readable) |
 | `kind` | `transport` (a pencil run, or a beamlet run without `[influence]`) or `influence` (a beamlet run with `[influence]`) |
 | `valid` | whether the run produced a valid result |
 | `requested` | canonical JSON of the configuration as given |
@@ -400,6 +403,62 @@ dose = sp.csc_matrix((a["influence__dose_gy"], a["influence__voxel"], a["influen
 `ionmc.InfluenceMatrix` offers the same product in numpy only (`matvec`, `rmatvec`, `to_dense`, `plan_dose`,
 `plan_uncertainty`) for tests and small grids.
 
+## Schema 1.2 — ion + nuclear bundles
+
+Version `1.2` is a MINOR change of `1.1` (decision 0045; decision 0047 section 13): it adds optional blocks and
+arrays for an **ion + nuclear run** only (a nuclear run of a projectile with Z >= 2, run type `ion_nuclear`) and never
+changes the meaning of a `1.0` or `1.1` rule (the six-key `accounting.energy_balance.nuclear_mev` block is
+unchanged). The writer emits `1.2` for every run; a pencil or beamlet run that is not ion + nuclear carries none of
+the keys below. A reader accepts `1.0`, `1.1` and `1.2`; a `1.0` or `1.1` document carrying a `1.2` key is refused.
+The constants of this section are those of the frozen module `ionmc._result_schema_1_2`; the test
+`tests/ionmc/test_v3_006_docs.py` checks the page against them. Ion + nuclear runs are python-backend only, and the
+tally subset of V3-009 S6a applies: pencil edep, dose, fluence, LET (`let_t`, `let_d`, `let_d_eps`) and lookup tallies are accepted on the python backend (V3-009 S6a/S6b: the LET of every transported charged species at its own water row, per-species and per-Z partials, `edep_excluded_from_let` = cutoff residuals plus nuclear_local deposits, neutrons never contribute; lookup tables are species-keyed, a Z-keyed entry `Z=6` is expanded to every producible isotope before transport and persisted expanded with its `z_key_expansion` record); the fluence spectrum stays refused (rule `ion-nuclear-spectrum-unsupported`, a documented V3-009 limitation); the nuclear-off ion LET is guarded bitwise by a regression fixture produced by the code under test (LET-3); beamlets with tallies are refused (rule `beamlet-tallies`) (the species
+dose slices below are always scored). The default stopping model of an ion + nuclear run is derived (rule
+`ion-nuclear-v2-default`): requested `bethe-ionmc-v1`, effective `bethe-ionmc-v2`.
+
+### Document blocks
+
+| Key | Content |
+|---|---|
+| `accounting.energy_balance.ion_nuclear_mev` | the keys `fragment_above_domain_energy`, `fragment_escaped_z1`, `fragment_escaped_z2`, `fragment_escaped_z3`, `fragment_escaped_z4`, `fragment_escaped_z5`, `fragment_escaped_z6`, `fragment_escaped_z7`, `fragment_escaped_z8`, `secondary_energy_p`, `secondary_energy_d`, `secondary_energy_t` (MeV). Closure: `initial = step_deposit + cutoff + escaped + truncated + unaccounted + (signed nuclear destinations, alpha excluded) + fragment_above_domain_energy`. Only `fragment_above_domain_energy` is additive; `fragment_escaped_z1` to `fragment_escaped_z8` are sub-terms of `escaped`; `secondary_energy_p`, `secondary_energy_d` and `secondary_energy_t` are report-only |
+| `accounting.ion_nuclear` | the keys `m_num_p`, `m_num_d`, `m_num_t`, `M_p_estimate`, `M_d_estimate`, `M_t_estimate`, `M_estimate`, `kappa_z1`, `cons5`, `path_terms_rule`, `path_terms`, `lookup_z_keys`: `m_num_p`, `m_num_d`, `m_num_t` are the numerators of the omitted-interaction estimate (kappa inside the integral), `M_p_estimate` = `m_num_p` / initial energy (likewise d and t), `M_estimate` their sum, `kappa_z1` the sidecar-derived `effective.nuclear.kappa_z1`, and `path_terms_rule` the derivation rule of the per-species fragment path-bound terms (`ion-nuclear-path-terms-v1`, [2026-12-01, V3-009 S6a: path-term provenance]), `path_terms` their values per species (`n_max`, `t_lab_max_mev`, `mpb_mm`; empty without scoring tallies), `lookup_z_keys` the original Z-key form of a lookup table (lookup name -> `{"Z=6": [expanded species names]}`, empty without a Z-keyed lookup; the persisted requested and effective lookups hold the expanded species only, [2026-12-02, V3-009 S6b: lookup Z-key provenance]), and `cons5` the `counters_summary` of the CONS-5 checks: counts, fractions, bounds (including `exact_zero`), `violations` and `within_bounds` |
+| counters | the five ion + nuclear counters `generation_cap_overflow`, `fragment_above_domain`, `secondary_proton_above_250`, `partition_failure`, `fragment_untabulated`, alongside the nuclear counters |
+| `species_axis` | a table of 16 rows `{index, z, class}`: `index = 2 (Z - 1) + c` for Z = 1 to 8 and class `primary` (c = 0) or `secondary` (c = 1) |
+
+### Species grid arrays
+
+Every scoring grid of an ion + nuclear run carries two more `grid` arrays with a last axis of 16 species
+slices (shape `(x, y, z, 16)`, axes `x`, `y`, `z`, `species`): `species_energy_mev` (MeV, mean deposited energy per
+primary history) and `species_dose_gy` (Gy). They are scored by rule E: every transported particle and its cutoff
+residual is scored in its own (Z, class) slice, and `nuclear_local` energy in the slice of the interacting parent. The
+composite `energy_mev` equals the sum of the slices within 1e-12 of the maximum; the dose slices are derived per slice
+from the energy and the voxel mass, with the exact NaN pattern of `dose_gy` (NaN where the mass is 0).
+
+### Beamlet and influence arrays
+
+A beamlet ion + nuclear run (kind `transport` or `influence`) adds, for each key of `ion_nuclear_mev`, the array
+`beamlet__<key>` (MeV, axis `beamlet`, the total over the histories of the beamlet): twelve arrays named after
+`fragment_above_domain_energy`, `fragment_escaped_z1`, `fragment_escaped_z2`, `fragment_escaped_z3`, `fragment_escaped_z4`, `fragment_escaped_z5`, `fragment_escaped_z6`, `fragment_escaped_z7`, `fragment_escaped_z8`, `secondary_energy_p`, `secondary_energy_d`, `secondary_energy_t`. They are reconciled with the composite `ion_nuclear_mev` block. An ion + nuclear run of kind `influence`
+carries the composite `influence__<array>` arrays under their `1.1` names and, in addition, 16 species
+slices `influence__s00__<array>` to `influence__s15__<array>` with the same 17 arrays and shapes as `1.1` (origin
+name `sNN`). The composite is the exact int64 sum of the slice quanta, truncated on its own: its `discarded_count` is
+measured on the composite and bounded by `n_vox` as in `1.1`, and each slice keeps its own count. For `tau = 0` the
+slices sum to the composite entry-wise within 1e-12; for `tau > 0` every entry obeys
+`|composite - sum of truncated slices| <= n_sp * tau * (column maximum of the composite dose)`, with `n_sp` = 16.
+
+`ionmc.influence.SpeciesInfluence` rehydrates such a bundle: `composite` and `slices` (both `InfluenceMatrix`),
+`plan_dose`, `plan_uncertainty` (both on the composite), `plan_dose_by_species` (the 16 slice plan doses, which sum
+exactly to `plan_dose` only at `tau = 0`) and `from_loaded` (refuses any bundle that is not an ion + nuclear
+`influence` bundle). `Simulation.influence_columns` returns it in `ColumnSet.species` for an ion + nuclear set.
+
+### Memory for `1.2`
+
+The grid term of an ion + nuclear run in the memory budget is 8 B S 17 bytes (B batches, S scored voxels; the 17
+covers the composite plus 16 species slices) and the influence payload is 8 G B V_inf 16 (G beamlets per group, B
+batches, V_inf influence voxels, 16 slices); both are included in the pre-run budget check.
+
+Not a clinical claim.
+
 ## Writing
 
 `save(result, path, manifest=None, persist_batches=True, overwrite=False)` writes into a temporary
@@ -412,8 +471,9 @@ directory is kept as `<path>.failed-<token>` and the exception carries a note na
 CLI prints. A result with `valid = false` is written only when the run allowed it. Without the
 required rename primitives (Linux `renameat2`) the write fails closed.
 
-The keyword `schema_version` defaults to `"1.1"`; `"1.0"` is admitted only for a float64 pencil run (it reproduces
-the V3-006 document byte for byte; the V3-006 golden fixture generator uses it). Any other value, or `"1.0"` for a
-beamlet-set or float32 run, raises `UnsupportedCombinationError`; the command line keeps the default.
+The keyword `schema_version` defaults to `"1.2"`; `"1.1"` is admitted for any run except an ion + nuclear run, and
+`"1.0"` only for a float64 pencil run (it reproduces the V3-006 document byte for byte; the V3-006 golden fixture
+generator uses it). Any other value (for example `"1.3"`), or `"1.0"` for a beamlet-set or float32 run, raises
+`UnsupportedCombinationError`; the command line keeps the default.
 
 Not a clinical claim.

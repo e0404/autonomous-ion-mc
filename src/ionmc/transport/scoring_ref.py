@@ -57,14 +57,18 @@ class ReferenceChannelScorer:
         *,
         tables: TransportTables | None = None,
         a_nucleon: int = 1,
+        species_tables: dict[int, TransportTables] | None = None,
     ) -> None:
         self.plan = plan
         self.grids = tuple(grids)
         self.a = a_nucleon
         self.tables = tables
         self._species_a: dict[int, int] = {}
+        self.species_tables = species_tables  # ion + nuclear runs: id -> water-row tables (LET-2)
         if tables is not None and tables.deuteron is not None:
             self._species_a = {0: tables.projectile.a, 1: tables.deuteron.projectile.a}
+        if species_tables is not None:
+            self._species_a = {i: t.projectile.a for i, t in species_tables.items()}
         self.SC = python_twin(make_scoring_funcs)
         self.F = python_twin(make_transport_funcs)
         self.acc = np.zeros((n_batches, plan.total_size), dtype=np.int64)
@@ -100,7 +104,11 @@ class ReferenceChannelScorer:
         ``e_mid`` (one lookup per step). Species 0 (proton) and, with companion tables,
         1 (deuteron); any other species raises."""
         t = self.tables
-        if t is not None and species != 0:
+        if self.species_tables is not None:  # ion + nuclear: every transported species' own row
+            if species not in self.species_tables:
+                raise ValueError(f"no water row for species id {species}")
+            t = self.species_tables[species]
+        elif t is not None and species != 0:
             if t.deuteron is None or species != 1:
                 raise ValueError(f"no water row for species id {species}")
             t = t.deuteron

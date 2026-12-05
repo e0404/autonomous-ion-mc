@@ -193,7 +193,8 @@ history count `requested.run.n_histories` is `null` and the count is the sum of 
 `Simulation.influence_columns(beamlets)` re-transports the named beamlets only, with their original history offsets,
 so that their columns are bit-identical to those of the full run (same random streams and batch assignment), and
 returns a `ColumnSet`: `beamlet_ids` (original ids, requested order), `offsets`, `influence` (an `InfluenceMatrix` whose
-column k is beamlet `beamlet_ids[k]`), `balances` and `counters`. It is for inspecting a few columns of a configuration
+column k is beamlet `beamlet_ids[k]`), `balances`, `counters` and `species` (a `SpeciesInfluence` with the 16 species
+slice columns for an ion + nuclear set, otherwise `None`). It is for inspecting a few columns of a configuration
 without running the whole set. It is **not** a `Result`: no composite grids, no statistics, no traces, it cannot be
 saved, and no bundle is written. It is refused (`UnsupportedCombinationError`) for a pencil source, without
 `[influence]`, with `allow_invalid_result`, with any field of the configuration that it does not honour set away from
@@ -207,8 +208,8 @@ context of the `Simulation`, so a second call does not rebuild the kernel, table
 `ionmc capabilities` declares what the engine supports; the declaration is derived from the rules the
 validation enforces, so a configuration outside it is refused before transport with
 `UnsupportedCombinationError` (exit 4) or `BackendUnavailableError` (exit 5), never run with a changed
-backend, precision or model. Examples are nuclear interactions with an ion source, nuclear interactions on a
-Warp backend, an energy outside the domain of the selected stopping model and a species the model does not
+backend, precision or model. Examples are nuclear interactions with an ion source on a Warp backend (an ion + nuclear run
+is python-backend only, and pencil edep, dose, fluence, LET (`let_t`, `let_d`, `let_d_eps`) and lookup tallies are accepted (V3-009 S6a/S6b), the fluence spectrum is refused, rule `ion-nuclear-spectrum-unsupported`), nuclear interactions on a Warp backend, an energy outside the domain of the selected stopping model and a species the model does not
 cover. A requested feature that would leave no trace in the result is an error, not a thinner bundle.
 
 Not a clinical claim.

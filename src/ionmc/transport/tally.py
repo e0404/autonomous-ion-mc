@@ -116,7 +116,31 @@ invalidates the result), and ``mcs_table_bracket_miss``, steps of the table-acce
 initial tight bracket had no sign change (the widened or the full bracket was needed; a
 performance diagnostic, it never invalidates a result; a step without a starting guess is not
 counted). Appended after
-``COUNTER_NAMES`` (ion and nuclear runs exclude each other)."""
+``COUNTER_NAMES``; before ``NUCLEAR_COUNTER_NAMES`` in an ion + nuclear run (0047 section 9)."""
+
+ION_NUCLEAR_COUNTER_NAMES = (
+    "generation_cap_overflow",
+    "fragment_above_domain",
+    "secondary_proton_above_250",
+    "partition_failure",
+    "fragment_untabulated",
+)
+"""Counter block of an ion + nuclear run (decision 0047 section 9), appended after
+``COUNTER_NAMES + ION_COUNTER_NAMES + NUCLEAR_COUNTER_NAMES``."""
+ION_NUCLEAR_TALLY_NAMES = (
+    "fragment_above_domain_energy",
+    *(f"fragment_escaped_z{z}" for z in range(1, 9)),
+    "secondary_energy_p",
+    "secondary_energy_d",
+    "secondary_energy_t",
+    "m_num_p",
+    "m_num_d",
+    "m_num_t",
+)
+"""Tally block of an ion + nuclear run, appended after ``NUCLEAR_TALLY_NAMES`` (0047 section 9).
+Only ``fragment_above_domain_energy`` is an additive term of the energy identity;
+``fragment_escaped_z*`` are sub-terms of ``escaped``; ``secondary_energy_*`` and ``m_num_*`` (the
+numerators of the omitted-interaction estimate M, section 6) are report-only."""
 
 QUANTUM_MEV = 2.0**-30
 """Fixed-point quantum of the deposit grids [MeV]: every deposit piece is rounded to the nearest
@@ -176,7 +200,8 @@ class BeamletBalance:
     @property
     def closure_residual_mev(self) -> float:
         """``initial`` minus every destination (``step_deposit``, ``cutoff``, ``escaped``,
-        ``truncated``, ``unaccounted`` and the nuclear destinations of a nuclear run)."""
+        ``truncated``, ``unaccounted``, the nuclear destinations of a nuclear run and, in an ion +
+        nuclear run, ``fragment_above_domain_energy``; 0047 section 9)."""
         t = self.tallies
         nuc = sum(
             t.get(k, 0.0)
@@ -186,6 +211,7 @@ class BeamletBalance:
                 "nuclear_escaped_gamma",
                 "nuclear_binding",
                 "nuclear_imbalance",
+                "fragment_above_domain_energy",  # additive destination of an ion + nuclear run
             )
         )
         dest = (
@@ -411,6 +437,7 @@ def merge_partials(
     n_channel_columns: int = 0,
     nuclear: bool = False,
     ion: bool = False,
+    ion_nuclear: bool = False,
 ) -> RawTransport:
     """Reduce the partial results of a complete, contiguous partition of ``[0, n_histories)``.
 
@@ -421,7 +448,10 @@ def merge_partials(
     ``nuclear`` (a ``nuclear=True`` run) adds the conditional blocks: the ``NUCLEAR_TALLY_NAMES``
     columns after all others and the ``NUCLEAR_COUNTER_NAMES`` counters after ``COUNTER_NAMES``;
     they appear in ``tallies`` / ``counters`` only then. ``ion`` (a z >= 2 run) appends
-    ``ION_COUNTER_NAMES`` after ``COUNTER_NAMES``.
+    ``ION_COUNTER_NAMES`` after ``COUNTER_NAMES``. ``ion_nuclear`` (an ion + nuclear run, with
+    ``ion`` and ``nuclear`` both set) adds ``ION_NUCLEAR_TALLY_NAMES`` columns after the nuclear
+    block and ``ION_NUCLEAR_COUNTER_NAMES`` last: counter order ``COUNTER_NAMES``,
+    ``ION_COUNTER_NAMES``, ``NUCLEAR_COUNTER_NAMES``, ``ION_NUCLEAR_COUNTER_NAMES`` (0047 sec. 9).
 
     Fails closed (``ValueError``) for gaps, overlaps, a different number of columns or grids.
     """
@@ -436,12 +466,14 @@ def merge_partials(
     if pos != n_histories:
         raise ValueError(f"partial results cover [0, {pos}), expected [0, {n_histories})")
     n_nuc_t = len(NUCLEAR_TALLY_NAMES) if nuclear else 0
+    n_ion_nuc_t = len(ION_NUCLEAR_TALLY_NAMES) if ion_nuclear else 0
     counter_names = (
         COUNTER_NAMES
-        + (NUCLEAR_COUNTER_NAMES if nuclear else ())
         + (ION_COUNTER_NAMES if ion else ())
+        + (NUCLEAR_COUNTER_NAMES if nuclear else ())
+        + (ION_NUCLEAR_COUNTER_NAMES if ion_nuclear else ())
     )
-    n_cols = N_FIXED_TALLIES + 2 * n_grids + n_channel_columns + n_nuc_t
+    n_cols = N_FIXED_TALLIES + 2 * n_grids + n_channel_columns + n_nuc_t + n_ion_nuc_t
     for p in parts:
         if (p.channel_acc is not None) != (n_channel_columns > 0):
             raise ValueError("partial result and configuration disagree about scoring channels")
@@ -464,7 +496,10 @@ def merge_partials(
         edep.append(acc.astype(np.float64) * QUANTUM_MEV)
     tallies = dict(zip(TALLY_NAMES, totals[:N_FIXED_TALLIES], strict=True))
     if nuclear:
-        tallies.update(zip(NUCLEAR_TALLY_NAMES, totals[n_cols - n_nuc_t :], strict=True))
+        nuc_cols = totals[n_cols - n_ion_nuc_t - n_nuc_t : n_cols - n_ion_nuc_t]
+        tallies.update(zip(NUCLEAR_TALLY_NAMES, nuc_cols, strict=True))
+    if ion_nuclear:
+        tallies.update(zip(ION_NUCLEAR_TALLY_NAMES, totals[n_cols - n_ion_nuc_t :], strict=True))
     base = N_FIXED_TALLIES + 2 * n_grids
     channels = None
     if n_channel_columns > 0:

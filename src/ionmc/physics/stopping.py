@@ -589,6 +589,9 @@ class BetheStoppingSource:
                 **({"ls": o.ls} if o.ls != "off" and projectile.z >= 2 else {}),
             },
             "start_range": "constant-S approximation a*E_min/S(E_min)",
+            # bethe-ionmc-v2 (decision 0047): same numerics as v1, own identity in the metadata;
+            # every other source keeps its metadata (and table hash) byte-identical
+            **({"model_id": self.name} if self.name == "bethe-ionmc-v2" else {}),
         }
         return build_table(projectile, material, e, s, r0, meta)
 

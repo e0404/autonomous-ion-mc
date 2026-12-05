@@ -122,7 +122,8 @@ Fail-closed rules (an `UnsupportedCombinationError` before any transport, exit c
 - beamlets with `cpu_workers` above 1 (one process only);
 - mixed projectiles, and an `n_histories` of a beamlet that is not a multiple of `n_batches`;
 - beamlets together with `nuclear = true` on a Warp backend (that combination is refused until V3-005B; the python
-  backend supports nuclear interactions for beamlets);
+  backend supports nuclear interactions for beamlets, including ion + nuclear beamlet runs, which are persisted as schema 1.2
+  with 16 species-slice influence matrices);
 - influence together with any diagnostic (`track_end_positions`, `escape_records`, `trace_histories`);
 - an explicit `group_size` outside [1, J] or above the allocation bound below, and a derived G that does not fit even
   at G = 1.
@@ -135,9 +136,10 @@ balances, and no matrix).
 For a beamlet run, `[run] memory_budget_bytes` bounds the **accumulator payload** of the run, which is exactly these
 arrays and nothing else:
 
-1. the grid accumulators of all scoring grids, 8 bytes times `n_batches` times the voxels;
+1. the grid accumulators of all scoring grids, 8 bytes times `n_batches` times the voxels, times 17 planes for an
+   ion + nuclear run (the composite and 16 species slices: 8 B S 17);
 2. the influence accumulators, 8 bytes times G times `n_batches` times the influence-grid voxels (on the device for
-   Warp, on the host for python);
+   Warp, on the host for python), times 16 slices for an ion + nuclear run (8 G B V_inf 16);
 3. the per-history tally rows (8 bytes per float64 element) and counter rows (4 bytes per int32 element) held at one
    time: one launch chunk on the Warp backends, the whole history range on python;
 4. on warp-cuda only, the host copies of the current chunk's rows and of the current group's influence accumulators
@@ -238,13 +240,17 @@ At least one grid; the number of grids is limited. Grid arrays are written in C 
 
 `nuclear` has no default and `stopping_model` is required: a missing `stopping_model` is a
 `ConfigError` naming `physics.stopping_model`. Possible model ids: `bethe-ionmc-v1`,
-`bethe-ionmc-v1+ls-eff`, `bethe-ionmc-v1+ls-bare_mixed`, `nist-pstar-astar-water-2005` and
-`icru90-water-v1` (the tabulated ones need their cached datasets, see the [workflow](../workflow.md)).
+`bethe-ionmc-v1+ls-eff`, `bethe-ionmc-v1+ls-bare_mixed`, `bethe-ionmc-v2`,
+`nist-pstar-astar-water-2005` and `icru90-water-v1` (the tabulated ones need their cached datasets,
+see the [workflow](../workflow.md)). An explicit `bethe-ionmc-v2` is accepted for ion sources with
+or without nuclear; the default id `bethe-ionmc-v1` resolves to `bethe-ionmc-v2` for ion + nuclear
+runs (derived, rule "ion-nuclear-v2-default"); the LS variants, `icru90-water-v1` and
+`nist-pstar-astar-water-2005` are refused with ion + nuclear.
 A user stopping object exists only in the API.
 
 | Key | Type | Required | Default | Meaning |
 |---|---|---|---|---|
-| `nuclear` | bool | yes | | nuclear interactions (proton source and python backend only) |
+| `nuclear` | bool | yes | | nuclear interactions (python backend only; ion sources need `bethe-ionmc-v2` or the default id, which resolves to it) |
 | `stopping_model` | string | yes | | registered stopping model id |
 | `straggling` | bool | no | true | energy-loss straggling |
 | `straggling_model` | string | no | bohr_gamma_v1 | straggling model (`bohr_gamma_v1` or `bohr_gauss_clamped_gamma_v1`) |
@@ -302,6 +308,10 @@ A user stopping object exists only in the API.
 | `let_medium` | string | no | water | only `water` is supported |
 | `dose_reference` | string | no | medium | only `medium` is supported |
 
+Ion + nuclear runs (schema 1.2): the species dose and energy of every scoring grid (16 slices on the species axis)
+are always on and need no `[[tallies]]` entry; pencil edep, dose, fluence, LET (`let_t`, `let_d`, `let_d_eps`) and lookup tallies are accepted for ion + nuclear runs (S6a/S6b); lookup tables may use Z keys (`Z=6`, expanded before transport); the fluence spectrum is refused (rule `ion-nuclear-spectrum-unsupported`); an influence matrix of an ion + nuclear beamlet run is persisted (the composite and 16
+species slices).
+
 ## [[lookups]]
 
 User lookup tables are referenced by file, never embedded in the bundle.
@@ -310,6 +320,8 @@ User lookup tables are referenced by file, never embedded in the bundle.
 |---|---|---|---|
 | `file` | string | yes | JSON table file; a relative path resolves against the directory of the config file |
 | `sha256` | string | yes | sha256 of the file, mandatory |
+
+A species key of the table file may be a Z key (`Z=6`): it is expanded when the file is loaded to every species the run can produce from the source with that charge, the table holds the expanded per-species values, and the record `LookupTable.z_key_expansion` (`{"Z=6": [species...]}`) is derived from the file on every load and never written to the configuration [2026-12-02, V3-009 S6b-1].
 
 ## [output]
 
@@ -348,7 +360,7 @@ The table is `ionmc.contract.RECONCILIATION_TABLE`; each run records the outcome
 | `geometry-box` | `geometry` | derived `box-to-voxel` |
 | `geometry-voxel` | `geometry` | equal `equal` |
 | `scoring` | `scoring` | equal `equal` |
-| `stopping-model` | `physics.stopping_model`, `physics.stopping` | equal `equal`; derived `ls-variant-z1-default`; derived `user-object-id` |
+| `stopping-model` | `physics.stopping_model`, `physics.stopping` | equal `equal`; derived `ls-variant-z1-default`; derived `user-object-id`; derived `ion-nuclear-v2-default` (requested default id `bethe-ionmc-v1`, effective `bethe-ionmc-v2`, only for an ion + nuclear run) |
 | `stopping-identity` | `physics.nuclear`, `tallies` | derived `deuteron-and-water-row` |
 | `ls` | `physics.stopping.options.ls` | derived `ls-z1-off`; equal `equal` |
 | `physics-flags` | `physics.nuclear`, `physics.straggling`, `physics.multiple_scattering`, `physics.delta_electrons` | equal `equal` |

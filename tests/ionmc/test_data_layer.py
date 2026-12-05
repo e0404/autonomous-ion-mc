@@ -91,6 +91,57 @@ NUCLEAR_DATASETS = {
         12233,
         "exploratory",
     ),
+    "iaea-charge-radii-2024": (
+        "683d028dae93235376ddf7a345f736561ee7c0dba070091912c034bdf740eee6",
+        28869,
+        "construction",
+    ),
+    "exfor-o1044": (
+        "7e94d5a449e7eaebdfefdb355b2be3bbffef0c6490ee5e551eeb1e86671bf373",
+        12150,
+        "calibration",
+    ),
+    "exfor-o2435": (
+        "bc6580e87fa7ad2a5e218009f6b390c4724f2d4aa611ee49ff8d2f820d33c501",
+        7209,
+        "calibration",
+    ),
+    "exfor-o2441": (
+        "44b31396da342eb5c3575c106fd1604c2dd7338327706e24d33caf037be62b06",
+        28836,
+        "calibration",
+    ),
+    "tripathi-tp3621": (
+        "870b7012c754b4155cce8e3e284c80838bd4fa7a65394b66619351a85c9e88a4",
+        627072,
+        "construction",
+    ),
+    "tripathi-tp1999-209726": (
+        "033c6414848609e3717e50a83714c9175c3893cf9699f4423dc87757924582a8",
+        520218,
+        "construction",
+    ),
+    "nucfrg2-tp3533": (
+        "b92c992112ee72f9ad41ca3a2a89b6527bd9fc55d00ab6ad92ba61af95d99e49",
+        615422,
+        "construction",
+    ),
+    "toshito-2007-arxiv": (
+        "6433902a4b4f5fd11b2f952203200b570f15638646cb120b497a80d6ee375ded",
+        829158,
+        "calibration",
+    ),
+}
+# V3-009 S2a entries (decision 0047): the pinned URLs, by id (hashes: NUCLEAR_DATASETS)
+V3_009_URLS = {
+    "iaea-charge-radii-2024": "https://www-nds.iaea.org/radii/charge_radii.csv",
+    "exfor-o1044": "https://www-nds.iaea.org/nrdc/exfor-master/entry/o/o1044.txt",
+    "exfor-o2435": "https://www-nds.iaea.org/nrdc/exfor-master/entry/o/o2435.txt",
+    "exfor-o2441": "https://www-nds.iaea.org/nrdc/exfor-master/entry/o/o2441.txt",
+    "tripathi-tp3621": "https://ntrs.nasa.gov/api/citations/19970011098/downloads/19970011098.pdf",
+    "tripathi-tp1999-209726": "https://ntrs.nasa.gov/api/citations/20000004258/downloads/20000004258.pdf",
+    "nucfrg2-tp3533": "https://ntrs.nasa.gov/api/citations/19960003438/downloads/19960003438.pdf",
+    "toshito-2007-arxiv": "https://arxiv.org/pdf/nucl-ex/0703043",
 }
 
 
@@ -101,6 +152,8 @@ def test_registry_has_exactly_the_registered_datasets() -> None:
         "geant4-icru90-stopping-11.4.2",
         *NUCLEAR_DATASETS,
     }
+    for did, url in V3_009_URLS.items():
+        assert DATASETS[did].url == url
     for ds in DATASETS.values():
         assert ds.url.startswith("https://")
         assert len(ds.sha256) == 64
@@ -391,6 +444,8 @@ def test_nuclear_registry_entries_pinned() -> None:
         "ame2020",
         "exfor",
         "geant_val_json",
+        "charge_radii_csv",  # V3-009 S2a
+        "reference_pdf",  # V3-009 S2a
     }
     assert all(DATASETS[i].license.startswith("CC BY 4.0") for i in ("exfor-d0356", "exfor-c1862"))
     for ds in DATASETS.values():

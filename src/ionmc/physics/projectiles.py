@@ -64,6 +64,38 @@ ALPHA = Projectile("alpha", "He4", 2, 4, 3727.3794066)
 CARBON12 = _nucleus("carbon12", "C12", 6, 12, 12.0)
 OXYGEN16 = _nucleus("oxygen16", "O16", 8, 16, 15.99491461957)
 
+# V3-009 (decision 0047 section 8): fragment species appended to the registry, frozen from the
+# calibrated channel table's closed support with P_FLOOR = 1e-3 (validation/results/nuclear/v3-009/
+# species-support.json, driver species_support.py); atomic masses from AME2020 mass_1.mas20.txt
+# (sha256 e8599c6d7f724fac91934e59f1b9de8fb8f63e820f4b39456b790665ed2a3307), asserted against the
+# cached file by the data-gated tests. Not in PROJECTILES: they are never beam projectiles.
+FRAGMENT_PROJECTILES: tuple[Projectile, ...] = (
+    _nucleus("lithium6", "Li6", 3, 6, 6.01512288742),
+    _nucleus("lithium7", "Li7", 3, 7, 7.016003434259999),
+    _nucleus("lithium8", "Li8", 3, 8, 8.022486244),
+    _nucleus("lithium9", "Li9", 3, 9, 9.026790191),
+    _nucleus("beryllium7", "Be7", 4, 7, 7.016928714),
+    _nucleus("beryllium9", "Be9", 4, 9, 9.012183062),
+    _nucleus("beryllium10", "Be10", 4, 10, 10.013534691999999),
+    _nucleus("beryllium11", "Be11", 4, 11, 11.02166108),
+    _nucleus("beryllium12", "Be12", 4, 12, 12.026922082),
+    _nucleus("boron10", "B10", 5, 10, 10.012936862),
+    _nucleus("boron11", "B11", 5, 11, 11.009305165999999),
+    _nucleus("boron12", "B12", 5, 12, 12.014352638),
+    _nucleus("boron13", "B13", 5, 13, 13.017779981),
+    _nucleus("carbon10", "C10", 6, 10, 10.016853217),
+    _nucleus("carbon11", "C11", 6, 11, 11.011432596999999),
+    _nucleus("carbon13", "C13", 6, 13, 13.00335483534),
+    _nucleus("carbon14", "C14", 6, 14, 14.00324198862),
+    _nucleus("nitrogen12", "N12", 7, 12, 12.01861318),
+    _nucleus("nitrogen13", "N13", 7, 13, 13.005738608999998),
+    _nucleus("nitrogen14", "N14", 7, 14, 14.00307400425),
+    _nucleus("nitrogen15", "N15", 7, 15, 15.00010889827),
+    _nucleus("oxygen13", "O13", 8, 13, 13.024815435),
+    _nucleus("oxygen14", "O14", 8, 14, 14.008596705999999),
+    _nucleus("oxygen15", "O15", 8, 15, 15.003065635999999),
+)
+
 PROJECTILES: dict[str, Projectile] = {
     p.name: p for p in (PROTON, DEUTERON, TRITON, HELIUM3, ALPHA, CARBON12, OXYGEN16)
 }
