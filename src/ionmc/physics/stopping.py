@@ -469,8 +469,12 @@ def exact_loglog_range_increments(
     d = np.diff(ln_f)
     small = np.abs(d) < 1.0e-8
     safe = np.where(small, 1.0, d)
-    ratio = np.where(small, 1.0 + d * (0.5 + d / 6.0), np.expm1(safe) / safe)
-    return h * np.exp(ln_f[:-1]) * ratio
+    # platform-deterministic: numpy's SIMD exp/expm1 kernels differ by ULPs across CPU dispatch
+    # (AVX-512 SVML vs scalar), see CI run 47534624847; scalar libm is dispatch-independent.
+    expm1 = np.array([math.expm1(v) for v in safe.tolist()], dtype=np.float64)
+    exp_f = np.array([math.exp(v) for v in ln_f[:-1].tolist()], dtype=np.float64)
+    ratio = np.where(small, 1.0 + d * (0.5 + d / 6.0), expm1 / safe)
+    return h * exp_f * ratio
 
 
 def build_table(

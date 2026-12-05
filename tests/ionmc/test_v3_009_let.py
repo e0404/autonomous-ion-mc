@@ -834,14 +834,22 @@ def test_checked_merge_partials_end_to_end() -> None:
 
 
 def test_channel_merge_check_allocates_no_object_array() -> None:
+    """Distinct large int64 values (no small-int cache, which would hide per-element objects).
+    Measured peaks: chunked int64 implementation 17 MiB; the object-array implementation of
+    809e537 122 MiB (one 8 MiB int64 chunk set vs ~28 bytes plus an 8 byte slot per element and
+    temporaries). The 48 MiB threshold separates them; asserting also on the result."""
     import tracemalloc
 
     from ionmc.transport.run import channel_merge_overflows
 
     n = 10**6
-    parts = [_chan_part(h, 3, size=n) for h in range(3)]
+    parts = []
+    for h in range(3):
+        acc = (np.arange(n, dtype=np.int64) + 10**9 * (h + 1)).reshape(1, n)
+        parts.append(_chan_part(h, 0, size=n))
+        parts[-1].channel_acc[...] = acc
     tracemalloc.start()
     assert not channel_merge_overflows(parts)
     peak = tracemalloc.get_traced_memory()[1]
     tracemalloc.stop()
-    assert peak < 16 * 8 * (1 << 20)  # a few chunks of int64; an object array would be >= 24 MB
+    assert peak < 48 * (1 << 20), peak

@@ -411,6 +411,12 @@ C 200/300/400 4.77, O 150 4.77, O 250/300/400 2.38); the v2 bound alone (single 
 history accounts its path per (species, class), a child exceeding its own bound invalidates the result through the
 invalidating counter, and the partial merges of the accumulators are overflow-checked.
 
+[2026-12-05, S6b-1 fix 2: deterministic table path] The persisted transport-table path evaluates its transcendental
+functions (log, exp, log1p, expm1) element-wise with scalar libm instead of vectorised numpy, whose SIMD kernels
+(AVX-512 vs AVX2) differ at the ULP level between hosts and flipped LS/LS2 roundings on the CI runner (LET-3). The
+LET definitions are unchanged; the generating host's tables, the LET-3 fixture and the REG-1/REG-2 digests are
+bitwise unchanged; a source guard test keeps numpy transcendentals off that path.
+
 ### 12. Data registry and roles
 
 Builder `ionmc data build nuclear-ion` → `<cache>/derived/nuclear-ion-<id>.npz` + JSON sidecar; id = sha256 of the
@@ -603,6 +609,11 @@ Plan `validation/plans/v3-009-acceptance.md`: verification rows (P-*), construct
 conservation (CONS-*), contract (CAP-*), LET self-consistency (LET-*), regressions (REG-*), and TOPAS-graded rows
 (ATT, BUILD-Z, DIST, LAT-FRAG, THIN, TD-FULL-N and the O-* rows) on fresh blind cases behind a reviewed sample seal,
 each with a negative control that must fail.
+
+[2026-12-05, process finding (S6b-1 fix 2)] A cache-only pin (`tests/ionmc/test_nuclear_transport_config.py`,
+CAPABILITIES_SHA256) was stale since d4d68a7 because the test runs only with the data cache and was not in the LV rerun
+sets after S3b; it is now in the LV rerun set. Every test that skips without the cache must be part of the LV reruns
+of each step that can change its subject.
 
 ## Expected tradeoffs
 
