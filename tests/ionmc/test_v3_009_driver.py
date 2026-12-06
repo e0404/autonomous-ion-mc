@@ -82,6 +82,7 @@ def shards(tmp_path_factory: pytest.TempPathFactory):
     mp.setattr(DRV, "EVIDENCE_TABLE_ID", W.TABLE_ID)  # type: ignore[attr-defined]
     mp.setattr(DRV, "EVIDENCE_PHYSICS_EXTRA", EXTRA)
     mp.setattr(DRV, "git_state", lambda: (SHA, False))  # a clean tree at a fixed HEAD
+    mp.setattr(DRV, "_git_status", lambda untracked: [])  # (the real checks: see the seal tests)
     mp.setattr(DRV, "HOST_ENV_APPLIED_BEFORE_NUMPY", True)  # (the fresh-process test proves it)
     mp.setattr(DRV, "THREAD_PROBE", dict(DRV.FROZEN_THREAD_PROBE))  # (fresh-process test below)
     for k, v in DRV.HOST_ENV.items():  # the frozen host environment (restored by mp.undo())
@@ -191,7 +192,7 @@ def test_lineage_plan_and_frozen_config_mismatches_refused(
             _combine(shards, loaded)
     with monkeypatch.context() as mc:  # dirty current tree
         mc.setattr(DRV, "git_state", lambda: (SHA, True))
-        with pytest.raises(SystemExit, match="dirty"):
+        with pytest.raises(SystemExit, match="not clean"):
             _combine(shards, loaded)
     with pytest.raises(SystemExit, match="complete planned set|plan"):  # the frozen plan is default
         DRV.combine(loaded, True, run_ids=RUNS)
@@ -277,6 +278,7 @@ def fake(shards: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     heads: dict[str, bytes] = {DRV.TRUST_REL: trust}
     monkeypatch.setattr(DRV, "_git_show", lambda rel: heads[rel] if rel in heads else real(rel))
     monkeypatch.setattr(DRV, "ROOT", tmp_path)
+    monkeypatch.setattr(DRV, "_git_blob", lambda sha, rel: "b" * 40)
     pr = _prof(shards)
     plan = [*shards["plans"], pr["plan"]]
     _, _, r2 = DRV._host_modules()
@@ -463,7 +465,7 @@ def test_manifest_fail_closed(shards: dict, fake: object, monkeypatch: pytest.Mo
     sm.write_text(good)
     with monkeypatch.context() as mc:
         mc.setattr(DRV, "git_state", lambda: (SHA, True))
-        with pytest.raises(SystemExit, match="dirty"):
+        with pytest.raises(SystemExit, match="not clean"):
             _mf(fake)
     bigger = [*fake.plan[:2], {**fake.plan[0], "shard": 2, "seed": 20905998}, fake.plan[2]]  # type: ignore[attr-defined]
     with pytest.raises(SystemExit, match="missing"):  # a planned shard without a published partial
@@ -637,44 +639,101 @@ def test_fresh_process_applies_host_env_before_numpy() -> None:
     assert out["thread_probe"] == DRV.FROZEN_THREAD_PROBE  # method string, shape and 1 thread
 
 
-def test_seal_head_transition_s_to_t(fake: object, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Records signed at S; the seal runs at T (S an ancestor, only ledger / summaries / plans /
-    docs changed): accepted; any code change, a non-ancestor or a dirty T: refused."""
+def _seal(monkeypatch: pytest.MonkeyPatch, diff: object = (), ancestor: bool = True,
+          dirty: bool = False, tracked: tuple = (), untracked: tuple = (),
+          contract: object = ()) -> pytest.MonkeyPatch:  # fmt: skip
+    """Model HEAD = T after evidence at S with monkeypatched git helpers."""
+    m = monkeypatch
+    m.setattr(DRV, "git_state", lambda: ("e" * 40, dirty))
+    m.setattr(DRV, "_git_is_ancestor", lambda a, b: ancestor)
+    m.setattr(DRV, "_git_status", lambda u: [*tracked, *(f"?? {x}" for x in untracked)] if u
+              else list(tracked))  # fmt: skip
+    m.setattr(DRV, "_git_diff_status",
+              lambda a, b, paths=(): list(contract) if paths else list(diff))  # fmt: skip
+    return m
+
+
+R = DRV.RESULTS_REL
+
+
+def test_seal_head_transition_evidence_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    units = {"u1", "u2"}
+    ok = [("M", [DRV.LEDGER_REL]), ("A", [f"{R}summary-u1.json"]), ("M", [f"{R}summary-u2.json"]),
+          ("A", [f"{R}seal-manifest.json"]), ("A", [f"{R}prof1.json"])]  # fmt: skip
+    with monkeypatch.context() as mc:
+        _seal(mc, ok, untracked=("validation/generated/RUN-x/v3009/evidence/a.json",))
+        assert DRV.check_seal_head("a" * 40, "seal", units, False) == "e" * 40
+    bad = {
+        "plan edit": [("M", [DRV.PLAN_REL])],
+        "decision edit": [("M", [DRV.DECISION_REL])],
+        "docs edit": [("M", ["docs/a.md"])],
+        "readme edit": [("M", ["README.md"])],
+        "code edit": [("M", ["src/ionmc/x.py"])],
+        "test edit": [("M", ["tests/ionmc/test_v3_009_driver.py"])],
+        "driver edit": [("M", ["validation/scripts/nuclear/v3009_driver.py"])],
+        "unplanned summary": [("A", [f"{R}summary-other.json"])],
+        "other results": [("M", ["validation/results/transport/x.json"])],
+        "rename": [("R100", ["src/x.py", f"{R}summary-u1.json"])],
+        "copy": [("C100", ["src/x.py", f"{R}summary-u1.json"])],
+        "type change": [("T", [f"{R}summary-u1.json"])],
+        "no-renames form": [("D", ["src/x.py"]), ("A", [f"{R}summary-u1.json"])],
+    }
+    for what, diff in bad.items():
+        with monkeypatch.context() as mc:
+            _seal(mc, diff)
+            with pytest.raises(SystemExit, match="refused"):
+                DRV.check_seal_head("a" * 40, "seal", units, False)
+        assert what
+    with monkeypatch.context() as mc:  # the contract paths must show NO change at all
+        _seal(mc, ok, contract=[("M", ["validation/plans/x.md"])])
+        with pytest.raises(SystemExit, match="refused"):
+            DRV.check_seal_head("a" * 40, "seal", units, False)
+    with monkeypatch.context() as mc:  # rehearsal mode: only the ledger is committed
+        _seal(mc, [("A", [f"{R}summary-u1.json"])])
+        with pytest.raises(SystemExit, match="refused"):
+            DRV.check_seal_head("a" * 40, "seal", units, True)
+        _seal(mc, [("M", [DRV.LEDGER_REL])])
+        assert DRV.check_seal_head("a" * 40, "seal", units, True) == "e" * 40
+    with monkeypatch.context() as mc:
+        _seal(mc, ok, ancestor=False)
+        with pytest.raises(SystemExit, match="not an ancestor"):
+            DRV.check_seal_head("a" * 40, "seal", units, False)
+
+
+def test_seal_requires_whole_tree_clean(monkeypatch: pytest.MonkeyPatch) -> None:
+    cases = {
+        "dirty plan file": {"tracked": (" M validation/plans/v3-009-acceptance.md",)},
+        "dirty summary": {"tracked": (f" M {R}summary-u1.json",)},
+        "untracked src": {"untracked": ("src/ionmc/new.py",)},
+        "untracked results": {"untracked": (f"{R}summary-u1.json",)},
+        "dirty code (git_state)": {"dirty": True},
+    }
+    for what, kw in cases.items():
+        with monkeypatch.context() as mc:
+            _seal(mc, **kw)
+            with pytest.raises(SystemExit, match="not clean"):
+                DRV.check_seal_head("e" * 40, "seal", {"u1"}, False)
+        assert what
+    with monkeypatch.context() as mc:  # published outputs under validation/generated/ are fine
+        _seal(mc, untracked=("validation/generated/RUN-x/v3009/evidence/a.json",))
+        assert DRV.check_seal_head("e" * 40, "seal", {"u1"}, False) == "e" * 40
+
+
+def test_manifest_records_contract_blobs_and_seals_rehearsal_transition(
+    fake: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
     fake.build()  # type: ignore[attr-defined]
-    T = "e" * 40
-    allowed = [DRV.LEDGER_REL, "validation/results/nuclear/v3-009/summary-case3.json",
-               "validation/results/nuclear/v3-009/seal-manifest.json",
-               "validation/plans/v3-009-acceptance.md", "decisions/0047-x.md", "docs/a.md",
-               "README.md"]  # fmt: skip
-
-    def at(diff: list[str], ancestor: bool = True, dirty: bool = False) -> object:
-        mc = monkeypatch.context()
-        m = mc.__enter__()
-        m.setattr(DRV, "git_state", lambda: (T, dirty))
-        m.setattr(DRV, "_git_is_ancestor", lambda a, b: ancestor)
-        m.setattr(DRV, "_git_diff_names", lambda a, b: diff)
-        return mc
-
-    mc = at(allowed)
     man = _mf(fake)
-    assert man["evidence_sha"] == SHA and man["seal_sha"] == T
-    assert _cu(fake)["meta"]["run_ids"] == ["RUN-case3-s0", "RUN-case3-s1"]
-    mc.__exit__(None, None, None)
-    for what, kw in {
-        "code change": {"diff": [*allowed, "src/ionmc/x.py"]},
-        "driver change": {"diff": ["validation/scripts/nuclear/v3009_driver.py"]},
-        "verifier change": {"diff": ["infrastructure/validation/host_run_records.py"]},
-        "test change": {"diff": ["tests/ionmc/test_v3_009_driver.py"]},
-        "unlisted path": {"diff": ["validation/results/transport/x.json"]},
-        "not an ancestor": {"diff": allowed, "ancestor": False},
-        "dirty": {"diff": allowed, "dirty": True},
-    }.items():
-        mc = at(**kw)  # type: ignore[arg-type]
+    assert man["plan_blob"] == man["decision_blob"] == "b" * 40
+    assert man["evidence_sha"] == man["seal_sha"] == SHA
+    with monkeypatch.context() as mc:  # S -> T in rehearsal mode: only the ledger changed
+        _seal(mc, [("M", [DRV.LEDGER_REL])])
+        man = _mf(fake)
+        assert man["evidence_sha"] == SHA and man["seal_sha"] == "e" * 40
+        assert _cu(fake)["meta"]["run_ids"] == ["RUN-case3-s0", "RUN-case3-s1"]
+    with monkeypatch.context() as mc:
+        _seal(mc, [("M", [DRV.LEDGER_REL]), ("M", ["src/ionmc/x.py"])])
         with pytest.raises(SystemExit, match="refused"):
             _mf(fake)
         with pytest.raises(SystemExit, match="refused"):
             _cu(fake)
-        mc.__exit__(None, None, None)
-        assert what
-    man = _mf(fake)  # S == H (the fixture default): accepted
-    assert man["evidence_sha"] == man["seal_sha"] == SHA

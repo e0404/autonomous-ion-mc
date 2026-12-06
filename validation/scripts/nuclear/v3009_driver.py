@@ -557,16 +557,10 @@ def planned_unit(unit: str, rehearsal: bool) -> list[dict[str, Any]]:
     return ps
 
 
-CODE_PREFIXES = ("src/", "validation/scripts/", "infrastructure/", "tests/ionmc/")
-ALLOWED_POST_EVIDENCE_PATHS = (
-    LEDGER_REL,
-    "validation/results/nuclear/v3-009/summary-*.json",
-    "validation/results/nuclear/v3-009/seal-manifest*.json",
-    "validation/results/nuclear/v3-009/prof1*.json",
-    "validation/results/nuclear/v3-009/README.md",
-    "README.md",
-)
-ALLOWED_POST_EVIDENCE_PREFIXES = ("validation/plans/", "decisions/", "docs/")
+CONTRACT_PATHS = ("validation/plans", "decisions", "docs", "README.md")
+PLAN_REL = "validation/plans/v3-009-acceptance.md"
+DECISION_REL = "decisions/0047-ion-nuclear-fragmentation.md"
+RESULTS_REL = "validation/results/nuclear/v3-009/"
 
 
 def _git_is_ancestor(a: str, b: str) -> bool:
@@ -574,47 +568,90 @@ def _git_is_ancestor(a: str, b: str) -> bool:
                           capture_output=True, check=False).returncode == 0  # fmt: skip
 
 
-def _git_diff_names(a: str, b: str) -> list[str]:
-    r = subprocess.run(["git", "diff", "--name-only", a, b], cwd=ROOT, capture_output=True,
-                       text=True, check=False)  # fmt: skip
+def _git_diff_status(a: str, b: str, paths: tuple[str, ...] = ()) -> list[tuple[str, list[str]]]:
+    """``git diff --no-renames --name-status a b`` as (status, [paths]) (no rename detection:
+    a rename is a D plus an A)."""
+    cmd = ["git", "diff", "--no-renames", "--name-status", a, b]
+    if paths:
+        cmd += ["--", *paths]
+    r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, check=False)
     if r.returncode != 0:
         raise SystemExit(f"refused: git diff {a[:12]} {b[:12]} failed")
-    return [n for n in r.stdout.splitlines() if n]
+    out = []
+    for line in r.stdout.splitlines():
+        if line:
+            st, *ps = line.split("\t")
+            out.append((st, ps))
+    return out
 
 
-def _allowed_post_evidence(name: str) -> bool:
-    import fnmatch
+def _git_status(untracked: bool) -> list[str]:
+    """``git status --porcelain`` lines: tracked changes only, or everything not ignored."""
+    flag = "--untracked-files=all" if untracked else "--untracked-files=no"
+    r = subprocess.run(["git", "status", "--porcelain", flag], cwd=ROOT, capture_output=True,
+                       text=True, check=False)  # fmt: skip
+    if r.returncode != 0:
+        raise SystemExit("refused: git status failed")
+    return [ln for ln in r.stdout.splitlines() if ln]
 
-    if name.startswith(CODE_PREFIXES):
-        return False
-    return (any(fnmatch.fnmatchcase(name, pat) for pat in ALLOWED_POST_EVIDENCE_PATHS)
-            or name.startswith(ALLOWED_POST_EVIDENCE_PREFIXES))  # fmt: skip
+
+def _git_blob(sha: str, rel: str) -> str:
+    r = subprocess.run(["git", "rev-parse", f"{sha}:{rel}"], cwd=ROOT, capture_output=True,
+                       text=True, check=False)  # fmt: skip
+    if r.returncode != 0:
+        raise SystemExit(f"refused: {rel} does not exist at {sha[:12]}")
+    return r.stdout.strip()
 
 
-def check_seal_head(evidence_sha: str, what: str) -> str:
-    """The current tree must be clean; its HEAD H must be the evidence sha S itself, or S must be
-    an ancestor of H with ``git diff --name-only S H`` inside the allowed post-evidence paths (so
-    src/, validation/scripts/, infrastructure/ and tests/ionmc/ are byte-identical).  Returns H."""
+def _allowed_post_evidence(name: str, units: set[str], rehearsal: bool) -> bool:
+    """Exactly the machine-generated artifacts: the ledger; in evidence mode the summaries of the
+    planned units, the seal manifest and PROF-1 (rehearsal summaries / manifest live in
+    ``.ionmc-cache`` and are never committed)."""
+    ok = {LEDGER_REL}
+    if not rehearsal:
+        ok |= {f"{RESULTS_REL}summary-{u}.json" for u in units}
+        ok |= {f"{RESULTS_REL}seal-manifest.json", f"{RESULTS_REL}prof1.json"}
+    return name in ok
+
+
+def check_seal_head(evidence_sha: str, what: str, units: set[str] | None = None,
+                    rehearsal: bool = False) -> str:  # fmt: skip
+    """Sealing needs the WHOLE tracked tree clean and no untracked file outside
+    ``validation/generated/``; HEAD H must be the evidence sha S, or S an ancestor of H with
+    ``git diff --no-renames --name-status S H`` limited to A / M / D of the allowed generated
+    artifacts and the scientific contract (plans, decisions, docs, README) untouched.  Returns H."""
     head, dirty = git_state()
-    if dirty:
-        raise SystemExit(f"{what} refused: the current tree is dirty")
+    tracked = _git_status(False)
+    untracked = [ln[3:] for ln in _git_status(True) if ln.startswith("?? ")]
+    stray = [q for q in untracked if not q.startswith("validation/generated/")]
+    if dirty or tracked or stray:
+        raise SystemExit(f"{what} refused: the tree is not clean "
+                         f"({(tracked + stray)[:5] or 'code paths'})")  # fmt: skip
     if evidence_sha != head:
         if not _git_is_ancestor(evidence_sha, head):
             raise SystemExit(f"{what} refused: the evidence sha {evidence_sha[:12]} is not an "
                              f"ancestor of HEAD {head[:12]}")  # fmt: skip
-        bad = [n for n in _git_diff_names(evidence_sha, head) if not _allowed_post_evidence(n)]
-        if bad:
-            raise SystemExit(f"{what} refused: HEAD differs from the evidence sha in {bad[:5]}")
+        if units is None:
+            units = {p["unit"] for p in (rehearsal_plan() if rehearsal else shard_plan())}
+        bad = []
+        for st, paths in _git_diff_status(evidence_sha, head):
+            if st not in ("A", "M", "D") or not all(
+                _allowed_post_evidence(q, units, rehearsal) for q in paths
+            ):
+                bad.append(f"{st} {' '.join(paths)}")
+        if bad or _git_diff_status(evidence_sha, head, CONTRACT_PATHS):
+            raise SystemExit(f"{what} refused: HEAD differs from the evidence sha outside the "
+                             f"allowed generated artifacts: {bad[:5]}")  # fmt: skip
     return head
 
 
-def check_clean_head(recs: list[dict[str, Any]], what: str) -> str:
+def check_clean_head(recs: list[dict[str, Any]], what: str, rehearsal: bool = False) -> str:
     """Every record carries the same clean evidence sha S; returns S after ``check_seal_head``."""
     shas = {r.get("code_sha") for r in recs}
     if len(shas) != 1 or any(r.get("dirty") for r in recs) or None in shas:
         raise SystemExit(f"{what} refused: the records differ in code sha / dirty flag")
     sha = next(iter(shas))
-    check_seal_head(sha, what)
+    check_seal_head(sha, what, {r["plan"]["unit"] for r in recs}, rehearsal)
     return sha  # type: ignore[no-any-return]
 
 
@@ -721,7 +758,8 @@ def combine_unit(unit: str, rehearsal: bool = False, generated: Path | None = No
     host_records = host_records if host_records is not None else host_records_dir()
     unit_plan = (planned or planned_unit)(unit, rehearsal)
     sha = claimed_evidence_sha(unit_plan, rehearsal, generated)
-    check_seal_head(sha, "combine")
+    gl = {p["unit"] for p in (rehearsal_plan() if rehearsal else shard_plan())} | {unit}
+    check_seal_head(sha, "combine", gl, rehearsal)
     loaded, run_ids = [], {}
     for p in unit_plan:
         rec, part, rid, _ = load_shard(p, rehearsal, generated, host_records, sha)
@@ -768,7 +806,7 @@ def combine(loaded: list[tuple[dict[str, Any], Any]], rehearsal: bool = False,
             )
         if r["effective_control"] != r["plan"]["control"]:
             raise SystemExit("combine refused: effective control differs from the plan's control")
-    check_clean_head(recs, "combine")
+    check_clean_head(recs, "combine", rehearsal)
     for k in ("table_id", "table_request", "code_sha", "eff_digest", "dirty", "physics_extra"):
         if any(r.get(k) != recs[0].get(k) for r in recs):
             raise SystemExit(f"combine refused: shards differ in {k}")
@@ -895,8 +933,9 @@ REHEARSAL_STEPS = (
     "prof1 --rehearsal (the planned workload; seed of the last entry)",
     "ledger-bind --rehearsal (at the evidence sha S: verifies the runs, writes the ledger and "
     "the summaries; commit -> T)",
-    "manifest --rehearsal (at T: clean, S an ancestor of T, only ledger / summaries / plans / "
-    "docs changed since S; the manifest records evidence_sha = S and seal_sha = T; commit it)",
+    "manifest --rehearsal (at T: whole tree clean, S an ancestor of T, only the ledger (and, in "
+    "evidence mode, the planned summaries, seal manifest and prof1.json) changed since S; plans, "
+    "decisions and docs untouched; records evidence_sha = S, seal_sha = T; commit it)",
     "project --rehearsal-summaries summary-*.json",
 )
 PROF1_KEYS = ("plan", "seed", "n", "code_sha", "dirty", "table_request", "table_id", "eff_digest",
@@ -1012,7 +1051,7 @@ def make_manifest(
     shards = [p for p in plan if p["unit"] != "prof1"]
     prof = [p for p in plan if p["unit"] == "prof1"]
     sha = claimed_evidence_sha(plan, rehearsal, generated)  # S; the signed records must agree
-    seal_sha = check_seal_head(sha, "manifest")  # H
+    seal_sha = check_seal_head(sha, "manifest", {p["unit"] for p in shards}, rehearsal)  # H
     digests: dict[str, tuple[str, str | None]] = {}
 
     def expect(p: dict[str, Any]) -> tuple[str, str | None]:
@@ -1108,6 +1147,8 @@ def make_manifest(
         "code_sha": sha,
         "evidence_sha": sha,
         "seal_sha": seal_sha,
+        "plan_blob": _git_blob(sha, PLAN_REL),
+        "decision_blob": _git_blob(sha, DECISION_REL),
         "dirty": False,
         "table_id": next(iter(tids)) if tids else None,
         "table_request": EVIDENCE_TABLE_ID,
@@ -1171,11 +1212,20 @@ def main(argv: list[str]) -> int:
                           "thread_probe": THREAD_PROBE}))  # fmt: skip
     elif a.cmd == "ledger-bind":
         doc = ledger_bind(a.rehearsal, generated=a.generated, host_records=a.host_records)
+        units = sorted({p["unit"] for p in (rehearsal_plan() if a.rehearsal else shard_plan())
+                        if p["unit"] != "prof1"})  # fmt: skip
+        # all summaries first (each combine needs a clean tree), then write the files
+        sums = {u: summarise(combine_unit(u, a.rehearsal, a.generated, a.host_records))
+                for u in units}  # fmt: skip
         (ROOT / LEDGER_REL).write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
         print(ROOT / LEDGER_REL)
-        for u in sorted({p["unit"] for p in (rehearsal_plan() if a.rehearsal else shard_plan())
-                         if p["unit"] != "prof1"}):  # fmt: skip
-            print(write_summary(u, a.rehearsal, a.generated, a.host_records))
+        out_dir = summary_dir(a.rehearsal)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        for u, sm in sums.items():
+            (out_dir / f"summary-{u}.json").write_text(
+                json.dumps(sm, indent=1, default=float) + "\n"
+            )
+            print(out_dir / f"summary-{u}.json")
     elif a.cmd == "plan":
         print(json.dumps({"evidence": shard_plan(), "rehearsal": rehearsal_plan()}, indent=1))
     elif a.cmd == "ledger":
