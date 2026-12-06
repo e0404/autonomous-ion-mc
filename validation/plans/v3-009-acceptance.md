@@ -1159,5 +1159,16 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   runs. Workflow convention: host runs produce the partials; combine and manifest run locally at the same clean HEAD
   after `materialize_host_run_records` (S7 row and S7a execution record aligned by dated notes). (logged runs
   s7a-fix5: counts pending)
+- 2026-12-06 (S7a fix 6, review REVIEW-a500a5abe40940dc9497d0820c98759b on 6b4bd38b; fix 5 accepted in substance;
+  three findings): (1) the argv of the signed host-run record was not checked. Fixed: the seal requires the argv to
+  equal the canonical shard / PROF-1 invocation (`expected_argv`). (2) The summaries were locally writable and only
+  lineage-checked. Fixed: the manifest recomputes every summary from the verified partials and requires the complete
+  canonical document to match, with valid = True. (3) The clean-HEAD check excluded the verification infrastructure.
+  Fixed: the dirty check covers `src`, `validation/scripts`, `infrastructure` and `tests/ionmc`; the trust map is
+  read from the HEAD blob; the attestation, host-record and published-manifest modules must equal their HEAD blobs
+  before import. The driver bootstraps the frozen host environment itself (`HOST_ENV`: cache dir
+  `.ionmc-cache/ionmc-data`, `IONMC_REQUIRE_DATA=1`, `IONMC_SINGLE_PROCESS=1`, single-threaded BLAS; `src` on
+  `sys.path`) for the shard and prof1 subcommands, persists it in every record, and combine/manifest require it, so
+  the canonical argv is self-sufficient. (logged runs s7a-fix6: counts pending)
 
 Not a clinical claim.

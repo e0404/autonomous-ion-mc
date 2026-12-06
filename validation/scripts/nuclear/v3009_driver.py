@@ -14,6 +14,7 @@ import cProfile
 import hashlib
 import io
 import json
+import os
 import pstats
 import subprocess
 import sys
@@ -216,12 +217,89 @@ rows ``[j B_s, (j + 1) B_s)`` of a combined run, the history ranges are rebased 
 ``_assemble`` exactly as a single run: every ratio is formed once from the summed integers."""
 
 
+DIRTY_PATHS = ("src", "validation/scripts", "infrastructure", "tests/ionmc")
+TRUST_REL = "infrastructure/keys/trusted_attestation_keys.json"
+VERIFIER_RELS = (
+    "infrastructure/experiment_v3/attest.py",
+    "infrastructure/validation/host_run_records.py",
+    "validation/scripts/ion_em/r2_io.py",
+)
+HOST_PYTHON = (
+    "python"  # the interpreter element of run_host_validation argv (host-records convention)
+)
+DRIVER_REL = "validation/scripts/nuclear/v3009_driver.py"
+
+
+HOST_ENV: dict[str, str] = {
+    "IONMC_CACHE_DIR": ".ionmc-cache/ionmc-data",  # relative to the worktree root
+    "IONMC_REQUIRE_DATA": "1",
+    "IONMC_SINGLE_PROCESS": "1",
+    "OMP_NUM_THREADS": "1",
+    "OPENBLAS_NUM_THREADS": "1",
+    "MKL_NUM_THREADS": "1",
+    "NUMEXPR_NUM_THREADS": "1",
+}
+"""The frozen host environment of a shard / PROF-1 run (the host sandbox has no shell and no venv
+activation, so the driver sets it itself); the cache dir is relative so records are
+location-independent.  Persisted as ``host_env`` and required equal by combine and the seal."""
+
+
+def apply_host_env() -> None:
+    """Set every ``HOST_ENV`` key unconditionally (the cache dir under ``ROOT``)."""
+    for k, v in HOST_ENV.items():
+        os.environ[k] = str(ROOT / v) if k == "IONMC_CACHE_DIR" else v
+
+
+def observed_host_env() -> dict[str, str | None]:
+    """The environment the process actually runs with, in the relative form of ``HOST_ENV``."""
+    out: dict[str, str | None] = {}
+    for k in HOST_ENV:
+        v = os.environ.get(k)
+        if k == "IONMC_CACHE_DIR" and v is not None:
+            try:
+                v = Path(v).relative_to(ROOT).as_posix()
+            except ValueError:
+                pass
+        out[k] = v
+    return out
+
+
+def expected_argv(entry: dict[str, Any], rehearsal: bool) -> list[str]:
+    """The canonical host invocation of a planned shard or of PROF-1 (signed in the run record)."""
+    if entry["unit"] == "prof1":
+        a = [HOST_PYTHON, DRIVER_REL, "prof1"]
+    else:
+        a = [HOST_PYTHON, DRIVER_REL, "shard", "--unit", entry["unit"], "--shard",
+             str(entry["shard"])]  # fmt: skip
+    return a + (["--rehearsal"] if rehearsal else [])
+
+
+def _git_show(rel: str) -> bytes:
+    """The bytes of ``rel`` at HEAD (never the worktree file)."""
+    r = subprocess.run(["git", "show", f"HEAD:{rel}"], cwd=REPO_ROOT, capture_output=True,
+                       check=False)  # fmt: skip
+    if r.returncode != 0:
+        raise SystemExit(f"refused: {rel} is not readable at HEAD")
+    return r.stdout
+
+
+def pinned_trust() -> dict[str, dict[str, str]]:
+    """The trust map of the committed trust file at HEAD, and the check that the verifier modules
+    on disk equal their HEAD blobs (so the verification is not run by edited code)."""
+    for rel in VERIFIER_RELS:
+        if (REPO_ROOT / rel).read_bytes() != _git_show(rel):
+            raise SystemExit(f"refused: verifier module {rel} differs from its HEAD blob")
+    data = json.loads(_git_show(TRUST_REL))
+    return {sg: {e["key_id"]: e["public_key"] for e in ents} for sg, ents in data.items()}
+
+
 def git_state() -> tuple[str, bool]:
-    """``(HEAD sha, dirty)``; dirty = uncommitted changes under src/ or validation/scripts/."""
+    """``(HEAD sha, dirty)``; dirty = uncommitted changes under the code, the driver and the
+    verification infrastructure (``DIRTY_PATHS``)."""
     sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True,
                          check=False).stdout.strip()  # fmt: skip
     st = subprocess.run(
-        ["git", "status", "--porcelain", "--", "src", "validation/scripts"],
+        ["git", "status", "--porcelain", "--", *DIRTY_PATHS],
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -329,7 +407,7 @@ def run_shard(p: dict[str, Any], *, _unplanned_table: str | None = None,
         "accounting": _accounting(res), "table_request": table_id,
         "table_id": _loaded_table_id(eff), "eff_digest": eff_digest(eff),
         "code_sha": git_state()[0], "dirty": git_state()[1],
-        "physics_extra": physics_extra,
+        "physics_extra": physics_extra, "host_env": observed_host_env(),
         "effective_control": (res.effective_config.summary().get("nuclear") or {}).get(
             "nuclear_control", "none"),
     }  # fmt: skip
@@ -350,10 +428,6 @@ def generated_dir() -> Path:
 
 def host_records_dir() -> Path:
     return ROOT / ".ionmc-cache" / "host-run-records"
-
-
-def trust_path() -> Path:
-    return ROOT / "infrastructure" / "keys" / "trusted_attestation_keys.json"
 
 
 def partial_dir(rehearsal: bool) -> Path:
@@ -459,10 +533,11 @@ def discover(generated: Path, rehearsal: bool, name: str) -> tuple[Path, str]:
     return hits[0], hits[0].relative_to(generated).parts[0]
 
 
-def verify_host_run(rid: str, generated: Path, host_records: Path, sha: str
-                    ) -> tuple[dict[str, str], str]:  # fmt: skip
+def verify_host_run(rid: str, generated: Path, host_records: Path, sha: str,
+                    argv: list[str]) -> tuple[dict[str, str], str]:  # fmt: skip
     """The signed host-run record of ``rid`` against the committed trust file and the published
     outputs; returns (published manifest files, sha256 of the record file)."""
+    trust = pinned_trust()  # also pins the verifier modules to HEAD, before they are imported
     attest, hrr, r2_io = _host_modules()
     f = host_records / f"{rid}.json"
     if not f.is_file():
@@ -472,11 +547,13 @@ def verify_host_run(rid: str, generated: Path, host_records: Path, sha: str
         digest, files = r2_io.published_manifest(generated.parent.parent, rid)
     except Exception as exc:  # noqa: BLE001  (RecordError of the reproducer)
         raise SystemExit(f"refused: published outputs of {rid} unreadable: {exc}") from exc
-    trust = attest.load_trusted(trust_path())
+    del attest
     status, why = hrr.verify_run_record(rec, "V3-009", sha, rid, trust,
                                         expected_output_manifest_sha256=digest)  # fmt: skip
     if status != "verified":
         raise SystemExit(f"refused: host-run record {rid} is {status}: {why}")
+    if rec.get("argv") != argv:
+        raise SystemExit(f"refused: host run {rid} did not execute the planned command {argv}")
     ok = (rec.get("sha_after") == sha and rec.get("succeeded") is True
           and rec.get("exit_code") == 0 and rec.get("timed_out") is False
           and rec.get("dirty_before") is False and rec.get("dirty_after") is False
@@ -487,14 +564,14 @@ def verify_host_run(rid: str, generated: Path, host_records: Path, sha: str
 
 
 def bind_artifacts(items: list[tuple[Path, str]], rehearsal: bool, generated: Path,
-                   host_records: Path, sha: str) -> dict[str, str]:  # fmt: skip
+                   host_records: Path, sha: str, argv: list[str]) -> dict[str, str]:  # fmt: skip
     """Every artifact's bytes equal its published-manifest entry of a verified signed run;
     returns {RUN id: sha256 of its record file}."""
     out: dict[str, str] = {}
     cache: dict[str, dict[str, str]] = {}
     for path, rid in items:
         if rid not in cache:
-            cache[rid], out[rid] = verify_host_run(rid, generated, host_records, sha)
+            cache[rid], out[rid] = verify_host_run(rid, generated, host_records, sha, argv)
         key = f"validation/generated/v3009/{_mode(rehearsal)}/{path.name}"
         if cache[rid].get(key) != _sha(path):
             raise SystemExit(f"refused: {path.name} differs from the published manifest of {rid}")
@@ -511,7 +588,9 @@ def load_shard(p: dict[str, Any], rehearsal: bool, generated: Path, host_records
     pp, rid2 = discover(generated, rehearsal, pkl_name)
     if rid2 != rid:
         raise SystemExit(f"refused: {jp.name} and {pkl_name} come from different runs")
-    recs = bind_artifacts([(jp, rid), (pp, rid)], rehearsal, generated, host_records, sha)
+    recs = bind_artifacts(
+        [(jp, rid), (pp, rid)], rehearsal, generated, host_records, sha, expected_argv(p, rehearsal)
+    )
     rec, part = load_partial(jp)
     return rec, part, rid, recs
 
@@ -556,9 +635,9 @@ def combine(loaded: list[tuple[dict[str, Any], Any]], rehearsal: bool = False,
     ):
         raise SystemExit("combine refused: the partials are not bound to signed host runs")
     if any(r["table_request"] != EVIDENCE_TABLE_ID or r["physics_extra"] != EVIDENCE_PHYSICS_EXTRA
-           for r in recs):  # fmt: skip
-        raise SystemExit("combine refused: table request / physics options are not the frozen "
-                         "evidence configuration")  # fmt: skip
+           or r.get("host_env") != HOST_ENV for r in recs):  # fmt: skip
+        raise SystemExit("combine refused: table request / physics options / host environment are "
+                         "not the frozen evidence configuration")  # fmt: skip
     want = planned(recs[0]["plan"]["unit"], rehearsal)
     if sorted(r["plan"]["shard"] for r in recs) != [p["shard"] for p in want]:
         raise SystemExit(f"combine refused: the shard set is not the complete planned set "
@@ -701,7 +780,7 @@ REHEARSAL_STEPS = (
     "project --rehearsal-summaries summary-*.json",
 )
 PROF1_KEYS = ("plan", "seed", "n", "code_sha", "dirty", "table_request", "table_id", "eff_digest",
-              "physics_extra", "wall_s", "hist_per_s", "total_s",
+              "physics_extra", "host_env", "wall_s", "hist_per_s", "total_s",
               "top25_cumulative")  # fmt: skip
 
 
@@ -710,14 +789,23 @@ def prof1_record(rec: dict[str, Any], rows: list[dict[str, Any]], total_s: float
     """``prof1.json``: the planned entry and the full lineage of the profiled run plus the
     measured fields."""
     out = {k: rec[k] for k in ("plan", "code_sha", "dirty", "table_request", "table_id",
-                               "eff_digest", "physics_extra", "wall_s",
+                               "eff_digest", "physics_extra", "host_env", "wall_s",
                                "hist_per_s")}  # fmt: skip
     out.update(seed=rec["plan"]["seed"], n=rec["plan"]["n"], unit="O 400 main-run tallies",
                total_s=total_s, top25_cumulative=rows, phase_tottime_s_of_top25=phases)  # fmt: skip
     return out
 
 
-LINEAGE_KEYS = ("table_id", "code_sha", "eff_digest", "dirty", "plan", "pkl", "pkl_sha256")
+LINEAGE_KEYS = (
+    "table_id",
+    "code_sha",
+    "eff_digest",
+    "dirty",
+    "plan",
+    "pkl",
+    "pkl_sha256",
+    "host_env",
+)
 
 
 def make_manifest(
@@ -763,12 +851,14 @@ def make_manifest(
         dg, tid = expect(p)
         if (r.get("table_request") != EVIDENCE_TABLE_ID
                 or r.get("physics_extra") != EVIDENCE_PHYSICS_EXTRA
+                or r.get("host_env") != HOST_ENV
                 or r.get("eff_digest") != dg or r.get("table_id") != tid):  # fmt: skip
             raise SystemExit(f"manifest refused: {what} differs from the recomputed frozen "
                              "evidence configuration (table / physics options / effective "
                              "configuration)")  # fmt: skip
 
     recs: dict[tuple[str, int], dict[str, Any]] = {}
+    parts: dict[tuple[str, int], Any] = {}
     files: dict[str, Path] = {}
     run_ids: dict[str, str] = {}
     host: dict[str, str] = {}
@@ -780,6 +870,7 @@ def make_manifest(
                              "differs from the planned shard")  # fmt: skip
         bound(f"{name}.json", rec, p)
         recs[(p["unit"], p["shard"])] = rec
+        parts[(p["unit"], p["shard"])] = _part
         run_ids[name] = rid
         host.update(rsha)
         files[f"{rid}/{name}.json"] = generated / rid / "v3009" / _mode(rehearsal) / f"{name}.json"
@@ -795,21 +886,33 @@ def make_manifest(
         if not f.is_file():
             raise SystemExit(f"manifest refused: missing summary {f.name}")
         sm = json.loads(f.read_text())
-        ur = [recs[(u, p["shard"])] for p in sorted((q for q in shards if q["unit"] == u),
-                                                   key=lambda q: q["shard"])]  # fmt: skip
-        want = {r["pkl"]: r["pkl_sha256"] for r in ur}
-        if (sm.get("input_partial_digests") != want
-                or sm.get("seeds") != [r["plan"]["seed"] for r in ur]
-                or any(sm.get(k) != ur[0][k] for k in ("table_id", "code_sha", "eff_digest"))
-                or sm.get("run_ids") != [run_ids[f"{u}-s{r['plan']['shard']}"] for r in ur]
-                or "valid" not in sm):  # fmt: skip
-            raise SystemExit(f"manifest refused: summary {f.name} is stale or disagrees with its "
-                             "partials")  # fmt: skip
+        ids = {q["shard"]: run_ids[f"{u}-s{q['shard']}"] for q in shards if q["unit"] == u}
+        comb = combine(
+            [(recs[(u, q)], parts[(u, q)]) for q in sorted(ids)], rehearsal,
+            lambda unit, _r: sorted((q for q in shards if q["unit"] == unit),
+                                    key=lambda q: q["shard"]), ids)  # fmt: skip
+        canon = lambda d: json.dumps(d, sort_keys=True, default=float)  # noqa: E731
+        sm_new = summarise(comb)
+        if sm_new.get("valid") is not True or sm.get("valid") is not True:
+            raise SystemExit(f"manifest refused: unit {u} is not valid (the seal carries no "
+                             "invalid evidence)")  # fmt: skip
+        if canon(sm) != canon(sm_new):
+            raise SystemExit(f"manifest refused: summary {f.name} differs from the summary "
+                             "recomputed from the verified partials")  # fmt: skip
         files[f"summary/{f.name}"] = f
     seeds = [r["plan"]["seed"] for r in recs.values()]
     if prof:
         pp, rid = discover(generated, rehearsal, "prof1.json")
-        host.update(bind_artifacts([(pp, rid)], rehearsal, generated, host_records, sha))
+        host.update(
+            bind_artifacts(
+                [(pp, rid)],
+                rehearsal,
+                generated,
+                host_records,
+                sha,
+                expected_argv(prof[0], rehearsal),
+            )
+        )
         pj = json.loads(pp.read_text())
         if (any(k not in pj for k in PROF1_KEYS) or pj["plan"] != prof[0]
                 or pj["seed"] != prof[0]["seed"] or pj["n"] != prof[0]["n"]
@@ -852,6 +955,12 @@ def main(argv: list[str]) -> int:
     pj.add_argument("--rehearsal-summaries", nargs="+", required=True)
     pj.add_argument("--cap-h", type=float, default=16.0)
     a = ap.parse_args(argv)
+    src = str(REPO_ROOT / "src")  # before any ionmc import (the ionmc imports are in functions)
+    if src in sys.path:
+        sys.path.remove(src)
+    sys.path.insert(0, src)
+    if a.cmd in ("shard", "prof1"):
+        apply_host_env()
     if a.cmd == "plan":
         print(json.dumps({"evidence": shard_plan(), "rehearsal": rehearsal_plan()}, indent=1))
     elif a.cmd == "ledger":

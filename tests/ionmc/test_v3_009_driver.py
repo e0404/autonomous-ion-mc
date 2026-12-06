@@ -82,6 +82,8 @@ def shards(tmp_path_factory: pytest.TempPathFactory):
     mp.setattr(DRV, "EVIDENCE_TABLE_ID", W.TABLE_ID)  # type: ignore[attr-defined]
     mp.setattr(DRV, "EVIDENCE_PHYSICS_EXTRA", EXTRA)
     mp.setattr(DRV, "git_state", lambda: (SHA, False))  # a clean tree at a fixed HEAD
+    for k, v in DRV.HOST_ENV.items():  # the frozen host environment (restored by mp.undo())
+        mp.setenv(k, str(DRV.ROOT / v) if k == "IONMC_CACHE_DIR" else v)
     out: dict = {"W": W, "plans": _plans()}
     for tag, kw in (("good", {}), ("wrong", {"_unplanned_physics": WRONG_EXTRA})):
         stage = tmp_path_factory.mktemp(f"stage-{tag}")
@@ -157,6 +159,7 @@ def test_lineage_plan_and_frozen_config_mismatches_refused(
         "physics_extra": with1(physics_extra={"multiple_scattering": True}),
         "table request": with1(table_request="another-table"),
         "code": with1(code_sha="0" * 40),
+        "host env": with1(host_env={**DRV.HOST_ENV, "IONMC_SINGLE_PROCESS": "0"}),
     }
     for what, bad in cases.items():
         with pytest.raises(SystemExit, match="refused"):
@@ -250,58 +253,72 @@ def _prof(shards: dict) -> dict:
     return {"plan": prof, "doc": DRV.prof1_record(rec, [], 1.0, {})}
 
 
+def _rid(entry: dict) -> str:
+    return "RUN-prof1" if entry["unit"] == "prof1" else f"RUN-{entry['unit']}-s{entry['shard']}"
+
+
 @pytest.fixture
 def fake(shards: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """Build a fake worktree with published outputs and signed host-run records."""
+    """A fake worktree with one published, signed host run per planned artifact."""
     from infrastructure.experiment_v3 import attest
 
-    key = attest.generate_keypair()
-    (tmp_path / "trust.json").write_text(json.dumps(
+    key, other = attest.generate_keypair(), attest.generate_keypair()
+    trust = json.dumps(
         {"host-runner": [{"key_id": key.key_id, "public_key": key.public_key.hex()}]}
-    ))  # fmt: skip
+    ).encode()  # the trust file AT HEAD (the worktree copy is never read)
+    real = DRV._git_show
+    monkeypatch.setattr(DRV, "_git_show", lambda rel: trust if rel == DRV.TRUST_REL else real(rel))
     monkeypatch.setattr(DRV, "ROOT", tmp_path)
-    monkeypatch.setattr(DRV, "trust_path", lambda: tmp_path / "trust.json")
     pr = _prof(shards)
     plan = [*shards["plans"], pr["plan"]]
     _, _, r2 = DRV._host_modules()
 
-    def build(runs: tuple = ("RUN-A",), prof_doc: dict | None = None, sign: bool = True,
-              **over: object) -> Path:  # fmt: skip
+    def build(prof_doc: dict | None = None, sign: bool = True, dup: bool = False,
+              argv_for: object = None, stage: list | None = None, summary: bool = True,
+              signer: object = None, **over: object) -> Path:  # fmt: skip
         import shutil
 
-        gen, hr = (
-            tmp_path / "validation" / "generated",
-            tmp_path / ".ionmc-cache" / "host-run-records",
-        )
-        hr.mkdir(parents=True, exist_ok=True)
-        for rid in runs:
-            d = gen / rid / "v3009" / "rehearsal"
-            d.mkdir(parents=True, exist_ok=True)
-            for f in shards["good"]:
-                shutil.copy(f, d / f.name)
-                shutil.copy(f.with_suffix(".pkl"), d / f.with_suffix(".pkl").name)
-            (d / "prof1.json").write_text(json.dumps(prof_doc or pr["doc"]))
-            digest, _ = r2.published_manifest(tmp_path, rid)
-            rec = {"schema_version": 1, "run_id": rid, "task_id": "V3-009", "sha": SHA,
-                   "sha_after": SHA, "succeeded": True, "exit_code": 0, "timed_out": False,
-                   "dirty_before": False, "dirty_after": False,
-                   "committed_state_unchanged": True, "output_manifest_sha256": digest}  # fmt: skip
-            rec.update(over)
-            if sign:
-                rec = attest.sign_record(rec, key, "host-runner")
-            (hr / f"{rid}.json").write_text(json.dumps(rec))
+        gen = tmp_path / "validation" / "generated"
+        hr = tmp_path / ".ionmc-cache" / "host-run-records"
+        shutil.rmtree(gen, ignore_errors=True)
+        shutil.rmtree(hr, ignore_errors=True)
+        hr.mkdir(parents=True)
+        stage = stage if stage is not None else shards["good"]
+        for e, entry in enumerate(plan):
+            rids = [_rid(entry)] + (["RUN-dup"] if dup and e == 0 else [])
+            for rid in rids:
+                d = gen / rid / "v3009" / "rehearsal"
+                d.mkdir(parents=True, exist_ok=True)
+                if entry["unit"] == "prof1":
+                    (d / "prof1.json").write_text(json.dumps(prof_doc or pr["doc"]))
+                else:
+                    f = stage[entry["shard"]]
+                    shutil.copy(f, d / f.name)
+                    shutil.copy(f.with_suffix(".pkl"), d / f.with_suffix(".pkl").name)
+                digest, _ = r2.published_manifest(tmp_path, rid)
+                argv = DRV.expected_argv(entry, True) if argv_for is None else argv_for(entry)
+                rec = {"schema_version": 1, "run_id": rid, "task_id": "V3-009", "sha": SHA,
+                       "sha_after": SHA, "succeeded": True, "exit_code": 0, "timed_out": False,
+                       "dirty_before": False, "dirty_after": False,
+                       "committed_state_unchanged": True,
+                       "output_manifest_sha256": digest}  # fmt: skip
+                if argv is not None:
+                    rec["argv"] = argv
+                rec.update(over)
+                if sign:
+                    rec = attest.sign_record(rec, signer or key, "host-runner")
+                (hr / f"{rid}.json").write_text(json.dumps(rec))
         sm = tmp_path / "summaries"
-        sm.mkdir(exist_ok=True)
-        loaded = [
-            DRV.load_partial(f)
-            for f in sorted((gen / runs[0] / "v3009" / "rehearsal").glob("case3-s*.json"))
-        ]
-        c = DRV.combine(loaded, True, planned=lambda u, r: shards["plans"],
-                        run_ids={0: runs[0], 1: runs[0]})  # fmt: skip
-        (sm / "summary-case3.json").write_text(json.dumps(DRV.summarise(c), default=float))
+        shutil.rmtree(sm, ignore_errors=True)
+        sm.mkdir()
+        if summary:
+            loaded = [DRV.load_partial(f) for f in shards["good"]]
+            ids = {0: _rid(plan[0]), 1: _rid(plan[1])}
+            c = DRV.combine(loaded, True, planned=lambda u, r: shards["plans"], run_ids=ids)
+            (sm / "summary-case3.json").write_text(json.dumps(DRV.summarise(c), default=float))
         return gen
 
-    return SimpleNamespace(build=build, plan=plan, tmp=tmp_path, pr=pr, key=key)
+    return SimpleNamespace(build=build, plan=plan, tmp=tmp_path, pr=pr, key=key, other=other)
 
 
 def _cu(fake: object, **kw: object) -> dict:
@@ -312,32 +329,43 @@ def test_combine_unit_binds_to_signed_runs_and_refuses_otherwise(
     shards: dict, fake: object, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake.build()
-    assert _cu(fake)["meta"]["run_ids"] == ["RUN-A", "RUN-A"]
+    assert _cu(fake)["meta"]["run_ids"] == ["RUN-case3-s0", "RUN-case3-s1"]
+    plan0 = fake.plan[0]
     cases = {
-        "no record": lambda: (fake.tmp / ".ionmc-cache/host-run-records/RUN-A.json").unlink(),
-        "unsigned": lambda: fake.build(sign=False),
-        "another task": lambda: fake.build(task_id="V3-X1"),
-        "another sha": lambda: fake.build(sha="b" * 40, sha_after="b" * 40),
-        "another run id": lambda: fake.build(run_id="RUN-Z"),
-        "failed": lambda: fake.build(succeeded=False),
-        "timed out": lambda: fake.build(timed_out=True),
-        "dirty": lambda: fake.build(dirty_after=True),
-        "exit code": lambda: fake.build(exit_code=1),
-        "sha after": lambda: fake.build(sha_after="c" * 40),
-        "committed state": lambda: fake.build(committed_state_unchanged=False),
-    }
-    for what, mutate in cases.items():
-        fake.build()
-        mutate()
+        "unsigned": {"sign": False},
+        "untrusted key": {"signer": fake.other},
+        "another task": {"task_id": "V3-X1"},
+        "another sha": {"sha": "b" * 40, "sha_after": "b" * 40},
+        "another run id": {"run_id": "RUN-Z"},
+        "failed": {"succeeded": False},
+        "timed out": {"timed_out": True},
+        "dirty": {"dirty_after": True},
+        "exit code": {"exit_code": 1},
+        "sha after": {"sha_after": "c" * 40},
+        "committed state": {"committed_state_unchanged": False},
+        "missing argv": {"argv_for": lambda e: None},
+        "alternative command": {"argv_for": lambda e: ["python", "evil.py"]},
+        "extra option": {"argv_for": lambda e: [*DRV.expected_argv(e, True), "--n", "1"]},
+        "evidence argv in rehearsal": {"argv_for": lambda e: DRV.expected_argv(e, False)},
+        "wrong shard": {
+            "argv_for": lambda e: DRV.expected_argv({**e, "shard": 1 - e["shard"]}, True)
+        },
+    }  # fmt: skip
+    for what, kw in cases.items():
+        fake.build(**kw)
         with pytest.raises(SystemExit, match="refused"):
             _cu(fake)
         assert what
     fake.build()
-    art = fake.tmp / "validation/generated/RUN-A/v3009/rehearsal/case3-s0.pkl"
+    (fake.tmp / ".ionmc-cache/host-run-records/RUN-case3-s0.json").unlink()
+    with pytest.raises(SystemExit, match="no host-run record"):
+        _cu(fake)
+    fake.build()
+    art = fake.tmp / "validation/generated/RUN-case3-s0/v3009/rehearsal/case3-s0.pkl"
     art.write_bytes(art.read_bytes() + b"x")  # tampered after publication
     with pytest.raises(SystemExit, match="refused"):
         _cu(fake)
-    fake.build(runs=("RUN-A", "RUN-B"))  # the same artifacts published by two runs
+    fake.build(dup=True)  # the same artifacts published by two runs
     with pytest.raises(SystemExit, match="ambiguous"):
         _cu(fake)
     fake.build()
@@ -345,6 +373,36 @@ def test_combine_unit_binds_to_signed_runs_and_refuses_otherwise(
         mc.setattr(DRV, "git_state", lambda: ("d" * 40, False))
         with pytest.raises(SystemExit, match="refused"):
             _cu(fake)
+    assert plan0
+
+
+def test_verification_inputs_pinned_to_head(fake: object, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert {"infrastructure", "tests/ionmc", "src", "validation/scripts"} <= set(DRV.DIRTY_PATHS)
+    fake.build()
+    real = DRV._git_show
+    for rel in DRV.VERIFIER_RELS:  # an edited verifier module
+        with monkeypatch.context() as mc:
+            mc.setattr(DRV, "_git_show", lambda r, rel=rel: b"edited" if r == rel else real(r))
+            with pytest.raises(SystemExit, match="differs from its HEAD blob"):
+                _cu(fake)
+    # the worktree trust file is never read: appending a key on disk changes nothing
+    (fake.tmp / "infrastructure/keys").mkdir(parents=True)
+    (fake.tmp / DRV.TRUST_REL).write_text(
+        json.dumps(
+            {
+                "host-runner": [
+                    {"key_id": fake.other.key_id, "public_key": fake.other.public_key.hex()}
+                ]
+            }
+        )
+    )
+    fake.build(signer=fake.other)
+    with pytest.raises(SystemExit, match="unverified"):
+        _cu(fake)
+
+
+def test_real_head_pins_load() -> None:
+    assert "host-runner" in DRV.pinned_trust()
 
 
 def _mf(fake: object, **kw: object) -> dict:
@@ -357,18 +415,28 @@ def test_manifest_fail_closed(shards: dict, fake: object, monkeypatch: pytest.Mo
     man = _mf(fake)
     assert man["code_sha"] == SHA and man["table_id"] == shards["W"].TABLE_ID  # type: ignore[attr-defined]
     assert man["seeds"] == [20905004, 20905005, 20905999]
-    assert man["run_ids"] == {"case3-s0": "RUN-A", "case3-s1": "RUN-A", "prof1": "RUN-A"}
-    assert set(man["host_records"]) == {"RUN-A"}
-    assert "RUN-A/prof1.json" in man["digests"] and "summary/summary-case3.json" in man["digests"]
+    assert man["run_ids"] == {"case3-s0": "RUN-case3-s0", "case3-s1": "RUN-case3-s1",
+                              "prof1": "RUN-prof1"}  # fmt: skip
+    assert set(man["host_records"]) == set(man["run_ids"].values())
+    assert "RUN-prof1/prof1.json" in man["digests"]
+    assert "summary/summary-case3.json" in man["digests"]
     sm = fake.tmp / "summaries" / "summary-case3.json"
     good = sm.read_text()
     with pytest.raises(SystemExit, match="missing summary"):
         _mf(fake, summaries=fake.tmp / "nowhere")
-    stale = json.loads(good)
-    stale["input_partial_digests"]["case3-s0.pkl"] = "0" * 64
-    sm.write_text(json.dumps(stale))
-    with pytest.raises(SystemExit, match="stale"):
-        _mf(fake)
+    doc = json.loads(good)
+    idd = list(doc["idd_mev_per_primary_1mm"])
+    idd[10] *= 1.0001
+    for what, new in {
+        "altered observable": {**doc, "idd_mev_per_primary_1mm": idd},
+        "valid false": {**doc, "valid": False},
+        "field removed": {k: v for k, v in doc.items() if k != "r80_mm"},
+        "stale digests": {**doc, "input_partial_digests": {"x.pkl": "0" * 64}},
+    }.items():
+        sm.write_text(json.dumps(new, default=float))
+        with pytest.raises(SystemExit, match="refused"):
+            _mf(fake)
+        assert what
     sm.write_text(good)
     with monkeypatch.context() as mc:
         mc.setattr(DRV, "git_state", lambda: (SHA, True))
@@ -377,38 +445,19 @@ def test_manifest_fail_closed(shards: dict, fake: object, monkeypatch: pytest.Mo
     bigger = [*fake.plan[:2], {**fake.plan[0], "shard": 2, "seed": 20905998}, fake.plan[2]]  # type: ignore[attr-defined]
     with pytest.raises(SystemExit, match="missing"):  # a planned shard without a published partial
         DRV.make_manifest(True, bigger, summaries=fake.tmp / "summaries")  # type: ignore[attr-defined]
-    gen = fake.tmp / "validation/generated/RUN-A/v3009/rehearsal"  # type: ignore[attr-defined]
-    j = gen / "case3-s1.json"  # tampered partial record (re-published and re-signed)
+    j = fake.tmp / "validation/generated/RUN-case3-s1/v3009/rehearsal/case3-s1.json"  # type: ignore[attr-defined]
     meta = json.loads(j.read_text())
     meta["table_id"] = "forged"
-    j.write_text(json.dumps(meta))
+    j.write_text(json.dumps(meta))  # tampered after publication
     with pytest.raises(SystemExit, match="refused"):
         _mf(fake)
 
 
 def test_manifest_consistently_wrong_set_refused(shards: dict, fake: object) -> None:
-    """Partials and PROF-1 internally consistent but produced with unplanned physics."""
-    import shutil
-
-    fake.build()
-    gen = fake.tmp / "validation/generated/RUN-A/v3009/rehearsal"  # type: ignore[attr-defined]
-    for f in shards["wrong"]:
-        shutil.copy(f, gen / f.name)
-        shutil.copy(f.with_suffix(".pkl"), gen / f.with_suffix(".pkl").name)
-    fake.build(prof_doc=fake.pr["doc"])  # type: ignore[attr-defined]  # re-sign the published tree
-    for f in shards["wrong"]:  # (build() copied the good set back: overwrite and re-sign again)
-        shutil.copy(f, gen / f.name)
-        shutil.copy(f.with_suffix(".pkl"), gen / f.with_suffix(".pkl").name)
-    _, _, r2 = DRV._host_modules()
-    from infrastructure.experiment_v3 import attest
-
-    digest, _ = r2.published_manifest(fake.tmp, "RUN-A")  # type: ignore[attr-defined]
-    rf = fake.tmp / ".ionmc-cache/host-run-records/RUN-A.json"  # type: ignore[attr-defined]
-    rec = {k: v for k, v in json.loads(rf.read_text()).items() if k != "attestation"}
-    rec["output_manifest_sha256"] = digest
-    rf.write_text(json.dumps(attest.sign_record(rec, fake.key, "host-runner")))  # type: ignore[attr-defined]
+    """Partials internally consistent but produced with unplanned physics."""
+    fake.build(stage=shards["wrong"], summary=False)  # type: ignore[attr-defined]
     with pytest.raises(SystemExit, match="frozen"):
-        _mf(fake)
+        _mf(fake, summaries=fake.tmp)  # type: ignore[attr-defined]
 
 
 def test_prof1_bound_to_plan_and_code(shards: dict, fake: object) -> None:
@@ -433,10 +482,12 @@ def test_prof1_bound_to_plan_and_code(shards: dict, fake: object) -> None:
     with pytest.raises(SystemExit, match="prof1.json"):
         _mf(fake)
     fake.build()  # type: ignore[attr-defined]
-    assert _mf(fake)["run_ids"]["prof1"] == "RUN-A"
+    assert _mf(fake)["run_ids"]["prof1"] == "RUN-prof1"
 
 
 def test_prof1_cli_refuses_other_n_and_dirty(monkeypatch: pytest.MonkeyPatch) -> None:
+    for k in DRV.HOST_ENV:  # recorded for restoration: main() sets them unconditionally
+        monkeypatch.setenv(k, "x")
     with pytest.raises(SystemExit, match="planned n"):
         DRV.main(["prof1", "--rehearsal", "--n", "4"])
     monkeypatch.setattr(DRV, "git_state", lambda: (SHA, True))
@@ -452,3 +503,39 @@ def test_rehearsal_step_order_and_file() -> None:
     assert pos["prof1"] < pos["manifest"]
     doc = json.loads((ROOT / "validation/results/nuclear/v3-009/rehearsal-plan.json").read_text())
     assert doc["steps"] == list(steps)
+
+
+def test_main_applies_host_env_and_records_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
+
+    for k in DRV.HOST_ENV:
+        monkeypatch.setenv(k, "wrong")
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    with pytest.raises(SystemExit, match="planned n"):
+        DRV.main(["prof1", "--rehearsal", "--n", "4"])  # refused after the bootstrap
+    assert DRV.observed_host_env() == DRV.HOST_ENV
+    assert os.environ["IONMC_CACHE_DIR"] == str(DRV.ROOT / ".ionmc-cache/ionmc-data")
+    assert sys.path[0] == str(DRV.REPO_ROOT / "src")
+
+
+def test_host_env_mismatch_refused_by_combine_and_manifest(
+    shards: dict, fake: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake.build()  # type: ignore[attr-defined]
+    bad = {**DRV.HOST_ENV, "IONMC_SINGLE_PROCESS": "0"}
+    monkeypatch.setattr(DRV, "HOST_ENV", bad)
+    with pytest.raises(SystemExit, match="host environment"):
+        _cu(fake)
+    with pytest.raises(SystemExit, match="refused"):
+        _mf(fake)
+
+
+def test_driver_imports_without_venv_activation() -> None:
+    import os
+    import subprocess
+
+    r = subprocess.run(
+        [sys.executable, DRV.DRIVER_REL, "--help"], cwd=DRV.REPO_ROOT,
+        env={"PATH": os.environ["PATH"]}, capture_output=True, text=True, check=False,
+    )  # fmt: skip
+    assert r.returncode == 0 and "usage" in r.stdout, r.stderr
