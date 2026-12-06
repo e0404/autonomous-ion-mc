@@ -777,8 +777,8 @@
   "shard --unit <u> --shard <i> --rehearsal (every unit, both shards)",
   "combine --unit <u> --rehearsal (every unit; writes summary-<u>.json)",
   "prof1 --rehearsal (the planned workload; seed of the last entry)",
-  "ledger-bind --rehearsal (clean HEAD after the host runs; fills run_id from the verified records; commit the ledger)",
-  "manifest --rehearsal (needs every partial, summary, prof1.json and the committed ledger)",
+  "ledger-bind --rehearsal (at the evidence sha S: verifies the runs, writes the ledger and the summaries; commit -> T)",
+  "manifest --rehearsal (at T: clean, S an ancestor of T, only ledger / summaries / plans / docs changed since S; the manifest records evidence_sha = S and seal_sha = T; commit it)",
   "project --rehearsal-summaries summary-*.json"
  ]
 }

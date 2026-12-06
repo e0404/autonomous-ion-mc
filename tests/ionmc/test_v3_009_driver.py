@@ -83,7 +83,7 @@ def shards(tmp_path_factory: pytest.TempPathFactory):
     mp.setattr(DRV, "EVIDENCE_PHYSICS_EXTRA", EXTRA)
     mp.setattr(DRV, "git_state", lambda: (SHA, False))  # a clean tree at a fixed HEAD
     mp.setattr(DRV, "HOST_ENV_APPLIED_BEFORE_NUMPY", True)  # (the fresh-process test proves it)
-    mp.setattr(DRV, "threadpools_info", lambda: [{"internal_api": "openblas", "num_threads": 1}])
+    mp.setattr(DRV, "THREAD_PROBE", dict(DRV.FROZEN_THREAD_PROBE))  # (fresh-process test below)
     for k, v in DRV.HOST_ENV.items():  # the frozen host environment (restored by mp.undo())
         mp.setenv(k, str(DRV.ROOT / v) if k == "IONMC_CACHE_DIR" else v)
     out: dict = {"W": W, "plans": _plans()}
@@ -163,8 +163,10 @@ def test_lineage_plan_and_frozen_config_mismatches_refused(
         "code": with1(code_sha="0" * 40),
         "host env": with1(host_env={**DRV.HOST_ENV, "IONMC_SINGLE_PROCESS": "0"}),
         "numpy first": with1(host_env_before_numpy=False),
-        "threads": with1(threadpools=[{"internal_api": "openmp", "num_threads": 8}]),
-        "no threadpools": with1(threadpools=None),
+        "threads": with1(thread_probe={**DRV.FROZEN_THREAD_PROBE, "threads": 8}),
+        "no probe": with1(thread_probe=None),
+        "other method": with1(thread_probe={**DRV.FROZEN_THREAD_PROBE, "method": "other"}),
+        "other shape": with1(thread_probe={**DRV.FROZEN_THREAD_PROBE, "blas_shape": [8, 8]}),
     }
     for what, bad in cases.items():
         with pytest.raises(SystemExit, match="refused"):
@@ -185,7 +187,7 @@ def test_lineage_plan_and_frozen_config_mismatches_refused(
             _combine(shards, loaded, run_ids=ids)
     with monkeypatch.context() as mc:  # the code doing the assembly changed
         mc.setattr(DRV, "git_state", lambda: ("b" * 40, False))
-        with pytest.raises(SystemExit, match="code sha"):
+        with pytest.raises(SystemExit, match="not an ancestor"):
             _combine(shards, loaded)
     with monkeypatch.context() as mc:  # dirty current tree
         mc.setattr(DRV, "git_state", lambda: (SHA, True))
@@ -632,5 +634,47 @@ def test_fresh_process_applies_host_env_before_numpy() -> None:
     assert out["env"]["IONMC_SINGLE_PROCESS"] == "1" and out["env"]["OMP_NUM_THREADS"] == "1"
     assert out["env"]["IONMC_CACHE_DIR"].endswith(DRV.HOST_ENV["IONMC_CACHE_DIR"])
     assert all(v is not None for v in out["env"].values())
-    if out["threadpools"] is not None:
-        assert all(d["num_threads"] == 1 for d in out["threadpools"])
+    assert out["thread_probe"] == DRV.FROZEN_THREAD_PROBE  # method string, shape and 1 thread
+
+
+def test_seal_head_transition_s_to_t(fake: object, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Records signed at S; the seal runs at T (S an ancestor, only ledger / summaries / plans /
+    docs changed): accepted; any code change, a non-ancestor or a dirty T: refused."""
+    fake.build()  # type: ignore[attr-defined]
+    T = "e" * 40
+    allowed = [DRV.LEDGER_REL, "validation/results/nuclear/v3-009/summary-case3.json",
+               "validation/results/nuclear/v3-009/seal-manifest.json",
+               "validation/plans/v3-009-acceptance.md", "decisions/0047-x.md", "docs/a.md",
+               "README.md"]  # fmt: skip
+
+    def at(diff: list[str], ancestor: bool = True, dirty: bool = False) -> object:
+        mc = monkeypatch.context()
+        m = mc.__enter__()
+        m.setattr(DRV, "git_state", lambda: (T, dirty))
+        m.setattr(DRV, "_git_is_ancestor", lambda a, b: ancestor)
+        m.setattr(DRV, "_git_diff_names", lambda a, b: diff)
+        return mc
+
+    mc = at(allowed)
+    man = _mf(fake)
+    assert man["evidence_sha"] == SHA and man["seal_sha"] == T
+    assert _cu(fake)["meta"]["run_ids"] == ["RUN-case3-s0", "RUN-case3-s1"]
+    mc.__exit__(None, None, None)
+    for what, kw in {
+        "code change": {"diff": [*allowed, "src/ionmc/x.py"]},
+        "driver change": {"diff": ["validation/scripts/nuclear/v3009_driver.py"]},
+        "verifier change": {"diff": ["infrastructure/validation/host_run_records.py"]},
+        "test change": {"diff": ["tests/ionmc/test_v3_009_driver.py"]},
+        "unlisted path": {"diff": ["validation/results/transport/x.json"]},
+        "not an ancestor": {"diff": allowed, "ancestor": False},
+        "dirty": {"diff": allowed, "dirty": True},
+    }.items():
+        mc = at(**kw)  # type: ignore[arg-type]
+        with pytest.raises(SystemExit, match="refused"):
+            _mf(fake)
+        with pytest.raises(SystemExit, match="refused"):
+            _cu(fake)
+        mc.__exit__(None, None, None)
+        assert what
+    man = _mf(fake)  # S == H (the fixture default): accepted
+    assert man["evidence_sha"] == man["seal_sha"] == SHA

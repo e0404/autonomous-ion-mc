@@ -275,28 +275,34 @@ def apply_host_env() -> None:
         os.environ[k] = str(ROOT / v) if k == "IONMC_CACHE_DIR" else v
 
 
-def threadpools_info() -> list[dict[str, Any]] | None:
-    """``[{internal_api, num_threads}]`` of the loaded BLAS / OpenMP pools, or None if
-    ``threadpoolctl`` is not importable (no dependency is added for it)."""
+THREAD_PROBE_METHOD = "proc-status-threads-after-blas-matmul-v1"
+FROZEN_THREAD_PROBE = {"method": THREAD_PROBE_METHOD, "threads": 1, "blas_shape": [512, 512]}
+
+
+def thread_probe() -> dict[str, Any]:
+    """Dependency-free: a 512 x 512 float64 matmul (starts the BLAS pool), then the process's
+    thread count from ``/proc/self/status``."""
+    a = np.ones((512, 512))
+    float((a @ a)[0, 0])
+    n = -1
     try:
-        import threadpoolctl
-    except ImportError:
-        return None
-    return [{"internal_api": d.get("internal_api"), "num_threads": d.get("num_threads")}
-            for d in threadpoolctl.threadpool_info()]  # fmt: skip
+        for line in Path("/proc/self/status").read_text().splitlines():
+            if line.startswith("Threads:"):
+                n = int(line.split()[1])
+    except OSError:
+        pass
+    return {"method": THREAD_PROBE_METHOD, "threads": n, "blas_shape": [512, 512]}
 
 
-def threadpools_ok(v: Any) -> bool:
-    """None is acceptable only where ``threadpoolctl`` is not importable; else every pool has
-    exactly one thread."""
-    if v is None:
-        return threadpools_info() is None
-    return isinstance(v, list) and all(d.get("num_threads") == 1 for d in v)
+THREAD_PROBE: dict[str, Any] | None = None
+"""Set by the bootstrap right after ``import numpy`` of a host subcommand (None otherwise)."""
+if __name__ == "__main__" and _is_host_subcommand(sys.argv):
+    THREAD_PROBE = thread_probe()
 
 
 def host_env_ok(r: dict[str, Any]) -> bool:
     return (r.get("host_env") == HOST_ENV and r.get("host_env_before_numpy") is True
-            and threadpools_ok(r.get("threadpools")))  # fmt: skip
+            and r.get("thread_probe") == FROZEN_THREAD_PROBE)  # fmt: skip
 
 
 def observed_host_env() -> dict[str, str | None]:
@@ -457,7 +463,7 @@ def run_shard(p: dict[str, Any], *, _unplanned_table: str | None = None,
         "table_id": _loaded_table_id(eff), "eff_digest": eff_digest(eff),
         "code_sha": git_state()[0], "dirty": git_state()[1],
         "physics_extra": physics_extra, "host_env": observed_host_env(),
-        "host_env_before_numpy": HOST_ENV_APPLIED_BEFORE_NUMPY, "threadpools": threadpools_info(),
+        "host_env_before_numpy": HOST_ENV_APPLIED_BEFORE_NUMPY, "thread_probe": THREAD_PROBE,
         "effective_control": (res.effective_config.summary().get("nuclear") or {}).get(
             "nuclear_control", "none"),
     }  # fmt: skip
@@ -551,14 +557,75 @@ def planned_unit(unit: str, rehearsal: bool) -> list[dict[str, Any]]:
     return ps
 
 
-def check_clean_head(recs: list[dict[str, Any]], what: str) -> str:
-    """The current tree must be clean and its HEAD must be the code sha of every record."""
-    sha, dirty = git_state()
+CODE_PREFIXES = ("src/", "validation/scripts/", "infrastructure/", "tests/ionmc/")
+ALLOWED_POST_EVIDENCE_PATHS = (
+    LEDGER_REL,
+    "validation/results/nuclear/v3-009/summary-*.json",
+    "validation/results/nuclear/v3-009/seal-manifest*.json",
+    "validation/results/nuclear/v3-009/prof1*.json",
+    "validation/results/nuclear/v3-009/README.md",
+    "README.md",
+)
+ALLOWED_POST_EVIDENCE_PREFIXES = ("validation/plans/", "decisions/", "docs/")
+
+
+def _git_is_ancestor(a: str, b: str) -> bool:
+    return subprocess.run(["git", "merge-base", "--is-ancestor", a, b], cwd=ROOT,
+                          capture_output=True, check=False).returncode == 0  # fmt: skip
+
+
+def _git_diff_names(a: str, b: str) -> list[str]:
+    r = subprocess.run(["git", "diff", "--name-only", a, b], cwd=ROOT, capture_output=True,
+                       text=True, check=False)  # fmt: skip
+    if r.returncode != 0:
+        raise SystemExit(f"refused: git diff {a[:12]} {b[:12]} failed")
+    return [n for n in r.stdout.splitlines() if n]
+
+
+def _allowed_post_evidence(name: str) -> bool:
+    import fnmatch
+
+    if name.startswith(CODE_PREFIXES):
+        return False
+    return (any(fnmatch.fnmatchcase(name, pat) for pat in ALLOWED_POST_EVIDENCE_PATHS)
+            or name.startswith(ALLOWED_POST_EVIDENCE_PREFIXES))  # fmt: skip
+
+
+def check_seal_head(evidence_sha: str, what: str) -> str:
+    """The current tree must be clean; its HEAD H must be the evidence sha S itself, or S must be
+    an ancestor of H with ``git diff --name-only S H`` inside the allowed post-evidence paths (so
+    src/, validation/scripts/, infrastructure/ and tests/ionmc/ are byte-identical).  Returns H."""
+    head, dirty = git_state()
     if dirty:
         raise SystemExit(f"{what} refused: the current tree is dirty")
-    if any(r.get("dirty") or r.get("code_sha") != sha for r in recs):
-        raise SystemExit(f"{what} refused: a record's code sha / dirty flag differs from the "
-                         f"current clean HEAD {sha[:12]}")  # fmt: skip
+    if evidence_sha != head:
+        if not _git_is_ancestor(evidence_sha, head):
+            raise SystemExit(f"{what} refused: the evidence sha {evidence_sha[:12]} is not an "
+                             f"ancestor of HEAD {head[:12]}")  # fmt: skip
+        bad = [n for n in _git_diff_names(evidence_sha, head) if not _allowed_post_evidence(n)]
+        if bad:
+            raise SystemExit(f"{what} refused: HEAD differs from the evidence sha in {bad[:5]}")
+    return head
+
+
+def check_clean_head(recs: list[dict[str, Any]], what: str) -> str:
+    """Every record carries the same clean evidence sha S; returns S after ``check_seal_head``."""
+    shas = {r.get("code_sha") for r in recs}
+    if len(shas) != 1 or any(r.get("dirty") for r in recs) or None in shas:
+        raise SystemExit(f"{what} refused: the records differ in code sha / dirty flag")
+    sha = next(iter(shas))
+    check_seal_head(sha, what)
+    return sha  # type: ignore[no-any-return]
+
+
+def claimed_evidence_sha(plan: list[dict[str, Any]], rehearsal: bool, generated: Path) -> str:
+    """The evidence sha the first planned artifact claims (the signed host record then has to
+    agree with it, and every other artifact with the same one)."""
+    first = next(p for p in plan if p["unit"] != "prof1")
+    jp, _ = discover(generated, rehearsal, f"{first['unit']}-s{first['shard']}.json")
+    sha = json.loads(jp.read_text()).get("code_sha")
+    if not isinstance(sha, str) or len(sha) != 40:
+        raise SystemExit("refused: the first partial carries no code sha")
     return sha
 
 
@@ -652,11 +719,11 @@ def combine_unit(unit: str, rehearsal: bool = False, generated: Path | None = No
     """Bind the unit's planned partials to signed host runs, then combine them."""
     generated = generated if generated is not None else generated_dir()
     host_records = host_records if host_records is not None else host_records_dir()
-    sha, dirty = git_state()
-    if dirty:
-        raise SystemExit("combine refused: the current tree is dirty")
+    unit_plan = (planned or planned_unit)(unit, rehearsal)
+    sha = claimed_evidence_sha(unit_plan, rehearsal, generated)
+    check_seal_head(sha, "combine")
     loaded, run_ids = [], {}
-    for p in (planned or planned_unit)(unit, rehearsal):
+    for p in unit_plan:
         rec, part, rid, _ = load_shard(p, rehearsal, generated, host_records, sha)
         loaded.append((rec, part))
         run_ids[p["shard"]] = rid
@@ -826,13 +893,14 @@ REHEARSAL_STEPS = (
     "shard --unit <u> --shard <i> --rehearsal (every unit, both shards)",
     "combine --unit <u> --rehearsal (every unit; writes summary-<u>.json)",
     "prof1 --rehearsal (the planned workload; seed of the last entry)",
-    "ledger-bind --rehearsal (clean HEAD after the host runs; fills run_id from the verified "
-    "records; commit the ledger)",
-    "manifest --rehearsal (needs every partial, summary, prof1.json and the committed ledger)",
+    "ledger-bind --rehearsal (at the evidence sha S: verifies the runs, writes the ledger and "
+    "the summaries; commit -> T)",
+    "manifest --rehearsal (at T: clean, S an ancestor of T, only ledger / summaries / plans / "
+    "docs changed since S; the manifest records evidence_sha = S and seal_sha = T; commit it)",
     "project --rehearsal-summaries summary-*.json",
 )
 PROF1_KEYS = ("plan", "seed", "n", "code_sha", "dirty", "table_request", "table_id", "eff_digest",
-              "physics_extra", "host_env", "host_env_before_numpy", "threadpools", "wall_s",
+              "physics_extra", "host_env", "host_env_before_numpy", "thread_probe", "wall_s",
               "hist_per_s", "total_s",
               "top25_cumulative")  # fmt: skip
 
@@ -843,7 +911,7 @@ def prof1_record(rec: dict[str, Any], rows: list[dict[str, Any]], total_s: float
     measured fields."""
     out = {k: rec[k] for k in ("plan", "code_sha", "dirty", "table_request", "table_id",
                                "eff_digest", "physics_extra", "host_env", "host_env_before_numpy",
-                               "threadpools", "wall_s",
+                               "thread_probe", "wall_s",
                                "hist_per_s")}  # fmt: skip
     out.update(seed=rec["plan"]["seed"], n=rec["plan"]["n"], unit="O 400 main-run tallies",
                total_s=total_s, top25_cumulative=rows, phase_tottime_s_of_top25=phases)  # fmt: skip
@@ -860,7 +928,7 @@ LINEAGE_KEYS = (
     "pkl_sha256",
     "host_env",
     "host_env_before_numpy",
-    "threadpools",
+    "thread_probe",
 )
 
 
@@ -943,9 +1011,8 @@ def make_manifest(
     summaries = summaries if summaries is not None else summary_dir(rehearsal)
     shards = [p for p in plan if p["unit"] != "prof1"]
     prof = [p for p in plan if p["unit"] == "prof1"]
-    sha, dirty = git_state()
-    if dirty:
-        raise SystemExit("manifest refused: the current tree is dirty")
+    sha = claimed_evidence_sha(plan, rehearsal, generated)  # S; the signed records must agree
+    seal_sha = check_seal_head(sha, "manifest")  # H
     digests: dict[str, tuple[str, str | None]] = {}
 
     def expect(p: dict[str, Any]) -> tuple[str, str | None]:
@@ -988,7 +1055,7 @@ def make_manifest(
         files[f"{rid}/{rec['pkl']}"] = generated / rid / "v3009" / _mode(rehearsal) / rec["pkl"]
     if any(r.get("dirty") or r.get("code_sha") != sha for r in recs.values()):
         raise SystemExit("manifest refused: a record's code sha / dirty flag differs from the "
-                         f"current clean HEAD {sha[:12]}")  # fmt: skip
+                         f"evidence sha {sha[:12]}")  # fmt: skip
     tids = {r["table_id"] for r in recs.values() if r["plan"]["nuclear"]}
     if len(tids) > 1:
         raise SystemExit(f"manifest refused: partials differ in table id {sorted(tids)}")
@@ -1037,10 +1104,30 @@ def make_manifest(
         seeds.append(prof[0]["seed"])
     if seeds != [p["seed"] for p in plan if p["unit"] != "prof1"] + [p["seed"] for p in prof]:
         raise SystemExit("manifest refused: the verified seeds differ from the plan's")
-    return {"code_sha": sha, "dirty": False, "table_id": next(iter(tids)) if tids else None,
-            "table_request": EVIDENCE_TABLE_ID, "seeds": seeds, "run_ids": run_ids,
-            "host_records": host, "ledger_sha256": check_ledger(plan, run_ids),
-            "digests": {n: _sha(f) for n, f in sorted(files.items())}}  # fmt: skip
+    return {
+        "code_sha": sha,
+        "evidence_sha": sha,
+        "seal_sha": seal_sha,
+        "dirty": False,
+        "table_id": next(iter(tids)) if tids else None,
+        "table_request": EVIDENCE_TABLE_ID,
+        "seeds": seeds,
+        "run_ids": run_ids,
+        "host_records": host,
+        "ledger_sha256": check_ledger(plan, run_ids),
+        "digests": {n: _sha(f) for n, f in sorted(files.items())},
+    }
+
+
+def write_summary(unit: str, rehearsal: bool, generated: Path | None = None,
+                  host_records: Path | None = None) -> Path:  # fmt: skip
+    """Combine the unit's verified partials and write ``summary-<unit>.json``."""
+    sm = summarise(combine_unit(unit, rehearsal, generated, host_records))
+    out_dir = summary_dir(rehearsal)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    f = out_dir / f"summary-{unit}.json"
+    f.write_text(json.dumps(sm, indent=1, default=float) + "\n")
+    return f
 
 
 def main(argv: list[str]) -> int:
@@ -1081,11 +1168,14 @@ def main(argv: list[str]) -> int:
     if a.cmd == "env-probe":
         print(json.dumps({"host_env_before_numpy": HOST_ENV_APPLIED_BEFORE_NUMPY,
                           "env": {k: os.environ.get(k) for k in HOST_ENV},
-                          "threadpools": threadpools_info()}))  # fmt: skip
+                          "thread_probe": THREAD_PROBE}))  # fmt: skip
     elif a.cmd == "ledger-bind":
         doc = ledger_bind(a.rehearsal, generated=a.generated, host_records=a.host_records)
         (ROOT / LEDGER_REL).write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
         print(ROOT / LEDGER_REL)
+        for u in sorted({p["unit"] for p in (rehearsal_plan() if a.rehearsal else shard_plan())
+                         if p["unit"] != "prof1"}):  # fmt: skip
+            print(write_summary(u, a.rehearsal, a.generated, a.host_records))
     elif a.cmd == "plan":
         print(json.dumps({"evidence": shard_plan(), "rehearsal": rehearsal_plan()}, indent=1))
     elif a.cmd == "ledger":
