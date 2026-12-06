@@ -196,6 +196,12 @@ def test_project_and_rehearsal_plan() -> None:
     assert pr["hours_with_extra_controls"] > pr["hours_without_extra_controls"]
 
 
+def _mf(shards: dict, *a: object, **kw: object) -> dict:
+    kw.setdefault("table_request", shards["W"].TABLE_ID)
+    kw.setdefault("physics_extra", shards["extra"])
+    return DRV.make_manifest(True, *a, **kw)  # type: ignore[arg-type]
+
+
 def _seal_setup(shards: dict, tmp: Path) -> tuple[list, Path, Path]:
     """Plan = the two synthetic shards + a PROF-1 entry; summary and prof1.json in ``out``."""
     d = shards["files"][0].parent
@@ -206,7 +212,12 @@ def _seal_setup(shards: dict, tmp: Path) -> tuple[list, Path, Path]:
     sm = DRV.summarise(_comb(shards))
     (out / "summary-case3.json").write_text(json.dumps(sm, default=float))
     rec0 = DRV.load_partial(shards["files"][0])[0]
-    doc = DRV.prof1_record({**rec0, "plan": prof}, [], 1.0, {})
+    from ionmc.config import validate
+
+    eff = validate(DRV.build_config(prof, prof["n"], prof["batches"], prof["seed"],
+                                    shards["W"].TABLE_ID, shards["extra"]))  # fmt: skip
+    rec = {**rec0, "plan": prof, "eff_digest": DRV.eff_digest(eff)}  # its own 25 histories / batch
+    doc = DRV.prof1_record(rec, [], 1.0, {})
     (out / "prof1.json").write_text(json.dumps(doc))
     return plan, d, out
 
@@ -215,48 +226,46 @@ def test_manifest_fail_closed(
     shards: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     plan, d, out = _seal_setup(shards, tmp_path)
-    man = DRV.make_manifest(True, plan, d, out)
+    man = _mf(shards, plan, d, out)
     assert man["code_sha"] == SHA and man["table_id"] == shards["W"].TABLE_ID  # type: ignore[attr-defined]
     assert man["seeds"] == [20905004, 20905005, 20905999]
     assert {"summary-case3.json", "prof1.json", "case3-s0.json", "case3-s1.pkl"} <= set(
         man["digests"]
     )
     with pytest.raises(SystemExit, match="missing partial"):  # a planned shard without a partial
-        DRV.make_manifest(
-            True, [*plan[:2], {**plan[0], "shard": 2, "seed": 20905998}, plan[2]], d, out
-        )
+        _mf(shards, [*plan[:2], {**plan[0], "shard": 2, "seed": 20905998}, plan[2]], d, out)
     empty = tmp_path / "empty"
     empty.mkdir()
     with pytest.raises(SystemExit, match="missing summary"):
-        DRV.make_manifest(True, plan, d, empty)
+        _mf(shards, plan, d, empty)
     (empty / "summary-case3.json").write_text((out / "summary-case3.json").read_text())
     with pytest.raises(SystemExit, match="prof1"):
-        DRV.make_manifest(True, plan, d, empty)
+        _mf(shards, plan, d, empty)
     stale = json.loads((out / "summary-case3.json").read_text())
     stale["input_partial_digests"]["case3-s0.pkl"] = "0" * 64
     (out / "summary-case3.json").write_text(json.dumps(stale))
     with pytest.raises(SystemExit, match="stale"):
-        DRV.make_manifest(True, plan, d, out)
+        _mf(shards, plan, d, out)
     (out / "summary-case3.json").write_text(json.dumps(DRV.summarise(_comb(shards)), default=float))
     with monkeypatch.context() as mc:
         mc.setattr(DRV, "git_state", lambda: (SHA, True))
         with pytest.raises(SystemExit, match="dirty"):
-            DRV.make_manifest(True, plan, d, out)
+            _mf(shards, plan, d, out)
     f = d / "case3-s1.json"  # tampered partial record: the digest check refuses it
     keep = f.read_text()
     meta = json.loads(keep)
     meta["table_id"] = "forged"
     f.write_text(json.dumps(meta))
     with pytest.raises(SystemExit, match="tampered"):
-        DRV.make_manifest(True, plan, d, out)
+        _mf(shards, plan, d, out)
     f.write_text(keep)
-    assert DRV.make_manifest(True, plan, d, out)["seeds"] == man["seeds"]
+    assert _mf(shards, plan, d, out)["seeds"] == man["seeds"]
 
 
 def test_prof1_bound_to_plan_and_code(shards: dict, tmp_path: Path,
                                       monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
     plan, d, out = _seal_setup(shards, tmp_path)
-    DRV.make_manifest(True, plan, d, out)
+    _mf(shards, plan, d, out)
     good = json.loads((out / "prof1.json").read_text())
 
     def put(**kw: object) -> None:
@@ -270,14 +279,19 @@ def test_prof1_bound_to_plan_and_code(shards: dict, tmp_path: Path,
         "other table": {"table_id": "other"},
         "no digest": {"eff_digest": ""},
         "wrong seed": {"seed": 1},
+        "wrong digest": {"eff_digest": "f" * 64},
+        "no-ms prof1": {"physics_extra": {"multiple_scattering": True}},
+        "null run id": {"run_id": None},
+        "run id type": {"run_id": 7},
+        "table request": {"table_request": "another-table"},
     }.items():
         put(**kw)
         with pytest.raises(SystemExit, match="prof1.json"):
-            DRV.make_manifest(True, plan, d, out)
+            _mf(shards, plan, d, out)
         assert what
     (out / "prof1.json").write_text(json.dumps({k: v for k, v in good.items() if k != "run_id"}))
     with pytest.raises(SystemExit, match="prof1.json"):
-        DRV.make_manifest(True, plan, d, out)
+        _mf(shards, plan, d, out)
 
 
 def test_prof1_cli_refuses_other_n_and_dirty(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -296,3 +310,12 @@ def test_rehearsal_step_order_and_file() -> None:
     assert pos["prof1"] < pos["manifest"]
     doc = json.loads((ROOT / "validation/results/nuclear/v3-009/rehearsal-plan.json").read_text())
     assert doc["steps"] == list(steps)
+
+
+def test_manifest_recomputes_physics_and_table(shards: dict, tmp_path: Path) -> None:
+    plan, d, out = _seal_setup(shards, tmp_path)
+    with pytest.raises(SystemExit, match="recomputed"):  # the plan expects the default physics
+        _mf(shards, plan, d, out, physics_extra={})
+    with pytest.raises(SystemExit, match="recomputed"):  # and the planned table
+        _mf(shards, plan, d, out, table_request="not-the-planned-table")
+    assert _mf(shards, plan, d, out)["run_ids"]["prof1"] == "RUN-0"

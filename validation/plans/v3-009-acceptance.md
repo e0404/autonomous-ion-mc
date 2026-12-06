@@ -1138,5 +1138,11 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   wrong-N, stale-SHA and dirty-run regressions. (2) minor: the emitted rehearsal instructions ran `manifest` before
   `prof1`, which fails closed. Fixed: PROF-1 and every combine precede `manifest`, and the order is tested. (logged
   runs s7a-fix3: counts pending)
+- 2026-12-06 (S7a fix 4, review REVIEW-d3071ba9c5c3480dbf4503609c6d928a on 0db687e0; fix 3 accepted except one
+  remaining PROF-1 point): the manifest only required a nonempty `eff_digest` and a `run_id` key. Fixed: the manifest
+  recomputes the effective configuration of PROF-1 and of every partial from the planned entry, and requires equality
+  of the digest and of the loaded table id, the planned physics options and table request, and a nonempty run id
+  recorded in the manifest; regressions for a wrong digest, non-default physics, a null run id and a differing table
+  request. (logged runs s7a-fix4: counts pending)
 
 Not a clinical claim.

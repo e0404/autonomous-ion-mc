@@ -580,17 +580,47 @@ def make_manifest(
     plan: list[dict[str, Any]] | None = None,
     d: Path | None = None,
     out_dir: Path | None = None,
+    table_request: str = DEFAULT_TABLE_ID,
+    physics_extra: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Fail-closed seal manifest.  The inventory is the plan: every planned shard needs a verified
     partial (``load_partial``: pkl sha256 and record digest; lineage fields; whole plan equal to the
     planned shard), every unit a summary that agrees with its partials (input digests, seeds, table
     id, code sha, effective-configuration digest, ``valid`` present), and PROF-1 its output; the
-    current clean HEAD must be every record's code sha.  Anything missing refuses."""
+    current clean HEAD must be every record's code sha.  Every partial and PROF-1 must name the
+    planned table (``table_request``), the planned physics options (``physics_extra``, default none)
+    and a nonempty run id, and its effective-configuration digest and loaded table id must equal
+    the ones RECOMPUTED from the planned entry.  Anything missing refuses."""
     plan = plan if plan is not None else (rehearsal_plan() if rehearsal else shard_plan())
     d = d if d is not None else partial_dir(rehearsal)
     out_dir = out_dir if out_dir is not None else (d if rehearsal else RESULTS)
+    physics_extra = physics_extra or {}
     shards = [p for p in plan if p["unit"] != "prof1"]
     prof = [p for p in plan if p["unit"] == "prof1"]
+    digests: dict[str, tuple[str, str | None]] = {}
+
+    def expect(p: dict[str, Any]) -> tuple[str, str | None]:
+        """Recompute (eff digest, loaded table id) of a planned entry (cached: seed-independent)."""
+        from ionmc.config import validate
+
+        key = json.dumps({k: v for k, v in p.items() if k not in ("shard", "seed", "k")},
+                         sort_keys=True)  # fmt: skip
+        if key not in digests:
+            eff = validate(build_config(p, p["n"], p["batches"], p["seed"], table_request,
+                                        physics_extra))  # fmt: skip
+            digests[key] = (eff_digest(eff), _loaded_table_id(eff))
+        return digests[key]
+
+    def bound(what: str, r: dict[str, Any], p: dict[str, Any]) -> None:
+        dg, tid = expect(p)
+        rid = r.get("run_id")
+        if (r.get("table_request") != table_request or r.get("physics_extra") != physics_extra
+                or r.get("eff_digest") != dg or r.get("table_id") != tid
+                or not isinstance(rid, str) or not rid):  # fmt: skip
+            raise SystemExit(f"manifest refused: {what} differs from the recomputed effective "
+                             "configuration / planned table / physics options, or has "
+                             "no run id")  # fmt: skip
+
     recs: dict[tuple[str, int], dict[str, Any]] = {}
     files: dict[str, Path] = {}
     for p in shards:
@@ -601,6 +631,7 @@ def make_manifest(
         if any(k not in rec for k in LINEAGE_KEYS) or rec["plan"] != p:
             raise SystemExit(f"manifest refused: {f.name} lacks lineage fields or its plan "
                              "differs from the planned shard")  # fmt: skip
+        bound(f.name, rec, p)
         recs[(p["unit"], p["shard"])] = rec
         files[f.name] = f
         files[rec["pkl"]] = d / rec["pkl"]
@@ -624,6 +655,7 @@ def make_manifest(
                              "partials")  # fmt: skip
         files[f.name] = f
     seeds = [r["plan"]["seed"] for r in recs.values()]
+    run_prof1 = None
     if prof:
         f = out_dir / "prof1.json"
         if not f.is_file():
@@ -635,13 +667,15 @@ def make_manifest(
                 or (tids and {pj["table_id"]} != tids)):  # fmt: skip
             raise SystemExit("manifest refused: prof1.json is not bound to the planned PROF-1 "
                              "entry and the current clean code / table")  # fmt: skip
+        bound("prof1.json", pj, prof[0])
         files[f.name] = f
+        run_prof1 = pj["run_id"]
         seeds.append(prof[0]["seed"])
     if seeds != [p["seed"] for p in plan if p["unit"] != "prof1"] + [p["seed"] for p in prof]:
         raise SystemExit("manifest refused: the verified seeds differ from the plan's")
     return {"code_sha": sha, "dirty": False, "table_id": next(iter(tids)) if tids else None,
-            "seeds": seeds, "run_ids": {"host_run_id": None, "shards": {
-                f"{u}-s{sh}": r.get("run_id") for (u, sh), r in recs.items()}},
+            "seeds": seeds, "run_ids": {"host_run_id": None, "prof1": run_prof1,
+                        "shards": {f"{u}-s{sh}": r["run_id"] for (u, sh), r in recs.items()}},
             "ledger_sha256": _sha(LEDGER),
             "digests": {n: _sha(f) for n, f in sorted(files.items())}}  # fmt: skip
 
@@ -661,7 +695,9 @@ def main(argv: list[str]) -> int:
         s.add_argument("--table-id", default=os.environ.get("IONMC_V3009_TABLE", DEFAULT_TABLE_ID))
         s.add_argument("--run-id", default=None, help="host RUN id recorded in the partial")
         s.add_argument("--no-ms", action="store_true", help="test only: multiple scattering off")
-    sub.add_parser("manifest").add_argument("--rehearsal", action="store_true")
+    mf = sub.add_parser("manifest")
+    mf.add_argument("--rehearsal", action="store_true")
+    mf.add_argument("--table-id", default=os.environ.get("IONMC_V3009_TABLE", DEFAULT_TABLE_ID))
     pj = sub.add_parser("project")
     pj.add_argument("--rehearsal-summaries", nargs="+", required=True)
     pj.add_argument("--cap-h", type=float, default=16.0)
@@ -697,7 +733,7 @@ def main(argv: list[str]) -> int:
         f.write_text(json.dumps(sm, indent=1, default=float) + "\n")
         print(f)
     elif a.cmd == "manifest":
-        man = make_manifest(a.rehearsal)
+        man = make_manifest(a.rehearsal, table_request=a.table_id)
         d = partial_dir(a.rehearsal)
         out = (d if a.rehearsal else RESULTS) / "seal-manifest.json"
         out.write_text(json.dumps(man, indent=1) + "\n")
