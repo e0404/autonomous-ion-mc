@@ -1463,3 +1463,17 @@ def test_cap3e_capability_report_states_the_mode_aware_energy_window_rule() -> N
         assert "(E0 - 6 sigma_E)/A" in rule and "E0 +- 6 sigma_E" in rule
     # the proton entry does not depend on the mode
     assert plain["proton"]["energy_domain"] == nuc["proton"]["energy_domain"]
+
+
+def test_docs_and_capability_report_state_the_ion_nuclear_lower_envelope() -> None:
+    """[2026-12-06] docs/architecture/transport.md (Domain bullet) and
+    ``capabilities(nuclear=True)`` state the same rule: the whole interval E0 +- 6 sigma_E lies
+    inside the domain."""
+    from ionmc.simulation import capabilities
+
+    root = Path(__file__).resolve().parents[2]
+    text = " ".join((root / "docs/architecture/transport.md").read_text().split())
+    assert "(E0 - 6 sigma_E) / A >= min" in text
+    assert "whole interval" in text
+    report = json.dumps(capabilities(nuclear=True), sort_keys=True)
+    assert "(E0 - 6 sigma_E)/A" in report
