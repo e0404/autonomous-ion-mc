@@ -1122,7 +1122,7 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   regressions. (3) important: the ATT wrapper scaled only σ_eff. Corrected to the frozen definition "σ_R × 1.10 = all
   absolute cross sections scaled, branching unchanged" (σ_R, σ_eff, the dropped share and every channel σ × 1.10; CDF
   unchanged). This corrects the implementation; it is NOT an amendment of the control (ATT control cell note updated).
-  (4) minor: the determinism guard now covers `_pairwise_col_sum` structurally. (logged runs s7a-fix1: counts pending)
+  (4) minor: the determinism guard now covers `_pairwise_col_sum` structurally. logged runs 20261205T234706Z-s7a-fix-lv (78 passed) and -ci (74 passed, 4 skipped); guard-colsum (7 passed); full CI-like suite 20261205T235056Z-s7a-fix1-fullsuite: 5278 passed, the only failures the pre-existing tests/ionmc/test_ion_em_p1c.py local cache artefact (3 failed + 1 error; CI skips that file); LV-gated 20261206T002354Z-s7a-fix1-lv-gated: 1086 passed (failures: p1c and the steps_v13 tree pin only)
 - 2026-12-06 (S7a fix 2, review REVIEW-4811905ede3c4f08adb34959ca3ad44e on 112d893b; fix 1 items accepted; two
   important findings): (1) the combine bound only the seed and the control per shard, accepted a shard prefix and
   never compared the assembling code with the records' code sha. Fixed: full planned-shard equality, a complete shard
@@ -1130,21 +1130,20 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   fail-open: raw JSON, no planned inventory, summaries not validated against their input digests, the planned seed
   list written regardless, and the PROF-1 output omitted. Fixed: the manifest is built from the planned inventory, with
   `load_partial` integrity, summary-lineage checks, the current-HEAD check, PROF-1 and the summaries included, and
-  refusal on any missing or stale artifact. (logged runs s7a-fix2: counts pending)
+  refusal on any missing or stale artifact. logged runs 20261206T004920Z-s7a-seal-lv and -ci (19 passed each)
 - 2026-12-06 (S7a fix 3, review REVIEW-d3b76019b5254435836b65c138bd8323 on 9922a190; fix 2 accepted; two findings):
   (1) important: the PROF-1 output carried no lineage (no code sha or dirty flag, table id, effective configuration or
   run identity), and sealing checked only its seed, so a stale, dirty or wrong-N profile could be sealed under the
   current SHA. Fixed: `prof1.json` persists the full lineage incl. its planned entry (n = 50 fixed; overrides
   refused) and refuses dirty trees; the manifest verifies the plan, code sha, table id, `eff_digest` and seed, with
   wrong-N, stale-SHA and dirty-run regressions. (2) minor: the emitted rehearsal instructions ran `manifest` before
-  `prof1`, which fails closed. Fixed: PROF-1 and every combine precede `manifest`, and the order is tested. (logged
-  runs s7a-fix3: counts pending)
+  `prof1`, which fails closed. Fixed: PROF-1 and every combine precede `manifest`, and the order is tested. logged runs 20261206T010049Z-s7a-prof1-lv and -ci (14 passed each)
 - 2026-12-06 (S7a fix 4, review REVIEW-d3071ba9c5c3480dbf4503609c6d928a on 0db687e0; fix 3 accepted except one
   remaining PROF-1 point): the manifest only required a nonempty `eff_digest` and a `run_id` key. Fixed: the manifest
   recomputes the effective configuration of PROF-1 and of every partial from the planned entry, and requires equality
   of the digest and of the loaded table id, the planned physics options and table request, and a nonempty run id
   recorded in the manifest; regressions for a wrong digest, non-default physics, a null run id and a differing table
-  request. (logged runs s7a-fix4: counts pending)
+  request. logged runs 20261206T011245Z-s7a-recompute-lv and -ci (15 passed each)
 - 2026-12-06 (S7a fix 5, review REVIEW-b7ce2829f7ac4cf0af8953c61136c5aa on 7fd5b618; fix 4 accepted except one
   point): the seal's expected configuration was still caller-controlled (manifest arguments, `--table-id`,
   `IONMC_V3009_TABLE`), and the run identity was a self-asserted string. Fix (brief scratchpad s7a-fix5-brief.md):
@@ -1157,8 +1156,7 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   file, task V3-009, run id, sha = current clean HEAD = record code sha, succeeded, not dirty); the RUN ids and the
   record digests are recorded in the manifest; regressions for unsigned, replayed, tampered, ambiguous and failed
   runs. Workflow convention: host runs produce the partials; combine and manifest run locally at the same clean HEAD
-  after `materialize_host_run_records` (S7 row and S7a execution record aligned by dated notes). (logged runs
-  s7a-fix5: counts pending)
+  after `materialize_host_run_records` (S7 row and S7a execution record aligned by dated notes). logged runs 20261206T012953Z-s7a-signed-lv and -ci (84 passed each)
 - 2026-12-06 (S7a fix 6, review REVIEW-a500a5abe40940dc9497d0820c98759b on 6b4bd38b; fix 5 accepted in substance;
   three findings): (1) the argv of the signed host-run record was not checked. Fixed: the seal requires the argv to
   equal the canonical shard / PROF-1 invocation (`expected_argv`). (2) The summaries were locally writable and only
@@ -1169,7 +1167,7 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   before import. The driver bootstraps the frozen host environment itself (`HOST_ENV`: cache dir
   `.ionmc-cache/ionmc-data`, `IONMC_REQUIRE_DATA=1`, `IONMC_SINGLE_PROCESS=1`, single-threaded BLAS; `src` on
   `sys.path`) for the shard and prof1 subcommands, persists it in every record, and combine/manifest require it, so
-  the canonical argv is self-sufficient. (logged runs s7a-fix6: counts pending)
+  the canonical argv is self-sufficient. logged runs 20261206T014615Z-s7a-pinned-lv and -ci (86 passed each); 20261206T015401Z-s7a-hostenv2-lv and -ci (18 passed each)
 - 2026-12-06 (S7a fix 7, review REVIEW-ef6dab4ddfba450e9c548e039fa33112 on e5ba596b; fix 6 accepted (argv,
   summaries, pinning); two findings): (1) `HOST_ENV` was applied after numpy's import. Fixed: a module-level bootstrap
   before any third-party import for the shard/prof1 subcommands; the records persist `host_env_before_numpy` and the
@@ -1178,7 +1176,7 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   blob (the on-disk bytes must equal it) and validated against the plan and the verified runs (every planned seed
   consumed, `run_id` equal to the verified RUN id); a ledger-bind step fills the run ids from the verified host
   records at a clean HEAD before the manifest. Workflow: host runs → materialize records → ledger-bind → commit →
-  manifest (dated notes on the S7 row and the S7a execution record). (logged runs s7a-fix7: counts pending)
+  manifest (dated notes on the S7 row and the S7a execution record). logged runs 20261206T021003Z-s7a-ledger-lv and -ci (92 passed each)
 - 2026-12-06 (S7a fix 8, review REVIEW-d74691f6664c4520aed4c064b2257c32 on 6f7fe7bb; fix 7 accepted in substance;
   two findings): (1) BLOCKING: the ledger-bind commit created a SHA cycle (records bound to S, the manifest at T
   rejected them). Fixed by a two-step evidence pattern: the seal verifies the signed runs against the evidence SHA S
@@ -1187,8 +1185,7 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   manifest records `evidence_sha` and `seal_sha`. Workflow: host runs at S → materialize → ledger-bind at S → commit T
   → manifest at T → commit U (dated workflow notes updated). (2) The thread-pool verification was fail-open (optional
   library). Fixed: a mandatory dependency-free probe (the thread count from /proc/self/status after a BLAS matmul at
-  bootstrap), persisted in every record; combine and manifest require threads = 1. (logged runs s7a-fix8: counts
-  pending)
+  bootstrap), persisted in every record; combine and manifest require threads = 1. logged runs 20261206T022639Z-s7a-sha-lv and -ci (93 passed each)
 - 2026-12-06 (S7a fix 9, review REVIEW-5c8cac58f37440cbb0e84f9fe4fee68e on e91c58a4; fix 8 accepted (no SHA cycle,
   mandatory thread probe); three findings): (1) BLOCKING: the S → T allowlist admitted plan, decision and docs edits
   after the evidence. Fixed: restricted to exactly the machine-generated artifacts (seed ledger, the planned units'
@@ -1198,17 +1195,16 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   clean, and untracked files are allowed only under `validation/generated/`. (3) The diff followed renames. Fixed:
   `--no-renames` name-status, every path validated, non-A/M/D statuses refused. Consequence for the workflow: the
   Status entry with the run counts of the rehearsal or evidence is written AFTER the seal commit (U), never between S
-  and T (dated workflow notes updated). (logged runs s7a-fix9: counts pending)
+  and T (dated workflow notes updated). logged runs 20261206T024340Z-s7a-seal2-lv and -ci (95 passed each)
 - 2026-12-06 (S7a fix 10, review REVIEW-c9f623cde147409b9bbc48bfbe20d532 on 7fd195ff; fix 9 accepted; one BLOCKING
   regression introduced by fix 9): the S → T transition check was given only the current unit's summary as allowed,
   so a multi-unit evidence seal would refuse the other planned units' committed summaries. Fixed: the allowed set is
-  derived once from the complete planned unit set of the mode, with a two-unit evidence-mode regression. (logged runs
-  s7a-fix10: counts pending)
+  derived once from the complete planned unit set of the mode, with a two-unit evidence-mode regression. logged runs 20261206T025836Z-s7a-multiunit-lv and -ci (29 passed each); s7a-fix10-check (driver, ledger, controls, host-run gate): 104 passed
 - 2026-12-06 (S7a fix 11, review REVIEW-f96f8111eb424bf3abe9ef9ea98fb3c7 on 4d00de5c; fix 10 accepted (multi-unit
   seal); one contract finding): the ion + nuclear support-matrix check validated only the mean source energy against
   the lower bound of the projectile window (E0 + 6σ_E against the upper), so a source with nonzero spread could reach
   below the declared and evidenced lower domain. Fixed: E0 − 6σ_E ≥ the lower bound is enforced for pencil and
   beamlet sources, with nonzero-spread regressions (CAP-3; the row text already states "E0 ± 6σ_E"; a dated
-  correction marks the overstated S3b PASS note). (logged runs s7a-fix11: counts pending)
+  correction marks the overstated S3b PASS note). logged runs cap3-window3 (LV 177 passed; CI-like 171 passed, 6 skipped); full CI-like suite 20261206T033609Z-s7a-fix11-fullsuite: 5298 passed, 225 skipped, 2 xfailed (p1c artefact only), wall 32:38; LV-gated 20261206T040909Z-s7a-fix11-lv-gated: 1088 passed (failures: p1c and the steps_v13 tree pin only). Validation VAL-20261206-042326-59D617; signed pass REVIEW-7f4b9b1c33044905b2f0b114c3d07529; pushed 79bed986; CI run pending
 
 Not a clinical claim.
