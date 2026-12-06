@@ -24,13 +24,52 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-import numpy as np
+# --- bootstrap: the frozen host environment must be set BEFORE numpy (BLAS / OpenMP pools) is
+# imported, so it is applied here, at module level, when the file runs as a host subcommand.
+HOST_ENV: dict[str, str] = {
+    "IONMC_CACHE_DIR": ".ionmc-cache/ionmc-data",  # relative to the worktree root
+    "IONMC_REQUIRE_DATA": "1",
+    "IONMC_SINGLE_PROCESS": "1",
+    "OMP_NUM_THREADS": "1",
+    "OPENBLAS_NUM_THREADS": "1",
+    "MKL_NUM_THREADS": "1",
+    "NUMEXPR_NUM_THREADS": "1",
+}
+"""The frozen host environment of a shard / PROF-1 run (the host sandbox has no shell and no venv
+activation, so the driver sets it itself); the cache dir is relative so records are
+location-independent.  Persisted as ``host_env`` and required equal by combine and the seal."""
+
+
+HOST_ENV_APPLIED_BEFORE_NUMPY: bool = False
+"""True iff ``HOST_ENV`` was applied by this module's bootstrap before numpy was imported."""
+
+
+def _is_host_subcommand(argv: list[str]) -> bool:
+    """``shard`` / ``prof1`` (or the hidden ``env-probe shard|prof1``) as the first positionals."""
+    tok = [t for t in argv[1:] if not t.startswith("-")]
+    return tok[:1] in (["shard"], ["prof1"]) or tok[:2] in (["env-probe", "shard"],
+                                                            ["env-probe", "prof1"])  # fmt: skip
+
+
+def _apply_host_env_early() -> None:
+    global HOST_ENV_APPLIED_BEFORE_NUMPY
+    root = Path(__file__).resolve().parents[3]
+    for k, v in HOST_ENV.items():
+        os.environ[k] = str(root / v) if k == "IONMC_CACHE_DIR" else v
+    HOST_ENV_APPLIED_BEFORE_NUMPY = "numpy" not in sys.modules
+
+
+if __name__ == "__main__" and _is_host_subcommand(sys.argv):
+    _apply_host_env_early()
+
+import numpy as np  # noqa: E402
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 RESULTS = ROOT / "validation" / "results" / "nuclear" / "v3-009"
 LEDGER = RESULTS / "seed-ledger.json"
+LEDGER_REL = "validation/results/nuclear/v3-009/seed-ledger.json"
 CACHE = ROOT / ".ionmc-cache"
 BASE = 20900000
 REHEARSAL_BASE = 20905004  # window 20905000-20906999; 20905001-20905003 are the LET-3 fixture
@@ -230,24 +269,34 @@ HOST_PYTHON = (
 DRIVER_REL = "validation/scripts/nuclear/v3009_driver.py"
 
 
-HOST_ENV: dict[str, str] = {
-    "IONMC_CACHE_DIR": ".ionmc-cache/ionmc-data",  # relative to the worktree root
-    "IONMC_REQUIRE_DATA": "1",
-    "IONMC_SINGLE_PROCESS": "1",
-    "OMP_NUM_THREADS": "1",
-    "OPENBLAS_NUM_THREADS": "1",
-    "MKL_NUM_THREADS": "1",
-    "NUMEXPR_NUM_THREADS": "1",
-}
-"""The frozen host environment of a shard / PROF-1 run (the host sandbox has no shell and no venv
-activation, so the driver sets it itself); the cache dir is relative so records are
-location-independent.  Persisted as ``host_env`` and required equal by combine and the seal."""
-
-
 def apply_host_env() -> None:
     """Set every ``HOST_ENV`` key unconditionally (the cache dir under ``ROOT``)."""
     for k, v in HOST_ENV.items():
         os.environ[k] = str(ROOT / v) if k == "IONMC_CACHE_DIR" else v
+
+
+def threadpools_info() -> list[dict[str, Any]] | None:
+    """``[{internal_api, num_threads}]`` of the loaded BLAS / OpenMP pools, or None if
+    ``threadpoolctl`` is not importable (no dependency is added for it)."""
+    try:
+        import threadpoolctl
+    except ImportError:
+        return None
+    return [{"internal_api": d.get("internal_api"), "num_threads": d.get("num_threads")}
+            for d in threadpoolctl.threadpool_info()]  # fmt: skip
+
+
+def threadpools_ok(v: Any) -> bool:
+    """None is acceptable only where ``threadpoolctl`` is not importable; else every pool has
+    exactly one thread."""
+    if v is None:
+        return threadpools_info() is None
+    return isinstance(v, list) and all(d.get("num_threads") == 1 for d in v)
+
+
+def host_env_ok(r: dict[str, Any]) -> bool:
+    return (r.get("host_env") == HOST_ENV and r.get("host_env_before_numpy") is True
+            and threadpools_ok(r.get("threadpools")))  # fmt: skip
 
 
 def observed_host_env() -> dict[str, str | None]:
@@ -408,6 +457,7 @@ def run_shard(p: dict[str, Any], *, _unplanned_table: str | None = None,
         "table_id": _loaded_table_id(eff), "eff_digest": eff_digest(eff),
         "code_sha": git_state()[0], "dirty": git_state()[1],
         "physics_extra": physics_extra, "host_env": observed_host_env(),
+        "host_env_before_numpy": HOST_ENV_APPLIED_BEFORE_NUMPY, "threadpools": threadpools_info(),
         "effective_control": (res.effective_config.summary().get("nuclear") or {}).get(
             "nuclear_control", "none"),
     }  # fmt: skip
@@ -635,7 +685,7 @@ def combine(loaded: list[tuple[dict[str, Any], Any]], rehearsal: bool = False,
     ):
         raise SystemExit("combine refused: the partials are not bound to signed host runs")
     if any(r["table_request"] != EVIDENCE_TABLE_ID or r["physics_extra"] != EVIDENCE_PHYSICS_EXTRA
-           or r.get("host_env") != HOST_ENV for r in recs):  # fmt: skip
+           or not host_env_ok(r) for r in recs):  # fmt: skip
         raise SystemExit("combine refused: table request / physics options / host environment are "
                          "not the frozen evidence configuration")  # fmt: skip
     want = planned(recs[0]["plan"]["unit"], rehearsal)
@@ -776,11 +826,14 @@ REHEARSAL_STEPS = (
     "shard --unit <u> --shard <i> --rehearsal (every unit, both shards)",
     "combine --unit <u> --rehearsal (every unit; writes summary-<u>.json)",
     "prof1 --rehearsal (the planned workload; seed of the last entry)",
-    "manifest --rehearsal (needs every partial, summary and prof1.json)",
+    "ledger-bind --rehearsal (clean HEAD after the host runs; fills run_id from the verified "
+    "records; commit the ledger)",
+    "manifest --rehearsal (needs every partial, summary, prof1.json and the committed ledger)",
     "project --rehearsal-summaries summary-*.json",
 )
 PROF1_KEYS = ("plan", "seed", "n", "code_sha", "dirty", "table_request", "table_id", "eff_digest",
-              "physics_extra", "host_env", "wall_s", "hist_per_s", "total_s",
+              "physics_extra", "host_env", "host_env_before_numpy", "threadpools", "wall_s",
+              "hist_per_s", "total_s",
               "top25_cumulative")  # fmt: skip
 
 
@@ -789,7 +842,8 @@ def prof1_record(rec: dict[str, Any], rows: list[dict[str, Any]], total_s: float
     """``prof1.json``: the planned entry and the full lineage of the profiled run plus the
     measured fields."""
     out = {k: rec[k] for k in ("plan", "code_sha", "dirty", "table_request", "table_id",
-                               "eff_digest", "physics_extra", "host_env", "wall_s",
+                               "eff_digest", "physics_extra", "host_env", "host_env_before_numpy",
+                               "threadpools", "wall_s",
                                "hist_per_s")}  # fmt: skip
     out.update(seed=rec["plan"]["seed"], n=rec["plan"]["n"], unit="O 400 main-run tallies",
                total_s=total_s, top25_cumulative=rows, phase_tottime_s_of_top25=phases)  # fmt: skip
@@ -805,7 +859,64 @@ LINEAGE_KEYS = (
     "pkl",
     "pkl_sha256",
     "host_env",
+    "host_env_before_numpy",
+    "threadpools",
 )
+
+
+def ledger_bind(rehearsal: bool, plan: list[dict[str, Any]] | None = None,
+                generated: Path | None = None, host_records: Path | None = None,
+                ledger_path: Path | None = None) -> dict[str, Any]:  # fmt: skip
+    """At a clean HEAD after the host runs: the ledger with every planned shard and PROF-1 seed
+    marked ``consumed`` with the RUN id, host-record digest and code sha of its VERIFIED run (the
+    same chain as the seal).  Returns the new document; the CLI rewrites the file."""
+    plan = plan if plan is not None else (rehearsal_plan() if rehearsal else shard_plan())
+    generated = generated if generated is not None else generated_dir()
+    host_records = host_records if host_records is not None else host_records_dir()
+    ledger_path = ledger_path if ledger_path is not None else ROOT / LEDGER_REL
+    sha, dirty = git_state()
+    if dirty:
+        raise SystemExit("ledger-bind refused: the tree is dirty")
+    doc = json.loads(ledger_path.read_text())
+    by_seed = {e["seed"]: e for e in doc["entries"]}
+    for p in plan:
+        name = "prof1.json" if p["unit"] == "prof1" else f"{p['unit']}-s{p['shard']}.json"
+        jp, rid = discover(generated, rehearsal, name)
+        items = [(jp, rid)]
+        if p["unit"] != "prof1":
+            pkl = json.loads(jp.read_text()).get("pkl")
+            if not isinstance(pkl, str):
+                raise SystemExit(f"ledger-bind refused: {name} names no pickle")
+            pp, rid2 = discover(generated, rehearsal, pkl)
+            if rid2 != rid:
+                raise SystemExit(f"ledger-bind refused: {name} and {pkl} come from different runs")
+            items.append((pp, rid))
+        rsha = bind_artifacts(items, rehearsal, generated, host_records, sha,
+                              expected_argv(p, rehearsal))  # fmt: skip
+        e = by_seed.get(p["seed"])
+        if e is None or e.get("unit") != p["unit"] or e.get("shard") != p["shard"]:
+            raise SystemExit(f"ledger-bind refused: seed {p['seed']} is not a ledger entry of "
+                             f"{p['unit']} shard {p['shard']}")  # fmt: skip
+        e.update(status="consumed", run_id=rid, host_record_sha256=rsha[rid], code_sha=sha)
+    return doc
+
+
+def check_ledger(plan: list[dict[str, Any]], run_ids: dict[str, str]) -> str:
+    """The seed ledger AT HEAD (the on-disk bytes must equal it) must list every planned shard and
+    PROF-1 seed as consumed by the verified run; returns the sha256 of the HEAD blob."""
+    head = _git_show(LEDGER_REL)
+    if (ROOT / LEDGER_REL).read_bytes() != head:
+        raise SystemExit("manifest refused: the seed ledger on disk differs from HEAD")
+    by_seed = {e["seed"]: e for e in json.loads(head)["entries"]}
+    for p in plan:
+        key = "prof1" if p["unit"] == "prof1" else f"{p['unit']}-s{p['shard']}"
+        e = by_seed.get(p["seed"])
+        if (e is None or e.get("status") != "consumed" or e.get("unit") != p["unit"]
+                or e.get("shard") != p["shard"]
+                or e.get("run_id") != run_ids.get(key)):  # fmt: skip
+            raise SystemExit(f"manifest refused: seed {p['seed']} ({key}) is not consumed by the "
+                             "verified run in the committed ledger")  # fmt: skip
+    return hashlib.sha256(head).hexdigest()
 
 
 def make_manifest(
@@ -851,7 +962,7 @@ def make_manifest(
         dg, tid = expect(p)
         if (r.get("table_request") != EVIDENCE_TABLE_ID
                 or r.get("physics_extra") != EVIDENCE_PHYSICS_EXTRA
-                or r.get("host_env") != HOST_ENV
+                or not host_env_ok(r)
                 or r.get("eff_digest") != dg or r.get("table_id") != tid):  # fmt: skip
             raise SystemExit(f"manifest refused: {what} differs from the recomputed frozen "
                              "evidence configuration (table / physics options / effective "
@@ -928,7 +1039,7 @@ def make_manifest(
         raise SystemExit("manifest refused: the verified seeds differ from the plan's")
     return {"code_sha": sha, "dirty": False, "table_id": next(iter(tids)) if tids else None,
             "table_request": EVIDENCE_TABLE_ID, "seeds": seeds, "run_ids": run_ids,
-            "host_records": host, "ledger_sha256": _sha(LEDGER),
+            "host_records": host, "ledger_sha256": check_ledger(plan, run_ids),
             "digests": {n: _sha(f) for n, f in sorted(files.items())}}  # fmt: skip
 
 
@@ -938,6 +1049,12 @@ def main(argv: list[str]) -> int:
     sub.add_parser("plan")
     sub.add_parser("ledger")
     sub.add_parser("rehearsal-plan")
+    lb = sub.add_parser("ledger-bind")
+    lb.add_argument("--rehearsal", action="store_true")
+    lb.add_argument("--generated", type=Path, default=None)
+    lb.add_argument("--host-records", type=Path, default=None)
+    probe = sub.add_parser("env-probe", help=argparse.SUPPRESS)
+    probe.add_argument("target", choices=["shard", "prof1"])
     for name in ("shard", "combine", "summarise", "prof1"):
         s = sub.add_parser(name)
         s.add_argument("--unit", default="prof1" if name == "prof1" else None)
@@ -961,7 +1078,15 @@ def main(argv: list[str]) -> int:
     sys.path.insert(0, src)
     if a.cmd in ("shard", "prof1"):
         apply_host_env()
-    if a.cmd == "plan":
+    if a.cmd == "env-probe":
+        print(json.dumps({"host_env_before_numpy": HOST_ENV_APPLIED_BEFORE_NUMPY,
+                          "env": {k: os.environ.get(k) for k in HOST_ENV},
+                          "threadpools": threadpools_info()}))  # fmt: skip
+    elif a.cmd == "ledger-bind":
+        doc = ledger_bind(a.rehearsal, generated=a.generated, host_records=a.host_records)
+        (ROOT / LEDGER_REL).write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
+        print(ROOT / LEDGER_REL)
+    elif a.cmd == "plan":
         print(json.dumps({"evidence": shard_plan(), "rehearsal": rehearsal_plan()}, indent=1))
     elif a.cmd == "ledger":
         LEDGER.write_text(json.dumps(ledger(), indent=1) + "\n", encoding="utf-8")

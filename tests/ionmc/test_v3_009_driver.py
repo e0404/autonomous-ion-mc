@@ -82,6 +82,8 @@ def shards(tmp_path_factory: pytest.TempPathFactory):
     mp.setattr(DRV, "EVIDENCE_TABLE_ID", W.TABLE_ID)  # type: ignore[attr-defined]
     mp.setattr(DRV, "EVIDENCE_PHYSICS_EXTRA", EXTRA)
     mp.setattr(DRV, "git_state", lambda: (SHA, False))  # a clean tree at a fixed HEAD
+    mp.setattr(DRV, "HOST_ENV_APPLIED_BEFORE_NUMPY", True)  # (the fresh-process test proves it)
+    mp.setattr(DRV, "threadpools_info", lambda: [{"internal_api": "openblas", "num_threads": 1}])
     for k, v in DRV.HOST_ENV.items():  # the frozen host environment (restored by mp.undo())
         mp.setenv(k, str(DRV.ROOT / v) if k == "IONMC_CACHE_DIR" else v)
     out: dict = {"W": W, "plans": _plans()}
@@ -160,6 +162,9 @@ def test_lineage_plan_and_frozen_config_mismatches_refused(
         "table request": with1(table_request="another-table"),
         "code": with1(code_sha="0" * 40),
         "host env": with1(host_env={**DRV.HOST_ENV, "IONMC_SINGLE_PROCESS": "0"}),
+        "numpy first": with1(host_env_before_numpy=False),
+        "threads": with1(threadpools=[{"internal_api": "openmp", "num_threads": 8}]),
+        "no threadpools": with1(threadpools=None),
     }
     for what, bad in cases.items():
         with pytest.raises(SystemExit, match="refused"):
@@ -267,7 +272,8 @@ def fake(shards: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         {"host-runner": [{"key_id": key.key_id, "public_key": key.public_key.hex()}]}
     ).encode()  # the trust file AT HEAD (the worktree copy is never read)
     real = DRV._git_show
-    monkeypatch.setattr(DRV, "_git_show", lambda rel: trust if rel == DRV.TRUST_REL else real(rel))
+    heads: dict[str, bytes] = {DRV.TRUST_REL: trust}
+    monkeypatch.setattr(DRV, "_git_show", lambda rel: heads[rel] if rel in heads else real(rel))
     monkeypatch.setattr(DRV, "ROOT", tmp_path)
     pr = _prof(shards)
     plan = [*shards["plans"], pr["plan"]]
@@ -318,7 +324,22 @@ def fake(shards: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             (sm / "summary-case3.json").write_text(json.dumps(DRV.summarise(c), default=float))
         return gen
 
-    return SimpleNamespace(build=build, plan=plan, tmp=tmp_path, pr=pr, key=key, other=other)
+    def ledger(mutate: object = None, disk: bytes | None = None, bound: bool = True) -> None:
+        """Commit (HEAD) a ledger for the plan; ``bound=False`` leaves run_id None (pre-bind)."""
+        ents = [{"seed": e["seed"], "unit": e["unit"], "shard": e["shard"], "status": "consumed",
+                 "run_id": _rid(e) if bound else None} for e in plan]  # fmt: skip
+        if mutate is not None:
+            ents = mutate(ents)  # type: ignore[operator]
+        doc = json.dumps({"entries": ents}, indent=1).encode()
+        heads[DRV.LEDGER_REL] = doc
+        f = tmp_path / DRV.LEDGER_REL
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(doc if disk is None else disk)
+
+    ns = SimpleNamespace(build=build, plan=plan, tmp=tmp_path, pr=pr, key=key, other=other)
+    ns.ledger = ledger
+    ledger()  # the default: a bound ledger at HEAD
+    return ns
 
 
 def _cu(fake: object, **kw: object) -> dict:
@@ -539,3 +560,77 @@ def test_driver_imports_without_venv_activation() -> None:
         env={"PATH": os.environ["PATH"]}, capture_output=True, text=True, check=False,
     )  # fmt: skip
     assert r.returncode == 0 and "usage" in r.stdout, r.stderr
+
+
+def test_ledger_bound_to_verified_runs(shards: dict, fake: object) -> None:
+    import hashlib
+
+    fake.build()  # type: ignore[attr-defined]
+    man = _mf(fake)
+    assert (
+        man["ledger_sha256"]
+        == hashlib.sha256(
+            (fake.tmp / DRV.LEDGER_REL).read_bytes()  # type: ignore[attr-defined]
+        ).hexdigest()
+    )
+    head = (fake.tmp / DRV.LEDGER_REL).read_bytes()  # type: ignore[attr-defined]
+    fake.ledger(disk=head + b" ")  # type: ignore[attr-defined]  # on-disk ledger edited
+    with pytest.raises(SystemExit, match="differs from HEAD"):
+        _mf(fake)
+    cases = {
+        "run id": lambda e: [
+            {**x, "run_id": "RUN-other"} if i == 0 else x for i, x in enumerate(e)
+        ],
+        "missing seed": lambda e: e[1:],
+        "not consumed": lambda e: [
+            {**x, "status": "planned"} if i == 1 else x for i, x in enumerate(e)
+        ],
+        "unbound": lambda e: [{**x, "run_id": None} for x in e],
+        "prof1 run": lambda e: [{**x, "run_id": "RUN-x"} if x["unit"] == "prof1" else x for x in e],
+    }
+    for what, mut in cases.items():
+        fake.ledger(mutate=mut)  # type: ignore[attr-defined]
+        with pytest.raises(SystemExit, match="not consumed by the verified run"):
+            _mf(fake)
+        assert what
+
+
+def test_ledger_bind_fills_run_ids_from_verified_records(shards: dict, fake: object) -> None:
+    fake.build()  # type: ignore[attr-defined]
+    fake.ledger(bound=False)  # type: ignore[attr-defined]
+    with pytest.raises(SystemExit, match="not consumed by the verified run"):
+        _mf(fake)  # unbound ledger: refused
+    doc = DRV.ledger_bind(True, fake.plan, ledger_path=fake.tmp / DRV.LEDGER_REL)  # type: ignore[attr-defined]
+    by = {e["seed"]: e for e in doc["entries"]}
+    for p in fake.plan:  # type: ignore[attr-defined]
+        e = by[p["seed"]]
+        assert (
+            e["status"] == "consumed"
+            and e["run_id"] == _rid(p)
+            and len(e["host_record_sha256"]) == 64
+        )
+    fake.build(sign=False)  # type: ignore[attr-defined]
+    with pytest.raises(SystemExit, match="refused"):  # unsigned records bind nothing
+        DRV.ledger_bind(True, fake.plan, ledger_path=fake.tmp / DRV.LEDGER_REL)  # type: ignore[attr-defined]
+    assert any(t.startswith("ledger-bind") for t in DRV.REHEARSAL_STEPS)
+    assert [i for i, t in enumerate(DRV.REHEARSAL_STEPS) if t.startswith("ledger-bind")][0] < [
+        i for i, t in enumerate(DRV.REHEARSAL_STEPS) if t.startswith("manifest")
+    ][0]
+
+
+def test_fresh_process_applies_host_env_before_numpy() -> None:
+    import os
+    import subprocess
+
+    r = subprocess.run(
+        [sys.executable, DRV.DRIVER_REL, "env-probe", "shard"], cwd=DRV.REPO_ROOT,
+        env={"PATH": os.environ["PATH"]}, capture_output=True, text=True, check=False,
+    )  # fmt: skip
+    assert r.returncode == 0, r.stderr
+    out = json.loads(r.stdout.strip().splitlines()[-1])
+    assert out["host_env_before_numpy"] is True
+    assert out["env"]["IONMC_SINGLE_PROCESS"] == "1" and out["env"]["OMP_NUM_THREADS"] == "1"
+    assert out["env"]["IONMC_CACHE_DIR"].endswith(DRV.HOST_ENV["IONMC_CACHE_DIR"])
+    assert all(v is not None for v in out["env"].values())
+    if out["threadpools"] is not None:
+        assert all(d["num_threads"] == 1 for d in out["threadpools"])

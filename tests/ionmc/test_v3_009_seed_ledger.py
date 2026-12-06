@@ -42,7 +42,9 @@ def test_ledger_rules_and_windows() -> None:
             assert e["seed"] in FAM.REHEARSAL
         assert e["status"] in ("planned", "consumed")
     consumed = {e["seed"] for e in _entries() if e["status"] == "consumed"}
-    assert consumed == {20905001, 20905002, 20905003, *DRV.SMOKE_CONSUMED}
+    planned = {p["seed"] for p in DRV.shard_plan()} | {p["seed"] for p in DRV.rehearsal_plan()}
+    # (after ledger-bind the planned seeds of verified runs are consumed as well)
+    assert consumed - planned == {20905001, 20905002, 20905003, *DRV.SMOKE_CONSUMED}
 
 
 def test_ledger_equals_driver_plan() -> None:
