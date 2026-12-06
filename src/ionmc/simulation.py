@@ -664,7 +664,13 @@ def _species_capabilities(nuclear: bool = False) -> dict[str, Any]:
                     "unit": "MeV/u",
                     "min": ION_DOMAIN_MEV_PER_U[proj.name][0],
                     "max": ION_DOMAIN_MEV_PER_U[proj.name][1],
-                    "rule": "min <= E0/A and (E0 + 6 sigma_E)/A <= max (decision 0043 section 5)",
+                    "rule": (
+                        "min <= (E0 - 6 sigma_E)/A and E0/A <= max and (E0 + 6 sigma_E)/A <= max "
+                        "(the whole interval E0 +- 6 sigma_E lies inside [min, max]; ion + "
+                        "nuclear, decision 0043 section 5, V3-009)"
+                        if nuclear
+                        else "min <= E0/A and (E0 + 6 sigma_E)/A <= max (decision 0043 section 5)"
+                    ),
                 }
                 if ion
                 else _proton_energy_domain()

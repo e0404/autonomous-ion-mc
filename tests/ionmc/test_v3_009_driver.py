@@ -792,3 +792,15 @@ def test_every_subcommand_freezes_cache_env_without_external_setting() -> None:
         assert out["env"]["IONMC_CACHE_DIR"] == str(DRV.REPO_ROOT / ".ionmc-cache/ionmc-data")
         assert out["env"]["IONMC_REQUIRE_DATA"] == "1", target
         assert (out["env"]["IONMC_SINGLE_PROCESS"] == "1") is host, target
+
+
+def test_every_evidence_unit_combines_to_ten_batches() -> None:
+    plan = [p for p in DRV.shard_plan() if p["unit"] != "prof1"]
+    for unit in {p["unit"] for p in plan}:
+        sh = [p for p in plan if p["unit"] == unit]
+        assert sum(p["batches"] for p in sh) == 10, unit
+        assert all(p["n"] % p["batches"] == 0 for p in sh), unit
+    assert {p["batches"] for p in plan if p["unit"] == "buildz-C"} == {10}
+    assert {p["batches"] for p in plan if p["unit"] == "case1"} == {5}
+    assert next(p for p in DRV.shard_plan() if p["unit"] == "prof1")["batches"] == 2
+    assert all(p["batches"] == 2 for p in DRV.rehearsal_plan())  # the rehearsal is unchanged

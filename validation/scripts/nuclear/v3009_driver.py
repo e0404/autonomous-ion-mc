@@ -165,6 +165,11 @@ def shard_plan() -> list[dict[str, Any]]:
         same = [c[0] for c in CONTROLS if c[1] == rk]
         for s in range(n_sh):
             add(unit, R[rk], 10 * same.index(unit) + s, s, n, ion, e, ctl, nuc, thin)
+    n_shards: dict[str, int] = {}
+    for q in out:
+        n_shards[q["unit"]] = n_shards.get(q["unit"], 0) + 1
+    for q in out:  # B = 10 batches in every unit's COMBINED run (the frozen batch-SE rule)
+        q["batches"] = 10 // n_shards[q["unit"]]
     out.append({"unit": "prof1", "shard": 0, "r": R["prof1"], "k": 0,
                 "seed": evidence_seed(R["prof1"], 0), "n": 50, "batches": 2, "ion": "O",
                 "e_per_u": 400.0, "control": "none", "nuclear": True, "thin": False})  # fmt: skip
@@ -870,6 +875,7 @@ def summarise(comb: dict[str, Any]) -> dict[str, Any]:
     rows = be.reshape(be.shape[0], -1, be.shape[-1]).sum(axis=1)
     r80, r20, width = O.r80_r20(z, curve)
     r80_b = [O.distal_depth(z, r, 0.8) for r in rows]
+    r80_sem, r80_nv = O.nan_sem(np.asarray(r80_b))
     out: dict[str, Any] = {
         "unit": p["unit"], "ion": p["ion"], "e_per_u": p["e_per_u"], "control": p["control"],
         "nuclear": p["nuclear"], "n": m["n"], "seeds": m["seeds"], "table_id": m["table_id"],
@@ -880,8 +886,8 @@ def summarise(comb: dict[str, Any]) -> dict[str, Any]:
         "path_terms_rule": (m["accounting"] or {}).get("path_terms_rule"),
         "idd_mev_per_primary_1mm": curve.tolist(), "peak_mm": float(z[int(np.argmax(curve))]),
         "r80_mm": r80, "r20_mm": r20, "r20_minus_r80_mm": width,
-        "r80_batch_se_mm": float(O.nanstd_ddof1(np.asarray(r80_b)) / np.sqrt(len(r80_b)))
-        if len(r80_b) > 1 else None,
+        "r80_batch_se_mm": r80_sem,  # std(ddof=1) / sqrt(n_valid); NaN for n_valid < 2
+        "r80_n_valid_batches": r80_nv,
         "tail_fractions_r80_plus_1_to_10cm": O.tail_fractions(z, curve, r80)
         if r80 == r80 else None,
         "throughput_hist_per_s": m["hist_per_s"], "wall_s": m["wall_s"],

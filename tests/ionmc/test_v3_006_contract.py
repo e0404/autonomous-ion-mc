@@ -1449,3 +1449,17 @@ def test_cap3d_ion_nuclear_lower_window_uses_e0_minus_6_sigma() -> None:
         )  # fmt: skip
         assert refused_by_domain(beam_bad) is nuclear
         assert not refused_by_domain(beam_ok)
+
+
+def test_cap3e_capability_report_states_the_mode_aware_energy_window_rule() -> None:
+    plain = capabilities()["species_details"]
+    nuc = capabilities(nuclear=True)["species_details"]
+    for name, (lo_u, hi_u) in config.ION_DOMAIN_MEV_PER_U.items():
+        for rep in (plain, nuc):
+            d = rep[name]["energy_domain"]
+            assert (d["min"], d["max"]) == (lo_u, hi_u)
+        assert "E0 - 6 sigma_E" not in plain[name]["energy_domain"]["rule"]
+        rule = nuc[name]["energy_domain"]["rule"]
+        assert "(E0 - 6 sigma_E)/A" in rule and "E0 +- 6 sigma_E" in rule
+    # the proton entry does not depend on the mode
+    assert plain["proton"]["energy_domain"] == nuc["proton"]["energy_domain"]

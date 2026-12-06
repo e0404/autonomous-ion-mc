@@ -410,10 +410,14 @@ def test_nuclear_effective_config_and_capabilities(make_config: MakeConfig, tid:
         cap["species_details"]["proton"]["tallies"] != base["species_details"]["proton"]["tallies"]
     )
     # [2026-12-05, V3-009 S6b-1 fix 2] ions: nuclear=True is supported since V3-009. The carbon12
-    # details differ from the nuclear=False report in the tallies section only, which lists the
-    # producible() set, the let-quantum-floor conditional entry and the refused spectrum.
+    # details differ from the nuclear=False report in the tallies section (the producible() set,
+    # the let-quantum-floor conditional entry and the refused spectrum) and in the energy-window
+    # rule text only (ion + nuclear: the whole interval E0 +- 6 sigma_E lies inside the window).
     c_on, c_off = cap["species_details"]["carbon12"], base["species_details"]["carbon12"]
-    assert {k for k in c_on if c_on[k] != c_off.get(k)} == {"tallies"}
+    assert {k for k in c_on if c_on[k] != c_off.get(k)} == {"tallies", "energy_domain"}
+    dom_on, dom_off = c_on["energy_domain"], c_off["energy_domain"]
+    assert {k for k in dom_on if dom_on[k] != dom_off.get(k)} == {"rule"}
+    assert "(E0 - 6 sigma_E)/A" in dom_on["rule"] and "E0 - 6" not in dom_off["rule"]
     assert "python backend" in c_on["nuclear"] and "bethe-ionmc-v2" in c_on["nuclear"]
     c_prod = {(p["species"], p["generation"]) for p in c_on["tallies"]["producible"]}
     assert c_prod == producible(species_by_name("carbon12").projectile, True)

@@ -93,9 +93,34 @@ def nanstd_ddof1(x: F64) -> float:
     return float(np.std(v, ddof=1))
 
 
+def nan_sem(x: F64) -> tuple[float, int]:
+    """``(SEM, n_valid)`` of a per-batch derived quantity: the sample standard deviation of the
+    finite values over ``sqrt(n_valid)`` (never the total batch count); NaN for ``n_valid < 2``."""
+    v = np.asarray(x, dtype=np.float64)
+    v = v[~np.isnan(v)]
+    if v.size < 2:
+        return float("nan"), int(v.size)
+    return float(np.std(v, ddof=1) / np.sqrt(v.size)), int(v.size)
+
+
+def batch_n_valid(rows: F64) -> NDArray[np.int64]:
+    """Finite batch values per entry over the leading (batch) axis."""
+    return np.asarray((~np.isnan(np.asarray(rows, dtype=np.float64))).sum(axis=0), dtype=np.int64)
+
+
 def batch_se(rows: F64) -> F64:
-    """Standard error of the mean over the leading (batch) axis (NaN for a single batch)."""
+    """Standard error of the mean over the leading (batch) axis: ``std(ddof=1) / sqrt(n_valid)`` of
+    the finite values per entry, NaN where ``n_valid < 2`` (``batch_n_valid`` reports the count)."""
     r = np.asarray(rows, dtype=np.float64)
-    if r.shape[0] < 2:
-        return np.full(r.shape[1:], np.nan)
-    return np.asarray(r.std(axis=0, ddof=1) / np.sqrt(r.shape[0]))
+    valid = ~np.isnan(r)
+    if valid.all():
+        if r.shape[0] < 2:
+            return np.full(r.shape[1:], np.nan)
+        return np.asarray(r.std(axis=0, ddof=1) / np.sqrt(r.shape[0]))
+    n = valid.sum(axis=0)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        mean = np.where(n > 0, np.nansum(r, axis=0) / np.where(n > 0, n, 1), np.nan)
+        dev2 = np.where(valid, (r - mean) ** 2, 0.0)
+        var = dev2.sum(axis=0) / np.where(n > 1, n - 1, 1)
+        se = np.sqrt(var) / np.sqrt(np.where(n > 0, n, 1))
+    return np.asarray(np.where(n > 1, se, np.nan))

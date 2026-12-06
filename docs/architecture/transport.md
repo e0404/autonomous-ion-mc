@@ -468,8 +468,10 @@ enforce it). The ion stopping models are electromagnetic; nuclear interactions o
 | carbon12 | 80 to 430 | `e_cut_ion_mev_per_u` x 12 = 24 MeV |
 | oxygen16 | 100 to 430 | `e_cut_ion_mev_per_u` x 16 = 32 MeV |
 
-* **Domain.** For an ion, `E0 / A` and `(E0 + 6 sigma_E) / A` must lie in the domain; otherwise
-  `validate()` raises `UnsupportedCombinationError`.
+* **Domain.** For an ion, `E0 / A` and `(E0 + 6 sigma_E) / A` must lie in the domain; for an
+  ion + nuclear run (`nuclear=True`) the whole interval `E0 +- 6 sigma_E` must lie inside it, i.e.
+  also `(E0 - 6 sigma_E) / A >= min` (pencil and every beamlet); otherwise `validate()` raises
+  `UnsupportedCombinationError`. `capabilities(nuclear=True)` reports the interval rule.
 * **Cutoff.** The ion cutoff is `e_cut_ion_mev_per_u * A` (default 2 MeV/u) in total kinetic energy,
   at least twice the table floor; `e_cut_mev` must stay at its default for an ion. Below the cutoff
   the remaining energy is deposited along the residual range (`continuous_residual_v1`, the ion

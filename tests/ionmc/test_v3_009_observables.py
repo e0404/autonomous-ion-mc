@@ -55,3 +55,19 @@ def test_nan_guards_emit_no_warnings() -> None:
     assert rec == []
     x = np.array([1.0, 2.0, np.nan, 4.0])
     assert OBS.nanstd_ddof1(x) == float(np.nanstd(x, ddof=1))  # values unchanged
+
+
+def test_sem_uses_the_number_of_valid_batches() -> None:
+    nan = float("nan")
+    sem, n = OBS.nan_sem(np.array([1.0, 3.0, nan, nan]))
+    assert (sem, n) == (1.0, 2)  # std 1.414 / sqrt(2), not / sqrt(4)
+    sem, n = OBS.nan_sem(np.array([5.0, nan, nan]))
+    assert np.isnan(sem) and n == 1
+    x = np.array([1.0, 2.0, 4.0, 8.0])
+    assert OBS.nan_sem(x) == (float(np.std(x, ddof=1) / 2.0), 4)  # all finite: unchanged
+    rows = np.array([[1.0, 5.0, 2.0], [3.0, nan, 4.0], [nan, nan, 6.0], [nan, nan, 8.0]])
+    se = OBS.batch_se(rows)
+    assert se[0] == 1.0 and np.isnan(se[1]) and se[2] == float(np.std([2, 4, 6, 8], ddof=1) / 2.0)
+    assert list(OBS.batch_n_valid(rows)) == [2, 1, 4]
+    full = np.array([[1.0, 2.0], [3.0, 5.0], [4.0, 9.0]])
+    assert np.array_equal(OBS.batch_se(full), full.std(axis=0, ddof=1) / np.sqrt(3))

@@ -260,6 +260,10 @@ feature disabled or report-only by dated amendment)**
 Statistical evaluation: batch SEs (B = 10) for ionmc, TOPAS part-to-part SEs; a row passes when the point difference
 is within tolerance (tolerances are physics allowances, not k·SE); the power check of every gating row is that its
 negative control fails at the frozen N.
+**[2026-12-06, prospective clarification (S7 rehearsal fix 1, review REVIEW-0421773c); before any evidence run; no
+tolerance changed]** a batch-derived uncertainty of a derived observable (e.g. the R80 batch SEM) is computed over the
+batches whose value is finite (n_valid_batches, reported with it); it is undefined when fewer than two batches are
+finite. Fixed in the driver before any evidence run (the rehearsal pass 1 driver divided by the total batch count).
 
 ## E. Independent review items
 
@@ -1221,5 +1225,13 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   non-evidence; the driver fix for (1)/(2) follows as a reviewed commit, and the evidence runs use the fixed driver.
   A second rehearsal pass, if needed, requires fresh single-use seeds; that is a decision to be made after the
   throughput projection.
+- 2026-12-06 (S7 rehearsal fix 1, review REVIEW-0421773cab5045e7b25d6c67adf7da68 on 7ace7ad4; rehearsal fixes
+  accepted; two findings): (1) the capability report and `docs/architecture/transport.md` still stated the
+  energy-window rule as E0 + 6σ_E only. Fixed: the reported rule is mode-aware from the validator's single source of
+  truth (ion + nuclear: E0 ± 6σ_E inside the window), with a regression on the machine-readable report. (2) The
+  warning-free R80 batch SEM divided by the total batch count while ignoring undefined batches. Fixed: the SEM is
+  taken over the finite batches with `n_valid_batches` reported, and is undefined when fewer than two batches are
+  finite (dated prospective clarification under "Statistical evaluation", §D). (logged runs s7-rfix1: counts
+  pending)
 
 Not a clinical claim.
