@@ -73,6 +73,8 @@ def test_sigma_r_scales_rows_and_interactions(world: Any, monkeypatch: pytest.Mo
         np.asarray(b.sigma_mass_cm2_g), 1.10 * np.asarray(a.sigma_mass_cm2_g), rtol=1e-12
     )
     assert e1.summary()["nuclear"]["nuclear_control"] == "sigma_r_x1p10"
+    assert "branching unchanged" in e1.summary()["nuclear"]["nuclear_control_rule"]
+    assert np.allclose(np.asarray(b.sigma_mass_cm2_g), 1.10 * np.asarray(a.sigma_mass_cm2_g))
     assert r1.counters["nuclear_conservation"] == 0 and r1.counters["majorant_violation"] == 0
 
 
@@ -159,3 +161,23 @@ def test_fragments_local_books_nuclear_local(world: Any, monkeypatch: pytest.Mon
             )
             < 1e-6 * t["initial"]
         )
+
+
+def test_sigma_r_scales_every_absolute_cross_section_branching_unchanged(world: Any) -> None:
+    t = world.table
+    rows, samp, _kin, rec = NC.apply_nuclear_control(t, None, "sigma_r_x1p10")
+    assert rows is samp and rec["control"] == "sigma_r_x1p10"
+    for k in NC.ABSOLUTE_SIGMA_ARRAYS:
+        assert np.array_equal(samp.arrays[k], t.arrays[k] * 1.10), k
+    for k in ("chan_cdf", "part_w", "part_counts", "chan_za", "z1_sigma_r_mb"):
+        assert samp.arrays[k] is t.arrays[k], k
+    assert t.arrays["sigma_eff_mb"] is not samp.arrays["sigma_eff_mb"]  # the original is untouched
+
+
+def test_fragments_local_conserves_every_event(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    for ctl in ("none", "fragments_local"):
+        _e, r = _run(world, monkeypatch, ctl, n=40)
+        assert r.counters["nuclear_conservation"] == 0, ctl
+        assert abs(r.tallies["nuclear_imbalance"]) <= 1e-9 * r.tallies["initial"], ctl
+    _e, r = _run(world, monkeypatch, "fragments_local", n=40)
+    assert r.tallies["nuclear_local"] > 0.0

@@ -248,7 +248,7 @@ feature disabled or report-only by dated amendment)**
 
 | Row | Observable | Tolerance | Negative control (must FAIL) |
 |---|---|---|---|
-| ATT-{He,C,O} | μ_eff from primary survival at 0.9·R80_T | 6 % (gating rule §B.5) | σ_R × 1.10 **[2026-12-05, implemented (S7a, uncommitted): diagnostic-only `PhysicsOptions.nuclear_control` = `sigma_r_x1p10` (σ_R table wrapper; fragments transported as in the main runs), seed row r = 3]** |
+| ATT-{He,C,O} | μ_eff from primary survival at 0.9·R80_T | 6 % (gating rule §B.5) | σ_R × 1.10 **[2026-12-05, implemented (S7a, uncommitted): diagnostic-only `PhysicsOptions.nuclear_control` = `sigma_r_x1p10` (σ_R table wrapper; fragments transported as in the main runs), seed row r = 3]** **[2026-12-06, S7a fix 1: implementation corrected, control definition unchanged]** the wrapper scales all absolute cross sections by 1.10 (σ_R, σ_eff, the dropped share and every channel σ) with the branching (CDF) unchanged, as frozen; the S7a wrapper had scaled σ_eff only |
 | BUILD-Z-{He,C,O} | per-Z fluence at 4 depth planes (0.25/0.5/0.75/0.95 R80_T), Z = 1…Z_P − 1 | §B.4 | Z_P − 1 partial × 1.5, renormalised to σ_R **[2026-12-05, clarification]** renormalised to the retained total σ_eff = σ_R − σ_dropped, the transported interaction rate since S2c fix 3/4 (0047 §3, §14), recorded in the effective summary; option `partial_zpm1_x1p5` **[2026-12-05, implemented (S7a, uncommitted): diagnostic-only `PhysicsOptions.nuclear_control` = `partial_zpm1_x1p5`, σ_eff-preserving, 1 × 1000 per case, r = 10]** |
 | DIST-{He,C,O} | IDD R80 + 1…10 cm (1 cm bins) | §B.4 | fragments deposited locally **[2026-12-05, implemented (S7a, uncommitted): diagnostic-only `PhysicsOptions.nuclear_control` = `fragments_local`: every charged product booked to `nuclear_local` at the interaction point, r = 4]** |
 | LAT-FRAG-{He,C,O} | per-Z (Z = 1, 2) lateral second moment at 0.5 and 0.95 R80_T | 30 % | zero momentum widths (if the control passes at the frozen N the row becomes *report* by this pre-registered rule) **[2026-12-05, implemented (S7a, uncommitted): diagnostic-only `PhysicsOptions.nuclear_control` = `zero_widths` (σ0 = σ_D = 0 after loading), r = 5]** |
@@ -1113,5 +1113,14 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   shard has its own seed); the ledger entries lack the code sha (to be added before the first evidence run); the
   real-table CLI was not re-run after the final code (synthetic path tested). Logged runs: S7a LV 123 passed, CI-like
   116 passed, 7 skipped (last set); earlier CI-like 281 passed on 15 files; hooks; mypy clean. Full suite: v3009-s7a-perf-full-ci-like (empty cache, no IONMC_REQUIRE_DATA/LV_TIER): 5272 passed, 225 skipped, 2 xfailed in 31:17 (the pre-fix wall time is restored); failures: the two D3 record tests (expected before the regeneration), the environmental tests/ionmc/test_ion_em_p1c.py cases, and the CAP-1c raise-site checklist (the nuclear_control refusal added one raise site: fixed afterwards in the test file, rule nuclear-control-ion-nuclear-only, pins 27 → 28 / 30 → 31; test-only change).
+- 2026-12-06 (S7a fix 1, review REVIEW-e2a099b9fd8d419e87bc85e3b615a9ff on 21d0c912; four findings): (1) important:
+  `fragments_local` double-counted the localised products in the per-event conservation audit, so every control event
+  tripped `nuclear_conservation`. Fixed, with a zero-count regression. (2) important: the combiner and the manifest did
+  not bind the partials to their lineage (table id, code sha and dirty flag, full effective configuration, seed/shard
+  slot, control), and the manifest hard-coded a default table id. Fixed: fail-closed lineage checks with mismatch
+  regressions. (3) important: the ATT wrapper scaled only σ_eff. Corrected to the frozen definition "σ_R × 1.10 = all
+  absolute cross sections scaled, branching unchanged" (σ_R, σ_eff, the dropped share and every channel σ × 1.10; CDF
+  unchanged). This corrects the implementation; it is NOT an amendment of the control (ATT control cell note updated).
+  (4) minor: the determinism guard now covers `_pairwise_col_sum` structurally. (logged runs s7a-fix1: counts pending)
 
 Not a clinical claim.

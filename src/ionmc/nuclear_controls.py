@@ -9,8 +9,11 @@ applied at setup time to the loaded table / kinematics (this module) or in the p
 
 ========================  =====================================================================
 ``none``                  the frozen model (default)
-``sigma_r_x1p10``         every ``sigma_eff`` of the table (hence the macroscopic rows and the
-                          majorants) x 1.10.  The channel and partition draws are unchanged.
+``sigma_r_x1p10``         the whole reaction cross-section x 1.10 with the channel branching
+                          unchanged: every absolute cross-section of the table (``sigma_r_mb``,
+                          ``sigma_eff_mb``, ``dropped_sigma_mb``, ``unregistered_dropped_mb``,
+                          ``chan_sigma_mb``) x 1.10; ``chan_cdf``, the partitions and the Z = 1
+                          omitted-interaction cross-sections are unchanged.
 ``fragments_local``       no charged product of a nuclear event is stacked: its kinetic energy is
                           booked to ``nuclear_local`` at the interaction point (see reference.py)
 ``zero_widths``           ``sigma0 = sigma_D = 0`` in the fragment-kinematics draw
@@ -44,7 +47,7 @@ CONTROLS: tuple[str, ...] = (
 )
 CONTROL_RULES: dict[str, str] = {
     "none": "the frozen model",
-    "sigma_r_x1p10": "every sigma_eff x 1.10 (rows and majorants); channel draws unchanged",
+    "sigma_r_x1p10": "sigma_R x 1.10 (all absolute cross-sections; branching unchanged)",
     "fragments_local": "charged products not stacked; their kinetic energy is booked to "
     "nuclear_local at the interaction point",
     "zero_widths": "sigma0 = sigma_D = 0 in the fragment-kinematics draw",
@@ -53,6 +56,9 @@ CONTROL_RULES: dict[str, str] = {
     "renormalisation); chan_cdf rebuilt",
 }
 SIGMA_R_FACTOR = 1.10
+ABSOLUTE_SIGMA_ARRAYS = (
+    "sigma_r_mb", "sigma_eff_mb", "dropped_sigma_mb", "unregistered_dropped_mb", "chan_sigma_mb",
+)  # fmt: skip
 PARTIAL_FACTOR = 1.5
 
 
@@ -105,8 +111,11 @@ def apply_nuclear_control(
     parts = control_parts(control)
     rows_table = samp = table
     if "sigma_r_x1p10" in parts:
-        s = np.asarray(table.arrays["sigma_eff_mb"], dtype=np.float64) * SIGMA_R_FACTOR
-        rows_table = _with_arrays(table, sigma_eff_mb=s)
+        scaled = {
+            k: np.asarray(table.arrays[k], dtype=np.float64) * SIGMA_R_FACTOR
+            for k in ABSOLUTE_SIGMA_ARRAYS
+        }
+        rows_table = samp = _with_arrays(table, **scaled)
     if "partial_zpm1_x1p5" in parts:
         samp = scale_partial(table)
     if "zero_widths" in parts:

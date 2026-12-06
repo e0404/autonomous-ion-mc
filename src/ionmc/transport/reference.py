@@ -1206,6 +1206,7 @@ class _Reference:
                 nt["nuclear_escaped_neutron"] += tt
                 continue
             if self.frag_local:  # DIAGNOSTIC control fragments_local: not stacked, booked locally
+                t_sum -= tt  # localised: booked through ``local``, not as a transported product
                 local_extra += tt
                 continue
             sid = int(pr.species_id)

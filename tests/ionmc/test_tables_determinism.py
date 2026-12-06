@@ -86,14 +86,41 @@ def test_bethe_source_path_has_no_numpy_transcendentals() -> None:
         st._shell_c,
         st.shell_correction_over_z,
         st.barkas_term,
+        st._barkas_b,
         st.bloch_term,
         st._pairwise_row_sum,
+        st._pairwise_col_sum,
+        st._scalar_map,
+        st._plog,
+        st._pexp,
+        st._plog10,
+        st._ppow,
         st.pierce_blann_charge,
         st.bethe_mass_stopping,
         st.build_table,
         st.BetheStoppingSource.table,
         st.exact_loglog_range_increments,
     )
+
+    # structural: every stopping-module function called (by name, nested code objects included)
+    # from an inspected function must itself be inspected, so a new helper cannot be missed
+    def names(code):  # type: ignore[no-untyped-def]
+        out = set(code.co_names)
+        for c in code.co_consts:
+            if hasattr(c, "co_names"):
+                out |= names(c)
+        return out
+
+    inspected = {f.__name__ for f in fns}
+    for fn in fns:
+        callees = {
+            n
+            for n in names(fn.__code__)
+            if callable(getattr(st, n, None))
+            and getattr(getattr(st, n), "__module__", None) == st.__name__
+            and inspect.isfunction(getattr(st, n))
+        }
+        assert callees <= inspected, (fn.__name__, sorted(callees - inspected))
     for fn in fns:
         src = inspect.getsource(fn)
         body = src.split('"""', 2)[2] if '"""' in src else src

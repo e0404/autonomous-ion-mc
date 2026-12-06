@@ -74,9 +74,16 @@ def shards(tmp_path_factory: pytest.TempPathFactory):
     mp.undo()
 
 
-def _comb(shards: dict, files: list | None = None) -> dict:
-    loaded = [DRV.load_partial(f) for f in (files or shards["files"])]
-    return DRV.combine(loaded, shards["W"].TABLE_ID, shards["extra"])  # type: ignore[attr-defined]
+def _combine(shards: dict, loaded: list, **kw: object) -> dict:
+    """combine with the fixture's own plan as the expected plan (the synthetic shards are not
+    entries of the frozen plan)."""
+    kw.setdefault("allow_dirty", True)
+    kw.setdefault("expected", lambda u, s, r: shards["plans"][s])
+    return DRV.combine(loaded, True, **kw)  # type: ignore[arg-type]
+
+
+def _comb(shards: dict) -> dict:
+    return _combine(shards, [DRV.load_partial(f) for f in shards["files"]])
 
 
 def test_combine_exact_integers_ratios_and_summary(shards: dict) -> None:
@@ -104,7 +111,7 @@ def test_combine_exact_integers_ratios_and_summary(shards: dict) -> None:
     assert c1["meta"]["combine_rule"] == "exact-int-concat-v1"
     assert c1["meta"]["run_ids"] == ["RUN-0", "RUN-1"]
     assert len(c1["meta"]["input_partial_digests"]) == 2
-    sm = DRV.summarise(c1, W.TABLE_ID)
+    sm = DRV.summarise(c1)
     assert sm["effective_control"] == "none" and sm["n"] == 8
     assert sm["seeds"] == [20905004, 20905005] and sm["run_ids"] == ["RUN-0", "RUN-1"]
     cs = sm["counters_summary"]
@@ -114,15 +121,37 @@ def test_combine_exact_integers_ratios_and_summary(shards: dict) -> None:
     json.dumps(sm, default=float)
 
 
-def test_different_k_or_plan_refused(shards: dict) -> None:
+def test_lineage_and_plan_mismatches_refused(shards: dict) -> None:
     loaded = [DRV.load_partial(f) for f in shards["files"]]
-    bad = [loaded[0], ({**loaded[1][0], "sig": [["N", 0, "1.0", 0, 1]]}, loaded[1][1])]
-    with pytest.raises(SystemExit, match="refused"):
-        DRV.combine(bad, shards["W"].TABLE_ID, shards["extra"])  # type: ignore[attr-defined]
-    bad2 = [loaded[0], ({**loaded[1][0], "plan": {**loaded[1][0]["plan"], "e_per_u": 300.0}},
-                        loaded[1][1])]  # fmt: skip
-    with pytest.raises(SystemExit, match="refused"):
-        DRV.combine(bad2, shards["W"].TABLE_ID, shards["extra"])  # type: ignore[attr-defined]
+    r0, r1 = loaded[0][0], loaded[1][0]
+
+    def with1(**kw: object) -> list:
+        return [loaded[0], ({**r1, **kw}, loaded[1][1])]
+
+    cases = {
+        "k": with1(sig=[["N", 0, "1.0", 0, 1]]),
+        "plan": with1(plan={**r1["plan"], "e_per_u": 300.0}),
+        "table": with1(table_id="other-table"),
+        "effective config": with1(eff_digest="0" * 64),
+        "physics_extra": with1(physics_extra={"multiple_scattering": True}),
+        "code": with1(code_sha="0" * 40),
+    }
+    for what, bad in cases.items():
+        with pytest.raises(SystemExit, match="refused"):
+            _combine(shards, bad)
+        assert what
+    with pytest.raises(SystemExit, match="seed"):  # wrong seed for the shard slot
+        _combine(shards, with1(plan={**r1["plan"], "seed": r1["plan"]["seed"] + 7}))
+    with pytest.raises(SystemExit, match="control"):
+        _combine(shards, with1(effective_control="sigma_r_x1p10"))
+    dirty = [({**r0, "dirty": True}, loaded[0][1]), ({**r1, "dirty": True}, loaded[1][1])]
+    with pytest.raises(SystemExit, match="dirty"):
+        _combine(shards, dirty, allow_dirty=False)
+    with pytest.raises(
+        SystemExit, match="plan expects"
+    ):  # the frozen plan (rehearsal) is the default
+        DRV.combine(loaded, True, allow_dirty=True)
+    assert r0["table_id"] == shards["W"].TABLE_ID and len(r0["eff_digest"]) == 64  # type: ignore[attr-defined]
 
 
 def test_tampered_partial_refused(shards: dict) -> None:

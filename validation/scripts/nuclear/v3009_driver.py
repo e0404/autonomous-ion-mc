@@ -21,6 +21,7 @@ import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
@@ -210,6 +211,42 @@ rows ``[j B_s, (j + 1) B_s)`` of a combined run, the history ranges are rebased 
 ``_assemble`` exactly as a single run: every ratio is formed once from the summed integers."""
 
 
+def git_state() -> tuple[str, bool]:
+    """``(HEAD sha, dirty)``; dirty = uncommitted changes under src/ or validation/scripts/."""
+    sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True,
+                         check=False).stdout.strip()  # fmt: skip
+    st = subprocess.run(
+        ["git", "status", "--porcelain", "--", "src", "validation/scripts"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout
+    return sha, bool(st.strip())
+
+
+def eff_digest(eff: Any) -> str:
+    """sha256 of the FULL effective configuration summary (physics_extra, control, tallies, ...)
+    without the keys that legitimately differ between a shard and the combined run (seed,
+    n_histories, n_batches and the B-derived ``tallies.memory_bytes``)."""
+    import copy
+
+    d = copy.deepcopy(eff.summary())
+    run = d.get("run")
+    if isinstance(run, dict):
+        for k in ("seed", "n_histories", "n_batches"):
+            run.pop(k, None)
+    for k in ("n_histories", "n_batches", "seed"):
+        d.pop(k, None)
+    if isinstance(d.get("tallies"), dict):  # derived from the batch count B
+        d["tallies"].pop("memory_bytes", None)
+    return hashlib.sha256(json.dumps(d, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def _loaded_table_id(eff: Any) -> str | None:
+    return None if eff.ion_nuclear is None else str(eff.ion_nuclear.table.table_id)
+
+
 def _sig(eff: Any) -> Any:
     """Channel-plan identity (kind, k, quantum, offset, size per channel) of a run."""
     plan = eff.channels
@@ -277,7 +314,10 @@ def run_shard(p: dict[str, Any], table_id: str, physics_extra: dict[str, Any] | 
     rec: dict[str, Any] = {
         "plan": p, "n": p["n"], "wall_s": wall, "hist_per_s": p["n"] / wall, "run_id": run_id,
         "initial_mev": float(eb.initial_mev), "valid": bool(res.valid), "sig": _sig(eff),
-        "accounting": _accounting(res), "table_id": table_id,
+        "accounting": _accounting(res), "table_request": table_id,
+        "table_id": _loaded_table_id(eff), "eff_digest": eff_digest(eff),
+        "code_sha": git_state()[0], "dirty": git_state()[1],
+        "physics_extra": physics_extra or {},
         "effective_control": (res.effective_config.summary().get("nuclear") or {}).get(
             "nuclear_control", "none"),
     }  # fmt: skip
@@ -340,29 +380,63 @@ def _embed(part: Any, j: int, n: int, b_s: int, b_t: int) -> Any:
     )  # fmt: skip
 
 
-def combine(loaded: list[tuple[dict[str, Any], Any]], table_id: str,
-            physics_extra: dict[str, Any] | None = None) -> dict[str, Any]:  # fmt: skip
-    """Exact combine of the shards of one unit (``COMBINE_RULE``); refuses shards that differ in
-    plan (other than shard / seed), channel-plan identity (quanta, k) or from the combined run."""
+def expected_plan(unit: str, shard: int, rehearsal: bool) -> dict[str, Any]:
+    ps = [p for p in (rehearsal_plan() if rehearsal else shard_plan())
+          if p["unit"] == unit and p["shard"] == shard]  # fmt: skip
+    if not ps:
+        raise SystemExit(f"combine refused: no planned shard {shard} of unit {unit!r}")
+    return ps[0]
+
+
+def combine(loaded: list[tuple[dict[str, Any], Any]], rehearsal: bool = False,
+            allow_dirty: bool = False,
+            expected: Callable[[str, int, bool], dict[str, Any]] = expected_plan,
+            ) -> dict[str, Any]:  # fmt: skip
+    """Exact combine of the shards of one unit (``COMBINE_RULE``).  Fail-closed lineage checks:
+    every shard must carry the same loaded table id, code sha (clean unless ``allow_dirty``),
+    effective-configuration digest and physics options, the control of its plan, and the seed and
+    shard slot the plan expects; plan, channel-plan quanta / k and the combined run must agree."""
     from ionmc.config import validate
 
     recs = [r for r, _ in loaded]
+    if sorted(r["plan"]["shard"] for r in recs) != list(range(len(recs))):
+        raise SystemExit("combine refused: the shard slots are not 0..n-1")
+    for r in recs:
+        exp = expected(r["plan"]["unit"], r["plan"]["shard"], rehearsal)
+        if r["plan"]["seed"] != exp["seed"] or r["plan"]["control"] != exp["control"]:
+            raise SystemExit(
+                f"combine refused: shard {r['plan']['shard']} has seed {r['plan']['seed']} / "
+                f"control {r['plan']['control']!r}, the plan expects {exp['seed']} / {exp['control']!r}"
+            )
+        if r["effective_control"] != r["plan"]["control"]:
+            raise SystemExit("combine refused: effective control differs from the plan's control")
+    for k in ("table_id", "table_request", "code_sha", "eff_digest", "dirty", "physics_extra"):
+        if any(r.get(k) != recs[0].get(k) for r in recs):
+            raise SystemExit(f"combine refused: shards differ in {k}")
+    if recs[0]["dirty"] and not allow_dirty:
+        raise SystemExit("combine refused: the shards were produced from a dirty tree")
     key = [{k: v for k, v in r["plan"].items() if k not in ("shard", "seed", "k")} for r in recs]
     if any(x != key[0] for x in key) or any(r["sig"] != recs[0]["sig"] for r in recs):
         raise SystemExit("combine refused: shards differ in plan or channel-plan quanta / k")
     n, b_s, n_sh = recs[0]["n"], recs[0]["plan"]["batches"], len(recs)
     plan = {**recs[0]["plan"], "n": n * n_sh, "batches": b_s * n_sh}
     eff = validate(build_config(plan, plan["n"], plan["batches"], recs[0]["plan"]["seed"],
-                                table_id, physics_extra))  # fmt: skip
+                                recs[0]["table_request"], recs[0]["physics_extra"]))  # fmt: skip
+    if _loaded_table_id(eff) != recs[0]["table_id"] or eff_digest(eff) != recs[0]["eff_digest"]:
+        raise SystemExit("combine refused: the combined run's table id / effective configuration "
+                         "differ from the shards'")  # fmt: skip
     if _sig(eff) != recs[0]["sig"]:
         raise SystemExit(
             "combine refused: the combined run's channel plan differs from the shards'"
         )
-    res = _finish(eff, [_embed(pt, j, n, b_s, b_s * n_sh) for j, (_, pt) in enumerate(loaded)])
+    res = _finish(eff, [_embed(pt, j, n, b_s, b_s * n_sh)
+                        for j, (_, pt) in enumerate(sorted(loaded, key=lambda x: x[0]["plan"]["shard"]))])  # fmt: skip
     meta = {
         "n": plan["n"], "shards": n_sh, "plan": plan, "seeds": [r["plan"]["seed"] for r in recs],
         "run_ids": [r.get("run_id") for r in recs], "combine_rule": COMBINE_RULE,
         "input_partial_digests": {r["pkl"]: r["pkl_sha256"] for r in recs},
+        "table_id": recs[0]["table_id"], "code_sha": recs[0]["code_sha"],
+        "dirty": recs[0]["dirty"], "eff_digest": recs[0]["eff_digest"],
         "initial_mev": float(res.energy_balance.initial_mev), "valid": bool(res.valid),
         "per_shard_counters": [r["accounting"]["cons5"]["counts"] for r in recs if r["accounting"]],
         "per_shard_cons5": [r["accounting"]["cons5"] for r in recs if r["accounting"]],
@@ -373,7 +447,7 @@ def combine(loaded: list[tuple[dict[str, Any], Any]], table_id: str,
     return {"arrays": arrays_of(res), "meta": meta, "result": res}
 
 
-def summarise(comb: dict[str, Any], table_id: str) -> dict[str, Any]:
+def summarise(comb: dict[str, Any]) -> dict[str, Any]:
     """Case summary (s7-design section 3), aggregates only, from the exactly combined result."""
     sys.path.insert(0, str(HERE))
     import v3009_observables as O  # noqa: N812
@@ -389,7 +463,8 @@ def summarise(comb: dict[str, Any], table_id: str) -> dict[str, Any]:
     r80_b = [O.distal_depth(z, r, 0.8) for r in rows]
     out: dict[str, Any] = {
         "unit": p["unit"], "ion": p["ion"], "e_per_u": p["e_per_u"], "control": p["control"],
-        "nuclear": p["nuclear"], "n": m["n"], "seeds": m["seeds"], "table_id": table_id,
+        "nuclear": p["nuclear"], "n": m["n"], "seeds": m["seeds"], "table_id": m["table_id"],
+        "code_sha": m["code_sha"], "dirty": m["dirty"], "eff_digest": m["eff_digest"],
         "run_ids": m["run_ids"], "combine_rule": m["combine_rule"],
         "input_partial_digests": m["input_partial_digests"],
         "effective_control": m["effective_control"], "valid": m["valid"],
@@ -503,8 +578,8 @@ def main(argv: list[str]) -> int:
         files = sorted(d.glob(f"{a.unit}-s*.json"), key=lambda f: int(f.stem.rsplit("-s", 1)[1]))
         if not files:
             raise SystemExit(f"no partials of {a.unit!r} in {d}")
-        comb = combine([load_partial(f) for f in files], a.table_id, extra)
-        sm = summarise(comb, a.table_id)
+        comb = combine([load_partial(f) for f in files], a.rehearsal)
+        sm = summarise(comb)
         out_dir = d if a.rehearsal else RESULTS
         out_dir.mkdir(parents=True, exist_ok=True)
         f = out_dir / f"summary-{a.unit}.json"
@@ -515,7 +590,16 @@ def main(argv: list[str]) -> int:
         files = sorted(d.glob("*.json")) + sorted(d.glob("*.pkl"))
         if not a.rehearsal:
             files += sorted(RESULTS.glob("summary-*.json"))
-        man = {"code_sha": _git_sha(), "table_id": DEFAULT_TABLE_ID,
+        recs = [json.loads(f.read_text()) for f in sorted(d.glob("*.json"))
+                if f.name not in ("seal-manifest.json", "prof1.json") and not f.name.startswith("summary-")]  # fmt: skip
+        shas = {(r["code_sha"], r["dirty"]) for r in recs}
+        tids = {r["table_id"] for r in recs if r["plan"]["nuclear"]}
+        if len(shas) > 1 or len(tids) > 1 or any(dirty for _, dirty in shas):
+            raise SystemExit(f"manifest refused: partials differ in code sha / table id, or are dirty "
+                             f"({sorted(shas)}, {sorted(tids)})")  # fmt: skip
+        man = {"code_sha": next(iter(shas))[0] if shas else _git_sha(),
+               "dirty": any(dirty for _, dirty in shas),
+               "table_id": next(iter(tids)) if tids else None,
                "seeds": [p["seed"] for p in (rehearsal_plan() if a.rehearsal else shard_plan())],
                "run_ids": {"host_run_id": None}, "ledger_sha256": _sha(LEDGER),
                "digests": {f.name: _sha(f) for f in files}}  # fmt: skip
