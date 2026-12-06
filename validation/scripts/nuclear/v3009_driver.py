@@ -14,7 +14,6 @@ import cProfile
 import hashlib
 import io
 import json
-import os
 import pstats
 import subprocess
 import sys
@@ -34,7 +33,12 @@ LEDGER = RESULTS / "seed-ledger.json"
 CACHE = ROOT / ".ionmc-cache"
 BASE = 20900000
 REHEARSAL_BASE = 20905004  # window 20905000-20906999; 20905001-20905003 are the LET-3 fixture
-DEFAULT_TABLE_ID = "ca653279b480d10806985603705784b31a602298be45d8557dd56238bbc74706"
+EVIDENCE_TABLE_ID = "ca653279b480d10806985603705784b31a602298be45d8557dd56238bbc74706"
+EVIDENCE_PHYSICS_EXTRA: dict[str, Any] = {}
+"""The frozen evidence configuration: the host-built table id and NO physics option beyond the
+defaults (serialised as ``{}`` everywhere).  There is no CLI or caller input for either; tests
+patch these module constants."""
+REPO_ROOT = HERE.parents[2]  # the code (imports); ``ROOT`` is the worktree the artifacts live in
 R = {"main": 1, "held": 2, "att": 3, "dist": 4, "lat": 5, "thin": 6, "mem": 7, "prof1": 8,
      "conv": 9, "buildz": 10, "tdfulln": 11, "thinctl": 12}  # fmt: skip
 ION = {"He": "alpha", "C": "carbon12", "O": "oxygen16"}
@@ -299,12 +303,19 @@ def _accounting(res: Any) -> dict[str, Any] | None:
     return {k: v for k, v in acc.items() if k != "path_terms"}
 
 
-def run_shard(p: dict[str, Any], table_id: str, physics_extra: dict[str, Any] | None = None,
-              run_id: str | None = None) -> tuple[dict[str, Any], Any]:  # fmt: skip
-    """Run one shard as the history range ``[0, n)`` of its own seed; ``(record, partial)``."""
+def run_shard(p: dict[str, Any], *, _unplanned_table: str | None = None,
+              _unplanned_physics: dict[str, Any] | None = None,
+              ) -> tuple[dict[str, Any], Any]:  # fmt: skip
+    """Run one shard as the history range ``[0, n)`` of its own seed; ``(record, partial)``.  The
+    table and physics are the frozen evidence configuration; the two underscore keywords exist for
+    TESTS ONLY (to produce a consistently wrong record that the seal must refuse)."""
     from ionmc.config import validate
     from ionmc.transport.run import run_range
 
+    table_id = _unplanned_table or EVIDENCE_TABLE_ID
+    physics_extra = dict(
+        EVIDENCE_PHYSICS_EXTRA if _unplanned_physics is None else _unplanned_physics
+    )
     cfg = build_config(p, p["n"], p["batches"], p["seed"], table_id, physics_extra)
     eff = validate(cfg)
     t0 = time.perf_counter()
@@ -313,12 +324,12 @@ def run_shard(p: dict[str, Any], table_id: str, physics_extra: dict[str, Any] | 
     res = _finish(eff, [part])
     eb = res.energy_balance
     rec: dict[str, Any] = {
-        "plan": p, "n": p["n"], "wall_s": wall, "hist_per_s": p["n"] / wall, "run_id": run_id,
+        "plan": p, "n": p["n"], "wall_s": wall, "hist_per_s": p["n"] / wall,
         "initial_mev": float(eb.initial_mev), "valid": bool(res.valid), "sig": _sig(eff),
         "accounting": _accounting(res), "table_request": table_id,
         "table_id": _loaded_table_id(eff), "eff_digest": eff_digest(eff),
         "code_sha": git_state()[0], "dirty": git_state()[1],
-        "physics_extra": physics_extra or {},
+        "physics_extra": physics_extra,
         "effective_control": (res.effective_config.summary().get("nuclear") or {}).get(
             "nuclear_control", "none"),
     }  # fmt: skip
@@ -329,14 +340,40 @@ def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _mode(rehearsal: bool) -> str:
+    return "rehearsal" if rehearsal else "evidence"
+
+
+def generated_dir() -> Path:
+    return ROOT / "validation" / "generated"
+
+
+def host_records_dir() -> Path:
+    return ROOT / ".ionmc-cache" / "host-run-records"
+
+
+def trust_path() -> Path:
+    return ROOT / "infrastructure" / "keys" / "trusted_attestation_keys.json"
+
+
 def partial_dir(rehearsal: bool) -> Path:
-    return CACHE / ("v3009-rehearsal" if rehearsal else "v3009-partials")
+    """Where a host run writes its outputs (published by the runner to ``generated/RUN-*/``)."""
+    return generated_dir() / "v3009" / _mode(rehearsal)
 
 
-def write_partial(rec: dict[str, Any], part: Any, rehearsal: bool) -> Path:
+def summary_dir(rehearsal: bool) -> Path:
+    return (
+        (ROOT / ".ionmc-cache" / "v3009-rehearsal")
+        if rehearsal
+        else (ROOT / "validation" / "results" / "nuclear" / "v3-009")
+    )
+
+
+def write_partial(rec: dict[str, Any], part: Any, rehearsal: bool, out_dir: Path | None = None
+                  ) -> Path:  # fmt: skip
     import pickle
 
-    d = partial_dir(rehearsal)
+    d = out_dir if out_dir is not None else partial_dir(rehearsal)
     d.mkdir(parents=True, exist_ok=True)
     p = rec["plan"]
     stem = f"{p['unit']}-s{p['shard']}"
@@ -401,19 +438,127 @@ def check_clean_head(recs: list[dict[str, Any]], what: str) -> str:
     return sha
 
 
+def _host_modules() -> tuple[Any, Any, Any]:
+    for q in (REPO_ROOT, REPO_ROOT / "validation" / "scripts" / "ion_em"):
+        if str(q) not in sys.path:
+            sys.path.insert(0, str(q))
+    import r2_io
+
+    from infrastructure.experiment_v3 import attest
+    from infrastructure.validation import host_run_records as hrr
+
+    return attest, hrr, r2_io
+
+
+def discover(generated: Path, rehearsal: bool, name: str) -> tuple[Path, str]:
+    """The one published artifact ``generated/RUN-*/v3009/<mode>/<name>`` and its RUN id."""
+    hits = sorted(generated.glob(f"RUN-*/v3009/{_mode(rehearsal)}/{name}"))
+    if len(hits) != 1:
+        what = "missing" if not hits else f"ambiguous ({len(hits)} runs)"
+        raise SystemExit(f"refused: published artifact {name} is {what}")
+    return hits[0], hits[0].relative_to(generated).parts[0]
+
+
+def verify_host_run(rid: str, generated: Path, host_records: Path, sha: str
+                    ) -> tuple[dict[str, str], str]:  # fmt: skip
+    """The signed host-run record of ``rid`` against the committed trust file and the published
+    outputs; returns (published manifest files, sha256 of the record file)."""
+    attest, hrr, r2_io = _host_modules()
+    f = host_records / f"{rid}.json"
+    if not f.is_file():
+        raise SystemExit(f"refused: no host-run record for {rid}")
+    rec = json.loads(f.read_text())
+    try:
+        digest, files = r2_io.published_manifest(generated.parent.parent, rid)
+    except Exception as exc:  # noqa: BLE001  (RecordError of the reproducer)
+        raise SystemExit(f"refused: published outputs of {rid} unreadable: {exc}") from exc
+    trust = attest.load_trusted(trust_path())
+    status, why = hrr.verify_run_record(rec, "V3-009", sha, rid, trust,
+                                        expected_output_manifest_sha256=digest)  # fmt: skip
+    if status != "verified":
+        raise SystemExit(f"refused: host-run record {rid} is {status}: {why}")
+    ok = (rec.get("sha_after") == sha and rec.get("succeeded") is True
+          and rec.get("exit_code") == 0 and rec.get("timed_out") is False
+          and rec.get("dirty_before") is False and rec.get("dirty_after") is False
+          and rec.get("committed_state_unchanged") is True)  # fmt: skip
+    if not ok:
+        raise SystemExit(f"refused: host run {rid} did not succeed cleanly on {sha[:12]}")
+    return files, _sha(f)
+
+
+def bind_artifacts(items: list[tuple[Path, str]], rehearsal: bool, generated: Path,
+                   host_records: Path, sha: str) -> dict[str, str]:  # fmt: skip
+    """Every artifact's bytes equal its published-manifest entry of a verified signed run;
+    returns {RUN id: sha256 of its record file}."""
+    out: dict[str, str] = {}
+    cache: dict[str, dict[str, str]] = {}
+    for path, rid in items:
+        if rid not in cache:
+            cache[rid], out[rid] = verify_host_run(rid, generated, host_records, sha)
+        key = f"validation/generated/v3009/{_mode(rehearsal)}/{path.name}"
+        if cache[rid].get(key) != _sha(path):
+            raise SystemExit(f"refused: {path.name} differs from the published manifest of {rid}")
+    return out
+
+
+def load_shard(p: dict[str, Any], rehearsal: bool, generated: Path, host_records: Path,
+               sha: str) -> tuple[dict[str, Any], Any, str, dict[str, str]]:  # fmt: skip
+    """Discover, bind (json AND pkl) and load the partial of planned shard ``p``."""
+    jp, rid = discover(generated, rehearsal, f"{p['unit']}-s{p['shard']}.json")
+    pkl_name = json.loads(jp.read_text()).get("pkl")
+    if not isinstance(pkl_name, str):
+        raise SystemExit(f"refused: {jp.name} names no pickle")
+    pp, rid2 = discover(generated, rehearsal, pkl_name)
+    if rid2 != rid:
+        raise SystemExit(f"refused: {jp.name} and {pkl_name} come from different runs")
+    recs = bind_artifacts([(jp, rid), (pp, rid)], rehearsal, generated, host_records, sha)
+    rec, part = load_partial(jp)
+    return rec, part, rid, recs
+
+
+def combine_unit(unit: str, rehearsal: bool = False, generated: Path | None = None,
+                 host_records: Path | None = None,
+                 planned: Callable[[str, bool], list[dict[str, Any]]] | None = None,
+                 ) -> dict[str, Any]:  # fmt: skip
+    """Bind the unit's planned partials to signed host runs, then combine them."""
+    generated = generated if generated is not None else generated_dir()
+    host_records = host_records if host_records is not None else host_records_dir()
+    sha, dirty = git_state()
+    if dirty:
+        raise SystemExit("combine refused: the current tree is dirty")
+    loaded, run_ids = [], {}
+    for p in (planned or planned_unit)(unit, rehearsal):
+        rec, part, rid, _ = load_shard(p, rehearsal, generated, host_records, sha)
+        loaded.append((rec, part))
+        run_ids[p["shard"]] = rid
+    return combine(loaded, rehearsal, planned or planned_unit, run_ids)
+
+
 def combine(loaded: list[tuple[dict[str, Any], Any]], rehearsal: bool = False,
             planned: Callable[[str, bool], list[dict[str, Any]]] = planned_unit,
+            run_ids: dict[int, str] | None = None,
             ) -> dict[str, Any]:  # fmt: skip
-    """Exact combine of the shards of one unit (``COMBINE_RULE``).  Fail-closed: the shard set must
-    equal the complete planned set of the unit (count and slots), every record's whole plan must
-    equal its planned shard, the current clean HEAD must be the code sha of every record, and the
-    table id, effective-configuration digest, physics options, channel-plan quanta / k and the
+    """Exact combine of the shards of one unit (``COMBINE_RULE``); ``run_ids`` (shard -> RUN id of
+    the verified signed host run, from ``combine_unit``) is required.  Fail-closed: the shard set
+    must equal the complete planned set of the unit (count and slots), every record's whole plan
+    must equal its planned shard, the current clean HEAD must be the code sha of every record, and
+    the table id, effective-configuration digest, physics options, channel-plan quanta / k and the
     combined run must agree."""
     from ionmc.config import validate
 
     recs = [r for r, _ in loaded]
     if not recs:
         raise SystemExit("combine refused: no shards")
+    if (
+        not run_ids
+        or sorted(run_ids) != sorted(r["plan"]["shard"] for r in recs)
+        or not all(isinstance(v, str) and v for v in run_ids.values())
+    ):
+        raise SystemExit("combine refused: the partials are not bound to signed host runs")
+    if any(r["table_request"] != EVIDENCE_TABLE_ID or r["physics_extra"] != EVIDENCE_PHYSICS_EXTRA
+           for r in recs):  # fmt: skip
+        raise SystemExit("combine refused: table request / physics options are not the frozen "
+                         "evidence configuration")  # fmt: skip
     want = planned(recs[0]["plan"]["unit"], rehearsal)
     if sorted(r["plan"]["shard"] for r in recs) != [p["shard"] for p in want]:
         raise SystemExit(f"combine refused: the shard set is not the complete planned set "
@@ -436,7 +581,7 @@ def combine(loaded: list[tuple[dict[str, Any], Any]], rehearsal: bool = False,
     n, b_s, n_sh = recs[0]["n"], recs[0]["plan"]["batches"], len(recs)
     plan = {**recs[0]["plan"], "n": n * n_sh, "batches": b_s * n_sh}
     eff = validate(build_config(plan, plan["n"], plan["batches"], recs[0]["plan"]["seed"],
-                                recs[0]["table_request"], recs[0]["physics_extra"]))  # fmt: skip
+                                EVIDENCE_TABLE_ID, EVIDENCE_PHYSICS_EXTRA))  # fmt: skip
     if _loaded_table_id(eff) != recs[0]["table_id"] or eff_digest(eff) != recs[0]["eff_digest"]:
         raise SystemExit("combine refused: the combined run's table id / effective configuration "
                          "differ from the shards'")  # fmt: skip
@@ -448,7 +593,7 @@ def combine(loaded: list[tuple[dict[str, Any], Any]], rehearsal: bool = False,
     res = _finish(eff, [_embed(pt, j, n, b_s, b_s * n_sh) for j, (_, pt) in enumerate(by_slot)])
     meta = {
         "n": plan["n"], "shards": n_sh, "plan": plan, "seeds": [r["plan"]["seed"] for r in recs],
-        "run_ids": [r.get("run_id") for r in recs], "combine_rule": COMBINE_RULE,
+        "run_ids": [run_ids[r["plan"]["shard"]] for r in recs], "combine_rule": COMBINE_RULE,
         "input_partial_digests": {r["pkl"]: r["pkl_sha256"] for r in recs},
         "table_id": recs[0]["table_id"], "code_sha": recs[0]["code_sha"],
         "dirty": recs[0]["dirty"], "eff_digest": recs[0]["eff_digest"],
@@ -556,7 +701,7 @@ REHEARSAL_STEPS = (
     "project --rehearsal-summaries summary-*.json",
 )
 PROF1_KEYS = ("plan", "seed", "n", "code_sha", "dirty", "table_request", "table_id", "eff_digest",
-              "physics_extra", "run_id", "wall_s", "hist_per_s", "total_s",
+              "physics_extra", "wall_s", "hist_per_s", "total_s",
               "top25_cumulative")  # fmt: skip
 
 
@@ -565,7 +710,7 @@ def prof1_record(rec: dict[str, Any], rows: list[dict[str, Any]], total_s: float
     """``prof1.json``: the planned entry and the full lineage of the profiled run plus the
     measured fields."""
     out = {k: rec[k] for k in ("plan", "code_sha", "dirty", "table_request", "table_id",
-                               "eff_digest", "physics_extra", "run_id", "wall_s",
+                               "eff_digest", "physics_extra", "wall_s",
                                "hist_per_s")}  # fmt: skip
     out.update(seed=rec["plan"]["seed"], n=rec["plan"]["n"], unit="O 400 main-run tallies",
                total_s=total_s, top25_cumulative=rows, phase_tottime_s_of_top25=phases)  # fmt: skip
@@ -578,89 +723,94 @@ LINEAGE_KEYS = ("table_id", "code_sha", "eff_digest", "dirty", "plan", "pkl", "p
 def make_manifest(
     rehearsal: bool,
     plan: list[dict[str, Any]] | None = None,
-    d: Path | None = None,
-    out_dir: Path | None = None,
-    table_request: str = DEFAULT_TABLE_ID,
-    physics_extra: dict[str, Any] | None = None,
+    generated: Path | None = None,
+    host_records: Path | None = None,
+    summaries: Path | None = None,
 ) -> dict[str, Any]:
-    """Fail-closed seal manifest.  The inventory is the plan: every planned shard needs a verified
-    partial (``load_partial``: pkl sha256 and record digest; lineage fields; whole plan equal to the
-    planned shard), every unit a summary that agrees with its partials (input digests, seeds, table
-    id, code sha, effective-configuration digest, ``valid`` present), and PROF-1 its output; the
-    current clean HEAD must be every record's code sha.  Every partial and PROF-1 must name the
-    planned table (``table_request``), the planned physics options (``physics_extra``, default none)
-    and a nonempty run id, and its effective-configuration digest and loaded table id must equal
-    the ones RECOMPUTED from the planned entry.  Anything missing refuses."""
+    """Fail-closed seal manifest.  The inventory is the plan: every planned shard is DISCOVERED as
+    ``generated/RUN-*/v3009/<mode>/<unit>-s<i>.{json,pkl}`` (exactly one run), its bytes bound to
+    the published manifest of a signed, verified host-run record of the current clean HEAD
+    (``verify_host_run``), loaded with ``load_partial`` (pkl sha256 and record digest), checked for
+    lineage (whole plan equal to the planned shard; table request, physics options, effective
+    configuration digest and loaded table id equal to the frozen evidence configuration RECOMPUTED
+    from the planned entry); every unit needs a summary that agrees with its partials (input
+    digests, seeds, table id, code sha, digest, ``valid`` present); PROF-1 needs the same binding
+    and its own planned-entry checks.  Anything missing, ambiguous or unsigned refuses."""
+    from ionmc.config import validate
+
     plan = plan if plan is not None else (rehearsal_plan() if rehearsal else shard_plan())
-    d = d if d is not None else partial_dir(rehearsal)
-    out_dir = out_dir if out_dir is not None else (d if rehearsal else RESULTS)
-    physics_extra = physics_extra or {}
+    generated = generated if generated is not None else generated_dir()
+    host_records = host_records if host_records is not None else host_records_dir()
+    summaries = summaries if summaries is not None else summary_dir(rehearsal)
     shards = [p for p in plan if p["unit"] != "prof1"]
     prof = [p for p in plan if p["unit"] == "prof1"]
+    sha, dirty = git_state()
+    if dirty:
+        raise SystemExit("manifest refused: the current tree is dirty")
     digests: dict[str, tuple[str, str | None]] = {}
 
     def expect(p: dict[str, Any]) -> tuple[str, str | None]:
         """Recompute (eff digest, loaded table id) of a planned entry (cached: seed-independent)."""
-        from ionmc.config import validate
-
         key = json.dumps({k: v for k, v in p.items() if k not in ("shard", "seed", "k")},
                          sort_keys=True)  # fmt: skip
         if key not in digests:
-            eff = validate(build_config(p, p["n"], p["batches"], p["seed"], table_request,
-                                        physics_extra))  # fmt: skip
+            eff = validate(build_config(p, p["n"], p["batches"], p["seed"], EVIDENCE_TABLE_ID,
+                                        EVIDENCE_PHYSICS_EXTRA))  # fmt: skip
             digests[key] = (eff_digest(eff), _loaded_table_id(eff))
         return digests[key]
 
     def bound(what: str, r: dict[str, Any], p: dict[str, Any]) -> None:
         dg, tid = expect(p)
-        rid = r.get("run_id")
-        if (r.get("table_request") != table_request or r.get("physics_extra") != physics_extra
-                or r.get("eff_digest") != dg or r.get("table_id") != tid
-                or not isinstance(rid, str) or not rid):  # fmt: skip
-            raise SystemExit(f"manifest refused: {what} differs from the recomputed effective "
-                             "configuration / planned table / physics options, or has "
-                             "no run id")  # fmt: skip
+        if (r.get("table_request") != EVIDENCE_TABLE_ID
+                or r.get("physics_extra") != EVIDENCE_PHYSICS_EXTRA
+                or r.get("eff_digest") != dg or r.get("table_id") != tid):  # fmt: skip
+            raise SystemExit(f"manifest refused: {what} differs from the recomputed frozen "
+                             "evidence configuration (table / physics options / effective "
+                             "configuration)")  # fmt: skip
 
     recs: dict[tuple[str, int], dict[str, Any]] = {}
     files: dict[str, Path] = {}
+    run_ids: dict[str, str] = {}
+    host: dict[str, str] = {}
     for p in shards:
-        f = d / f"{p['unit']}-s{p['shard']}.json"
-        if not f.is_file():
-            raise SystemExit(f"manifest refused: missing partial {f.name}")
-        rec, _ = load_partial(f)  # pkl sha256 and record digest verified
+        rec, _part, rid, rsha = load_shard(p, rehearsal, generated, host_records, sha)
+        name = f"{p['unit']}-s{p['shard']}"
         if any(k not in rec for k in LINEAGE_KEYS) or rec["plan"] != p:
-            raise SystemExit(f"manifest refused: {f.name} lacks lineage fields or its plan "
+            raise SystemExit(f"manifest refused: {name}.json lacks lineage fields or its plan "
                              "differs from the planned shard")  # fmt: skip
-        bound(f.name, rec, p)
+        bound(f"{name}.json", rec, p)
         recs[(p["unit"], p["shard"])] = rec
-        files[f.name] = f
-        files[rec["pkl"]] = d / rec["pkl"]
-    sha = check_clean_head(list(recs.values()), "manifest")
+        run_ids[name] = rid
+        host.update(rsha)
+        files[f"{rid}/{name}.json"] = generated / rid / "v3009" / _mode(rehearsal) / f"{name}.json"
+        files[f"{rid}/{rec['pkl']}"] = generated / rid / "v3009" / _mode(rehearsal) / rec["pkl"]
+    if any(r.get("dirty") or r.get("code_sha") != sha for r in recs.values()):
+        raise SystemExit("manifest refused: a record's code sha / dirty flag differs from the "
+                         f"current clean HEAD {sha[:12]}")  # fmt: skip
     tids = {r["table_id"] for r in recs.values() if r["plan"]["nuclear"]}
     if len(tids) > 1:
         raise SystemExit(f"manifest refused: partials differ in table id {sorted(tids)}")
     for u in sorted({p["unit"] for p in shards}):
-        f = out_dir / f"summary-{u}.json"
+        f = summaries / f"summary-{u}.json"
         if not f.is_file():
             raise SystemExit(f"manifest refused: missing summary {f.name}")
         sm = json.loads(f.read_text())
         ur = [recs[(u, p["shard"])] for p in sorted((q for q in shards if q["unit"] == u),
                                                    key=lambda q: q["shard"])]  # fmt: skip
-        want = {r["pkl"]: _sha(d / r["pkl"]) for r in ur}
+        want = {r["pkl"]: r["pkl_sha256"] for r in ur}
         if (sm.get("input_partial_digests") != want
                 or sm.get("seeds") != [r["plan"]["seed"] for r in ur]
                 or any(sm.get(k) != ur[0][k] for k in ("table_id", "code_sha", "eff_digest"))
+                or sm.get("run_ids") != [run_ids[f"{u}-s{r['plan']['shard']}"] for r in ur]
                 or "valid" not in sm):  # fmt: skip
             raise SystemExit(f"manifest refused: summary {f.name} is stale or disagrees with its "
                              "partials")  # fmt: skip
-        files[f.name] = f
+        files[f"summary/{f.name}"] = f
     seeds = [r["plan"]["seed"] for r in recs.values()]
-    run_prof1 = None
     if prof:
-        f = out_dir / "prof1.json"
-        if not f.is_file():
-            raise SystemExit("manifest refused: missing prof1.json")
-        pj = json.loads(f.read_text())
+        pp, rid = discover(generated, rehearsal, "prof1.json")
+        host.update(bind_artifacts([(pp, rid)], rehearsal, generated, host_records, sha))
+        pj = json.loads(pp.read_text())
         if (any(k not in pj for k in PROF1_KEYS) or pj["plan"] != prof[0]
                 or pj["seed"] != prof[0]["seed"] or pj["n"] != prof[0]["n"]
                 or pj["dirty"] or pj["code_sha"] != sha or not pj["eff_digest"]
@@ -668,15 +818,14 @@ def make_manifest(
             raise SystemExit("manifest refused: prof1.json is not bound to the planned PROF-1 "
                              "entry and the current clean code / table")  # fmt: skip
         bound("prof1.json", pj, prof[0])
-        files[f.name] = f
-        run_prof1 = pj["run_id"]
+        run_ids["prof1"] = rid
+        files[f"{rid}/prof1.json"] = pp
         seeds.append(prof[0]["seed"])
     if seeds != [p["seed"] for p in plan if p["unit"] != "prof1"] + [p["seed"] for p in prof]:
         raise SystemExit("manifest refused: the verified seeds differ from the plan's")
     return {"code_sha": sha, "dirty": False, "table_id": next(iter(tids)) if tids else None,
-            "seeds": seeds, "run_ids": {"host_run_id": None, "prof1": run_prof1,
-                        "shards": {f"{u}-s{sh}": r["run_id"] for (u, sh), r in recs.items()}},
-            "ledger_sha256": _sha(LEDGER),
+            "table_request": EVIDENCE_TABLE_ID, "seeds": seeds, "run_ids": run_ids,
+            "host_records": host, "ledger_sha256": _sha(LEDGER),
             "digests": {n: _sha(f) for n, f in sorted(files.items())}}  # fmt: skip
 
 
@@ -692,17 +841,17 @@ def main(argv: list[str]) -> int:
         s.add_argument("--shard", type=int, default=0)
         s.add_argument("--n", type=int)
         s.add_argument("--rehearsal", action="store_true")
-        s.add_argument("--table-id", default=os.environ.get("IONMC_V3009_TABLE", DEFAULT_TABLE_ID))
-        s.add_argument("--run-id", default=None, help="host RUN id recorded in the partial")
-        s.add_argument("--no-ms", action="store_true", help="test only: multiple scattering off")
+        if name in ("combine", "summarise"):
+            s.add_argument("--generated", type=Path, default=None)
+            s.add_argument("--host-records", type=Path, default=None)
     mf = sub.add_parser("manifest")
     mf.add_argument("--rehearsal", action="store_true")
-    mf.add_argument("--table-id", default=os.environ.get("IONMC_V3009_TABLE", DEFAULT_TABLE_ID))
+    mf.add_argument("--generated", type=Path, default=None)
+    mf.add_argument("--host-records", type=Path, default=None)
     pj = sub.add_parser("project")
     pj.add_argument("--rehearsal-summaries", nargs="+", required=True)
     pj.add_argument("--cap-h", type=float, default=16.0)
     a = ap.parse_args(argv)
-    extra = {"multiple_scattering": False} if getattr(a, "no_ms", False) else None
     if a.cmd == "plan":
         print(json.dumps({"evidence": shard_plan(), "rehearsal": rehearsal_plan()}, indent=1))
     elif a.cmd == "ledger":
@@ -717,25 +866,20 @@ def main(argv: list[str]) -> int:
         (RESULTS / "rehearsal-plan.json").write_text(json.dumps(doc, indent=1) + "\n")
     elif a.cmd == "shard":
         p = _unit_plan(a.unit, a.shard, a.rehearsal, a.n)
-        rec, part = run_shard(p, a.table_id, extra, a.run_id)
+        rec, part = run_shard(p)
         print(write_partial(rec, part, a.rehearsal))
         print(f"hist/s {rec['hist_per_s']:.4g}")
     elif a.cmd in ("combine", "summarise"):
-        d = partial_dir(a.rehearsal)
-        files = sorted(d.glob(f"{a.unit}-s*.json"), key=lambda f: int(f.stem.rsplit("-s", 1)[1]))
-        if not files:
-            raise SystemExit(f"no partials of {a.unit!r} in {d}")
-        comb = combine([load_partial(f) for f in files], a.rehearsal)
+        comb = combine_unit(a.unit, a.rehearsal, a.generated, a.host_records)
         sm = summarise(comb)
-        out_dir = d if a.rehearsal else RESULTS
+        out_dir = summary_dir(a.rehearsal)
         out_dir.mkdir(parents=True, exist_ok=True)
         f = out_dir / f"summary-{a.unit}.json"
         f.write_text(json.dumps(sm, indent=1, default=float) + "\n")
         print(f)
     elif a.cmd == "manifest":
-        man = make_manifest(a.rehearsal, table_request=a.table_id)
-        d = partial_dir(a.rehearsal)
-        out = (d if a.rehearsal else RESULTS) / "seal-manifest.json"
+        man = make_manifest(a.rehearsal, generated=a.generated, host_records=a.host_records)
+        out = summary_dir(a.rehearsal) / "seal-manifest.json"
         out.write_text(json.dumps(man, indent=1) + "\n")
         print(out)
     elif a.cmd == "prof1":
@@ -746,7 +890,7 @@ def main(argv: list[str]) -> int:
             raise SystemExit("prof1 refused: the tree is dirty")
         pr = cProfile.Profile()
         pr.enable()
-        rec, _part = run_shard(p, a.table_id, extra, a.run_id)
+        rec, _part = run_shard(p)
         pr.disable()
         st = pstats.Stats(pr, stream=io.StringIO()).sort_stats("cumulative")
         rows = [{"function": f"{k[0].rsplit('/', 1)[-1]}:{k[1]}({k[2]})", "ncalls": v[1],
@@ -756,7 +900,7 @@ def main(argv: list[str]) -> int:
             key: sum(r["tottime_s"] for r in rows if key in r["function"])
             for key in ("reference.py", "tally", "stopping", "ion_events", "numpy")
         }
-        d = partial_dir(True) if a.rehearsal else RESULTS
+        d = partial_dir(a.rehearsal)
         d.mkdir(parents=True, exist_ok=True)
         doc = prof1_record(rec, rows, max(r["cumtime_s"] for r in rows), phases)
         (d / "prof1.json").write_text(json.dumps(doc, indent=1) + "\n")

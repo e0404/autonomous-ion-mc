@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+from types import SimpleNamespace
 
 from ionmc import nuclear_controls as NC
 
@@ -44,6 +45,11 @@ import numpy as np  # noqa: E402
 import pytest  # noqa: E402
 
 SHA = "a" * 40
+EXTRA = {"multiple_scattering": False}
+WRONG_EXTRA = {
+    "multiple_scattering": False,
+    "straggling": False,
+}  # loadable, but not the frozen one
 
 
 def _world() -> object:
@@ -58,42 +64,53 @@ def _world() -> object:
     return mod
 
 
+def _plans() -> list:
+    return [
+        {**DRV.rehearsal_plan()[0], "unit": "case3", "control": "none", "ion": "C",
+         "e_per_u": 200.0, "shard": s, "seed": 20905004 + s, "n": 4, "batches": 2}
+        for s in range(2)
+    ]  # fmt: skip
+
+
 @pytest.fixture(scope="module")
 def shards(tmp_path_factory: pytest.TempPathFactory):
+    """Two tiny shards of a synthetic unit (frozen constants patched to the synthetic table) and
+    a consistently wrong set (loadable but unplanned physics)."""
     W = _world()
     mp = pytest.MonkeyPatch()
     W.get_world().patch(mp)  # type: ignore[attr-defined]
-    tmp = tmp_path_factory.mktemp("cache")
-    mp.setattr(DRV, "CACHE", tmp)
+    mp.setattr(DRV, "EVIDENCE_TABLE_ID", W.TABLE_ID)  # type: ignore[attr-defined]
+    mp.setattr(DRV, "EVIDENCE_PHYSICS_EXTRA", EXTRA)
     mp.setattr(DRV, "git_state", lambda: (SHA, False))  # a clean tree at a fixed HEAD
-    out: dict = {"files": [], "W": W, "extra": {"multiple_scattering": False}, "plans": []}
-    for s in range(2):
-        p = {**DRV.rehearsal_plan()[0], "unit": "case3", "control": "none", "ion": "C",
-             "e_per_u": 200.0, "shard": s, "seed": 20905004 + s, "n": 4, "batches": 2}  # fmt: skip
-        rec, part = DRV.run_shard(p, W.TABLE_ID, out["extra"], f"RUN-{s}")  # type: ignore[attr-defined]
-        out["files"].append(DRV.write_partial(rec, part, True))
-        out["plans"].append(p)
+    out: dict = {"W": W, "plans": _plans()}
+    for tag, kw in (("good", {}), ("wrong", {"_unplanned_physics": WRONG_EXTRA})):
+        stage = tmp_path_factory.mktemp(f"stage-{tag}")
+        out[tag] = [
+            DRV.write_partial(*DRV.run_shard(p, **kw), True, stage) for p in out["plans"]
+        ]  # fmt: skip
+    out["files"] = out["good"]
     yield out
     mp.undo()
 
 
+RUNS = {0: "RUN-t", 1: "RUN-t"}
+
+
 def _combine(shards: dict, loaded: list, **kw: object) -> dict:
-    """combine with the fixture's own plan as the expected plan (the synthetic shards are not
-    entries of the frozen plan)."""
     kw.setdefault("planned", lambda u, r: shards["plans"])
+    kw.setdefault("run_ids", RUNS)
     return DRV.combine(loaded, True, **kw)  # type: ignore[arg-type]
 
 
 def _comb(shards: dict) -> dict:
-    return _combine(shards, [DRV.load_partial(f) for f in shards["files"]])
+    return _combine(shards, [DRV.load_partial(f) for f in shards["good"]])
 
 
 def test_combine_exact_integers_ratios_and_summary(shards: dict) -> None:
     from ionmc import results
     from ionmc.config import validate
 
-    W = shards["W"]
-    loaded = [DRV.load_partial(f) for f in shards["files"]]
+    loaded = [DRV.load_partial(f) for f in shards["good"]]
     c1, c2 = _comb(shards), _comb(shards)
     assert np.array_equal(c1["arrays"]["idd__batch_energy"], c2["arrays"]["idd__batch_energy"])
     res = c1["result"]
@@ -103,7 +120,7 @@ def test_combine_exact_integers_ratios_and_summary(shards: dict) -> None:
         assert np.array_equal(acc[2 * j : 2 * j + 2], part.channel_acc)
     shard_nums = []
     for (_rec, part), p in zip(loaded, shards["plans"], strict=True):
-        eff = validate(DRV.build_config(p, 4, 2, p["seed"], W.TABLE_ID, shards["extra"]))
+        eff = validate(DRV.build_config(p, 4, 2, p["seed"], DRV.EVIDENCE_TABLE_ID, EXTRA))
         shard_nums.append(results._quantity_batches(DRV._finish(eff, [part])))
     qb = results._quantity_batches(res)
     for key, (num, den) in qb.items():
@@ -111,11 +128,11 @@ def test_combine_exact_integers_ratios_and_summary(shards: dict) -> None:
         if den is not None:
             assert np.array_equal(den, np.concatenate([d[key][1] for d in shard_nums], axis=0))
     assert c1["meta"]["combine_rule"] == "exact-int-concat-v1"
-    assert c1["meta"]["run_ids"] == ["RUN-0", "RUN-1"]
+    assert c1["meta"]["run_ids"] == ["RUN-t", "RUN-t"]
     assert len(c1["meta"]["input_partial_digests"]) == 2
     sm = DRV.summarise(c1)
     assert sm["effective_control"] == "none" and sm["n"] == 8
-    assert sm["seeds"] == [20905004, 20905005] and sm["run_ids"] == ["RUN-0", "RUN-1"]
+    assert sm["seeds"] == [20905004, 20905005] and sm["run_ids"] == ["RUN-t", "RUN-t"]
     cs = sm["counters_summary"]
     assert len(cs["per_shard"]) == 2 and cs["combined"]["n_histories"] == 8
     assert len(sm["let_d_depth_curve_kev_um"]) == 400
@@ -123,9 +140,11 @@ def test_combine_exact_integers_ratios_and_summary(shards: dict) -> None:
     json.dumps(sm, default=float)
 
 
-def test_lineage_and_plan_mismatches_refused(shards: dict, monkeypatch: pytest.MonkeyPatch) -> None:
-    loaded = [DRV.load_partial(f) for f in shards["files"]]
-    r0, r1 = loaded[0][0], loaded[1][0]
+def test_lineage_plan_and_frozen_config_mismatches_refused(
+    shards: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    loaded = [DRV.load_partial(f) for f in shards["good"]]
+    r1 = loaded[1][0]
 
     def with1(**kw: object) -> list:
         return [loaded[0], ({**r1, **kw}, loaded[1][1])]
@@ -136,6 +155,7 @@ def test_lineage_and_plan_mismatches_refused(shards: dict, monkeypatch: pytest.M
         "table": with1(table_id="other-table"),
         "effective config": with1(eff_digest="0" * 64),
         "physics_extra": with1(physics_extra={"multiple_scattering": True}),
+        "table request": with1(table_request="another-table"),
         "code": with1(code_sha="0" * 40),
     }
     for what, bad in cases.items():
@@ -147,11 +167,14 @@ def test_lineage_and_plan_mismatches_refused(shards: dict, monkeypatch: pytest.M
     with pytest.raises(SystemExit, match="control"):
         _combine(shards, with1(effective_control="sigma_r_x1p10"))
     with pytest.raises(SystemExit, match="complete planned set"):  # a prefix / missing shard
-        _combine(shards, loaded[:1])
+        _combine(shards, loaded[:1], run_ids={0: "RUN-t"})
     with pytest.raises(SystemExit, match="differs from the plan in"):  # altered N
         _combine(shards, with1(plan={**r1["plan"], "n": r1["plan"]["n"] * 2}))
     with pytest.raises(SystemExit, match="differs from the plan in"):  # altered flag
         _combine(shards, with1(plan={**r1["plan"], "thin": True}))
+    for ids in (None, {0: "RUN-t"}, {0: "RUN-t", 1: ""}):  # not bound to signed host runs
+        with pytest.raises(SystemExit, match="signed host runs"):
+            _combine(shards, loaded, run_ids=ids)
     with monkeypatch.context() as mc:  # the code doing the assembly changed
         mc.setattr(DRV, "git_state", lambda: ("b" * 40, False))
         with pytest.raises(SystemExit, match="code sha"):
@@ -161,12 +184,18 @@ def test_lineage_and_plan_mismatches_refused(shards: dict, monkeypatch: pytest.M
         with pytest.raises(SystemExit, match="dirty"):
             _combine(shards, loaded)
     with pytest.raises(SystemExit, match="complete planned set|plan"):  # the frozen plan is default
-        DRV.combine(loaded, True)
-    assert r0["table_id"] == shards["W"].TABLE_ID and len(r0["eff_digest"]) == 64  # type: ignore[attr-defined]
+        DRV.combine(loaded, True, run_ids=RUNS)
+    # a consistently wrong set (loadable table, unplanned physics) is refused
+    with pytest.raises(SystemExit, match="frozen evidence configuration"):
+        _combine(shards, [DRV.load_partial(f) for f in shards["wrong"]])
+    with monkeypatch.context() as mc:  # ... and so is the good set under another frozen table
+        mc.setattr(DRV, "EVIDENCE_TABLE_ID", "some-other-table")
+        with pytest.raises(SystemExit, match="frozen evidence configuration"):
+            _combine(shards, loaded)
 
 
 def test_tampered_partial_refused(shards: dict) -> None:
-    f = shards["files"][0]
+    f = shards["good"][0]
     meta = json.loads(f.read_text())
     meta["n"] = 999
     bad = f.with_name("bad-s0.json")
@@ -196,81 +225,194 @@ def test_project_and_rehearsal_plan() -> None:
     assert pr["hours_with_extra_controls"] > pr["hours_without_extra_controls"]
 
 
-def _mf(shards: dict, *a: object, **kw: object) -> dict:
-    kw.setdefault("table_request", shards["W"].TABLE_ID)
-    kw.setdefault("physics_extra", shards["extra"])
-    return DRV.make_manifest(True, *a, **kw)  # type: ignore[arg-type]
+def test_cli_has_no_table_physics_or_run_id_option() -> None:
+    for argv in (["shard", "--unit", "case3", "--table-id", "x"],
+                 ["shard", "--unit", "case3", "--no-ms"],
+                 ["shard", "--unit", "case3", "--run-id", "RUN-1"],
+                 ["manifest", "--table-id", "x"],
+                 ["prof1", "--run-id", "RUN-1"]):  # fmt: skip
+        with pytest.raises(SystemExit) as e:
+            DRV.main(argv)
+        assert e.value.code == 2, argv
 
 
-def _seal_setup(shards: dict, tmp: Path) -> tuple[list, Path, Path]:
-    """Plan = the two synthetic shards + a PROF-1 entry; summary and prof1.json in ``out``."""
-    d = shards["files"][0].parent
-    out = tmp / "out"
-    out.mkdir()
-    prof = {**shards["plans"][0], "unit": "prof1", "shard": 0, "seed": 20905999, "n": 50}
-    plan = [*shards["plans"], prof]
-    sm = DRV.summarise(_comb(shards))
-    (out / "summary-case3.json").write_text(json.dumps(sm, default=float))
-    rec0 = DRV.load_partial(shards["files"][0])[0]
+# --- binding to signed host runs ------------------------------------------------------------------
+def _prof(shards: dict) -> dict:
     from ionmc.config import validate
 
-    eff = validate(DRV.build_config(prof, prof["n"], prof["batches"], prof["seed"],
-                                    shards["W"].TABLE_ID, shards["extra"]))  # fmt: skip
-    rec = {**rec0, "plan": prof, "eff_digest": DRV.eff_digest(eff)}  # its own 25 histories / batch
-    doc = DRV.prof1_record(rec, [], 1.0, {})
-    (out / "prof1.json").write_text(json.dumps(doc))
-    return plan, d, out
+    prof = {**shards["plans"][0], "unit": "prof1", "shard": 0, "seed": 20905999, "n": 50}
+    eff = validate(DRV.build_config(prof, 50, 2, prof["seed"], DRV.EVIDENCE_TABLE_ID, EXTRA))
+    rec = {
+        **DRV.load_partial(shards["good"][0])[0],
+        "plan": prof,
+        "eff_digest": DRV.eff_digest(eff),
+    }
+    return {"plan": prof, "doc": DRV.prof1_record(rec, [], 1.0, {})}
 
 
-def test_manifest_fail_closed(
-    shards: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.fixture
+def fake(shards: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Build a fake worktree with published outputs and signed host-run records."""
+    from infrastructure.experiment_v3 import attest
+
+    key = attest.generate_keypair()
+    (tmp_path / "trust.json").write_text(json.dumps(
+        {"host-runner": [{"key_id": key.key_id, "public_key": key.public_key.hex()}]}
+    ))  # fmt: skip
+    monkeypatch.setattr(DRV, "ROOT", tmp_path)
+    monkeypatch.setattr(DRV, "trust_path", lambda: tmp_path / "trust.json")
+    pr = _prof(shards)
+    plan = [*shards["plans"], pr["plan"]]
+    _, _, r2 = DRV._host_modules()
+
+    def build(runs: tuple = ("RUN-A",), prof_doc: dict | None = None, sign: bool = True,
+              **over: object) -> Path:  # fmt: skip
+        import shutil
+
+        gen, hr = (
+            tmp_path / "validation" / "generated",
+            tmp_path / ".ionmc-cache" / "host-run-records",
+        )
+        hr.mkdir(parents=True, exist_ok=True)
+        for rid in runs:
+            d = gen / rid / "v3009" / "rehearsal"
+            d.mkdir(parents=True, exist_ok=True)
+            for f in shards["good"]:
+                shutil.copy(f, d / f.name)
+                shutil.copy(f.with_suffix(".pkl"), d / f.with_suffix(".pkl").name)
+            (d / "prof1.json").write_text(json.dumps(prof_doc or pr["doc"]))
+            digest, _ = r2.published_manifest(tmp_path, rid)
+            rec = {"schema_version": 1, "run_id": rid, "task_id": "V3-009", "sha": SHA,
+                   "sha_after": SHA, "succeeded": True, "exit_code": 0, "timed_out": False,
+                   "dirty_before": False, "dirty_after": False,
+                   "committed_state_unchanged": True, "output_manifest_sha256": digest}  # fmt: skip
+            rec.update(over)
+            if sign:
+                rec = attest.sign_record(rec, key, "host-runner")
+            (hr / f"{rid}.json").write_text(json.dumps(rec))
+        sm = tmp_path / "summaries"
+        sm.mkdir(exist_ok=True)
+        loaded = [
+            DRV.load_partial(f)
+            for f in sorted((gen / runs[0] / "v3009" / "rehearsal").glob("case3-s*.json"))
+        ]
+        c = DRV.combine(loaded, True, planned=lambda u, r: shards["plans"],
+                        run_ids={0: runs[0], 1: runs[0]})  # fmt: skip
+        (sm / "summary-case3.json").write_text(json.dumps(DRV.summarise(c), default=float))
+        return gen
+
+    return SimpleNamespace(build=build, plan=plan, tmp=tmp_path, pr=pr, key=key)
+
+
+def _cu(fake: object, **kw: object) -> dict:
+    return DRV.combine_unit("case3", True, planned=lambda u, r: _plans(), **kw)  # type: ignore[arg-type]
+
+
+def test_combine_unit_binds_to_signed_runs_and_refuses_otherwise(
+    shards: dict, fake: object, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    plan, d, out = _seal_setup(shards, tmp_path)
-    man = _mf(shards, plan, d, out)
+    fake.build()
+    assert _cu(fake)["meta"]["run_ids"] == ["RUN-A", "RUN-A"]
+    cases = {
+        "no record": lambda: (fake.tmp / ".ionmc-cache/host-run-records/RUN-A.json").unlink(),
+        "unsigned": lambda: fake.build(sign=False),
+        "another task": lambda: fake.build(task_id="V3-X1"),
+        "another sha": lambda: fake.build(sha="b" * 40, sha_after="b" * 40),
+        "another run id": lambda: fake.build(run_id="RUN-Z"),
+        "failed": lambda: fake.build(succeeded=False),
+        "timed out": lambda: fake.build(timed_out=True),
+        "dirty": lambda: fake.build(dirty_after=True),
+        "exit code": lambda: fake.build(exit_code=1),
+        "sha after": lambda: fake.build(sha_after="c" * 40),
+        "committed state": lambda: fake.build(committed_state_unchanged=False),
+    }
+    for what, mutate in cases.items():
+        fake.build()
+        mutate()
+        with pytest.raises(SystemExit, match="refused"):
+            _cu(fake)
+        assert what
+    fake.build()
+    art = fake.tmp / "validation/generated/RUN-A/v3009/rehearsal/case3-s0.pkl"
+    art.write_bytes(art.read_bytes() + b"x")  # tampered after publication
+    with pytest.raises(SystemExit, match="refused"):
+        _cu(fake)
+    fake.build(runs=("RUN-A", "RUN-B"))  # the same artifacts published by two runs
+    with pytest.raises(SystemExit, match="ambiguous"):
+        _cu(fake)
+    fake.build()
+    with monkeypatch.context() as mc:  # HEAD is not the signed sha
+        mc.setattr(DRV, "git_state", lambda: ("d" * 40, False))
+        with pytest.raises(SystemExit, match="refused"):
+            _cu(fake)
+
+
+def _mf(fake: object, **kw: object) -> dict:
+    kw.setdefault("summaries", fake.tmp / "summaries")  # type: ignore[attr-defined]
+    return DRV.make_manifest(True, fake.plan, **kw)  # type: ignore[attr-defined,arg-type]
+
+
+def test_manifest_fail_closed(shards: dict, fake: object, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake.build()
+    man = _mf(fake)
     assert man["code_sha"] == SHA and man["table_id"] == shards["W"].TABLE_ID  # type: ignore[attr-defined]
     assert man["seeds"] == [20905004, 20905005, 20905999]
-    assert {"summary-case3.json", "prof1.json", "case3-s0.json", "case3-s1.pkl"} <= set(
-        man["digests"]
-    )
-    with pytest.raises(SystemExit, match="missing partial"):  # a planned shard without a partial
-        _mf(shards, [*plan[:2], {**plan[0], "shard": 2, "seed": 20905998}, plan[2]], d, out)
-    empty = tmp_path / "empty"
-    empty.mkdir()
+    assert man["run_ids"] == {"case3-s0": "RUN-A", "case3-s1": "RUN-A", "prof1": "RUN-A"}
+    assert set(man["host_records"]) == {"RUN-A"}
+    assert "RUN-A/prof1.json" in man["digests"] and "summary/summary-case3.json" in man["digests"]
+    sm = fake.tmp / "summaries" / "summary-case3.json"
+    good = sm.read_text()
     with pytest.raises(SystemExit, match="missing summary"):
-        _mf(shards, plan, d, empty)
-    (empty / "summary-case3.json").write_text((out / "summary-case3.json").read_text())
-    with pytest.raises(SystemExit, match="prof1"):
-        _mf(shards, plan, d, empty)
-    stale = json.loads((out / "summary-case3.json").read_text())
+        _mf(fake, summaries=fake.tmp / "nowhere")
+    stale = json.loads(good)
     stale["input_partial_digests"]["case3-s0.pkl"] = "0" * 64
-    (out / "summary-case3.json").write_text(json.dumps(stale))
+    sm.write_text(json.dumps(stale))
     with pytest.raises(SystemExit, match="stale"):
-        _mf(shards, plan, d, out)
-    (out / "summary-case3.json").write_text(json.dumps(DRV.summarise(_comb(shards)), default=float))
+        _mf(fake)
+    sm.write_text(good)
     with monkeypatch.context() as mc:
         mc.setattr(DRV, "git_state", lambda: (SHA, True))
         with pytest.raises(SystemExit, match="dirty"):
-            _mf(shards, plan, d, out)
-    f = d / "case3-s1.json"  # tampered partial record: the digest check refuses it
-    keep = f.read_text()
-    meta = json.loads(keep)
+            _mf(fake)
+    bigger = [*fake.plan[:2], {**fake.plan[0], "shard": 2, "seed": 20905998}, fake.plan[2]]  # type: ignore[attr-defined]
+    with pytest.raises(SystemExit, match="missing"):  # a planned shard without a published partial
+        DRV.make_manifest(True, bigger, summaries=fake.tmp / "summaries")  # type: ignore[attr-defined]
+    gen = fake.tmp / "validation/generated/RUN-A/v3009/rehearsal"  # type: ignore[attr-defined]
+    j = gen / "case3-s1.json"  # tampered partial record (re-published and re-signed)
+    meta = json.loads(j.read_text())
     meta["table_id"] = "forged"
-    f.write_text(json.dumps(meta))
-    with pytest.raises(SystemExit, match="tampered"):
-        _mf(shards, plan, d, out)
-    f.write_text(keep)
-    assert _mf(shards, plan, d, out)["seeds"] == man["seeds"]
+    j.write_text(json.dumps(meta))
+    with pytest.raises(SystemExit, match="refused"):
+        _mf(fake)
 
 
-def test_prof1_bound_to_plan_and_code(shards: dict, tmp_path: Path,
-                                      monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
-    plan, d, out = _seal_setup(shards, tmp_path)
-    _mf(shards, plan, d, out)
-    good = json.loads((out / "prof1.json").read_text())
+def test_manifest_consistently_wrong_set_refused(shards: dict, fake: object) -> None:
+    """Partials and PROF-1 internally consistent but produced with unplanned physics."""
+    import shutil
 
-    def put(**kw: object) -> None:
-        (out / "prof1.json").write_text(json.dumps({**good, **kw}))
+    fake.build()
+    gen = fake.tmp / "validation/generated/RUN-A/v3009/rehearsal"  # type: ignore[attr-defined]
+    for f in shards["wrong"]:
+        shutil.copy(f, gen / f.name)
+        shutil.copy(f.with_suffix(".pkl"), gen / f.with_suffix(".pkl").name)
+    fake.build(prof_doc=fake.pr["doc"])  # type: ignore[attr-defined]  # re-sign the published tree
+    for f in shards["wrong"]:  # (build() copied the good set back: overwrite and re-sign again)
+        shutil.copy(f, gen / f.name)
+        shutil.copy(f.with_suffix(".pkl"), gen / f.with_suffix(".pkl").name)
+    _, _, r2 = DRV._host_modules()
+    from infrastructure.experiment_v3 import attest
 
+    digest, _ = r2.published_manifest(fake.tmp, "RUN-A")  # type: ignore[attr-defined]
+    rf = fake.tmp / ".ionmc-cache/host-run-records/RUN-A.json"  # type: ignore[attr-defined]
+    rec = {k: v for k, v in json.loads(rf.read_text()).items() if k != "attestation"}
+    rec["output_manifest_sha256"] = digest
+    rf.write_text(json.dumps(attest.sign_record(rec, fake.key, "host-runner")))  # type: ignore[attr-defined]
+    with pytest.raises(SystemExit, match="frozen"):
+        _mf(fake)
+
+
+def test_prof1_bound_to_plan_and_code(shards: dict, fake: object) -> None:
+    good = fake.pr["doc"]  # type: ignore[attr-defined]
     for what, kw in {
         "wrong N": {"n": 4, "plan": {**good["plan"], "n": 4}},
         "plan mismatch": {"plan": {**good["plan"], "ion": "O"}},
@@ -278,20 +420,20 @@ def test_prof1_bound_to_plan_and_code(shards: dict, tmp_path: Path,
         "dirty run": {"dirty": True},
         "other table": {"table_id": "other"},
         "no digest": {"eff_digest": ""},
-        "wrong seed": {"seed": 1},
         "wrong digest": {"eff_digest": "f" * 64},
-        "no-ms prof1": {"physics_extra": {"multiple_scattering": True}},
-        "null run id": {"run_id": None},
-        "run id type": {"run_id": 7},
+        "wrong seed": {"seed": 1},
+        "physics": {"physics_extra": WRONG_EXTRA},
         "table request": {"table_request": "another-table"},
     }.items():
-        put(**kw)
-        with pytest.raises(SystemExit, match="prof1.json"):
-            _mf(shards, plan, d, out)
+        fake.build(prof_doc={**good, **kw})  # type: ignore[attr-defined]
+        with pytest.raises(SystemExit, match="refused"):
+            _mf(fake)
         assert what
-    (out / "prof1.json").write_text(json.dumps({k: v for k, v in good.items() if k != "run_id"}))
+    fake.build(prof_doc={k: v for k, v in good.items() if k != "wall_s"})  # type: ignore[attr-defined]
     with pytest.raises(SystemExit, match="prof1.json"):
-        _mf(shards, plan, d, out)
+        _mf(fake)
+    fake.build()  # type: ignore[attr-defined]
+    assert _mf(fake)["run_ids"]["prof1"] == "RUN-A"
 
 
 def test_prof1_cli_refuses_other_n_and_dirty(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -310,12 +452,3 @@ def test_rehearsal_step_order_and_file() -> None:
     assert pos["prof1"] < pos["manifest"]
     doc = json.loads((ROOT / "validation/results/nuclear/v3-009/rehearsal-plan.json").read_text())
     assert doc["steps"] == list(steps)
-
-
-def test_manifest_recomputes_physics_and_table(shards: dict, tmp_path: Path) -> None:
-    plan, d, out = _seal_setup(shards, tmp_path)
-    with pytest.raises(SystemExit, match="recomputed"):  # the plan expects the default physics
-        _mf(shards, plan, d, out, physics_extra={})
-    with pytest.raises(SystemExit, match="recomputed"):  # and the planned table
-        _mf(shards, plan, d, out, table_request="not-the-planned-table")
-    assert _mf(shards, plan, d, out)["run_ids"]["prof1"] == "RUN-0"
