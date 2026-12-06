@@ -765,3 +765,30 @@ def test_manifest_records_contract_blobs_and_seals_rehearsal_transition(
             _mf(fake)
         with pytest.raises(SystemExit, match="refused"):
             _cu(fake)
+
+
+def test_let5_all_nan_depth_bin_emits_no_warning() -> None:
+    import warnings
+
+    mean = np.zeros((1, 1, 4))
+    mean[..., 1] = 2.5
+    with warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("error")
+        out = DRV._let5({"idd__q__let_d__mean": mean}, "let_d")
+    assert rec == [] and np.isnan(out[0]) and out[1] == 2.5 and np.isnan(out[2])
+
+
+def test_every_subcommand_freezes_cache_env_without_external_setting() -> None:
+    import os
+    import subprocess
+
+    for target, host in (("plan", False), ("ledger", False), ("combine", False), ("shard", True)):
+        r = subprocess.run(
+            [sys.executable, DRV.DRIVER_REL, "env-probe", target], cwd=DRV.REPO_ROOT,
+            env={"PATH": os.environ["PATH"]}, capture_output=True, text=True, check=False,
+        )  # fmt: skip
+        assert r.returncode == 0, r.stderr
+        out = json.loads(r.stdout.strip().splitlines()[-1])
+        assert out["env"]["IONMC_CACHE_DIR"] == str(DRV.REPO_ROOT / ".ionmc-cache/ionmc-data")
+        assert out["env"]["IONMC_REQUIRE_DATA"] == "1", target
+        assert (out["env"]["IONMC_SINGLE_PROCESS"] == "1") is host, target

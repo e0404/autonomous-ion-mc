@@ -1206,5 +1206,20 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   below the declared and evidenced lower domain. Fixed: E0 − 6σ_E ≥ the lower bound is enforced for pencil and
   beamlet sources, with nonzero-spread regressions (CAP-3; the row text already states "E0 ± 6σ_E"; a dated
   correction marks the overstated S3b PASS note). logged runs cap3-window3 (LV 177 passed; CI-like 171 passed, 6 skipped); full CI-like suite 20261206T033609Z-s7a-fix11-fullsuite: 5298 passed, 225 skipped, 2 xfailed (p1c artefact only), wall 32:38; LV-gated 20261206T040909Z-s7a-fix11-lv-gated: 1088 passed (failures: p1c and the steps_v13 tree pin only). Validation VAL-20261206-042326-59D617; signed pass REVIEW-7f4b9b1c33044905b2f0b114c3d07529; pushed 79bed986; CI run pending
+- 2026-12-06 (S7 rehearsal pass 1, sealed d0225c10; diagnostic, NON-EVIDENCE): 55 host runs at the clean evidence
+  SHA f7587934: 54 shards of the 27 rehearsal units (2 shards × 30 histories; THIN cases 2 × 100) plus PROF-1 (50
+  histories), RUN-20261206T043458Z-c5e50a26 … RUN-20261206T050511Z-182d3e29, 2.9–60 s per shard, PROF-1 176 s. Every
+  run succeeded on the host with the canonical argv; all 55 signed records were materialized. ledger-bind at f7587934
+  bound every seed (run id, host-record sha256, code sha) and wrote the 27 summaries to the ignored rehearsal cache;
+  the ledger was committed as d0225c10 (T); `manifest --rehearsal` at d0225c10 sealed: evidence_sha f7587934,
+  seal_sha d0225c10, plan_blob b7efa1dc, decision_blob b18c13ea, 55 run ids, 55 host records, 136 digests, table
+  ca653279. Logged runs rehearsal-combine-attC (refused: cache directory not set, finding 1), rehearsal-combine-attC-2,
+  rehearsal-ledger-bind, rehearsal-manifest, rehearsal-project. Diagnostic findings, to be fixed before the evidence
+  runs: (1) the driver applies `HOST_ENV` (incl. `IONMC_CACHE_DIR`) only for shard/prof1, so the local
+  combine/ledger-bind/manifest steps needed the cache directory passed explicitly; (2) numpy RuntimeWarnings (nanmean
+  of an empty slice; ddof) in the observables for the 30-history rehearsal samples. Pass 1 is diagnostic and
+  non-evidence; the driver fix for (1)/(2) follows as a reviewed commit, and the evidence runs use the fixed driver.
+  A second rehearsal pass, if needed, requires fresh single-use seeds; that is a decision to be made after the
+  throughput projection.
 
 Not a clinical claim.

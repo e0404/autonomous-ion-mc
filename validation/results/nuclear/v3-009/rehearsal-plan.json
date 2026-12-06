@@ -775,7 +775,7 @@
  ],
  "steps": [
   "shard --unit <u> --shard <i> --rehearsal (every unit, both shards)",
-  "combine --unit <u> --rehearsal (every unit; writes summary-<u>.json)",
+  "combine --unit <u> --rehearsal (every unit; writes summary-<u>.json; no step needs an externally set cache directory: the driver freezes IONMC_CACHE_DIR under the worktree)",
   "prof1 --rehearsal (the planned workload; seed of the last entry)",
   "ledger-bind --rehearsal (at the evidence sha S: verifies the runs, writes the ledger and the summaries; commit -> T)",
   "manifest --rehearsal (at T: whole tree clean, S an ancestor of T, only the ledger (and, in evidence mode, the planned summaries, seal manifest and prof1.json) changed since S; plans, decisions and docs untouched; records evidence_sha = S, seal_sha = T; commit it)",

@@ -5,7 +5,12 @@ Aggregates only: partials live under ``.ionmc-cache/v3009-partials`` (never in G
 under ``validation/results/nuclear/v3-009`` hold aggregates.  Usable through ``run_host_validation``
 argv.  Per-shard raw int64 accumulators and a combined schema-1.2 bundle are NOT produced here: the
 partial holds the per-batch energy rows and the quantity means/stds of the shard result, the combine
-concatenates the batch rows in shard order and re-averages by histories.  Not a clinical claim."""
+concatenates the batch rows in shard order and re-averages by histories.
+
+No step needs an externally set cache directory: for EVERY subcommand the bootstrap below freezes
+``IONMC_CACHE_DIR`` (``<worktree>/.ionmc-cache/ionmc-data``) and ``IONMC_REQUIRE_DATA=1`` before any
+``ionmc`` import; shard / prof1 additionally freeze the whole ``HOST_ENV`` (single process, one BLAS
+thread) before numpy and record the thread probe.  Not a clinical claim."""
 
 from __future__ import annotations
 
@@ -59,8 +64,17 @@ def _apply_host_env_early() -> None:
     HOST_ENV_APPLIED_BEFORE_NUMPY = "numpy" not in sys.modules
 
 
-if __name__ == "__main__" and _is_host_subcommand(sys.argv):
-    _apply_host_env_early()
+def _apply_cache_env_early() -> None:
+    """Every subcommand: the data cache lives under the worktree (no external setting needed)."""
+    root = Path(__file__).resolve().parents[3]
+    os.environ["IONMC_CACHE_DIR"] = str(root / HOST_ENV["IONMC_CACHE_DIR"])
+    os.environ["IONMC_REQUIRE_DATA"] = "1"
+
+
+if __name__ == "__main__":
+    _apply_cache_env_early()
+    if _is_host_subcommand(sys.argv):
+        _apply_host_env_early()
 
 import numpy as np  # noqa: E402
 
@@ -866,7 +880,7 @@ def summarise(comb: dict[str, Any]) -> dict[str, Any]:
         "path_terms_rule": (m["accounting"] or {}).get("path_terms_rule"),
         "idd_mev_per_primary_1mm": curve.tolist(), "peak_mm": float(z[int(np.argmax(curve))]),
         "r80_mm": r80, "r20_mm": r20, "r20_minus_r80_mm": width,
-        "r80_batch_se_mm": float(np.nanstd(r80_b, ddof=1) / np.sqrt(len(r80_b)))
+        "r80_batch_se_mm": float(O.nanstd_ddof1(np.asarray(r80_b)) / np.sqrt(len(r80_b)))
         if len(r80_b) > 1 else None,
         "tail_fractions_r80_plus_1_to_10cm": O.tail_fractions(z, curve, r80)
         if r80 == r80 else None,
@@ -896,10 +910,14 @@ def summarise(comb: dict[str, Any]) -> dict[str, Any]:
 
 def _let5(a: dict[str, np.ndarray], q: str) -> list[float]:
     sys.path.insert(0, str(HERE))
+    import warnings
+
     from let5_curve import let_d_depth_curve
 
     g = SimpleNamespace(quantities={q: SimpleNamespace(mean=a[f"idd__q__{q}__mean"])})
-    return [float(v) for v in let_d_depth_curve(SimpleNamespace(grids=[g]), q, 0)]
+    with warnings.catch_warnings():  # a depth bin without a positive voxel is NaN by definition
+        warnings.filterwarnings("ignore", message="Mean of empty slice", category=RuntimeWarning)
+        return [float(v) for v in let_d_depth_curve(SimpleNamespace(grids=[g]), q, 0)]
 
 
 # ---------------------------------------------------------------------------------- subcommands
@@ -930,7 +948,8 @@ def _unit_plan(unit: str, shard: int, rehearsal: bool, n: int | None) -> dict[st
 
 REHEARSAL_STEPS = (
     "shard --unit <u> --shard <i> --rehearsal (every unit, both shards)",
-    "combine --unit <u> --rehearsal (every unit; writes summary-<u>.json)",
+    "combine --unit <u> --rehearsal (every unit; writes summary-<u>.json; no step needs an "
+    "externally set cache directory: the driver freezes IONMC_CACHE_DIR under the worktree)",
     "prof1 --rehearsal (the planned workload; seed of the last entry)",
     "ledger-bind --rehearsal (at the evidence sha S: verifies the runs, writes the ledger and "
     "the summaries; commit -> T)",
@@ -1184,7 +1203,7 @@ def main(argv: list[str]) -> int:
     lb.add_argument("--generated", type=Path, default=None)
     lb.add_argument("--host-records", type=Path, default=None)
     probe = sub.add_parser("env-probe", help=argparse.SUPPRESS)
-    probe.add_argument("target", choices=["shard", "prof1"])
+    probe.add_argument("target")  # any subcommand name (the bootstrap is keyed on it)
     for name in ("shard", "combine", "summarise", "prof1"):
         s = sub.add_parser(name)
         s.add_argument("--unit", default="prof1" if name == "prof1" else None)

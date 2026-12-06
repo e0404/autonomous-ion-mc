@@ -41,3 +41,17 @@ def test_survival_planes_and_moments() -> None:
     assert np.allclose(OBS.batch_se(rows), [1.0, 1.0])
     e = np.arange(24.0).reshape(2, 3, 4)
     assert np.array_equal(OBS.idd(e), e.sum(axis=(0, 1)))
+
+
+def test_nan_guards_emit_no_warnings() -> None:
+    import warnings
+
+    with warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("error")
+        assert np.isnan(OBS.nanstd_ddof1(np.array([np.nan, np.nan, np.nan])))  # all-NaN row
+        assert np.isnan(OBS.nanstd_ddof1(np.array([1.0, np.nan])))  # a single sample
+        assert np.isnan(OBS.nanstd_ddof1(np.array([])))
+        assert np.isnan(OBS.batch_se(np.array([[1.0, 2.0]]))).all()  # one batch
+    assert rec == []
+    x = np.array([1.0, 2.0, np.nan, 4.0])
+    assert OBS.nanstd_ddof1(x) == float(np.nanstd(x, ddof=1))  # values unchanged

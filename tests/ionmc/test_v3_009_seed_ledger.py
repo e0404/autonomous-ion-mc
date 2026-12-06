@@ -51,7 +51,16 @@ def test_ledger_equals_driver_plan() -> None:
     assert DRV.BASE == FAM.FRAG9_BASE and DRV.REHEARSAL_BASE > 20905003
     planned = [e["seed"] for e in _entries() if e["r"] is not None]
     assert planned == [p["seed"] for p in DRV.shard_plan()]
-    assert DRV.ledger()["entries"] == json.loads(LEDGER.read_text())["entries"]
+    # ledger-bind adds status "consumed", run_id and provenance fields to the planned entries;
+    # everything else (seed, r, k, unit, shard, purpose) is the driver's plan
+    core = ("seed", "r", "k", "unit", "shard", "purpose")
+    got = json.loads(LEDGER.read_text())["entries"]
+    want = DRV.ledger()["entries"]
+    assert [{k: e[k] for k in core} for e in got] == [{k: e[k] for k in core} for e in want]
+    for g, w in zip(got, want, strict=True):
+        assert g["status"] in ("planned", "consumed") and w["status"] in ("planned", "consumed")
+        if w["status"] == "consumed":
+            assert g["status"] == "consumed"
 
 
 def test_frozen_shard_rule() -> None:

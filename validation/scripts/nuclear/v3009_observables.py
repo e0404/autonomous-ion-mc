@@ -83,7 +83,19 @@ def lateral_second_moment(fluence_xyz: F64, x_mm: F64, y_mm: F64) -> F64:
         return np.asarray(np.where(den > 0.0, num / den, np.nan))
 
 
+def nanstd_ddof1(x: F64) -> float:
+    """Sample standard deviation (ddof = 1) of the finite entries; NaN for fewer than two (no
+    numpy warning).  Equal to ``np.nanstd(x, ddof=1)`` wherever that is defined."""
+    v = np.asarray(x, dtype=np.float64)
+    v = v[~np.isnan(v)]
+    if v.size < 2:
+        return float("nan")
+    return float(np.std(v, ddof=1))
+
+
 def batch_se(rows: F64) -> F64:
-    """Standard error of the mean over the leading (batch) axis."""
+    """Standard error of the mean over the leading (batch) axis (NaN for a single batch)."""
     r = np.asarray(rows, dtype=np.float64)
+    if r.shape[0] < 2:
+        return np.full(r.shape[1:], np.nan)
     return np.asarray(r.std(axis=0, ddof=1) / np.sqrt(r.shape[0]))
