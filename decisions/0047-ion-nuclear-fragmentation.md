@@ -628,7 +628,9 @@ transport disabled for the control only); `partial_zpm1_x1p5` preserves σ_eff (
     differed from the scalar-libm transport-table path in the last digits on the runner
     (`tests/ionmc/test_ion_em_mapping_src.py::test_packing_equals_transport_tables_row_and_default_hash_untouched`).
     The scope is widened to that path: it now calls the same scalar helpers and is covered by the structural guard;
-    the fix lands in a reviewed commit before the evidence SHA (commit id to be filled when known).
+    the fix lands in a reviewed commit before the evidence SHA (commit 1d1507f7). The remaining numpy exp sites of
+    `exact_omega.py` (mapping-cell grid abscissae, ~lines 1231 and 1363) are in-memory grids not traced to any
+    persisted or hashed artifact; outside the declared scope by design.
 
 ## Uncertainty
 
