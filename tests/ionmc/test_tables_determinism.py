@@ -7,6 +7,7 @@ against a silent reintroduction of numpy transcendentals."""
 
 from __future__ import annotations
 
+import inspect
 import math
 import re
 from pathlib import Path
@@ -64,6 +65,28 @@ def test_range_increments_function_has_no_numpy_transcendentals() -> None:
     code = "\n".join(line.split("#", 1)[0] for line in body.splitlines())
     assert not re.search(r"\bnp\.(log|exp|expm1|log1p|log2|log10|power|sqrt)\s*\(", code)
     assert "math.expm1" in code and "math.exp" in code
+
+
+def test_exact_omega_pack_path_has_no_numpy_transcendentals() -> None:
+    """``pack_path`` (persisted mapping packing) must route every transcendental through the
+    scalar helpers of ``ionmc.transport.tables``: no numpy log/exp/log1p/expm1/power name."""
+    from ionmc.physics import exact_omega as xo
+
+    def names(code):  # type: ignore[no-untyped-def]
+        out = set(code.co_names)
+        for c in code.co_consts:
+            if hasattr(c, "co_names"):
+                out |= names(c)
+        return out
+
+    used = names(xo.pack_path.__code__)
+    banned = {"exp", "log1p", "expm1", "power", "log2", "log10"}
+    assert not used & banned, sorted(used & banned)
+    assert {"_plog", "_pexp"} <= used
+    # math.log on scalars is allowed; numpy's would be reached as ``np.log``
+    code = inspect.getsource(xo.pack_path)
+    code = "\n".join(line.split("#", 1)[0] for line in code.split('"""', 2)[2].splitlines())
+    assert not re.search(r"\bnp\.(log|exp|expm1|log1p|log2|log10|power)\s*\(", code)
 
 
 def test_bethe_source_path_has_no_numpy_transcendentals() -> None:

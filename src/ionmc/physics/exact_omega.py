@@ -252,12 +252,19 @@ class MappingPath:
 def pack_path(table: StoppingTable) -> MappingPath:
     """Pack ``table`` into the transport-table layout of one material, on the TOTAL kinetic energy
     axis ``E = A e`` (``ionmc.transport.tables.TransportTables.from_stopping_tables`` for a
-    proton gives bit-identical arrays, tested; that class is restricted to z = 1 projectiles)."""
+    proton gives bit-identical arrays, tested; that class is restricted to z = 1 projectiles).
+
+    Determinism scope: the packing is a persisted/hashed artifact, so every transcendental goes
+    through the scalar-libm helpers of ``ionmc.transport.tables`` (``_plog``/``_pexp``), never
+    numpy's SIMD log/exp, whose ULPs differ by CPU dispatch (decision 0047, limitation 17;
+    guarded structurally in ``tests/ionmc/test_tables_determinism.py``)."""
     from ionmc.transport.tables import (  # noqa: PLC0415
         DEFAULT_RANGE_POINTS_PER_DECADE,
         MIN_POINTS_PER_DECADE,
         _count,
         _exact_inverse,
+        _pexp,
+        _plog,
     )
 
     proj = table.projectile
@@ -269,19 +276,19 @@ def pack_path(table: StoppingTable) -> MappingPath:
     )
     lo, hi = math.log(table.energy_per_u[0]), math.log(table.energy_per_u[-1])
     grid_u = np.linspace(lo, hi, n_e)
-    lns = np.interp(grid_u, np.log(table.energy_per_u), np.log(table.s_el_mass))
+    lns = np.interp(grid_u, _plog(table.energy_per_u), _plog(table.s_el_mass))
     grid = grid_u + ln_a
     ln_f = grid - lns
     inc = exact_loglog_range_increments(grid, lns, 1.0)
     r = float(table.csda_range_g_cm2[0]) + np.concatenate(([0.0], np.cumsum(inc)))
-    f_mass = np.exp(ln_f)
+    f_mass = _pexp(ln_f)
     d_f = np.zeros(n_e)
     d_f[:-1] = np.diff(ln_f)
     inv_dln_e = (n_e - 1) / (hi - lo)
-    rlo, rhi = float(np.log(r[0])), float(np.log(r[-1]))
+    rlo, rhi = math.log(float(r[0])), math.log(float(r[-1]))
     rgrid = np.linspace(rlo, rhi, n_r)
     inv_dln_r = (n_r - 1) / (rhi - rlo)
-    ln_e_of_r = _exact_inverse(np.exp(rgrid), r, f_mass, d_f, 1.0 / inv_dln_e, grid)
+    ln_e_of_r = _exact_inverse(_pexp(rgrid), r, f_mass, d_f, 1.0 / inv_dln_e, grid)
     ln_e_of_r[0], ln_e_of_r[-1] = grid[0], grid[-1]
     e_min = float(table.energy_per_u[0] * a_proj)
     e_max = float(table.energy_per_u[-1] * a_proj)

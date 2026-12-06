@@ -417,6 +417,9 @@ under AVX-512 dispatch in the table construction) is removed by evaluating the c
 scalar libm; confirmation pending the exact-head CI run. The LET definitions are unchanged; the generating host's
 tables, the LET-3 fixture and the REG-1/REG-2 digests are bitwise unchanged; a source guard test keeps numpy
 transcendentals off that path.
+[2026-12-06] The LET-3 cross-platform confirmation was obtained by CI run 47620255475 at 36f70dac
+(`test_let3_nuclear_off_bitwise_vs_fixture` passed on the GitHub runner), and the suite fits the 30-minute CI step
+again (24:21).
 
 [2026-12-05, S6b-1 fix 5: performance, values unchanged] The sequential `bloch_term` sum is replaced by a resolution of
 numpy's pairwise-summation recursion on integer block sizes with exactly-rounded adds (`_pairwise_col_sum`), bitwise
@@ -617,6 +620,15 @@ transport disabled for the control only); `partial_zpm1_x1p5` preserves σ_eff (
     Lindhard–Sørensen corrections (`lindhard_sorensen.py`, used by the LS variants), `stopping_icru90.py` and
     `exact_omega.py` remain vectorised and are outside the V3-009 persisted path; a bitwise CI check of those paths is
     a follow-up item for a later task.
+    [2026-12-06] The LET-3 cross-platform confirmation was obtained by CI run 47620255475 at 36f70dac
+    (`test_let3_nuclear_off_bitwise_vs_fixture` passed on the GitHub runner); the suite fits the 30-minute CI step
+    again (24:21).
+    [2026-12-06, scope widened] The same CI run exposed one further path outside the declared scope:
+    `src/ionmc/physics/exact_omega.py::pack_path` (the mapping packing of a Bethe table) used numpy SIMD log/exp and
+    differed from the scalar-libm transport-table path in the last digits on the runner
+    (`tests/ionmc/test_ion_em_mapping_src.py::test_packing_equals_transport_tables_row_and_default_hash_untouched`).
+    The scope is widened to that path: it now calls the same scalar helpers and is covered by the structural guard;
+    the fix lands in a reviewed commit before the evidence SHA (commit id to be filled when known).
 
 ## Uncertainty
 
