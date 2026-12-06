@@ -1122,5 +1122,13 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   absolute cross sections scaled, branching unchanged" (σ_R, σ_eff, the dropped share and every channel σ × 1.10; CDF
   unchanged). This corrects the implementation; it is NOT an amendment of the control (ATT control cell note updated).
   (4) minor: the determinism guard now covers `_pairwise_col_sum` structurally. (logged runs s7a-fix1: counts pending)
+- 2026-12-06 (S7a fix 2, review REVIEW-4811905ede3c4f08adb34959ca3ad44e on 112d893b; fix 1 items accepted; two
+  important findings): (1) the combine bound only the seed and the control per shard, accepted a shard prefix and
+  never compared the assembling code with the records' code sha. Fixed: full planned-shard equality, a complete shard
+  set, and the current clean HEAD must equal every record's `code_sha` (`allow_dirty` removed). (2) The manifest was
+  fail-open: raw JSON, no planned inventory, summaries not validated against their input digests, the planned seed
+  list written regardless, and the PROF-1 output omitted. Fixed: the manifest is built from the planned inventory, with
+  `load_partial` integrity, summary-lineage checks, the current-HEAD check, PROF-1 and the summaries included, and
+  refusal on any missing or stale artifact. (logged runs s7a-fix2: counts pending)
 
 Not a clinical claim.

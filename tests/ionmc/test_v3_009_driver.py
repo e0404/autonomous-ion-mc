@@ -43,6 +43,8 @@ import sys  # noqa: E402
 import numpy as np  # noqa: E402
 import pytest  # noqa: E402
 
+SHA = "a" * 40
+
 
 def _world() -> object:
     if "v3009_world" in sys.modules:
@@ -63,6 +65,7 @@ def shards(tmp_path_factory: pytest.TempPathFactory):
     W.get_world().patch(mp)  # type: ignore[attr-defined]
     tmp = tmp_path_factory.mktemp("cache")
     mp.setattr(DRV, "CACHE", tmp)
+    mp.setattr(DRV, "git_state", lambda: (SHA, False))  # a clean tree at a fixed HEAD
     out: dict = {"files": [], "W": W, "extra": {"multiple_scattering": False}, "plans": []}
     for s in range(2):
         p = {**DRV.rehearsal_plan()[0], "unit": "case3", "control": "none", "ion": "C",
@@ -77,8 +80,7 @@ def shards(tmp_path_factory: pytest.TempPathFactory):
 def _combine(shards: dict, loaded: list, **kw: object) -> dict:
     """combine with the fixture's own plan as the expected plan (the synthetic shards are not
     entries of the frozen plan)."""
-    kw.setdefault("allow_dirty", True)
-    kw.setdefault("expected", lambda u, s, r: shards["plans"][s])
+    kw.setdefault("planned", lambda u, r: shards["plans"])
     return DRV.combine(loaded, True, **kw)  # type: ignore[arg-type]
 
 
@@ -121,7 +123,7 @@ def test_combine_exact_integers_ratios_and_summary(shards: dict) -> None:
     json.dumps(sm, default=float)
 
 
-def test_lineage_and_plan_mismatches_refused(shards: dict) -> None:
+def test_lineage_and_plan_mismatches_refused(shards: dict, monkeypatch: pytest.MonkeyPatch) -> None:
     loaded = [DRV.load_partial(f) for f in shards["files"]]
     r0, r1 = loaded[0][0], loaded[1][0]
 
@@ -144,13 +146,22 @@ def test_lineage_and_plan_mismatches_refused(shards: dict) -> None:
         _combine(shards, with1(plan={**r1["plan"], "seed": r1["plan"]["seed"] + 7}))
     with pytest.raises(SystemExit, match="control"):
         _combine(shards, with1(effective_control="sigma_r_x1p10"))
-    dirty = [({**r0, "dirty": True}, loaded[0][1]), ({**r1, "dirty": True}, loaded[1][1])]
-    with pytest.raises(SystemExit, match="dirty"):
-        _combine(shards, dirty, allow_dirty=False)
-    with pytest.raises(
-        SystemExit, match="plan expects"
-    ):  # the frozen plan (rehearsal) is the default
-        DRV.combine(loaded, True, allow_dirty=True)
+    with pytest.raises(SystemExit, match="complete planned set"):  # a prefix / missing shard
+        _combine(shards, loaded[:1])
+    with pytest.raises(SystemExit, match="differs from the plan in"):  # altered N
+        _combine(shards, with1(plan={**r1["plan"], "n": r1["plan"]["n"] * 2}))
+    with pytest.raises(SystemExit, match="differs from the plan in"):  # altered flag
+        _combine(shards, with1(plan={**r1["plan"], "thin": True}))
+    with monkeypatch.context() as mc:  # the code doing the assembly changed
+        mc.setattr(DRV, "git_state", lambda: ("b" * 40, False))
+        with pytest.raises(SystemExit, match="code sha"):
+            _combine(shards, loaded)
+    with monkeypatch.context() as mc:  # dirty current tree
+        mc.setattr(DRV, "git_state", lambda: (SHA, True))
+        with pytest.raises(SystemExit, match="dirty"):
+            _combine(shards, loaded)
+    with pytest.raises(SystemExit, match="complete planned set|plan"):  # the frozen plan is default
+        DRV.combine(loaded, True)
     assert r0["table_id"] == shards["W"].TABLE_ID and len(r0["eff_digest"]) == 64  # type: ignore[attr-defined]
 
 
@@ -183,3 +194,58 @@ def test_project_and_rehearsal_plan() -> None:
     pr = DRV.project(rate, 16.0)
     assert pr["missing"] == []
     assert pr["hours_with_extra_controls"] > pr["hours_without_extra_controls"]
+
+
+def _seal_setup(shards: dict, tmp: Path) -> tuple[list, Path, Path]:
+    """Plan = the two synthetic shards + a PROF-1 entry; summary and prof1.json in ``out``."""
+    d = shards["files"][0].parent
+    out = tmp / "out"
+    out.mkdir()
+    prof = {"unit": "prof1", "shard": 0, "seed": 20905999}
+    plan = [*shards["plans"], prof]
+    sm = DRV.summarise(_comb(shards))
+    (out / "summary-case3.json").write_text(json.dumps(sm, default=float))
+    (out / "prof1.json").write_text(json.dumps({"seed": 20905999}))
+    return plan, d, out
+
+
+def test_manifest_fail_closed(
+    shards: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plan, d, out = _seal_setup(shards, tmp_path)
+    man = DRV.make_manifest(True, plan, d, out)
+    assert man["code_sha"] == SHA and man["table_id"] == shards["W"].TABLE_ID  # type: ignore[attr-defined]
+    assert man["seeds"] == [20905004, 20905005, 20905999]
+    assert {"summary-case3.json", "prof1.json", "case3-s0.json", "case3-s1.pkl"} <= set(
+        man["digests"]
+    )
+    with pytest.raises(SystemExit, match="missing partial"):  # a planned shard without a partial
+        DRV.make_manifest(
+            True, [*plan[:2], {**plan[0], "shard": 2, "seed": 20905998}, plan[2]], d, out
+        )
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    with pytest.raises(SystemExit, match="missing summary"):
+        DRV.make_manifest(True, plan, d, empty)
+    (empty / "summary-case3.json").write_text((out / "summary-case3.json").read_text())
+    with pytest.raises(SystemExit, match="prof1"):
+        DRV.make_manifest(True, plan, d, empty)
+    stale = json.loads((out / "summary-case3.json").read_text())
+    stale["input_partial_digests"]["case3-s0.pkl"] = "0" * 64
+    (out / "summary-case3.json").write_text(json.dumps(stale))
+    with pytest.raises(SystemExit, match="stale"):
+        DRV.make_manifest(True, plan, d, out)
+    (out / "summary-case3.json").write_text(json.dumps(DRV.summarise(_comb(shards)), default=float))
+    with monkeypatch.context() as mc:
+        mc.setattr(DRV, "git_state", lambda: (SHA, True))
+        with pytest.raises(SystemExit, match="dirty"):
+            DRV.make_manifest(True, plan, d, out)
+    f = d / "case3-s1.json"  # tampered partial record: the digest check refuses it
+    keep = f.read_text()
+    meta = json.loads(keep)
+    meta["table_id"] = "forged"
+    f.write_text(json.dumps(meta))
+    with pytest.raises(SystemExit, match="tampered"):
+        DRV.make_manifest(True, plan, d, out)
+    f.write_text(keep)
+    assert DRV.make_manifest(True, plan, d, out)["seeds"] == man["seeds"]
