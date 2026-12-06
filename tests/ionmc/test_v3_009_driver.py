@@ -700,6 +700,34 @@ def test_seal_head_transition_evidence_mode(monkeypatch: pytest.MonkeyPatch) -> 
             DRV.check_seal_head("a" * 40, "seal", units, False)
 
 
+def test_multi_unit_evidence_seal_allows_every_planned_summary(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    units = {"a", "b"}
+    diff = [("M", [DRV.LEDGER_REL]), ("A", [f"{R}summary-a.json"]), ("A", [f"{R}summary-b.json"]),
+            ("A", [f"{R}seal-manifest.json"])]  # fmt: skip
+    with monkeypatch.context() as mc:
+        _seal(mc, diff)
+        assert DRV.check_seal_head("a" * 40, "seal", units, False) == "e" * 40
+        # the check applied by combine() (units None / the whole plan) is the same one
+        assert DRV.check_clean_head(
+            [{"code_sha": "a" * 40, "plan": {"unit": "a"}}], "combine", False, units
+        ) == "a" * 40  # fmt: skip
+        _seal(mc, diff[:2])  # a planned summary missing from the diff is fine
+        assert DRV.check_seal_head("a" * 40, "seal", units, False) == "e" * 40
+        _seal(mc, [*diff, ("A", [f"{R}summary-c.json"])])  # an unplanned summary is not
+        with pytest.raises(SystemExit, match="refused"):
+            DRV.check_seal_head("a" * 40, "seal", units, False)
+    # combine() of one unit must accept the other units' committed summaries
+    plan_units = {p["unit"] for p in DRV.shard_plan()}
+    some = sorted(plan_units - {"att-C"})[:3]
+    with monkeypatch.context() as mc:
+        _seal(mc, [("A", [f"{R}summary-{u}.json"]) for u in [*some, "att-C"]])
+        assert DRV.check_clean_head(
+            [{"code_sha": "a" * 40, "plan": {"unit": "att-C"}}], "combine", False
+        ) == "a" * 40  # fmt: skip
+
+
 def test_seal_requires_whole_tree_clean(monkeypatch: pytest.MonkeyPatch) -> None:
     cases = {
         "dirty plan file": {"tracked": (" M validation/plans/v3-009-acceptance.md",)},

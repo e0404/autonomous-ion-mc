@@ -645,13 +645,14 @@ def check_seal_head(evidence_sha: str, what: str, units: set[str] | None = None,
     return head
 
 
-def check_clean_head(recs: list[dict[str, Any]], what: str, rehearsal: bool = False) -> str:
+def check_clean_head(recs: list[dict[str, Any]], what: str, rehearsal: bool = False,
+                     units: set[str] | None = None) -> str:  # fmt: skip
     """Every record carries the same clean evidence sha S; returns S after ``check_seal_head``."""
     shas = {r.get("code_sha") for r in recs}
     if len(shas) != 1 or any(r.get("dirty") for r in recs) or None in shas:
         raise SystemExit(f"{what} refused: the records differ in code sha / dirty flag")
     sha = next(iter(shas))
-    check_seal_head(sha, what, {r["plan"]["unit"] for r in recs}, rehearsal)
+    check_seal_head(sha, what, units, rehearsal)  # units None: the COMPLETE plan of the mode
     return sha  # type: ignore[no-any-return]
 
 
@@ -765,12 +766,12 @@ def combine_unit(unit: str, rehearsal: bool = False, generated: Path | None = No
         rec, part, rid, _ = load_shard(p, rehearsal, generated, host_records, sha)
         loaded.append((rec, part))
         run_ids[p["shard"]] = rid
-    return combine(loaded, rehearsal, planned or planned_unit, run_ids)
+    return combine(loaded, rehearsal, planned or planned_unit, run_ids, units=gl)
 
 
 def combine(loaded: list[tuple[dict[str, Any], Any]], rehearsal: bool = False,
             planned: Callable[[str, bool], list[dict[str, Any]]] = planned_unit,
-            run_ids: dict[int, str] | None = None,
+            run_ids: dict[int, str] | None = None, units: set[str] | None = None,
             ) -> dict[str, Any]:  # fmt: skip
     """Exact combine of the shards of one unit (``COMBINE_RULE``); ``run_ids`` (shard -> RUN id of
     the verified signed host run, from ``combine_unit``) is required.  Fail-closed: the shard set
@@ -806,7 +807,7 @@ def combine(loaded: list[tuple[dict[str, Any], Any]], rehearsal: bool = False,
             )
         if r["effective_control"] != r["plan"]["control"]:
             raise SystemExit("combine refused: effective control differs from the plan's control")
-    check_clean_head(recs, "combine", rehearsal)
+    check_clean_head(recs, "combine", rehearsal, units)
     for k in ("table_id", "table_request", "code_sha", "eff_digest", "dirty", "physics_extra"):
         if any(r.get(k) != recs[0].get(k) for r in recs):
             raise SystemExit(f"combine refused: shards differ in {k}")
@@ -1107,7 +1108,8 @@ def make_manifest(
         comb = combine(
             [(recs[(u, q)], parts[(u, q)]) for q in sorted(ids)], rehearsal,
             lambda unit, _r: sorted((q for q in shards if q["unit"] == unit),
-                                    key=lambda q: q["shard"]), ids)  # fmt: skip
+                                    key=lambda q: q["shard"]), ids,
+            {q["unit"] for q in shards})  # fmt: skip
         canon = lambda d: json.dumps(d, sort_keys=True, default=float)  # noqa: E731
         sm_new = summarise(comb)
         if sm_new.get("valid") is not True or sm.get("valid") is not True:

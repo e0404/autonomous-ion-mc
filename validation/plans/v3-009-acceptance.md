@@ -1199,5 +1199,10 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   `--no-renames` name-status, every path validated, non-A/M/D statuses refused. Consequence for the workflow: the
   Status entry with the run counts of the rehearsal or evidence is written AFTER the seal commit (U), never between S
   and T (dated workflow notes updated). (logged runs s7a-fix9: counts pending)
+- 2026-12-06 (S7a fix 10, review REVIEW-c9f623cde147409b9bbc48bfbe20d532 on 7fd195ff; fix 9 accepted; one BLOCKING
+  regression introduced by fix 9): the S → T transition check was given only the current unit's summary as allowed,
+  so a multi-unit evidence seal would refuse the other planned units' committed summaries. Fixed: the allowed set is
+  derived once from the complete planned unit set of the mode, with a two-unit evidence-mode regression. (logged runs
+  s7a-fix10: counts pending)
 
 Not a clinical claim.
