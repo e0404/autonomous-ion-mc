@@ -1130,5 +1130,13 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   list written regardless, and the PROF-1 output omitted. Fixed: the manifest is built from the planned inventory, with
   `load_partial` integrity, summary-lineage checks, the current-HEAD check, PROF-1 and the summaries included, and
   refusal on any missing or stale artifact. (logged runs s7a-fix2: counts pending)
+- 2026-12-06 (S7a fix 3, review REVIEW-d3b76019b5254435836b65c138bd8323 on 9922a190; fix 2 accepted; two findings):
+  (1) important: the PROF-1 output carried no lineage (no code sha or dirty flag, table id, effective configuration or
+  run identity), and sealing checked only its seed, so a stale, dirty or wrong-N profile could be sealed under the
+  current SHA. Fixed: `prof1.json` persists the full lineage incl. its planned entry (n = 50 fixed; overrides
+  refused) and refuses dirty trees; the manifest verifies the plan, code sha, table id, `eff_digest` and seed, with
+  wrong-N, stale-SHA and dirty-run regressions. (2) minor: the emitted rehearsal instructions ran `manifest` before
+  `prof1`, which fails closed. Fixed: PROF-1 and every combine precede `manifest`, and the order is tested. (logged
+  runs s7a-fix3: counts pending)
 
 Not a clinical claim.

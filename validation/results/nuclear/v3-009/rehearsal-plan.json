@@ -774,11 +774,10 @@
   }
  ],
  "steps": [
-  "shard (every unit, 2 shards, --rehearsal)",
-  "combine",
-  "summarise",
-  "manifest --rehearsal",
-  "prof1 --rehearsal (seed of the last entry)",
+  "shard --unit <u> --shard <i> --rehearsal (every unit, both shards)",
+  "combine --unit <u> --rehearsal (every unit; writes summary-<u>.json)",
+  "prof1 --rehearsal (the planned workload; seed of the last entry)",
+  "manifest --rehearsal (needs every partial, summary and prof1.json)",
   "project --rehearsal-summaries summary-*.json"
  ]
 }

@@ -548,6 +548,30 @@ def _unit_plan(unit: str, shard: int, rehearsal: bool, n: int | None) -> dict[st
     return p
 
 
+REHEARSAL_STEPS = (
+    "shard --unit <u> --shard <i> --rehearsal (every unit, both shards)",
+    "combine --unit <u> --rehearsal (every unit; writes summary-<u>.json)",
+    "prof1 --rehearsal (the planned workload; seed of the last entry)",
+    "manifest --rehearsal (needs every partial, summary and prof1.json)",
+    "project --rehearsal-summaries summary-*.json",
+)
+PROF1_KEYS = ("plan", "seed", "n", "code_sha", "dirty", "table_request", "table_id", "eff_digest",
+              "physics_extra", "run_id", "wall_s", "hist_per_s", "total_s",
+              "top25_cumulative")  # fmt: skip
+
+
+def prof1_record(rec: dict[str, Any], rows: list[dict[str, Any]], total_s: float,
+                 phases: dict[str, float]) -> dict[str, Any]:  # fmt: skip
+    """``prof1.json``: the planned entry and the full lineage of the profiled run plus the
+    measured fields."""
+    out = {k: rec[k] for k in ("plan", "code_sha", "dirty", "table_request", "table_id",
+                               "eff_digest", "physics_extra", "run_id", "wall_s",
+                               "hist_per_s")}  # fmt: skip
+    out.update(seed=rec["plan"]["seed"], n=rec["plan"]["n"], unit="O 400 main-run tallies",
+               total_s=total_s, top25_cumulative=rows, phase_tottime_s_of_top25=phases)  # fmt: skip
+    return out
+
+
 LINEAGE_KEYS = ("table_id", "code_sha", "eff_digest", "dirty", "plan", "pkl", "pkl_sha256")
 
 
@@ -604,8 +628,13 @@ def make_manifest(
         f = out_dir / "prof1.json"
         if not f.is_file():
             raise SystemExit("manifest refused: missing prof1.json")
-        if json.loads(f.read_text()).get("seed") != prof[0]["seed"]:
-            raise SystemExit("manifest refused: prof1.json seed differs from the plan")
+        pj = json.loads(f.read_text())
+        if (any(k not in pj for k in PROF1_KEYS) or pj["plan"] != prof[0]
+                or pj["seed"] != prof[0]["seed"] or pj["n"] != prof[0]["n"]
+                or pj["dirty"] or pj["code_sha"] != sha or not pj["eff_digest"]
+                or (tids and {pj["table_id"]} != tids)):  # fmt: skip
+            raise SystemExit("manifest refused: prof1.json is not bound to the planned PROF-1 "
+                             "entry and the current clean code / table")  # fmt: skip
         files[f.name] = f
         seeds.append(prof[0]["seed"])
     if seeds != [p["seed"] for p in plan if p["unit"] != "prof1"] + [p["seed"] for p in prof]:
@@ -643,10 +672,12 @@ def main(argv: list[str]) -> int:
     elif a.cmd == "ledger":
         LEDGER.write_text(json.dumps(ledger(), indent=1) + "\n", encoding="utf-8")
     elif a.cmd == "rehearsal-plan":
-        doc = {"schema": 1, "seeds_from": REHEARSAL_BASE, "units": rehearsal_plan(),
-               "steps": ["shard (every unit, 2 shards, --rehearsal)", "combine", "summarise",
-                         "manifest --rehearsal", "prof1 --rehearsal (seed of the last entry)",
-                         "project --rehearsal-summaries summary-*.json"]}  # fmt: skip
+        doc = {
+            "schema": 1,
+            "seeds_from": REHEARSAL_BASE,
+            "units": rehearsal_plan(),
+            "steps": list(REHEARSAL_STEPS),
+        }
         (RESULTS / "rehearsal-plan.json").write_text(json.dumps(doc, indent=1) + "\n")
     elif a.cmd == "shard":
         p = _unit_plan(a.unit, a.shard, a.rehearsal, a.n)
@@ -672,36 +703,27 @@ def main(argv: list[str]) -> int:
         out.write_text(json.dumps(man, indent=1) + "\n")
         print(out)
     elif a.cmd == "prof1":
-        p = _unit_plan("prof1", 0, a.rehearsal, a.n)
+        p = _unit_plan("prof1", 0, a.rehearsal, None)  # the planned workload only
+        if a.n is not None and a.n != p["n"]:
+            raise SystemExit(f"prof1 refused: --n {a.n} differs from the planned n = {p['n']}")
+        if git_state()[1]:
+            raise SystemExit("prof1 refused: the tree is dirty")
         pr = cProfile.Profile()
         pr.enable()
-        run_shard(p, a.table_id, extra, None)
+        rec, _part = run_shard(p, a.table_id, extra, a.run_id)
         pr.disable()
         st = pstats.Stats(pr, stream=io.StringIO()).sort_stats("cumulative")
         rows = [{"function": f"{k[0].rsplit('/', 1)[-1]}:{k[1]}({k[2]})", "ncalls": v[1],
                  "tottime_s": v[2], "cumtime_s": v[3]}
                 for k, v in sorted(st.stats.items(), key=lambda kv: -kv[1][3])[:25]]  # type: ignore[attr-defined]  # fmt: skip
-        tot = max(r["cumtime_s"] for r in rows)
         phases = {
             key: sum(r["tottime_s"] for r in rows if key in r["function"])
             for key in ("reference.py", "tally", "stopping", "ion_events", "numpy")
         }
         d = partial_dir(True) if a.rehearsal else RESULTS
         d.mkdir(parents=True, exist_ok=True)
-        (d / "prof1.json").write_text(
-            json.dumps(
-                {
-                    "seed": p["seed"],
-                    "n": p["n"],
-                    "unit": "O 400 main-run tallies",
-                    "total_s": tot,
-                    "top25_cumulative": rows,
-                    "phase_tottime_s_of_top25": phases,
-                },
-                indent=1,
-            )
-            + "\n"
-        )
+        doc = prof1_record(rec, rows, max(r["cumtime_s"] for r in rows), phases)
+        (d / "prof1.json").write_text(json.dumps(doc, indent=1) + "\n")
         print(d / "prof1.json")
     else:  # project
         print(

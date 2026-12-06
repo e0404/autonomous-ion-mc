@@ -201,11 +201,13 @@ def _seal_setup(shards: dict, tmp: Path) -> tuple[list, Path, Path]:
     d = shards["files"][0].parent
     out = tmp / "out"
     out.mkdir()
-    prof = {"unit": "prof1", "shard": 0, "seed": 20905999}
+    prof = {**shards["plans"][0], "unit": "prof1", "shard": 0, "seed": 20905999, "n": 50}
     plan = [*shards["plans"], prof]
     sm = DRV.summarise(_comb(shards))
     (out / "summary-case3.json").write_text(json.dumps(sm, default=float))
-    (out / "prof1.json").write_text(json.dumps({"seed": 20905999}))
+    rec0 = DRV.load_partial(shards["files"][0])[0]
+    doc = DRV.prof1_record({**rec0, "plan": prof}, [], 1.0, {})
+    (out / "prof1.json").write_text(json.dumps(doc))
     return plan, d, out
 
 
@@ -249,3 +251,48 @@ def test_manifest_fail_closed(
         DRV.make_manifest(True, plan, d, out)
     f.write_text(keep)
     assert DRV.make_manifest(True, plan, d, out)["seeds"] == man["seeds"]
+
+
+def test_prof1_bound_to_plan_and_code(shards: dict, tmp_path: Path,
+                                      monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
+    plan, d, out = _seal_setup(shards, tmp_path)
+    DRV.make_manifest(True, plan, d, out)
+    good = json.loads((out / "prof1.json").read_text())
+
+    def put(**kw: object) -> None:
+        (out / "prof1.json").write_text(json.dumps({**good, **kw}))
+
+    for what, kw in {
+        "wrong N": {"n": 4, "plan": {**good["plan"], "n": 4}},
+        "plan mismatch": {"plan": {**good["plan"], "ion": "O"}},
+        "stale code": {"code_sha": "c" * 40},
+        "dirty run": {"dirty": True},
+        "other table": {"table_id": "other"},
+        "no digest": {"eff_digest": ""},
+        "wrong seed": {"seed": 1},
+    }.items():
+        put(**kw)
+        with pytest.raises(SystemExit, match="prof1.json"):
+            DRV.make_manifest(True, plan, d, out)
+        assert what
+    (out / "prof1.json").write_text(json.dumps({k: v for k, v in good.items() if k != "run_id"}))
+    with pytest.raises(SystemExit, match="prof1.json"):
+        DRV.make_manifest(True, plan, d, out)
+
+
+def test_prof1_cli_refuses_other_n_and_dirty(monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(SystemExit, match="planned n"):
+        DRV.main(["prof1", "--rehearsal", "--n", "4"])
+    monkeypatch.setattr(DRV, "git_state", lambda: (SHA, True))
+    with pytest.raises(SystemExit, match="dirty"):
+        DRV.main(["prof1", "--rehearsal"])
+
+
+def test_rehearsal_step_order_and_file() -> None:
+    steps = DRV.REHEARSAL_STEPS
+    pos = {k: next(i for i, t in enumerate(steps) if t.startswith(k)) for k in
+           ("shard", "combine", "prof1", "manifest", "project")}  # fmt: skip
+    assert pos["shard"] < pos["combine"] < pos["manifest"]
+    assert pos["prof1"] < pos["manifest"]
+    doc = json.loads((ROOT / "validation/results/nuclear/v3-009/rehearsal-plan.json").read_text())
+    assert doc["steps"] == list(steps)
