@@ -630,7 +630,14 @@ transport disabled for the control only); `partial_zpm1_x1p5` preserves σ_eff (
     The scope is widened to that path: it now calls the same scalar helpers and is covered by the structural guard;
     the fix lands in a reviewed commit before the evidence SHA (commit 1d1507f7). The remaining numpy exp sites of
     `exact_omega.py` (mapping-cell grid abscissae, ~lines 1231 and 1363) are in-memory grids not traced to any
-    persisted or hashed artifact; outside the declared scope by design.
+    persisted or hashed artifact; outside the declared scope by design. [superseded by the 2026-12-06 correction
+    below]
+    [2026-12-06, CORRECTION (review REVIEW-1846bf977a0e4a2e945c431175f97939)] The sentence above is wrong: the numpy
+    exp sites of `exact_omega.py` (mapping-cell grid abscissae) DO feed a hashed artifact, namely the root-solved q and
+    bracket-width rows hashed by `IonMappingData.table_summary()` and persisted in the effective-configuration /
+    evidence digest. They are now scalarised; the structural guard covers the whole mapping-construction path; a
+    pinned mapping-table hash regression (one frozen case) is added, whose cross-platform invariance is confirmed only
+    by CI.
 
 ## Uncertainty
 

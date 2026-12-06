@@ -1235,8 +1235,10 @@ def estimate_pv_eq_table(
     )
     n_ry = 2 * n_y - 1
     uniq, inv = np.unique((ri * n_ry + rj).reshape(-1), return_inverse=True)
-    pv_s = np.exp(xs[0] + (uniq // n_ry) * (0.5 * hx))
-    p1_s = pv_s * np.exp(ys[0] + (uniq % n_ry) * (0.5 * hy))
+    from ionmc.transport.tables import _pexp  # noqa: PLC0415  (scalar libm, determinism scope)
+
+    pv_s = _pexp(xs[0] + (uniq // n_ry) * (0.5 * hx))
+    p1_s = pv_s * _pexp(ys[0] + (uniq % n_ry) * (0.5 * hy))
     peq, st = root_pv_equivalent_batch(ion_pack, proton_pack, comp, quad, z, mass_mev, pv_s, p1_s)
     # a cell whose stencil has a failed root solve is excluded from the estimate
     keep = (st == 0)[inv].reshape(len(cells), 9).all(axis=1)
@@ -1360,6 +1362,8 @@ def _band_nodes(
     key = h.hexdigest()
     if key in _NODES:
         return _NODES[key]
+    from ionmc.transport.tables import _pexp  # noqa: PLC0415
+
     y0 = math.log1p(THIN_SLAB_R)
     x0 = math.log(pv_lo)
     x1 = math.log(p1v1_max) - y0
@@ -1367,8 +1371,8 @@ def _band_nodes(
     xs = np.linspace(x0, x1, n_pv)
     ys = np.linspace(y0, y1, n_r)
     gx, gy = np.meshgrid(xs, ys, indexing="ij")
-    pv = np.exp(gx).reshape(-1)
-    p1 = pv * np.exp(gy).reshape(-1)
+    pv = _pexp(gx).reshape(-1)  # scalar libm: the grid feeds the hashed q rows
+    p1 = pv * _pexp(gy).reshape(-1)
     q = np.full(pv.size, TABLE_INVALID_NODE)
     status = np.full(pv.size, -1, dtype=np.int64)
     band = _band_cells(xs, ys, p1v1_min, p1v1_max)

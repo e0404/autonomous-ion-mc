@@ -1250,5 +1250,15 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   fix 3/4 scope note and the cancelled-run record; (3) the CI run of the 79bed986 push (47607987412) was not inspected
   (superseded), the 0f007347 run was superseded by the 36f70dac push before completion; 47620255475 is the first
   inspected run of the S7a line.
+- 2026-12-06 (pack_path fix 2, review REVIEW-1846bf977a0e4a2e945c431175f97939 on 9f7b26f2; two findings): (1)
+  `src/ionmc/simulation.py`: the let-quantum-floor note of the capability report still said the frozen C/O cases
+  "currently hit" the floor, which has been stale since S6b-2. Fixed: a current support statement, with a regression.
+  (2) The numpy exp sites of `exact_omega.py` (mapping-cell grid abscissae) DO feed a hashed artifact (the root-solved q
+  and bracket-width rows hashed by `IonMappingData.table_summary()` and persisted in the effective-configuration /
+  evidence digest), so the 0047 limitation-17 note "outside the declared scope by design" was wrong (dated correction
+  in 0047; the wrong sentence is kept and marked superseded). Fixed: scalarised; the structural guard covers the whole
+  mapping-construction path; a pinned mapping-table hash regression (one frozen case) is added, confirmed
+  cross-platform only by CI. The LET-3 cross-platform confirmation of CI run 47620255475 stands (the test passed on
+  the runner at 36f70dac). (logged runs s7-ppfix2: counts pending)
 
 Not a clinical claim.

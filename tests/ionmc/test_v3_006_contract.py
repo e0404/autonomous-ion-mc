@@ -1477,3 +1477,23 @@ def test_docs_and_capability_report_state_the_ion_nuclear_lower_envelope() -> No
     assert "whole interval" in text
     report = json.dumps(capabilities(nuclear=True), sort_keys=True)
     assert "(E0 - 6 sigma_E)/A" in report
+
+
+def test_let_floor_note_states_that_the_frozen_cases_pass() -> None:
+    """[2026-12-06] the ion + nuclear conditional note is the current support statement (S6b-2):
+    the ten frozen cases pass; it is built from one set of constants in ionmc.simulation."""
+    from ionmc import simulation as sim
+
+    note = sim.capabilities(nuclear=True)["species_details"]["carbon12"]["tallies"]["conditional"][
+        "note"
+    ]
+    assert "currently hit" not in note and "hit the floor" not in note and "hit" not in note
+    assert "all 10 frozen cases" in note and "pass it" in note and "still refused" in note
+    assert "N = 3000, B = 10" in note and sim.LET_FLOOR_FROZEN_TABLE[:8] in note
+    for _name, energies in sim.LET_FLOOR_FROZEN_CASES:
+        assert "/".join(f"{e:g}" for e in energies) in note
+    assert note == sim._let_floor_note()
+    from test_v3_009_let import FROZEN_CASES, REAL_TABLE_ID  # the let test's own frozen list
+
+    assert {(n, e) for n, es in sim.LET_FLOOR_FROZEN_CASES for e in es} == set(FROZEN_CASES)
+    assert sim.LET_FLOOR_FROZEN_TABLE == REAL_TABLE_ID

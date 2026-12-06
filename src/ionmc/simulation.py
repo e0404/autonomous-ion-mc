@@ -637,14 +637,37 @@ def _source_tallies(pairs: list[tuple[str, str]], ion: bool, nuclear: bool) -> d
         entry["conditional"] = {  # [2026-12-02, V3-009 S6b] documented open finding
             "rule": "let-quantum-floor",
             "quantities": [q for q in accepted if q.startswith(("let_", "lookup_"))],
-            "note": (
-                "LET and lookup tallies are refused when the LS/LS2/FE quantum exceeds the "
-                "precision floor (too many histories per batch for the compile-time bounds); at "
-                "the frozen N = 3000, B = 10 the carbon and oxygen main and held-out cases "
-                "currently hit the floor (helium passes)"
-            ),
+            "note": _let_floor_note(),
         }
     return entry
+
+
+LET_FLOOR_FROZEN_CASES: tuple[tuple[str, tuple[float, ...]], ...] = (
+    ("alpha", (120.0, 180.0, 220.0)),
+    ("carbon12", (200.0, 300.0, 400.0)),
+    ("oxygen16", (150.0, 250.0, 300.0, 400.0)),
+)
+"""The ten frozen V3-009 cases (projectile, MeV/u) that pass the ``let-quantum-floor`` rule at
+``LET_FLOOR_FROZEN_N`` histories in ``LET_FLOOR_FROZEN_B`` batches with the host-built table
+``LET_FLOOR_FROZEN_TABLE`` (since S6b-2: per-species LS2 sub-accumulators and the v2 energy
+bound; plan v3-009 and decision 0047 limitation 14).  The report's note is built from these."""
+LET_FLOOR_FROZEN_N, LET_FLOOR_FROZEN_B = 3000, 10
+LET_FLOOR_FROZEN_TABLE = "ca653279b480d10806985603705784b31a602298be45d8557dd56238bbc74706"
+
+
+def _let_floor_note() -> str:
+    cases = "; ".join(
+        f"{name} " + "/".join(f"{e:g}" for e in energies)
+        for name, energies in LET_FLOOR_FROZEN_CASES
+    )
+    return (
+        "LET and lookup tallies are refused when the LS/LS2/FE quantum exceeds the precision "
+        "floor (rule let-quantum-floor, evaluated by validate for every configuration); all "
+        f"{sum(len(e) for _, e in LET_FLOOR_FROZEN_CASES)} frozen cases ({cases} MeV/u at "
+        f"N = {LET_FLOOR_FROZEN_N}, B = {LET_FLOOR_FROZEN_B}, table "
+        f"{LET_FLOOR_FROZEN_TABLE[:8]}) pass it; other configurations that would overflow "
+        "the floor are still refused"
+    )
 
 
 def _species_capabilities(nuclear: bool = False) -> dict[str, Any]:

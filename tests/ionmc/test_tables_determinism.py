@@ -89,6 +89,53 @@ def test_exact_omega_pack_path_has_no_numpy_transcendentals() -> None:
     assert not re.search(r"\bnp\.(log|exp|expm1|log1p|log2|log10|power)\s*\(", code)
 
 
+def test_exact_omega_mapping_construction_path_has_no_numpy_transcendentals() -> None:
+    """Every function on the path from the packed paths to the hashed mapping rows (grid
+    abscissae, root-solved q rows, bracket widths; ``IonMappingData.table_summary`` hashes them)
+    evaluates transcendentals with scalar libm only (``math.*`` or the ``_plog``/``_pexp``
+    helpers): no ``np.<log|exp|log1p|expm1|power|log2|log10|sqrt>`` attribute and no
+    ``from numpy import`` of those names, nested code objects included."""
+    import ast
+    import textwrap
+
+    from ionmc.physics import exact_omega as xo
+
+    fns = (
+        xo.pack_path,
+        xo.pack_quadrature,
+        xo.pack_composition,
+        xo.pack_transport_row,
+        xo.root_pv_equivalent_batch,
+        xo.table_domain,
+        xo._band_cells,
+        xo._table_axes,
+        xo._neighbour_max,
+        xo._valid_cells,
+        xo._no_estimate,
+        xo.estimate_pv_eq_table,
+        xo.build_pv_eq_table,
+        xo._band_nodes,
+        xo.pv_eq_table_coverage,
+        xo.build_pv_eq_table_and_estimate,
+    )
+    banned = {"log", "exp", "log1p", "expm1", "power", "log2", "log10", "sqrt"}
+    for fn in fns:
+        tree = ast.parse(textwrap.dedent(inspect.getsource(fn)))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+                assert not (node.value.id in {"np", "numpy"} and node.attr in banned), (
+                    fn.__name__,
+                    node.attr,
+                )
+            if isinstance(node, ast.ImportFrom) and node.module == "numpy":
+                assert not {a.name for a in node.names} & banned, fn.__name__
+        # nested code objects: the AST walk above already covers nested defs
+    # the rest of the module's numpy-transcendental sites (none may remain on the module path
+    # below the Warp kernels, which are device code); the grid sites use the scalar helper
+    src = inspect.getsource(xo.estimate_pv_eq_table) + inspect.getsource(xo._band_nodes)
+    assert "_pexp(" in src
+
+
 def test_bethe_source_path_has_no_numpy_transcendentals() -> None:
     """The source-to-transport path in stopping.py (grid, Bethe stopping power and every callee,
     range assembly) uses scalar libm and explicit-order sums: no numpy log/exp/log10/power and no
