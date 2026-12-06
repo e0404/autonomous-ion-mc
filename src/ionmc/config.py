@@ -154,7 +154,8 @@ ION_DOMAIN_MEV_PER_U = {
     "oxygen16": (100.0, 430.0),
 }
 """Supported source energy per nucleon [MeV/u] of each ion (decision 0043 section 5): the source
-energy must lie inside and ``E0 + 6 sigma_E`` must not exceed the upper end."""
+energy must lie inside, ``E0 + 6 sigma_E`` must not exceed the upper end and, for an ion +
+nuclear run, ``E0 - 6 sigma_E`` must not fall below the lower end."""
 E_CUT_ION_DEFAULT_MEV_PER_U = 2.0
 
 U01_MAPPING = {
@@ -1858,11 +1859,16 @@ def validate(config: SimulationConfig) -> EffectiveConfig:
         lo_u, hi_u = ION_DOMAIN_MEV_PER_U[src.projectile.name]
         for where, e0_m, sigma_m in members:
             e0_u = e0_m / src.projectile.a
-            e_hi_u = (e0_m + 6.0 * sigma_m) / src.projectile.a
-            if not lo_u <= e0_u <= hi_u or e_hi_u > hi_u:
+            a_ion = src.projectile.a
+            e_hi_u = (e0_m + 6.0 * sigma_m) / a_ion
+            e_lo_u = (e0_m - 6.0 * sigma_m) / a_ion
+            # ion + nuclear: the whole interval E0 +- 6 sigma_E must lie inside the window
+            below = ph.nuclear and e_lo_u < lo_u
+            if not lo_u <= e0_u <= hi_u or e_hi_u > hi_u or below:
                 raise fail(
                     f"{src.projectile.name} source{where} energy {e0_u:g} MeV/u (E0 + 6 sigma_E = "
-                    f"{e_hi_u:g} MeV/u) is outside the supported domain [{lo_u:g}, {hi_u:g}] "
+                    f"{e_hi_u:g} MeV/u, E0 - 6 sigma_E = {e_lo_u:g} MeV/u) "
+                    f"is outside the supported domain [{lo_u:g}, {hi_u:g}] "
                     "MeV/u (decision 0043 section 5)"
                 )
     e_cut = effective_e_cut_mev(config)

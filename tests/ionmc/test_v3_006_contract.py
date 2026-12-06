@@ -1407,3 +1407,45 @@ def test_ls_memo_returns_bit_identical_private_copies() -> None:
     one = memo(np.array([6.0]), beta)  # unequal shapes: broadcast by the uncached function
     assert np.array_equal(one, lindhard_sorensen.delta_l_ls(6.0, beta))
     assert memo.misses == 3 and len(memo._values) == 2  # the bypass is neither hit nor miss
+
+
+def test_cap3d_ion_nuclear_lower_window_uses_e0_minus_6_sigma() -> None:
+    """Ion + nuclear: the whole interval E0 +- 6 sigma_E lies inside the declared window, the lower
+    end included (pencil and every beamlet). Accepted means: the domain rule does not fire (the
+    config then proceeds to the nuclear-table rule, which needs registered data)."""
+    from test_v3_007_beamlets import bl
+    from test_v3_007_beamlets import cfg as bcfg
+
+    lo_u, _hi = config.ION_DOMAIN_MEV_PER_U["carbon12"]
+    a = CARBON12.a
+    sigma = 10.0
+    at_bound = a * lo_u + 6.0 * sigma  # E0 - 6 sigma_E exactly at the lower end
+    nuc = {"nuclear": True, "multiple_scattering": False}
+    domain = "is outside the supported domain"
+
+    def refused_by_domain(c: SimulationConfig) -> bool:
+        try:
+            validate(c)
+        except UnsupportedCombinationError as err:
+            return domain in str(err)
+        return False
+
+    for nuclear in (True, False):
+        ph = nuc if nuclear else {"multiple_scattering": False}
+        below = _cfg(CARBON12, at_bound - 0.5, sigma, physics=ph)
+        # E0 itself is inside the window; only E0 - 6 sigma_E is below it
+        assert at_bound - 0.5 >= a * lo_u
+        assert refused_by_domain(below) is nuclear  # the non-nuclear rule is unchanged
+        assert not refused_by_domain(_cfg(CARBON12, at_bound, sigma, physics=ph))
+        assert not refused_by_domain(_cfg(CARBON12, a * lo_u, 0.0, physics=ph))  # zero spread
+        beam_bad = bcfg(
+            (bl(e=at_bound), bl(2.0, e=at_bound - 0.5, energy_sigma_mev=sigma)),
+            projectile=CARBON12, physics=ph,
+        )  # fmt: skip
+        beam_ok = bcfg(
+            (bl(e=at_bound, energy_sigma_mev=sigma), bl(2.0, e=at_bound + 3.0,
+                                                         energy_sigma_mev=sigma)),
+            projectile=CARBON12, physics=ph,
+        )  # fmt: skip
+        assert refused_by_domain(beam_bad) is nuclear
+        assert not refused_by_domain(beam_ok)
