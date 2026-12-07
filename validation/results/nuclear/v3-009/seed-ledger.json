@@ -95,8 +95,10 @@
    "unit": "case1",
    "shard": 0,
    "purpose": "evidence none",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T100312Z-fd54de70",
+   "host_record_sha256": "4747975c97f71e68175c7b618c6e99c19232b2d8d5678fde6c87a360f12d6d29",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20900101,
@@ -105,8 +107,10 @@
    "unit": "case1",
    "shard": 1,
    "purpose": "evidence none",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T101033Z-3d9d6704",
+   "host_record_sha256": "5821da5e8acf443a44570ca9f9f52b198daf0886a0ac7d459f3f7bf717c19798",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20900110,
@@ -115,8 +119,10 @@
    "unit": "case2",
    "shard": 0,
    "purpose": "evidence none",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T101757Z-de376c54",
+   "host_record_sha256": "6be15c52966bf7cbfdb0301b61ddecc11b5cdcdfd1e6950ce35f230d418631b7",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20900111,
@@ -125,8 +131,10 @@
    "unit": "case2",
    "shard": 1,
    "purpose": "evidence none",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T102943Z-0c8285d2",
+   "host_record_sha256": "60e6c6628bd92e24463b17e5d8760fca272a3baf6c548cfc609437869ec97b3c",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20900120,
@@ -135,8 +143,10 @@
    "unit": "case3",
    "shard": 0,
    "purpose": "evidence none",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T104123Z-1da30f20",
+   "host_record_sha256": "3207216b3ebce88d7d3450dd035f89810dcd63b5f0b73503b6e25f1773ad06a2",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20900121,
@@ -145,8 +155,10 @@
    "unit": "case3",
    "shard": 1,
    "purpose": "evidence none",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T105236Z-b0ce41d7",
+   "host_record_sha256": "d9c55aea45f987c0b385bf066adea3506b5be0097f9dce12bae1f5f125f1e596",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20900130,
@@ -155,8 +167,10 @@
    "unit": "case4",
    "shard": 0,
    "purpose": "evidence none",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T110349Z-2608bffa",
+   "host_record_sha256": "ac792e090ea2b0397536d5d343d6ff54d8e3deb063c3ac06befc85b5a5c50ecb",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20900131,
@@ -165,8 +179,10 @@
    "unit": "case4",
    "shard": 1,
    "purpose": "evidence none",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T112456Z-b8a120d8",
+   "host_record_sha256": "68d295660e40ba07cd26b7edfa718d7e450e55e8d1255d8462ebaa6656cdf54b",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20900140,
@@ -175,8 +191,10 @@
    "unit": "case5",
    "shard": 0,
    "purpose": "evidence none",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T114522Z-c646a96e",
+   "host_record_sha256": "bd493891512a25b288da341f1991676f554892b41f852f365d24aa4d85cd9169",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20900141,
@@ -185,8 +203,10 @@
    "unit": "case5",
    "shard": 1,
    "purpose": "evidence none",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T115502Z-d333ab51",
+   "host_record_sha256": "50efe3432c7571437fa1a4de148bcda6823a62469b1e53953bbb5e7d0416b66d",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20900150,
@@ -195,8 +215,10 @@
    "unit": "case6",
    "shard": 0,
    "purpose": "evidence none",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T120457Z-509f4d81",
+   "host_record_sha256": "d19812d517eb82cc5cbdddcbd5601086ad64ef6730c6bf97bfd91e8e8c65a4d5",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20900151,
@@ -205,8 +227,10 @@
    "unit": "case6",
    "shard": 1,
    "purpose": "evidence none",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T122524Z-c424fa8f",
+   "host_record_sha256": "5777ccccce518a223b95c482fe41cacbf9855192c826e6fc4c7f04004694d978",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20900160,
@@ -215,8 +239,10 @@
    "unit": "case7",
    "shard": 0,
    "purpose": "evidence none",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T124559Z-7811a998",
+   "host_record_sha256": "b3ca8defeb41b288fb2e48a9dead098af2cebdb59345f4014ab3d99775dcd3eb",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20900161,
@@ -225,8 +251,10 @@
    "unit": "case7",
    "shard": 1,
    "purpose": "evidence none",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T131230Z-cc60385c",
+   "host_record_sha256": "937265edc1b556b5bdd8f3b4ea9dd2a13722d7563d1de321b10c3c957e9ad8f8",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20900200,
@@ -235,8 +263,10 @@
    "unit": "case8",
    "shard": 0,
    "purpose": "evidence none",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T133854Z-dfd8eabc",
+   "host_record_sha256": "d5a9b277bfce01189f1635feafdcae871ed8a3e1f556d83bce1e424dac197f08",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20900201,
@@ -245,8 +275,10 @@
    "unit": "case8",
    "shard": 1,
    "purpose": "evidence none",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T134836Z-48db4842",
+   "host_record_sha256": "bb7f320cfae2aa3dd55f817fec0cd62801b76b0855809add59c71a2d267c1985",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20900210,
@@ -255,8 +287,10 @@
    "unit": "case9",
    "shard": 0,
    "purpose": "evidence none",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T135820Z-f643c59b",
+   "host_record_sha256": "91406d4256e3724afbe116c0c5d4761c6fcbbb629956a4021ac15ec4346c0b5f",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20900211,
@@ -265,8 +299,10 @@
    "unit": "case9",
    "shard": 1,
    "purpose": "evidence none",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T141457Z-59ef57c5",
+   "host_record_sha256": "bf82ccf19416bd73c14a87587c624ad1b307621db2e134c7b20f8126d373c223",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20900220,
@@ -275,8 +311,10 @@
    "unit": "case10",
    "shard": 0,
    "purpose": "evidence none",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T143046Z-d64af5b4",
+   "host_record_sha256": "710190918fbf602dd266696b955e1eb2955aeb97efdbbb2ba9de681c64809a5d",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20900221,
@@ -285,8 +323,10 @@
    "unit": "case10",
    "shard": 1,
    "purpose": "evidence none",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T144558Z-ebd2ade1",
+   "host_record_sha256": "56586f42fe12706cf73062d9461e706bebe845788fcaba3d49bf340a54745705",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20900600,
@@ -295,8 +335,10 @@
    "unit": "case11",
    "shard": 0,
    "purpose": "evidence none",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T150117Z-d6157dad",
+   "host_record_sha256": "88526694e23c4d0cb7eda65eec58fd0f7ca4638d44ec0479abd6c0323dc8f81c",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20900601,
@@ -305,8 +347,10 @@
    "unit": "case11",
    "shard": 1,
    "purpose": "evidence none",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T150403Z-e424f74d",
+   "host_record_sha256": "d6048dcd86ec19c89c876831eebbba7baa9c2549909160b47ed0d56737546c0c",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20900610,
@@ -315,8 +359,10 @@
    "unit": "case12",
    "shard": 0,
    "purpose": "evidence none",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T150648Z-7e0062be",
+   "host_record_sha256": "dc4c92735a4a1ab4bf7e77d19ec233e3d8c4c10b78cba4dd968f77c4ff1fe506",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20900611,
@@ -325,8 +371,10 @@
    "unit": "case12",
    "shard": 1,
    "purpose": "evidence none",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T151036Z-7dba4911",
+   "host_record_sha256": "0346a8b22164781bdf94a18492a0c8cdd12b89a834120561722d2fee22e1ca0c",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20900620,
@@ -335,8 +383,10 @@
    "unit": "case13",
    "shard": 0,
    "purpose": "evidence none",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T151422Z-6b042de3",
+   "host_record_sha256": "e47d584d0450236ab768a90d8b7fef7af5faa8f140ba9cf002428d385abc9ef9",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20900621,
@@ -345,8 +395,10 @@
    "unit": "case13",
    "shard": 1,
    "purpose": "evidence none",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T151836Z-bc175abf",
+   "host_record_sha256": "14968823c77772e899834bcfe12c67af4b501b1d37d9fc91c3fbb1cb6039ff61",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20900300,
@@ -355,8 +407,10 @@
    "unit": "att-He",
    "shard": 0,
    "purpose": "evidence sigma_r_x1p10",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T152311Z-cebb87ea",
+   "host_record_sha256": "6c9ec35c9744bc00589847805ec369bb31d51e7e1e29c65633ee63e2a15cecaf",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20900301,
@@ -365,8 +419,10 @@
    "unit": "att-He",
    "shard": 1,
    "purpose": "evidence sigma_r_x1p10",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T153813Z-91568d97",
+   "host_record_sha256": "388dccb17f27df0efaae6e4f3070cc4cf5f514b90ba0ff79ad974a24aadb2f28",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20900310,
@@ -375,8 +431,10 @@
    "unit": "att-C",
    "shard": 0,
    "purpose": "evidence sigma_r_x1p10",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T155318Z-f1ffacd1",
+   "host_record_sha256": "ae7c96e61104a074f02e8f487ccfb44cf91e79265630c0299b93834b75d942a6",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20900311,
@@ -385,8 +443,10 @@
    "unit": "att-C",
    "shard": 1,
    "purpose": "evidence sigma_r_x1p10",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T161921Z-7d050aa5",
+   "host_record_sha256": "d956a0b0f4b1a184140bb4231a701be42ccba77a1a51867752b6c352f3901474",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20900320,
@@ -395,8 +455,10 @@
    "unit": "att-O",
    "shard": 0,
    "purpose": "evidence sigma_r_x1p10",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T164524Z-62fdaede",
+   "host_record_sha256": "2006a5a519bce4843fd94575275dd745fad7ae738dcced79293ab5cb5c00595f",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20900321,
@@ -405,8 +467,10 @@
    "unit": "att-O",
    "shard": 1,
    "purpose": "evidence sigma_r_x1p10",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T174110Z-12b9a269",
+   "host_record_sha256": "b8bed3b7a86336d2321645bb4b5d7ef46ccbeb733fa063e1b5e09aff1353e57e",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20900400,
@@ -415,8 +479,10 @@
    "unit": "dist-C",
    "shard": 0,
    "purpose": "evidence fragments_local",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T182719Z-675df0f0",
+   "host_record_sha256": "058a685fd3491020b25e48cfbde06073e0f8d0ba0a8b8a48548acba5207d8fb2",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20900410,
@@ -425,8 +491,10 @@
    "unit": "dist-O",
    "shard": 0,
    "purpose": "evidence fragments_local",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T183852Z-ba15ddc5",
+   "host_record_sha256": "8295cfaf48c5466d05eac793ed8c2c51097ba01c2763813d9a1915a7590f22d2",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20900500,
@@ -435,8 +503,10 @@
    "unit": "lat-O",
    "shard": 0,
    "purpose": "evidence zero_widths",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T184929Z-aec0618c",
+   "host_record_sha256": "1bcc2a8e89361b102d069b08cfc637d2075a1ca561f07cfc98127f3a27d8b9a1",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20901000,
@@ -445,8 +515,10 @@
    "unit": "buildz-He",
    "shard": 0,
    "purpose": "evidence partial_zpm1_x1p5",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T181937Z-11cdd9a3",
+   "host_record_sha256": "f86c3a29c8a77e32740e9e9609fb852efb6b4ba31d7434dbf3bed3796a2fd27b",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20901010,
@@ -455,8 +527,10 @@
    "unit": "buildz-C",
    "shard": 0,
    "purpose": "evidence partial_zpm1_x1p5",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T190725Z-b21f92da",
+   "host_record_sha256": "99abdf7f9de81c937dcef64f35030f148b1ff91ae7c925de754d3103c90ec7bd",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20901020,
@@ -465,8 +539,10 @@
    "unit": "buildz-O",
    "shard": 0,
    "purpose": "evidence partial_zpm1_x1p5",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T192032Z-86c17019",
+   "host_record_sha256": "40db5a0e5870735175f327860b4695d0e6f7b74149b3530162679cae64ed617f",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20901100,
@@ -475,8 +551,10 @@
    "unit": "tdfulln-C",
    "shard": 0,
    "purpose": "evidence none nuclear-off",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T193709Z-6a34e226",
+   "host_record_sha256": "44c9b502a750f1d525bcf0366a1a34c1786978e4912ae869965b8e902ca76295",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20901101,
@@ -485,8 +563,10 @@
    "unit": "tdfulln-C",
    "shard": 1,
    "purpose": "evidence none nuclear-off",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T195552Z-3e6d3802",
+   "host_record_sha256": "6473fe3d18639b71976b6bbd41e63749c9641167b3140a16af7a20e1f5bb691a",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20901110,
@@ -495,8 +575,10 @@
    "unit": "tdfulln-O",
    "shard": 0,
    "purpose": "evidence none nuclear-off",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T201510Z-806f9cbb",
+   "host_record_sha256": "6906e78d2bc15a0612aecf15bffae9de8404d403b96f81b5723f07224aa0fe54",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20901111,
@@ -505,8 +587,10 @@
    "unit": "tdfulln-O",
    "shard": 1,
    "purpose": "evidence none nuclear-off",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T203117Z-f481c782",
+   "host_record_sha256": "867493c52c19dfa80ad32957ad91ac6675670523df89aabe679eaffe44f0367c",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20901200,
@@ -515,8 +599,10 @@
    "unit": "thinctl-He",
    "shard": 0,
    "purpose": "evidence partial_zpm1_x1p5",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T204727Z-bf98fd20",
+   "host_record_sha256": "439dccea0d72d2388893005b7f596c12c048e57333048f0329a3f6d2a184d251",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20901210,
@@ -525,8 +611,10 @@
    "unit": "thinctl-C",
    "shard": 0,
    "purpose": "evidence partial_zpm1_x1p5",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T204811Z-fbbcc16c",
+   "host_record_sha256": "d4b815dcb1fe3e1832004f1f37e97c2c36d2848a0fa73364a4b1dcfb61622e60",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20901220,
@@ -535,8 +623,10 @@
    "unit": "thinctl-O",
    "shard": 0,
    "purpose": "evidence partial_zpm1_x1p5",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T204921Z-68a1346c",
+   "host_record_sha256": "5bfcca752bf50e495f6d7cbe0cb72d588b824145eeb521dec572bc6e2f0f1382",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20900800,
@@ -545,8 +635,10 @@
    "unit": "prof1",
    "shard": 0,
    "purpose": "evidence none",
-   "status": "planned",
-   "run_id": null
+   "status": "consumed",
+   "run_id": "RUN-20261207T205041Z-ead879f2",
+   "host_record_sha256": "831205131dcf7eaf1ca4af7285e235c268a8319af5c6ca380165e34ea2d476c8",
+   "code_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99"
   },
   {
    "seed": 20905006,
