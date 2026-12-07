@@ -95,10 +95,21 @@ def _clean(a: F64, what: str) -> F64:
     return np.asarray(v)
 
 
+COMPONENT = "Water"
+
+
 def _check_header(
-    s: Any, what: str, quantity: str, units: tuple[str, ...], bins: tuple[int, int, int], kind: str
-) -> tuple[float, float, float]:
-    """Validate quantity, unit, bin counts, bin widths and axis units; return the widths [mm]."""
+    s: Any, what: str, quantity: str, units: tuple[str, ...], bins: tuple[int, int, int], kind: str,
+    scorer: str,
+) -> tuple[float, float, float]:  # fmt: skip
+    """Validate scorer name, component, quantity, unit, bin counts, bin widths and axis units;
+    return the widths [mm]."""
+    if s.meta.get("scorer") != scorer:
+        raise TopasIoError(f"{what}: scorer {s.meta.get('scorer')!r}, expected {scorer!r}")
+    if s.meta.get("component") != COMPONENT:
+        raise TopasIoError(
+            f"{what}: component {s.meta.get('component')!r}, expected {COMPONENT!r}"
+        )
     if s.quantity != quantity:
         raise TopasIoError(f"{what}: quantity {s.quantity!r}, expected {quantity!r}")
     if s.unit not in units:
@@ -126,8 +137,9 @@ class Scored(NamedTuple):
 
 
 def _csv_curve(
-    path: Path, quantity: str, units: tuple[str, ...], nz: int, histories: int, kind: str
-) -> Scored:
+    path: Path, quantity: str, units: tuple[str, ...], nz: int, histories: int, kind: str,
+    scorer: str,
+) -> Scored:  # fmt: skip
     if histories < 1:
         raise TopasIoError(f"{path}: histories must be >= 1")
     try:
@@ -141,21 +153,21 @@ def _csv_curve(
         if isinstance(exc, TopasIoError):
             raise
         raise TopasIoError(f"{path}: {exc}") from exc
-    w = _check_header(s, str(path), quantity, units, (1, 1, nz), kind)
+    w = _check_header(s, str(path), quantity, units, (1, 1, nz), kind, scorer)
     return Scored(_clean(s.values["Sum"].reshape(nz), str(path)) / float(histories), w)
 
 
-def read_idd(path: Path, nz: int, histories: int) -> Scored:
+def read_idd(path: Path, nz: int, histories: int, scorer: str = "IDD") -> Scored:
     """Energy deposit per primary [MeV] in each of the ``nz`` depth bins (1 x 1 x nz CSV)."""
-    return _csv_curve(Path(path), "EnergyDeposit", (EDEP_UNIT,), nz, histories, "idd")
+    return _csv_curve(Path(path), "EnergyDeposit", (EDEP_UNIT,), nz, histories, "idd", scorer)
 
 
-def read_fluence_curve(path: Path, nz: int, histories: int) -> Scored:
+def read_fluence_curve(path: Path, nz: int, histories: int, scorer: str) -> Scored:
     """Fluence per primary [mm^-2] in each of the ``nz`` planes (1 x 1 x nz CSV)."""
-    return _csv_curve(Path(path), "Fluence", FLUENCE_UNITS, nz, histories, "flu")
+    return _csv_curve(Path(path), "Fluence", FLUENCE_UNITS, nz, histories, "flu", scorer)
 
 
-def read_lateral(bin_path: Path, nz: int, histories: int) -> Scored:
+def read_lateral(bin_path: Path, nz: int, histories: int, scorer: str) -> Scored:
     """Lateral fluence per primary [mm^-2], shape ``[20, 20, nz]`` (binary x-fastest float64)."""
     bin_path = Path(bin_path)
     hdr = bin_path.with_suffix(".binheader")
@@ -165,7 +177,7 @@ def read_lateral(bin_path: Path, nz: int, histories: int) -> Scored:
         s = parse_topas_binary(hdr.read_text(), bin_path.read_bytes(), str(bin_path), order="F")
     except (OSError, ParseError) as exc:
         raise TopasIoError(f"{bin_path}: {exc}") from exc
-    w = _check_header(s, str(bin_path), "Fluence", FLUENCE_UNITS, (LAT_N, LAT_N, nz), "lat")
+    w = _check_header(s, str(bin_path), "Fluence", FLUENCE_UNITS, (LAT_N, LAT_N, nz), "lat", scorer)
     return Scored(_clean(s.values["Sum"], str(bin_path)) / float(histories), w)
 
 
@@ -181,9 +193,9 @@ def part_curves(outputs: Path, case: dict[str, Any], z_p: int, thin: bool) -> di
     nz_idd, nz_flu = (20, 10) if thin else (400, 200)
     idd = read_idd(outputs / "idd_edep.csv", nz_idd, n)
     out: dict[str, Any] = {"idd": idd.values, "flu": {}, "lat": {}}
-    flu = [read_fluence_curve(outputs / f"flu_z{z}.csv", nz_flu, n) for z in range(1, z_p + 1)]
-    prim = read_fluence_curve(outputs / f"flu_prim_z{z_p}.csv", nz_flu, n)
-    lat = [read_lateral(outputs / f"lat_z{z}.bin", nz_flu, n) for z in LAT_Z]
+    flu = [read_fluence_curve(outputs / f"flu_z{z}.csv", nz_flu, n, f"FluZ{z}") for z in range(1, z_p + 1)]
+    prim = read_fluence_curve(outputs / f"flu_prim_z{z_p}.csv", nz_flu, n, f"FluPrimZ{z_p}")
+    lat = [read_lateral(outputs / f"lat_z{z}.bin", nz_flu, n, f"LatZ{z}") for z in LAT_Z]
     out["flu"] = {z: f.values for z, f in zip(range(1, z_p + 1), flu, strict=True)}
     out["flu_prim_zp"] = prim.values
     out["lat"] = {z: f.values for z, f in zip(LAT_Z, lat, strict=True)}
@@ -314,3 +326,92 @@ def jsonable(o: Any) -> Any:
 def dumps(record: Any) -> str:
     """Strict JSON text of a record (``allow_nan=False``: a NaN that escaped ``jsonable`` raises)."""
     return json.dumps(jsonable(record), sort_keys=True, indent=1, allow_nan=False) + "\n"
+
+
+# ----------------------------------------------------------------------------- P-FILT consistency
+FILT_MIN_FLUENCE = 1.0e-6  # [mm^-2 per primary]: bins below this charged fluence are not evaluated
+FILT_MAX_RESIDUAL = 0.02  # bound on non-nuclear charged particles (e+, pi+-, mu+-), relative
+
+
+def filter_consistency(outputs: Path, histories: int, z_p: int, nz: int = 200) -> dict[str, Any]:
+    """P-FILT smoke criteria on the filtered fluences of one run (files of the P-FILT bundle).
+
+    Per depth bin: ``sum_z`` (fluence summed over Z = 1..Z_P), ``charged`` (OnlyIncludeParticlesCharged
+    = Positive, Negative), their relative difference ``(charged - sum_z) / charged`` and the counting
+    relative sigma of each, ``1 / sqrt(fluence * A_bin * N)`` (A_bin the transverse bin area [mm^2], N the
+    histories; about the number of tracks crossing the bin).  Criteria over the bins with
+    ``charged >= 1e-6`` mm^-2 per primary: (a) ``sum_z <= charged (1 + 3 sigma)`` in every bin, sigma the
+    quadrature sum of the two relative sigmas (Z-filtered set contained in the charged set); (b) max
+    ``(charged - sum_z) / charged <= 2 %`` (non-nuclear charged particles); (c) the primary-only Z_P
+    fluence does not exceed the all-generation Z_P fluence in any bin; (d) the ancestor-filtered
+    fluence is at least the Z_P fluence in every bin.  Nothing is committed but this record."""
+    outputs = Path(outputs)
+    n = int(histories)
+
+    def rd(name: str, scorer: str) -> Scored:
+        return read_fluence_curve(outputs / name, nz, n, scorer)
+
+    zs = [rd(f"flu_z{z}.csv", f"FluZ{z}") for z in range(1, z_p + 1)]
+    ch = rd("flu_charged_all.csv", "FluChargedAll")
+    prim = rd(f"flu_prim_z{z_p}.csv", f"FluPrimZ{z_p}")
+    anc = rd("flu_ancestor.csv", "FluAncestor")
+    if len({f.widths_mm for f in [*zs, ch, prim, anc]}) != 1:
+        raise TopasIoError(f"{outputs}: filtered scorers disagree on their bin widths")
+    area = ch.widths_mm[0] * ch.widths_mm[1]
+    sum_z = np.sum([f.values for f in zs], axis=0)
+    charged = ch.values
+    zp_all = zs[-1].values
+    sel = charged >= FILT_MIN_FLUENCE
+    if not np.any(sel):
+        raise TopasIoError(f"{outputs}: no bin has a charged fluence >= {FILT_MIN_FLUENCE:g}")
+
+    def sig(f: F64) -> F64:
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return np.asarray(np.where(f > 0.0, 1.0 / np.sqrt(f * area * n), np.inf))
+
+    sig_c, sig_s = sig(charged), sig(sum_z)
+    sigma = np.sqrt(sig_c**2 + sig_s**2)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        rel = np.where(charged > 0.0, (charged - sum_z) / charged, 0.0)
+    ok_a = bool(np.all(sum_z[sel] <= charged[sel] * (1.0 + 3.0 * sigma[sel])))
+    max_resid = float(np.max(rel[sel]))
+    ok_b = max_resid <= FILT_MAX_RESIDUAL
+    tol = 1.0 + 1e-12
+    ok_c = bool(np.all(prim.values[sel] <= zp_all[sel] * tol))
+    ok_d = bool(np.all(anc.values[sel] * tol >= zp_all[sel]))
+    return jsonable(
+        {
+            "histories": n,
+            "z_p": z_p,
+            "bin_area_mm2": area,
+            "min_charged_fluence": FILT_MIN_FLUENCE,
+            "n_bins": int(charged.size),
+            "n_bins_evaluated": int(sel.sum()),
+            "per_bin": {
+                "sum_z": sum_z,
+                "charged": charged,
+                "rel_difference": rel,
+                "sigma_rel_charged": sig_c,
+                "sigma_rel_sum_z": sig_s,
+            },
+            "criteria": {
+                "a_sum_z_within_charged": {"pass": ok_a, "max_excess_over_3sigma": float(
+                    np.max(sum_z[sel] / charged[sel] - 1.0 - 3.0 * sigma[sel])
+                )},
+                "b_residual_le_2pct": {"pass": ok_b, "max_rel_difference": max_resid},
+                "c_primary_le_all_generations": {
+                    "pass": ok_c,
+                    "max_ratio": float(np.max(prim.values[sel] / zp_all[sel]))
+                    if np.all(zp_all[sel] > 0.0)
+                    else None,
+                },
+                "d_ancestor_ge_zp": {
+                    "pass": ok_d,
+                    "min_ratio": float(np.min(anc.values[sel] / zp_all[sel]))
+                    if np.all(zp_all[sel] > 0.0)
+                    else None,
+                },
+            },
+            "all_pass": bool(ok_a and ok_b and ok_c and ok_d),
+        }
+    )

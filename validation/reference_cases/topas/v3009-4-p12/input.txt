@@ -38,11 +38,11 @@ d:So/Beam/BeamPositionSpreadY = 3 mm
 s:So/Beam/BeamAngularDistribution = "None"
 i:So/Beam/NumberOfHistoriesInRun = 1000
 
-# Physics: the seven modules of the V3-008 FULL bundles (byte-identical line); CutForElectron = CutForAllParticles = 0.05 mm (P-CUT outcome: the IDD-type bundles revert from 1 km to 0.05 mm, plan B.7).
+# Physics: the seven modules of the V3-008 FULL bundles (byte-identical line); CutForElectron = 1 km kept in the P-FILT smoke (its sum-over-Z criterion needs no transported electrons, Z = 0); CutForAllParticles 0.05 mm.
 s:Ph/Default/Type = "Geant4_Modular"
 sv:Ph/Default/Modules = 7 "g4em-standard_opt4" "g4h-phy_QGSP_BIC_HP" "g4decay" "g4h-elastic_HP" "g4stopping" "g4ion-QMD" "g4radioactivedecay"
 d:Ph/Default/CutForAllParticles = 0.05 mm
-d:Ph/Default/CutForElectron = 0.05 mm
+d:Ph/Default/CutForElectron = 1 km
 # Prints the per-particle process list so that the executed module set is verifiable from the log.
 b:Ph/ListProcesses = "True"
 d:Ph/Default/EMRangeMax = 10 GeV

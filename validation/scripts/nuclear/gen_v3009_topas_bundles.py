@@ -9,7 +9,9 @@ of the V3-008 FULL bundles (taken from ``gen_r2_bundles.FULL_MODULES``).
 Bundles: cases 1-13 evidence parts 0-3 (5000 primaries per part; seed = 20907000 + 100 part + case),
 P-CUT cases 14 (CutForElectron 0.05 mm) and 15 (1 km), both carbon 400 MeV/u, part 0, 2000
 primaries; smokes (execution only, not evidence): timing cases 2/4/7 part 10, P-XS case 4 part 11,
-P-FILT case 4 part 12.
+P-FILT case 4 part 12. CutForElectron: 0.05 mm for cases 1-10 (P-CUT outcome, plan B.7), 1 km for
+THIN cases 11-13 and P-CUT case 15; the P-FILT smoke keeps 1 km because its sum-over-Z criterion
+needs no transported electrons (Z = 0 particles would enter the charged fluence but no Z filter).
 
 Usage:
     python -I validation/scripts/nuclear/gen_v3009_topas_bundles.py [--out DIR]   # write
@@ -46,6 +48,15 @@ PCUT_ION = ("C", 400.0)
 CUT_ELECTRON_MM: dict[int, float | None] = {
     **{c: 0.05 for c in range(1, 11)}, 11: None, 12: None, 13: None, 14: 0.05, 15: None,
 }  # fmt: skip
+# The P-FILT smoke (case 4 part 12) stays at 1 km: its criterion (the Z-filtered fluences summed over Z
+# equal the all-charged fluence up to non-nuclear charged particles) is only meaningful without
+# transported electrons (Z = 0 particles would enter the charged fluence but no Z filter).
+PART_CUT_OVERRIDE: dict[tuple[int, int], float | None] = {(4, 12): None}
+
+
+def cut_electron_mm(case: int, part: int) -> float | None:
+    """CutForElectron [mm] of a bundle (None: 1 km)."""
+    return PART_CUT_OVERRIDE.get((case, part), CUT_ELECTRON_MM[case])
 # execution-only smokes: (case, part, kind, histories)
 SMOKES = (
     (2, 10, "timing", 200),
@@ -134,8 +145,9 @@ def build(case: int, part: int, kind: str, histories: int) -> tuple[dict, str]:
     thin = case in THIN_CASES
     depth = 20 if thin else 400
     nz_idd, nz_flu = depth, depth // 2
-    ecut = CUT_ELECTRON_MM[case]
-    reverted = case <= 10
+    ecut = cut_electron_mm(case, part)
+    reverted = case <= 10 and ecut is not None
+    pfilt_1km = (case, part) in PART_CUT_OVERRIDE
     cut_e = "1 km" if ecut is None else f"{fmt(ecut)} mm"
     seed = seed_of(part, case)
     particle = TOPAS_PARTICLE[ion]
@@ -195,6 +207,9 @@ def build(case: int, part: int, kind: str, histories: int) -> tuple[dict, str]:
             "CutForElectron = CutForAllParticles = 0.05 mm (P-CUT outcome: the IDD-type bundles revert "
             "from 1 km to 0.05 mm, plan B.7)."
             if reverted
+            else "# Physics: the seven modules of the V3-008 FULL bundles (byte-identical line); CutForElectron = 1 km "
+            "kept in the P-FILT smoke (its sum-over-Z criterion needs no transported electrons, Z = 0); CutForAllParticles 0.05 mm."
+            if pfilt_1km
             else "# Physics: the seven modules of the V3-008 FULL bundles (byte-identical line); delta electrons deposit locally "
             "(CutForElectron = 1 km, except the P-CUT case 14); CutForAllParticles 0.05 mm for all other particles."
         ),
@@ -249,6 +264,8 @@ def build(case: int, part: int, kind: str, histories: int) -> tuple[dict, str]:
         + (
             " (P-CUT outcome: IDD-type bundles revert from 1 km to 0.05 mm, plan B.7)"
             if reverted
+            else " (P-FILT smoke keeps 1 km: the sum-over-Z criterion needs no transported electrons)"
+            if pfilt_1km
             else " (P-CUT case 14, tested against 1 km in case 15)"
             if ecut is not None
             else " (matched electron cut, delta electrons deposit locally)"

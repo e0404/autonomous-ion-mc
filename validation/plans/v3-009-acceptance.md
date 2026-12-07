@@ -83,7 +83,7 @@ ledger notes say so.
    tolerance it touches; else IDD-type bundles revert to 0.05 mm at 0.36/0.47 s/primary, RT:381-382, by dated
    amendment). Cost at 1 km (RT:502-504: He 250 45.2 ms, C 430 114.7 ms, O 430 114.3 ms per primary, upper ends):
    main + held-out 3 × 2e4 × 0.045 + 7 × 2e4 × 0.115 ≈ 18 800 s (5.2 h); THIN ≈ 0.3 h; P-CUT ≈ 0.3 h; smokes
-   ≈ 0.3 h; ≈ 6.1 h. Parts of 5000 primaries (≤ 600 s ≤ 1200 s). **[2026-12-07, PROSPECTIVE amendment by this section's own fallback rule; before any evidence part]** P-CUT case 14 (`CutForElectron` 0.05 mm, REF-570f3daddc5e817be893-3b49fce1, ≈ 127 ms/primary) vs case 15 (1 km, REF-c63c40128a561c9211c7-53e12fba, ≈ 16 ms/primary), 2000 primaries each, at code_sha 0c169297: R80_T 276.52 vs 276.77 mm (+0.09 %, more than a tenth of the 0.35 % tolerance), R20 − R80 −2.4 %, S(x*) all-generation 0.364 vs 0.397 (+9 %), per-Z plane values −9 … +31 %, DIST tail fractions −12 … +8 %, lateral second moments −2 … +6 %. These differences are noise-dominated at this sample size, but the frozen rule is applied as written: the evidence bundles of cases 1–10 (all parts, incl. their smoke parts) revert to `CutForElectron` 0.05 mm; the THIN cases 11–13 keep 1 km (fluence-only rows, 20 mm slab); the P-CUT bundles are unchanged. The sizing note is re-derived after re-timing at 0.05 mm (expected ≈ 8–8.5 h ≤ the 10 h cap, to be measured).
+   ≈ 0.3 h; ≈ 6.1 h. Parts of 5000 primaries (≤ 600 s ≤ 1200 s). **[2026-12-07, PROSPECTIVE amendment by this section's own fallback rule; before any evidence part]** P-CUT case 14 (`CutForElectron` 0.05 mm, REF-570f3daddc5e817be893-3b49fce1, ≈ 127 ms/primary) vs case 15 (1 km, REF-c63c40128a561c9211c7-53e12fba, ≈ 16 ms/primary), 2000 primaries each, at code_sha 0c169297: R80_T 276.52 vs 276.77 mm (+0.09 %, more than a tenth of the 0.35 % tolerance), R20 − R80 −2.4 %, S(x*) all-generation 0.364 vs 0.397 (+9 %), per-Z plane values −9 … +31 %, DIST tail fractions −12 … +8 %, lateral second moments −2 … +6 %. These differences are noise-dominated at this sample size, but the frozen rule is applied as written: the evidence bundles of cases 1–10 (all parts, incl. their smoke parts) revert to `CutForElectron` 0.05 mm; the THIN cases 11–13 keep 1 km (fluence-only rows, 20 mm slab); the P-CUT bundles are unchanged. The sizing note is re-derived after re-timing at 0.05 mm (expected ≈ 8–8.5 h ≤ the 10 h cap, to be measured). **[2026-12-07, clarification (review REVIEW-dbdfce9f)]** exception: the P-FILT smoke bundle (case 4, part 12) KEEPS `CutForElectron` 1 km, because its Σ_Z criterion is meaningful only without transported electrons (atomic number 0: they enter the all-charged fluence but no Z filter). **[2026-12-07, SIZING NOTE at code_sha c4027534; replaces the superseded S8a sizing note]** re-timing at `CutForElectron` 0.05 mm: He 220 (case 2, part 10, REF-e2c59312f7166b9608b7-d20c333e) 5.28 s / 200 primaries ≈ 26 ms per primary; O 400 (case 7, part 10, REF-7c1ce56d22d4b848c824-061e694d) 39.4 s / 200 ≈ 197 ms; C 400 from the P-CUT case 14 run REF-570f3daddc5e817be893-3b49fce1, 2000 primaries in 253 s ≈ 127 ms. Upper-bound projection with the top-energy rate for every case of each ion: He cases 1/2/8, 3 × 20 000 × 26 ms ≈ 0.4 h; C cases 3/4/9 ≈ 2.1 h; O cases 5/6/7/10 ≈ 4.4 h; THIN 11–13 at 1 km on the 20 mm slab a few minutes; P-CUT already run → ≈ 7 h ≤ the 10 h REF cap → proceed; parts ≈ 130 / 635 / 985 s (He / C / O), all below the 1200 s planned ceiling.
 8. Optimisation of the python ion step is OUT, unless PROF-1 shows a ≥ 3× gain from a change that leaves every REG
    digest bit-identical; then a reviewed dated amendment, never silently.
 
@@ -182,7 +182,7 @@ feature disabled or report-only by dated amendment)**
 | P-WIDE | published systematics for the wide Z = 1 component | value + citation, else absent (limitation) | S1 |
 | P-DATA | calibration data sets (thin-target σ_cc) with licence | per projectile: acquired and verified → calibrated set, else uncalibrated (recorded before samples) | S1 |
 | P-XS | TOPAS smoke log prints the ion inelastic cross-section dataset | dataset name recorded (lineage note) | S8a |
-| P-FILT | TOPAS filters `OnlyIncludeParticlesOfAtomicNumber`, `OnlyIncludeParticlesCharged`, `OnlyIncludeParticlesOfGeneration`, `OnlyIncludeIfParticleOrAncestorNamed` and `Fluence`/`EnergyFluence` scorers accepted (OpenTOPAS documentation, literature check 7b/7c) | smoke run parses them and a Z-filtered fluence equals the unfiltered fluence summed over Z within MC error | S8a |
+| P-FILT | TOPAS filters `OnlyIncludeParticlesOfAtomicNumber`, `OnlyIncludeParticlesCharged`, `OnlyIncludeParticlesOfGeneration`, `OnlyIncludeIfParticleOrAncestorNamed` and `Fluence`/`EnergyFluence` scorers accepted (OpenTOPAS documentation, literature check 7b/7c) | smoke run parses them and a Z-filtered fluence equals the unfiltered fluence summed over Z within MC error **[2026-12-07, PROSPECTIVE quantification (review REVIEW-dbdfce9f), before the rerun on the hash-bound bundle]** "within MC error" is evaluated over the bins with charged fluence ≥ 1e-6 /mm²/primary: (a) Σ_{Z=1..Z_P} ≤ charged·(1 + 3σ_rel) per bin, with σ_rel the counting estimate 1/√(tracks per bin); (b) max (charged − Σ_Z)/charged ≤ 2 % (non-nuclear charged particles); (c) primary-only Z_P ≤ all-generation Z_P per bin; (d) ancestor ≥ Z_P per bin; the P-FILT bundle keeps `CutForElectron` 1 km (§B.7 clarification); the pass REF-45828c0ebe4eb7366ce6-d238c540 is preserved as the record of the 1 km bundle, and its 1.6 % is an observation, no longer a "within MC error" statement | S8a |
 | P-CUT | C 400 IDD and per-Z fluence at `CutForElectron` 0.05 mm vs 1 km (2000 primaries each) | every V3-009 row metric differs by ≤ a tenth of its tolerance (DIST: 2 %/3 %; R80: 0.035 % R80) **[2026-12-07, S8a outcome]** FAILED as a rule (R80_T +0.09 % > 0.035 %; see the §B.7 amendment): cases 1–10 revert to `CutForElectron` 0.05 mm, THIN keeps 1 km | S8a |
 | P-EA | LET of an A > 1 species looked up at E/A (see LET-2) | — (folded into LET-2) | — |
 
@@ -1333,15 +1333,24 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   fix (P-FILT bundle only) and rerun before P-CUT. Dated SIZING NOTE (§B.7 budget): measured ≈ 9 / 20 / 23 ms per
   primary (He / C / O) → the evidence parts (13 cases × 20 000 plus P-CUT 2 × 2000 primaries) ≈ 1.3 h plus the smokes,
   ≪ the 10 h REF cap → proceed. [superseded for cases 1–10 by the §B.7 amendment below: re-timing at 0.05 mm
-  follows.] P-FILT: REF-188fa0da1b3e66073c16-a607ef01 (38f5f3a2) and REF-5424a49d8dd8e92a8a61-ab975dfb (67887ee8)
+  follows; replaced by the 2026-12-07 sizing note in §B.7 at code_sha c4027534.] P-FILT: REF-188fa0da1b3e66073c16-a607ef01 (38f5f3a2) and REF-5424a49d8dd8e92a8a61-ab975dfb (67887ee8)
   failed at TOPAS startup (boolean charged filter; ion name "C12"); both preserved. REF-45828c0ebe4eb7366ce6-d238c540
   (0c169297, 1000 primaries, 18 s) PASSED: Σ_{Z=1..6} of the Z-filtered fluence is within 1.6 % of the all-charged
-  fluence at every depth (typically 0.2–1 %; the residual is the charged non-nuclear particles); the primary-only Z = 6
+  fluence at every depth (typically 0.2–1 %; the residual is the charged non-nuclear particles) [2026-12-07: an
+  observation, not a "within MC error" statement; quantified criterion in the P-FILT row]; the primary-only Z = 6
   fluence is ≤ the all-generation Z = 6 fluence everywhere (entrance 9.953e-5 vs 9.962e-5 /mm²/primary); the ancestor
   filter "GenericIon(6,12)" is accepted and ≥ the Z = 6 fluence everywhere. P-CUT (cases 14/15, 2000 primaries each,
   code_sha 0c169297): the frozen rule fails (R80_T +0.09 % > 0.035 %), so cases 1–10 revert to `CutForElectron`
   0.05 mm by the dated prospective amendment in §B.7, before any evidence part; the sizing note is re-derived after
   re-timing. Reviews REVIEW-6f9f6347 (changes_required) → REVIEW-a073658a (pass, 67887ee8) → REVIEW-0c4a6a0c (pass,
   0c169297); VAL-20261207-215424-1B5708; pushed 0c169297 (CI pending).
+- 2026-12-07 (S8a sizing at 0.05 mm and review REVIEW-dbdfce9f3b5f48748dcba0f1f48dbfdf on c4027534; two findings):
+  sizing note at code_sha c4027534 in §B.7 (≈ 7 h projected ≤ the 10 h REF cap → proceed). Findings: (1) the loader
+  did not validate the scorer/component names; fixed with refusal tests. (2) The recorded P-FILT pass used the 1 km
+  bundle while the amendment had moved part 12 to 0.05 mm. Dated clarification: the P-FILT smoke bundle (case 4, part
+  12) keeps `CutForElectron` 1 km, because its Σ_Z criterion is meaningful only without transported electrons; the pass
+  REF-45828c0ebe4eb7366ce6-d238c540 is preserved as the record of the 1 km bundle; the quantified criterion is stated
+  prospectively in the P-FILT row before the rerun on the hash-bound bundle, and the 1.6 % observed in REF-45828c0e… is
+  quoted as an observation only.
 
 Not a clinical claim.

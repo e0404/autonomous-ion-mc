@@ -29,9 +29,11 @@ GEN = _mod("_gen_v3009_for_io_test", ROOT / "validation/scripts/nuclear/gen_v300
 
 def csv_text(
     quantity: str, unit: str, nz: int, vals: dict[int, float], pitch: float = 2.0,
-    xy: str = "100 mm", zunit: str = "mm",
+    xy: str = "100 mm", zunit: str = "mm", scorer: str = "S", component: str = "Water",
 ) -> str:  # fmt: skip
     rows = [
+        f"# Results for scorer: {scorer}",
+        f"# Scored in component: {component}",
         f"# X in 1 bin of {xy}",
         f"# Y in 1 bin of {xy}",
         f"# Z in {nz} bins of {pitch} {zunit}",
@@ -43,10 +45,11 @@ def csv_text(
 
 def bin_pair(
     path: Path, arr: np.ndarray, quantity: str = "Fluence", unit: str = "/mm2",
-    xy: str = "5 mm", z: str = "2 mm",
+    xy: str = "5 mm", z: str = "2 mm", scorer: str = "S", component: str = "Water",
 ) -> None:  # fmt: skip
     nx, ny, nz = arr.shape
     path.with_suffix(".binheader").write_text(
+        f"# Results for scorer: {scorer}\n# Scored in component: {component}\n"
         f"# X in {nx} bins of {xy}\n# Y in {ny} bins of {xy}\n# Z in {nz} bins of {z}\n"
         f"# {quantity} ( {unit} ) : Sum\n"
     )
@@ -58,13 +61,13 @@ def test_fluence_unit_conversion_on_synthetic_file(tmp_path: Path) -> None:
     histories is the fluence per primary per mm^2; no second division by the bin volume."""
     p = tmp_path / "flu.csv"
     p.write_text(csv_text("Fluence", "/mm2", 3, {0: 200.0, 1: 100.0}))  # bin 2 not written: zero
-    out = IO.read_fluence_curve(p, 3, 100)
+    out = IO.read_fluence_curve(p, 3, 100, "S")
     assert np.array_equal(out.values, [2.0, 1.0, 0.0]) and out.widths_mm == (100.0, 100.0, 2.0)
 
 
 def test_idd_unit_conversion_on_synthetic_file(tmp_path: Path) -> None:
     p = tmp_path / "idd.csv"
-    p.write_text(csv_text("EnergyDeposit", "MeV", 2, {0: 5.0e4, 1: 2.5e4}, 1.0))
+    p.write_text(csv_text("EnergyDeposit", "MeV", 2, {0: 5.0e4, 1: 2.5e4}, 1.0, scorer="IDD"))
     assert np.array_equal(IO.read_idd(p, 2, 500).values, [100.0, 50.0])
 
 
@@ -72,7 +75,7 @@ def test_lateral_binary_x_fastest_and_per_primary(tmp_path: Path) -> None:
     a = np.zeros((20, 20, 4))
     a[3, 5, 2] = 50.0
     bin_pair(tmp_path / "lat_z1.bin", a)
-    out = IO.read_lateral(tmp_path / "lat_z1.bin", 4, 10).values
+    out = IO.read_lateral(tmp_path / "lat_z1.bin", 4, 10, "S").values
     assert out[3, 5, 2] == 5.0 and out.sum() == 5.0
 
 
@@ -90,50 +93,54 @@ def test_fluence_refusals(tmp_path: Path, text: str, match: str) -> None:
     p = tmp_path / "f.csv"
     p.write_text(text.replace("nan", "NaN"))
     with pytest.raises(IO.TopasIoError, match=match):
-        IO.read_fluence_curve(p, 3, 10)
+        IO.read_fluence_curve(p, 3, 10, "S")
 
 
 def test_axis_metadata_validated_and_cm_units_converted(tmp_path: Path) -> None:
     """Axis units as TOPAS writes them (cm) convert to mm; width, unit, count mismatches refuse."""
     p = tmp_path / "f.csv"
     p.write_text(csv_text("Fluence", "/mm2", 3, {0: 1.0}, pitch=0.2, xy="10 cm", zunit="cm"))
-    assert IO.read_fluence_curve(p, 3, 1).widths_mm == pytest.approx((100.0, 100.0, 2.0))
+    assert IO.read_fluence_curve(p, 3, 1, "S").widths_mm == pytest.approx((100.0, 100.0, 2.0))
     p.write_text(csv_text("Fluence", "/mm2", 3, {0: 1.0}, pitch=3.0))  # wrong depth pitch
     with pytest.raises(IO.TopasIoError, match="axis Z bin width"):
-        IO.read_fluence_curve(p, 3, 1)
+        IO.read_fluence_curve(p, 3, 1, "S")
     p.write_text(csv_text("Fluence", "/mm2", 3, {0: 1.0}, xy="50 mm"))  # wrong lateral width
     with pytest.raises(IO.TopasIoError, match="axis X bin width"):
-        IO.read_fluence_curve(p, 3, 1)
+        IO.read_fluence_curve(p, 3, 1, "S")
     p.write_text(csv_text("Fluence", "/mm2", 3, {0: 1.0}, zunit="um"))
     with pytest.raises(IO.TopasIoError, match="bin unit"):
-        IO.read_fluence_curve(p, 3, 1)
+        IO.read_fluence_curve(p, 3, 1, "S")
     p.write_text(csv_text("Fluence", "/mm2", 4, {0: 1.0}))
     with pytest.raises(IO.TopasIoError, match="bins"):
-        IO.read_fluence_curve(p, 3, 1)
-    p.write_text(csv_text("EnergyDeposit", "MeV", 2, {0: 1.0}, pitch=2.0))  # IDD expects 1 mm
+        IO.read_fluence_curve(p, 3, 1, "S")
+    p.write_text(
+        csv_text("EnergyDeposit", "MeV", 2, {0: 1.0}, pitch=2.0, scorer="IDD")
+    )  # IDD expects 1 mm
     with pytest.raises(IO.TopasIoError, match="axis Z bin width"):
         IO.read_idd(p, 2, 1)
     bin_pair(tmp_path / "l.bin", np.zeros((20, 20, 3)), xy="10 mm")
     with pytest.raises(IO.TopasIoError, match="axis X bin width"):
-        IO.read_lateral(tmp_path / "l.bin", 3, 1)
+        IO.read_lateral(tmp_path / "l.bin", 3, 1, "S")
     bin_pair(tmp_path / "m.bin", np.zeros((20, 20, 3)), xy="0.5 cm", z="0.2 cm")
-    assert IO.read_lateral(tmp_path / "m.bin", 3, 1).widths_mm == pytest.approx((5.0, 5.0, 2.0))
+    assert IO.read_lateral(tmp_path / "m.bin", 3, 1, "S").widths_mm == pytest.approx(
+        (5.0, 5.0, 2.0)
+    )
 
 
 def test_refuses_zero_histories_missing_file_and_bad_binary(tmp_path: Path) -> None:
     p = tmp_path / "f.csv"
     p.write_text(csv_text("Fluence", "/mm2", 3, {0: 1.0}))
     with pytest.raises(IO.TopasIoError):
-        IO.read_fluence_curve(p, 3, 0)
+        IO.read_fluence_curve(p, 3, 0, "S")
     with pytest.raises(IO.TopasIoError):
-        IO.read_fluence_curve(tmp_path / "nope.csv", 3, 1)
+        IO.read_fluence_curve(tmp_path / "nope.csv", 3, 1, "S")
     bin_pair(tmp_path / "l.bin", np.zeros((20, 20, 3)))
     (tmp_path / "l.bin").write_bytes(b"\0" * 7)
     with pytest.raises(IO.TopasIoError):
-        IO.read_lateral(tmp_path / "l.bin", 3, 1)
+        IO.read_lateral(tmp_path / "l.bin", 3, 1, "S")
     bin_pair(tmp_path / "m.bin", np.zeros((20, 20, 3)), unit="/cm2")
     with pytest.raises(IO.TopasIoError, match="unit"):
-        IO.read_lateral(tmp_path / "m.bin", 3, 1)
+        IO.read_lateral(tmp_path / "m.bin", 3, 1, "S")
 
 
 def _write_part(d: Path, case: dict, z_p: int, thin: bool, scale: float, histories: int) -> None:
@@ -142,22 +149,33 @@ def _write_part(d: Path, case: dict, z_p: int, thin: bool, scale: float, histori
     z = np.arange(nz_i) + 0.5
     idd = np.where(z < 150.0, 1.0 + 0.01 * z, 0.0) * 1000.0 * scale
     (d / "idd_edep.csv").write_text(
-        csv_text("EnergyDeposit", "MeV", nz_i, {i: float(v) for i, v in enumerate(idd)}, 1.0)
+        csv_text(
+            "EnergyDeposit",
+            "MeV",
+            nz_i,
+            {i: float(v) for i, v in enumerate(idd)},
+            1.0,
+            scorer="IDD",
+        )
     )
     for zz in range(1, z_p + 1):
         v = (zz * 10.0 + np.arange(nz_f)) * 100.0 * scale
         (d / f"flu_z{zz}.csv").write_text(
-            csv_text("Fluence", "/mm2", nz_f, {i: float(x) for i, x in enumerate(v)})
+            csv_text(
+                "Fluence", "/mm2", nz_f, {i: float(x) for i, x in enumerate(v)}, scorer=f"FluZ{zz}"
+            )
         )
     v = np.full(nz_f, 100.0 * scale)
     (d / f"flu_prim_z{z_p}.csv").write_text(
-        csv_text("Fluence", "/mm2", nz_f, {i: float(x) for i, x in enumerate(v)})
+        csv_text(
+            "Fluence", "/mm2", nz_f, {i: float(x) for i, x in enumerate(v)}, scorer=f"FluPrimZ{z_p}"
+        )
     )
     lat = np.zeros((20, 20, nz_f))
     lat[10, 10, :] = 100.0 * scale
     lat[12, 10, :] = 100.0 * scale
     for zz in (1, 2):
-        bin_pair(d / f"lat_z{zz}.bin", lat)
+        bin_pair(d / f"lat_z{zz}.bin", lat, scorer=f"LatZ{zz}")
 
 
 def _case_for(case: int, part: int) -> dict:
@@ -204,7 +222,7 @@ def test_undefined_values_serialise_as_null(tmp_path: Path) -> None:
         d = tmp_path / f"p{k}"
         _write_part(d, case, 2, False, 1.0, 5000)
         (d / "idd_edep.csv").write_text(
-            csv_text("EnergyDeposit", "MeV", 400, {i: 10.0 for i in range(400)}, 1.0)
+            csv_text("EnergyDeposit", "MeV", 400, {i: 10.0 for i in range(400)}, 1.0, scorer="IDD")
         )
         parts.append(IO.part_curves(d, case, 2, False))
     res = IO.combine_parts(parts, 2, False)
@@ -256,3 +274,71 @@ def test_bundle_binding_to_frozen_manifest(tmp_path: Path) -> None:
         IO.read_bundle(b, man2)
     with pytest.raises(IO.TopasIoError, match="missing"):
         IO.read_bundle(tmp_path, man)
+
+
+def test_scorer_and_component_names_validated(tmp_path: Path) -> None:
+    f1 = tmp_path / "flu_z1.csv"
+    f1.write_text(csv_text("Fluence", "/mm2", 3, {0: 1.0}, scorer="FluZ1"))
+    assert IO.read_fluence_curve(f1, 3, 1, "FluZ1").values[0] == 1.0
+    with pytest.raises(IO.TopasIoError, match="scorer"):  # flu_z1 read as flu_z2
+        IO.read_fluence_curve(f1, 3, 1, "FluZ2")
+    f1.write_text(csv_text("Fluence", "/mm2", 3, {0: 1.0}, scorer="FluPrimZ6"))
+    with pytest.raises(IO.TopasIoError, match="scorer"):  # primary swapped for all generations
+        IO.read_fluence_curve(f1, 3, 1, "FluZ6")
+    f1.write_text(csv_text("Fluence", "/mm2", 3, {0: 1.0}, scorer="FluZ1", component="Air"))
+    with pytest.raises(IO.TopasIoError, match="component"):
+        IO.read_fluence_curve(f1, 3, 1, "FluZ1")
+    bin_pair(tmp_path / "l.bin", np.zeros((20, 20, 3)), scorer="LatZ2")
+    with pytest.raises(IO.TopasIoError, match="scorer"):
+        IO.read_lateral(tmp_path / "l.bin", 3, 1, "LatZ1")
+    bin_pair(tmp_path / "m.bin", np.zeros((20, 20, 3)), scorer="LatZ1", component="Air")
+    with pytest.raises(IO.TopasIoError, match="component"):
+        IO.read_lateral(tmp_path / "m.bin", 3, 1, "LatZ1")
+
+
+def _write_filt(d: Path, zp: int, nz: int, scale_charged: float = 1.0, prim: float = 1.0,
+                anc: float = 1.0, n: int = 1000, f: float = 1.0e-3) -> None:  # fmt: skip
+    """Run totals chosen so the per-primary fluences are f_Z = 1e-3 (Z = 1..zp), charged =
+    scale_charged * zp * 1e-3, primary-only Z_P = prim * f, ancestor = anc * f."""
+    d.mkdir(parents=True, exist_ok=True)
+
+    def w(name: str, scorer: str, per_primary: float) -> None:
+        vals = {i: per_primary * n for i in range(nz)}
+        (d / name).write_text(csv_text("Fluence", "/mm2", nz, vals, scorer=scorer))
+
+    for z in range(1, zp + 1):
+        w(f"flu_z{z}.csv", f"FluZ{z}", f)
+    w("flu_charged_all.csv", "FluChargedAll", scale_charged * zp * f)
+    w(f"flu_prim_z{zp}.csv", f"FluPrimZ{zp}", prim * f)
+    w("flu_ancestor.csv", "FluAncestor", anc * f)
+
+
+def test_filter_consistency_pass_and_failures(tmp_path: Path) -> None:
+    n = 1000
+    _write_filt(tmp_path / "ok", 2, 4, scale_charged=1.01, prim=0.9, anc=1.2, n=n)
+    r = IO.filter_consistency(tmp_path / "ok", n, 2, 4)
+    assert r["all_pass"] is True and r["n_bins_evaluated"] == 4
+    assert r["criteria"]["b_residual_le_2pct"]["max_rel_difference"] == pytest.approx(1 - 1 / 1.01)
+    assert len(r["per_bin"]["sum_z"]) == 4
+    json.loads(IO.dumps(r))
+    # sum over Z far above the charged fluence (3 sigma_rel ~ 0.1)
+    _write_filt(tmp_path / "over", 2, 4, scale_charged=0.5, n=n)
+    r = IO.filter_consistency(tmp_path / "over", n, 2, 4)
+    assert r["criteria"]["a_sum_z_within_charged"]["pass"] is False and r["all_pass"] is False
+    # 5 % residual: charged exceeds sum over Z by 5 %
+    _write_filt(tmp_path / "res", 2, 4, scale_charged=1.0 / 0.95, n=n)
+    r = IO.filter_consistency(tmp_path / "res", n, 2, 4)
+    assert r["criteria"]["b_residual_le_2pct"]["pass"] is False and r["all_pass"] is False
+    assert r["criteria"]["a_sum_z_within_charged"]["pass"] is True
+    _write_filt(tmp_path / "prim", 2, 4, prim=1.5, n=n)
+    assert IO.filter_consistency(tmp_path / "prim", n, 2, 4)["criteria"][
+        "c_primary_le_all_generations"]["pass"] is False  # fmt: skip
+    _write_filt(tmp_path / "anc", 2, 4, anc=0.5, n=n)
+    assert IO.filter_consistency(tmp_path / "anc", n, 2, 4)["criteria"][
+        "d_ancestor_ge_zp"]["pass"] is False  # fmt: skip
+    _write_filt(tmp_path / "tiny", 2, 4, n=n, f=1.0e-9)
+    with pytest.raises(IO.TopasIoError, match="charged fluence"):
+        IO.filter_consistency(tmp_path / "tiny", n, 2, 4)
+    (tmp_path / "ok" / "flu_ancestor.csv").unlink()
+    with pytest.raises(IO.TopasIoError):
+        IO.filter_consistency(tmp_path / "ok", n, 2, 4)

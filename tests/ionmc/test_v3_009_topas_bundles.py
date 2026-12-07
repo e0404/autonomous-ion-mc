@@ -42,6 +42,13 @@ FROZEN = {
 # case 14 at 0.05 mm, THIN 11-13 and P-CUT case 15 at 1 km
 CUT_TABLE = {**{c: "0.05 mm" for c in range(1, 11)}, 11: "1 km", 12: "1 km", 13: "1 km",
              14: "0.05 mm", 15: "1 km"}  # fmt: skip
+P_FILT = (4, 12)  # keeps 1 km: its sum-over-Z criterion needs no transported electrons
+
+
+def cut_of(c: int, p: int) -> str:
+    return "1 km" if (c, p) == P_FILT else CUT_TABLE[c]
+
+
 SMOKES = {(2, 10): 200, (4, 10): 200, (7, 10): 200, (4, 11): 20, (4, 12): 1000}
 
 
@@ -101,7 +108,7 @@ def test_bundle_matches_frozen_tables(name: str) -> None:
     assert prm["So/Beam/BeamPositionSpreadX"] == prm["So/Beam/BeamPositionSpreadY"] == "3 mm"
     assert prm["So/Beam/BeamAngularDistribution"] == '"None"'
     # cuts
-    assert prm["Ph/Default/CutForElectron"] == CUT_TABLE[c]
+    assert prm["Ph/Default/CutForElectron"] == cut_of(c, p)
     assert prm["Ph/Default/CutForAllParticles"] == "0.05 mm"
     assert prm["Ph/Default/EMRangeMax"] == "10 GeV"
     # scorers
@@ -178,20 +185,22 @@ def test_manifest_check_and_digest() -> None:
 
 # the complete bundle set after the P-CUT revert (cases 1-10 at 0.05 mm): the set digest of
 # validation/results/nuclear/v3-009/topas-frozen-bundles.json
-BUNDLE_SET_DIGEST = "37aad10c2d88eb6f2de9d4a7bb53e403caab251a4524d61a551fd33856f7e942"
+BUNDLE_SET_DIGEST = "e04356e3fcd0d26d44015bbc2f9ca7ee1d7cdb6e7083df2bb636b6b1013ca30d"
 
 
 def test_bundle_set_digest_pinned_and_cut_table() -> None:
     m = json.loads(MANIFEST.read_text())
     assert m["bundle_set_digest"] == BUNDLE_SET_DIGEST
     assert GEN.bundle_set_digest(GEN.DEFAULT_OUT)[0] == BUNDLE_SET_DIGEST
+    assert GEN.PART_CUT_OVERRIDE == {(4, 12): None}
     assert GEN.CUT_ELECTRON_MM == {
         **{c: 0.05 for c in range(1, 11)}, 11: None, 12: None, 13: None, 14: 0.05, 15: None,
     }  # fmt: skip
     for name in _expected_bundles():
         c = int(name[len("v3009-") :].split("-")[0])
         text = (TOPAS / name / "input.txt").read_text()
-        assert f"d:Ph/Default/CutForElectron = {CUT_TABLE[c]}\n" in text, name
+        p = int(name.rsplit("-p", 1)[1])
+        assert f"d:Ph/Default/CutForElectron = {cut_of(c, p)}\n" in text, name
 
 
 def test_seeds_unique_and_in_topas_window() -> None:
