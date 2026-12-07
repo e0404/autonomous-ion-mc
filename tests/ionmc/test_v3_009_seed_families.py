@@ -109,3 +109,20 @@ def test_plan_section_c_matches_constants():
     assert f"{min(topas9_seeds())}–{max(topas9_seeds())}" in c
     for base in EXCLUDED_V3_005_BASES:
         assert str(base) in c
+
+
+def test_topas_bundle_seeds_inside_topas_window_and_disjoint():
+    """The seeds of the generated V3-009 TOPAS bundles (S8a) lie in the declared TOPAS window and
+    outside every other family."""
+    import json
+
+    topas = HERE.parents[1] / "validation" / "reference_cases" / "topas"
+    seeds = {
+        json.loads((d / "case.json").read_text())["seeds"][0]
+        for d in topas.iterdir()
+        if d.name.startswith("v3009-")
+    }
+    assert len(seeds) == 59
+    assert seeds <= topas9_seeds()
+    assert not seeds & frag9_seeds() and not seeds & set(REHEARSAL)
+    assert not seeds & V6.out6_seeds() and not seeds & V7.inf7_seeds()

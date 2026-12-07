@@ -130,6 +130,18 @@ per-Z fluence planes at 2 mm pitch, IDD bins 1 mm, tail bins R80 + 1 … 10 cm.
   with and without tallies has bitwise-identical dose, energy and counter digests (else STOP). The host-built table
   id is recorded at the S7 build; if it differs from ca653279, STOP.
 
+**Seal note (2026-12-07; required by the sample-seal rule above, before any TOPAS run).** The ionmc evidence
+samples are sealed at the commit `seal_sha`; the seal review is the signed pass on `seal_review_head`, which contains
+the seal commit; `validation_id` is the exact-SHA local validation of that head.
+
+```json
+{"seal_sha": "de0c2a15151b2cd49b369ca975c6743c128d236f", "evidence_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99", "seal_review_id": "REVIEW-492ddbc415a84ab2bdc120bb86c765c2", "seal_review_head": "52c712bc7204fa2170024ea9329d23305fcdb385", "validation_id": "VAL-20261207-211157-BA2036"}
+```
+
+**[2026-12-07, prospective seed pre-registration (S8a), before any TOPAS run]** TOPAS smoke seeds are parts 10–19 of
+the tested case (seed = TOPAS base + 100·part + case): timing smokes are cases 2, 4 and 7 at part 10; the P-XS and
+P-FILT smokes run on case 4 at parts 11 and 12. Evidence parts are 0–3, P-CUT part 0.
+
 ## D. Ordered steps (per step: commit → Codex review → exact-SHA validation record → push → CI)
 
 Operator diagnostic rules apply: one heavy job; logged pytest runs (telemetry/test-logs); generated LV/REF bundles
@@ -248,11 +260,11 @@ feature disabled or report-only by dated amendment)**
 
 | Row | Observable | Tolerance | Negative control (must FAIL) |
 |---|---|---|---|
-| ATT-{He,C,O} | μ_eff from primary survival at 0.9·R80_T | 6 % (gating rule §B.5) | σ_R × 1.10 **[2026-12-05, implemented (S7a, uncommitted): diagnostic-only `PhysicsOptions.nuclear_control` = `sigma_r_x1p10` (σ_R table wrapper; fragments transported as in the main runs), seed row r = 3]** **[2026-12-06, S7a fix 1: implementation corrected, control definition unchanged]** the wrapper scales all absolute cross sections by 1.10 (σ_R, σ_eff, the dropped share and every channel σ) with the branching (CDF) unchanged, as frozen; the S7a wrapper had scaled σ_eff only |
+| ATT-{He,C,O} | μ_eff from primary survival at 0.9·R80_T **[2026-12-07, prospective pre-registration (S8a), before any TOPAS run]** graded like-for-like against the TOPAS Z_P fluence of ALL generations, identical in definition to the sealed ionmc `survival_primary_zp` (Z = Z_P slice, generation "all"); the TOPAS primary-generation-only Z_P fluence is reported as a diagnostic only | 6 % (gating rule §B.5) | σ_R × 1.10 **[2026-12-05, implemented (S7a, uncommitted): diagnostic-only `PhysicsOptions.nuclear_control` = `sigma_r_x1p10` (σ_R table wrapper; fragments transported as in the main runs), seed row r = 3]** **[2026-12-06, S7a fix 1: implementation corrected, control definition unchanged]** the wrapper scales all absolute cross sections by 1.10 (σ_R, σ_eff, the dropped share and every channel σ) with the branching (CDF) unchanged, as frozen; the S7a wrapper had scaled σ_eff only |
 | BUILD-Z-{He,C,O} | per-Z fluence at 4 depth planes (0.25/0.5/0.75/0.95 R80_T), Z = 1…Z_P − 1 | §B.4 | Z_P − 1 partial × 1.5, renormalised to σ_R **[2026-12-05, clarification]** renormalised to the retained total σ_eff = σ_R − σ_dropped, the transported interaction rate since S2c fix 3/4 (0047 §3, §14), recorded in the effective summary; option `partial_zpm1_x1p5` **[2026-12-05, implemented (S7a, uncommitted): diagnostic-only `PhysicsOptions.nuclear_control` = `partial_zpm1_x1p5`, σ_eff-preserving, 1 × 1000 per case, r = 10]** |
 | DIST-{He,C,O} | IDD R80 + 1…10 cm (1 cm bins) | §B.4 | fragments deposited locally **[2026-12-05, implemented (S7a, uncommitted): diagnostic-only `PhysicsOptions.nuclear_control` = `fragments_local`: every charged product booked to `nuclear_local` at the interaction point, r = 4]** |
 | LAT-FRAG-{He,C,O} | per-Z (Z = 1, 2) lateral second moment at 0.5 and 0.95 R80_T | 30 % | zero momentum widths (if the control passes at the frozen N the row becomes *report* by this pre-registered rule) **[2026-12-05, implemented (S7a, uncommitted): diagnostic-only `PhysicsOptions.nuclear_control` = `zero_widths` (σ0 = σ_D = 0 after loading), r = 5]** |
-| THIN-{He,C,O} | charge-changing partials Z_P − 1, Z_P − 2 behind 2 cm water | §B.4; lighter Z *report* | Z_P − 1 partial × 1.5 **[2026-12-05, clarification]** option `partial_zpm1_x1p5` on the THIN slab, σ_eff preserved as for BUILD-Z **[2026-12-05, implemented (S7a, uncommitted): diagnostic-only `PhysicsOptions.nuclear_control`, 1 × 1000 per THIN case, r = 12]** |
+| THIN-{He,C,O} | charge-changing partials Z_P − 1, Z_P − 2 behind 2 cm water **[2026-12-07, prospective pre-registration (S8a), before any TOPAS run]** THIN partial = per-Z fluence in the last 2 mm plane per primary, normalised to the entrance Z_P fluence, for Z_P − 1 and Z_P − 2, computed identically from the sealed ionmc THIN summaries and the TOPAS outputs | §B.4; lighter Z *report* | Z_P − 1 partial × 1.5 **[2026-12-05, clarification]** option `partial_zpm1_x1p5` on the THIN slab, σ_eff preserved as for BUILD-Z **[2026-12-05, implemented (S7a, uncommitted): diagnostic-only `PhysicsOptions.nuclear_control`, 1 × 1000 per THIN case, r = 12]** |
 | TD-FULL-N-{He,C,O} | total IDD: (a) \|ΔR80\| ≤ max(min(0.35 % R80_T, 1.0 mm), 0.05 mm); (b) R20 − R80 within 10 % (P8:232); A_frag allowance of P8:233 removed | as stated | nuclear off (must fail (a) or the DIST row) **[2026-12-05, S7a (uncommitted)]** plain `nuclear=False`, C 400 and O 400 at 2 × 1500 (r = 11) |
 | O-RANGE, O-ATT, O-BUILD, O-DIST, O-THIN | the oxygen instances of the rows above at O 150/300/400 (+ held-out 250) | as above | as above |
 | O-LET | LET-1..LET-4 on an oxygen run + LET-5 curve | as LET | as LET |
@@ -1288,5 +1300,20 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   construction (no distal fall-off). Logged runs evidence-ledger-bind, evidence-manifest, evidence-project. The
   evidence is sealed and UNGRADED: no row is graded and no number is interpreted before the S8a TOPAS package and the
   S8b grading.
+- 2026-12-07 (S8a pre-registration and seal note; prospective, before any TOPAS run; no tolerance changed): (A) seal
+  note added to §C (seal_sha de0c2a15, evidence_sha ecdd6b85, seal review REVIEW-492ddbc415a84ab2bdc120bb86c765c2 =
+  the signed pass on 52c712bc, which contains de0c2a15; VAL-20261207-211157-BA2036). (B) Pre-registration (orchestrator
+  decisions on the S8a brief): ATT graded like-for-like against the TOPAS Z_P fluence of all generations (identical to
+  the sealed ionmc `survival_primary_zp`), the primary-generation-only fluence a diagnostic only (ATT row note); THIN
+  partial = per-Z fluence in the last 2 mm plane per primary normalised to the entrance Z_P fluence, for Z_P − 1 and
+  Z_P − 2, computed identically on both sides (THIN row note); smoke seeds = parts 10–19 of the tested case, timing
+  smokes cases 2, 4, 7 at part 10, P-XS and P-FILT on case 4 parts 11 and 12 (§C note); the bundle generator and the
+  TOPAS loader are S8a code deliverables (reviewed, tested, aggregates only, REG-4); lateral per-Z (Z = 1, 2) fluence
+  is scored on the full 20 × 20 × 200 grid. (C) Limitation (0047 limitation 18): eleven sealed summaries (the THIN
+  cases and others with undefined values) contain bare NaN tokens, valid for Python's json module but not RFC 8259.
+  The sealed artifacts are kept as sealed: a regenerated summary cannot be resealed against the sealed driver without
+  re-running the campaign. Every reader of these files must use a NaN-tolerant parser (Python json is), and all new S8
+  records (TOPAS aggregates, grading records) serialise undefined values as null (the minor note of
+  REVIEW-492ddbc4).
 
 Not a clinical claim.

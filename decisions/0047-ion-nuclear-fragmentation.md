@@ -638,6 +638,11 @@ transport disabled for the control only); `partial_zpm1_x1p5` preserves σ_eff (
     evidence digest. They are now scalarised; the structural guard covers the whole mapping-construction path; a
     pinned mapping-table hash regression (one frozen case) is added, whose cross-platform invariance is confirmed only
     by CI.
+18. Non-RFC JSON in sealed summaries (2026-12-07, REVIEW-492ddbc4 minor): eleven sealed S7 summaries (the THIN cases
+    and others with undefined values) contain bare NaN tokens, valid for Python's json module but not RFC 8259. The
+    sealed artifacts are kept as sealed (a regenerated summary cannot be resealed against the sealed driver without
+    re-running the campaign); every reader must use a NaN-tolerant parser (Python json is), and all new S8 records
+    (TOPAS aggregates, grading records) serialise undefined values as null.
 
 ## Uncertainty
 
