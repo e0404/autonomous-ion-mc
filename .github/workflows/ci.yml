@@ -36,9 +36,14 @@ jobs:
       - name: Run pre-commit
         run: uvx --from pre-commit==4.6.2 pre-commit run --all-files
 
-  tests:
-    name: tests
+  tests-shard:
+    name: tests (${{ matrix.shard }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # deterministic disjoint partition of the test files, infrastructure/ci/partition_tests.py
+        shard: [0, 1, 2]
     # 30 minutes: the lightweight suite takes 12-18 minutes on the hosted runner (20 minutes was hit
     # on 2026-11-17, run 44060676734, job cancelled by this limit, not by a test failure).
     timeout-minutes: 30
@@ -62,7 +67,20 @@ jobs:
         run: uv sync --extra dev --locked
 
       - name: Run lightweight tests
-        run: uv run pytest tests -q -m "not cuda and not host"
+        run: >-
+          uv run pytest
+          $(python3 infrastructure/ci/partition_tests.py --shards 3 --index ${{ matrix.shard }})
+          -q -m "not cuda and not host"
+
+  tests:
+    name: tests
+    runs-on: ubuntu-latest
+    needs: [tests-shard]
+    if: ${{ always() }}
+    steps:
+      - name: Require every shard to succeed
+        run: |
+          if [ "${{ needs.tests-shard.result }}" != "success" ]; then echo "shard matrix result: ${{ needs.tests-shard.result }}"; exit 1; fi
 
   docs:
     name: docs

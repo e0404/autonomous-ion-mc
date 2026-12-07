@@ -1259,6 +1259,20 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   in 0047; the wrong sentence is kept and marked superseded). Fixed: scalarised; the structural guard covers the whole
   mapping-construction path; a pinned mapping-table hash regression (one frozen case) is added, confirmed
   cross-platform only by CI. The LET-3 cross-platform confirmation of CI run 47620255475 stands (the test passed on
-  the runner at 36f70dac). (logged runs s7-ppfix2: counts pending)
+  the runner at 36f70dac). logged runs lv9 and ci9 (61 passed, 2 skipped each); lv9b and ci9b (63 passed, 2 skipped each);
+  20261206T075120Z-s7a-floornote-lv (124 passed) and -ci (118 passed, 6 skipped); full CI-like suite
+  20261206T075807Z-s7-ppfix2-fullsuite: 5309 passed, 225 skipped, 2 xfailed (p1c artefact only), wall 32:45; LV-gated
+  20261206T083104Z-s7-ppfix2-lv-gated: 1091 passed (failures: p1c and the steps_v13 tree pin only). Reviews:
+  REVIEW-f1cf55a5 failed to start (dirty checkout during a planner edit); REVIEW-1846bf97 changes_required (the two
+  findings above); REVIEW-23c186ba656c462fbf7bb29023bfaf80 signed pass, no findings. VAL-20261206-084510-FC00D8; pushed
+  297524f1.
+- 2026-12-06 (CI record, PR #97): CI run 47629506829 at 297524f1: docs and pre-commit green; the tests job was
+  CANCELLED at the 30-minute step limit at 93 % progress (08:45:31–09:15:35 UTC). Compared with run 47620255475 (24:21),
+  every segment was uniformly ≈ 1.3× slower (runner variance; the local suite is unchanged at 32:45), so the suite has
+  no margin under the limit. The run was cancelled before completion, so neither the pinned mapping hash
+  (`MAPPING_TABLE_SHA256_C_WATER`) nor the pack_path packing equality is confirmed cross-platform yet. Remedy
+  (prospective, dated 2026-12-06): the CI tests job is split into three deterministic file shards
+  (`infrastructure/ci/partition_tests.py`; the same command and the same timeout per shard; the 30-minute limit is not
+  raised); the evidence runs start only after a green sharded run.
 
 Not a clinical claim.
