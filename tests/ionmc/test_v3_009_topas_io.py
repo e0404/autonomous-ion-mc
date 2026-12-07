@@ -311,6 +311,8 @@ def _write_filt(d: Path, zp: int, nz: int, scale_charged: float = 1.0, prim: flo
     w("flu_charged_all.csv", "FluChargedAll", scale_charged * zp * f)
     w(f"flu_prim_z{zp}.csv", f"FluPrimZ{zp}", prim * f)
     w("flu_ancestor.csv", "FluAncestor", anc * f)
+    ev = {i: 5.0 * n for i in range(nz)}
+    (d / "eflu_zp.csv").write_text(csv_text("EnergyFluence", "MeV/mm2", nz, ev, scorer="EFluZP"))
 
 
 def test_filter_consistency_pass_and_failures(tmp_path: Path) -> None:
@@ -342,3 +344,45 @@ def test_filter_consistency_pass_and_failures(tmp_path: Path) -> None:
     (tmp_path / "ok" / "flu_ancestor.csv").unlink()
     with pytest.raises(IO.TopasIoError):
         IO.filter_consistency(tmp_path / "ok", n, 2, 4)
+
+
+def test_energy_fluence_validated_and_criterion_e(tmp_path: Path) -> None:
+    n = 1000
+    d = tmp_path / "e"
+    _write_filt(d, 2, 4, n=n)
+    r = IO.filter_consistency(d, n, 2, 4)
+    crit = r["criteria"]["e_energy_fluence_zp_nonneg_and_zero_where_fluence_zero"]
+    assert crit["pass"] is True and r["per_bin"]["energy_fluence_zp_mev_mm2"] == [5.0] * 4
+    ef = d / "eflu_zp.csv"
+    good = csv_text("EnergyFluence", "MeV/mm2", 4, {0: 1.0}, scorer="EFluZP")
+    ef.write_text(good)  # bins 1..3 zero while the Z_P fluence is non-zero: still fine
+    assert IO.filter_consistency(d, n, 2, 4)["criteria"][
+        "e_energy_fluence_zp_nonneg_and_zero_where_fluence_zero"]["pass"] is True  # fmt: skip
+    ef.write_text(csv_text("EnergyFluence", "MeV/mm2", 4, {0: 1.0}, scorer="FluZ2"))
+    with pytest.raises(IO.TopasIoError, match="scorer"):
+        IO.filter_consistency(d, n, 2, 4)
+    ef.write_text(csv_text("Fluence", "/mm2", 4, {0: 1.0}, scorer="EFluZP"))
+    with pytest.raises(IO.TopasIoError, match="quantity"):
+        IO.filter_consistency(d, n, 2, 4)
+    ef.write_text(csv_text("EnergyFluence", "MeV/mm2", 5, {0: 1.0}, scorer="EFluZP"))
+    with pytest.raises(IO.TopasIoError, match="bins"):
+        IO.filter_consistency(d, n, 2, 4)
+    ef.write_text(csv_text("EnergyFluence", "MeV/mm2", 4, {0: 1.0}, pitch=3.0, scorer="EFluZP"))
+    with pytest.raises(IO.TopasIoError, match="bin width"):
+        IO.filter_consistency(d, n, 2, 4)
+    ef.write_text(csv_text("EnergyFluence", "MeV/cm2", 4, {0: 1.0}, scorer="EFluZP"))
+    with pytest.raises(IO.TopasIoError, match="unit"):
+        IO.filter_consistency(d, n, 2, 4)
+    ef.unlink()
+    with pytest.raises(IO.TopasIoError):
+        IO.filter_consistency(d, n, 2, 4)
+    # energy fluence in a bin where the Z_P fluence is zero fails (e)
+    _write_filt(tmp_path / "z", 2, 4, n=n)
+    (tmp_path / "z" / "flu_z2.csv").write_text(
+        csv_text("Fluence", "/mm2", 4, {i: 0.0 for i in range(4)}, scorer="FluZ2")
+    )
+    (tmp_path / "z" / "flu_charged_all.csv").write_text(
+        csv_text("Fluence", "/mm2", 4, {i: 1.0 for i in range(4)}, scorer="FluChargedAll")
+    )
+    r = IO.filter_consistency(tmp_path / "z", n, 2, 4)
+    assert r["criteria"]["e_energy_fluence_zp_nonneg_and_zero_where_fluence_zero"]["pass"] is False

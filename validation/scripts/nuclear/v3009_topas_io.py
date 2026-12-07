@@ -44,6 +44,7 @@ _spec.loader.exec_module(OBS)
 F64 = NDArray[np.float64]
 FLUENCE_UNITS = ("/mm2", "mm-2", "1/mm2")
 EDEP_UNIT = "MeV"
+ENERGY_FLUENCE_UNITS = ("MeV/mm2", "MeV/mm-2")
 # EXPECTED values of the frozen scorer grids (bin widths [mm] per axis); the pitches used by the
 # observables are the ones read from, and validated against, the file's own axis metadata.
 EXPECTED_WIDTHS_MM = {"idd": (100.0, 100.0, 1.0), "flu": (100.0, 100.0, 2.0), "lat": (5.0, 5.0, 2.0)}
@@ -165,6 +166,11 @@ def read_idd(path: Path, nz: int, histories: int, scorer: str = "IDD") -> Scored
 def read_fluence_curve(path: Path, nz: int, histories: int, scorer: str) -> Scored:
     """Fluence per primary [mm^-2] in each of the ``nz`` planes (1 x 1 x nz CSV)."""
     return _csv_curve(Path(path), "Fluence", FLUENCE_UNITS, nz, histories, "flu", scorer)
+
+
+def read_energy_fluence(path: Path, nz: int, histories: int, scorer: str) -> Scored:
+    """Energy fluence per primary [MeV/mm^2] in each of the ``nz`` planes (1 x 1 x nz CSV)."""
+    return _csv_curve(Path(path), "EnergyFluence", ENERGY_FLUENCE_UNITS, nz, histories, "flu", scorer)
 
 
 def read_lateral(bin_path: Path, nz: int, histories: int, scorer: str) -> Scored:
@@ -344,7 +350,7 @@ def filter_consistency(outputs: Path, histories: int, z_p: int, nz: int = 200) -
     quadrature sum of the two relative sigmas (Z-filtered set contained in the charged set); (b) max
     ``(charged - sum_z) / charged <= 2 %`` (non-nuclear charged particles); (c) the primary-only Z_P
     fluence does not exceed the all-generation Z_P fluence in any bin; (d) the ancestor-filtered
-    fluence is at least the Z_P fluence in every bin.  Nothing is committed but this record."""
+    fluence is at least the Z_P fluence in every bin; (e) the Z_P EnergyFluence (EFluZP) is >= 0 and zero in every bin where the all-generation Z_P fluence is zero.  Nothing is committed but this record."""
     outputs = Path(outputs)
     n = int(histories)
 
@@ -355,7 +361,8 @@ def filter_consistency(outputs: Path, histories: int, z_p: int, nz: int = 200) -
     ch = rd("flu_charged_all.csv", "FluChargedAll")
     prim = rd(f"flu_prim_z{z_p}.csv", f"FluPrimZ{z_p}")
     anc = rd("flu_ancestor.csv", "FluAncestor")
-    if len({f.widths_mm for f in [*zs, ch, prim, anc]}) != 1:
+    efl = read_energy_fluence(outputs / "eflu_zp.csv", nz, n, "EFluZP")
+    if len({f.widths_mm for f in [*zs, ch, prim, anc, efl]}) != 1:
         raise TopasIoError(f"{outputs}: filtered scorers disagree on their bin widths")
     area = ch.widths_mm[0] * ch.widths_mm[1]
     sum_z = np.sum([f.values for f in zs], axis=0)
@@ -377,6 +384,8 @@ def filter_consistency(outputs: Path, histories: int, z_p: int, nz: int = 200) -
     max_resid = float(np.max(rel[sel]))
     ok_b = max_resid <= FILT_MAX_RESIDUAL
     tol = 1.0 + 1e-12
+    efluence = efl.values
+    ok_e = bool(np.all(efluence >= 0.0) and np.all(efluence[zp_all == 0.0] == 0.0))
     ok_c = bool(np.all(prim.values[sel] <= zp_all[sel] * tol))
     ok_d = bool(np.all(anc.values[sel] * tol >= zp_all[sel]))
     return jsonable(
@@ -393,6 +402,7 @@ def filter_consistency(outputs: Path, histories: int, z_p: int, nz: int = 200) -
                 "rel_difference": rel,
                 "sigma_rel_charged": sig_c,
                 "sigma_rel_sum_z": sig_s,
+                "energy_fluence_zp_mev_mm2": efluence,
             },
             "criteria": {
                 "a_sum_z_within_charged": {"pass": ok_a, "max_excess_over_3sigma": float(
@@ -405,6 +415,7 @@ def filter_consistency(outputs: Path, histories: int, z_p: int, nz: int = 200) -
                     if np.all(zp_all[sel] > 0.0)
                     else None,
                 },
+                "e_energy_fluence_zp_nonneg_and_zero_where_fluence_zero": {"pass": ok_e},
                 "d_ancestor_ge_zp": {
                     "pass": ok_d,
                     "min_ratio": float(np.min(anc.values[sel] / zp_all[sel]))
@@ -412,6 +423,6 @@ def filter_consistency(outputs: Path, histories: int, z_p: int, nz: int = 200) -
                     else None,
                 },
             },
-            "all_pass": bool(ok_a and ok_b and ok_c and ok_d),
+            "all_pass": bool(ok_a and ok_b and ok_c and ok_d and ok_e),
         }
     )
