@@ -670,6 +670,10 @@ runs bitwise equal to V3-008; V3-007 influence rows green; no table in Git; no c
 
 To be filled at integration (rows, exact SHAs, verdicts). Not a clinical claim.
 
+[2026-12-07, status] The ionmc evidence samples (main, held-out, THIN and the controls) are sealed at de0c2a15
+(evidence SHA ecdd6b85; plan S7 Status entry); no row is graded yet. Grading follows in S8b against the TOPAS package
+of S8a.
+
 ## Amendments
 
 ### A-1 (2026-11-30, prospective, before any table build; S1 fix 1, Codex REVIEW-b93a6315 on 0a6d5ef3): branch and role rule of §2
