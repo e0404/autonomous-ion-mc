@@ -6,7 +6,7 @@
   "source": "alpha (He 180 MeV/u, Z = 2, A = 4), BeamEnergy 720 MeV total kinetic energy, sigma_E 0.5 % (BeamEnergySpread 0.5 %), Gaussian lateral sigma 3 mm per axis, no divergence, from z = -5 mm along +z",
   "geometry": "G4_WATER box 100 x 100 x 400 mm (x,y centred on the beam axis; z from 0 to 400 mm) in a G4_Galactic world 400 x 400 x 1200 mm",
   "materials": "G4_WATER (Geant4 NIST material, I=78 eV, density 1.0 g/cm3); G4_Galactic world",
-  "cuts": "CutForAllParticles = 0.05 mm; CutForElectron = 1 km (matched electron cut, delta electrons deposit locally); EMRangeMax = 10 GeV; Ts/MaxStepNumber = 1e7",
+  "cuts": "CutForAllParticles = 0.05 mm; CutForElectron = 0.05 mm (P-CUT outcome: IDD-type bundles revert from 1 km to 0.05 mm, plan B.7); EMRangeMax = 10 GeV; Ts/MaxStepNumber = 1e7",
   "histories": 5000,
   "seeds": [
     20907008

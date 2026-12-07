@@ -38,6 +38,10 @@ FROZEN = {
     10: (8, 16, 250.0, False), 11: (2, 4, 220.0, True), 12: (6, 12, 400.0, True),
     13: (8, 16, 400.0, True), 14: (6, 12, 400.0, False), 15: (6, 12, 400.0, False),
 }  # fmt: skip
+# frozen CutForElectron per case (plan B.7 after the P-CUT outcome): IDD-type cases 1-10 and P-CUT
+# case 14 at 0.05 mm, THIN 11-13 and P-CUT case 15 at 1 km
+CUT_TABLE = {**{c: "0.05 mm" for c in range(1, 11)}, 11: "1 km", 12: "1 km", 13: "1 km",
+             14: "0.05 mm", 15: "1 km"}  # fmt: skip
 SMOKES = {(2, 10): 200, (4, 10): 200, (7, 10): 200, (4, 11): 20, (4, 12): 1000}
 
 
@@ -97,7 +101,7 @@ def test_bundle_matches_frozen_tables(name: str) -> None:
     assert prm["So/Beam/BeamPositionSpreadX"] == prm["So/Beam/BeamPositionSpreadY"] == "3 mm"
     assert prm["So/Beam/BeamAngularDistribution"] == '"None"'
     # cuts
-    assert prm["Ph/Default/CutForElectron"] == ("0.05 mm" if c == 14 else "1 km")
+    assert prm["Ph/Default/CutForElectron"] == CUT_TABLE[c]
     assert prm["Ph/Default/CutForAllParticles"] == "0.05 mm"
     assert prm["Ph/Default/EMRangeMax"] == "10 GeV"
     # scorers
@@ -172,19 +176,22 @@ def test_manifest_check_and_digest() -> None:
     assert digest == m["bundle_set_digest"] and n == 118
 
 
-# sha256 of "<name> <case.json sha> <input.txt sha>" lines over every bundle except v3009-4-p12:
-# the bytes at 38f5f3a2 with the double trailing newline of input.txt normalised to one (end-of-file
-# hook); those 58 bundles must not otherwise change.
-UNCHANGED_58_DIGEST = "432b2121a7794e534d0b863a84521c07a29bda10ddee79bb0946c3bd754fc1e5"
+# the complete bundle set after the P-CUT revert (cases 1-10 at 0.05 mm): the set digest of
+# validation/results/nuclear/v3-009/topas-frozen-bundles.json
+BUNDLE_SET_DIGEST = "37aad10c2d88eb6f2de9d4a7bb53e403caab251a4524d61a551fd33856f7e942"
 
 
-def test_only_the_p_filt_bundle_changed_after_the_charged_filter_fix() -> None:
-    m = json.loads(MANIFEST.read_text())["bundles"]
-    t = "".join(
-        f"{n} {m[n]['case.json']} {m[n]['input.txt']}\n" for n in sorted(m) if n != "v3009-4-p12"
-    )
-    assert len(m) == 59
-    assert hashlib.sha256(t.encode()).hexdigest() == UNCHANGED_58_DIGEST
+def test_bundle_set_digest_pinned_and_cut_table() -> None:
+    m = json.loads(MANIFEST.read_text())
+    assert m["bundle_set_digest"] == BUNDLE_SET_DIGEST
+    assert GEN.bundle_set_digest(GEN.DEFAULT_OUT)[0] == BUNDLE_SET_DIGEST
+    assert GEN.CUT_ELECTRON_MM == {
+        **{c: 0.05 for c in range(1, 11)}, 11: None, 12: None, 13: None, 14: 0.05, 15: None,
+    }  # fmt: skip
+    for name in _expected_bundles():
+        c = int(name[len("v3009-") :].split("-")[0])
+        text = (TOPAS / name / "input.txt").read_text()
+        assert f"d:Ph/Default/CutForElectron = {CUT_TABLE[c]}\n" in text, name
 
 
 def test_seeds_unique_and_in_topas_window() -> None:

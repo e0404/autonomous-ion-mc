@@ -40,6 +40,12 @@ N_EVIDENCE = 5000
 N_PCUT = 2000
 PCUT_CASES = {14: 0.05, 15: None}  # case -> CutForElectron [mm] (None: 1 km); carbon 400 MeV/u
 PCUT_ION = ("C", 400.0)
+# CutForElectron [mm] per case (None: 1 km). The P-CUT outcome (1 km vs 0.05 mm differ by more than a
+# tenth of a row tolerance) reverts the IDD-type bundles (cases 1-10, all parts incl. smokes) to
+# 0.05 mm (plan B.7); the THIN cases 11-13 (fluence-only rows) and P-CUT case 15 keep 1 km.
+CUT_ELECTRON_MM: dict[int, float | None] = {
+    **{c: 0.05 for c in range(1, 11)}, 11: None, 12: None, 13: None, 14: 0.05, 15: None,
+}  # fmt: skip
 # execution-only smokes: (case, part, kind, histories)
 SMOKES = (
     (2, 10, "timing", 200),
@@ -128,7 +134,8 @@ def build(case: int, part: int, kind: str, histories: int) -> tuple[dict, str]:
     thin = case in THIN_CASES
     depth = 20 if thin else 400
     nz_idd, nz_flu = depth, depth // 2
-    ecut = PCUT_CASES.get(case)
+    ecut = CUT_ELECTRON_MM[case]
+    reverted = case <= 10
     cut_e = "1 km" if ecut is None else f"{fmt(ecut)} mm"
     seed = seed_of(part, case)
     particle = TOPAS_PARTICLE[ion]
@@ -183,8 +190,14 @@ def build(case: int, part: int, kind: str, histories: int) -> tuple[dict, str]:
         's:So/Beam/BeamAngularDistribution = "None"',
         f"i:So/Beam/NumberOfHistoriesInRun = {histories}",
         "",
-        "# Physics: the seven modules of the V3-008 FULL bundles (byte-identical line); delta electrons deposit locally "
-        "(CutForElectron = 1 km, except the P-CUT case 14); CutForAllParticles 0.05 mm for all other particles.",
+        (
+            "# Physics: the seven modules of the V3-008 FULL bundles (byte-identical line); "
+            "CutForElectron = CutForAllParticles = 0.05 mm (P-CUT outcome: the IDD-type bundles revert "
+            "from 1 km to 0.05 mm, plan B.7)."
+            if reverted
+            else "# Physics: the seven modules of the V3-008 FULL bundles (byte-identical line); delta electrons deposit locally "
+            "(CutForElectron = 1 km, except the P-CUT case 14); CutForAllParticles 0.05 mm for all other particles."
+        ),
         's:Ph/Default/Type = "Geant4_Modular"',
         FULL_MODULES,
         "d:Ph/Default/CutForAllParticles = 0.05 mm",
@@ -233,7 +246,13 @@ def build(case: int, part: int, kind: str, histories: int) -> tuple[dict, str]:
     full_list = FULL_MODULES.split("=", 1)[1].split(None, 1)[1].replace('"', "").replace(" ", ", ")
     cuts = (
         f"CutForAllParticles = 0.05 mm; CutForElectron = {cut_e}"
-        + (" (P-CUT case 14, tested against 1 km in case 15)" if ecut is not None else " (matched electron cut, delta electrons deposit locally)")
+        + (
+            " (P-CUT outcome: IDD-type bundles revert from 1 km to 0.05 mm, plan B.7)"
+            if reverted
+            else " (P-CUT case 14, tested against 1 km in case 15)"
+            if ecut is not None
+            else " (matched electron cut, delta electrons deposit locally)"
+        )
         + "; EMRangeMax = 10 GeV; Ts/MaxStepNumber = 1e7"
     )
     role = {
