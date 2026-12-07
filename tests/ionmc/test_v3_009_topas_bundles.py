@@ -84,7 +84,9 @@ def test_bundle_matches_frozen_tables(name: str) -> None:
     assert prm["Ge/World/Material"] == '"G4_Galactic"'
     assert prm["Ge/Water/Material"] == '"G4_WATER"'
     assert (prm["Ge/Water/HLX"], prm["Ge/Water/HLY"]) == ("50 mm", "50 mm")
-    assert prm["Ge/Water/HLZ"] == f"{depth // 2} mm" and prm["Ge/Water/TransZ"] == f"{depth // 2} mm"
+    assert (
+        prm["Ge/Water/HLZ"] == f"{depth // 2} mm" and prm["Ge/Water/TransZ"] == f"{depth // 2} mm"
+    )
     assert prm["Ge/Source/TransZ"] == "-5 mm"
     # source
     particle = {2: '"alpha"', 6: '"GenericIon(6,12)"', 8: '"GenericIon(8,16)"'}[z]
@@ -122,7 +124,11 @@ def test_bundle_matches_frozen_tables(name: str) -> None:
     assert 20907001 <= seed <= 20908940
     assert (p >= 10) == ((c, p) in SMOKES)
     if (c, p) == (4, 12):
-        assert prm["Sc/FluChargedAll/OnlyIncludeParticlesCharged"] == '"True"'
+        assert prm["Sc/FluChargedAll/OnlyIncludeParticlesCharged"] == '2 "Positive" "Negative"'
+        assert (
+            "\nsv:Sc/FluChargedAll/OnlyIncludeParticlesCharged = 2" in inp
+        )  # string vector, not b:
+        assert prm["Sc/FluAncestor/OnlyIncludeIfParticleOrAncestorNamed"] == '1 "C12"'
         assert prm["Sc/EFluZP/Quantity"] == '"EnergyFluence"'
         assert "Sc/FluAncestor/OnlyIncludeIfParticleOrAncestorNamed" in prm
     else:
@@ -163,8 +169,25 @@ def test_manifest_check_and_digest() -> None:
     assert digest == m["bundle_set_digest"] and n == 118
 
 
+# sha256 of "<name> <case.json sha> <input.txt sha>" lines over every bundle except v3009-4-p12:
+# the bytes at 38f5f3a2 with the double trailing newline of input.txt normalised to one (end-of-file
+# hook); those 58 bundles must not otherwise change.
+UNCHANGED_58_DIGEST = "432b2121a7794e534d0b863a84521c07a29bda10ddee79bb0946c3bd754fc1e5"
+
+
+def test_only_the_p_filt_bundle_changed_after_the_charged_filter_fix() -> None:
+    m = json.loads(MANIFEST.read_text())["bundles"]
+    t = "".join(
+        f"{n} {m[n]['case.json']} {m[n]['input.txt']}\n" for n in sorted(m) if n != "v3009-4-p12"
+    )
+    assert len(m) == 59
+    assert hashlib.sha256(t.encode()).hexdigest() == UNCHANGED_58_DIGEST
+
+
 def test_seeds_unique_and_in_topas_window() -> None:
-    seeds = [json.loads((TOPAS / n / "case.json").read_text())["seeds"][0] for n in _expected_bundles()]
+    seeds = [
+        json.loads((TOPAS / n / "case.json").read_text())["seeds"][0] for n in _expected_bundles()
+    ]
     assert len(set(seeds)) == len(seeds)
     assert all(20907001 <= s <= 20908940 for s in seeds)
 

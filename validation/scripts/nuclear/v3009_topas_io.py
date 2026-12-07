@@ -28,7 +28,7 @@ import importlib.util
 import json
 import math
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 from numpy.typing import NDArray
@@ -44,9 +44,11 @@ _spec.loader.exec_module(OBS)
 F64 = NDArray[np.float64]
 FLUENCE_UNITS = ("/mm2", "mm-2", "1/mm2")
 EDEP_UNIT = "MeV"
-PLANE_PITCH_MM = 2.0
-IDD_PITCH_MM = 1.0
-LAT_N, LAT_PITCH_MM = 20, 5.0
+# EXPECTED values of the frozen scorer grids (bin widths [mm] per axis); the pitches used by the
+# observables are the ones read from, and validated against, the file's own axis metadata.
+EXPECTED_WIDTHS_MM = {"idd": (100.0, 100.0, 1.0), "flu": (100.0, 100.0, 2.0), "lat": (5.0, 5.0, 2.0)}
+LAT_N = 20
+UNIT_TO_MM = {"mm": 1.0, "cm": 10.0, "m": 1000.0}
 X_STAR_FRACTION = 0.9
 LAT_FRACTIONS = (0.5, 0.95)
 LAT_Z = (1, 2)
@@ -93,7 +95,10 @@ def _clean(a: F64, what: str) -> F64:
     return np.asarray(v)
 
 
-def _check_header(s: Any, what: str, quantity: str, units: tuple[str, ...], bins: tuple[int, int, int]) -> None:
+def _check_header(
+    s: Any, what: str, quantity: str, units: tuple[str, ...], bins: tuple[int, int, int], kind: str
+) -> tuple[float, float, float]:
+    """Validate quantity, unit, bin counts, bin widths and axis units; return the widths [mm]."""
     if s.quantity != quantity:
         raise TopasIoError(f"{what}: quantity {s.quantity!r}, expected {quantity!r}")
     if s.unit not in units:
@@ -102,9 +107,27 @@ def _check_header(s: Any, what: str, quantity: str, units: tuple[str, ...], bins
         raise TopasIoError(f"{what}: bins {tuple(s.bins)}, expected {bins}")
     if "Sum" not in s.values:
         raise TopasIoError(f"{what}: no Sum statistic")
+    widths = []
+    for ax, w, u, exp in zip("XYZ", s.bin_width, s.bin_unit, EXPECTED_WIDTHS_MM[kind], strict=True):
+        if u not in UNIT_TO_MM:
+            raise TopasIoError(f"{what}: axis {ax} bin unit {u!r} (expected mm, cm or m)")
+        w_mm = float(w) * UNIT_TO_MM[u]
+        if not math.isclose(w_mm, exp, rel_tol=1e-9):
+            raise TopasIoError(f"{what}: axis {ax} bin width {w_mm:g} mm, expected {exp:g} mm")
+        widths.append(w_mm)
+    return widths[0], widths[1], widths[2]
 
 
-def _csv_curve(path: Path, quantity: str, units: tuple[str, ...], nz: int, histories: int) -> F64:
+class Scored(NamedTuple):
+    """Per-primary values and the validated bin widths [mm] of the file's axes."""
+
+    values: F64
+    widths_mm: tuple[float, float, float]
+
+
+def _csv_curve(
+    path: Path, quantity: str, units: tuple[str, ...], nz: int, histories: int, kind: str
+) -> Scored:
     if histories < 1:
         raise TopasIoError(f"{path}: histories must be >= 1")
     try:
@@ -118,21 +141,21 @@ def _csv_curve(path: Path, quantity: str, units: tuple[str, ...], nz: int, histo
         if isinstance(exc, TopasIoError):
             raise
         raise TopasIoError(f"{path}: {exc}") from exc
-    _check_header(s, str(path), quantity, units, (1, 1, nz))
-    return _clean(s.values["Sum"].reshape(nz), str(path)) / float(histories)
+    w = _check_header(s, str(path), quantity, units, (1, 1, nz), kind)
+    return Scored(_clean(s.values["Sum"].reshape(nz), str(path)) / float(histories), w)
 
 
-def read_idd(path: Path, nz: int, histories: int) -> F64:
+def read_idd(path: Path, nz: int, histories: int) -> Scored:
     """Energy deposit per primary [MeV] in each of the ``nz`` depth bins (1 x 1 x nz CSV)."""
-    return _csv_curve(Path(path), "EnergyDeposit", (EDEP_UNIT,), nz, histories)
+    return _csv_curve(Path(path), "EnergyDeposit", (EDEP_UNIT,), nz, histories, "idd")
 
 
-def read_fluence_curve(path: Path, nz: int, histories: int) -> F64:
+def read_fluence_curve(path: Path, nz: int, histories: int) -> Scored:
     """Fluence per primary [mm^-2] in each of the ``nz`` planes (1 x 1 x nz CSV)."""
-    return _csv_curve(Path(path), "Fluence", FLUENCE_UNITS, nz, histories)
+    return _csv_curve(Path(path), "Fluence", FLUENCE_UNITS, nz, histories, "flu")
 
 
-def read_lateral(bin_path: Path, nz: int, histories: int) -> F64:
+def read_lateral(bin_path: Path, nz: int, histories: int) -> Scored:
     """Lateral fluence per primary [mm^-2], shape ``[20, 20, nz]`` (binary x-fastest float64)."""
     bin_path = Path(bin_path)
     hdr = bin_path.with_suffix(".binheader")
@@ -142,8 +165,8 @@ def read_lateral(bin_path: Path, nz: int, histories: int) -> F64:
         s = parse_topas_binary(hdr.read_text(), bin_path.read_bytes(), str(bin_path), order="F")
     except (OSError, ParseError) as exc:
         raise TopasIoError(f"{bin_path}: {exc}") from exc
-    _check_header(s, str(bin_path), "Fluence", FLUENCE_UNITS, (LAT_N, LAT_N, nz))
-    return _clean(s.values["Sum"], str(bin_path)) / float(histories)
+    w = _check_header(s, str(bin_path), "Fluence", FLUENCE_UNITS, (LAT_N, LAT_N, nz), "lat")
+    return Scored(_clean(s.values["Sum"], str(bin_path)) / float(histories), w)
 
 
 # ----------------------------------------------------------------------------- one part
@@ -156,17 +179,25 @@ def part_curves(outputs: Path, case: dict[str, Any], z_p: int, thin: bool) -> di
         raise TopasIoError(f"{outputs}: missing outputs {missing}")
     n = int(case["histories"])
     nz_idd, nz_flu = (20, 10) if thin else (400, 200)
-    out: dict[str, Any] = {"idd": read_idd(outputs / "idd_edep.csv", nz_idd, n), "flu": {}, "lat": {}}
-    for z in range(1, z_p + 1):
-        out["flu"][z] = read_fluence_curve(outputs / f"flu_z{z}.csv", nz_flu, n)
-    out["flu_prim_zp"] = read_fluence_curve(outputs / f"flu_prim_z{z_p}.csv", nz_flu, n)
-    for z in LAT_Z:
-        out["lat"][z] = read_lateral(outputs / f"lat_z{z}.bin", nz_flu, n)
+    idd = read_idd(outputs / "idd_edep.csv", nz_idd, n)
+    out: dict[str, Any] = {"idd": idd.values, "flu": {}, "lat": {}}
+    flu = [read_fluence_curve(outputs / f"flu_z{z}.csv", nz_flu, n) for z in range(1, z_p + 1)]
+    prim = read_fluence_curve(outputs / f"flu_prim_z{z_p}.csv", nz_flu, n)
+    lat = [read_lateral(outputs / f"lat_z{z}.bin", nz_flu, n) for z in LAT_Z]
+    out["flu"] = {z: f.values for z, f in zip(range(1, z_p + 1), flu, strict=True)}
+    out["flu_prim_zp"] = prim.values
+    out["lat"] = {z: f.values for z, f in zip(LAT_Z, lat, strict=True)}
+    widths = {f.widths_mm for f in flu} | {prim.widths_mm}
+    if len(widths) != 1 or len({f.widths_mm for f in lat}) != 1:
+        raise TopasIoError(f"{outputs}: scorers of one kind disagree on their bin widths")
+    out["pitch_idd_mm"] = idd.widths_mm[2]
+    out["pitch_flu_mm"] = next(iter(widths))[2]
+    out["pitch_lat_mm"] = lat[0].widths_mm[0]
     return out
 
 
-def _lat_axes() -> tuple[F64, F64]:
-    c = (np.arange(LAT_N) + 0.5) * LAT_PITCH_MM - 0.5 * LAT_N * LAT_PITCH_MM
+def _lat_axes(pitch: float) -> tuple[F64, F64]:
+    c = (np.arange(LAT_N) + 0.5) * pitch - 0.5 * LAT_N * pitch
     return c, c
 
 
@@ -182,7 +213,7 @@ def observables(cur: dict[str, Any], z_p: int, thin: bool) -> dict[str, Any]:
         }
         out["entrance_fluence_zp"] = ent
         return out
-    z_idd = OBS.centres(cur["idd"].size, IDD_PITCH_MM)
+    z_idd = OBS.centres(cur["idd"].size, cur["pitch_idd_mm"])
     r80, r20, width = OBS.r80_r20(z_idd, cur["idd"])
     out.update({"r80_t_mm": r80, "r20_mm": r20, "r20_minus_r80_mm": width})
     if not math.isfinite(r80):
@@ -192,18 +223,18 @@ def observables(cur: dict[str, Any], z_p: int, thin: bool) -> dict[str, Any]:
     s_zp = OBS.survival(flu[z_p])
     # survival normalised to the entrance Z_P (all generations) for both, like the ionmc S(x)
     s_prim = cur["flu_prim_zp"] / float(np.mean(flu[z_p][:3]))
-    k = OBS.plane_index(X_STAR_FRACTION * r80, 1.0, PLANE_PITCH_MM, n)
+    k = OBS.plane_index(X_STAR_FRACTION * r80, 1.0, cur["pitch_flu_mm"], n)
     out["s_xstar_all_gen"] = float(s_zp[k])
     out["s_xstar_primary_only"] = float(s_prim[k])
     out["plane_values"] = {
-        f"z{z}": OBS.plane_values(flu[z], r80, PLANE_PITCH_MM) for z in range(1, z_p + 1)
+        f"z{z}": OBS.plane_values(flu[z], r80, cur["pitch_flu_mm"]) for z in range(1, z_p + 1)
     }
-    xc, yc = _lat_axes()
+    xc, yc = _lat_axes(cur["pitch_lat_mm"])
     out["lateral_second_moment_mm2"] = {}
     for z in LAT_Z:
         m = OBS.lateral_second_moment(lat[z], xc, yc)
         out["lateral_second_moment_mm2"][f"z{z}"] = [
-            float(m[OBS.plane_index(r80, f, PLANE_PITCH_MM, m.size)]) for f in LAT_FRACTIONS
+            float(m[OBS.plane_index(r80, f, cur["pitch_flu_mm"], m.size)]) for f in LAT_FRACTIONS
         ]
     return out
 
@@ -235,12 +266,17 @@ def combine_parts(parts: list[dict[str, Any]], z_p: int, thin: bool) -> dict[str
         raise TopasIoError(f"expected K = {K_PARTS} parts, got {len(parts)}")
 
     def mean_curves() -> dict[str, Any]:
-        return {
+        out = {
             "idd": np.mean([p["idd"] for p in parts], axis=0),
             "flu": {z: np.mean([p["flu"][z] for p in parts], axis=0) for z in parts[0]["flu"]},
             "flu_prim_zp": np.mean([p["flu_prim_zp"] for p in parts], axis=0),
             "lat": {z: np.mean([p["lat"][z] for p in parts], axis=0) for z in LAT_Z},
+            **{k: parts[0][k] for k in ("pitch_idd_mm", "pitch_flu_mm", "pitch_lat_mm")},
         }
+        # pitches are validated per file; the parts must agree
+        if any(p[k] != parts[0][k] for p in parts for k in ("pitch_idd_mm", "pitch_flu_mm", "pitch_lat_mm")):
+            raise TopasIoError("parts disagree on the validated bin widths")
+        return out
 
     point = observables(mean_curves(), z_p, thin)
     per = [_flat(observables(p, z_p, thin)) for p in parts]

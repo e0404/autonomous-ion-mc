@@ -130,12 +130,14 @@ per-Z fluence planes at 2 mm pitch, IDD bins 1 mm, tail bins R80 + 1 … 10 cm.
   with and without tallies has bitwise-identical dose, energy and counter digests (else STOP). The host-built table
   id is recorded at the S7 build; if it differs from ca653279, STOP.
 
-**Seal note (2026-12-07; required by the sample-seal rule above, before any TOPAS run).** The ionmc evidence
-samples are sealed at the commit `seal_sha`; the seal review is the signed pass on `seal_review_head`, which contains
-the seal commit; `validation_id` is the exact-SHA local validation of that head.
+**Seal note (2026-12-07; required by the sample-seal rule above, before any TOPAS run; field names corrected
+2026-12-07, review REVIEW-6f9f6347).** `sealing_head_sha` is the sealing HEAD T whose tree the manifest verified (the
+value that `seal-manifest.json` records as `seal_sha`), and `seal_manifest_commit` is the commit that adds
+`seal-manifest.json` on top of it; the seal review is the signed pass on `seal_review_head`, which contains the seal
+manifest commit, and `validation_id` is the exact-SHA local validation of that head.
 
 ```json
-{"seal_sha": "de0c2a15151b2cd49b369ca975c6743c128d236f", "evidence_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99", "seal_review_id": "REVIEW-492ddbc415a84ab2bdc120bb86c765c2", "seal_review_head": "52c712bc7204fa2170024ea9329d23305fcdb385", "validation_id": "VAL-20261207-211157-BA2036"}
+{"evidence_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99", "sealing_head_sha": "144972451bc470278ee158c7237e710f9f9dfec2", "seal_manifest_commit": "de0c2a15151b2cd49b369ca975c6743c128d236f", "seal_review_id": "REVIEW-492ddbc415a84ab2bdc120bb86c765c2", "seal_review_head": "52c712bc7204fa2170024ea9329d23305fcdb385", "validation_id": "VAL-20261207-211157-BA2036"}
 ```
 
 **[2026-12-07, prospective seed pre-registration (S8a), before any TOPAS run]** TOPAS smoke seeds are parts 10–19 of
@@ -1301,7 +1303,8 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   evidence is sealed and UNGRADED: no row is graded and no number is interpreted before the S8a TOPAS package and the
   S8b grading.
 - 2026-12-07 (S8a pre-registration and seal note; prospective, before any TOPAS run; no tolerance changed): (A) seal
-  note added to §C (seal_sha de0c2a15, evidence_sha ecdd6b85, seal review REVIEW-492ddbc415a84ab2bdc120bb86c765c2 =
+  note added to §C (seal manifest commit de0c2a15 [field name corrected 2026-12-07: sealing_head_sha 14497245,
+  seal_manifest_commit de0c2a15], evidence_sha ecdd6b85, seal review REVIEW-492ddbc415a84ab2bdc120bb86c765c2 =
   the signed pass on 52c712bc, which contains de0c2a15; VAL-20261207-211157-BA2036). (B) Pre-registration (orchestrator
   decisions on the S8a brief): ATT graded like-for-like against the TOPAS Z_P fluence of all generations (identical to
   the sealed ionmc `survival_primary_zp`), the primary-generation-only fluence a diagnostic only (ATT row note); THIN
@@ -1315,5 +1318,20 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   re-running the campaign. Every reader of these files must use a NaN-tolerant parser (Python json is), and all new S8
   records (TOPAS aggregates, grading records) serialise undefined values as null (the minor note of
   REVIEW-492ddbc4).
+- 2026-12-07 (S8a smokes and sizing note; code_sha 38f5f3a2): the §C seal note fields are renamed (review
+  REVIEW-6f9f634760654206927246b43af828e3 on 38f5f3a2, minor): `sealing_head_sha` 14497245 (= the manifest's
+  `seal_sha`) and `seal_manifest_commit` de0c2a15. Smokes at code_sha 38f5f3a2: timing
+  REF-710cde48913952cb0602-305dc24b (case 4, C 400, 200 primaries, 4.06 s execution ≈ 20 ms/primary),
+  REF-13d28ab93f151c3c6378-b8c1ec9c (case 7, O 400, 4.6 s ≈ 23 ms), REF-7370bfa6b21e5c950366-5a8e292f (case 2, He 220,
+  1.8 s ≈ 9 ms). Unit check PASSED on all three: the entrance-plane Z_P fluence is 1.0e-4 /mm² per primary =
+  1/(100 mm)², so TOPAS `Fluence` is per bin volume and the loader divides by the histories only. Smoke R80_T 275.4 /
+  208.5 / 308.8 mm (200 primaries; informational and ungraded; the sealed ionmc values are not compared here). P-XS
+  REF-f3f14365c79ab06e44ce-fdcdd421 (20 primaries): ion inelastic = Binary Light Ion Cascade 0–110 MeV/n, QMD 100
+  MeV/n–6 GeV/n, FTFP above; cross sections Glauber-Gribov nucleus–nucleus (0 eV–25.6 PeV); ionIoni
+  Lindhard–Sørensen (lineage note). P-FILT REF-188fa0da1b3e66073c16-a607ef01 FAILED at TOPAS startup
+  (`OnlyIncludeParticlesCharged` was emitted as a boolean; it must be the string vector "Positive" "Negative"): generator
+  fix (P-FILT bundle only) and rerun before P-CUT. Dated SIZING NOTE (§B.7 budget): measured ≈ 9 / 20 / 23 ms per
+  primary (He / C / O) → the evidence parts (13 cases × 20 000 plus P-CUT 2 × 2000 primaries) ≈ 1.3 h plus the smokes,
+  ≪ the 10 h REF cap → proceed.
 
 Not a clinical claim.

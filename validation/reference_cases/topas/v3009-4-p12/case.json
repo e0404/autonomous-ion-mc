@@ -22,9 +22,9 @@
     "FluPrimZ6: as FluZ6 with OnlyIncludeParticlesOfGeneration = Primary (diagnostic); Report Sum",
     "LatZ1: Fluence (mm-2, run total), 20x20x200 bins (5 mm x 5 mm x 2 mm), all generations, atomic number 1; OutputType Binary; Report Sum",
     "LatZ2: Fluence (mm-2, run total), 20x20x200 bins (5 mm x 5 mm x 2 mm), all generations, atomic number 2; OutputType Binary; Report Sum",
-    "FluChargedAll: Fluence, 1x1x200, OnlyIncludeParticlesCharged (smoke only; Z-filtered sum over Z equals it within MC error)",
+    "FluChargedAll: Fluence, 1x1x200, OnlyIncludeParticlesCharged = Positive, Negative (smoke only; Z-filtered sum over Z equals it within MC error)",
     "EFluZP: EnergyFluence, atomic number 6 (smoke only)",
-    "FluAncestor: Fluence with OnlyIncludeIfParticleOrAncestorNamed = GenericIon(6,12) (smoke only)"
+    "FluAncestor: Fluence with OnlyIncludeIfParticleOrAncestorNamed = C12 (smoke only)"
   ],
   "units": "CSV: TOPAS run totals; EnergyDeposit in MeV per bin (divide by histories: MeV per primary per bin); Fluence = step length / bin volume in mm-2 (divide by histories: per primary per mm2; no further volume division). Binary lateral files: x-fastest float64, Sum. Bins 0-based, z from the entrance face, x,y centred on the beam axis",
   "rationale": "V3-009 plan (validation/plans/v3-009-acceptance.md B.3/B.7/C): execution-only P-FILT smoke (scorer filters accepted; Z-filtered fluence summed over Z vs the charged fluence); not evidence; not run before the reviewed seal; outputs not materialized before the ionmc samples are sealed",

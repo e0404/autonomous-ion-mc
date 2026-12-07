@@ -27,21 +27,27 @@ IO = _mod("_v3009_topas_io_test", ROOT / "validation/scripts/nuclear/v3009_topas
 GEN = _mod("_gen_v3009_for_io_test", ROOT / "validation/scripts/nuclear/gen_v3009_topas_bundles.py")
 
 
-def csv_text(quantity: str, unit: str, nz: int, vals: dict[int, float], pitch: float = 2.0) -> str:
+def csv_text(
+    quantity: str, unit: str, nz: int, vals: dict[int, float], pitch: float = 2.0,
+    xy: str = "100 mm", zunit: str = "mm",
+) -> str:  # fmt: skip
     rows = [
-        "# X in 1 bin of 100 mm",
-        "# Y in 1 bin of 100 mm",
-        f"# Z in {nz} bins of {pitch} mm",
+        f"# X in 1 bin of {xy}",
+        f"# Y in 1 bin of {xy}",
+        f"# Z in {nz} bins of {pitch} {zunit}",
         f"# {quantity} ( {unit} ) : Sum",
     ]
     rows += [f"0,0,{i},{v!r}" for i, v in sorted(vals.items())]
     return "\n".join(rows) + "\n"
 
 
-def bin_pair(path: Path, arr: np.ndarray, quantity: str = "Fluence", unit: str = "/mm2") -> None:
+def bin_pair(
+    path: Path, arr: np.ndarray, quantity: str = "Fluence", unit: str = "/mm2",
+    xy: str = "5 mm", z: str = "2 mm",
+) -> None:  # fmt: skip
     nx, ny, nz = arr.shape
     path.with_suffix(".binheader").write_text(
-        f"# X in {nx} bins of 5 mm\n# Y in {ny} bins of 5 mm\n# Z in {nz} bins of 2 mm\n"
+        f"# X in {nx} bins of {xy}\n# Y in {ny} bins of {xy}\n# Z in {nz} bins of {z}\n"
         f"# {quantity} ( {unit} ) : Sum\n"
     )
     path.write_bytes(np.asarray(arr, dtype="<f8").ravel(order="F").tobytes())
@@ -53,20 +59,20 @@ def test_fluence_unit_conversion_on_synthetic_file(tmp_path: Path) -> None:
     p = tmp_path / "flu.csv"
     p.write_text(csv_text("Fluence", "/mm2", 3, {0: 200.0, 1: 100.0}))  # bin 2 not written: zero
     out = IO.read_fluence_curve(p, 3, 100)
-    assert np.array_equal(out, [2.0, 1.0, 0.0])
+    assert np.array_equal(out.values, [2.0, 1.0, 0.0]) and out.widths_mm == (100.0, 100.0, 2.0)
 
 
 def test_idd_unit_conversion_on_synthetic_file(tmp_path: Path) -> None:
     p = tmp_path / "idd.csv"
     p.write_text(csv_text("EnergyDeposit", "MeV", 2, {0: 5.0e4, 1: 2.5e4}, 1.0))
-    assert np.array_equal(IO.read_idd(p, 2, 500), [100.0, 50.0])
+    assert np.array_equal(IO.read_idd(p, 2, 500).values, [100.0, 50.0])
 
 
 def test_lateral_binary_x_fastest_and_per_primary(tmp_path: Path) -> None:
     a = np.zeros((20, 20, 4))
     a[3, 5, 2] = 50.0
     bin_pair(tmp_path / "lat_z1.bin", a)
-    out = IO.read_lateral(tmp_path / "lat_z1.bin", 4, 10)
+    out = IO.read_lateral(tmp_path / "lat_z1.bin", 4, 10).values
     assert out[3, 5, 2] == 5.0 and out.sum() == 5.0
 
 
@@ -85,6 +91,33 @@ def test_fluence_refusals(tmp_path: Path, text: str, match: str) -> None:
     p.write_text(text.replace("nan", "NaN"))
     with pytest.raises(IO.TopasIoError, match=match):
         IO.read_fluence_curve(p, 3, 10)
+
+
+def test_axis_metadata_validated_and_cm_units_converted(tmp_path: Path) -> None:
+    """Axis units as TOPAS writes them (cm) convert to mm; width, unit, count mismatches refuse."""
+    p = tmp_path / "f.csv"
+    p.write_text(csv_text("Fluence", "/mm2", 3, {0: 1.0}, pitch=0.2, xy="10 cm", zunit="cm"))
+    assert IO.read_fluence_curve(p, 3, 1).widths_mm == pytest.approx((100.0, 100.0, 2.0))
+    p.write_text(csv_text("Fluence", "/mm2", 3, {0: 1.0}, pitch=3.0))  # wrong depth pitch
+    with pytest.raises(IO.TopasIoError, match="axis Z bin width"):
+        IO.read_fluence_curve(p, 3, 1)
+    p.write_text(csv_text("Fluence", "/mm2", 3, {0: 1.0}, xy="50 mm"))  # wrong lateral width
+    with pytest.raises(IO.TopasIoError, match="axis X bin width"):
+        IO.read_fluence_curve(p, 3, 1)
+    p.write_text(csv_text("Fluence", "/mm2", 3, {0: 1.0}, zunit="um"))
+    with pytest.raises(IO.TopasIoError, match="bin unit"):
+        IO.read_fluence_curve(p, 3, 1)
+    p.write_text(csv_text("Fluence", "/mm2", 4, {0: 1.0}))
+    with pytest.raises(IO.TopasIoError, match="bins"):
+        IO.read_fluence_curve(p, 3, 1)
+    p.write_text(csv_text("EnergyDeposit", "MeV", 2, {0: 1.0}, pitch=2.0))  # IDD expects 1 mm
+    with pytest.raises(IO.TopasIoError, match="axis Z bin width"):
+        IO.read_idd(p, 2, 1)
+    bin_pair(tmp_path / "l.bin", np.zeros((20, 20, 3)), xy="10 mm")
+    with pytest.raises(IO.TopasIoError, match="axis X bin width"):
+        IO.read_lateral(tmp_path / "l.bin", 3, 1)
+    bin_pair(tmp_path / "m.bin", np.zeros((20, 20, 3)), xy="0.5 cm", z="0.2 cm")
+    assert IO.read_lateral(tmp_path / "m.bin", 3, 1).widths_mm == pytest.approx((5.0, 5.0, 2.0))
 
 
 def test_refuses_zero_histories_missing_file_and_bad_binary(tmp_path: Path) -> None:
@@ -129,7 +162,9 @@ def _write_part(d: Path, case: dict, z_p: int, thin: bool, scale: float, histori
 
 def _case_for(case: int, part: int) -> dict:
     return json.loads(
-        (ROOT / "validation/reference_cases/topas" / f"v3009-{case}-p{part}" / "case.json").read_text()
+        (
+            ROOT / "validation/reference_cases/topas" / f"v3009-{case}-p{part}" / "case.json"
+        ).read_text()
     )
 
 
@@ -148,7 +183,7 @@ def test_parts_observables_and_combination(tmp_path: Path) -> None:
     assert len(res["point"]["tail_fractions"]) == 10
     assert len(res["point"]["plane_values"]["z2"]) == 4
     lm = res["point"]["lateral_second_moment_mm2"]["z1"]
-    # lateral second moment: two equal spots at x = 2.5 mm (index 10 centre) and x = 12.5 mm, y = 2.5 mm
+    # lateral second moment: two equal spots at x = 2.5 and 12.5 mm, y = 2.5 mm
     exp = 0.5 * (2.5**2 + 2.5**2) + 0.5 * (12.5**2 + 2.5**2)
     assert lm[0] == pytest.approx(exp)
     json.loads(IO.dumps(res))  # strict JSON, no NaN
@@ -162,7 +197,7 @@ def OBS_R80(cur) -> float:
 
 
 def test_undefined_values_serialise_as_null(tmp_path: Path) -> None:
-    """An IDD that never falls below 80 % of its peak gives no R80: every dependent entry is null."""
+    """An IDD that never falls below 80 % of its peak gives no R80: dependent entries are null."""
     case = _case_for(1, 0)
     parts = []
     for k in range(4):
@@ -205,7 +240,9 @@ def test_part_curves_refuse_missing_output(tmp_path: Path) -> None:
 
 
 def test_bundle_binding_to_frozen_manifest(tmp_path: Path) -> None:
-    man = json.loads((ROOT / "validation/results/nuclear/v3-009/topas-frozen-bundles.json").read_text())
+    man = json.loads(
+        (ROOT / "validation/results/nuclear/v3-009/topas-frozen-bundles.json").read_text()
+    )
     b = ROOT / "validation/reference_cases/topas/v3009-1-p0"
     assert IO.read_bundle(b, man)["histories"] == 5000
     bad = tmp_path / "v3009-1-p0"

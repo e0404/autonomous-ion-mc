@@ -160,4 +160,3 @@ s:Sc/LatZ2/OutputType = "Binary"
 s:Sc/LatZ2/OutputFile = "lat_z2"
 s:Sc/LatZ2/IfOutputFileAlreadyExists = "Overwrite"
 sv:Sc/LatZ2/Report = 1 "Sum"
-
