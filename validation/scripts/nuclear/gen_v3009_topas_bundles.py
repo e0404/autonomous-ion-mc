@@ -49,7 +49,6 @@ SMOKES = (
     (4, 12, "p-filt", 1000),
 )
 ION_NAME = {"He": "alpha", "C": "carbon12", "O": "oxygen16"}
-ANCESTOR_NAME = {"He": "alpha", "C": "C12", "O": "O16"}
 TOPAS_PARTICLE = {"He": "alpha", "C": "GenericIon(6,12)", "O": "GenericIon(8,16)"}
 ENGINE = "OpenTOPAS 4.3 / Geant4 11.4.2"
 LAT_Z = (1, 2)
@@ -221,14 +220,14 @@ def build(case: int, part: int, kind: str, histories: int) -> tuple[dict, str]:
         inp += scorer_block("FluChargedAll", "Fluence", 1, 1, nz_flu, "flu_charged_all", "csv",
                             extra=['sv:Sc/FluChargedAll/OnlyIncludeParticlesCharged = 2 "Positive" "Negative"']) + [""]
         inp += scorer_block("EFluZP", "EnergyFluence", 1, 1, nz_flu, "eflu_zp", "csv", atomic=z_p) + [""]
-        particle_name = ANCESTOR_NAME[ion]  # Geant4 particle name of the ground-state ion
+        particle_name = particle  # TOPAS ion name, the same string as the beam line
         inp += scorer_block("FluAncestor", "Fluence", 1, 1, nz_flu, "flu_ancestor", "csv",
                             extra=[f'sv:Sc/FluAncestor/OnlyIncludeIfParticleOrAncestorNamed = 1 "{particle_name}"']) + [""]
         outputs += ["flu_charged_all.csv", "eflu_zp.csv", "flu_ancestor.csv"]
         scorers += [
             "FluChargedAll: Fluence, 1x1x%d, OnlyIncludeParticlesCharged = Positive, Negative (smoke only; Z-filtered sum over Z equals it within MC error)" % nz_flu,
             f"EFluZP: EnergyFluence, atomic number {z_p} (smoke only)",
-            f"FluAncestor: Fluence with OnlyIncludeIfParticleOrAncestorNamed = {ANCESTOR_NAME[ion]} (smoke only)",
+            f"FluAncestor: Fluence with OnlyIncludeIfParticleOrAncestorNamed = {particle} (smoke only)",
         ]
     inp.append("")
     full_list = FULL_MODULES.split("=", 1)[1].split(None, 1)[1].replace('"', "").replace(" ", ", ")

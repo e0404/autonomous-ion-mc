@@ -128,7 +128,10 @@ def test_bundle_matches_frozen_tables(name: str) -> None:
         assert (
             "\nsv:Sc/FluChargedAll/OnlyIncludeParticlesCharged = 2" in inp
         )  # string vector, not b:
-        assert prm["Sc/FluAncestor/OnlyIncludeIfParticleOrAncestorNamed"] == '1 "C12"'
+        assert prm["Sc/FluAncestor/OnlyIncludeIfParticleOrAncestorNamed"] == '1 "GenericIon(6,12)"'
+        assert prm["Sc/FluAncestor/OnlyIncludeIfParticleOrAncestorNamed"] == (
+            "1 " + prm["So/Beam/BeamParticle"]  # same string as the beam line
+        )
         assert prm["Sc/EFluZP/Quantity"] == '"EnergyFluence"'
         assert "Sc/FluAncestor/OnlyIncludeIfParticleOrAncestorNamed" in prm
     else:
