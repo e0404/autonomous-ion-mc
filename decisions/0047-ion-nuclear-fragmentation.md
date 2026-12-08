@@ -1170,6 +1170,30 @@ the CONS-5 point rule `generation_cap_overflow` ≤ 1e-3·N admits only ⌊1e-3�
 unit is set before the rehearsal such that P(count > 1e-3·N) ≤ 1 % at the chosen cap's upper95 rate (Poisson), subject
 to the host budget (STOP if unaffordable). Not a clinical claim.
 
+[2026-12-08, A-7(iii) probe rule revision 2 (prospective: no probe has run; from review
+REVIEW-d340b1b7574f4fabbeed5a35ce92432d)] (1) The candidate set is {6} (the genealogy maximum): a higher cap
+suppresses fewer interactions and is the more complete model, and the path-term cost difference between 5 and
+6 is immaterial (N_s,max = m_s·(1 + (cap − 1)·⌊Z_P/2⌋); memory unchanged in structure); the "smallest cap"
+rule was a cost rule only and would have doubled the probe host time (19 cases × 2 caps × ≥ 1e4 histories).
+The cap-6 probe seeds are unchanged (row 13, k = i + 20, contingent shard k + 50); the cap-5 ledger entries
+are withdrawn unused. (2) The probe applies the candidate cap during validation AND transport (path terms,
+tally capacity and effective metadata derive from the probed cap), records the full counter set and the result
+validity; a record with `valid` ≠ True or a nonzero `genealogy_overflow` / `queue_overflow` is refused by the
+aggregation. (3) `generation_cap_overflow` is a per-history count X_h ≥ 0 (several suppressed candidates per
+history are possible), not a Bernoulli outcome, so no binomial bound applies. The probe retains the
+per-history counts (histogram) and the choice rule on the i.i.d. history-level sample is: N_cap = 6 iff at
+every probed case x̄ ≤ 5e-4 (the point estimate at half the CONS-5 bound: the margin, not a distributional
+assumption, carries the guarantee) AND x̄ + 1.645·s/√N ≤ 1e-3 (the one-sided 95 % large-sample limit of the
+mean from the sample SD s, N ≥ 1e4, reported with the full histogram); otherwise STOP (the cap is not chosen).
+(4) Sizing of the campaign-2 N per unit: the non-parametric bootstrap of the probe's per-history counts (2000
+replicates, fixed generator seed 20901300) gives P(Σ_{h≤N} X_h > 1e-3·N) per case for N ∈ {3000, 5000, 10000,
+20000}; the campaign-2 N per unit is the smallest N of that grid with P ≤ 1 % at every case, entered by the
+dated freeze note (STOP if unaffordable within the host budget). The Poisson sizing note above is superseded.
+(5) Binding until the freeze: the aggregation requires every probe record's code SHA to EQUAL the (clean)
+aggregation HEAD and records that commit's `src/ionmc` tree hash; the freeze note enters it as
+`A7_FROZEN_SRC_TREE`, and campaign-2 `shard`/`prof1` refuse unless `HEAD:src/ionmc` equals it, so any
+transport-code change after the probe requires a new probe. Not a clinical claim.
+
 #### (iv) Driver fail-closed
 
 `combine` and `ledger-bind` refuse a unit with `within_bounds` False in evidence mode (being implemented). The
