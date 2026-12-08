@@ -1625,6 +1625,10 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   and summed per case before the choice rule and the sizing. A CI test validates the heaviest planned configurations
   (probe shard, main and THIN evidence shards, the largest sizing-grid N per unit as sharded by the campaign-2 plan) under
   the engine cap 6. Not a clinical claim.
+- [2026-12-08, A-7(iii) superseded probe records] Probe shards run at a code SHA other than the aggregation HEAD (the first
+  two shards of case 1 ran at 55769e3e before a lint-only commit) are superseded: never used, never deleted, listed in
+  `cap-probe.json` under `superseded_records` with their run ids and SHAs; exactly one record at the aggregation HEAD is
+  required per (case, cap, shard). Not a clinical claim.
 
 Not a clinical claim.
 - 2026-12-08 (A-7 implemented: (i) stopping v3 + builder-4 grids, (ii) partition feasibility, (iii) cap-probe rule

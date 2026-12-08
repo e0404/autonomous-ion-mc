@@ -1693,17 +1693,34 @@ def capprobe_sizing(hists: dict[str, dict[int, int]]) -> dict[str, Any]:
             "n_per_unit": ok[0] if ok else None}  # fmt: skip
 
 
-def _capprobe_records(generated: Path, case: int, cap: int) -> list[tuple[Path, str, int]]:
-    """The published records of (case, cap): exactly one per shard, all four required."""
+def _capprobe_records(
+    generated: Path, case: int, cap: int, head: str
+) -> tuple[list[tuple[Path, str, int]], list[dict[str, Any]]]:
+    """The published records of (case, cap): exactly one per shard at the aggregation ``head``.
+
+    Records whose ``code_sha`` differs from ``head`` are SUPERSEDED: never used, never deleted,
+    returned (second item) so the summary lists them."""
     out: list[tuple[Path, str, int]] = []
+    superseded: list[dict[str, Any]] = []
     for s in range(CAPPROBE_SHARDS):
         name = capprobe_file_name(case, cap, s)
         hits = sorted(generated.glob(f"RUN-*/v3009/capprobe/{name}"))
-        if len(hits) != 1:
-            what = "missing" if not hits else f"ambiguous ({len(hits)} runs)"
-            raise SystemExit(f"capprobe-summary refused: record {name} is {what}")
-        out.append((hits[0], hits[0].relative_to(generated).parts[0], s))
-    return out
+        current = []
+        for h in hits:
+            rec = json.loads(h.read_text())
+            rid = h.relative_to(generated).parts[0]
+            if rec.get("code_sha") == head:
+                current.append(h)
+            else:
+                superseded.append({"file": h.relative_to(generated).as_posix(), "run_id": rid,
+                                   "code_sha": rec.get("code_sha"), "case": case, "cap": cap,
+                                   "shard": s, "seed": rec.get("seed")})  # fmt: skip
+        if len(current) != 1:
+            what = "missing" if not current else f"ambiguous ({len(current)} runs)"
+            raise SystemExit(f"capprobe-summary refused: record {name} is {what} at the "
+                             f"aggregation HEAD ({len(hits)} found, superseded excluded)")  # fmt: skip
+        out.append((current[0], current[0].relative_to(generated).parts[0], s))
+    return out, superseded
 
 
 def capprobe_summary(generated: Path | None = None,
@@ -1721,9 +1738,11 @@ def capprobe_summary(generated: Path | None = None,
     if dirty:
         raise SystemExit("capprobe-summary refused: the aggregation tree is dirty")
     ledger_seeds = {(e["case"], e["cap"], e["shard"]): e["seed"] for e in capprobe_ledger()["entries"]}
-    found = {(c, cap): _capprobe_records(generated, c, cap)
+    found = {(c, cap): _capprobe_records(generated, c, cap, head)
              for cap in CAPPROBE_CHOICES for c, *_ in CAPPROBE_CASES}  # fmt: skip
-    loaded = [(f, rid, s, json.loads(f.read_text())) for fl in found.values() for f, rid, s in fl]
+    superseded = [x for _, sup in found.values() for x in sup]
+    loaded = [(f, rid, s, json.loads(f.read_text())) for fl, _ in found.values()
+              for f, rid, s in fl]  # fmt: skip
     shas = {r.get("code_sha") for *_, r in loaded}
     if len(shas) != 1 or None in shas or any(r.get("dirty") is not False for *_, r in loaded):
         raise SystemExit("capprobe-summary refused: the records differ in code sha or are dirty")
@@ -1790,7 +1809,8 @@ def capprobe_summary(generated: Path | None = None,
     sizing = capprobe_sizing({k: v for cap in CAPPROBE_CHOICES for k, v in agg[cap].items()})
     return {"schema": 3, "kind": "cap-probe-summary", "code_sha": sha, "src_ionmc_tree": src_tree,
             "inputs_digest": digest,
-            **capprobe_choice(agg), "sizing": sizing, "records": prov}  # fmt: skip
+            **capprobe_choice(agg), "sizing": sizing, "records": prov,
+            "superseded_records": superseded}  # fmt: skip
 
 
 def main(argv: list[str]) -> int:

@@ -518,7 +518,7 @@ def test_summary_refuses_an_ambiguous_record(tree: _Tree) -> None:
     [
         (lambda r: r.update(seed=r["seed"] + 1), "seed differs from the ledger"),
         (lambda r: r.update(dirty=True), "dirty"),
-        (lambda r: r.update(code_sha="b" * 40), "code sha"),
+        (lambda r: r.update(code_sha="b" * 40), "missing at the aggregation HEAD"),
         (lambda r: r.update(table_id="0" * 64), "campaign 2"),
         (lambda r: r.update(table_request="0" * 64), "campaign 2"),
         (lambda r: r.update(stopping_model="bethe-ionmc-v2"), "campaign 2"),
@@ -563,7 +563,7 @@ def test_summary_refuses_records_at_a_commit_other_than_head(
 ) -> None:
     tree.full()
     monkeypatch.setattr(D, "git_state", lambda: ("c" * 40, False))  # an ancestor is not enough
-    _refuse(tree, "code sha")
+    _refuse(tree, "missing at the aggregation HEAD")
 
 
 def test_summary_refuses_a_dirty_aggregation_tree(
@@ -926,3 +926,32 @@ def test_planned_configurations_validate_under_cap_6_real_table() -> None:
     figs = _validate_planned(D.EVIDENCE_TABLE_ID, D.EVIDENCE_PHYSICS_EXTRA)
     print("\n".join(figs))
     assert len(figs) == 6, figs
+
+
+# ---- superseded records (A-7(iii): records at a code SHA other than the aggregation HEAD) -------
+def test_summary_uses_the_head_record_and_lists_the_superseded_one(tree: _Tree) -> None:
+    tree.full()
+    old = _record(1, 6, 1, k=5)
+    old["code_sha"] = "b" * 40
+    f = tree.put(old, rid="RUN-old")
+    doc = _summ(tree)
+    assert doc["by_cap"]["6"]["cases"]["case1"]["total"] == 0  # the superseded k = 5 is unused
+    assert f.exists() and len(tree.calls) == 76
+    assert doc["superseded_records"] == [{
+        "file": "RUN-old/v3009/capprobe/" + f.name, "run_id": "RUN-old", "code_sha": "b" * 40,
+        "case": 1, "cap": 6, "shard": 1, "seed": old["seed"]}]  # fmt: skip
+
+
+def test_summary_refuses_two_records_at_head(tree: _Tree) -> None:
+    tree.full()
+    tree.put(_record(1, 6, 1), rid="RUN-again")
+    _refuse(tree, "ambiguous")
+
+
+def test_summary_refuses_when_only_superseded_records_exist(tree: _Tree) -> None:
+    tree.full()
+    next(tree.gen.glob("RUN-case1-cap6-s1/v3009/capprobe/*.json")).unlink()
+    old = _record(1, 6, 1)
+    old["code_sha"] = "b" * 40
+    tree.put(old, rid="RUN-old")
+    _refuse(tree, "missing")

@@ -1233,6 +1233,11 @@ stay below 2^30. Not a clinical claim.
 
 [2026-12-08, A-7(iii) probe sharding (prospective, before the probe; review REVIEW-9d45d5344b804b7fb1597f1694c45796)] At 50 histories per batch a 10 000-history probe shard would need 200 batches, whose per-batch tally arrays of a full-depth case (≈ 2.2 GB) exceed the run memory budget (2^31 B); the probe therefore runs as four shards of 2 500 histories (50 batches each; seeds of row 13, k = 20 + i + 20·s for case index i and shard s = 0..3), all four required and summed per case before the choice rule and the sizing. A CI test validates the heaviest planned configurations (probe shard, main and THIN evidence shards, the largest sizing-grid N per unit as sharded by the campaign-2 plan) under the engine cap 6. Not a clinical claim.
 
+[2026-12-08, A-7(iii) superseded probe records] Probe shards run at a code SHA other than the aggregation HEAD (the first
+two shards of case 1 ran at 55769e3e before a lint-only commit) are superseded: never used, never deleted, listed in
+`cap-probe.json` under `superseded_records` with their run ids and SHAs; exactly one record at the aggregation HEAD is
+required per (case, cap, shard). Not a clinical claim.
+
 #### (iv) Driver fail-closed
 
 `combine` and `ledger-bind` refuse a unit with `within_bounds` False in evidence mode (being implemented). The

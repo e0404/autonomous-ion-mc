@@ -73,8 +73,9 @@ def ion_nuclear_path_terms(
     species ``s`` of one live event (heavy fragment ``[F == s]`` plus the light pieces
     ``counts[s]``; max over live channels and candidates of every tabulated projectile
     ``Q <= P``).  Interactions occur only at generations ``0 .. G-1`` (G = the engine's generation
-    cap, ``reference.ION_GENERATION_CAP``, 6 since decision 0047 A-7(iii)): one at generation 0 and at most ``floor(Z_P / 2)`` per later generation (the alive
-    Z >= 2 pieces carry ``sum Z <= Z_P``, each at least 2).  Hence
+    cap, ``reference.ION_GENERATION_CAP``, 6 since decision 0047 A-7(iii)): one at generation 0
+    and at most ``floor(Z_P / 2)`` per later generation (the alive Z >= 2 pieces carry
+    ``sum Z <= Z_P``, each at least 2).  Hence
     ``N_s,max = m_s (1 + (G - 1) floor(Z_P / 2))``.
 
     ``T_lab,max,s = A_s (E_hi / A_P)(1 + margin)``, ``margin`` the relative growth of the
