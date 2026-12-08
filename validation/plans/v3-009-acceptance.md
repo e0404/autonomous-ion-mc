@@ -1515,8 +1515,12 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   MeV/u. The floor sweep passes for all ten frozen cases under v3 (minimum LS2 margin 1.55 at C 400 and O 250/300/400;
   ≥ 3.1 elsewhere; alpha 117–158); the mapping pin is unchanged; `CAPABILITIES_SHA256` is re-pinned d3f1e447 →
   d4e4b0c8… (the capability report names v3). The sealed campaign-1 manifest must reproduce byte-identically through
-  the verification path (PENDING CONFIRMATION: `manifest --campaign 1` refuses a dirty tree, so the check runs
-  at the clean A-7(i) commit and its outcome is recorded in the next Status entry).
+  the verification path (CONFIRMED 2026-12-08 at the clean A-7(i) commit edbed470: every planned campaign-1 shard's
+  effective-configuration digest and loaded table id recomputed through `validate(purpose="verify-sealed")`
+  equal the signed shard records bound by `seal-manifest.json`, 45 of 45 shards, 27 distinct configurations,
+  table ca653279…; log `telemetry/test-logs/20261208T104622Z-a7i-verify-sealed`; the `manifest --campaign 1`
+  subcommand itself refuses any HEAD other than the evidence sha by design, so the check used the driver's
+  own `_validate`/`build_config`/`eff_digest` functions from a read-only script).
 - [2026-12-08, A-7(iii) probe rule clarification (prospective: no probe has run; from review
   REVIEW-23b339c812594169a10418d950e3ceef)] The probe runs every candidate cap EXACTLY (`ION_GENERATION_CAP` = c for c
   ∈ {5, 6}, one run per case and cap, N ≥ 1e4 per case, non-evidence seeds of row 13: k = i + 20·(c − 5) for case
@@ -1598,3 +1602,22 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   `HEAD:src/ionmc`. Addendum (2026-12-08, review REVIEW-564c7efd50f545719c359c7fd52b7e8e): the driver-inputs digest binds the complete driver source (normalized only in the four freeze-constant lines) and the canonical campaign plans (`shard_plan`, `rehearsal_plan`, `capprobe_plan`: controls, nuclear/thin modes, history plans, seeds) together with the `src/ionmc` tree, so any driver or plan change after the probe other than entering the freeze constants invalidates the freeze and requires a new probe or a dated re-binding amendment. Not a clinical claim.
 
 Not a clinical claim.
+- 2026-12-08 (A-7 implemented: (i) stopping v3 + builder-4 grids, (ii) partition feasibility, (iii) cap-probe rule
+  revisions 1–3; records regenerated; NO campaign-2 run, NO probe run, A-7 NOT frozen): commits edbed470 (A-7(i);
+  sealed campaign-1 verification path CONFIRMED, see the A-7(i) note), 380c63b3 / ce52a038 / 9a5d6813 / abeb50a3
+  (A-7(iii) probe code after reviews REVIEW-23b339c8, REVIEW-d340b1b7, REVIEW-58e0021d, REVIEW-564c7efd; signed pass
+  REVIEW-5c8379fd on abeb50a3) and 7ff88e1d (A-7(ii) builder-5, table d882c587…, EVT-8 = 0 partition failures on the
+  full grid). The S3a records `evt5prime-attempt-1.json`, `evt7-attempt-1.json`, `evt4-cons6-record.json` and
+  `species-support.json` were regenerated at the clean commit abeb50a3 by their committed generators (two-step; log
+  `telemetry/test-logs/20261208T132311Z-a7-records-regen`): the EVT-4 closure-shift means and the CONS-6 redraw rates
+  moved because the synthetic fixture table is built by builder-5 (default e_max 1000 MeV/u, exact log-grid end points,
+  partition exclusion); `species-support.json` changed in the last floating-point digit only; `qual6-attempt-3.json` is
+  bound to `ion_partition.py` / `ion_xs.py` only and reproduces unchanged; the D3 / LET-3 / seal / summary / TOPAS /
+  grading records are untouched (campaign-1 evidence is sealed under its own code sha). The binding tests pass (51,
+  log `telemetry/test-logs/20261208T132311Z-a7-records-bind`). Campaign-2 readiness: `capprobe` is enabled
+  (`A7_PARTITION_FEASIBILITY_BUILDER` = builder-5); `shard`/`prof1` stay refused until the dated freeze note enters
+  `A7_FROZEN_CAP`, `A7_FROZEN_SRC_TREE`, `A7_FROZEN_PROBE_SHA256` and `A7_FROZEN_INPUTS_SHA256`. Next: the cap probe
+  on the host (19 cases, cap 6, N = 1e4, row-13 seeds k = i + 20), `capprobe-summary` as a records-only commit, the
+  freeze note, rehearsal, campaign-2 evidence. Process note: 48 files accidentally reformatted by an implementation
+  worker were restored from HEAD under operator authorization IR-20261208-053316-2171A6 (formatting-only, verified by
+  AST equality; patch preserved). Not a clinical claim.

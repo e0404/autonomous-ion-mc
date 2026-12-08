@@ -1,27 +1,27 @@
 {
   "bound_sha256": {
-    "src/ionmc/nuclear/ion_build.py": "886c337e32e35e1dde0be753e96458896eee812963b626ea395fe1509d79fc1e",
-    "src/ionmc/nuclear/ion_events.py": "962b8041592c3ec16a08d976597daf183bb5e356d45621d8c2617ae9b9cf360e",
+    "src/ionmc/nuclear/ion_build.py": "643832af4aabf4b9b5af1a5374194d2b5fbf90190c8d967e0fca48bc7fa5a498",
+    "src/ionmc/nuclear/ion_events.py": "2ca801d11cbcc18724f8515f299a03ac48e58d203d9396393886c8d21cac236c",
     "src/ionmc/nuclear/ion_partition.py": "f4033ae5481e9eaa49e11bc0139a5814dfbd419159dfa9fedfa49bb5e9e26e38",
     "src/ionmc/nuclear/ion_rows.py": "1eca6e0846496a4730408481812498260ba3e15c97f87e6afce1bb667a3e74e8",
-    "src/ionmc/nuclear/ion_tables.py": "3cb8482f7dcf10d9f3e49e60841a73dc7715b51c7ca63c7f3742967874b1f23f",
+    "src/ionmc/nuclear/ion_tables.py": "b7b792056ca1dec2581707e46688d7396dcefe77c5abef2065512a82d459be2d",
     "src/ionmc/nuclear/ion_xs.py": "1454ca3286f3d2192416612320527b87e93791e874df16d29d32e9c7cc8bce47",
     "src/ionmc/physics/projectiles.py": "c2e9c12bd087b53ae7a56f123fac02504e2f31b716161d32ce050e518669f759",
     "src/ionmc/species.py": "42ba06ccca88933ee16799dd71f32de285ab893bea127ad76b51c29dc82e9e6c",
-    "src/ionmc/transport/tally.py": "ff80e603575b0a71b4d18cb4ca2be7b422f162b16f3e6efde20ac11514d6aa88",
+    "src/ionmc/transport/tally.py": "385614c2fab96b01e2e2c7b185163b7f2c2934215cec103a15aa0e268f372d4d",
     "validation/results/nuclear/v3-009/s3a_fixture.py": "636bdf136d0520751eac75fe846b28c433da98e358b2be361b1f449eb9c12503"
   },
-  "computed_at_head": "7c670e2b1ef9bc14f2967224e7fa589e65d5c0fe",
+  "computed_at_head": "abeb50a3e461ba8c3be03fcea5c55010b1e4bce5",
   "cons6": [
     {
-      "mean_draws": 1.141,
+      "mean_draws": 1.1415,
       "n_events": 2000,
       "partition_failure": 0,
       "projectile": [
         2,
         4
       ],
-      "redraw_rate": 0.114,
+      "redraw_rate": 0.1115,
       "target_nuclide": [
         1,
         1
@@ -98,28 +98,28 @@
       ]
     },
     {
-      "mean_draws": 1.2416,
+      "mean_draws": 1.2355,
       "n_events": 10000,
       "partition_failure": 0,
       "projectile": [
         6,
         12
       ],
-      "redraw_rate": 0.1933,
+      "redraw_rate": 0.1899,
       "target_nuclide": [
         1,
         1
       ]
     },
     {
-      "mean_draws": 1.001,
+      "mean_draws": 1.0015,
       "n_events": 2000,
       "partition_failure": 0,
       "projectile": [
         6,
         12
       ],
-      "redraw_rate": 0.001,
+      "redraw_rate": 0.0015,
       "target_nuclide": [
         6,
         12
@@ -140,98 +140,98 @@
       ]
     },
     {
-      "mean_draws": 1.0003,
+      "mean_draws": 1.0001,
       "n_events": 10000,
       "partition_failure": 0,
       "projectile": [
         6,
         12
       ],
-      "redraw_rate": 0.0003,
+      "redraw_rate": 0.0001,
       "target_nuclide": [
         8,
         16
       ]
     },
     {
-      "mean_draws": 1.001,
+      "mean_draws": 1.0,
       "n_events": 2000,
       "partition_failure": 0,
       "projectile": [
         6,
         12
       ],
-      "redraw_rate": 0.001,
+      "redraw_rate": 0.0,
       "target_nuclide": [
         15,
         31
       ]
     },
     {
-      "mean_draws": 1.0005,
+      "mean_draws": 1.0,
       "n_events": 2000,
       "partition_failure": 0,
       "projectile": [
         6,
         12
       ],
-      "redraw_rate": 0.0005,
+      "redraw_rate": 0.0,
       "target_nuclide": [
         20,
         40
       ]
     },
     {
-      "mean_draws": 1.3916,
+      "mean_draws": 1.3857,
       "n_events": 10000,
       "partition_failure": 0,
       "projectile": [
         8,
         16
       ],
-      "redraw_rate": 0.2754,
+      "redraw_rate": 0.2687,
       "target_nuclide": [
         1,
         1
       ]
     },
     {
-      "mean_draws": 1.0005,
+      "mean_draws": 1.0,
       "n_events": 2000,
       "partition_failure": 0,
       "projectile": [
         8,
         16
       ],
-      "redraw_rate": 0.0005,
+      "redraw_rate": 0.0,
       "target_nuclide": [
         6,
         12
       ]
     },
     {
-      "mean_draws": 1.0005,
+      "mean_draws": 1.001,
       "n_events": 2000,
       "partition_failure": 0,
       "projectile": [
         8,
         16
       ],
-      "redraw_rate": 0.0005,
+      "redraw_rate": 0.001,
       "target_nuclide": [
         7,
         14
       ]
     },
     {
-      "mean_draws": 1.0008,
+      "mean_draws": 1.0006,
       "n_events": 10000,
       "partition_failure": 0,
       "projectile": [
         8,
         16
       ],
-      "redraw_rate": 0.0008,
+      "redraw_rate": 0.0006,
       "target_nuclide": [
         8,
         16
@@ -273,69 +273,69 @@
       "e_per_u_mev": 200.0,
       "fragment_shift_proj_mev_c_max_abs": 0.0,
       "frame": "projectile frame, LIGHT-PIECE system, post - pre closure p_par (A-6)",
-      "lab_mean_mev_c_per_removed_nucleon": -42.646329516052965,
-      "mean_mev_c_per_removed_nucleon": -35.9381604499874,
-      "n_events": 1004,
+      "lab_mean_mev_c_per_removed_nucleon": -45.30323015734363,
+      "mean_mev_c_per_removed_nucleon": -38.145888832249454,
+      "n_events": 1000,
       "projectile": [
         6,
         12
       ],
       "reference_mev_c": -8.0,
-      "sd_mev_c_per_removed_nucleon": 91.63225618195648,
-      "se_mev_c_per_removed_nucleon": 2.8933296224390768,
+      "sd_mev_c_per_removed_nucleon": 93.55286835369418,
+      "se_mev_c_per_removed_nucleon": 2.9598817674496583,
       "target_element": "O"
     },
     {
       "e_per_u_mev": 300.0,
       "fragment_shift_proj_mev_c_max_abs": 0.0,
       "frame": "projectile frame, LIGHT-PIECE system, post - pre closure p_par (A-6)",
-      "lab_mean_mev_c_per_removed_nucleon": -64.7891737081275,
-      "mean_mev_c_per_removed_nucleon": -50.45260753755891,
+      "lab_mean_mev_c_per_removed_nucleon": -63.69473388837736,
+      "mean_mev_c_per_removed_nucleon": -49.62439307354794,
       "n_events": 3000,
       "projectile": [
         6,
         12
       ],
       "reference_mev_c": -8.0,
-      "sd_mev_c_per_removed_nucleon": 90.03135963105096,
-      "se_mev_c_per_removed_nucleon": 1.6440142436374974,
+      "sd_mev_c_per_removed_nucleon": 88.42214230761029,
+      "se_mev_c_per_removed_nucleon": 1.6146291914547215,
       "target_element": "H"
     },
     {
       "e_per_u_mev": 300.0,
       "fragment_shift_proj_mev_c_max_abs": 0.0,
       "frame": "projectile frame, LIGHT-PIECE system, post - pre closure p_par (A-6)",
-      "lab_mean_mev_c_per_removed_nucleon": -35.72760761180655,
-      "mean_mev_c_per_removed_nucleon": -27.56467988210179,
+      "lab_mean_mev_c_per_removed_nucleon": -38.91677368116905,
+      "mean_mev_c_per_removed_nucleon": -30.14477808676052,
       "n_events": 3000,
       "projectile": [
         8,
         16
       ],
       "reference_mev_c": -8.0,
-      "sd_mev_c_per_removed_nucleon": 83.14186147117573,
-      "se_mev_c_per_removed_nucleon": 1.5182088225845995,
+      "sd_mev_c_per_removed_nucleon": 87.65284927502255,
+      "se_mev_c_per_removed_nucleon": 1.6005815450758574,
       "target_element": "C"
     },
     {
       "e_per_u_mev": 150.0,
       "fragment_shift_proj_mev_c_max_abs": 0.0,
       "frame": "projectile frame, LIGHT-PIECE system, post - pre closure p_par (A-6)",
-      "lab_mean_mev_c_per_removed_nucleon": -74.15002280743391,
-      "mean_mev_c_per_removed_nucleon": -65.82574258801368,
+      "lab_mean_mev_c_per_removed_nucleon": -75.18278224707045,
+      "mean_mev_c_per_removed_nucleon": -66.90868888894988,
       "n_events": 530,
       "projectile": [
         2,
         4
       ],
       "reference_mev_c": -8.0,
-      "sd_mev_c_per_removed_nucleon": 120.24081068762342,
-      "se_mev_c_per_removed_nucleon": 5.227861334244497,
+      "sd_mev_c_per_removed_nucleon": 122.33727783734604,
+      "se_mev_c_per_removed_nucleon": 5.31901207988461,
       "target_element": "O"
     }
   ],
   "evt4_seed": 41,
   "note": "Synthetic table fixture; not a clinical claim.",
   "rows": "EVT-4 (report-only), CONS-6 rates (recorded)",
-  "src_ionmc_tree": "f8f536ecc79c41426f643ca3c7117da37be7e4df"
+  "src_ionmc_tree": "cbfc16880e62a1066f2eaf2202fc3dcea9e582e1"
 }

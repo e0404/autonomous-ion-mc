@@ -151,6 +151,17 @@ operator authorization of the retained failures, V3-008 I3 precedent), limitatio
 Under the A-6 integration rule the A-3 FAILs are retained as records of the superseded closure; no waiver is needed
 (decision 0047 A-6 outcome paragraph).
 
+### 7.2 Records regenerated under A-7 (2026-12-08)
+
+`evt5prime-attempt-1.json`, `evt7-attempt-1.json`, `evt4-cons6-record.json` and `species-support.json` were regenerated
+at the clean commit abeb50a3 by their committed generators after amendment A-7 (i)/(ii) changed `ion_build.py`,
+`ion_events.py`, `ion_tables.py`, `tally.py` and the stopping tables (decision 0047, A-7). The synthetic fixture table is
+now built by builder-5 (1000 MeV/u grids, exact end points, partition-feasibility exclusion), which moves the EVT-4
+closure-shift means and the CONS-6 redraw rates; `species-support.json` changed in the last floating-point digit only.
+`qual6-attempt-3.json` (bound to `ion_partition.py` / `ion_xs.py`) reproduces unchanged. The campaign-1 evidence
+(`seal-manifest.json`, summaries, TOPAS and grading records) is untouched and verified through the A-7(i)
+verification-only path. Not a clinical claim.
+
 ## 8. S7 evidence samples and S8a TOPAS reference records (2026-12-08)
 
 Aggregates only (REG-4); no bundle, partial or array is stored in Git.

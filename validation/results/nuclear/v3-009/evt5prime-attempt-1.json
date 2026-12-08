@@ -14,15 +14,15 @@
     "z": -59.862258557454666
   },
   "bound_sha256": {
-    "src/ionmc/nuclear/ion_build.py": "886c337e32e35e1dde0be753e96458896eee812963b626ea395fe1509d79fc1e",
-    "src/ionmc/nuclear/ion_events.py": "962b8041592c3ec16a08d976597daf183bb5e356d45621d8c2617ae9b9cf360e",
+    "src/ionmc/nuclear/ion_build.py": "643832af4aabf4b9b5af1a5374194d2b5fbf90190c8d967e0fca48bc7fa5a498",
+    "src/ionmc/nuclear/ion_events.py": "2ca801d11cbcc18724f8515f299a03ac48e58d203d9396393886c8d21cac236c",
     "src/ionmc/nuclear/ion_partition.py": "f4033ae5481e9eaa49e11bc0139a5814dfbd419159dfa9fedfa49bb5e9e26e38",
     "src/ionmc/nuclear/ion_rows.py": "1eca6e0846496a4730408481812498260ba3e15c97f87e6afce1bb667a3e74e8",
-    "src/ionmc/nuclear/ion_tables.py": "3cb8482f7dcf10d9f3e49e60841a73dc7715b51c7ca63c7f3742967874b1f23f",
+    "src/ionmc/nuclear/ion_tables.py": "b7b792056ca1dec2581707e46688d7396dcefe77c5abef2065512a82d459be2d",
     "src/ionmc/nuclear/ion_xs.py": "1454ca3286f3d2192416612320527b87e93791e874df16d29d32e9c7cc8bce47",
     "src/ionmc/physics/projectiles.py": "c2e9c12bd087b53ae7a56f123fac02504e2f31b716161d32ce050e518669f759",
     "src/ionmc/species.py": "42ba06ccca88933ee16799dd71f32de285ab893bea127ad76b51c29dc82e9e6c",
-    "src/ionmc/transport/tally.py": "ff80e603575b0a71b4d18cb4ca2be7b422f162b16f3e6efde20ac11514d6aa88",
+    "src/ionmc/transport/tally.py": "385614c2fab96b01e2e2c7b185163b7f2c2934215cec103a15aa0e268f372d4d",
     "validation/results/nuclear/v3-009/s3a_fixture.py": "636bdf136d0520751eac75fe846b28c433da98e358b2be361b1f449eb9c12503"
   },
   "c_gate": "ratio 1 +- 1 % (consistency check, gating)",
@@ -30,7 +30,7 @@
   "c_verdict": "PASS",
   "c_width_ratio_post_over_pre": 1.0000000000000002,
   "case": "forced 12C -> 11B + p on 16O, 300 MeV/u, synthetic table fixture; closure on the light-piece system",
-  "computed_at_head": "7c670e2b1ef9bc14f2967224e7fa589e65d5c0fe",
+  "computed_at_head": "abeb50a3e461ba8c3be03fcea5c55010b1e4bce5",
   "d_rates": {
     "bound": 0.0001,
     "partition_failure": 0,
@@ -42,5 +42,5 @@
   "note": "Not a clinical claim.",
   "row": "EVT-5' (A-6)",
   "seed": 51,
-  "src_ionmc_tree": "f8f536ecc79c41426f643ca3c7117da37be7e4df"
+  "src_ionmc_tree": "cbfc16880e62a1066f2eaf2202fc3dcea9e582e1"
 }

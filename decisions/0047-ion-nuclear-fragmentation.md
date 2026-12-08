@@ -1078,8 +1078,12 @@ id 2a609c61f9ee7ea6f29baa6a338ae5d41272132847694cfaf5a3f1feb8b69291) + `bethe-io
 MeV/u. The floor sweep passes for all ten frozen cases under v3 (minimum LS2 margin 1.55 at C 400 and O 250/300/400;
 ≥ 3.1 elsewhere; alpha 117–158); the mapping pin is unchanged; `CAPABILITIES_SHA256` is re-pinned d3f1e447 →
 d4e4b0c8… (the capability report names v3). The sealed campaign-1 manifest must reproduce byte-identically through
-the verification path (PENDING CONFIRMATION: `manifest --campaign 1` refuses a dirty tree, so the check runs
-at the clean A-7(i) commit and its outcome is recorded in the next Status entry).
+the verification path (CONFIRMED 2026-12-08 at the clean A-7(i) commit edbed470: every planned campaign-1 shard's
+effective-configuration digest and loaded table id recomputed through `validate(purpose="verify-sealed")`
+equal the signed shard records bound by `seal-manifest.json`, 45 of 45 shards, 27 distinct configurations,
+table ca653279…; log `telemetry/test-logs/20261208T104622Z-a7i-verify-sealed`; the `manifest --campaign 1`
+subcommand itself refuses any HEAD other than the evidence sha by design, so the check used the driver's
+own `_validate`/`build_config`/`eff_digest` functions from a read-only script).
 
 #### (ii) Partition feasibility: `partition_failure` (CONS-5 attribution of 2026-12-08, `validation/plans/v3-009/cons5-attribution.md`)
 
