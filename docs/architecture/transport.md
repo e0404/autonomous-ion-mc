@@ -27,9 +27,9 @@ lookup scoring). The models are described in [EM transport](../physics/em-transp
 | `ionmc.transport.channel_device` | packs a `ChannelPlan` and the water row into the `ChannelData` struct of the kernels |
 | `ionmc.transport.parity_channels` | A11-HR comparison of linear channel profiles (`t12_compare`), ratio z report, A15 partition comparison |
 | `ionmc.config` | `PhysicsOptions`, `RunOptions`, `DiagnosticsOptions`, `InfluenceOptions`, `SimulationConfig`, `validate()` returning `EffectiveConfig` |
-| `ionmc.influence` | `InfluenceMatrix` (exported as `ionmc.InfluenceMatrix`): canonical CSC matrix, threshold accounting, `plan_dose`, `plan_uncertainty` |
+| `ionmc.influence` | `InfluenceMatrix` (exported as `ionmc.InfluenceMatrix`): canonical CSC matrix, threshold accounting, `plan_dose`, `plan_uncertainty`; `SpeciesInfluence`: the 16 species-slice matrices plus the composite of an ion + nuclear run (schema 1.2) |
 | `ionmc.transport.alloc` | the instrumentable payload allocation point (`alloc_zeros`, `alloc_device_zeros`, `release`, `record_allocations`) |
-| `ionmc.simulation` | `Simulation` (with `influence_columns()`), `Result`, `ColumnSet`, `GridResult`, `EnergyBalance`, `TransportCounters`, `capabilities()` |
+| `ionmc.simulation` | `Simulation` (with `influence_columns()`), `Result`, `ColumnSet` (with `species`), `GridResult`, `EnergyBalance`, `TransportCounters`, `capabilities()` |
 | `ionmc.rng.philox` | Philox4x32-10 as a Warp function (`make_philox(real)`) and over Python integers, counter encoding |
 | `ionmc.physics.kinematics`, `ionmc.physics.em` | shared Warp functions: kinematics, energy loss, straggling, scattering power, rotation |
 | `ionmc.physics.scattering` | scattering length `X_S` (NumPy) |
@@ -261,11 +261,10 @@ Each rule raises before any transport and nothing is clamped or substituted (tes
 
 * the projectile is neither exactly the canonical proton nor one of the ions alpha, carbon12,
   oxygen16 (all fields; projectile fields are validated when a `Projectile` is built; deuteron,
-  triton and He-3 fail closed); an ion source with `nuclear=True`, with `e_cut_mev` other than its
+  triton and He-3 fail closed); an ion source with `nuclear=True` outside the ion + nuclear model (python backend, registered model `bethe-ionmc-v3` (decision 0047, A-7; an explicit `bethe-ionmc-v2` is refused); pencil edep, dose, fluence, LET (`let_t`, `let_d`, `let_d_eps`) and lookup tallies are accepted (S6a/S6b); the fluence spectrum stays refused, rule `ion-nuclear-spectrum-unsupported`), with `e_cut_mev` other than its
   default, or with an energy outside its domain (see "Ion sources"); a stopping source that returns a table for another projectile or
   material than requested (the complete `Material` definition must be identical: composition,
-  density, I and density-effect parameters); `nuclear=True` on a non-proton source or on a Warp
-  backend; unknown model names;
+  density, I and density-effect parameters); `nuclear=True` on a Warp backend; unknown model names;
 * `backend="python"` with `float32`; `warp-cuda` without a usable CUDA device (`BackendUnavailableError`, no
   fallback); `cpu_workers > 1` on `warp-cuda`, more workers than histories or more than 256;
   accumulators (one private copy per worker process) above `memory_budget_bytes`;
@@ -460,7 +459,7 @@ statuses are described in [stopping power](../physics/stopping-power.md).
 
 `PencilBeamSource` accepts the projectiles `PROTON`, `ALPHA` (4He), `CARBON12` and `OXYGEN16`;
 `ionmc.capabilities()["species_details"]` reports the matrix below (derived from the objects that
-enforce it). The ion models are electromagnetic only.
+enforce it). The ion stopping models are electromagnetic; nuclear interactions of an ion source are the separate ion + nuclear model (see "Nuclear interactions").
 
 | Species | Source energy domain [MeV/u] | Cutoff (default) |
 |---|---|---|
@@ -469,14 +468,20 @@ enforce it). The ion models are electromagnetic only.
 | carbon12 | 80 to 430 | `e_cut_ion_mev_per_u` x 12 = 24 MeV |
 | oxygen16 | 100 to 430 | `e_cut_ion_mev_per_u` x 16 = 32 MeV |
 
-* **Domain.** For an ion, `E0 / A` and `(E0 + 6 sigma_E) / A` must lie in the domain; otherwise
-  `validate()` raises `UnsupportedCombinationError`.
+* **Domain.** For an ion, `E0 / A` and `(E0 + 6 sigma_E) / A` must lie in the domain; for an
+  ion + nuclear run (`nuclear=True`) the whole interval `E0 +- 6 sigma_E` must lie inside it, i.e.
+  also `(E0 - 6 sigma_E) / A >= min` (pencil and every beamlet); otherwise `validate()` raises
+  `UnsupportedCombinationError`. `capabilities(nuclear=True)` reports the interval rule.
 * **Cutoff.** The ion cutoff is `e_cut_ion_mev_per_u * A` (default 2 MeV/u) in total kinetic energy,
   at least twice the table floor; `e_cut_mev` must stay at its default for an ion. Below the cutoff
   the remaining energy is deposited along the residual range (`continuous_residual_v1`, the ion
   default; see "End of range"), or locally with `end_of_range_model="point_v1"`.
-* **Nuclear interactions.** Protons only: an ion source with `nuclear=True` fails closed (nuclear
-  interactions, fragments and secondary ions are V3-009).
+* **Nuclear interactions.** Supported on the python backend only: a proton source (decision 0041) and, since
+  V3-009, an ion source with `nuclear=True` (ion + nuclear run: fragmentation and transported secondaries, registered
+  model `bethe-ionmc-v3`, decision 0047, schema 1.2). Of the tallies of an ion + nuclear run,
+  pencil edep, dose, fluence, LET and lookup are accepted (S6a/S6b: LET over every transported charged species, each step at the species' own water row; the LS/LS2/ES envelopes cover all species; the per-history python rows over N are counted in the memory check); the fluence spectrum stays refused (rule
+  `ion-nuclear-spectrum-unsupported`). Secondary protons and heavier Z = 1 secondaries are
+  transported with electromagnetic physics only.
 * **Multiple scattering.** The model is `differential_moliere`; for z >= 2 the ion's `f_dM` is
   obtained through the exact-Omega mapping of the ion state to a proton-equivalent state
   ([EM transport](../physics/em-transport.md)). The effective configuration records the status
@@ -504,12 +509,20 @@ enforce it). The ion models are electromagnetic only.
   `"bare_mixed"` are opt-in and recorded as requested and effective modes outside the table hash);
   NIST ASTAR serves alpha in water only; there is no NIST table for carbon12 and oxygen16.
 * **Tallies.** The scoring channels of decision 0040 are available for ions on the backends that implement them
-  (`CHANNEL_BACKENDS`); the producible species of an ion source is the source species at generation `primary`
-  only (another species or generation `secondary` fails closed).
+  (`CHANNEL_BACKENDS`). With `nuclear=False` the producible species of an ion source is the source species at
+  generation `primary` only (another species or generation `secondary` fails closed). With `nuclear=True` it is
+  `producible(projectile, nuclear=True)`: the primary and the secondaries of the table below (the report entry
+  `species_details[<source>]["tallies"]` lists them; `refused_quantities` lists the refused ones).
+* **Fragment secondaries.** Per source with `nuclear=True` (`capabilities(nuclear=True)["species_roles"]
+  ["secondary_by_source"]`, derived from `producible`; every one is transported in that mode, and `nuclear_local`
+  is the only pseudo-species, a species without a projectile): proton source: proton, deuteron; alpha: proton,
+  deuteron, triton, helium3; carbon12: proton, deuteron, triton, helium3, alpha, lithium6-9, beryllium7, 9-12,
+  boron10-12, carbon10 and carbon11; oxygen16: the same plus boron13, carbon12-14, nitrogen12-15 and oxygen13-15.
+  With `nuclear=False` no source lists a secondary.
 * **Species roles.** `capabilities()["species_roles"]` lists the primary source species and, per report mode,
-  the producible secondary species (`nuclear=True`: proton and deuteron from a proton source) and pseudo-species;
-  `unsupported_species` lists the transported registry species that are not a source (deuteron, triton,
-  helium3) with their status as a secondary in that mode (deuteron producible with `nuclear=True`). A test
+  the producible secondary species and pseudo-species (by the absence of a projectile, not by the static
+  `transported` flag); `unsupported_species` lists every registry species with a projectile that is not a source
+  with its status as a secondary in that mode (the sources that produce it with `nuclear=True`). A test
   checks that all sections agree for `nuclear` False and True.
 
 ## Nuclear interactions (decision 0041, python reference backend)
@@ -564,6 +577,24 @@ Nuclear interactions apply to primary protons only (decision 0041, approximation
   `00e8031d…`; B_L(250 MeV, water) = 2489 mm). `validate()` rejects before transport an unsupported
   element, E0 + 6 sigma_E > 250 MeV (at runtime every sampled source energy above 250 MeV is counted in `source_energy_out_of_range` and invalidates the result), a non-proton source, `nist-star`, any warp backend, and a missing,
   stale or mis-pinned table.
+* **Ion + nuclear LET quanta and path bound (V3-009 S6b-2).**
+  - *Per-species LS2 sub-accumulators.* A single quantum for the LS2 channel cannot serve the heaviest
+    `S_bar_max^2` and the lightest species' path at once. For an ion + nuclear run every LS2 channel is the exact
+    recombination of single (species, class) sub-accumulators: the primary (projectile, generation 0) with
+    `B_L,P = 1.25 mpb(E_hi)` and the secondary species `s` with `B_L,s = 1.25 min(N_s,max mpb_s, E_avail / S*_min)`,
+    each with the water-ramp `S_bar_max` of its own species and its own exponent `k_sigma`.
+  - *Exact recombination.* All quanta are powers of two: with `K = max k_sigma` the sum
+    `A = sum a_sigma 2^(K - k_sigma)` is an exact Python integer and the value is `A 2^-K`, converted once to
+    float64 (`recombine_ls2`). So the species partials sum to the total bitwise in integer space; every piece is
+    rounded once, at its sub-accumulator quantum.
+  - *Global floor unit.* The precision floor `2^-k <= 2^-16 u` is checked for every sub-accumulator with the global
+    unit `u = 1 mm S_ref^2` of the run (the minimum `S_ref` over the species), as for every other kind; the 0040
+    floor is not reinterpreted. Proton and nuclear-off ion runs keep the single quantum (bitwise unchanged).
+  - *Path-term rule v2.* `B_L = 1.25 (mpb(E_hi) + min(sum_s N_s,max mpb_s(T_max,s), E_avail / S*_min))`: the
+    secondary path obeys energy conservation, `sum l <= E_avail / S*_min`, where `S*_min` is the minimum linear
+    stopping power over every transported species, material (at rho_min) and energy in `[E_floor, T_max,s]`
+    (attained at bin ends: ln S is linear in ln E per bin). It is a checked assumption like `B_L` itself, with the
+    unchanged backstop `path_bound_exceeded`. Terms are recorded as `path_term:energy:*` in the tallies bounds.
 * **Declared approximations** (decision 0041, "Approximations and known limitations", with the numbers
   of its Outcome section for the table `00e8031d…`):
   - LA150 p+C is up to about -18 % below measurements at 100 MeV (227 mb against 245-275 mb); the p+O
@@ -701,7 +732,8 @@ the bundle in the [format reference](../results/format.md#schema-11-influence-bu
 | `ionmc.config.InfluenceOptions` | `grid`, `threshold_rel`, `group_size`, `persist_batches` |
 | `ionmc.InfluenceMatrix` | canonical CSC dose influence matrix with batch values, std, discarded accounting; `matvec`, `rmatvec`, `to_dense`, `plan_dose`, `plan_uncertainty`, `from_accumulation`, `from_dense` |
 | `Simulation.influence_columns(ids)` | diagnostic subset run returning a `ColumnSet` |
-| `ionmc.simulation.ColumnSet` | `beamlet_ids`, `offsets`, `influence`, `balances`, `counters`; not a `Result` |
+| `ionmc.influence.SpeciesInfluence` | `composite`, `slices` (16 `InfluenceMatrix`), `plan_dose`, `plan_uncertainty`, `plan_dose_by_species`, `from_loaded` |
+| `ionmc.simulation.ColumnSet` | `beamlet_ids`, `offsets`, `influence`, `balances`, `counters`, `species` (a `SpeciesInfluence` for an ion + nuclear set, else `None`); not a `Result` |
 
 Subset-column workflow: build the `Simulation` of the full beamlet configuration (so that validation, the device
 context and the offsets are those of the full run), call `influence_columns([3, 17])`, read `columns.influence`.

@@ -122,11 +122,27 @@ class _SyntheticNuclearTable:
 SYNTHETIC_NUCLEAR_ID = _SyntheticNuclearTable.table_id
 
 
+def _patch_synthetic_ion(monkeypatch: pytest.MonkeyPatch) -> None:
+    import importlib.util
+    import sys
+    from pathlib import Path
+
+    if "v3009_world" not in sys.modules:
+        p = Path(__file__).resolve().parent / "_v3_009_world.py"
+        spec = importlib.util.spec_from_file_location("v3009_world", p)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules["v3009_world"] = mod
+        spec.loader.exec_module(mod)
+    sys.modules["v3009_world"].get_world().patch(monkeypatch)
+
+
 def _patch_synthetic_nuclear(monkeypatch: pytest.MonkeyPatch) -> str:
     from ionmc.nuclear.tables import NuclearTable
 
     table = _SyntheticNuclearTable()
     monkeypatch.setattr(NuclearTable, "load", classmethod(lambda cls, cache_dir, tid: table))
+    _patch_synthetic_ion(monkeypatch)  # ion + nuclear cells (V3-009): the in-memory ion table
     return SYNTHETIC_NUCLEAR_ID
 
 
@@ -138,7 +154,9 @@ def _nuclear_boundary(monkeypatch: pytest.MonkeyPatch) -> str:
         tid = _nuclear_table_id_or_none()
         if tid is None:
             pytest.fail("a built nuclear table is required in the local-validation tier")
-        return _memoize_real_nuclear(monkeypatch, tid)
+        out = _memoize_real_nuclear(monkeypatch, tid)
+        _patch_synthetic_ion(monkeypatch)  # the ion table is the in-memory one in every tier
+        return out
     return _patch_synthetic_nuclear(monkeypatch)
 
 
@@ -416,12 +434,6 @@ RULES: list[tuple[str, str | None, Make, type[Exception]]] = [
         U,
     ),
     (
-        "ion-nuclear",
-        "nuclear=True is not available for the ion source",
-        lambda bad: _alpha(bad, physics={"nuclear": bad, "nuclear_table_id": "x" if bad else None}),
-        U,
-    ),
-    (
         "ion-e-cut-mev",
         "e_cut_mev applies to protons only",
         lambda bad: _alpha(bad, physics={"e_cut_mev": 3.0 if bad else 2.0}),
@@ -431,6 +443,12 @@ RULES: list[tuple[str, str | None, Make, type[Exception]]] = [
         "ion-energy-domain",
         "is outside the supported domain",
         lambda bad: _cfg(ALPHA, 100.0 if bad else 400.0, physics={"multiple_scattering": False}),
+        U,
+    ),
+    (  # [2026-12-05, V3-009 S7a: nuclear_control refusals]
+        "nuclear-control-ion-nuclear-only",
+        "is a diagnostic of an ion",
+        lambda bad: _cfg(physics={"nuclear_control": "zero_widths" if bad else "none"}),
         U,
     ),
     (
@@ -690,7 +708,10 @@ def test_cap1c_checklist_covers_every_validate_raise_site_in_source_order() -> N
     listed = [(rid, needle) for rid, needle, _, _ in RULES if needle is not None]
     n_raise = sum(1 for s in sites if s.startswith("raise"))
     print("CAP-1c validate sites", len(sites), "(raise sites:", n_raise, ") checklist", len(RULES))
-    assert n_raise == 28 and len(sites) == 31  # a new rule must be added to the checklist
+    assert (
+        n_raise == 28 and len(sites) == 31
+    )  # [2026-12-05, V3-009 S7a: nuclear_control refusals; was 27 / 30]
+    # a new rule must be added to the checklist
     assert len(listed) == len(sites)
     for (rid, needle), site in zip(listed, sites, strict=True):
         assert needle in site, (rid, needle, site[:80])
@@ -850,6 +871,9 @@ def test_cap3a_every_row_class_and_rule_is_exercised_and_recorded() -> None:
         assert contract.reconcile(cfg, validate(cfg)) == contract.reconcile(rq, eff)
     rq, eff = _summary_of(cfgs[0])
     _seen(*_nuclear_surgery(rq, eff), seen, ptrs)
+    # the ion + nuclear default-id derivation is exercised by test_v3_009_ion_transport.py and the
+    # CAP-1 ion sweep of test_v3_009_contract.py (it needs the in-memory ion table)
+    seen.add(("stopping-model", "derived", "ion-nuclear-v3-default"))
     table = {(r.id, c, rule) for r in contract.RECONCILIATION_TABLE for c, rule in r.outcomes}
     print("CAP-3a rows", len(contract.RECONCILIATION_TABLE), "outcomes", len(table))
     assert len(contract.RECONCILIATION_TABLE) == 24
@@ -1383,3 +1407,93 @@ def test_ls_memo_returns_bit_identical_private_copies() -> None:
     one = memo(np.array([6.0]), beta)  # unequal shapes: broadcast by the uncached function
     assert np.array_equal(one, lindhard_sorensen.delta_l_ls(6.0, beta))
     assert memo.misses == 3 and len(memo._values) == 2  # the bypass is neither hit nor miss
+
+
+def test_cap3d_ion_nuclear_lower_window_uses_e0_minus_6_sigma() -> None:
+    """Ion + nuclear: the whole interval E0 +- 6 sigma_E lies inside the declared window, the lower
+    end included (pencil and every beamlet). Accepted means: the domain rule does not fire (the
+    config then proceeds to the nuclear-table rule, which needs registered data)."""
+    from test_v3_007_beamlets import bl
+    from test_v3_007_beamlets import cfg as bcfg
+
+    lo_u, _hi = config.ION_DOMAIN_MEV_PER_U["carbon12"]
+    a = CARBON12.a
+    sigma = 10.0
+    at_bound = a * lo_u + 6.0 * sigma  # E0 - 6 sigma_E exactly at the lower end
+    nuc = {"nuclear": True, "multiple_scattering": False}
+    domain = "is outside the supported domain"
+
+    def refused_by_domain(c: SimulationConfig) -> bool:
+        try:
+            validate(c)
+        except UnsupportedCombinationError as err:
+            return domain in str(err)
+        return False
+
+    for nuclear in (True, False):
+        ph = nuc if nuclear else {"multiple_scattering": False}
+        below = _cfg(CARBON12, at_bound - 0.5, sigma, physics=ph)
+        # E0 itself is inside the window; only E0 - 6 sigma_E is below it
+        assert at_bound - 0.5 >= a * lo_u
+        assert refused_by_domain(below) is nuclear  # the non-nuclear rule is unchanged
+        assert not refused_by_domain(_cfg(CARBON12, at_bound, sigma, physics=ph))
+        assert not refused_by_domain(_cfg(CARBON12, a * lo_u, 0.0, physics=ph))  # zero spread
+        beam_bad = bcfg(
+            (bl(e=at_bound), bl(2.0, e=at_bound - 0.5, energy_sigma_mev=sigma)),
+            projectile=CARBON12, physics=ph,
+        )  # fmt: skip
+        beam_ok = bcfg(
+            (bl(e=at_bound, energy_sigma_mev=sigma), bl(2.0, e=at_bound + 3.0,
+                                                         energy_sigma_mev=sigma)),
+            projectile=CARBON12, physics=ph,
+        )  # fmt: skip
+        assert refused_by_domain(beam_bad) is nuclear
+        assert not refused_by_domain(beam_ok)
+
+
+def test_cap3e_capability_report_states_the_mode_aware_energy_window_rule() -> None:
+    plain = capabilities()["species_details"]
+    nuc = capabilities(nuclear=True)["species_details"]
+    for name, (lo_u, hi_u) in config.ION_DOMAIN_MEV_PER_U.items():
+        for rep in (plain, nuc):
+            d = rep[name]["energy_domain"]
+            assert (d["min"], d["max"]) == (lo_u, hi_u)
+        assert "E0 - 6 sigma_E" not in plain[name]["energy_domain"]["rule"]
+        rule = nuc[name]["energy_domain"]["rule"]
+        assert "(E0 - 6 sigma_E)/A" in rule and "E0 +- 6 sigma_E" in rule
+    # the proton entry does not depend on the mode
+    assert plain["proton"]["energy_domain"] == nuc["proton"]["energy_domain"]
+
+
+def test_docs_and_capability_report_state_the_ion_nuclear_lower_envelope() -> None:
+    """[2026-12-06] docs/architecture/transport.md (Domain bullet) and
+    ``capabilities(nuclear=True)`` state the same rule: the whole interval E0 +- 6 sigma_E lies
+    inside the domain."""
+    from ionmc.simulation import capabilities
+
+    root = Path(__file__).resolve().parents[2]
+    text = " ".join((root / "docs/architecture/transport.md").read_text().split())
+    assert "(E0 - 6 sigma_E) / A >= min" in text
+    assert "whole interval" in text
+    report = json.dumps(capabilities(nuclear=True), sort_keys=True)
+    assert "(E0 - 6 sigma_E)/A" in report
+
+
+def test_let_floor_note_states_that_the_frozen_cases_pass() -> None:
+    """[2026-12-06] the ion + nuclear conditional note is the current support statement (S6b-2):
+    the ten frozen cases pass; it is built from one set of constants in ionmc.simulation."""
+    from ionmc import simulation as sim
+
+    note = sim.capabilities(nuclear=True)["species_details"]["carbon12"]["tallies"]["conditional"][
+        "note"
+    ]
+    assert "currently hit" not in note and "hit the floor" not in note and "hit" not in note
+    assert "all 10 frozen cases" in note and "pass it" in note and "still refused" in note
+    assert "N = 3000, B = 10" in note and sim.LET_FLOOR_FROZEN_TABLE[:8] in note
+    for _name, energies in sim.LET_FLOOR_FROZEN_CASES:
+        assert "/".join(f"{e:g}" for e in energies) in note
+    assert note == sim._let_floor_note()
+    from test_v3_009_let import FROZEN_CASES, REAL_TABLE_ID  # the let test's own frozen list
+
+    assert {(n, e) for n, es in sim.LET_FLOOR_FROZEN_CASES for e in es} == set(FROZEN_CASES)
+    assert sim.LET_FLOOR_FROZEN_TABLE == REAL_TABLE_ID

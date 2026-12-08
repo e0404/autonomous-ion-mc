@@ -122,7 +122,8 @@ Fail-closed rules (an `UnsupportedCombinationError` before any transport, exit c
 - beamlets with `cpu_workers` above 1 (one process only);
 - mixed projectiles, and an `n_histories` of a beamlet that is not a multiple of `n_batches`;
 - beamlets together with `nuclear = true` on a Warp backend (that combination is refused until V3-005B; the python
-  backend supports nuclear interactions for beamlets);
+  backend supports nuclear interactions for beamlets, including ion + nuclear beamlet runs, which are persisted as schema 1.2
+  with 16 species-slice influence matrices);
 - influence together with any diagnostic (`track_end_positions`, `escape_records`, `trace_histories`);
 - an explicit `group_size` outside [1, J] or above the allocation bound below, and a derived G that does not fit even
   at G = 1.
@@ -135,9 +136,10 @@ balances, and no matrix).
 For a beamlet run, `[run] memory_budget_bytes` bounds the **accumulator payload** of the run, which is exactly these
 arrays and nothing else:
 
-1. the grid accumulators of all scoring grids, 8 bytes times `n_batches` times the voxels;
+1. the grid accumulators of all scoring grids, 8 bytes times `n_batches` times the voxels, times 17 planes for an
+   ion + nuclear run (the composite and 16 species slices: 8 B S 17);
 2. the influence accumulators, 8 bytes times G times `n_batches` times the influence-grid voxels (on the device for
-   Warp, on the host for python);
+   Warp, on the host for python), times 16 slices for an ion + nuclear run (8 G B V_inf 16);
 3. the per-history tally rows (8 bytes per float64 element) and counter rows (4 bytes per int32 element) held at one
    time: one launch chunk on the Warp backends, the whole history range on python;
 4. on warp-cuda only, the host copies of the current chunk's rows and of the current group's influence accumulators
@@ -148,6 +150,15 @@ allocation, naming the budget and the estimate at G = 1. The per-beamlet arrays 
 chunk size, because the accumulation is in integers. The same estimate function is used by `validate` and by the
 memory audit (row MEM-1). Pencil configurations keep the earlier check (`B` times the voxels times 8 bytes times
 `cpu_workers`).
+
+**Ion + nuclear pencil runs with LET tallies (V3-009 S6b-2).** The per-batch accumulators of a pencil run also hold
+the LS2 channels (numerators of `let_d`) as single-species sub-accumulators, one int64 column block per (species,
+class) key (about 18 for 12C and 31 for 16O), and each sub-accumulator has its own residual column in the
+per-history rows of the reference driver. `compile_channels` counts all of them in `memory_bytes` and in the
+per-history rows, so the budget check refuses before any allocation (twin test: the old budget and the new budget
+minus one are refused, the new one is accepted). The persisted bundle holds the raw sub-accumulators as int64
+arrays `batch_sub_NN` of the quantity (with `persist_batches`). `allocation_estimate` is the beamlet estimate and
+has no channel term (beamlet runs accept no scoring tallies).
 
 The rule **does not bound**: the geometry, tables, grid descriptors, the per-beamlet parameter and offset arrays and
 dummy arrays; the end-state arrays of the python path and the end-phase copies of the Warp path; reduction temporaries;
@@ -238,13 +249,19 @@ At least one grid; the number of grids is limited. Grid arrays are written in C 
 
 `nuclear` has no default and `stopping_model` is required: a missing `stopping_model` is a
 `ConfigError` naming `physics.stopping_model`. Possible model ids: `bethe-ionmc-v1`,
-`bethe-ionmc-v1+ls-eff`, `bethe-ionmc-v1+ls-bare_mixed`, `nist-pstar-astar-water-2005` and
-`icru90-water-v1` (the tabulated ones need their cached datasets, see the [workflow](../workflow.md)).
+`bethe-ionmc-v1+ls-eff`, `bethe-ionmc-v1+ls-bare_mixed`, `bethe-ionmc-v2`, `bethe-ionmc-v3`,
+`nist-pstar-astar-water-2005` and `icru90-water-v1` (the tabulated ones need their cached datasets,
+see the [workflow](../workflow.md)). An explicit `bethe-ionmc-v2` is accepted for ion sources without
+nuclear but refused with ion + nuclear (it ends at 500 MeV/u, below the fragment domain; decision
+0047 amendment A-7); `bethe-ionmc-v3` (the v2 numerics, every species to 1000 MeV/u) is accepted with
+or without nuclear; the default id `bethe-ionmc-v1` resolves to `bethe-ionmc-v3` for ion + nuclear
+runs (derived, rule "ion-nuclear-v3-default"); the LS variants, `icru90-water-v1` and
+`nist-pstar-astar-water-2005` are refused with ion + nuclear.
 A user stopping object exists only in the API.
 
 | Key | Type | Required | Default | Meaning |
 |---|---|---|---|---|
-| `nuclear` | bool | yes | | nuclear interactions (proton source and python backend only) |
+| `nuclear` | bool | yes | | nuclear interactions (python backend only; ion sources need `bethe-ionmc-v3` or the default id, which resolves to it) |
 | `stopping_model` | string | yes | | registered stopping model id |
 | `straggling` | bool | no | true | energy-loss straggling |
 | `straggling_model` | string | no | bohr_gamma_v1 | straggling model (`bohr_gamma_v1` or `bohr_gauss_clamped_gamma_v1`) |
@@ -261,6 +278,7 @@ A user stopping object exists only in the API.
 | `e_cut_deuteron_mev` | float | no | 4.0 | deuteron cutoff for nuclear runs, MeV |
 | `nuclear_table_id` | string | no | none | nuclear table id (needed with `nuclear = true`) |
 | `e_cut_ion_mev_per_u` | float | no | 2.0 | cutoff of an ion source, MeV per nucleon |
+| `nuclear_control` | string | no | none | diagnostic-only control of an ion + nuclear run (V3-009 S7a): `none`, `sigma_r_x1p10`, `fragments_local`, `zero_widths` or `partial_zpm1_x1p5`; never a default, refused otherwise |
 | `mcs_mapping_eval` | string | no | table | evaluation of the ion scattering mapping (`table` or `root`) |
 | `end_of_range_model` | string | no | default | `default`, `point_v1` or `continuous_residual_v1` (ions only) |
 
@@ -302,6 +320,10 @@ A user stopping object exists only in the API.
 | `let_medium` | string | no | water | only `water` is supported |
 | `dose_reference` | string | no | medium | only `medium` is supported |
 
+Ion + nuclear runs (schema 1.2): the species dose and energy of every scoring grid (16 slices on the species axis)
+are always on and need no `[[tallies]]` entry; pencil edep, dose, fluence, LET (`let_t`, `let_d`, `let_d_eps`) and lookup tallies are accepted for ion + nuclear runs (S6a/S6b); lookup tables may use Z keys (`Z=6`, expanded before transport); the fluence spectrum is refused (rule `ion-nuclear-spectrum-unsupported`); an influence matrix of an ion + nuclear beamlet run is persisted (the composite and 16
+species slices).
+
 ## [[lookups]]
 
 User lookup tables are referenced by file, never embedded in the bundle.
@@ -310,6 +332,8 @@ User lookup tables are referenced by file, never embedded in the bundle.
 |---|---|---|---|
 | `file` | string | yes | JSON table file; a relative path resolves against the directory of the config file |
 | `sha256` | string | yes | sha256 of the file, mandatory |
+
+A species key of the table file may be a Z key (`Z=6`): it is expanded when the file is loaded to every species the run can produce from the source with that charge, the table holds the expanded per-species values, and the record `LookupTable.z_key_expansion` (`{"Z=6": [species...]}`) is derived from the file on every load and never written to the configuration [2026-12-02, V3-009 S6b-1].
 
 ## [output]
 
@@ -348,7 +372,7 @@ The table is `ionmc.contract.RECONCILIATION_TABLE`; each run records the outcome
 | `geometry-box` | `geometry` | derived `box-to-voxel` |
 | `geometry-voxel` | `geometry` | equal `equal` |
 | `scoring` | `scoring` | equal `equal` |
-| `stopping-model` | `physics.stopping_model`, `physics.stopping` | equal `equal`; derived `ls-variant-z1-default`; derived `user-object-id` |
+| `stopping-model` | `physics.stopping_model`, `physics.stopping` | equal `equal`; derived `ls-variant-z1-default`; derived `user-object-id`; derived `ion-nuclear-v3-default` (requested default id `bethe-ionmc-v1`, effective `bethe-ionmc-v3`, only for an ion + nuclear run) |
 | `stopping-identity` | `physics.nuclear`, `tallies` | derived `deuteron-and-water-row` |
 | `ls` | `physics.stopping.options.ls` | derived `ls-z1-off`; equal `equal` |
 | `physics-flags` | `physics.nuclear`, `physics.straggling`, `physics.multiple_scattering`, `physics.delta_electrons` | equal `equal` |
@@ -377,5 +401,9 @@ A feature that was requested but has no effective implementation object (tallies
 nuclear without a nuclear setup, lookups without lookup channels, multiple scattering without a scattering
 model, straggling without a straggling model) is refused. `ionmc capabilities` prints the declared
 capability matrix; what a configuration outside it does is described in the [workflow](../workflow.md).
+
+### Diagnostic nuclear controls (V3-009 S7a)
+
+`physics.nuclear_control` (default `none`) names one diagnostic-only perturbation of the ion + nuclear model for the negative-control rows of the V3-009 validation plan: `sigma_r_x1p10`, `fragments_local`, `zero_widths` or `partial_zpm1_x1p5` (rules in `ionmc.nuclear_controls`). It is never a default, is refused unless the run is an ion (Z >= 2) + nuclear run on the python backend, and is recorded in `effective.nuclear.nuclear_control`.
 
 Not a clinical claim.

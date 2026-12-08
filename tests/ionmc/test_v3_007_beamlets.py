@@ -1046,7 +1046,7 @@ ALLOWLIST: dict[Event, tuple[str, int]] = {
         ENV,
         3,
     ),  # 3 occurrences; _source_members / envelope helpers
-    ("config.py", "validate", _PROJ): (ENV, 18),  # 18 occurrences
+    ("config.py", "validate", _PROJ): (ENV, 21),  # 21 occurrences (V3-009 S3b: +3 projectile)
     ("config.py", "validate", "unit_direction"): (PER, 1),  # None with status for a set
     ("configio.py", "to_dict", "<alias-passed>"): (PER, 2),  # 2 occurrences
     ("configio.py", "to_dict", "beamlets"): (PER, 1),
@@ -1084,7 +1084,7 @@ ALLOWLIST: dict[Event, tuple[str, int]] = {
     ("results.py", "build_document", "<root>:cfg.source"): (PER, 3),
     ("results.py", "build_document", "<bare>"): (PER, 2),
     ("results.py", "build_document", "beamlets"): (PER, 1),
-    ("transport/reference.py", "_Reference.__init__", _PROJ): (ENV, 4),  # 4 occurrences
+    ("transport/reference.py", "_Reference.__init__", _PROJ): (ENV, 6),  # V3-009 S3b: +2
     # V3-007 S2: the beamlet-set handle (offsets, directions) and the per-beamlet sampling reads
     ("transport/reference.py", "_Reference.__init__", "<alias-passed>"): (PER, 3),  # 3 occurrences
     # object-field provenance (S2 fix 1): `self.beamlet_set = src0 ...` stores the set; readers of
@@ -1160,7 +1160,21 @@ ALLOWLIST: dict[Event, tuple[str, int]] = {
     ("config.py", "effective_e_cut_mev", "<root>:config.source"): (ENV, 1),
     ("config.py", "effective_end_of_range_model", "<root>:config.source"): (ENV, 1),
     ("config.py", "validate", "<bare>"): (ENV, 1),
-    ("config.py", "validate", "<root>:config.source"): (ENV, 1),
+    ("config.py", "validate", "<root>:config.source"): (ENV, 2),  # V3-009 S3b: +1 projectile read
+    # V3-009 S3b (ion + nuclear setup): the projectile species only (common to every beamlet; the
+    # source energy enters through the envelope helper ``_source_e_hi``, never read per beamlet)
+    ("config.py", "_ion_nuclear_setup_checks", "<bare>"): (ENV, 1),
+    ("config.py", "_ion_nuclear_setup_checks", "<root>:config.source"): (ENV, 1),
+    ("config.py", "_ion_nuclear_setup_checks", _PROJ): (ENV, 5),
+    # V3-009 A-7(i) ``_check_purpose``: the existing config.source section, projectile species only
+    # (the same for pencil and set; no beamlet-level source value is read)
+    ("config.py", "_check_purpose", "<root>:config.source"): (ENV, 1),
+    ("config.py", "_check_purpose", _PROJ): (ENV, 1),
+    ("config.py", "_ion_nuclear_tables", "<bare>"): (ENV, 1),
+    ("config.py", "_ion_nuclear_tables", "<root>:config.source"): (ENV, 1),
+    ("config.py", "_ion_nuclear_tables", _PROJ): (ENV, 4),
+    ("transport/reference.py", "_Reference._load_mapping", "<bare>"): (ENV, 1),  # _source_e_hi
+    ("transport/reference.py", "_Reference._load_mapping", "<root>:self.cfg.source"): (ENV, 1),
     ("configio.py", "InputManifest.__post_init__", "<bare>"): (NOT, 3),  # 3 occurrences
     ("configio.py", "InputManifest.__post_init__", "<root>:self.source"): (NOT, 3),  # 3 occurrences
     ("configio.py", "InputManifest.to_dict", "<bare>"): (NOT, 1),
@@ -1170,7 +1184,10 @@ ALLOWLIST: dict[Event, tuple[str, int]] = {
     ("configio.py", "to_dict", "<root>:config.source"): (PER, 1),
     # V3-007 S6a: the spot-file manifest entry binds the canonical beamlet table (per-beamlet)
     ("configio.py", "InputManifest.verify", "<bare>"): (PER, 2),  # 2 occurrences
-    ("configio.py", "InputManifest.verify", "<root>:config.source"): (PER, 2),  # 2 occurrences
+    ("configio.py", "InputManifest.verify", "<root>:config.source"): (PER, 3),  # 3 occurrences
+    # [2026-12-02, V3-009 S6b-1: 1 new reader, all envelope]: the Z-key expansion set of a reloaded
+    # lookup file reads the projectile species only (common to every beamlet of a set)
+    ("configio.py", "InputManifest.verify", _PROJ): (ENV, 1),
     ("configio.py", "load_toml_full", "<bare>"): (PER, 2),  # 2 occurrences
     ("configio.py", "load_toml_full", "<root>:config.source"): (PER, 2),  # 2 occurrences
     ("configio.py", "spots_items", "<param>:spots_items.source"): (PER, 1),
@@ -1207,8 +1224,8 @@ ALLOWLIST: dict[Event, tuple[str, int]] = {
     ("results.py", "_material_def", "<root>:m.source"): (NOT, 1),
     ("transport/reference.py", "_Reference.__init__", "<root>:cfg.source"): (
         ENV,
-        5,
-    ),  # 5 occurrences (4 projectile reads + the beamlet-set handle)
+        7,
+    ),  # 7 occurrences (6 projectile reads + the beamlet-set handle; V3-009 S3b: +2 projectile)
     ("transport/reference.py", "_Reference._source_parameters", "<root>:self.cfg.source"): (PER, 1),
     ("transport/warp_driver.py", "WarpContext.__init__", "<root>:cfg.source"): (ENV, 1),
     ("transport/warp_driver.py", "WarpContext._control", "<bare>"): (PER, 1),
@@ -1272,7 +1289,7 @@ ALLOWLIST: dict[Event, tuple[str, int]] = {
     ("physics/stopping_models.py", "_bethe_exact", "options"): (NOT, 2),
     # propagated callee _bethe_options (physics/stopping_models.py)
     ("physics/stopping_models.py", "_bethe_options", "<param>:_bethe_options.source"): (NOT, 1),
-    ("physics/stopping_models.py", "_bethe_options", "name"): (NOT, 1),
+    ("physics/stopping_models.py", "_bethe_options", "name"): (NOT, 2),  # +1: v3 grid rule
     ("physics/stopping_models.py", "_bethe_options", "options"): (NOT, 1),
     ("physics/stopping_models.py", "_bethe_options", "points_per_decade"): (NOT, 1),
     # propagated callee _bethe_spec (physics/stopping_models.py)
@@ -1345,7 +1362,10 @@ def test_beam2_audit_inventory_equals_the_allowlist() -> None:
 def test_beam2_inventory_size_is_pinned() -> None:
     """Decision 0046 quotes the inventory size (occurrences counted per key)."""
     got = (len(ALLOWLIST), sum(n for _c, n in ALLOWLIST.values()))
-    assert got == (238, 371)  # S6b: Simulation.influence_columns (beamlet columns)
+    # S6b: Simulation.influence_columns (beamlet columns)
+    # [2026-12-02, V3-009 S6b-1: 1 new reader (+2 occurrences), all envelope]
+    # [2026-12-08, V3-009 A-7(iii): _check_purpose (2 keys) + the 2nd `name` read (+1 occurrence)]
+    assert got == (249, 399)
 
 
 def test_beam2_a_duplicate_occurrence_in_the_repository_fails_naming_the_scope() -> None:

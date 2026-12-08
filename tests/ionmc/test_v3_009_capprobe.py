@@ -1,0 +1,957 @@
+"""V3-009 A-7(iii) cap probe: exact-cap override, choice rule, seed plan, readiness gate, binding.
+
+Pure python (no transport run); the probe itself is a host job.  Not a clinical claim."""
+
+from __future__ import annotations
+
+import importlib.util
+import sys
+from pathlib import Path
+
+import pytest
+
+_P = Path(__file__).resolve().parents[2] / "validation/scripts/nuclear/v3009_driver.py"
+if "v3009_driver_capprobe" in sys.modules:
+    D = sys.modules["v3009_driver_capprobe"]
+else:
+    _s = importlib.util.spec_from_file_location("v3009_driver_capprobe", _P)
+    assert _s is not None and _s.loader is not None
+    D = importlib.util.module_from_spec(_s)
+    sys.modules["v3009_driver_capprobe"] = D
+    _s.loader.exec_module(D)
+
+
+def test_probe_override_refused_outside_capprobe() -> None:
+    from ionmc.transport import reference
+
+    with pytest.raises(SystemExit, match="capprobe"), D.forced_cap_override(6):
+        pass
+    # the engine carries the candidate cap; the sealed campaign-1 records are cap 3 (override)
+    assert reference.ION_GENERATION_CAP == 6 and D.FROZEN_GENERATION_CAP == 3
+    assert D.CAMPAIGN == 2
+    with pytest.raises(SystemExit, match="capprobe"), D.forced_cap_override(3):
+        pass  # the cap-3 override is refused on every campaign-2 path
+
+
+def test_run_shard_refuses_a_nonfrozen_cap(monkeypatch: pytest.MonkeyPatch) -> None:
+    from ionmc.transport import reference
+
+    monkeypatch.setattr(D, "A7_FROZEN_CAP", 3)
+    assert reference.ION_GENERATION_CAP == 6
+    with pytest.raises(SystemExit, match="frozen"):
+        D.run_shard({})
+
+
+def test_override_sets_the_requested_candidate_and_restores(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ionmc.transport import reference
+
+    monkeypatch.setattr(D, "_CAPPROBE_ACTIVE", True)
+    for cap in D.CAPPROBE_CHOICES:
+        with D.forced_cap_override(cap):
+            assert reference.ION_GENERATION_CAP == cap
+        assert reference.ION_GENERATION_CAP == 6
+
+
+def test_candidates_and_bound() -> None:
+    from ionmc.transport.run import CONS5_BOUNDS
+
+    assert D.CAPPROBE_CHOICES == (6,)
+    assert D.CAPPROBE_BOUND == CONS5_BOUNDS["generation_cap_overflow"] == 1e-3
+    assert D.CAPPROBE_POINT_MARGIN == 5e-4
+    assert not hasattr(D, "CAPPROBE_CLT_Z")
+
+
+def _hist(n: int, **counts: int) -> dict[int, int]:
+    """``_hist(10_000, c1=3, c2=1)``: 3 histories with one overflow, 1 with two, the rest 0."""
+    h = {int(k[1:]): v for k, v in counts.items()}
+    h[0] = n - sum(h.values())
+    return dict(sorted(h.items()))
+
+
+def _cases(h6: list[dict[int, int]]) -> dict:
+    return {6: {f"case{i}": h for i, h in enumerate(h6)}}
+
+
+def test_hist_stats_multiplicity_greater_than_one() -> None:
+    import math
+
+    st = D.hist_stats(_hist(10_000, c1=3, c2=2, c4=1))  # total 3 + 4 + 4 = 11
+    assert st["n"] == 10_000 and st["total"] == 11 and st["max_count"] == 4
+    assert st["mean"] == 11 / 10_000
+    m = 11 / 10_000
+    var = ((10_000 - 6) * m**2 + 3 * (1 - m) ** 2 + 2 * (2 - m) ** 2 + (4 - m) ** 2) / 9_999
+    assert st["sample_sd"] == pytest.approx(math.sqrt(var), rel=1e-12)
+    assert st["n_affected"] == 6 and "clt_upper95" not in st
+    assert st["p_any_upper95"] == pytest.approx(D.binom_upper(6, 10_000))
+    assert st["m_times_p_upper"] == pytest.approx(4 * st["p_any_upper95"])
+    z = D.hist_stats(_hist(10_000))  # all-zero: the exact bound is 1 - 0.05**(1/n)
+    assert z["n_affected"] == 0 and z["max_count"] == 0
+    assert z["p_any_upper95"] == pytest.approx(1 - 0.05 ** (1 / 10_000), rel=1e-6)
+
+
+def test_choice_rule_all_zero_and_small_mean_meet() -> None:
+    ch = D.capprobe_choice(_cases([_hist(10_000), _hist(10_000, c1=2)]))
+    assert ch["n_cap"] == 6 and not ch["stop"] and ch["by_cap"]["6"]["meets_bound"]
+    assert ch["by_cap"]["6"]["cases"]["case0"]["histogram"] == {"0": 10_000}
+    assert ch["coverage_claim"] is None and ch["rule"] == D.CAPPROBE_RULE
+    assert "clt" not in str(ch).lower()
+
+
+def test_choice_rule_margin_exceeded_stops() -> None:
+    h = _hist(100_000, c1=60)  # mean 6e-4 > 5e-4
+    ch = D.capprobe_choice(_cases([_hist(100_000), h]))
+    assert ch["stop"] and ch["n_cap"] is None
+    assert ch["by_cap"]["6"]["cases"]["case1"]["meets_point"] is False
+
+
+def test_choice_rule_counts_multiplicity_in_the_mean() -> None:
+    # 3 histories with 2 overflows each + 1 with 4: mean 1e-3 at N = 1e4 > 5e-4 (not 4e-4)
+    ch = D.capprobe_choice(_cases([_hist(10_000, c2=3, c4=1)]))
+    assert ch["stop"] and ch["by_cap"]["6"]["cases"]["case0"]["mean"] == 10 / 10_000
+    # one history with 4 overflows: mean 4e-4 meets the margin (no tail penalty: a margin rule)
+    assert D.capprobe_choice(_cases([_hist(10_000, c4=1)]))["n_cap"] == 6
+
+
+def test_choice_rule_refuses_small_n() -> None:
+    with pytest.raises(SystemExit, match="n = 9999"):
+        D.capprobe_choice(_cases([_hist(9_999)]))
+
+
+def test_choice_rule_stop_when_both_fail() -> None:
+    ch = D.capprobe_choice(_cases([_hist(10_000, c1=60, c2=10), _hist(10_000)]))
+    assert ch["n_cap"] is None and ch["stop"] is True
+
+
+def test_sizing_is_deterministic_and_picks_the_smallest_n() -> None:
+    hists = {"case0": _hist(10_000), "case1": _hist(10_000, c1=1)}
+    a, b = D.capprobe_sizing(hists), D.capprobe_sizing(hists)
+    assert a == b and a["generator_seed"] == 20901300 and a["replicates"] == 2000
+    assert set(a["failure_probability"]) == {"3000", "5000", "10000", "20000"}
+    assert a["kind"] == "projection" and "Monte-Carlo error p_fail_se" in a["caveats"]
+    assert a["failure_probability"]["3000"]["case0"] == {"p_fail": 0.0, "p_fail_se": 0.0}
+    p = a["failure_probability"]["10000"]["case1"]
+    assert p["p_fail_se"] == pytest.approx((p["p_fail"] * (1 - p["p_fail"]) / 2000) ** 0.5)
+    # one overflow in 1e4 histories: P(sum > 1e-3 N) is the P(at least N/1000 + 1 events): small
+    assert a["n_per_unit"] == 3000
+    bad = D.capprobe_sizing({"case0": _hist(10_000, c1=40)})  # mean 4e-3 > 1e-3: always fails
+    assert bad["n_per_unit"] is None
+    assert all(v["case0"]["p_fail"] > 0.9 for v in bad["failure_probability"].values())
+
+
+def test_seed_plan_row13_layout_and_ledger() -> None:
+    from tests.ionmc import test_v3_009_seed_families as SF
+
+    plan = D.capprobe_plan()
+    cases = [c[0] for c in D.CAPPROBE_CASES]
+    assert cases == [*range(1, 14), *range(16, 22)]
+    for p in plan:
+        i = cases.index(p["case"])
+        assert p["k"] == 20 + i + 20 * p["shard"] and p["shard"] in range(4)
+        assert p["seed"] == 20901300 + p["k"]
+        assert p["n"] == 2500 and p["batches"] == 50 and p["control"] == "none" and p["nuclear"]
+    assert len(plan) == 19 * 4 and {p["shard"] for p in plan} == {0, 1, 2, 3}
+    assert D.CAPPROBE_SHARDS * D.CAPPROBE_N_SHARD == D.CAPPROBE_N == 10_000
+    assert {p["cap"] for p in plan} == {6}
+    assert {p["case"] for p in plan if p["thin"]} == {11, 12, 13, 19, 20, 21}
+    led = D.capprobe_ledger()
+    assert len(led["entries"]) == 76
+    seeds = [e["seed"] for e in led["entries"]]
+    assert len(seeds) == len(set(seeds))
+    assert max(e["k"] for e in led["entries"]) == 18 + 20 + 60 == 98 < 100 <= SF.FRAG9_K_MAX + 1
+    assert set(seeds) <= SF.frag9_seeds()
+    assert not {s["seed"] for s in D.ledger()["entries"]} & set(seeds)  # evidence ledger
+    assert not set(seeds) & {7, 12345}  # the attribution probes use fixed seeds 7 and 12345
+    assert {e["status"] for e in led["entries"]} == {"planned"}
+    s1 = D.capprobe_entry(3, 6, 1)
+    assert s1["k"] == D.capprobe_entry(3, 6, 0)["k"] + 20 and s1["shard"] == 1
+    assert s1["seed"] == 20900000 + 1300 + s1["k"]
+
+
+def test_committed_ledger_equals_the_generated_one_byte_for_byte() -> None:
+    import json
+
+    on_disk = (D.ROOT / D.CAPPROBE_LEDGER_REL).read_bytes()
+    assert on_disk == (json.dumps(D.capprobe_ledger(), indent=1) + "\n").encode()
+
+
+def test_canonical_argv() -> None:
+    p = D.capprobe_entry(13, 6, 1)
+    assert D.capprobe_argv(p) == [D.HOST_PYTHON, D.DRIVER_REL, "capprobe", "--case", "13",
+                                  "--cap", "6", "--shard", "1"]  # fmt: skip
+
+
+def test_cli_capprobe_arguments() -> None:
+    for argv in (
+        ["capprobe", "--case", "14", "--cap", "6"],  # P-CUT case: not in the probe
+        ["capprobe", "--case", "1", "--cap", "5"],  # 5 is no longer a candidate
+        ["capprobe", "--case", "1"],
+        ["capprobe", "--case", "1", "--cap", "6"],  # the shard is required
+        ["capprobe", "--case", "1", "--cap", "6", "--shard", "4"],  # shards are 0..3
+    ):  # the cap is required
+        with pytest.raises(SystemExit) as e:
+            D.main(argv)
+        assert e.value.code == 2, argv
+
+
+# ---- readiness gate (fail closed) ---------------------------------------------------------------
+def test_a7ii_builder_is_pinned_and_the_cap_is_unset() -> None:
+    from ionmc.nuclear import ion_build
+
+    assert (
+        D.A7_PARTITION_FEASIBILITY_BUILDER
+        == ion_build.BUILDER_VERSION
+        == "ionmc-nuclear-ion-builder-5"
+    )
+    assert D.A7_FROZEN_CAP is None and D.A7_FROZEN_SRC_TREE is None
+    assert D.A7_FROZEN_PROBE_SHA256 is None and D.A7_FROZEN_INPUTS_SHA256 is None
+
+
+@pytest.mark.parametrize("argv", [["capprobe", "--case", "1", "--cap", "6", "--shard", "0"],
+                                  ["env-probe", "capprobe"]])  # fmt: skip
+def test_capprobe_refused_until_a7_partition_feasibility_is_committed(
+    argv: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ionmc.nuclear import ion_build
+
+    monkeypatch.setattr(D, "CAMPAIGN", 2)
+    D.require_capprobe_ready()  # the pinned builder equals ion_build.BUILDER_VERSION: ready
+    monkeypatch.setattr(D, "A7_PARTITION_FEASIBILITY_BUILDER", None)
+    with pytest.raises(SystemExit, match="A-7.ii. partition feasibility is not committed"):
+        D.main(argv)
+    monkeypatch.setattr(D, "A7_PARTITION_FEASIBILITY_BUILDER", "ionmc-nuclear-ion-builder-3")
+    assert ion_build.BUILDER_VERSION != "ionmc-nuclear-ion-builder-3"
+    with pytest.raises(SystemExit, match="partition feasibility is not committed"):
+        D.main(argv)
+
+
+@pytest.mark.parametrize("argv", [["shard", "--unit", "case3"], ["prof1"],
+                                  ["shard", "--unit", "case3", "--rehearsal"],
+                                  ["prof1", "--rehearsal"]])  # fmt: skip
+def test_campaign2_shard_and_prof1_refused_until_the_cap_is_frozen(
+    argv: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ionmc.transport import reference
+
+    monkeypatch.setattr(D, "CAMPAIGN", 2)
+    with pytest.raises(SystemExit, match=r"A-7 is not frozen \(cap\)"):
+        D.main(argv)
+    monkeypatch.setattr(D, "A7_FROZEN_CAP", 3)  # frozen at 3 but the engine runs at 6
+    assert reference.ION_GENERATION_CAP == 6
+    with pytest.raises(SystemExit, match=r"A-7 is not frozen \(cap\)"):
+        D.main(argv)
+
+
+def test_campaign2_refused_unless_the_src_tree_is_frozen_and_unchanged(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ionmc.transport import reference
+
+    monkeypatch.setattr(D, "CAMPAIGN", 2)
+    monkeypatch.setattr(D, "A7_FROZEN_CAP", 6)  # the engine's own cap: only the tree is missing
+    assert reference.ION_GENERATION_CAP == 6
+    with pytest.raises(SystemExit, match=r"A-7 is not frozen \(src/ionmc tree\)"):
+        D.require_a7_frozen("shard")
+    monkeypatch.setattr(D, "A7_FROZEN_SRC_TREE", "0" * 40)
+    monkeypatch.setattr(D, "git_src_tree", lambda: "1" * 40)
+    with pytest.raises(SystemExit, match=r"src/ionmc changed since the cap probe \(A-7 freeze\)"):
+        D.require_a7_frozen("shard")
+    with pytest.raises(SystemExit, match=r"src/ionmc changed since the cap probe"):
+        D.run_shard({})
+    monkeypatch.setattr(D, "git_src_tree", lambda: "0" * 40)
+    with pytest.raises(SystemExit, match=r"A-7 is not frozen \(probe summary / inputs digest\)"):
+        D.require_a7_frozen("shard")  # cap and tree are set; the probe binding is not
+
+
+def _freeze(mp: pytest.MonkeyPatch, tmp_path: Path, **over: object) -> Path:
+    """All four constants set against a synthetic cap-probe.json (engine cap 3, tree 0 * 40)."""
+    import hashlib
+    import json
+
+    mp.setattr(D, "CAMPAIGN", 2)
+    mp.setattr(D, "A7_FROZEN_CAP", 3)
+    mp.setattr(D, "A7_FROZEN_SRC_TREE", "0" * 40)
+    mp.setattr(D, "git_src_tree", lambda: "0" * 40)
+    doc = {"n_cap": 3, "inputs_digest": D.driver_inputs_digest(), "src_ionmc_tree": "0" * 40}
+    doc.update(over)  # type: ignore[arg-type]
+    path = tmp_path / "cap-probe.json"
+    path.write_text(json.dumps(doc))
+    mp.setattr(D, "A7_FROZEN_PROBE_SHA256", hashlib.sha256(path.read_bytes()).hexdigest())
+    mp.setattr(D, "A7_FROZEN_INPUTS_SHA256", D.driver_inputs_digest())
+    return path
+
+
+def test_probe_binding_passes_and_pins_every_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _freeze(monkeypatch, tmp_path)
+    D.require_a7_probe_binding("shard", 3, path)  # all four set, everything consistent
+    with pytest.raises(SystemExit, match="missing"):
+        D.require_a7_probe_binding("shard", 3, tmp_path / "none.json")
+    path.write_text(path.read_text() + " ")  # the committed file changed
+    with pytest.raises(SystemExit, match="frozen sha256"):
+        D.require_a7_probe_binding("shard", 3, path)
+    for over, msg in (({"n_cap": 6}, "n_cap"), ({"inputs_digest": "x"}, "driver inputs"),
+                      ({"src_ionmc_tree": "9" * 40}, "src/ionmc tree")):  # fmt: skip
+        path = _freeze(monkeypatch, tmp_path, **over)
+        with pytest.raises(SystemExit, match=msg):
+            D.require_a7_probe_binding("shard", 3, path)
+    path = _freeze(monkeypatch, tmp_path)
+    monkeypatch.setattr(D, "A7_FROZEN_INPUTS_SHA256", "0" * 64)  # frozen digest != recomputed
+    with pytest.raises(SystemExit, match="driver inputs"):
+        D.require_a7_probe_binding("shard", 3, path)
+    monkeypatch.setattr(D, "A7_FROZEN_INPUTS_SHA256", None)
+    with pytest.raises(SystemExit, match="probe summary / inputs digest"):
+        D.require_a7_probe_binding("shard", 3, path)
+    monkeypatch.setattr(D, "A7_FROZEN_INPUTS_SHA256", D.driver_inputs_digest())
+    monkeypatch.setattr(D, "A7_FROZEN_PROBE_SHA256", None)
+    with pytest.raises(SystemExit, match="probe summary / inputs digest"):
+        D.require_a7_probe_binding("shard", 3, path)
+    monkeypatch.setattr(D, "CAMPAIGN", 1)
+    D.require_a7_probe_binding("shard", 3, path)  # campaign 1 is verification only
+
+
+def test_normalized_driver_source_ignores_only_the_freeze_constants(tmp_path: Path) -> None:
+    text = _P.read_text(encoding="utf-8")
+    frozen = text
+    for name, val in (("A7_FROZEN_CAP: int | None", "6"), ("A7_FROZEN_SRC_TREE: str | None", "'a'"),
+                      ("A7_FROZEN_PROBE_SHA256: str | None", "'b'"),
+                      ("A7_FROZEN_INPUTS_SHA256: str | None", "'c'")):  # fmt: skip
+        old = f"\n{name} = None\n"
+        assert old in frozen
+        frozen = frozen.replace(old, f"\n{name} = {val}\n")
+    assert frozen != text
+    (tmp_path / "copy.py").write_text(frozen, encoding="utf-8")
+    assert D.normalized_driver_source(frozen) == D.normalized_driver_source(text)
+    other = text.replace("def driver_inputs_digest", "# x\ndef driver_inputs_digest")
+    assert other != text
+    assert D.normalized_driver_source(other) != D.normalized_driver_source(text)
+
+
+def test_driver_inputs_digest_changes_with_driver_source_plans_and_inputs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base = D.driver_inputs_digest()
+    assert base == D.driver_inputs_digest()
+    text = _P.read_text(encoding="utf-8")
+    with monkeypatch.context() as m:
+        m.setattr(D.Path, "read_text", lambda self, *a, **k: text + "\n# changed\n")
+        assert D.driver_inputs_digest() != base
+    with monkeypatch.context() as m:  # freeze constants entered: digest unchanged
+        frozen = text.replace("\nA7_FROZEN_CAP: int | None = None\n",
+                              "\nA7_FROZEN_CAP: int | None = 6\n")  # fmt: skip
+        assert frozen != text
+        m.setattr(D.Path, "read_text", lambda self, *a, **k: frozen)
+        assert D.driver_inputs_digest() == base
+    plan = D.shard_plan()
+    for key, val in (("control", "other"), ("n", plan[0]["n"] + 1), ("seed", plan[0]["seed"] + 1)):
+        mod = [dict(plan[0], **{key: val}), *plan[1:]]
+        with monkeypatch.context() as m:
+            m.setattr(D, "shard_plan", lambda mod=mod: mod)
+            assert D.driver_inputs_digest() != base, key
+    for name, val in (("EVIDENCE_TABLE_ID", "f" * 64), ("EVIDENCE_PHYSICS_EXTRA", {"x": 1})):
+        with monkeypatch.context() as m:
+            m.setattr(D, name, val)
+            assert D.driver_inputs_digest() != base, name
+
+
+def test_git_src_tree_is_the_head_tree_of_src_ionmc() -> None:
+    import subprocess
+
+    want = subprocess.run(["git", "rev-parse", "HEAD:src/ionmc"], cwd=D.ROOT,
+                          capture_output=True, text=True, check=True).stdout.strip()  # fmt: skip
+    assert D.git_src_tree() == want and len(want) == 40
+
+
+def test_frozen_cap_is_campaign_aware(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(D, "CAMPAIGN", 1)
+    assert D.frozen_cap() == D.FROZEN_GENERATION_CAP == 3
+    monkeypatch.setattr(D, "CAMPAIGN", 2)
+    assert D.frozen_cap() is None
+    monkeypatch.setattr(D, "A7_FROZEN_CAP", 6)
+    assert D.frozen_cap() == 6
+
+
+@pytest.mark.parametrize("name", ["A7_FROZEN_CAP", "A7_FROZEN_SRC_TREE",
+                                  "A7_FROZEN_PROBE_SHA256", "A7_FROZEN_INPUTS_SHA256"])  # fmt: skip
+def test_summary_refused_once_any_freeze_constant_is_set(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(D, name, 6 if name == "A7_FROZEN_CAP" else "0" * 40)
+    with pytest.raises(SystemExit, match="already frozen"):
+        D.capprobe_summary()
+
+
+# ---- summary binding with synthetic records -----------------------------------------------------
+SHA = "a" * 40
+
+
+def _record(case: int, cap: int, shard: int, k: int = 0, n: int = 2_500) -> dict:
+    p = D.capprobe_entry(case, cap, shard)
+    hist = {"0": n - k, "1": k} if k else {"0": n}  # k histories with one overflow each
+    return {
+        "schema": 3, "kind": "cap-probe", "plan": p, "case": case, "cap": cap, "shard": shard,
+        "n": n, "seed": p["seed"], "valid": True,
+        "counters": {"generation_cap_overflow": k, "fragment_above_domain": 0,
+                     "secondary_proton_above_250": 3, "partition_failure": 0,
+                     "fragment_untabulated": 0, "partition_lambda_fallback": 0,
+                     "genealogy_overflow": 0, "queue_overflow": 0},
+        "per_history_overflow_histogram": hist,
+        "overflow": k / n, "inputs_digest": D.driver_inputs_digest(), "code_sha": SHA,
+        "dirty": False,
+        "table_request": D.EVIDENCE_TABLE_ID, "table_id": D.CAMPAIGN2_TABLE_ID,
+        "stopping_model": "bethe-ionmc-v3", "wall_s": 1.0, "hist_per_s": 1.0,
+        "host_env": dict(D.HOST_ENV), "host_env_before_numpy": True,
+        "thread_probe": dict(D.FROZEN_THREAD_PROBE),
+    }  # fmt: skip
+
+
+class _Tree:
+    """Synthetic published tree + a fake ``verify_host_run`` (records the argv it was handed)."""
+
+    def __init__(self, tmp: Path, mp: pytest.MonkeyPatch) -> None:
+        self.gen = tmp / "generated"
+        self.calls: list[tuple[str, list[str]]] = []
+        self.bad_argv: dict[str, list[str]] = {}
+        mp.setattr(D, "verify_host_run", self._verify)
+        mp.setattr(D, "git_state", lambda: (SHA, False))
+        mp.setattr(D, "git_src_tree", lambda: "7" * 40)
+
+    def put(self, rec: dict, name: str | None = None, rid: str | None = None) -> Path:
+        import json
+
+        name = name or D.capprobe_file_name(rec["case"], rec["cap"], rec["shard"])
+        d = self.gen / (rid or f"RUN-{name[:-5]}") / "v3009" / "capprobe"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / name).write_text(json.dumps(rec, indent=1) + "\n")
+        return d / name
+
+    def full(self, k: dict[tuple[int, int], int] | None = None) -> None:
+        for cap in D.CAPPROBE_CHOICES:
+            for c, *_ in D.CAPPROBE_CASES:
+                for s in range(D.CAPPROBE_SHARDS):  # the case's overflow k sits in shard 0
+                    self.put(_record(c, cap, s, (k or {}).get((c, cap), 0) if s == 0 else 0))
+
+    def _verify(self, rid: str, generated: Path, host_records: Path, sha: str, argv: list[str]):
+        if self.bad_argv.get(rid, argv) != argv:
+            raise SystemExit(f"refused: host run {rid} did not execute the planned command")
+        self.calls.append((rid, argv))
+        files = {f"validation/generated/v3009/capprobe/{f.name}": D._sha(f)
+                 for f in (generated / rid / "v3009" / "capprobe").glob("*.json")}  # fmt: skip
+        return files, "digest"
+
+
+@pytest.fixture
+def tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Tree:
+    return _Tree(tmp_path, monkeypatch)
+
+
+def _summ(t: _Tree) -> dict:
+    return D.capprobe_summary(t.gen, t.gen / "hr")
+
+
+def test_summary_binds_every_record_and_chooses(tree: _Tree) -> None:
+    tree.full({(4, 6): 9})  # case 4: mean 9e-4 > 5e-4 (the point margin fails): STOP
+    doc = _summ(tree)
+    assert doc["n_cap"] is None and doc["stop"] and doc["code_sha"] == SHA
+    assert doc["src_ionmc_tree"] == "7" * 40 and "sizing" in doc
+    assert doc["inputs_digest"] == D.driver_inputs_digest()
+    assert len(tree.calls) == 76
+    rid, argv = next(c for c in tree.calls if c[0] == "RUN-case4-cap6-s0")
+    assert argv == D.capprobe_argv(D.capprobe_entry(4, 6, 0))
+    row = doc["records"]["case4-cap6"][0]
+    assert row["run_id"] == "RUN-case4-cap6-s0" and row["seed"] == D.capprobe_entry(4, 6)["seed"]
+    assert row["counters"]["secondary_proton_above_250"] == 3 and row["n"] == 2_500
+    assert row["overflow"] == 9 / 2_500 and row["code_sha"] == SHA and row["valid"] is True
+
+
+def test_summary_refuses_a_record_with_a_different_inputs_digest(tree: _Tree) -> None:
+    tree.full()
+    rec = _record(2, 6, 0)
+    rec["inputs_digest"] = "0" * 64
+    tree.put(rec)
+    with pytest.raises(SystemExit, match="inputs_digest"):
+        _summ(tree)
+
+
+def test_summary_chooses_cap6_on_clean_records(tree: _Tree) -> None:
+    tree.full({(4, 6): 3})  # mean 3e-4: both criteria pass
+    doc = _summ(tree)
+    assert doc["n_cap"] == 6 and not doc["stop"]
+    assert doc["sizing"]["n_per_unit"] in (3000, 5000, 10000, 20000, None)
+
+
+def test_summary_sums_the_four_shards(tree: _Tree) -> None:
+    tree.full()
+    tree.put(_record(1, 6, 1, k=1))  # replaces shard 1 of case 1 (one overflow history)
+    doc = _summ(tree)
+    c = doc["by_cap"]["6"]["cases"]["case1"]
+    assert c["n"] == 10_000 and c["total"] == 1 and c["histogram"] == {"0": 9_999, "1": 1}
+
+
+def test_summary_refuses_a_missing_shard(tree: _Tree) -> None:
+    tree.full()
+    next(tree.gen.glob("RUN-case7-cap6-s2/v3009/capprobe/*.json")).unlink()
+    _refuse(tree, "missing")
+
+
+def _refuse(tree: _Tree, match: str) -> None:
+    with pytest.raises(SystemExit, match=match):
+        _summ(tree)
+
+
+def test_summary_refuses_a_missing_record(tree: _Tree) -> None:
+    tree.full()
+    next(tree.gen.glob("RUN-case7-cap6-s0/v3009/capprobe/*.json")).unlink()
+    _refuse(tree, "missing")
+
+
+def test_summary_refuses_an_ambiguous_record(tree: _Tree) -> None:
+    tree.full()
+    tree.put(_record(7, 6, 0), rid="RUN-other")
+    _refuse(tree, "ambiguous")
+
+
+@pytest.mark.parametrize(
+    ("mutate", "match"),
+    [
+        (lambda r: r.update(seed=r["seed"] + 1), "seed differs from the ledger"),
+        (lambda r: r.update(dirty=True), "dirty"),
+        (lambda r: r.update(code_sha="b" * 40), "missing at the aggregation HEAD"),
+        (lambda r: r.update(table_id="0" * 64), "campaign 2"),
+        (lambda r: r.update(table_request="0" * 64), "campaign 2"),
+        (lambda r: r.update(stopping_model="bethe-ionmc-v2"), "campaign 2"),
+        (lambda r: r.update(host_env_before_numpy=False), "campaign 2"),
+        (lambda r: r.update(cap=4), "not a planned"),
+        (lambda r: r.update(cap=5), "not a planned"),  # the file is case7-cap6.json
+        (lambda r: r.update(valid=False), "not valid"),
+        (lambda r: r.pop("valid"), "not valid"),
+        (lambda r: r["counters"].update(genealogy_overflow=1), "overflow"),
+        (lambda r: r["counters"].update(queue_overflow=2), "overflow"),
+        (lambda r: r["per_history_overflow_histogram"].update({"0": 9_000}), "histogram"),
+        (lambda r: r.pop("per_history_overflow_histogram"), "histogram"),
+        (lambda r: r["plan"].update(thin=not r["plan"]["thin"]), "plan differs"),
+        (lambda r: r["plan"].update(n=20_000), "plan differs"),
+        (lambda r: r.update(shard=1), "not a planned"),
+    ],
+)
+def test_summary_refuses_altered_records(tree: _Tree, mutate: object, match: str) -> None:
+    tree.full()
+    rec = _record(7, 6, 0)
+    mutate(rec)  # type: ignore[operator]
+    tree.put(rec, name=D.capprobe_file_name(7, 6, 0), rid="RUN-case7-cap6-s0")
+    _refuse(tree, match)
+
+
+def test_summary_refuses_a_duplicate_seed(tree: _Tree) -> None:
+    tree.full()
+    other = _record(8, 6, 0)
+    other["seed"] = D.capprobe_entry(7, 6)["seed"]
+    tree.put(other)
+    _refuse(tree, "seed")  # the ledger check fires first; the seed is never accepted twice
+
+
+def test_summary_refuses_a_too_small_sample(tree: _Tree) -> None:
+    tree.full()
+    tree.put(_record(7, 6, 0, n=2_499), rid="RUN-case7-cap6-s0")
+    _refuse(tree, "plan differs|n = ")
+
+
+def test_summary_refuses_records_at_a_commit_other_than_head(
+    tree: _Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tree.full()
+    monkeypatch.setattr(D, "git_state", lambda: ("c" * 40, False))  # an ancestor is not enough
+    _refuse(tree, "missing at the aggregation HEAD")
+
+
+def test_summary_refuses_a_dirty_aggregation_tree(
+    tree: _Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tree.full()
+    monkeypatch.setattr(D, "git_state", lambda: (SHA, True))
+    _refuse(tree, "dirty")
+
+
+def test_summary_refuses_a_wrong_host_command(tree: _Tree) -> None:
+    tree.full()
+    tree.bad_argv["RUN-case7-cap6-s0"] = [*D.capprobe_argv(D.capprobe_entry(7, 6)), "--n", "1"]
+    _refuse(tree, "planned command")
+
+
+def test_summary_refuses_a_record_altered_after_publication(tree: _Tree) -> None:
+    tree.full()
+    f = next(tree.gen.glob("RUN-case7-cap6-s0/v3009/capprobe/*.json"))
+    orig_verify = tree._verify
+
+    def stale(rid: str, *a: object):  # manifest taken BEFORE the record was altered
+        files, d = orig_verify(rid, *a)  # type: ignore[arg-type]
+        return {k: "0" * 64 for k in files}, d
+
+    import pytest as _p
+
+    mp = _p.MonkeyPatch()
+    mp.setattr(D, "verify_host_run", stale)
+    try:
+        _refuse(tree, "differs from the published manifest")
+    finally:
+        mp.undo()
+    assert f.is_file()
+
+
+def test_run_capprobe_end_to_end_on_the_synthetic_table(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import json
+
+    from ionmc.transport import reference
+
+    wp = Path(__file__).resolve().parent / "_v3_009_world.py"
+    if "v3009_world" in sys.modules:
+        W = sys.modules["v3009_world"]
+    else:
+        ws = importlib.util.spec_from_file_location("v3009_world", wp)
+        assert ws is not None and ws.loader is not None
+        W = importlib.util.module_from_spec(ws)
+        sys.modules["v3009_world"] = W
+        ws.loader.exec_module(W)
+    W.get_world().patch(monkeypatch)
+    monkeypatch.setattr(D, "EVIDENCE_TABLE_ID", W.TABLE_ID)
+    from ionmc.physics.stopping_models import BETHE_V3_ID
+
+    monkeypatch.setattr(
+        D, "EVIDENCE_PHYSICS_EXTRA", {"multiple_scattering": False, "stopping_model": BETHE_V3_ID}
+    )
+    monkeypatch.setattr(D, "git_state", lambda: ("a" * 40, False))
+    caps: list[int] = []
+    from ionmc.transport import run as run_mod
+
+    real = run_mod.run_range
+
+    def spy(*a: object, **k: object):
+        caps.append(reference.ION_GENERATION_CAP)
+        return real(*a, **k)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(run_mod, "run_range", spy)
+    from ionmc.transport import ion_path_terms as IPT
+
+    seen: list[tuple[int, dict]] = []
+    real_terms = IPT.ion_nuclear_path_terms
+
+    def terms_spy(*a: object, **k: object):
+        out = real_terms(*a, **k)  # type: ignore[arg-type]
+        seen.append((IPT.generation_cap(), dict(out)))
+        return out
+
+    monkeypatch.setattr(IPT, "ion_nuclear_path_terms", terms_spy)
+    p = {**D.capprobe_entry(3, 6), "n": 6, "batches": 2}
+    f = D.run_capprobe(p, tmp_path)
+    rec = json.loads(f.read_text())
+    assert f.name == "case3-cap6-s0.json" and rec["cap"] == 6 and rec["seed"] == 20901322
+    assert caps == [6]  # the requested candidate, exactly
+    # validation ran under the candidate cap: the path terms derive from it (!= the cap-3 ones)
+    from ionmc.config import validate
+
+    cfg = D.build_config(p, p["n"], p["batches"], p["seed"], D.EVIDENCE_TABLE_ID,
+                         D.EVIDENCE_PHYSICS_EXTRA)  # fmt: skip
+    assert [c for c, _ in seen] == [6]
+    with monkeypatch.context() as mc:  # the cap-3 terms for comparison
+        mc.setattr(reference, "ION_GENERATION_CAP", 3)
+        validate(cfg)
+    assert [c for c, _ in seen] == [6, 3]
+    t6, t3 = seen[0][1], seen[1][1]
+    assert t6 != t3 and all(t6[k][0] >= t3[k][0] for k in t3)  # N_s,max grows with the cap
+    assert (
+        rec["valid"] is True and rec["overflow"] == rec["counters"]["generation_cap_overflow"] / 6
+    )
+    assert {"genealogy_overflow", "queue_overflow", "generation_cap_overflow",
+            "partition_lambda_fallback"} <= set(rec["counters"])  # fmt: skip
+    hist = {int(c): m for c, m in rec["per_history_overflow_histogram"].items()}
+    assert sum(hist.values()) == 6
+    assert sum(c * m for c, m in hist.items()) == rec["counters"]["generation_cap_overflow"]
+    assert rec["mean"] == rec["counters"]["generation_cap_overflow"] / 6
+    assert rec["max_count"] == max(c for c, m in hist.items() if m)
+    assert reference.ION_GENERATION_CAP == 6 and D._CAPPROBE_ACTIVE is False
+    from ionmc.transport.reference import _Reference
+
+    assert _Reference._candidate.__name__ == "_candidate"  # the diagnostic wrapper is removed
+
+
+# ---- A-7 verification-only campaign 1 (sealed pair) ---------------------------------------------
+def _sealed_cfg(model: str, table: str, nuclear: bool = True) -> object:
+    import dataclasses
+
+    from tests.ionmc import _v3_009_world as W
+
+    c = W.make_config("carbon12", 200.0, n=4)
+    return dataclasses.replace(
+        c,
+        physics=dataclasses.replace(
+            c.physics, stopping_model=model, nuclear=nuclear,
+            nuclear_table_id=table if nuclear else None,
+        ),
+    )  # fmt: skip
+
+
+def test_campaign_constants_agree_with_the_contract() -> None:
+    from ionmc import config as cfg
+
+    assert D.CAMPAIGN1_TABLE_ID == cfg.SEALED_CAMPAIGN1_TABLE_ID
+    assert D.CAMPAIGN1_STOPPING_ID == "bethe-ionmc-v2"
+    assert D.CAMPAIGN2_TABLE_ID == D.EVIDENCE_TABLE_ID
+    assert D.CAMPAIGN2_TABLE_ID.startswith("d882c587")
+
+
+@pytest.mark.parametrize("cmd", ["shard", "prof1", "capprobe"])
+def test_run_commands_refuse_campaign_1(cmd: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(D, "CAMPAIGN", 2)
+    argv = [cmd, "--campaign", "1"] + (
+        ["--case", str(D.CAPPROBE_CASES[0][0]), "--cap", "6", "--shard", "0"]
+        if cmd == "capprobe"
+        else []
+    )
+    with pytest.raises(SystemExit, match="campaign 1 is verification-only"):
+        D.main(argv)
+    monkeypatch.setattr(D, "CAMPAIGN", 1)
+    with pytest.raises(SystemExit, match="verification-only"):
+        D.run_shard({})
+
+
+@pytest.mark.parametrize(
+    ("model", "table", "nuclear"),
+    [
+        ("bethe-ionmc-v3", None, True),  # right table, wrong stopping id
+        (
+            "bethe-ionmc-v2",
+            "d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095",
+            True,
+        ),
+        ("bethe-ionmc-v2", "synthetic-ion-s3b", True),
+        ("bethe-ionmc-v2", None, False),  # nuclear off is never the sealed pair
+    ],
+)
+def test_verify_sealed_accepts_only_the_frozen_pair(
+    model: str, table: str | None, nuclear: bool
+) -> None:
+    from ionmc import config as cfg
+    from ionmc.errors import UnsupportedCombinationError
+
+    c = _sealed_cfg(model, table or cfg.SEALED_CAMPAIGN1_TABLE_ID, nuclear)
+    with pytest.raises(UnsupportedCombinationError, match="verify-sealed"):
+        cfg.validate(c, purpose="verify-sealed")  # type: ignore[arg-type]
+    with pytest.raises(UnsupportedCombinationError, match="purpose"):
+        cfg.validate(c, purpose="verify")  # type: ignore[arg-type]
+
+
+def test_run_purpose_still_refuses_explicit_v2_with_the_sealed_table() -> None:
+    from ionmc import config as cfg
+    from ionmc.errors import UnsupportedCombinationError
+
+    c = _sealed_cfg("bethe-ionmc-v2", cfg.SEALED_CAMPAIGN1_TABLE_ID)
+    with pytest.raises(UnsupportedCombinationError, match="ends at 500 MeV/u"):
+        cfg.validate(c)  # type: ignore[arg-type]
+
+
+def _cache_has(tid: str) -> bool:
+    import os
+
+    cache = os.environ.get("IONMC_CACHE_DIR")
+    return bool(cache) and (Path(cache) / "derived" / f"nuclear-ion-{tid}.json").is_file()
+
+
+_SEALED = "ca653279b480d10806985603705784b31a602298be45d8557dd56238bbc74706"
+
+
+@pytest.mark.skipif(
+    not _cache_has(_SEALED), reason="the sealed campaign-1 table is not in IONMC_CACHE_DIR"
+)
+def test_legacy_loader_only_with_the_explicit_keyword_and_digests_reproduce() -> None:
+    import json
+
+    from ionmc import config as cfg
+    from ionmc.nuclear.ion_tables import NuclearIonTable, NuclearTableStaleError
+
+    tid = cfg.SEALED_CAMPAIGN1_TABLE_ID
+    with pytest.raises(NuclearTableStaleError, match="format mismatch"):
+        NuclearIonTable.load(tid)
+    assert (
+        NuclearIonTable.load(tid, legacy_builders=(cfg.SEALED_CAMPAIGN1_BUILDER,)).table_id == tid
+    )
+    # a sealed summary's eff digest and table id reproduce through the verification path
+    root = Path(__file__).resolve().parents[2] / "validation/results/nuclear/v3-009"
+    summ = json.loads((root / "summary-att-He.json").read_text())
+    monkey = pytest.MonkeyPatch()
+    try:
+        monkey.setattr(D, "CAMPAIGN", 1)
+        plan = next(p for p in D.shard_plan() if p["unit"] == "att-He")  # sealed 5 batches
+        cfg_ = D.build_config(
+            plan, plan["n"], plan["batches"], plan["seed"], D._evidence_table(), {}
+        )
+        eff = D._validate(cfg_)
+    finally:
+        monkey.undo()
+    assert not eff.runnable
+    assert D.eff_digest(eff) == summ["eff_digest"] and D._loaded_table_id(eff) == tid
+
+
+def test_probe_cap_must_equal_the_engine_cap(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from ionmc.transport import reference
+
+    monkeypatch.setattr(reference, "ION_GENERATION_CAP", 3)
+    with pytest.raises(SystemExit, match="must equal the engine cap"):
+        D.run_capprobe({**D.capprobe_entry(3, 6), "n": 2, "batches": 1}, tmp_path)
+
+
+def test_override_allowed_only_for_the_sealed_cap_on_campaign_1(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ionmc.transport import reference
+
+    monkeypatch.setattr(D, "CAMPAIGN", 1)
+    with D.forced_cap_override(D.FROZEN_GENERATION_CAP):
+        assert reference.ION_GENERATION_CAP == 3
+    assert reference.ION_GENERATION_CAP == 6
+    with pytest.raises(SystemExit), D.forced_cap_override(6):
+        pass
+
+
+def test_philox_genealogy_ids_at_cap_6_stay_below_2_30() -> None:
+    from ionmc.rng.philox import MAX_GENEALOGY_ID, MAX_PARENT_GENERATION, child_genealogy_id
+    from ionmc.transport import reference
+
+    last = 0
+    for g in range(reference.ION_GENERATION_CAP - 1):  # the deepest id: 31 at every generation
+        last = child_genealogy_id(last, g, 31)
+    assert last < MAX_GENEALOGY_ID and reference.ION_GENERATION_CAP - 1 <= MAX_PARENT_GENERATION
+
+
+def test_campaign1_verification_digests_reproduce_under_the_cap_3_override(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Sealed campaign-1 shard records (cap 3) verify under the override while the engine is 6."""
+    import json
+    import os
+
+    if os.environ.get("IONMC_LV_TIER") != "1":
+        pytest.skip("LV tier and the local cache only")
+    from ionmc.transport import reference
+
+    monkeypatch.setattr(D, "CAMPAIGN", 1)
+    recs = sorted(D.generated_dir().glob("*/v3009/evidence/*-s0.json"))
+    if not recs:
+        pytest.skip("no campaign-1 shard record in the local cache")
+    rec = json.loads(recs[0].read_text())
+    p = rec["plan"]
+    eff = D._validate(D.build_config(p, p["n"], p["batches"], p["seed"], D._evidence_table(),
+                                     D.EVIDENCE_PHYSICS_EXTRA))  # fmt: skip
+    assert reference.ION_GENERATION_CAP == 6
+    assert D.eff_digest(eff) == rec["eff_digest"]
+
+
+# ---- planned-configuration validation under the engine cap 6 ------------------------------------
+def _planned_configs() -> list[tuple[str, dict, int, int]]:
+    """(label, plan entry, n, batches) of the heaviest planned configurations: the deepest
+    full-depth probe shard, a main evidence shard, a THIN evidence shard, and the largest shard of
+    the largest sizing-grid N (20 000) per unit as sharded by ``campaign2_shards``."""
+    probe = next(p for p in D.capprobe_plan() if p["case"] == 7 and p["shard"] == 0)
+    assert probe["ion"] == "O" and probe["e_per_u"] == 400.0 and not probe["thin"]
+    main = next(p for p in D.shard_plan() if p["unit"] == "case1" and p["shard"] == 0)
+    thin = next(p for p in D.shard_plan() if p["unit"] == "case11" and p["shard"] == 0)
+    nmax = max(D.CAPPROBE_SIZING_NS)
+    out = [("probe shard (O 400, full depth)", probe, probe["n"], probe["batches"]),
+           ("main evidence shard", main, main["n"], main["batches"]),
+           ("THIN evidence shard", thin, thin["n"], thin["batches"])]  # fmt: skip
+    for lab, p in (("sizing N=20000 main/held-out (O 400)", probe), ("sizing N=20000 THIN", thin)):
+        sizes = D.campaign2_shards(nmax, p["thin"])
+        assert sum(sizes) == nmax
+        for n in sorted(set(sizes)):  # the full shards and the remainder shard
+            out.append((f"{lab}, shard of {n}", p, n, D.campaign2_batches(n)))
+    return out
+
+
+def _accumulator_bytes(cfg: object, n_batches: int) -> int:
+    """The per-batch tally bytes ``validate`` compares with the memory budget (config.py)."""
+    from ionmc.config import N_SPECIES
+
+    return n_batches * sum(g.n_voxels for g in cfg.scoring) * 8 * (1 + N_SPECIES)  # type: ignore[attr-defined]
+
+
+def _validate_planned(table_id: str, extra: dict) -> list[str]:
+    from ionmc.config import validate
+    from ionmc.transport import reference
+
+    assert reference.ION_GENERATION_CAP == 6
+    figs = []
+    for lab, p, n, b in _planned_configs():
+        assert n // b == D.CAMPAIGN2_HISTORIES_PER_BATCH
+        cfg = D.build_config(p, n, b, p["seed"], table_id, extra)
+        validate(cfg)  # no memory-budget or LS2-floor refusal under the engine cap 6
+        mem = _accumulator_bytes(cfg, b)
+        assert mem <= cfg.run.memory_budget_bytes  # type: ignore[attr-defined]
+        figs.append(f"{lab}: n={n} batches={b} accumulators={mem / 2**30:.3f} GiB")
+    return figs
+
+
+def test_planned_configurations_validate_under_cap_6_synthetic_table(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The memory budget and the LS2 floor depend on geometry, tallies and batches, not on the
+    table contents: the synthetic table validates every heaviest planned configuration."""
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import _v3_009_world as W  # type: ignore[import-not-found]
+
+    tid = W.get_world().patch(monkeypatch)
+    figs = _validate_planned(tid, {"multiple_scattering": False})
+    assert len(figs) == 6, figs
+    # why the probe is sharded: 10 000 histories at 50 per batch (200 batches) exceed 2^31 B
+    from ionmc.config import validate
+
+    p = next(q for q in D.capprobe_plan() if q["case"] == 7)
+    cfg = D.build_config(p, 10_000, 200, p["seed"], tid, {"multiple_scattering": False})
+    assert _accumulator_bytes(cfg, 200) > cfg.run.memory_budget_bytes
+    with pytest.raises(Exception, match="memory budget"):
+        validate(cfg)
+
+
+def test_planned_configurations_validate_under_cap_6_real_table() -> None:
+    import os
+
+    if os.environ.get("IONMC_LV_TIER") != "1" or not _cache_has(D.CAMPAIGN2_TABLE_ID):
+        pytest.skip("LV tier and the campaign-2 table in IONMC_CACHE_DIR only")
+    figs = _validate_planned(D.EVIDENCE_TABLE_ID, D.EVIDENCE_PHYSICS_EXTRA)
+    print("\n".join(figs))
+    assert len(figs) == 6, figs
+
+
+# ---- superseded records (A-7(iii): records at a code SHA other than the aggregation HEAD) -------
+def test_summary_uses_the_head_record_and_lists_the_superseded_one(tree: _Tree) -> None:
+    tree.full()
+    old = _record(1, 6, 1, k=5)
+    old["code_sha"] = "b" * 40
+    f = tree.put(old, rid="RUN-old")
+    doc = _summ(tree)
+    assert doc["by_cap"]["6"]["cases"]["case1"]["total"] == 0  # the superseded k = 5 is unused
+    assert f.exists() and len(tree.calls) == 76
+    assert doc["superseded_records"] == [{
+        "file": "RUN-old/v3009/capprobe/" + f.name, "run_id": "RUN-old", "code_sha": "b" * 40,
+        "case": 1, "cap": 6, "shard": 1, "seed": old["seed"]}]  # fmt: skip
+
+
+def test_summary_refuses_two_records_at_head(tree: _Tree) -> None:
+    tree.full()
+    tree.put(_record(1, 6, 1), rid="RUN-again")
+    _refuse(tree, "ambiguous")
+
+
+def test_summary_refuses_when_only_superseded_records_exist(tree: _Tree) -> None:
+    tree.full()
+    next(tree.gen.glob("RUN-case1-cap6-s1/v3009/capprobe/*.json")).unlink()
+    old = _record(1, 6, 1)
+    old["code_sha"] = "b" * 40
+    tree.put(old, rid="RUN-old")
+    _refuse(tree, "missing")

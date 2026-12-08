@@ -57,19 +57,25 @@ class ReferenceChannelScorer:
         *,
         tables: TransportTables | None = None,
         a_nucleon: int = 1,
+        species_tables: dict[int, TransportTables] | None = None,
     ) -> None:
         self.plan = plan
         self.grids = tuple(grids)
         self.a = a_nucleon
         self.tables = tables
         self._species_a: dict[int, int] = {}
+        self.species_tables = species_tables  # ion + nuclear runs: id -> water-row tables (LET-2)
         if tables is not None and tables.deuteron is not None:
             self._species_a = {0: tables.projectile.a, 1: tables.deuteron.projectile.a}
+        if species_tables is not None:
+            self._species_a = {i: t.projectile.a for i, t in species_tables.items()}
         self.SC = python_twin(make_scoring_funcs)
         self.F = python_twin(make_transport_funcs)
         self.acc = np.zeros((n_batches, plan.total_size), dtype=np.int64)
         self.residual = np.zeros(plan.n_residual)
         self.lookup_ood = 0
+        self.sub_path: dict[int, float] = {}
+        self.sub_path_exceeded = 0
         self._scale = [math.ldexp(1.0, c.k) for c in plan.channels]
         self._quantum = [math.ldexp(1.0, -c.k) for c in plan.channels]
         self._kind = [KIND_CODES[c.kind] for c in plan.channels]
@@ -90,6 +96,8 @@ class ReferenceChannelScorer:
         """Zero the per-history residual columns and the out-of-domain count."""
         self.residual = np.zeros(self.plan.n_residual)
         self.lookup_ood = 0
+        self.sub_path = {}  # channel index -> scored path (mm) of this history
+        self.sub_path_exceeded = 0  # 1: a LS2 sub-accumulator path exceeded its own B_L,sigma
 
     def _a_of(self, species: int) -> int:
         """Mass number of ``species`` (the constructor's ``a_nucleon`` without companions)."""
@@ -100,7 +108,11 @@ class ReferenceChannelScorer:
         ``e_mid`` (one lookup per step). Species 0 (proton) and, with companion tables,
         1 (deuteron); any other species raises."""
         t = self.tables
-        if t is not None and species != 0:
+        if self.species_tables is not None:  # ion + nuclear: every transported species' own row
+            if species not in self.species_tables:
+                raise ValueError(f"no water row for species id {species}")
+            t = self.species_tables[species]
+        elif t is not None and species != 0:
             if t.deuteron is None or species != 1:
                 raise ValueError(f"no water row for species id {species}")
             t = t.deuteron
@@ -172,6 +184,18 @@ class ReferenceChannelScorer:
                 continue
             if not (c.gen_lo <= gen <= c.gen_hi):
                 continue
+            if (
+                c.recombined_from
+            ):  # [2026-12-05, S6b-2] scored by its single-species sub-accumulators
+                # (selected by the piece's species and generation, i.e. the step's species and
+                # class); a piece no sub-accumulator takes would be lost silently: invalidate
+                if not any(
+                    plan.species_match[j, species]
+                    and plan.channels[j].gen_lo <= gen <= plan.channels[j].gen_hi
+                    for j in c.recombined_from
+                ):
+                    self.lookup_ood += 1
+                continue
             f = 1.0
             col = c.offset + vox
             if c.kind == "FE":
@@ -185,6 +209,13 @@ class ReferenceChannelScorer:
                 b = int(SC.spectrum_bin(e_bar / self._piece_a(species), a0, inv, nb, lg))
                 col = c.offset + vox * (nb + 2) + b
             x = float(SC.channel_value(self._kind[ci], eps, length, m1, m2, s_bar, f))
+            if plan.sub_path_bound_mm and plan.sub_path_bound_mm[ci] < math.inf:
+                # rule ls2-sub-path-guard: the capacity proof of this sub-accumulator assumes the
+                # scored path of its (species, class) is within B_L,sigma in every history
+                path = self.sub_path.get(ci, 0.0) + length
+                self.sub_path[ci] = path
+                if path > plan.sub_path_bound_mm[ci]:
+                    self.sub_path_exceeded = 1
             n = math.floor(x * self._scale[ci] + 0.5)
             self.acc[batch, col] += n
             if c.residual_column >= 0:

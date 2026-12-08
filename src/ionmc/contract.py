@@ -26,7 +26,7 @@ from __future__ import annotations
 import hashlib
 import itertools
 import json
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -46,6 +46,7 @@ from ionmc.sources import (
     canonical_table_sha256,
     envelope_of,
 )
+from ionmc.species import ion_nuclear_species, species_by_name
 
 EQUAL, DERIVED, UNUSED, REQUESTED_ONLY = "equal", "derived", "unused", "requested-only"
 CLASSES = (EQUAL, DERIVED, UNUSED, REQUESTED_ONLY)
@@ -117,7 +118,8 @@ RECONCILIATION_TABLE: tuple[Row, ...] = (
         "stopping-model",
         "physics.stopping_model physics.stopping",
         "/stopping/model_id_requested /stopping/model_id_effective",
-        "equal:equal derived:ls-variant-z1-default derived:user-object-id",
+        "equal:equal derived:ls-variant-z1-default derived:user-object-id "
+        "derived:ion-nuclear-v3-default",
         "exactly one of the two is required (decision 0044 section 2); absence fails at "
         "PhysicsOptions construction and is not a resolution",
     ),  # fmt: skip
@@ -341,9 +343,18 @@ def _differ(what: str, requested: Any, effective: Any) -> UnsupportedCombination
 
 class _Ctx:
     def __init__(
-        self, rq: Mapping[str, Any], eff: Mapping[str, Any], evidence: Mapping[str, Any]
+        self,
+        rq: Mapping[str, Any],
+        eff: Mapping[str, Any],
+        evidence: Mapping[str, Any],
+        species_resolver: Callable[[str], Any] = species_by_name,
+        ion_nuclear_species_fn: Callable[[Any], Any] = ion_nuclear_species,
     ) -> None:
         self.rq, self.eff, self.evidence = rq, eff, evidence
+        self.species_resolver, self.ion_nuclear_species_fn = (
+            species_resolver,
+            ion_nuclear_species_fn,
+        )
         self.out: list[Resolution] = []
 
     def need(self, what: str, requested: Any, pointer: str) -> Any:
@@ -576,6 +587,8 @@ def _row_stopping(c: _Ctx, z: int) -> None:
     got = c.need("stopping.model_id_effective", rid, "/stopping/model_id_effective")
     if is_object:
         want, cls, rule = rid, DERIVED, "user-object-id"
+    elif z >= 2 and rph["nuclear"] and rid == DEFAULT_STOPPING_MODEL_ID:
+        want, cls, rule = _cfg.BETHE_V3_ID, DERIVED, "ion-nuclear-v3-default"
     elif z == 1 and rid in LS_VARIANT_IDS:
         want, cls, rule = DEFAULT_STOPPING_MODEL_ID, DERIVED, "ls-variant-z1-default"
     else:
@@ -588,6 +601,11 @@ def _row_stopping(c: _Ctx, z: int) -> None:
     species = [c.rq["source"]["projectile"] if isinstance(c.rq["source"]["projectile"], str)
                else c.rq["source"]["projectile"]["name"],
                *([frozen.DEUTERON_NAME] if nuclear else [])]  # fmt: skip
+    if nuclear and z >= 2:  # ion + nuclear (0047 section 8): primary first, then the registry
+        prim = c.species_resolver(species[0]).projectile
+        assert prim is not None  # Z <= Z_P, A <= A_P, id order
+        species = [species[0], *(s.name for s in c.ion_nuclear_species_fn(prim)
+                                 if s.name != species[0])]  # fmt: skip
     c.equal("stopping.species_transported (deuteron added for nuclear runs)", species,
             "/stopping/species_transported")  # fmt: skip
     has_water = pointer_resolves(eff, "/tables/water_row")
@@ -649,6 +667,10 @@ def _row_physics(c: _Ctx, z: int) -> None:
         c.equal("physics.e_cut_deuteron_mev", rph["e_cut_deuteron_mev"],
                 "/physics/e_cut_deuteron_mev")  # fmt: skip
         ptrs = ["/physics/e_cut_deuteron_mev"]
+        if ion:  # [2026-12-05, V3-009 S7a] the diagnostic control provenance (default "none")
+            c.equal("physics.nuclear_control", rph.get("nuclear_control", "none"),
+                    "/nuclear/nuclear_control")  # fmt: skip
+            ptrs.append("/nuclear/nuclear_control")
         if rph["nuclear_table_id"] is not None:
             c.equal("physics.nuclear_table_id", rph["nuclear_table_id"], "/nuclear/table_id")
             ptrs.append("/nuclear/table_id")
@@ -756,7 +778,11 @@ def _row_requests(c: _Ctx) -> None:
             if r.get(k) != e.get(k):
                 raise _differ(f"lookups[{i}].{k}", r.get(k), e.get(k))
     try:
-        channels, quantities, total, n_res = derive_channel_plan(c.rq, [e["name"] for e in lk])
+        from ionmc.results import _secondary_names
+
+        channels, quantities, total, n_res = derive_channel_plan(
+            c.rq, [e["name"] for e in lk], _secondary_names(plan.get("bounds", {}))
+        )
     except (KeyError, ValueError, TypeError, ResultFormatError) as exc:
         raise _differ("tallies (channel plan derivation)", len(tallies), repr(exc)) from exc
     got = plan.get("channels", [])
@@ -835,7 +861,12 @@ def evidence_from_effective(effective: _cfg.EffectiveConfig) -> dict[str, Any]:
 
 
 def reconcile(
-    requested: Any, effective: Any, evidence: Mapping[str, Any] | None = None
+    requested: Any,
+    effective: Any,
+    evidence: Mapping[str, Any] | None = None,
+    *,
+    species_resolver: Callable[[str], Any] = species_by_name,
+    ion_nuclear_species_fn: Callable[[Any], Any] = ion_nuclear_species,
 ) -> tuple[Resolution, ...]:
     """Requested -> effective reconciliation (decision 0045 section 4 item 3), pure.
 
@@ -848,7 +879,12 @@ def reconcile(
     effective summary does not: the content digests of the voxel material-index and density arrays
     and the diagnostics realised. Without it (a bare-dict call) the request itself stands in for
     it, so those two comparisons are trivial; ``Simulation``, ``save`` and ``load`` always pass
-    it."""
+    it.
+
+    ``species_resolver`` / ``ion_nuclear_species_fn`` (default: the live registry functions) are
+    how the species rows resolve a name and the transported set of an ion + nuclear projectile;
+    the schema-1.2 reader passes its frozen twins so a drifted live registry cannot change what a
+    historical bundle means ([2026-12-05, V3-009 S6b-1 fix 1])."""
     if isinstance(requested, _cfg.SimulationConfig):
         from ionmc.configio import to_dict
 
@@ -867,7 +903,7 @@ def reconcile(
                                 requested["diagnostics"]["trace_histories"],
                                 effective["n_histories"])},
         }  # fmt: skip
-    c = _Ctx(requested, effective, evidence)
+    c = _Ctx(requested, effective, evidence, species_resolver, ion_nuclear_species_fn)
     try:
         z = int(pointer_get(effective, "/source/z"))
     except (TypeError, ValueError) as exc:
@@ -913,8 +949,12 @@ def source_window_total_mev(
     """Supported source energy window [MeV total, inclusive; E0 + 6 sigma_E must stay inside] of a
     species with a stopping model at default cutoffs; ``None`` when the model's domain excludes the
     species or the combination is refused whatever the energy (an ion with nuclear)."""
+    if nuclear and species.z >= 2 and model_id == DEFAULT_STOPPING_MODEL_ID:
+        model_id = _cfg.BETHE_V3_ID  # rule ion-nuclear-v3-default
     dom = STOPPING_MODELS[model_id].domain
-    if species.name not in dom.species or (nuclear and species.z >= 2):
+    if species.name not in dom.species:
+        return None
+    if nuclear and species.z >= 2 and model_id != _cfg.BETHE_V3_ID:  # v3 required (0047 A-7)
         return None
     if nuclear and "deuteron" not in dom.species:  # secondary deuterons need a table
         return None
@@ -937,14 +977,15 @@ def energy_for_class(window: tuple[float, float], domain_class: str) -> float:
 
 def run_combination_status(
     backend: str, precision: str, nuclear: bool, tallies: bool, trace: bool, workers: int,
-    species: Any = PROTON,
+    species: Any = PROTON, spectrum: bool = False,
 ) -> tuple[str, str]:  # fmt: skip
     """(status, rule) of a run combination at an in-domain energy: the predicates of ``validate``
-    over backend x precision x {nuclear, tallies, trace, workers}."""
+    over backend x precision x {nuclear, tallies, trace, workers}; ``spectrum``: the tallies
+    include the fluence spectrum (refused for ion + nuclear, V3-009 S6b)."""
     if backend not in _cfg.BACKENDS or precision not in _cfg.PRECISIONS:
         return UNSUPPORTED, "unknown-backend-or-precision"
-    if nuclear and species.z >= 2:
-        return UNSUPPORTED, "nuclear-ion"
+    if nuclear and species.z >= 2 and tallies and spectrum:  # [2026-12-02, V3-009 S6b]
+        return UNSUPPORTED, "ion-nuclear-spectrum-unsupported"
     if nuclear and backend != "python":
         return UNSUPPORTED, "nuclear-python-only"
     if backend == "python" and precision == "float32":
@@ -1066,7 +1107,10 @@ class Matrix:
     backends: tuple[str, ...] = tuple(_cfg.BACKENDS)
     precisions: tuple[str, ...] = tuple(_cfg.PRECISIONS)
     nuclear: tuple[bool, ...] = (False, True)
-    tallies: tuple[str, ...] = ("none", "let")  # modes: none | let | full (every quantity + lookup)
+    tallies: tuple[str, ...] = (
+        "none",
+        "let",
+    )  # modes: none | dose | let | full (every quantity + lookup)
     trace: tuple[bool, ...] = (False, True)
     models: tuple[str, ...] = ("bethe-ionmc-v1", "bethe-ionmc-v1+ls-eff",
                                "bethe-ionmc-v1+ls-bare_mixed")  # fmt: skip
@@ -1113,8 +1157,6 @@ def _declare(case: Mapping[str, Any]) -> tuple[str, str]:
     window = source_window_total_mev(sp, model, case["nuclear"])
     if window is None:
         return UNSUPPORTED, "species-or-nuclear-not-in-model-domain"
-    if sp.z >= 2 and case["nuclear"]:
-        return UNSUPPORTED, "nuclear-ion"
     mat = case["material"]
     if (STOPPING_MODELS[model].kind == "tabulated" and mat is not None
             and mat.name != "water"):  # fmt: skip
@@ -1129,14 +1171,34 @@ def _declare(case: Mapping[str, Any]) -> tuple[str, str]:
     else:
         status, rule = run_combination_status(case["backend"], case["precision"],
                                               case["nuclear"], case["tallies"] != "none",
-                                              case["trace"], case["workers"], sp)  # fmt: skip
+                                              case["trace"], case["workers"], sp,
+                                              case["tallies"] == "full")  # fmt: skip
     if status == UNSUPPORTED:
         return status, rule
     lo, hi = window
     e = case["energy_mev"]
     if not lo <= e <= hi:
         return UNSUPPORTED, "source-energy-domain"
+    if (status == OK and case["nuclear"] and sp.z >= 2 and case["tallies"] in ("let", "let-lookup")
+            and case.get("source", "pencil") == "pencil"):  # fmt: skip
+        # [2026-12-02, V3-009 S6b] LET/lookup of ion + nuclear are conditional on the LS/LS2/FE
+        # quantum floor, evaluated by the function ``validate`` uses (compile_channels)
+        from ionmc.transport.channels import QuantumFloorError
+
+        try:
+            _cfg.validate(build_config(case))
+        except QuantumFloorError:
+            return UNSUPPORTED, "let-quantum-floor"
+        except Exception:  # noqa: BLE001 - any other refusal is the enforced side's verdict
+            pass
     return status, rule
+
+
+def _all_ion_species() -> Any:
+    """Every registered ion species (the ion + nuclear fragments included)."""
+    from ionmc.species import REGISTRY
+
+    return [s for s in REGISTRY if s.projectile is not None]
 
 
 def _synthetic_lookup() -> Any:
@@ -1144,7 +1206,9 @@ def _synthetic_lookup() -> Any:
     reaches (0 to 10 000 keV/um; no file, no cache)."""
     from ionmc.lookup import LookupTable, resample_uniform
 
-    names = sorted({*(sp.name for sp in SPECIES), "deuteron"})
+    names = sorted(
+        {*(sp.name for sp in SPECIES), "deuteron", *(s.name for s in _all_ion_species())}
+    )
     axis, values, record = resample_uniform(
         [0.0, 100.0, 5000.0, 10000.0], {n: [1.0, 1.1, 1.3, 1.4] for n in names}, n_points=5,
         spacing="linear",
@@ -1155,27 +1219,30 @@ def _synthetic_lookup() -> Any:
 
 
 def _tally_mode(mode: str, species: str = "proton") -> tuple[Any, ...]:
-    """The tallies of a sweep mode: none, one LET, or one of every quantity (with the lookup); the
-    species-filtered quantity names the swept beam, the only species every engine produces."""
+    """The tallies of a sweep mode: none, dose, one LET, one of every quantity (with the lookup),
+    or "let-lookup" (every quantity but the spectrum); the species-filtered quantity names the
+    swept beam, the only species every engine produces."""
     from ionmc.scoring import TallyRequest
 
     if mode == "none":
         return ()
     if mode == "let":
         return (TallyRequest("let", "dose", "let_d"),)
-    if mode != "full":
+    if mode == "dose":  # dose and fluence only (ion + nuclear pencil runs, V3-009 S6a)
+        return (TallyRequest("dose", "dose", "dose"), TallyRequest("flu", "dose", "fluence"))
+    if mode not in ("full", "let-lookup"):
         raise ValueError(f"unknown tally mode {mode!r}")
     g = "dose"
     return (
         TallyRequest("edep", g, "edep"), TallyRequest("dose", g, "dose"),
         TallyRequest("flu", g, "fluence"), TallyRequest("lt", g, "let_t"),
-        TallyRequest("ld", g, "let_d", generation="primary"),
+        TallyRequest("ld", g, "let_d", generation="all"),
         TallyRequest("lde", g, "let_d_eps", species=(species,)),
         TallyRequest("ls", g, "lookup_sum", lookup="synthetic"),
         TallyRequest("lda", g, "lookup_dose_avg", lookup="synthetic"),
         TallyRequest("spec", g, "fluence_spectrum",
                      energy_edges_mev_per_u=(1.0, 101.0, 201.0, 301.0, 401.0)),
-    )  # fmt: skip
+    )[: -1 if mode == "let-lookup" else None]  # fmt: skip
 
 
 def build_config(case: Mapping[str, Any]) -> Any:
@@ -1212,7 +1279,7 @@ def build_config(case: Mapping[str, Any]) -> Any:
         ),  # fmt: skip
         _cfg.DiagnosticsOptions(trace_histories=1 if case["trace"] else 0),
         tallies=_tally_mode(case["tallies"], sp.name),
-        lookups=(_synthetic_lookup(),) if case["tallies"] == "full" else (),
+        lookups=(_synthetic_lookup(),) if case["tallies"] in ("full", "let-lookup") else (),
         influence=_cfg.InfluenceOptions("dose") if case.get("influence", False) else None,
     )
 
@@ -1252,7 +1319,11 @@ def sweep(matrix: Matrix | None = None) -> list[Outcome]:
                     actual = OK
                     verdict = "agree" if declared == OK else "disagree"
             except (UnsupportedCombinationError, BackendUnavailableError) as exc:
-                actual = type(exc).__name__
+                actual = (
+                    UNSUPPORTED
+                    if isinstance(exc, UnsupportedCombinationError)
+                    else type(exc).__name__
+                )
                 verdict = "agree" if actual == declared else "disagree"
             except Exception as exc:  # noqa: BLE001 - a third outcome is the failure being hunted
                 actual, verdict = f"third:{type(exc).__name__}", "third"

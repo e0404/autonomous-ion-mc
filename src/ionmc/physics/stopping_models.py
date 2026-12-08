@@ -26,7 +26,9 @@ from types import MappingProxyType
 from typing import Any
 
 from ionmc.data.registry import DATASETS
+from ionmc.physics.projectiles import FRAGMENT_PROJECTILES
 from ionmc.physics.stopping import (
+    V3_E_MAX_PER_U,
     BetheOptions,
     BetheStoppingSource,
     NistStarStoppingSource,
@@ -44,6 +46,11 @@ USE_ROLES = ("construction-permitted", "evaluation-only", "lineage-only")
 KINDS = ("analytic", "tabulated")
 
 _BETHE_SPECIES = ("proton", "deuteron", "alpha", "carbon12", "oxygen16")
+# bethe-ionmc-v2 (decision 0047 section 8): the v1 species plus the Z = 1 and Z = 2 secondaries and
+# every appended Li...O fragment species (V3-009 S2c; projectiles.FRAGMENT_PROJECTILES).
+_BETHE_V2_SPECIES = (
+    _BETHE_SPECIES + ("triton", "helium3") + tuple(p.name for p in FRAGMENT_PROJECTILES)
+)
 MATERIAL_RULE_ANY = "any ionmc.materials material (evidence: liquid water only)"
 MATERIAL_RULE_WATER = "structural liquid water (composition and density, not the name)"
 _BETHE_MATERIAL_RULE = MATERIAL_RULE_ANY
@@ -168,6 +175,12 @@ def spec_sha256(spec: StoppingModelSpec) -> str:
     return hashlib.sha256(text.encode("ascii")).hexdigest()
 
 
+V3_GRID_RULE = (
+    "the bethe-ionmc-v2 nodes (log grid to 500 MeV/u) + an extension segment (500, 1000] MeV/u "
+    "with the same points per decade, starting after the last v2 node"
+)
+
+
 def _bethe_options(source: BetheStoppingSource) -> dict[str, Any]:
     o = source.options
     return {
@@ -181,21 +194,28 @@ def _bethe_options(source: BetheStoppingSource) -> dict[str, Any]:
         "points_per_decade": int(source.points_per_decade),
         "i_value": "material",
         "source_name": str(source.name),
+        **({"grid": V3_GRID_RULE} if source.name == BETHE_V3_ID else {}),  # v1/v2 specs unchanged
     }
 
 
-def _bethe_domain(source: BetheStoppingSource) -> StoppingDomain:
+def _bethe_domain(
+    source: BetheStoppingSource, species: tuple[str, ...] = _BETHE_SPECIES
+) -> StoppingDomain:
     lo, hi = float(source.e_min_per_u), float(source.e_max_per_u)
     return StoppingDomain(
-        frozenset(_BETHE_SPECIES),
+        frozenset(species),
         _BETHE_MATERIAL_RULE,
-        {s: lo for s in _BETHE_SPECIES},
-        {s: hi for s in _BETHE_SPECIES},
+        {s: lo for s in species},
+        {s: hi for s in species},
     )
 
 
 def _bethe_spec(
-    model_id: str, version: str, source: BetheStoppingSource, decision: str
+    model_id: str,
+    version: str,
+    source: BetheStoppingSource,
+    decision: str,
+    species: tuple[str, ...] = _BETHE_SPECIES,
 ) -> StoppingModelSpec:
     return StoppingModelSpec(
         model_id,
@@ -205,13 +225,34 @@ def _bethe_spec(
         _BETHE_INTERPOLATION,
         _BETHE_RANGE_START,
         (),
-        _bethe_domain(source),
+        _bethe_domain(source, species),
         decision,
     )
 
 
 def _registered_bethe(ls: str) -> BetheStoppingSource:
     return BetheStoppingSource(options=BetheOptions(ls=ls))
+
+
+BETHE_V2_ID = "bethe-ionmc-v2"  # same implementation as v1, wider species domain (0047)
+
+
+def _registered_bethe_v2() -> BetheStoppingSource:
+    """Same numerics as v1; ``name = "bethe-ionmc-v2"`` gives the instance (its spec's
+    ``source_name`` and its tables' ``model_id`` metadata) an identity that :func:`spec_of` and
+    ``table_model_id`` resolve to v2, not to v1."""
+    return BetheStoppingSource(options=BetheOptions(ls="off"), name=BETHE_V2_ID)
+
+
+BETHE_V3_ID = "bethe-ionmc-v3"  # v2 numerics, every species to 1000 MeV/u (0047 amendment A-7)
+
+
+def _registered_bethe_v3() -> BetheStoppingSource:
+    """The v2 numerics (Sternheimer density effect included) on the v3 grid: the v2 nodes plus an
+    extension segment to 1000 MeV/u; ``name = "bethe-ionmc-v3"`` gives the instance its identity."""
+    return BetheStoppingSource(
+        options=BetheOptions(ls="off"), e_max_per_u=V3_E_MAX_PER_U, name=BETHE_V3_ID
+    )
 
 
 _LS_IDS = {
@@ -360,6 +401,8 @@ _NISTSTAR_SNAP = snapshot(NistStarStoppingSource)
 
 _REGISTRY: dict[str, StoppingModelSpec] = {
     **{mid: _bethe_spec(mid, "1", _registered_bethe(ls), "0044") for mid, ls in _LS_IDS.items()},
+    BETHE_V2_ID: _bethe_spec(BETHE_V2_ID, "2", _registered_bethe_v2(), "0047", _BETHE_V2_SPECIES),
+    BETHE_V3_ID: _bethe_spec(BETHE_V3_ID, "3", _registered_bethe_v3(), "0047", _BETHE_V2_SPECIES),
     NIST_MODEL_ID: registered_nist_spec(),
     ICRU_MODEL_ID: registered_icru_spec(),
 }
@@ -397,6 +440,10 @@ def resolve(model_id: str, *, cache_dir: str | None = None) -> StoppingSource:
         return load_icru90_model(cache_dir)
     if model_id in _FACTORIES:
         return _FACTORIES[model_id]()
+    if model_id == BETHE_V2_ID:
+        return _registered_bethe_v2()
+    if model_id == BETHE_V3_ID:
+        return _registered_bethe_v3()
     if model_id not in _LS_IDS:
         raise ValueError(f"stopping model {model_id!r} is registered without a constructor")
     return _registered_bethe(_LS_IDS[model_id])
@@ -653,6 +700,10 @@ def spec_of(source: StoppingSource) -> tuple[str, StoppingModelSpec]:
             f"{type(source).__module__}.{type(source).__qualname__}"
         )
     candidate = _bethe_spec(UNREGISTERED_ID, "1", source, "user")
+    if candidate.options["source_name"] in (BETHE_V2_ID, BETHE_V3_ID):  # the identity field selects
+        candidate = replace(  # the v2 / v3 domain (species set; v3 also the 1000 MeV/u window)
+            candidate, domain=STOPPING_MODELS[candidate.options["source_name"]].domain
+        )
     if _pristine(source, BetheStoppingSource, _BETHE_SNAP) and _bethe_exact(source):
         for model_id, spec in STOPPING_MODELS.items():
             if _structure(spec) == _structure(candidate):

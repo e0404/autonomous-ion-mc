@@ -38,7 +38,7 @@ from ionmc.physics.projectiles import ALPHA, DEUTERON, HELIUM3, PROTON
 from ionmc.physics.stopping import BetheStoppingSource, StoppingTable
 from ionmc.scoring import TallyRequest
 from ionmc.simulation import Simulation
-from ionmc.species import producible
+from ionmc.species import producible, species_by_name
 from ionmc.transport.channels import MAX_PARTICLES, STRAGGLING_MARGIN, mixed_path_bound_mm
 from ionmc.transport.scoring_ref import ReferenceChannelScorer
 from ionmc.transport.tables import _ARRAY_FIELDS, TransportTables
@@ -409,12 +409,27 @@ def test_nuclear_effective_config_and_capabilities(make_config: MakeConfig, tid:
     assert (
         cap["species_details"]["proton"]["tallies"] != base["species_details"]["proton"]["tallies"]
     )
-    assert (
-        cap["species_details"]["carbon12"] == base["species_details"]["carbon12"]
-    )  # ions: no nuclear
+    # [2026-12-05, V3-009 S6b-1 fix 2] ions: nuclear=True is supported since V3-009. The carbon12
+    # details differ from the nuclear=False report in the tallies section (the producible() set,
+    # the let-quantum-floor conditional entry and the refused spectrum) and in the energy-window
+    # rule text only (ion + nuclear: the whole interval E0 +- 6 sigma_E lies inside the window).
+    c_on, c_off = cap["species_details"]["carbon12"], base["species_details"]["carbon12"]
+    assert {k for k in c_on if c_on[k] != c_off.get(k)} == {"tallies", "energy_domain"}
+    dom_on, dom_off = c_on["energy_domain"], c_off["energy_domain"]
+    assert {k for k in dom_on if dom_on[k] != dom_off.get(k)} == {"rule"}
+    assert "(E0 - 6 sigma_E)/A" in dom_on["rule"] and "E0 - 6" not in dom_off["rule"]
+    assert "python backend" in c_on["nuclear"] and "bethe-ionmc-v3" in c_on["nuclear"]
+    c_prod = {(p["species"], p["generation"]) for p in c_on["tallies"]["producible"]}
+    assert c_prod == producible(species_by_name("carbon12").projectile, True)
+    assert c_on["tallies"]["conditional"]["rule"] == "let-quantum-floor"
+    assert set(c_on["tallies"]["conditional"]["quantities"]) <= set(c_on["tallies"]["quantities"])
+    assert "fluence_spectrum" in c_on["tallies"]["refused_quantities"]
+    assert "conditional" not in c_off["tallies"]
     cap["species_details"] = base["species_details"]
     # mode-aware species sections: deuteron is a producible secondary only with nuclear=True
-    assert cap["species_roles"]["producible_secondary"] == ["proton", "deuteron"]
+    # [2026-12-05, V3-009 S6b-1 fix 2] the ion fragments (28 more) are producible secondaries too
+    assert cap["species_roles"]["producible_secondary"][:2] == ["proton", "deuteron"]
+    assert len(cap["species_roles"]["producible_secondary"]) == 30
     assert base["species_roles"]["producible_secondary"] == []
     cap["species_roles"] = base["species_roles"]
     assert cap["unsupported_species"] != base["unsupported_species"]
@@ -428,7 +443,12 @@ def test_nuclear_effective_config_and_capabilities(make_config: MakeConfig, tid:
 # the stopping section; digest db8e79c0...) and decision 0045 adds the "declared" and "informative"
 # sections of the capability contract (digest at ae4fe3ec and after: 021c3c3d...).
 # V3-007 S1 (decision 0046): the beamlet entries of "sources"/"declared" change the digest.
-CAPABILITIES_SHA256 = "296220c83759a58cd55aacd8930dbfe9eb3a2e0e583013027f8ce38f1134ae62"
+# [2026-12-05, V3-009 S6b-1 fix 2: capability report extended by the ion + nuclear block, the
+# conditional quantum-floor entry and per-source secondaries; old 296220c8 -> new d3f1e447;
+# the old pin was already stale relative to d4d68a7 (digest 145dbd5f): this test only runs with
+# the cache and was not in the LV reruns since S3b]
+# [2026-12-08, V3-009 A-7(i): the ion + nuclear block names bethe-ionmc-v3; d3f1e447 -> d4e4b0c8]
+CAPABILITIES_SHA256 = "d4e4b0c8a90e5fbb103681f43a3af02f510bba3936991ddc1e7f9e710931ed72"
 
 
 def test_capacity_bounds_follow_decision_0041_section_5(

@@ -1,0 +1,1652 @@
+# V3-009 acceptance plan — nuclear reactions and projectile fragmentation of 4He, 12C, 16O with transported secondary ions, distal fragment dose and mixed-field LET (python reference backend)
+
+> **Status: FROZEN at the S0 commit (2026-11-30)** together with decision 0047, **before any V3-009 code exists**.
+> Base `v3/develop` 7ecce78a (V3-007) plus the housekeeping commits a31f3558, f2e17beb. Later changes are dated
+> amendments; earlier text is kept; failures are recorded and never re-graded. Not a clinical claim.
+
+Markers: **FACT** (read at f2e17beb, file:line), **ENG** (engineering choice), **VERIFY** (verification row; no value
+frozen), **[M]** (quoted from `docs/research/nuclear-physics.md` = R, unverified). Tiers: **CI** (GitHub, small,
+single process), **LV** (logged local exact-SHA validation through the controlled host runner, python only), **REF**
+(TOPAS through `run_reference_calculation`). No HR row: no CUDA path is involved. Single-process directive:
+`cpu_workers = 1`, `IONMC_SINGLE_PROCESS=1`, thread limits 1. Short names: P8 = `validation/plans/v3-008-acceptance.md`,
+RT = `validation/plans/v3-008/r2-topas-target.md`, DIR = `reference_requests/operator-directives/2026-11-07-topas-validation-target.md`.
+
+## A. Requirement mapping (ledger rows advanced; exact evidence each needs)
+
+V3-009 may move a row to "implemented" only; never "evidenced"/"satisfied" without conformant qualification.
+
+| Ledger row | Suite | What V3-009 delivers | Evidence required at the integration head | Remaining |
+|---|---|---|---|---|
+| V1-MUST-005 Ion transport | S-PHYS-HELIUM/CARBON/OXYGEN | He/C/O nuclear attenuation, fragmentation, transported fragments (python) | ATT-*, BUILD-Z-*, DIST-*, LAT-FRAG-*, THIN-*, TD-FULL-N-*, CONS-*, CAP-* PASS; negative controls FAIL | warp nuclear (V3-005B), measured data (V3-010), qualification |
+| V2-ION | S-PHYS-HELIUM/CARBON/OXYGEN/LET | carbon/oxygen nuclear interactions, attenuation, fragmentation, secondary ions, distal fragment dose; mixed-field LET | as above + LET-1..LET-5 | measured class (V3-010); independent mixed-field LET reference |
+| S-PHYS-OXYGEN | — | declared domain 16O at 100–430 MeV/u in the 0047 §14 support matrix (python, `bethe-ionmc-v2`; gating evidence on water, tissue `theory-only`); O-RANGE, O-ATT, O-BUILD, O-DIST, O-LET, O-THIN | each O-row PASS; out-of-domain fails closed (CAP-3) | tissue evidence; measured data |
+| V1-MUST-015 LET scoring | S-PHYS-LET | mixed-field LET as species-partial recombination | LET-1..LET-5 | independent mixed-field reference |
+| V2-OUTPUT / V2-CAP | S-PROV-OUTPUT / S-CAP-CONTRACT | schema 1.2; ion × nuclear in the contract sweep | PER-12, CAP-1..CAP-11 | qualification |
+
+Python-only declaration (D7): every V3-009 nuclear capability exists on the python reference backend only; the
+ledger notes say so.
+
+## B. Design decisions (frozen by decision 0047; summary)
+
+1. Physics: Tripathi σ_R (+ light-system branch), partial tables per (projectile, element, E/A) normalised to σ_R,
+   exclusive event model with exact Z/A conservation, Goldhaber/Van Bibber kinematics (constants VERIFY), fragments
+   transported with true (Z, A), Z ≥ 2 re-interaction to generation 3, Z = 1 secondaries (p, d, t) EM-only as an always-declared approximation with persisted omitted-interaction estimates (not bounds) M_p, M_d, M_t (0047
+   §2–§6).
+2. Stopping `bethe-ionmc-v2` (0047 §7); species appends (§8); balance columns and counter block order (§9); stack
+   bound Σ Z ≤ Z_P (§10); LET per-species water rows (§11); registry and roles (§12); schema 1.2 and influence
+   species axis (§13); oxygen domain (§14).
+3. **History counts (frozen by rule from the measured python rate, ENG).** Planning rate r_plan = smoke rate / 2
+   (declared fragment-transport factor ≤ 2): He 0.95, C 0.70, O 0.80 hist/s (smoke 2026-11-30: 1.9 / 1.4 / 1.6
+   hist/s, EM only, upper energies; whole-process wall). Frozen N (ionmc): **3000** per main and held-out case
+   (B = 10 batches), ATT control **4000**, DIST control **2000**, LAT control **1000**, THIN **10 000** per case.
+   TOPAS N_T = **20 000** per case (THIN 20 000).
+4. **Tolerance sets (D2 switch).** Default = UNCALIBRATED set; CALIBRATED set only if S1 records a verified σ_cc set
+   per projectile before any sample:
+
+| Row | Calibrated | Uncalibrated (default) |
+|---|---|---|
+| BUILD-Z, Z = 1, 2 | 25 % | 40 % |
+| BUILD-Z, Z = 3 … Z_P − 1 | 40 % | 50 % |
+| DIST | 20 % rel. or 1 % of peak abs. | 30 % rel. or 1.5 % of peak abs. |
+| THIN, Z_P − 1 and Z_P − 2 | 35 % | 50 % |
+| LAT-FRAG (Z = 1, 2) | 30 % on width | 30 % on width |
+| ATT (μ_eff) | 6 % | 6 % |
+
+   Sources: R:193-196 and the inter-code spreads R:202-206 [M]; THIN ≈ 35 % from those spreads (D14, ENG).
+5. **Power arithmetic (ATT).** Observable μ_eff = −ln S(x*)/x*, S = primary (Z = Z_P) survival fraction at the plane
+   x* = 0.9·R80_T. Relative SE: SE_rel(μ) = √((1 − S)/(N S)) / ln(1/S). C 400 MeV/u, S ≈ 0.26 [M, R:193]:
+   N = 3000 → 2.29 %; TOPAS N_T = 2e4 → 0.89 %; combined 2.45 %. A correct model with a true 3 % offset passes
+   |Δμ| ≤ 6 % with P = Φ(3/2.45) ≈ 0.89. Control σ_R × 1.10 at N = 4000: 1.98 %, combined 2.17 %; it FAILS (> 6 %)
+   with P = Φ(4/2.17) ≈ 0.97. **Gating rule:** ATT gates at a case iff the combined SE_rel computed from the TOPAS S(x*)
+   and the frozen N is ≤ 2.5 %; else report-only (e.g. He 220 with S ≈ 0.5 gives ≈ 2.6 %: report-only unless TOPAS
+   S is lower). The control is run at the highest gating energy per ion; if it passes, ATT is "not discriminating":
+   STOP and dated amendment.
+6. **LV compute cap (ENG): 16 h** single-process host time, shards ≤ 3600 s, python only. Budget at r_plan: main +
+   held-out 10 × 3000 → He 3 × 3158 s + C 3 × 4286 s + O 4 × 3750 s = 37 332 s (10.4 h); ATT control (fragments
+   local, σ_R × 1.10; primary survival does not depend on fragment transport) 3 × 4000 at the EM rate ≈ 7 462 s
+   (2.1 h); DIST control (fragments local) C 400 + O 400 × 2000 ≈ 2 679 s (0.7 h); LAT control O 400 × 1000 ≈
+   1 250 s (0.35 h); THIN 3 × 1e4 at ≈ 10 hist/s (2 cm slab, ENG estimate) ≈ 3 000 s (0.85 h). Total ≈ 14.4 h;
+   reserve 1.6 h. Shards: 1000 histories each (≤ 1430 s at 0.70 hist/s). **[2026-12-05, step clarification
+   (orchestrator decision; prospective, before any evidence sample; N and B unchanged)]** the shard sentence is a
+   sizing note, not a criterion; with B = 10 (300 histories per batch) the shards are 2 × 1500 (5 batches each) per
+   main/held-out case, ATT control 2 × 2000, THIN 2 × 5000; each shard has its own seed by the (r, k) rule of §C; the
+   combine concatenates the batch rows in shard order. Controls: the rehearsal's measured throughput decides before
+   any evidence sample; all controls run if the projection including them is ≤ 16 h; otherwise the order is ATT, DIST,
+   LAT, TD-FULL-N (nuclear off), BUILD-Z, THIN, and a dated amendment is prepared for the remainder; N never changes;
+   a budget overrun after the rehearsal is a STOP for decision.
+7. **REF cap (ENG): 10 h** (V3-009's own; P8:597 is a V3-008 planning value). Cut (D13): `CutForElectron = 1 km` in
+   every V3-009 bundle, seven modules byte-identical to V3-008 FULL (DIR:11-18). Justification: P8:581/583 adopted
+   1 km for LAT-FULL only; the V3-008 analysis (RT:446-450) identifies only lateral report-only items as lost and
+   bounds the delta electrons at T_max ≈ 1.2 MeV with ranges ≤ ≈ 5 mm at 430 MeV/u; every V3-009 row is laterally
+   integrated or per-Z fluence/dose at ≥ 1 mm depth bins, and Z-filtered scorers exclude electrons. No V3-008 number
+   quantifies the effect on laterally integrated IDDs, so row P-CUT measures it (must be ≤ a tenth of the smallest
+   tolerance it touches; else IDD-type bundles revert to 0.05 mm at 0.36/0.47 s/primary, RT:381-382, by dated
+   amendment). Cost at 1 km (RT:502-504: He 250 45.2 ms, C 430 114.7 ms, O 430 114.3 ms per primary, upper ends):
+   main + held-out 3 × 2e4 × 0.045 + 7 × 2e4 × 0.115 ≈ 18 800 s (5.2 h); THIN ≈ 0.3 h; P-CUT ≈ 0.3 h; smokes
+   ≈ 0.3 h; ≈ 6.1 h. Parts of 5000 primaries (≤ 600 s ≤ 1200 s). **[2026-12-07, PROSPECTIVE amendment by this section's own fallback rule; before any evidence part]** P-CUT case 14 (`CutForElectron` 0.05 mm, REF-570f3daddc5e817be893-3b49fce1, ≈ 127 ms/primary) vs case 15 (1 km, REF-c63c40128a561c9211c7-53e12fba, ≈ 16 ms/primary), 2000 primaries each, at code_sha 0c169297: R80_T 276.52 vs 276.77 mm (+0.09 %, more than a tenth of the 0.35 % tolerance), R20 − R80 −2.4 %, S(x*) all-generation 0.364 vs 0.397 (+9 %), per-Z plane values −9 … +31 %, DIST tail fractions −12 … +8 %, lateral second moments −2 … +6 %. These differences are noise-dominated at this sample size, but the frozen rule is applied as written: the evidence bundles of cases 1–10 (all parts, incl. their smoke parts) revert to `CutForElectron` 0.05 mm; the THIN cases 11–13 keep 1 km (fluence-only rows, 20 mm slab); the P-CUT bundles are unchanged. The sizing note is re-derived after re-timing at 0.05 mm (expected ≈ 8–8.5 h ≤ the 10 h cap, to be measured). **[2026-12-07, clarification (review REVIEW-dbdfce9f)]** exception: the P-FILT smoke bundle (case 4, part 12) KEEPS `CutForElectron` 1 km, because its Σ_Z criterion is meaningful only without transported electrons (atomic number 0: they enter the all-charged fluence but no Z filter). **[2026-12-07, SIZING NOTE at code_sha c4027534; replaces the superseded S8a sizing note]** re-timing at `CutForElectron` 0.05 mm: He 220 (case 2, part 10, REF-e2c59312f7166b9608b7-d20c333e) 5.28 s / 200 primaries ≈ 26 ms per primary; O 400 (case 7, part 10, REF-7c1ce56d22d4b848c824-061e694d) 39.4 s / 200 ≈ 197 ms; C 400 from the P-CUT case 14 run REF-570f3daddc5e817be893-3b49fce1, 2000 primaries in 253 s ≈ 127 ms. Upper-bound projection with the top-energy rate for every case of each ion: He cases 1/2/8, 3 × 20 000 × 26 ms ≈ 0.4 h; C cases 3/4/9 ≈ 2.1 h; O cases 5/6/7/10 ≈ 4.4 h; THIN 11–13 at 1 km on the 20 mm slab a few minutes; P-CUT already run → ≈ 7 h ≤ the 10 h REF cap → proceed; parts ≈ 130 / 635 / 985 s (He / C / O), all below the 1200 s planned ceiling.
+8. Optimisation of the python ion step is OUT, unless PROF-1 shows a ≥ 3× gain from a change that leaves every REG
+   digest bit-identical; then a reviewed dated amendment, never silently.
+
+### Cases (D6; fresh, blind)
+
+Main: He 120, He 220, C 200, C 400, O 150, O 300, O 400 MeV/u (cases 1–7). Held-out (graded once, after main): He 180,
+C 300, O 250 MeV/u (cases 8–10). THIN: 2 cm water slab at He 220, C 400, O 400 (cases 11–13). P-CUT: C 400 IDD at
+0.05 mm and 1 km (cases 14–15). Geometry: water box 10 × 10 × 40 cm (ENG), pencil σ_lat 3 mm, σ_E 0.5 % (ENG),
+per-Z fluence planes at 2 mm pitch, IDD bins 1 mm, tail bins R80 + 1 … 10 cm.
+**[2026-12-08, prospective pre-registration (campaign 2; frozen-criteria-after-FAIL rule), before any campaign-2 run]** new blind held-out cases 16–18: He 150, C 250, O 200 MeV/u (energies not used before; inside the 0047 §14 windows with E0 ± 6σ_E). Cases 14–15 stay the P-CUT cases. ionmc: N = 3000, B = 10, 2 × 1500 shards per case, seed row r = 33, k = 10·(i − 1) + shard (i = 1, 2, 3 for cases 16, 17, 18). TOPAS: 4 parts × 5000 primaries, seed = 20907000 + 100·part + case (parts 0–3), run ONLY AFTER the campaign-2 ionmc seal. Same rows and tolerances as the held-out set (TD-FULL-N, ATT incl. the §B.5 gating rule, BUILD-Z, DIST, LAT-FRAG, O-* for O 200; tolerance sets He/C calibrated, O uncalibrated), the S8b pre-registration (1)–(9) of §D, graded once after the campaign-2 main and held-out grading; no controls at the new energies (the controls discriminate the main set). **[2026-12-08, A-7]** blind THIN cases 19–21: 2 cm
+water at He 150, C 250, O 200 MeV/u; ionmc N = 10 000 (2 × 5000 shards), seed row r = 34, k = 10·(i − 1) + shard (i = 1,
+2, 3 for cases 19, 20, 21); TOPAS 4 × 5000 at `CutForElectron` 1 km with the projectile-ancestry scorers of row THIN-PA,
+seeds 20907000 + 100·part + case, run only after the campaign-2 seal; rows THIN and THIN-PA at the THIN tolerances;
+graded once with the blind cases 16–18. Cases 16–18 use `CutForElectron` 0.05 mm like cases 1–10.
+
+## C. Seeds and determinism rules (declared before any run)
+
+- CI tests use fixed small seeds written in the tests (not evidence). The 2026-11-30 throughput smoke used seed 909
+  (a non-evidence CI-style seed; recorded here).
+- LV runs use the family **`frag9`: seed = 20900000 + 100·r + k**, k ≤ 99, r ≤ 49 → extent 20900000–20904999.
+  r: 1 = main cases (k = 10·(case − 1) + shard), 2 = held-out (k = 10·(case − 8) + shard), 3 = ATT control,
+  4 = DIST control, 5 = LAT control, 6 = THIN python, 7 = MEM audit, 8 = PROF-1, 9 = convergence/report rows; others
+  reserved. Consumed once drawn. **[2026-12-05, clarification (orchestrator decision; prospective, before any
+  evidence sample)]** reserved rows assigned: 10 = BUILD-Z control, 11 = TD-FULL-N control (nuclear off),
+  12 = THIN control; rows 13–49 stay reserved; nothing else changes. k for rows 10–12: k = 10·(i − 1) + shard, with i
+  the 1-based index of the case within that control's case list (BUILD-Z: He 220 = 1, C 400 = 2, O 400 = 3;
+  TD-FULL-N: C 400 = 1, O 400 = 2; THIN control: the three THIN cases in plan order, He 220 = 1, C 400 = 2,
+  O 400 = 3). **[2026-12-08, A-7; prospective]** further rows assigned: 13 = A-7 attribution and cap probes
+  (non-evidence), 21–32 = campaign-2 units mirroring rows 1–12 with the same k rules, 33 = blind cases 16–18, 34 =
+  blind THIN cases 19–21 (k = 10·(i − 1) + shard); rows 14–20 and 35–49 stay reserved; the campaign-1 rows 1–12 stay
+  consumed; campaign 2 writes a second ledger file.
+- Rehearsal window 20905000–20906999 (non-evidence).
+- TOPAS seeds: 20907000 + 100·part + case, part ≤ 19, case ≤ 40 → 20907001–20908940.
+- Collision check (m-verification row 15): `git grep -E '\b209[0-1][0-9]{4}\b'` (excluding npz, uv.lock) has no
+  hit. The V3-005 fresh-sequence bases **20881004, 20891004 and 20901004** have 21 000-seed windows that reach the
+  family; they are excluded by a dated note in plan v3-005 (2026-11-30).
+- Guard `tests/ionmc/test_v3_009_seed_families.py` (pure python, written in S1, modelled on
+  `tests/ionmc/test_v3_007_seed_families.py`): extent 20900000–20904999 (5000 seeds), rehearsal and TOPAS windows,
+  disjointness from the V3-006, V3-007, V3-008, V3-013 families and `V3_005_FAMILIES`, the three exclusions collide
+  arithmetically and are not listed, and the plan text of this section matches the constants.
+- Determinism: python float64 exact reproduction per seed; nuclear purpose-2 RNG isolation keeps the EM streams of
+  nuclear-off runs identical (0041 §4).
+- **Sample seal (P8:239-252 pattern):** step order S7 samples → reviewed **sample seal commit** (ionmc sample digests
+  and summaries) → S8a TOPAS smokes → sizing check → evidence runs. A TOPAS run is valid only if its record's
+  `code_sha` has the seal as ancestor (`git merge-base --is-ancestor`) and the seal is unchanged. No model parameter
+  is tuned after the main grading except by dated amendment; the held-out set is graded once. **[2026-12-05,
+  clarification (orchestrator decision)]** the held-out samples are produced and sealed in S7 together with the main
+  ones (blind) and graded once, after main, in S8b. The control configurations (σ_R × 1.10, fragments local, zero
+  momentum widths, Z_P − 1 partial × 1.5 renormalised, nuclear off) are diagnostic-only options, never a default,
+  refused unless the control flag names them, recorded in the effective configuration and the capability report,
+  and built before any evidence sample. LET/fluence tallies ride on the main runs, under the precondition that a run
+  with and without tallies has bitwise-identical dose, energy and counter digests (else STOP). The host-built table
+  id is recorded at the S7 build; if it differs from ca653279, STOP.
+
+**Seal note (2026-12-07; required by the sample-seal rule above, before any TOPAS run; field names corrected
+2026-12-07, review REVIEW-6f9f6347).** `sealing_head_sha` is the sealing HEAD T whose tree the manifest verified (the
+value that `seal-manifest.json` records as `seal_sha`), and `seal_manifest_commit` is the commit that adds
+`seal-manifest.json` on top of it; the seal review is the signed pass on `seal_review_head`, which contains the seal
+manifest commit, and `validation_id` is the exact-SHA local validation of that head.
+
+```json
+{"evidence_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99", "sealing_head_sha": "144972451bc470278ee158c7237e710f9f9dfec2", "seal_manifest_commit": "de0c2a15151b2cd49b369ca975c6743c128d236f", "seal_review_id": "REVIEW-492ddbc415a84ab2bdc120bb86c765c2", "seal_review_head": "52c712bc7204fa2170024ea9329d23305fcdb385", "validation_id": "VAL-20261207-211157-BA2036"}
+```
+
+**[2026-12-07, prospective seed pre-registration (S8a), before any TOPAS run]** TOPAS smoke seeds are parts 10–19 of
+the tested case (seed = TOPAS base + 100·part + case): timing smokes are cases 2, 4 and 7 at part 10; the P-XS and
+P-FILT smokes run on case 4 at parts 11 and 12. Evidence parts are 0–3, P-CUT part 0.
+
+## D. Ordered steps (per step: commit → Codex review → exact-SHA validation record → push → CI)
+
+Operator diagnostic rules apply: one heavy job; logged pytest runs (telemetry/test-logs); generated LV/REF bundles
+deleted after digests and summaries are committed. **[2026-12-05, clarification (orchestrator decision)]** bundles and shard
+partials are deleted after the review of the sample-seal commit passes; the committed summaries carry everything S8b
+needs.
+
+| Step | Content | Rows at the step's commit | CI minutes added (ESTIMATE) |
+|---|---|---|---|
+| S0 | decision 0047, this plan, seed note (plan v3-005), program-plan note, ledger notes; no code | review only | 0 |
+| S1 | acquisition with roles (§G); P-rows; route and calibration choice recorded; seed guard | P-TRIP, P-GOLD, P-MORR, P-VANB, P-SIHV, P-PART, P-WIDE, P-DATA, SEED-1 | 0.05 |
+| S2 | builder `ionmc data build nuclear-ion`, loader, qualification; `bethe-ionmc-v2`; species appends | QUAL-1..QUAL-7, STOP-ID; commits `validation/results/nuclear/v3-009/nucfrg2-equations.md` | 0.4 |
+| S3 | python event model, fragment transport, re-interaction, per-species water rows, contract lift | CAP-1..CAP-6, CAP-STACK, CAP-8, CAP-9, LET-2, EVT-1..EVT-6, EVT-5′, EVT-7, CONS-6 | 0.5 |
+| S4 | bookkeeping columns, counters, capacity, balance | CONS-1..CONS-5, REG-1, REG-2 | 0.3 |
+| S5 | species tallies, schema 1.2 (1.3 negative controls moved by dated notes in plans v3-006/v3-007), influence species axis **[2026-11-30, S3a fix 3]** schema 1.2 contents: version-dispatched validation rules (1.0/1.1 keep the exact six-key nuclear block and closure semantics; 1.2 adds the ion-nuclear tally block incl. `fragment_above_domain_energy`, the `fragment_escaped_z1..z8` sub-terms, the `M_*_estimate` fields and the species axis), the beamlet array for the above-domain destination with its reconciliation in `_check_beamlet_bundle`, old-version rejection of the new keys, 1.2 round-trip tests, and the forced above-domain beamlet save/reopen regression (CONS-2 end-to-end); until S5, ion + nuclear results are not persistable (`save()` refuses fail-closed, "schema 1.2 pending") **[2026-12-01, S5 scope clarification; prospective, step assignment only]** "species tallies" in S5 means the species-resolved DOSE arrays (`species_energy_mev`, `species_dose_gy`, 16 slices per grid, rule E), always on for ion + nuclear pencil runs and independent of the 0040 tally modes; the slice arrays enter the memory budget in S5a (grid term 8·B·S·17 for ion + nuclear); the tally-mode guard (tallies ≠ none → "ion-nuclear-tallies-pending") stays until S6 **[2026-12-01, S5a outcome (pencil)]** schema 1.2 writer/reader implemented for pencil runs (keys and rule E in 0047 §13 marker); beamlet + ion nuclear save refused "schema-1.2 beamlets pending (S5b)"; capability `persisted: true (schema 1.2)` **[2026-12-01, S5c outcome]** S5a/S5b/S5c complete (S5c: CLI/report/docs for schema 1.2; full-suite and push records in the Status entries) | PER-12, MEM-9, REG-3, CAP-10a, CAP-10b | 0.3 |
+| S6 | mixed-field LET; species-keyed lookup tallies **[2026-12-01, S5 scope clarification]** S6 also delivers the species FLUENCE tallies and lifts the ion + nuclear tally-mode guard, together with the fragment per-history path/capacity bounds of the 0040 tally machinery (lifting it earlier would expose `path_bound_exceeded`); the CAP-1 expectations change with that lift **[2026-12-01, S6a outcome]** run-time per-species path bounds, pencil guard lift for dose/fluence, species fluence requests (Z-slice expansion, persisted expanded) implemented; LET/lookup in S6b **[2026-12-02, clarification (orchestrator decision); no threshold changed]** the `fluence_spectrum` quantity stays refused for ion + nuclear in V3-009 (rule "ion-nuclear-spectrum-unsupported", a documented limitation, 0047 limitation 15, not a pending item); no frozen row requires spectra (checked: no plan row and no 0047 section names a spectrum), so the tally mode "full" (it contains `fluence_spectrum`) stays refused for ion + nuclear, and S6b adds the CAP-1 sweep mode "let-lookup" (every "full" quantity except the spectrum) so the lifted LET + lookup cells are swept **[2026-12-02, S6b-1 outcome]** LET over every transported species at its own water row, lookup keyed by species (Z-key form), spectrum refused, conditional floor declared; C/O hit the LS2 floor at N = 3000, B = 10 (remedy S6b-2, s6b2-design DECIDED 2026-12-02) **[2026-12-05, S6b-2 outcome]** per-(species, class) LS2 sub-accumulators with exact recombination and the energy-conservation bound (rule ion-nuclear-path-terms-v2) implemented; every frozen case passes the floor (LS2 margins 2.38–316) | LET-1, LET-3..LET-5, CAP-11 | 0.2 |
+| S7 | evidence driver, PROF-1, rehearsal, ionmc samples, **sample seal commit** (reviewed) **[2026-12-05, S7a outcome (uncommitted)]** evidence driver `validation/scripts/nuclear/v3009_driver.py` and `v3009_observables.py`, diagnostic control options, seed ledger, non-perturbation precondition and REG-4 tests implemented; rehearsal, samples and seal follow (S7b–S7d) **[2026-12-06, S7a fix 5 convention]** host runs produce the shard and PROF-1 outputs under `validation/generated/v3009/<mode>/` (published by the host runner under RUN-<id>/); combine and manifest run locally at the same clean HEAD after `materialize_host_run_records` **[2026-12-06, S7a fix 7]** workflow: host runs → `materialize_host_run_records` → ledger-bind (fills the seed-ledger run ids from the verified host records at a clean HEAD) → commit → manifest **[2026-12-06, S7a fix 8; supersedes the fix 7 workflow]** host runs at the evidence SHA S → materialize records → ledger-bind at S → commit T → manifest at T (the seal verifies the signed runs against S; the sealing HEAD is clean and equal to S or a descendant whose diff from S is confined to the allowed non-code paths) → commit U **[2026-12-06, S7a fix 9]** between S and the sealing HEAD only the machine-generated artifacts may change (seed ledger, the planned units' summary files, the seal manifest, the PROF-1 output); plans, decisions, docs, README, tests, scripts, src and infrastructure stay byte-identical, so every plan or decision edit about the rehearsal or evidence (incl. the Status entry with its run counts) is written after the seal commit U, never between S and T **[2026-12-06, evidence campaign readiness]** the evidence host runs start at the clean commit that carries the S7 rehearsal fix 1 Status entry and the docs-wording test, after that commit is reviewed, validated and pushed; no plan or decision edit between the first evidence host run and the seal commit **[2026-12-07, S7 outcome]** evidence sealed at de0c2a15 (evidence SHA ecdd6b85, seal_sha 14497245); grading in S8b against the TOPAS package of S8a; no row graded yet | SR-1, PROF-1 | 0 |
+| S8a | TOPAS package and smokes (P-XS, P-FILT, P-CUT), evidence parts | REF rows | 0 |
+| S8b | grading (main, then held-out once), ledger rows, decision 0047 outcome | graded rows below | 0 |
+
+CI total ≈ 1.75 min ≤ 2 min (ESTIMATE; measured with `--durations` before each push; exceeding moves rows to LV).
+
+### Discriminating rows (defined before implementation; gating unless marked *report*)
+
+**P — verification rows (S1/S8a; a row that cannot be completed leaves its constant unfrozen and the dependent
+feature disabled or report-only by dated amendment)**
+
+| Row | What | Pass iff | Tier |
+|---|---|---|---|
+| P-TRIP | Tripathi universal and light-system constants re-read in TP-3621 / TP-1999-209726 (readable copy) | every constant equals the Geant4 v10.7.0 cross-check values recorded in 0047 §2, or the TP value is adopted by dated amendment before QUAL-1 | S1 |
+| P-GOLD | σ0 of the Goldhaber width at a primary source | value + citation recorded; no value frozen at S0 | S1 |
+| P-MORR | Morrissey parallel shift per removed nucleon | value + citation, else shift = 0 and limitation recorded | S1 |
+| P-VANB | Van Bibber σ_D and form | value + citation, else transverse = Goldhaber width only, limitation recorded | S1 |
+| P-SIHV | Sihver 1993 r0, b0 | verified, else Sihver rows absent | S1 |
+| P-PART | partition weights per (ΔZ, ΔA) with source | source recorded, role construction | S1/S2 |
+| P-WIDE | published systematics for the wide Z = 1 component | value + citation, else absent (limitation) | S1 |
+| P-DATA | calibration data sets (thin-target σ_cc) with licence | per projectile: acquired and verified → calibrated set, else uncalibrated (recorded before samples) | S1 |
+| P-XS | TOPAS smoke log prints the ion inelastic cross-section dataset | dataset name recorded (lineage note) | S8a |
+| P-FILT | TOPAS filters `OnlyIncludeParticlesOfAtomicNumber`, `OnlyIncludeParticlesCharged`, `OnlyIncludeParticlesOfGeneration`, `OnlyIncludeIfParticleOrAncestorNamed` and `Fluence`/`EnergyFluence` scorers accepted (OpenTOPAS documentation, literature check 7b/7c) | smoke run parses them and a Z-filtered fluence equals the unfiltered fluence summed over Z within MC error **[2026-12-07, PROSPECTIVE quantification (review REVIEW-dbdfce9f), before the rerun on the hash-bound bundle]** "within MC error" is evaluated over the bins with charged fluence ≥ 1e-6 /mm²/primary: (a) Σ_{Z=1..Z_P} ≤ charged·(1 + 3σ_rel) per bin, with σ_rel the counting estimate 1/√(tracks per bin); (b) max (charged − Σ_Z)/charged ≤ 2 % (non-nuclear charged particles); (c) primary-only Z_P ≤ all-generation Z_P per bin; (d) ancestor ≥ Z_P per bin; the P-FILT bundle keeps `CutForElectron` 1 km (§B.7 clarification); the pass REF-45828c0ebe4eb7366ce6-d238c540 is preserved as the record of the 1 km bundle, and its 1.6 % is an observation, no longer a "within MC error" statement **[2026-12-07, S8a outcome]** the rerun on the hash-bound bundle at code_sha eb64e763, REF-b0f042348b128d68ad08-da6e0742 (1000 primaries, 18 s), passes criteria (a)–(d) over all 200 depth bins (charged fluence ≥ 1e-6 everywhere): (a) max excess of Σ_Z over charged·(1 + 3σ) = −0.083 (never exceeded); (b) max (charged − Σ_Z)/charged = 1.6 % ≤ 2 %; (c) primary-only Z_P ≤ all-generation Z_P in every bin; (d) ancestor ≥ Z_P in every bin; values identical to REF-45828c0e… (same seed and physics; TOPAS is deterministic per seed). Criterion (e) added by review REVIEW-40be10cd (Z_P energy fluence ≥ 0 and zero where the Z_P fluence is zero): the run record is re-evaluated with the extended check before the Status entry is finalised | S8a |
+| P-CUT | C 400 IDD and per-Z fluence at `CutForElectron` 0.05 mm vs 1 km (2000 primaries each) | every V3-009 row metric differs by ≤ a tenth of its tolerance (DIST: 2 %/3 %; R80: 0.035 % R80) **[2026-12-07, S8a outcome]** FAILED as a rule (R80_T +0.09 % > 0.035 %; see the §B.7 amendment): cases 1–10 revert to `CutForElectron` 0.05 mm, THIN keeps 1 km | S8a |
+| P-EA | LET of an A > 1 species looked up at E/A (see LET-2) | — (folded into LET-2) | — |
+
+**QUAL — construction qualification (S2)**
+
+| Row | What | Pass iff | Tier |
+|---|---|---|---|
+| QUAL-1 | σ_R reproduction against an independent implementation (test-local formula transcription) at 30 (projectile, target, E) points: the 26 of S0 fix 2 (incl. 12C 200 MeV/u + H/O, p, d, t on H and O, and p on Ca, the §6 estimate convention) plus, under the 0047 A-1 role rule, 12C+H 400, 16O+H 300, 7Li+H 200 and 11B+H 200 MeV/u; under A-1, σ_R(species + H) of every supported Z ≥ 2 species on a 10–500 MeV/u grid is finite, > 0 and continuous (no jump > 5 % relative between adjacent nodes; ENG); for the p/d/t σ_R of the estimate: finite and ≥ 0 at every node of the support-matrix energy grid and at interpolated energies between nodes (monotone-interpolation check; no negative or NaN value at any interpolated energy) [clarified 2026-11-30, S2b commit: the A-1 additions are 12C+H 300 (12C+H 400 is already among the 26), 16O+H 300, 7Li+H 200, 11B+H 200 MeV/u — 30 distinct points; the > 0 / continuity check on H applies at ≥ 50 MeV/u for 3He and 4He (TP-1999 R_c threshold region recorded) and over 10–500 MeV/u for Z ≥ 3] | rel. diff ≤ 1e-10 | CI |
+| QUAL-2 | Σ channels = σ_R per grid node [clarified 2026-11-30, S2c: the identity is Σ channels = σ_R − σ_dropped at every node, σ_dropped persisted per node; see the S2c clarification Status entry] **[2026-11-30, S2c fix 3]** the transported rate is σ_eff = σ_R − σ_dropped (dropped share excluded, never redistributed) and the channel CDF is normalised over the retained channels; Tripathi σ_R stays the value of the Z = 1 estimate and of QUAL-1/QUAL-5 | ≤ 1e-12 rel. | CI |
+| QUAL-3 | every channel and partition entry conserves Z and A | exact | CI |
+| QUAL-4 | table id = sha256 of canonical sidecar; loader refuses a tampered npz | exact / refusal | CI |
+| QUAL-6 | source-model reproduction (frozen S1 fix 2): the exact NUCFRG2 construction equations are in the committed file `validation/results/nuclear/v3-009/nucfrg2-equations.md` (transcribed from the TP-3533 page images with a second check); the builder reproduces THE comparison set, the 12 NUCFRG2 values printed in TP-3533 Table 3 (pp. 19–21 / PDF 21–23; carbon target; mb; pre-N_R as printed): (1) 12C 250 A MeV → 11C 56.19; (2) 12C 250 → 10B 57.46; (3) 12C 250 → 7Be 20.37; (4) 12C 250 → 6Li 30.80; (5) 12C 403 → Z = 5 114.62; (6) 12C 403 → Z = 4 40.79; (7) 12C 418 → Z = 5 114.50; (8) 11B 326 → Z = 4 99.31; (9) 16O 441 → Z = 7 133.8; (10) 16O 441 → Z = 6 111.3; (11) 16O 491 → Z = 5 75.5; (12) 16O 491 → Z = 4 32.8 | every one of the 12 within 10 % relative (ENG); any miss is a FAIL of a gating construction row and S3 cannot start until a dated amendment records the cause (fail closed). Coverage limitation: TP-3533 prints no 4He, hydrogen or water values, so the helium partials rest on QUAL-7 (calibration against O2441) **Dated note 2026-11-30 (S2b, amendment A-2):** attempt 1 FAIL (5/12) and attempt 2 FAIL (4/12), both preserved (`qual6-attempt-1.json`, `qual6-attempt-2.json`), never re-graded; A-2 records the cause, which satisfies the S3 block; the CI test becomes a reproducibility check of the attempt-2 record (fresh computation equals the record to 1e-9), not a pass gate; the construction is "NUCFRG2-type (transcribed, not reproduced)". **Dated note 2026-11-30 (S2b fix 1, Codex REVIEW-acb79aee):** attempts 1–2 evaluated a mis-transcribed model (mean E_x before binning instead of the two ΔA(b) branches of TP-3533 p.5); attempt 1 preserved, not reproducible from committed code, excluded from the causal argument; attempt 2 superseded; attempt 3 (`qual6-attempt-3.json`) FAIL, 3/12; the CI test is the reproducibility check of the attempt-3 record (≤ 1e-9), not a pass gate. | CI **[2026-12-08, attribution note; no re-grading, the FAIL stands]** the 12C + C 11C deficit is not reached by the missed-region rule (equal radii); it comes from the eq. (30) Rudstam split at A = 11 (11C 15.5 % vs the printed 50 %) and σ(ΔA = 1) 81 vs 112.5 mb printed (0047 A-2 note) |
+| QUAL-7 | calibration algorithm of 0047 §3 (frozen): (a) the factors f_k re-derived in the test from an independent transcription of the data equal the sidecar values; (b) every used data point is reproduced by the calibrated model within max(2 δ_data, 10 %), with the residual table persisted in the sidecar and in `validation/results/nuclear/v3-009/`; (c) Q = Σ_k f_k W_k/σ_R < 1 at every node (else that projectile reverts to the uncalibrated set, recorded); (d) the uncalibrated → calibrated change of every group factor is reported | (a) ≤ 1e-12 rel.; (b), (c) as stated; (d) recorded; **2026-11-30 (A-4):** (e) E_lo per projectile is persisted in the sidecar and the ramp is tested: f(E) = 1 below E_lo/2, linear between E_lo/2 and E_lo, f_k at and above E_lo; (c) is re-evaluated under A-4 | CI (data-gated inputs) |
+| QUAL-5 | report: R's quoted λ_water (12C 200 MeV/u 20.2 cm; 16O 400 MeV/u 17.3 cm, R:60-67 [M]) vs ours; Sihver/Kox *report* | recorded | LV *report* |
+| STOP-ID | `bethe-ionmc-v2` equals `bethe-ionmc-v1` bitwise on the v1 domain; v1 `spec_sha256` unchanged | exact | CI |
+| STOP-ID-3 | **[2026-12-08, prospective row (A-7(i)), before any campaign-2 sample]** `bethe-ionmc-v3` equals `bethe-ionmc-v2` bitwise at every v2 node (S, range and every table array on the v2 domain; v3 grid = v2 nodes + extension segment to 1000 MeV/u); v2 `spec_sha256` unchanged; with ion + nuclear an explicit v2 is refused | exact | CI |
+
+**EVT / CONS — event model and bookkeeping**
+
+| Row | What | Pass iff | Tier |
+|---|---|---|---|
+| EVT-1 | 1e5 sampled events per (projectile, E): channel frequencies vs table | χ² p ≥ 1e-3 | CI (1e4) / LV |
+| EVT-2 | sampled parallel-momentum width vs the Goldhaber formula with the P-GOLD σ0; **2026-11-30 (A-3):** evaluated in the projectile frame BEFORE the closure boost | within 3 SE | CI |
+| EVT-3 | negative: σ0 = 0 makes EVT-2 fail | FAIL | CI |
+| EVT-4 | closure-shift statistics (0047 A-3): per projectile, target element and energy, the mean and SD of the per-event longitudinal closure shift of the product system (projectile frame), per removed nucleon, compared with −8 MeV/c per removed nucleon (Morrissey; P-MORR unverifiable); **A-3 refined (2026-11-30):** the shift is the chosen minimal-|y| closure root; stays report-only **[2026-11-30, S3a]** mean closure shift per removed nucleon −29.7 (12C on O 200), −49.2 (12C on H 300), −23.5 (16O on C 300), −41.5 (4He on O 150) MeV/c, per-event SD ≈ 90 MeV/c: 3–6× the −8 MeV/c systematics (0047 limitation 12) **[2026-11-30, S3a fix 1]** the S3a values above were lab-frame shifts compared with projectile-frame systematics (an error, superseded); corrected projectile-frame post-minus-pre values: projectile-frame post-minus-pre longitudinal shift of the heavy fragment per removed nucleon (S3a fix 1 record evt4-cons6-record.json, 3 000 events each): 12C on O 200 MeV/u −24.5 ± 2.3, 12C on H 300 MeV/u −37.4 ± 1.6, 16O on C 300 MeV/u −17.8 ± 1.3, 4He on O 150 MeV/u −35.7 ± 3.3 MeV/c (SE), i.e. 2–5× the −8 MeV/c Morrissey systematics; the earlier lab-frame values (−29.7 / −49.2 / −23.5 / −41.5 MeV/c) were compared in the wrong frame and are superseded **[2026-11-30, A-6]** re-defined: the light-piece (participant) shift and the fragment shift are reported separately **[2026-11-30, S3a fix 2, A-6]** light-piece shift per removed nucleon (projectile frame): 12C on O 200 −35.9 ± 2.9, 12C on H 300 −50.5 ± 1.6, 16O on C 300 −27.6 ± 1.5, 4He on O 150 −65.8 ± 5.2 MeV/c (report-only) | recorded | CI/LV *report* |
+| EVT-5 | closure root and shape (0047 A-3 refined), forced channel 12C → 11B (+ p) at 300 MeV/u, 2e4 events: (a) the chosen root is the minimal-|y| root in every event; (b) the mean lab longitudinal shift of the heavy fragment relative to the beam velocity is negative (deceleration); (c) the post-boost parallel-momentum width of the heavy fragment in the frame moving with the beam equals the pre-boost Goldhaber width; (d) redraw and `partition_failure` rates reported per (projectile, nuclide, E) **[2026-11-30, S3a, A-5]** first execution: (a) PASS, (b) −67.8 ± 1.2 MeV/c PASS, (d) 0 PASS, (c) ratio 0.9424 FAIL (preserved, never re-graded); (c) is now a recorded diagnostic reproduced by the committed test at the fixed seed (no pass gate); (a), (b), (d) stay gating **[2026-11-30, S3a fix 1, A-5 revised]** (c) is NOT a diagnostic: the first-execution FAIL (0.9424) stands as a gating FAIL, the ratio stays persisted and reproduced as the row's record; replacement discriminator EVT-6 with the integration rule stated there; the earlier A-5 note above is superseded **[2026-11-30, A-6]** re-executed under A-6 as EVT-5′ with the same criteria (a)–(d); (c) is expected to hold by construction (the fragment keeps its Goldhaber draw) and stays gating as a consistency check; the EVT-5(c) FAIL above stays recorded as an evaluation of the A-3 closure **[2026-11-30, EVT-5′ (c)]** under A-6, (c) is a consistency check: post-/pre-closure fragment width ratio = 1 ± 1 % expected by construction; gating **[2026-11-30, S3a fix 2: EVT-5′ outcome]** (a) PASS (root rule exact; closure residual 9e-15; on-shell 1.5e-15); (b) PASS (light-piece lab shift −79.4 ± 1.3 MeV/c; fragment 0 by construction); (c) PASS (ratio 1.0000000000000002); (d) PASS (`partition_failure` 0, redraw 0.0012); record `evt5prime-attempt-1.json` | (a) exact; (b) z-test, mean < 0 at 3 SE; (c) within 5 % (ENG); (d) `partition_failure`/N ≤ 1e-4 (CONS-5) | CI |
+| EVT-6 | held-out kinematic chain after the A-3 closure (0047 A-5 revised; defined before evaluation): forced channels 12C → 11B, 10B, 9Be, 7Be at 2.1 GeV/u on a 12C target (kinematics only, no table; closure energy from the beam energy), 2e4 events each; post-closure parallel-momentum width of the fragment in the frame moving with the beam vs the Greiner et al. 2.1 GeV/u widths quoted in arXiv:2501.14354 Table 1 (11B 106 ± 4, 10B 134 ± 3, 9Be 133 ± 3, 7Be 145 ± 2 MeV/c; not used in the σ0 fit, which used only the FRAGM 300 MeV/u column); prediction computed once, no parameter change after evaluation. Integration: pass → the EVT-5(c) FAIL is retained and treated as superseded by this held-out evidence (limitation: ≈ 6 % width compression at 300 MeV/u); fail → both FAILs stand and integration needs an operator authorization of the retained failure (V3-008 I3 precedent), no tuning **[2026-11-30, A-6]** not re-run; its FAIL is a recorded evaluation of the superseded A-3 closure; under the A-6 integration rule it needs no waiver if EVT-5′ and EVT-7 pass | ≥ 3 of 4 widths within √((2σ_exp)² + (0.10 w_exp)²) (ENG) and the 4th within 25 % | CI |
+| EVT-7 | held-out reduced width after A-6 (0047 A-6; frozen before evaluation): σ0,eff = post-closure beam-frame parallel width of the fragment / sqrt(A_F (A_P − A_F)/(A_P − 1)) for 12C → 11B and 16O → 15N at 300 MeV/u (2e4 events each, fixed seeds), compared with BOTH fitted reduced widths of arXiv:nucl-ex/0702050 (93.5 ± 7.9 and 97.4 ± 8.0 MeV/c; acquisition 627e9be5e4924cdb81b6718f252f3b81; ≈ 90 MeV/u per the S1 source notes); plus the light-piece mean longitudinal shift and `partition_failure`. Pre-evaluation note: σ0,eff ≈ 94.6 by construction, so the row tests σ0 against independent data, not the closure. Integration: EVT-5′ and EVT-7 pass → the EVT-5(c)/EVT-6 FAILs are retained as records of the superseded A-3 closure (no waiver); EVT-7 fails → A-6 not validated, operator decision required **[2026-11-30, A-6 scope]** EVT-7 tests the fragment width scale at small mass loss (ΔA = 1) against two independent fitted reduced widths; it does not test the participant closure, which CONS-6 validates and the TOPAS rows BUILD-Z and DIST (Z = 1, 2) judge; the single-σ0 form's overestimate of large-mass-loss widths (up to ≈ 16 % vs Greiner) is 0047 limitation 13, not a tuning target **[2026-11-30, S3a fix 2 outcome]** PASS: σ0,eff 94.26 (12C → 11B, +0.10 σ) and 94.27 MeV/c (16O → 15N, −0.39 σ); light-piece shifts −81.3 and −70.1 MeV/c (> 50 SE); `partition_failure` 0; record `evt7-attempt-1.json` | \|σ0,eff − value\| ≤ 1 σ_exp for both values (ENG); light-piece mean shift < 0 at 3 SE; `partition_failure`/N ≤ 1e-4 | CI |
+| EVT-8 | **[2026-12-08, prospective row (A-7(ii)), before any campaign-2 sample]** event-level `partition_failure` = 0 on E/A ∈ {10, 15, 20, 30, 50, 75, 100, 150, 200, 300, 430} MeV/u × targets {H, O} × {4He, 12C, 16O} and every re-interacting fragment species (Z ≥ 2), 2000 events per point; `partition_lambda_fallback` fraction reported (report-only counter) | exact (failure = 0) | CI (synthetic) + LV (full table) |
+| CONS-1 | per-event Z and A: products (projectile-like fragment + partition) conserve Z_P and A_P exactly, and the residual's (Z, A) equals the target nuclide (Z_T, A_T) of the 0047 §14 mapping | exact, every event of every CI run | CI |
+| CONS-2 | the full energy identity of 0047 §9 (incl. the additive `fragment_above_domain_energy`) per history and per run; `nuclear_imbalance` per event; CI test with a forced above-domain fragment: exactly that column and the counter change, the identity still closes (no double counting) **[2026-11-30, S3a fix 3]** end-to-end part in S5: a forced above-domain beamlet is saved under schema 1.2 and reopened with the identity intact; S3b/S4 test in-memory results only **[2026-12-01, S3b outcome; evidence: `tests/ionmc/test_v3_009_ion_transport.py::test_cons2_cons4_end_to_end_and_forced_above_domain`; logged local runs on 339e0ba2 per the S3b fix 2 Status entry; CI: run 46559985148 at 036fd335 (first CI exposure of the S3b commits; PR #97 CLEAN) superseded by the green run 46569236148 at 66e63ea3]** end-to-end in memory PASS (identity 1e-9; a forced above-domain fragment changes only its column and counter; control fails); persisted part in S5 **[2026-12-01, S5a outcome]** persisted pencil part PASS: a forced above-domain pencil ion + nuclear result saves under 1.2 and reopens with the identity intact; the beamlet part is S5b **[2026-12-01, S5b outcome]** persisted beamlet part PASS: `_check_beamlet_bundle` reconciles the 12 ion-nuclear balance keys (finite, ≥ 0, each summing to the composite within 1e-9, escaped sub-terms ≤ escaped, closure including the above-domain term); the forced above-domain beamlet saves and reopens with the identity intact | rel. ≤ 1e-9 (as plan v3-007 BEAM-6) | CI, LV |
+| CONS-3 | independent AME2020 recomputation of `nuclear_binding` | ≤ 1e-9 rel. | CI |
+| CONS-4 | non-additive sub-terms: Σ_z `fragment_escaped_z` ≤ `escaped` and `escaped − Σ_z fragment_escaped_z` equals an independent primary-only accumulation; `nuclear_alpha_local` ≤ `nuclear_local` **[2026-12-01, S3b outcome; evidence: `tests/ionmc/test_v3_009_ion_transport.py::test_cons2_cons4_end_to_end_and_forced_above_domain`; logged local runs on 339e0ba2 per the S3b fix 2 Status entry; CI: run 46559985148 at 036fd335 (first CI exposure of the S3b commits; PR #97 CLEAN) superseded by the green run 46569236148 at 66e63ea3]** PASS (escape identity) | exact (quanta) | CI |
+| CONS-5 | overflow counters (`queue_overflow`, `genealogy_overflow`) = 0, `partition_failure`/N ≤ 1e-4 (events left unchanged, 0047 §5; ENG) and `generation_cap_overflow`/N ≤ 1e-3, `fragment_above_domain`/N ≤ 1e-4 and `fragment_above_domain_energy` ≤ 1e-4 × `initial` (value reported) in every LV run; **2026-11-30 (A-3):** bound unchanged; `partition_failure` now counts only events with no real closure solution **[2026-12-01]** accessor implemented (S4): `counters_summary()` on in-memory results; LV evaluation in S7 **[2026-12-01, S4; added before any LV/REF run; a tightening, not a weakening — 0047 §6 (S3b) already states it]** `fragment_untabulated`/N ≤ 1e-4 in every LV run **[2026-12-05, clarification (orchestrator decision; prospective, before any LV run)]** "LV run" = the combined case (or control) run, the gating quantity; the per-shard values are recorded **[2026-12-05, S7a]** LV accessor wired: the driver evaluates `counters_summary` per combined case (gating) and records the per-shard values; evaluation with the samples **[2026-12-08, S8b outcome (campaign 1)]** FAIL as recorded from the sealed counters [count corrected 2026-12-08, review REVIEW-b4800613]: 23 of the 25 LV units with counters violate the frozen bounds (only `case11` and `thinctl-He` within; `tdfulln-{C,O}` nuclear-off, no counters); per-unit violations in the 2026-12-08 S8b Status entry; CONS-5 is graded by `v3009_grade.py cons5` / `thin-he` at the clean commit that follows the grader review, writing `validation/results/nuclear/v3-009/grading/cons5.json` and `thin-he.json` in a records-only commit; until then this outcome text is the pre-registered consequence of the sealed counters, and the grading records will be cited by commit in the next Status entry; sealed bounds equal the frozen ones; under 0047 §6 the violating units are not valid evidence; the row stays FAIL, and a campaign-2 PASS is a new record that never re-grades campaign 1 **[2026-12-08, graded]** FAIL: `grading/cons5.json` at 1922d0fd (produced at d1fde478; record digest 9b4e5c41…): 23 of the 25 units with counters violate; maxima `partition_failure` 3.2e-2, `fragment_above_domain` 8.4e-2, its energy fraction 9.7e-3, `generation_cap_overflow` 2.3e-2 | exact / bounds | LV |
+| CONS-6 | four-momentum contract of 0047 §4 step 3 (lab construction; products drawn in the projectile frame and boosted; residual by four-momentum difference; on-shell check M_res ≥ M_res,ground); 1e4 events per projectile on each target nuclide; negative control: dropping the recoil term T_res from `nuclear_local` must FAIL the energy identity **[2026-11-30, S3a]** tier split: 1e4 events for 12C and 16O on H and O and 2e3 for every other combination in CI; the full 1e4 grid (≈ 21 s) in LV; first execution: every check passes in every event, `partition_failure` 0 everywhere, redraw rates 0 on C/N/O/P/Ca and on H 4He 0.017, 12C 0.110, 16O 0.193, no-recoil control FAILS as required **[2026-11-30, S3a fix 2, A-6]** `partition_failure` 0 everywhere; redraw rates on H 0.114 (4He), 0.193 (12C), 0.275 (16O), ≤ 0.001 elsewhere | \|Σ_products P_i + P_res − P_in\| ≤ 1e-9 \|P_in\| componentwise (four-vector) and the energy identity ≤ 1e-9 rel. for every event; every residual on-shell; redraw rate reported; control FAILS; **2026-11-30 (A-3):** unchanged, closure exact by construction (E*_res = 0 at the residual ground mass); **A-3 refined (2026-11-30):** unchanged | CI |
+| CAP-STACK | adversarial 16O event (8 p + 8 n, then every Z ≥ 2 path) **[2026-12-01, S3b outcome; evidence: `tests/ionmc/test_v3_009_ion_transport.py::test_stack_capacity_cap_stack_adversarial`; logged local runs on 339e0ba2 per the S3b fix 2 Status entry; CI: run 46559985148 at 036fd335 (first CI exposure of the S3b commits; PR #97 CLEAN) superseded by the green run 46569236148 at 66e63ea3]** PASS (`MAX_PARTICLES` 32 unchanged) | alive charged pieces ≤ Z_P; `MAX_PARTICLES` = 32 unchanged | CI |
+
+**CAP — contract (fail closed, `UnsupportedCombinationError`, `_validate.py:14-16`)**
+
+| Row | What | Pass iff | Tier |
+|---|---|---|---|
+| CAP-1 | sweep over the 0045 contract matrix extended by {ion} × {nuclear on/off} × {pencil, beamlet} × {influence on/off} × {tally modes incl. the 0040 external lookup tallies}, with the expected accept/refuse outcome per cell persisted (ion × nuclear accepted on python only, refused on every warp backend) **[2026-12-01, S3b outcome; evidence: `tests/ionmc/test_v3_009_contract.py::test_cap1_full_matrix_declared_equals_enforced`, `::test_cap1_cap2_species_and_nuclear_off_unchanged`; logged local runs on 339e0ba2 per the S3b fix 2 Status entry; CI: run 46559985148 at 036fd335 (first CI exposure of the S3b commits; PR #97 CLEAN) superseded by the green run 46569236148 at 66e63ea3]** full matrix sweep PASS (declared == enforced; ion × nuclear accepted on python only) [overstated: the S3b sweep covered only pencil / influence off / tallies none and let; superseded by the S3b fix 3 note] **[2026-12-01, S3b fix 3, review REVIEW-3d9bd860269b42a489bfea15267de568]** [superseded by the S3b fix 4 note: warp-cuda, trace and v1+ls-bare_mixed were omitted] the sweep (`tests/ionmc/test_v3_009_contract.py::test_cap1_full_matrix_declared_equals_enforced`) spans sources {pencil, beamlets} × influence {off, on} × tallies {none, let, full} × backends {python, warp-cpu} × precisions × models {v1 default, v2, v1+ls-eff} × the domain classes: 3456 cells (1728 ion + nuclear), with no disagree or third verdict. Ion + nuclear outcome classes: OK only on python with influence off and tallies none (pencil and beamlets; v1-default and v2); influence on → "ion-nuclear-influence-pending"; pencil let/full → "ion-nuclear-tallies-pending"; beamlets let/full → the older V3-007 rule "beamlet-tallies" (takes precedence); warp-cpu → "nuclear-python-only"; out-of-window classes → "source-energy-domain"; v1+ls-eff refused everywhere. Sweep wall time ≈ 9 s. **[2026-12-01, S3b fix 4, review REVIEW-611384fd2a1a411aa9b7c8c6643b5316]** the sweep (`tests/ionmc/test_v3_009_contract.py::test_cap1_full_matrix_declared_equals_enforced`) uses the Matrix defaults for backends (python, warp-cpu, warp-cuda), trace (off, on) and models (v1 default, v1+ls-eff, v1+ls-bare_mixed) plus v2, × species {4He, 12C, 16O} × tallies {none, let, full} × sources {pencil, beamlets} × influence {off, on} × the domain classes: 13824 cells, no disagree or third verdict, wall time ≈ 25 s. Every ion + nuclear warp-cpu and warp-cuda cell is declared UNSUPPORTED (rules nuclear-python-only / ion-nuclear-tallies-pending / beamlet-tallies / ion-nuclear-influence-pending), and `validate` refuses it with the same error on a host without a CUDA device (no not-evaluated cells; `validate` is a pre-transport check). Trace on/off gives an identical (declared, rule) pair for every ion + nuclear cell; both LS variants are refused with ion + nuclear. **[2026-12-01, S5b outcome]** expectations changed with the influence lift: OK cells now include ion + nuclear beamlets + influence on python; pencil + influence stays refused; influence + trace is refused as "influence-diagnostics" (the V3-007 rule, previously masked by the pending rule) **[2026-12-01, S6a outcome]** pencil ion + nuclear dose/fluence OK on python; LET/full/spectrum → "ion-nuclear-let-lookup-pending" until S6b; beamlets keep "beamlet-tallies", influence + trace "influence-diagnostics", warp "nuclear-python-only"; the matrix gains the "dose" mode (test ≈ 35 s) **[2026-12-02, S6b-1 outcome]** pencil ion + nuclear LET and lookup OK on python; `fluence_spectrum` refused "ion-nuclear-spectrum-unsupported" ("full" stays refused); the matrix gains the "let-lookup" mode; "ld" uses generation "all"; the quantum floor is declared conditionally by the contract through the same validate function (rule let-quantum-floor), so declared == enforced (sweep ≈ 80 s) **[2026-12-05, S6b-2 outcome]** the conditional rule let-quantum-floor now passes for all frozen cases at N = 3000, B = 10 (per-species LS2 quanta + the v2 bound); the floor stays declared and enforced for other configurations | declared == enforced in every cell; outcomes equal the persisted expectation | CI |
+| CAP-2 | `stopping.species_transported` for ion + nuclear lists the producible set; nuclear-options row for ions **[2026-12-01, S3b outcome; evidence: `tests/ionmc/test_v3_009_contract.py::test_cap1_cap2_species_and_nuclear_off_unchanged`, `tests/ionmc/test_v3_009_ion_transport.py::test_species_transported_equals_producible`; logged local runs on 339e0ba2 per the S3b fix 2 Status entry; CI: run 46559985148 at 036fd335 (first CI exposure of the S3b commits; PR #97 CLEAN) superseded by the green run 46569236148 at 66e63ea3]** PASS (`species_transported` == `producible()`) | reconcile passes; mismatch refused | CI |
+| CAP-3 | O < 100 or > 430 MeV/u incl. E0 ± 6σ_E; He/C outside 0043 domains **[2026-12-01, S3b outcome; evidence: `tests/ionmc/test_v3_009_contract.py::test_cap3_windows_unchanged`; logged local runs on 339e0ba2 per the S3b fix 2 Status entry; CI: run 46559985148 at 036fd335 (first CI exposure of the S3b commits; PR #97 CLEAN) superseded by the green run 46569236148 at 66e63ea3]** PASS (He 49/251, C 79/431, O 99/431 MeV/u and ±6σ crossing refused) **[2026-12-06, dated correction (S7a fix 11, review REVIEW-f96f8111); criterion unchanged]** the S3b PASS note overstated the lower side: the ion + nuclear support-matrix check compared only the mean E0 with the lower bound (E0 + 6σ_E with the upper), so a source with nonzero spread could reach below the window; E0 − 6σ_E ≥ lower bound is now enforced for pencil and beamlet sources, with nonzero-spread regressions; the row's rule "E0 ± 6σ_E inside the window" stands | refused | CI |
+| CAP-4 | `bethe-ionmc-v1`, `icru90-water-v1`, `nist-pstar-astar-water-2005` with ion nuclear **[2026-12-01, S3b outcome; evidence: `tests/ionmc/test_v3_009_contract.py::test_cap4_stopping_model_v2_required_and_python_only`, `tests/ionmc/test_v3_009_ion_transport.py::test_default_stopping_id_resolves_to_v2_with_rule`; logged local runs on 339e0ba2 per the S3b fix 2 Status entry; CI: run 46559985148 at 036fd335 (first CI exposure of the S3b commits; PR #97 CLEAN) superseded by the green run 46569236148 at 66e63ea3]** PASS; the default id resolves to `bethe-ionmc-v2` by the rule "ion-nuclear-v2-default" (derived); explicit v1, LS variants, icru90, nist refused | refused | CI |
+| CAP-5 | support matrix (0047 §14), enforced before transport; materials resolve to the §14 target nuclides (CAP-8): (a) water and a tissue composition of H, C, N, O, P, Ca accepted with `evidence_class` "evidence" (water) / "theory-only" (tissue) in the capability report; (b) an element outside {H, C, N, O, P, Ca} refused; (c) 16O at 99 MeV/u refused; (d) a warp backend with ion nuclear refused **[2026-12-01, S3b outcome; evidence: `tests/ionmc/test_v3_009_contract.py::test_cap5_materials`; logged local runs on 339e0ba2 per the S3b fix 2 Status entry; CI: run 46559985148 at 036fd335 (first CI exposure of the S3b commits; PR #97 CLEAN) superseded by the green run 46569236148 at 66e63ea3]** PASS (water and tissue compositions accepted, tissue `evidence_class` theory-only; Na refused; 16O 99 MeV/u refused; warp refused) | as stated | CI |
+| CAP-6 | `producible(projectile, nuclear=True)` per projectile; nuclear-off unchanged **[2026-12-01, S3b outcome; evidence: `tests/ionmc/test_v3_009_contract.py::test_cap6_tallies_and_declared_matrix`, `tests/ionmc/test_v3_009_ion_transport.py::test_registry_species_set_and_producible`; logged local runs on 339e0ba2 per the S3b fix 2 Status entry; CI: run 46559985148 at 036fd335 (first CI exposure of the S3b commits; PR #97 CLEAN) superseded by the green run 46569236148 at 66e63ea3]** PASS | exact sets | CI |
+| CAP-7 | Z = 1 estimate sweep: every accepted (projectile, material, E) of the support matrix (energy grid over each window; water and each tissue element H, C, N, O, P, Ca) with a synthetic track yields M_p_estimate, M_d_estimate, M_t_estimate that are finite and ≥ 0 and use κ = 1.3 read from the table sidecar (not hard-coded a second time); the integrand κ σ_R,s(element, E) is finite and ≥ 0 for s ∈ {p, d, t}, every element and every E from the transport floor to the highest secondary energy of the window **[2026-12-01, S3b outcome; evidence: `tests/ionmc/test_v3_009_ion_transport.py::test_cap7_z1_estimate_sweep_finite_nonnegative_kappa_from_sidecar`; logged local runs on 339e0ba2 per the S3b fix 2 Status entry; CI: run 46559985148 at 036fd335 (first CI exposure of the S3b commits; PR #97 CLEAN) superseded by the green run 46569236148 at 66e63ea3]** PASS (Z = 1 estimate sweep) | finite, ≥ 0, κ from sidecar, no exception | CI |
+| CAP-8 | target nuclides (0047 §14): the element → nuclide mapping H → 1H, C → 12C, N → 14N, O → 16O, P → 31P, Ca → 40Ca is asserted; every supported material resolves only to these six nuclides; the CONS-1 residual bookkeeping uses them; the mapping is persisted in the sidecar and the result nuclear block **[2026-12-01, S3b outcome; evidence: `tests/ionmc/test_v3_009_ion_transport.py::test_cap8_target_mapping_and_residual_bookkeeping`; logged local runs on 339e0ba2 per the S3b fix 2 Status entry; CI: run 46559985148 at 036fd335 (first CI exposure of the S3b commits; PR #97 CLEAN) superseded by the green run 46569236148 at 66e63ea3]** PASS (nuclide mapping) | exact | CI |
+| CAP-9 | target selection of 0047 §14: n_i = ρ N_A w_i / M_i from the `Material` mass fractions and its own atomic weights; water n_H/n_O = 2; the ICRU tissue material gives the per-element n_i computed independently in the test (one example printed); 1e5 sampled interactions in water at a fixed E hit H and O in the ratio 2σ_H : σ_O; the same n_i give the mean free path; negative control: mass fractions used as weights must FAIL the ratio test; density scaling: ρ is the voxel's effective density (`VoxelGeometry.density_g_cm3` override, `src/ionmc/geometry.py:27,39,101-103`), and with only the voxel density changed by a factor 2 the macroscopic interaction rate doubles and the sampled mean free path halves while the element frequencies are unchanged (1e5 samples); negative control: the test replaces the density field and expects the rate to change (an implementation using the nominal `Material.density_g_cm3` FAILS) **[2026-11-30, S2c fix 4]** the 2 : 1 water test and the sampled-frequency test use σ_eff per element (expected H : O frequency 2σ_eff,H : σ_eff,O); new sub-check: a compound with element-dependent dropped fractions matches the per-element σ_eff expectation within 3 SE **[2026-12-01, S3b outcome; evidence: `tests/ionmc/test_v3_009_ion_transport.py::test_cap9_element_frequencies_density_scaling_and_compound`; logged local runs on 339e0ba2 per the S3b fix 2 Status entry; CI: run 46559985148 at 036fd335 (first CI exposure of the S3b commits; PR #97 CLEAN) superseded by the green run 46569236148 at 66e63ea3]** PASS (water 2:1; sampled frequencies with σ_eff; density ×2 with the replaced-density control; compound sub-check) | n_H/n_O = 2 within 1e-4; n_i within 1e-12 rel.; ratio within 3 SE; rate ×2, mean free path ×1/2 and frequencies unchanged within 3 SE; controls FAIL | CI |
+| CAP-10a | ion + nuclear full influence run through `Simulation.run()` (0046 API; 2 beamlets × 2 000 histories, python, 12C 200 MeV/u and 16O 200 MeV/u in water): saved and reopened with the public reader; species-axis slices present with a non-zero fragment-dose entry in at least one Z < Z_P slice; requested/effective capability blocks record ion + nuclear; `plan_dose` = Σ species slices; the nuclear-off run with the same seeds is bit-identical to the V3-007 accumulators (REG) **[2026-12-01, S5b outcome]** CI part PASS in `tests/ionmc/test_v3_009_schema12_beamlets.py` (save at 1.2, reopen, 16 slices, Z < Z_P slice non-zero, capability blocks, `plan_dose` = Σ slices) at the default τ = 0 (the row is silent on τ); for τ > 0 the composite is truncated on its own and |composite − Σ truncated slices| ≤ n_sp·τ·(column max of the composite dose) (`test_cap10a_tau_positive_composite_bound_and_measured_counts`); LV part in the LV tier | as stated; `plan_dose` identity ≤ 1e-12 rel. | CI (small N) + LV |
+| CAP-10b | `Simulation.influence_columns()` for the same beamlets and seeds: its columns equal the corresponding CAP-10a full-result columns (same species slices); the nuclear-on fragment contribution is discriminating: the Z < Z_P slice sum is non-zero and differs from the nuclear-off columns **[2026-12-01, S5b outcome]** PASS (`ColumnSet.species` equals the full-result slices; the fragment contribution is discriminating) | equality ≤ 1e-12 rel.; both inequalities hold | CI (small N) + LV |
+| CAP-11 | external species-dependent lookup tally (0040 lookup tallies: `ionmc.lookup.LookupTable`, `src/ionmc/transport/channels.py:67,177`, channel field `lookup` at :222) keyed by species scores the transported fragments under their true species id; negative controls: a table missing a fragment species that the run can produce is refused before transport (fail closed); a species-blind table reproduces the per-species sum; save/reopen preserves the ion + nuclear lookup request, the effective configuration and the lookup table identity/provenance (hash) in the bundle | exact attribution; refusal before transport; species-blind sum ≤ 1e-12 rel. **[2026-12-02, dated clarification (s6-design DECIDED 3)]** a Z-keyed table is an admissible input form, expanded to the producible isotope ids before transport and persisted expanded, with the Z-key form recorded in `accounting.ion_nuclear.lookup_z_keys`; attribution stays per true species id; a table missing a producible isotope after expansion is refused **[2026-12-02, S6b-1 outcome; evidence: `tests/ionmc/test_v3_009_lookup.py::test_lookup_attribution_per_true_species`, `::test_missing_producible_isotope_refused_before_transport`, `::test_species_blind_table_reproduces_per_species_sum`, `::test_save_reopen_preserves_request_effective_and_table_hash`, `::test_z_key_expansion_persisted_expanded`; logged runs s6b-tests-ci and s6b-tests-lv per the S6b-1 execution Status entry; uncommitted, full suite and CI pending; [2026-12-07] committed; first fully green CI run 47793609115 at ecdd6b85]** CI part PASS (the lookup channels of an ion + nuclear run share one common quantum, the largest table value over all producible species; the species-blind test asserts 1e-12 rel. without slack: float sums of per-species means, not bitwise); LV part in S7 | CI (small N) + LV |
+
+**LET**
+
+| Row | What | Pass iff | Tier |
+|---|---|---|---|
+| LET-1 | species-partial recombination identity (0040:125-127) for a mixed field **[2026-12-02, S6b-1 outcome; evidence: `tests/ionmc/test_v3_009_let.py::test_let1_species_partial_recombination_mixed_field`, `::test_let_species_partial_per_z`; logged runs s6b-tests-ci and s6b-tests-lv per the S6b-1 execution Status entry; uncommitted, full suite and CI pending; [2026-12-07] committed; first fully green CI run 47793609115 at ecdd6b85]** PASS (exact, single quantum per kind; for the C/O frozen cases at N = 3000, B = 10 the LS2 floor refuses the run, remedy S6b-2 keeps the identity exact by integer recombination) **[2026-12-05, S6b-2 outcome; evidence: the LET-1 sub-accumulator test in `tests/ionmc/test_v3_009_let.py`; logged CI-like and LV runs per the S6b-2 execution Status entry; uncommitted, LV rerun, full suite and CI pending; [2026-12-07] committed; first fully green CI run 47793609115 at ecdd6b85]** PASS: exact under recombination (each LS2 channel of an ion + nuclear run is the exact big-integer recombination of its per-(species, class) sub-accumulators at the finest common power-of-two quantum; Σ partials == total in integer space) | exact | CI |
+| LET-2 | an A > 1 species' step LET equals S_w of its own `bethe-ionmc-v2` water row at E/A (per-nucleon grid) **[2026-12-01, S3b outcome; evidence: `tests/ionmc/test_v3_009_ion_transport.py::test_let2_per_species_water_rows_match_v2`; logged local runs on 339e0ba2 per the S3b fix 2 Status entry; CI: run 46559985148 at 036fd335 (first CI exposure of the S3b commits; PR #97 CLEAN) superseded by the green run 46569236148 at 66e63ea3]** PASS (per-species water rows at E/A) **[2026-12-02, S6b-1 note]** row unchanged. S6b-1 found and fixed a scorer defect: the ion + nuclear LET path used the primary's water row for every species (`reference.py`: `species_tables` and `_let_species()` at the step and floor-step calls); no ion + nuclear LET tally was producible before S6b-1 (refused), so no result carried it; evidence of the fix: `tests/ionmc/test_v3_009_let.py::test_let_fragment_uses_own_water_row` | rel. ≤ 1e-12; negative: lookup at total E on the per-nucleon row FAILS | CI |
+| LET-3 | nuclear-off ion LET bitwise equal to V3-008 **[2026-12-02, S6b step 0]** fixture `validation/results/nuclear/v3-009/let3-fixture.json` generated by `let3_fixture.py` at the clean S6a head 923edc3e (records-only commit cd0c7027); a regression guard produced by the code under test, not an independent reference; `tests/ionmc/test_v3_009_let.py::test_let3_nuclear_off_bitwise_vs_fixture` bitwise after S6b-1 (justification sentence with the S6b outcome) **[2026-12-05, CI record; criterion unchanged]** CI run 47534624847 at 1488e1f2 failed this test: let_t/let_d/let_d_eps differ from the fixture in the last floating-point digits on the GitHub runner (numpy SIMD reductions over batches round by CPU vector width), so the fixture was bitwise-reproducible only on the generating host; the frozen "exact" stays; S6b-1 fix 2 (prospective) makes the LET assembly and the fixture digests platform-deterministic (integer-domain sums with one IEEE division per voxel, or exactly-rounded fsum; LET definition unchanged) and regenerates the fixture at the clean fix commit (two-step binding; ULP-level change from reduction order only, documented) **[2026-12-05, dated clarification (S6b-1 fix 2); criterion unchanged]** "exact" means bitwise equality under platform-deterministic reductions and transcendental evaluation: the persisted table path evaluates log/exp/log1p/expm1 element-wise with scalar libm (no numpy SIMD dispatch), and the ratio assembly uses sequential IEEE adds (order-deterministic); the planned reduction change and fixture regeneration were not needed (the suspected divergent layer is the table build, consistent with the CI failure but not provable on the generating host; digests identical there); confirmation pending the exact-head CI run after the push (run id and SHA to be recorded) **[2026-12-06]** confirmed by CI run 47620255475 at 36f70dac (2026-12-06) **[2026-12-05, CI record]** CI run 47574918888 at f56e1772: docs and pre-commit green; the tests job was CANCELLED at the workflow's 30-minute step timeout (22:06:14–22:36:15 UTC) — the scalar-libm Bethe/table path (S6b-1 fix 2–4) slowed the full suite from 30 to 41 min locally, so the job no longer fits; the LET-3 cross-platform confirmation therefore remains pending **[2026-12-06]** confirmed by CI run 47620255475 at 36f70dac (2026-12-06). Remedy (S6b-1 fix 5, prospective): restore the suite time by optimising the scalar path with every table bitwise identical (the 32-table hash check and the determinism tests stay the gate); the CI timeout is not raised. [2026-12-05, S6b-1 fix 3 (review REVIEW-b9ddfcf4): wording corrected, no CI confirmation existed; the scalarised path now starts at the Bethe source] | exact | CI |
+| LET-4 | exclusion convention: `edep_excluded_from_let` = cutoff + nuclear_local (+ neutral) energy **[2026-12-02, dated clarification of the test condition; not a weakening]** (1) "(+ neutral)" ≡ 0 for ion + nuclear (neutrons are not stacked; s6-design DECIDED 6). (2) The identity is exact under the end-of-range model 0040 defined it with, `point_v1` (the proton default, `config.py:430`); ions default to `continuous_residual_v1`, which scores the cutoff residual as step pieces with path that LET keeps by the V3-008 convention (encoded in the LET-3 fixture), so under that default the cutoff residual is part of LET and LET-5 curves carry it (0047 limitation 16); the ion LET-4 test therefore runs under `point_v1` (its docstring states why; under the default 5.94 MeV of cutoff energy over 400 histories is not in the excluded channel) **[2026-12-02, S6b-1 outcome; evidence: `tests/ionmc/test_v3_009_let.py::test_let4_exclusion_identity_rule_e_local_and_neutral_zero`; logged runs s6b-tests-ci and s6b-tests-lv per the S6b-1 execution Status entry; uncommitted, full suite and CI pending; [2026-12-07] committed; first fully green CI run 47793609115 at ecdd6b85]** PASS (exact under `point_v1`) | exact | CI |
+| LET-5 | mixed-field dose-averaged LET depth curve per main case **[2026-12-02, S6b-1]** capability only: hook `validation/scripts/nuclear/let5_curve.py` (`tests/ionmc/test_v3_009_let.py::test_let5_hook_on_synthetic_result`); LV curves in S7, conditional on S6b-2 for C/O (the LS2 quantum floor refuses C/O at N = 3000, B = 10; a case still refused after S6b-2 gets LET-5 recorded as a limitation for that case) **[2026-12-05, S6b-2 outcome]** capability for every main case at the frozen N/B (N = 3000, B = 10; all ten frozen cases pass the floor on the real table ca653279); curves in S7 | recorded | LV *report* **[2026-12-08]** the campaign-1 curves are not recorded as evidence (their units failed closed); the curves come from campaign 2 |
+
+**REG**
+
+| Row | What | Pass iff | Tier |
+|---|---|---|---|
+| REG-1 | V3-008 ion outputs (nuclear off) bitwise **[2026-12-01, S3b outcome; evidence: the existing regression tests outside the two S3b files (full CI-equivalent suite 20261130T234732Z-v3009-s3b-fix1-full-ci-like) and `tests/ionmc/test_v3_009_ion_transport.py::test_rng_isolation_nuclear_off_draws_nothing_new`; logged local runs on 339e0ba2 per the S3b fix 2 Status entry; CI: run 46559985148 at 036fd335 (first CI exposure of the S3b commits; PR #97 CLEAN) superseded by the green run 46569236148 at 66e63ea3]** PASS (digests unchanged) | exact digests | CI |
+| REG-2 | proton nuclear (0041) outputs bitwise; the REG-2 pencil summary fixture of plan v3-007 moves to the V3-009 base commit by the rule documented there (VERIFY in S4) **[2026-12-01, S3b outcome; evidence: the existing regression tests outside the two S3b files (full CI-equivalent suite 20261130T234732Z-v3009-s3b-fix1-full-ci-like); logged local runs on 339e0ba2 per the S3b fix 2 Status entry; CI: run 46559985148 at 036fd335 (first CI exposure of the S3b commits; PR #97 CLEAN) superseded by the green run 46569236148 at 66e63ea3]** PASS (digests unchanged; the pencil summary is bitwise identical, so the fixture needs no move) | exact | CI |
+| REG-3 | the 0046 influence rows green; the "1.2" unknown-version controls (tests/ionmc/test_v3_006_results_format.py:217-219, test_v3_007_persist.py:389 and :1508-1509, results.py:2521 docstring) move to "1.3" with dated notes **[2026-12-01, S5a outcome]** "1.2" → "1.3" moved with the dated note "[2026-12-01, V3-009 S5a: schema 1.2]" in test_v3_006_results_format (`_v12`) and test_v3_007_persist (unknown-version and save-refusal controls); written-version asserts "1.1" → "1.2" (five sites; the golden 1.1 assert unchanged); 0046 influence rows green | pass | CI |
+| REG-4 | **[2026-12-05, prospective row (orchestrator decision), before any evidence sample]** no LV/REF bundle, shard partial or sample array in Git: the repository carries digests and summaries only (in addition to the V3-007 REG-4 test) **[2026-12-05, S7a]** test `tests/ionmc/test_v3_009_reg4.py` added (uncommitted) | exact | CI |
+| PER-12 | schema 1.2 round-trip; 1.0/1.1 still read; 1.3 refused **[2026-11-30, S3a fix 3]** incl. version-dispatched validation (1.0/1.1 exact six-key nuclear block and closure semantics; 1.2 ion-nuclear tally block, `fragment_escaped_z1..z8`, `M_*_estimate`, species axis), old-version rejection of the new keys, the above-domain beamlet array reconciled in `_check_beamlet_bundle`; before S5 `save()` of an ion + nuclear result is refused ("schema 1.2 pending") **[2026-12-01, S5a outcome (pencil)]** 1.2 round trip, 1.0/1.1 still read, 1.3 refused, old versions reject the new keys, derived fields (M_*_estimate, kappa_z1, cons5, species_axis) checked: PASS (`tests/ionmc/test_v3_009_schema12.py`; logged runs s5a-2, s5a-3ci, s5a-4ci); beamlet part in S5b **[2026-12-01, S5b outcome]** beamlet part PASS: 1.1 documents carrying the slice or ion-nuclear beamlet arrays are refused by name; `_check_influence_species_slices` applies the per-array rules per slice and Σ slices = composite (1e-12 at τ = 0); a stale composite is refused; a negative entry in any non-negative beamlet array is refused naming `beamlet__<k>` (29 keys) **[2026-12-01, S5c outcome, report part]** `ionmc verify` passes on valid and fails on tampered 1.2 pencil ion + nuclear and beamlet/influence bundles; `ionmc report` regenerates the 1.2 sections; the 1.0 and 1.1 golden reports regenerate byte-identical (`tests/ionmc/test_v3_009_cli12.py`, 8 tests) | exact | CI |
+| MEM-9 | influence payload `8·G·B·V_inf·n_sp` (n_sp = 16): measured ≤ estimate ≤ 1.5 × measured **[2026-12-01, S5a fix 1]** the S5a per-species slice planes are allocated through the instrumented `alloc_zeros` (recorded bytes == the `allocation_terms` grid term), so `record_allocations()` sees all 1 + 16 planes **[2026-12-01, S5b outcome]** `test_mem9_audit_lv` passes: [16, G·B, V_inf] accumulator via `alloc_zeros`; the composite is formed in place as the slice sum (an initial 5760 B overshoot, the separate composite buffer, was removed); n_sp = 16 in `allocation_estimate` for ion + nuclear influence only **[2026-12-05, S6b-2 note]** unaffected: the LS2 sub-accumulators apply to pencil tallies only; `allocation_estimate` is unchanged because beamlet runs refuse scoring tallies; the pencil memory check in `compile_channels` counts every sub-accumulator and residual column, the 1.2 reader's formula agrees (round trip), with a tight-budget twin test | bounds | LV |
+| PROF-1 | where the python ion step spends its time (cProfile, O 400, 50 histories) **[2026-12-05, S7a]** hook ready: `v3009_driver.py prof1` (seed r = 8); the run is a host job of S7 | recorded | LV *report* |
+| SR-1 | per run and per Z = 1 secondary s ∈ {p, d, t}: (i) energy fraction f_s; (ii) the omitted-interaction ESTIMATE M_s of 0047 §6 (κ = 1.3 envelope; not an error bound, not a validated uncertainty); M_p, M_d, M_t, M persisted with the suffix `_estimate` and κ in the result nuclear block and the capability report **[2026-12-01, S3b outcome; evidence: `tests/ionmc/test_v3_009_ion_transport.py::test_sr1_partial_straight_track_constant_sigma`; logged local runs on 339e0ba2 per the S3b fix 2 Status entry; CI: run 46559985148 at 036fd335 (first CI exposure of the S3b commits; PR #97 CLEAN) superseded by the green run 46569236148 at 66e63ea3]** partial PASS (per-step M integrals; f_s ≤ 1); persisted fields in S5 | recorded for every accepted run and reported next to every graded row; the graded rows are judged against TOPAS exactly as frozen; reporting threshold (S8b script, conservative direction only): a main-set case with M > 2 % has its DIST and BUILD-Z verdicts flagged "approximation-dominant" and the ledger claim for that (ion, energy) downgraded to "theory-only for the distal fragment field" (limitation record, not an amendment); an underestimated M cannot upgrade any claim; no run is refused by M **[2026-12-05, S7a]** the driver summary records f_s, M_p/d/t_estimate, M_estimate and κ for every combined case and control; values with the samples | LV **[2026-12-08]** the campaign-1 values are sealed but belong to runs that failed closed; reported with that status only |
+
+**Graded rows (TOPAS FULL reference; main then held-out; tolerance set per §B.4)**
+
+| Row | Observable | Tolerance | Negative control (must FAIL) |
+|---|---|---|---|
+| ATT-{He,C,O} | μ_eff from primary survival at 0.9·R80_T **[2026-12-07, prospective pre-registration (S8a), before any TOPAS run]** graded like-for-like against the TOPAS Z_P fluence of ALL generations, identical in definition to the sealed ionmc `survival_primary_zp` (Z = Z_P slice, generation "all"); the TOPAS primary-generation-only Z_P fluence is reported as a diagnostic only | 6 % (gating rule §B.5) | σ_R × 1.10 **[2026-12-05, implemented (S7a, uncommitted): diagnostic-only `PhysicsOptions.nuclear_control` = `sigma_r_x1p10` (σ_R table wrapper; fragments transported as in the main runs), seed row r = 3]** **[2026-12-06, S7a fix 1: implementation corrected, control definition unchanged]** the wrapper scales all absolute cross sections by 1.10 (σ_R, σ_eff, the dropped share and every channel σ) with the branching (CDF) unchanged, as frozen; the S7a wrapper had scaled σ_eff only **[2026-12-08, campaign 1]** not evaluable — evidence failed closed (CONS-5; 0047 §6); no comparison computed; deferred to campaign 2 |
+| BUILD-Z-{He,C,O} | per-Z fluence at 4 depth planes (0.25/0.5/0.75/0.95 R80_T), Z = 1…Z_P − 1 | §B.4 | Z_P − 1 partial × 1.5, renormalised to σ_R **[2026-12-05, clarification]** renormalised to the retained total σ_eff = σ_R − σ_dropped, the transported interaction rate since S2c fix 3/4 (0047 §3, §14), recorded in the effective summary; option `partial_zpm1_x1p5` **[2026-12-05, implemented (S7a, uncommitted): diagnostic-only `PhysicsOptions.nuclear_control` = `partial_zpm1_x1p5`, σ_eff-preserving, 1 × 1000 per case, r = 10]** **[2026-12-08, campaign 1]** not evaluable — evidence failed closed (CONS-5; 0047 §6); no comparison computed; deferred to campaign 2 |
+| DIST-{He,C,O} | IDD R80 + 1…10 cm (1 cm bins) | §B.4 | fragments deposited locally **[2026-12-05, implemented (S7a, uncommitted): diagnostic-only `PhysicsOptions.nuclear_control` = `fragments_local`: every charged product booked to `nuclear_local` at the interaction point, r = 4]** **[2026-12-08, campaign 1]** not evaluable — evidence failed closed (CONS-5; 0047 §6); no comparison computed; deferred to campaign 2 |
+| LAT-FRAG-{He,C,O} | per-Z (Z = 1, 2) lateral second moment at 0.5 and 0.95 R80_T | 30 % | zero momentum widths (if the control passes at the frozen N the row becomes *report* by this pre-registered rule) **[2026-12-05, implemented (S7a, uncommitted): diagnostic-only `PhysicsOptions.nuclear_control` = `zero_widths` (σ0 = σ_D = 0 after loading), r = 5]** **[2026-12-08, campaign 1]** not evaluable — evidence failed closed (CONS-5; 0047 §6); no comparison computed; deferred to campaign 2 |
+| THIN-{He,C,O} | charge-changing partials Z_P − 1, Z_P − 2 behind 2 cm water **[2026-12-07, prospective pre-registration (S8a), before any TOPAS run]** THIN partial = per-Z fluence in the last 2 mm plane per primary, normalised to the entrance Z_P fluence, for Z_P − 1 and Z_P − 2, computed identically from the sealed ionmc THIN summaries and the TOPAS outputs **[2026-12-08, clarification (definitional; no tolerance or definition change for computable quantities)]** the He THIN case has no Z_P − 2 charged species: Z = 0 is scored by no Z filter on either side, and the sealed ionmc fluence Z-slices start at Z = 1 (`summary-case11.json` `fluence_per_z_2mm` holds keys 1 and 2 only), so THIN-He grades Z_P − 1 only; C and O are unchanged. This surfaced when the TOPAS records builder raised on case 11 AFTER the THIN TOPAS outputs existed but BEFORE any record was written or compared with ionmc | §B.4; lighter Z *report* | Z_P − 1 partial × 1.5 **[2026-12-05, clarification]** option `partial_zpm1_x1p5` on the THIN slab, σ_eff preserved as for BUILD-Z **[2026-12-05, implemented (S7a, uncommitted): diagnostic-only `PhysicsOptions.nuclear_control`, 1 × 1000 per THIN case, r = 12]** **[2026-12-08, campaign 1]** THIN-He to be graded (case 11 and `thinctl-He` within the CONS-5 bounds), by `v3009_grade.py cons5` / `thin-he` at the clean commit that follows the grader review, writing `validation/results/nuclear/v3-009/grading/cons5.json` and `thin-he.json` in a records-only commit; until then this outcome text is the pre-registered consequence of the sealed counters, and the grading records will be cited by commit in the next Status entry; THIN-C/O not evaluable — evidence failed closed (CONS-5; 0047 §6) **[2026-12-08, graded]** THIN-He FAIL: `grading/thin-he.json` at 1922d0fd (record digest c97dec21…): Z_P − 1 partial behind 2 cm per entrance He, ionmc 0.0574 vs TOPAS 0.1357 (−57.7 % vs the 35 % calibrated tolerance); control `thinctl-He` 0.0606 (−55.3 %) also fails, so the row is discriminating; SR-1 M 3.5e-4; a FAIL stays FAIL; attribution HYPOTHESIS (unverified, no re-grading): the TOPAS Z = 1 fluence includes target-fragmentation and secondary-generation protons that ionmc does not transport; tested prospectively by row THIN-PA |
+| THIN-PA-{He,C,O} | **[2026-12-08, prospective row (A-7), before any campaign-2 sample]** projectile-ancestry partial: last-plane projectile-ancestry fluence (TOPAS ancestor filter `OnlyIncludeIfParticleOrAncestorNamed`) of Z_P − 1 and Z_P − 2 (He: Z_P − 1 only) over the entrance Z_P fluence, behind 2 cm water; ionmc side as THIN (ionmc transports projectile fragments only); graded at the blind THIN cases 19–21, report-only at 11–13 in campaign 2; tests the unverified hypothesis of the campaign-1 THIN-He FAIL; the THIN rows keep their frozen definition | THIN tolerances (§B.4) | as THIN (`partial_zpm1_x1p5`) |
+| TD-FULL-N-{He,C,O} | total IDD: (a) \|ΔR80\| ≤ max(min(0.35 % R80_T, 1.0 mm), 0.05 mm); (b) R20 − R80 within 10 % (P8:232); A_frag allowance of P8:233 removed | as stated | nuclear off (must fail (a) or the DIST row) **[2026-12-05, S7a (uncommitted)]** plain `nuclear=False`, C 400 and O 400 at 2 × 1500 (r = 11) **[2026-12-08, campaign 1]** not evaluable — evidence failed closed (CONS-5; 0047 §6); no comparison computed; deferred to campaign 2 |
+| O-RANGE, O-ATT, O-BUILD, O-DIST, O-THIN | the oxygen instances of the rows above at O 150/300/400 (+ held-out 250) | as above | as above **[2026-12-08, campaign 1]** not evaluable — evidence failed closed (CONS-5; 0047 §6); no comparison computed; deferred to campaign 2 |
+| O-LET | LET-1..LET-4 on an oxygen run + LET-5 curve | as LET | as LET |
+
+Statistical evaluation: batch SEs (B = 10) for ionmc, TOPAS part-to-part SEs; a row passes when the point difference
+is within tolerance (tolerances are physics allowances, not k·SE); the power check of every gating row is that its
+negative control fails at the frozen N.
+**[2026-12-06, prospective clarification (S7 rehearsal fix 1, review REVIEW-0421773c); before any evidence run; no
+tolerance changed]** a batch-derived uncertainty of a derived observable (e.g. the R80 batch SEM) is computed over the
+batches whose value is finite (n_valid_batches, reported with it); it is undefined when fewer than two batches are
+finite. Fixed in the driver before any evidence run (the rehearsal pass 1 driver divided by the total batch count).
+
+**[2026-12-08, S8b grading pre-registration; PROSPECTIVE, before any ionmc-vs-TOPAS comparison; no tolerance changed]** The grader reads only the sealed ionmc summaries (`validation/results/nuclear/v3-009/summary-<unit>.json`, bound by `seal-manifest.json`) and the TOPAS records (`topas/case-<n>.json`, bound by `topas/index.json`); it selects and sums values of sealed grids and recomputes no ionmc transport quantity. R80_T is the TOPAS `point.r80_t_mm` of the case with the same (ion, energy); plane index k(f) = `plane_index(f·R80_T, …, 2 mm)` of `validation/scripts/nuclear/v3009_observables.py`. (1) **Order:** THIN 11–13 are graded with the main set (1–7) in `main.json`; the held-out cases 8–10 once, afterwards, in `heldout.json` [2026-12-08, campaign 1: CONS-5 goes to `grading/cons5.json` and THIN-He to `grading/thin-he.json`, not `main.json`]. (2) **DIST anchor:** both sides at R80_T; TOPAS the recorded `tail_fractions`; ionmc `tail_fractions` of `v3009_observables.py` applied to the sealed 1 mm grid `idd_mev_per_primary_1mm` with r80 = R80_T (identical function on both sides); the sealed `tail_fractions_r80_plus_1_to_10cm` (ionmc-R80 anchor) is reported, not graded; controls follow the same rule at R80_T of the TOPAS case with the control's (ion, energy). (3) **DIST absolute branch:** "1 % of peak abs." = |Δ tail fraction| ≤ 0.01 × peak_fraction, peak_fraction = the maximum 1 mm IDD bin over the IDD total, from the TOPAS record (`idd_peak_fraction`); the ionmc value of the same function on the sealed grid is reported; a bin passes if either branch holds. (4) **LAT-FRAG planes:** the ionmc moments are sealed at k_i = k(f) of the ionmc R80, the TOPAS ones at k_T = k(f) of R80_T; a (case, f) point is graded iff |k_i − k_T| ≤ 1, else report-only with the reason "plane mismatch Δk = n"; k_i, k_T and Δk are reported at every point. (5) **SR-1 unit:** `sr1.M_estimate` = M_p + M_d + M_t, each m_num_s / `initial` (the run's total initial energy; `src/ionmc/results.py` `_ion_nuclear_accounting`), i.e. a fraction; the grader asserts it from the sealed schema and STOPS otherwise; the 2 % flag (> 0.02) applies at every graded case (main and held-out; the stricter reading); the ledger downgrade is per (ion, energy). (6) **Strict multi-point rule:** a row passes at a case iff every point is within tolerance (BUILD-Z every plane × Z; DIST every bin; LAT-FRAG every graded plane × Z = 1, 2; THIN every graded partial); per-point verdicts are recorded; the per-ion verdict is PASS iff all its main-set cases pass; report-only cases are listed and do not enter it; held-out verdicts are separate rows. (7) **CONS-5** is graded as recorded from the sealed `counters_summary.combined` of every LV unit; a FAIL stays FAIL; no bound changes. (8) **Validity gate (0047 §6):** before computing any comparison, the grader checks `within_bounds` of the case unit AND of the control unit a row uses; if either is False, the row at that case is "not evaluable — evidence failed closed (CONS-5)" and no comparison is computed, not even report-only; an invalid control leaves the power check unproven, so the row cannot PASS; nuclear-off controls (`tdfulln-*`) carry no counters and pass the gate. (9) **Seen-reference flag:** TD-FULL-N and ATT at cases 8–10 are graded (campaign 2) at the frozen tolerances with the flag "reference point values SEEN before campaign 2 (orchestrator, 2026-12-08)" and never count as blind evidence; the grader prints no TOPAS BUILD-Z, DIST or LAT-FRAG value of cases 8–10 before it grades them.
+
+**[2026-12-08, Campaign 2 (amendment A-7 of decision 0047; prospective, before any campaign-2 sample)]** Order: driver
+fail-closed gate → `bethe-ionmc-v3` and the 1000 MeV/u table grids → partition feasibility (a)+(b) → cap probe on that
+build (records-only commit before the choice) → generation cap → full record regeneration (two-step) → A-7 frozen →
+rehearsal (with the gate) → evidence → seal 2 → blind TOPAS runs → S8b.
+
+**Seeds** (frag9, §C; extent unchanged):
+- rows 21–32 for the campaign-2 units, mirroring rows 1–12 with the same k rules;
+- row 33 for the blind cases 16–18 (k = 10·(i − 1) + shard);
+- row 34 for the blind THIN cases 19–21 (k = 10·(i − 1) + shard);
+- row 13 for the attribution probes and the cap probe (non-evidence);
+- rows 14–20 and 35–49 reserved [corrected 2026-12-08, review REVIEW-cc20d00a: row 34 is assigned to the blind THIN
+  cases 19–21].
+- The guard test and the §C r-map are updated in the A-7 commit. The campaign-1 ledger stays as is; campaign 2 writes
+  `seed-ledger-c2.json`.
+
+**N/B/shards:** unchanged (3000 / 10 / 2 × 1500; controls as frozen; THIN 2 × 5000).
+
+**Rehearsal:** with the fail-closed gate and the CONS-5 line for every unit; any violation → STOP before evidence.
+
+**Host hours (ESTIMATE):** campaign 1 took 10.27 h.
+- Domain extension and a higher cap add transported pieces and generations (+10–25 %, to be measured).
+- Blind cases 16–18 (He 150, C 250, O 200; 3 × 3000) add ≈ 1–1.5 h.
+- Projection ≈ 12–15 h ≤ the 16 h cap, to be measured in the rehearsal. An overrun → STOP and decide.
+
+**TOPAS reuse:**
+- The 52 campaign-1 parts (cases 1–13), the P-CUT and the P-FILT records are reused unchanged.
+- Binding: `topas/index.json` + `runs/<REF>.json` (signed reference-runner records, the frozen bundle-set digest
+  e04356e3…, bundle files byte-identical), re-verified by `v3009_topas_records.py check` at the campaign-2 grading
+  head.
+- The ionmc geometry/scoring of the driver must stay identical (a test compares the driver's `build_config` grids
+  with the bundle scorers).
+
+**Blind cases 16–18:**
+- bundles generated by an extension of `gen_v3009_topas_bundles.py` (new frozen manifest entries);
+- TOPAS parts (seeds 20907000 + 100·part + case, parts 0–3) run ONLY AFTER the campaign-2 seal, with
+  `code_sha` descending from it.
+
+**SEEN flags:** TD-FULL-N and ATT at 8–10, per pre-registration (9).
+
+**S8b order (campaign 2):**
+1. CONS-5 for every campaign-2 unit (gate).
+2. Main 1–7 + THIN 11–13 (`main-c2.json`).
+3. Held-out 8–10 once (SEEN flags; `heldout-c2.json`).
+4. Blind 16–21 once (incl. THIN-PA at 19–21), after their TOPAS runs (`blind-c2.json`).
+5. Ledger rows and the 0047 outcome.
+
+**[2026-12-08, process rule (prospective)]** The rehearsal summaries (N = 60/200 per unit, `.ionmc-cache/v3009-rehearsal/`) already showed CONS-5 violations in 20
+of 27 units. The rehearsal Status entry ("S7 rehearsal pass 1", plan ≈ lines 1230–1244) is silent on them, and the
+gate was never evaluated before sealing.
+**Rule (prospective):**
+- Every rehearsal and evidence Status entry states the CONS-5 outcome of EVERY unit: `within_bounds`, and the
+  violations with their fractions.
+- A rehearsal with any violation is a STOP before evidence runs.
+- The driver's `project` step prints the per-unit CONS-5 table, and the Status entry quotes it.
+
+## E. Independent review items
+
+1. Codex review of every step's exact commit (approval is not scientific validation).
+2. Independent reviewer of S0 and the final head: (a) the stack bound Σ Z ≤ Z_P holds for the implemented event
+   model (no stacked target-origin pieces); (b) the ATT power arithmetic and gating rule; (c) the D2 switch was recorded
+   before samples; (d) no TOPAS-derived quantity entered a table; (e) the sample seal precedes every TOPAS run;
+   (f) the CI estimate; (g) no clinical or equivalence wording.
+3. Contrary evidence preserved; failing rows are amended prospectively, never re-graded.
+
+## F. Integration gates
+
+- **STOP**: any REG difference; any change of an existing stopping spec, table hash, evidence record or V3-008/V3-007
+  frozen outcome; a negative control that passes; a gating row FAIL without a reviewed prospective amendment; LV
+  above 16 h or REF above 10 h without a dated amendment.
+- **Integration** requires every gating row PASS at the exact head (CI and logged local run; LV/REF with exact-SHA
+  records), ledger rows V1-MUST-005/V2-ION/V1-MUST-015 notes citing rows and SHAs (python-only stated), decision 0047
+  "Later validation outcome" filled, the lifecycle gates (Codex review, local validation record, push, PR, CI green,
+  controlled merge, worktree retired). M2 is not declared by V3-009 alone (python-only; V3-005B open).
+
+## G. Acquisition list
+
+Through the reference-data roles (`acquire_reference_data`, `assign_reference_data_role`; no table in Git):
+- construction: Tripathi TP-3621, TP-1999-209726 (readable copies), AME2020 (already pinned by 0041), partition and
+  kinematics sources (P-GOLD/P-MORR/P-VANB/P-PART/P-WIDE) (acquired 2026-11-30: ids in
+  validation/results/nuclear/v3-009/README.md);
+- calibration (only if verified, P-DATA): Toshito 2007 (PRC 75 054606), Horst 2019 (PRC 99 014603), Zeitlin 2007,
+  Zeitlin 2011, Webber 1990, Horst 2017; EXFOR is unreachable from the sandbox (HTTP 402), so open copies with
+  hand transcription and a second-person check (acquired 2026-11-30: ids in
+  validation/results/nuclear/v3-009/README.md);
+- S2 commit: `validation/results/nuclear/v3-009/nucfrg2-equations.md`, the exact NUCFRG2 construction equations
+  transcribed from the TP-3533 page images with a second check (row QUAL-6);
+- report-only theory: Sihver 1993, Kox 1987;
+- evaluation: TOPAS FULL bundles (S8a) through `run_reference_calculation`. **[2026-12-08, clarification]**
+  `assign_reference_data_role` refuses run-output digests (they are not acquired data), so the evaluation role of the
+  TOPAS outputs is carried by the signed reference-runner records bound in
+  `validation/results/nuclear/v3-009/topas/runs/<REF>.json`.
+
+## Status
+
+- 2026-11-30 (S0, scientific planner; orchestrator decisions D1–D16 applied): plan and decision 0047 frozen at the S0
+  commit; no code. History counts frozen by rule from the 2026-11-30 python throughput smoke (seed 909, non-evidence;
+  telemetry/test-logs/20261130T105322Z-v3009-smoke-throughput). Constants not verified at primary sources are P-rows
+  (P-GOLD, P-MORR, P-VANB, P-SIHV, P-PART, P-WIDE, P-TRIP cross-check). Default tolerance set: uncalibrated. PR #97.
+  Review findings before any result are handled as dated S0 fix entries here; every later change is a dated
+  prospective amendment. No row has been executed.
+- 2026-11-30 (S0 fix 1, before any result; Codex REVIEW-1bf94046 on 87ec5487): (1) the program-plan and ledger notes
+  describe ion nuclear physics as planned/in progress, not implemented. (2) Every Z = 1 secondary (p, d, t) is EM-only,
+  row SR-1 reports p, d, t separately and bounds their sum, and 3He re-interacts with the Tripathi light branch.
+  (3) `fragment_above_domain_energy` is an additive term of the full energy identity written once in 0047 §9; rows
+  CONS-2/CONS-4/CONS-5 test it, including a no-double-counting CI test and an energy bound. (4) One explicit support
+  matrix (0047 §14, row CAP-5): He/C/O × water or H/C/N/O/P/Ca compositions × the V3-008 windows, gating evidence on
+  water, tissue `theory-only`. Decision 0047 carries no history notes for these changes: its frozen text is the fix-1
+  commit.
+- 2026-11-30 (S0 fix 2, before any result; Codex REVIEW-d852aff8 on 53d8ac00): (1) the Z = 1 bound uses the
+  Tripathi σ_R (p: TP-3621 with D = 2.05; d: TP-1999 eq. (11); t: deuteron rule, ENG) for every supported element and
+  energy with no cap, built in S2 and covered by QUAL-1 (now 26 points) and the 0041 proton tables are not used for it.
+  (2) The EM-only p, d, t treatment is an always-declared approximation with M_p, M_d, M_t, M persisted per run, and a
+  main-set case with M > 2 % gets the mechanical "approximation-dominant" flag and a theory-only distal-fragment
+  claim instead of a post-hoc unsupported declaration. (3) New row CAP-7 sweeps the support matrix and requires a
+  finite, defined bound everywhere. Decision 0047 carries no history notes for these changes: its frozen text is the
+  fix-2 commit.
+- 2026-11-30 (S0 fix 3, before any result; Codex REVIEW-1a02f206 on c58d9817): (1) M is redefined as the declared
+  first-order omitted-interaction ESTIMATE (not an error bound, not a validated uncertainty), with the κ = 1.3 envelope,
+  σ_R ≥ 0 clamp, triton = max(deuteron, 3He rule) and `_estimate` field names with κ persisted. (2) The evidence
+  classification never rests on M: gating rows are graded against TOPAS as frozen, M is reported beside them, and 2 % is
+  a reporting threshold that can only downgrade. (3) QUAL-1 adds nonnegativity, finiteness and interpolation checks of
+  the p/d/t σ_R on the full support-matrix grid, and CAP-7 requires a finite, nonnegative estimate with κ read from the
+  table sidecar. Decision 0047 carries no history notes for these changes: its frozen text is the fix-3 commit.
+- 2026-11-30 (S1, before any sample; record: validation/results/nuclear/v3-009/README.md; no row changed). P-TRIP:
+  VERIFIED at TP-3621 and TP-1999-209726, with discrepancies recorded (X_m and R_c are TP-1999, T1 = 40 in TP-3621,
+  proton rules differ: primary-proton transport keeps the 0041 tables, and the Z = 1 omitted-interaction estimate (not
+  an error bound) uses TP-3621 D = 2.05 for p, TP-1999 eq. (11) for d and max(deuteron, 3He eq. (12)) for t, no r_rms source named, no triton rule). P-RAD (new sub-row of
+  P-TRIP): r_i = 1.29 r_rms from the IAEA NDS charge radii CSV (19 of 22 nuclides; 11C, 13N, 15O take the nearest
+  measured isobar 12C, 14N, 16O; proton and deuteron from CODATA 2018). P-GOLD: σ0 = 94.6 ± 2.2 MeV/c from the
+  primary FRAGM widths (S1 fix 1); 90 MeV/c (systematics, secondary) is the cross-check. P-MORR: shift UNVERIFIABLE, shift = 0. P-VANB: sigma_D = 200 MeV/c (secondary, verified
+  near 100 MeV/u only). P-SIHV: secondary-verified only, report-only row stays, route (b) closed. P-PART: NUCFRG2
+  TP-3533 verified, construction route (a) chosen. P-WIDE: no readable systematics, wide Z = 1 component absent.
+  P-DATA frozen tolerance set per projectile: 4He calibrated (EXFOR O2435, O2441), 12C calibrated (Toshito 2007,
+  EXFOR O1044), 16O UNCALIBRATED (EXFOR O1044 holds no 16O rows; no other verified set). SEED-1 added as
+  tests/ionmc/test_v3_009_seed_families.py.
+- 2026-11-30 (S1 fix 1, before any result; Codex REVIEW-b93a6315 on 0a6d5ef3): (1) the README P-TRIP/P-RAD rows and
+  the S1 entry state the Z = 1 omitted-interaction estimate convention (not an error bound): TP-3621 D = 2.05 for p,
+  TP-1999 eq. (11) for d, max(deuteron, 3He eq. (12)) for t, no 0041 tables. (2) P-GOLD freezes σ0 = 94.6 ± 2.2 MeV/c,
+  the inverse-variance fit of the Goldhaber form to the primary FRAGM 12C 300 MeV/u widths (σ0,i = 98.6, 100.0, 87.4,
+  94.2 MeV/c; χ² = 3.4 for 3 dof), with 90 MeV/c as the cross-check and the limitation that it is applied to 4He, 16O
+  and every energy. (3) New row QUAL-6 requires the builder to reproduce ≥ 6 TP-3533 values within 10 % from the
+  committed NUCFRG2 equations file; with fewer values the construction is declared "transcribed, not reproduced".
+  (4) Decision 0047 amendment A-1 puts the lighter partner in the projectile role of the TP rules, and QUAL-1 grows to
+  30 points (12C+H, 16O+H, 7Li+H, 11B+H added) with a positivity and continuity check on H. (5) The §9 report fields
+  use the §6 names `M_p_estimate`, `M_d_estimate`, `M_t_estimate`, `M_estimate` and `kappa_z1`.
+- 2026-11-30 (S1 fix 2, before any result; Codex REVIEW-7d2bba30 on 61b1dfc1): (1) amendment A-1 and 0047 §6 use the
+  TP-1999 p + X rule (eq. (10), T1 = 23, D = 1.85 + 0.16/(1 + exp((500 − E)/200)), TP-1999 R_c table, X_m as printed)
+  for every proton partner and for the proton σ_R of the Z = 1 estimate; the TP-3621 D = 2.05 rule is superseded and
+  QUAL-1 points are unchanged. (2) The calibration algorithm (data sets, groups, inverse-variance factors, remainder
+  scaling, feasibility Q < 1 with fail-closed reversion) is frozen in 0047 §3 and tested by the new row QUAL-7.
+  (3) The per-event momentum closure contract (exact target recoil, AME2020 lab boost, 1e-9 closure) is in 0047 §4
+  and is tested by the new row CONS-6; an infeasible event after 16 redraws leaves the primary unchanged and counts in
+  `partition_failure`, bounded by CONS-5. (4) QUAL-6 is frozen on the 12 printed TP-3533 values; any miss is a
+  gating FAIL that blocks S3; the "transcribed, not reproduced" branch is removed; no 4He, H or water coverage is a
+  recorded limitation. Decision 0047 edits are in place; its frozen text is this commit.
+- 2026-11-30 (S1 fix 3, before any result; Codex REVIEW-37ba6163 on 2f1e4db9): (1) the momentum contract is a lab
+  four-momentum construction (products drawn in the projectile frame and boosted, residual by four-momentum
+  difference, on-shell feasibility against the AME2020 ground state, `nuclear_local` += T_res + E*_res,
+  `nuclear_binding` += Q), tested by the rewritten CONS-6 with a negative control; CONS-1 now also checks the residual
+  nuclide. (2) The element → nuclide mapping (1H, 12C, 14N, 16O, 31P, 40Ca; minor isotopes not sampled) and the
+  macroscopic-weight target selection are frozen in 0047 §14 and tested by the new row CAP-8 (CAP-5 refers to it).
+  Decision 0047 edits are in place; its frozen text is this commit.
+- 2026-11-30 (S1 fix 4, before any result; Codex REVIEW-7bbfe4f6 on 0f335aea): (1) target selection uses
+  n_i = ρ N_A w_i / M_i from the `Material` mass fractions and the material's own standard atomic weights (water
+  n_H : n_O = 2 exactly; AME2020 nuclide masses would give 1.99967 and are kept for the kinematics only), the same n_i
+  for the mean free path and the element sampling (0047 §14), tested by the new row CAP-9. (2) The new rows CAP-10 (ion +
+  nuclear through the public beamlet/influence path, species axis, `plan_dose` identity, nuclear-off REG) and CAP-11
+  (species-keyed external lookup tallies with fail-closed and species-blind controls) are added to S5/S6, and CAP-1
+  becomes the extended contract-matrix sweep with persisted expected outcomes. Decision 0047 edits are in place; its
+  frozen text is this commit.
+- 2026-11-30 (S1 fix 5, before any result; Codex REVIEW-24254c94 on 6da7a28a): (1) CAP-10 is split into CAP-10a
+  (full `Simulation.run()` influence run, saved and reopened, species slices, capability blocks, `plan_dose` identity,
+  nuclear-off REG) and CAP-10b (`influence_columns()` equals the full-result columns and the fragment contribution is
+  discriminating), and CAP-11 adds save/reopen preservation of the lookup request, effective configuration and table
+  hash. (2) ρ in n_i is the voxel's effective density (`VoxelGeometry.density_g_cm3` override), element probabilities
+  are density-independent, and CAP-9 adds the factor-2 density-scaling test with a nominal-density negative control.
+  Decision 0047 edits are in place; its frozen text is this commit.
+
+- 2026-11-30 (S2a clarification, orchestrator, before any result; recorded at the S2a commit): (1) QUAL-1: 12C+H
+  400 MeV/u is already one of the 26 S0-fix-2 points (12C on H at 100/200/400), so the A-1 additions are 12C+H 300,
+  16O+H 300, 7Li+H 200 and 11B+H 200 MeV/u (30 distinct points, as the test asserts; rel. diff ≤ 1e-10 at every one).
+  (2) The "> 0 and continuous on 10–500 MeV/u" check of σ_R(species + H) holds for every supported Z ≥ 3 species;
+  for 3He and 4He on H the TP-1999 R_c barrier (R_c = 21 and 27) makes σ_R = 0 below about 17 and 22 MeV/u, a
+  near-threshold feature of the printed formula (the physical breakup thresholds lie in that region), so the
+  positivity/continuity check for 3He and 4He on H applies at ≥ 50 MeV/u and the zero region is recorded; this is a
+  clarification of the row, not a tolerance change. (3) ENG choices recorded in the module docstring of
+  `src/ionmc/nuclear/ion_xs.py`: after the A-1 role swap `e_per_u` is the lighter partner's kinetic energy per
+  nucleon in the heavier partner's rest frame (equal velocity; E_cm from that pair; the difference to the heavy-beam
+  E_cm is the mass-per-nucleon difference, below 1 %), which makes σ_R(P, T) = σ_R(T, P) bitwise; the Coulomb
+  factor (1 − R_c B/E_cm) is clamped at 0 (two negative factors would otherwise give a spurious positive σ_R near
+  1 MeV/u). Not a clinical claim.
+- 2026-11-30 (S2b, QUAL-6 outcome and amendment A-2; prospective, before any evidence sample; the sample seal has not
+  happened): QUAL-6 attempt 1 FAIL (5 of 12 printed TP-3533 Table 3 values within 10 %; an orchestrator engineering rule
+  not in the TP, "shift the unbound fraction to A_F − 1 before the charge split", piled cross section onto A = 7) and
+  attempt 2 FAIL (4 of 12; the TP-consistent rule: Rudstam charge split first, then the A = 9 ÷ 2.6 and A = 7 × 1.25
+  rules, then the unbound fractions removed from their (A_F, Z_F) channels and reassigned to their particle-decay
+  products); both records preserved and never re-graded (source: S2b diagnostic records, scratchpad notes of 2026-11-30,
+  and `validation/results/nuclear/v3-009/qual6-attempt-1.json` / `qual6-attempt-2.json` (committed with S2b)). Cause:
+  two independent readings of the TP-3533 equations agree (54/54); at 12C + C 250 MeV/u 11B matches (57.3 vs 56.3 mb)
+  but 11C is 10.6 vs 56.2 mb, because the printed ΔA = 1 charge split is ≈ 50/50 while the transcribed Rudstam formula
+  (eq. 30) gives 11C : 11B ≈ 0.18 (it reproduces the printed ΔA = 2 isobar ratios); the printed σ(ΔA) falls with ΔA (≈
+  113 … 32 mb) while the transcription is nearly flat (68 … 53 mb); surface-energy variants change nothing material. The
+  TP-3533 implementation used rules the report does not state; fitting them to the printed outputs is forbidden.
+  Amendment A-2 (also decision 0047 Amendments and the QUAL-6 row): the construction is declared "NUCFRG2-type
+  abrasion–ablation: the TP-3533 equations as transcribed (two independent readings,
+  `validation/results/nuclear/v3-009/nucfrg2-equations.md`) with the TP-consistent unbound-fraction rule; the printed
+  NUCFRG2 outputs are NOT reproduced (QUAL-6 FAIL preserved)"; (a) never called NUCFRG2 (wording "NUCFRG2-type
+  (transcribed, not reproduced)"); (b) quantitative anchors = the QUAL-7 calibration (4He on H and O, Horst 2019; 12C on
+  water, Toshito 2007 and Golovchenko 2002) and the TOPAS rows; (c) 16O is uncalibrated: its BUILD-Z, DIST, LAT-FRAG and
+  THIN rows keep the uncalibrated tolerances and carry the grading flag "construction not source-reproduced", and the
+  S-PHYS-OXYGEN fragment build-up and distal fragment dose claims are "theory-only, NUCFRG2-type model, uncalibrated"
+  unless those rows pass against TOPAS (then the TOPAS agreement stands on its own as the evidence); (d) S3 may start
+  under this declared limitation (A-2 records the cause, satisfying the QUAL-6 S3 block); (e) the QUAL-6 CI test becomes
+  a reproducibility check of the attempt-2 record (≤ 1e-9), not a pass gate; (f) the limitation is carried into 0047
+  "Known evidence limitations" (item 8) and the V2-ION / V1-MUST-005 ledger notes.
+
+- 2026-11-30 (S2b, orchestrator, CI record): the CI run 46436517142 at the pushed S2a head a06ff479 FAILED its tests
+  job on `tests/ionmc/test_d3_range_attribution.py::test_committed_digests_match_repository` (the V3-008 D-3 record
+  pins the sha256 of `src/ionmc/physics/stopping.py`, which S2a fix 1 changed for the `bethe-ionmc-v2` table
+  identity; 5050 passed, 1 failed; docs and pre-commit green). Remedy as in the V3-013 precedent: the D-3 JSON
+  `validation/results/stopping/v3-008-d3-range-attribution.json` was regenerated by its committed generator with the
+  worktree cache (logged run v3009-s2b-d3-regen); exactly one input-hash line changed, every numeric value unchanged
+  (git diff: 1 line). The failure is recorded here, not hidden; the local pre-commit test set now includes that file.
+  Not a clinical claim.
+- 2026-11-30 (S2b fix 1, before any sample; amendment A-2 revised; Codex REVIEW-acb79aee, blocking): the module
+  averaged the excitation energy of eq. (23) before the nonlinear binning, whereas TP-3533 p.5 prescribes two ΔA(b)
+  curves (E_x = E'_x and E_x = 0, probability ½ each) whose cross sections are averaged, so attempts 1 and 2 evaluated a
+  mis-transcribed model. Attempt 1 is "preserved, not reproducible from committed code, excluded from the causal
+  argument"; attempt 2 is "superseded (mean-E_x treatment)". Attempt 3 (branch-wise evaluation; N_R denominator over
+  every fragment including light pieces; `validation/results/nuclear/v3-009/qual6-attempt-3.json`, reproducible by
+  `tests/ionmc/test_v3_009_ion_partition.py::test_qual6_attempt3_record_reproducible`) gives 3 of 12 within 10 %: FAIL.
+  Relative differences in the frozen case order: −0.775, −0.171, −0.162, −0.139, +0.014, −0.366, +0.015, −0.692, +0.073,
+  −0.139, −0.149, −0.316 (passes: 12C Z = 5 at 403 and 418 MeV/u, 16O Z = 7 at 441 MeV/u). 12C + C 250 MeV/u: σ(ΔA =
+  1…6) = 81.1, 50.8, 37.9, 31.6, 28.5, 26.9 mb (branches E'_x 18.5, 37.1, 37.5, 35.8, 36.2, 37.0; E_x = 0 143.7, 64.6,
+  38.3, 27.4, 20.7, 16.8 mb); 11C = 12.6 vs printed 56.2 mb and 11B = 68.4 vs printed 56.3 mb, so the printed near-equal
+  ΔA = 1 split is still not produced by the transcribed Rudstam formula (which reproduces the printed ΔA = 2 isotope
+  ratios); N_R = 1.019; σ_abs (retained) 357.3 mb [superseded by S2b fix 2]; dropped σ 7.2 mb. Conclusion unchanged in substance: the TP-3533
+  implementation used at least one rule the report does not state (the ΔA = 1 charge split); no reverse-engineering; the
+  construction stays "NUCFRG2-type (transcribed, not reproduced)"; consequences (a)–(f) of A-2 unchanged, with (e) now
+  the reproducibility check of the attempt-3 record (≤ 1e-9). The earlier A-2 entry is kept as history; its cause
+  statement is superseded by this paragraph.
+  (S2b fix 2, 2026-11-30, Codex REVIEW-1c490fb0) N_R is now computed with the model's absorption cross section σ_abs =
+  Tripathi σ_R and the denominator Σ A_j σ_j over EVERY inclusive fragment yield (light pieces, dropped shares as
+  single nucleons, branch-mixture weighted): 12C + C 250 MeV/u σ_abs = 858.96 mb, Σ A_j σ_j = 4293.7 mb, N_R = 2.4006
+  (the earlier N_R = 1.019 with a retained-yield σ_abs of 357.3 mb is superseded); 16O + C 441 MeV/u σ_abs = 994.48
+  mb, N_R = 1.897. N_R > 1 because the TP drops the central full-disintegration region for r_P ≥ r_T; N_R is
+  diagnostic, not applied. The light-particle partitions are branch-specific mixtures (up to four candidates per
+  channel, weights by branch σ share). None of the 12 QUAL-6 values changed (3 of 12, FAIL). The attempt-3 record
+  carries the module and ion_xs hashes, the clean commit and src/ionmc tree named in the record itself (`computed_at_head`, `src_ionmc_tree`, verified by the reproducibility test; the record is regenerated at a clean commit whenever ion_xs.py or ion_partition.py change — S2b fix 3b at 41b3797b, S2c stage 1 at b0fa134f; the first binding statement naming 3e4c9016 was wrong and is superseded) and the gate wording "every one of the 12 values
+  within 10 %", and every diagnostic is reproduced by the committed test.
+- 2026-11-30 (S3 preparation, amendment A-3; prospective, before any sample): with product momenta drawn around zero
+  in the projectile frame and no shift, the residual on-shell condition fails for ≈ 64 % of 12C draws and 16 redraws
+  leave ≈ 8e-4 of events in `partition_failure` (above the CONS-5 bound 1e-4) with a biased accepted distribution (S3
+  design notes, open point 1); decision 0047 A-3 replaces the fixed shift 0 by one per-event longitudinal closure boost
+  of the product system that puts the residual exactly on-shell at its ground mass (E*_res = 0), redraws remain only
+  where no real solution exists, EVT-2 is evaluated before the boost, the new report-only row EVT-4 compares the closure
+  shift with −8 MeV/c per removed nucleon, and CONS-5/CONS-6 are unchanged (in-cell notes).
+- 2026-11-30 (S2c clarification, before any result; decision 0047 §2/§3 dated lines): (1) P-RAD generic rule: measured
+  IAEA NDS radii (preliminary values excluded), else the nearest measured isotope of the same element (ties → the
+  heavier); the species-support closure (`validation/results/nuclear/v3-009/species-support.json`, generator
+  `species_support.py`, P_FLOOR 1e-3, generation cap 3, 120-node grid, six elements) freezes the appended species as
+  that file states. (2) 12C calibration groups are ΔZ = 1, 2, 3 (Toshito Table III; O1044 water subentry 7 identical
+  numbers); ΔZ = 4, 5 keep f = 1 and are flagged. (3) Nodes with Tripathi σ_R = 0 (e.g. 4He + H below ≈ 22 MeV/u) carry
+  zero channels. (4) Kept channels are scaled to Σ channels = σ_R − σ_dropped at every node, σ_dropped persisted, and
+  QUAL-2 checks this form. (5) Q = Σ_k f_k W_k / (σ_R − σ_dropped). (6) Asymmetric EXFOR uncertainties: δ = ½(δ⁺ + δ⁻).
+- 2026-11-30 (A-3 refined, before any sample; Codex REVIEW-3fbe9843 on aa312f62): decision 0047 A-3 now freezes the
+  closure equation in the projectile rest frame (target along −z, cross term +p_T p_∥(y), g(y) = A cosh y + B sinh y = K
+  with K = (m_P² + 2 m_P E_T + M_prod²)/2 and g_min = √s·M_⊥, s = m_P² + M_T² + 2 m_P E_T), the transverse-mass
+  feasibility condition K ≥ g_min (replacing the invariant-mass wording), the roots y± = y* ± arccosh(K/g_min) with the
+  minimal-|y| selection rule (tie → negative y) asserted per event and the unchosen root persisted, and the new gating
+  row EVT-5 (12C → 11B + p at 300 MeV/u: root rule exact, deceleration sign at 3 SE, post-boost width within 5 % of
+  Goldhaber, rates reported, CONS-5 bound); EVT-4 stays report-only, CONS-6 is unchanged, and 0047 §5 now says the shift
+  is determined by the closure. Correction to the orchestrator brief: A² − B² = s·M_⊥² with s including M_T² (E_in² −
+  p_T² = m_P² + M_T² + 2 m_P E_T), so g_min = √s·M_⊥; with p_⊥ = 0 the condition is the threshold √s ≥ M_prod + M_T.
+- 2026-11-30 (amendment A-4, prospective, before any sample): S2c stage-2 diagnostic (frozen algorithm): 12C
+  water-family factors f(ΔZ = 1) = 0.8737 (6 points), f(ΔZ = 2) = 1.3506 (5), f(ΔZ = 3) = 1.0986 (3); all 14 data points
+  reproduced within max(2δ, 10 %); feasibility Q < 1 holds on O (0.986–0.992) but FAILS on H at 14 nodes between 28.6
+  and 43.9 MeV/u (Q up to 1.088), where the uncalibrated Q is already 0.976–0.980 and the data (113–364 MeV/u) give no
+  constraint. 4He: f(H) = 0.5621 (Q 0.494–0.534), f(O) = 0.8804 (Q 0.848–0.861), feasible, all points within tolerance.
+  Under the frozen rule the whole 12C projectile would revert to uncalibrated because of nodes 3–8× below the data
+  range. Decision 0047 A-4: the factors apply at E/A ≥ E_lo (12C 113 MeV/u, O1044; 4He the lowest O2441 energy), fade
+  linearly to 1 at E_lo/2 and are 1 below (ENG); values and the feasibility rule are unchanged and Q < 1 is re-evaluated
+  under A-4; QUAL-7 gains (e) (E_lo persisted, ramp tested). A-4 changes the energy range of application after a
+  feasibility failure outside the data range, not after inspecting any fit residual or TOPAS comparison; the S1 record
+  "12C calibrated" stands with the limitation that the calibration constrains only E/A ≥ E_lo (0047 limitation 10).
+
+- 2026-11-30 (S2c stage 2 record, orchestrator, before any result): full table built in 62.8 s (id
+  958bab410afd658106f4ae8bcd85d82cd9810b65813518a8844b77d5608535e4, 101 MB, in the ignored cache; every qualification
+  flag true). Calibration under A-4 (E_lo: 12C 113 MeV/u, 4He 71 MeV/u): 12C water-family factors ΔZ = 1: 0.8737,
+  ΔZ = 2: 1.3506, ΔZ = 3: 1.0986 (ΔZ ≥ 4 at 1, flagged; max residual 11.7 mb); 4He H 0.5621, O 0.8804 (max residual
+  211 mb at the 71 MeV/u O point); every data point within max(2δ, 10 %); Q < 1 everywhere (12C: H 0.844–0.982,
+  O 0.983–0.987; 4He: H 0.494–0.950, O 0.860–0.977); 16O and every fragment projectile uncalibrated (f = 1, flagged).
+  Species support from the calibrated table: the same 24 nuclides as the uncalibrated closure. Dropped share
+  (unbound-fraction removals of bound A = 8/9 nuclides, no destination stated by TP-3533): ≤ 8.3 % of σ_R for 4He,
+  12C, 16O; above 2.5 % for 1 450 of 20 160 (projectile, element, node) entries, mostly light fragment projectiles at
+  low energy (maximum 0.62 for 9Li + H at 10 MeV/u) — recorded as a limitation of the NUCFRG2-type construction; it
+  is persisted per node and excluded from the channel sum, not redistributed.
+
+- 2026-11-30 (S2c fix 1, orchestrator, before any result; Codex REVIEW-a540b50c): (1) the full-history CI checkout
+  introduced in stage 2 violated `experiment/v3/HISTORY-ISOLATION.md` and is reverted; the QUAL-6 record's SHA
+  binding is verified by an LV-tier test (full-history local clone, `IONMC_LV_TIER=1`), while the CI test verifies
+  the module hashes against the working tree and recomputes every field — it makes no claim about the commit.
+  (2) AME2020 masses are passed to every σ_R evaluation of the builder and calibration (the earlier runs used the
+  A·u − Z·m_e fallback for the appended nuclides and the N/P/Ca targets; relative effect ≈ 1.7e-6 at 7Li + 14N
+  200 MeV/u; species support unchanged, 24 nuclides). (3) The builder refuses to write a table when a projectile
+  listed as calibrated lacks a required data family or group (fail closed). (4) The QUAL-7 expected factors are
+  computed from a second, independently typed Toshito transcription; the PDF-extraction check fails rather than
+  skips when its extraction tool is absent under IONMC_REQUIRE_DATA. The stage-2 table id (958bab41…) is
+  superseded by the id of the next full build (the AME masses enter the derived σ_R and calibration values; the sidecar binds the registered PDF source, not the JSON
+  file);
+  the authoritative id is the one recorded at the S7 LV build. Not a clinical claim.
+- 2026-11-30 (S2c fix 3 clarifications, Codex REVIEW-0638ce6f; before any result): (1) the dropped share is excluded,
+  never redistributed: the transported interaction rate is σ_eff = σ_R − σ_dropped (persisted per node), the channel CDF
+  is normalised over the retained channels, and Tripathi σ_R remains the value of the Z = 1 omitted-interaction estimate
+  and of QUAL-1/QUAL-5 (0047 §3, §6 marker, limitation 11: up to 0.62 fewer interactions for light fragment projectiles
+  at ≤ 10–20 MeV/u, ≤ 8.3 % for the primaries). (2) Off-grid sampling draws the node first (ln-E weight) and the channel
+  and partition candidates from that node; the S3 design's "dropped share redistributed" wording is superseded. The
+  stale sidecar sentence of the S2c fix 1 entry is corrected in place (AME masses enter the derived values; the sidecar
+  binds the registered PDF source).
+  S2c fix 4 (2026-11-30, Codex REVIEW-99662435): 0047 §14 uses σ_eff throughout (rate Σ n_i σ_eff,i, element selection n_i σ_eff,i / Σ n_j σ_eff,j, dropped share excluded per element; Z = 1 estimate keeps κ σ_R); CAP-9 note updated.
+- 2026-11-30 (S3a execution record; prospective, before any evidence sample; records
+  validation/results/nuclear/v3-009/evt5-attempt-1.json and evt4-cons6-record.json (committed with S3a)): EVT-5 (12C →
+  11B + p, 300 MeV/u, O, 2e4 events): (a) root rule exact and both roots verified on 2 000 events PASS; (b) mean lab
+  longitudinal shift −67.8 ± 1.2 MeV/c PASS; (d) redraw and `partition_failure` 0 PASS; (c) post-/pre-boost
+  parallel-width ratio 0.9424 FAIL against "within 5 %" (pre-boost/Goldhaber 0.998), preserved and never re-graded.
+  CONS-6: four-vector, energy identity, on-shell and binding checks pass in every event (1e4 events for 12C/16O on H and
+  O, 2e3 for the other combinations); `partition_failure` 0 everywhere; redraw rates 0 on C/N/O/P/Ca, on H 4He 0.017,
+  12C 0.110, 16O 0.193; the no-recoil control fails as required; CI/LV split: 1e4 for 12C/16O on H and O and 2e3
+  elsewhere in CI, the full 1e4 grid (21 s) in LV. EVT-4 (report-only): −29.7 (12C on O 200), −49.2 (12C on H 300),
+  −23.5 (16O on C 300), −41.5 (4He on O 150) MeV/c per removed nucleon, per-event SD ≈ 90 MeV/c. Amendment A-5 (0047):
+  EVT-5(c) becomes a recorded diagnostic (cause: the closure boost is a function of the sampled product system's total
+  momentum, so it is correlated with the fragment's parallel momentum and compresses the post-boost distribution by ≈ 6
+  % (the pre-boost width equals Goldhaber: ratio 0.998); this is a property of the A-3 closure, not an implementation
+  error); (a), (b), (d) stay gating; limitation 12 records the 3–6× deceleration relative to the systematics (fragment
+  energies and ranges biased low, judged by DIST/BUILD-Z/TD-FULL-N; no tuning).
+
+- 2026-11-30 (S2c fix 5, orchestrator, CI record): the CI run 46474191976 at the pushed S2c head 094b6442 FAILED its
+  tests job (10 failed, 5053 passed): the 24 appended fragment species were registered `transported=True`, which
+  enlarged the default channel species list of every run and broke the V3-006/V3-007 golden bundles and REG
+  fixtures (REG-1/REG-2 require nuclear-off runs to stay bitwise identical); a calibration data-point field named
+  `source` tripped the decision-0046 source-consumer audit. Fix: the appended species are `transported=False` with
+  a `fragment_species()` accessor that the ion + nuclear contract lift adds to `species_transported` only for such
+  runs (the capabilities digest returns to its pre-S2c value 296220c8…); the field renamed. The orchestrator's
+  pre-push test selection was too narrow; from this entry on every push with `src/ionmc` changes is preceded by one
+  full CI-equivalent local run (`pytest tests -m "not cuda and not host"`, empty cache, no IONMC_REQUIRE_DATA /
+  IONMC_LV_TIER). That run (logged s2c-fix5-full-ci-like2: 5 068 passed, 218 skipped, 3 failed + 1 error) left only
+  `tests/ionmc/test_ion_em_p1c.py` failures that are environmental here: its skip guard wraps only the first cached
+  object (present in the local partial cache) while the copper PSTAR object is absent, so the controls fail
+  instead of skipping; in CI's empty environment they skip, as at a06ff479; S2c changes none of those files. Not a
+  clinical claim.
+- 2026-11-30 (S3a fix 1, Codex REVIEW-e4f5ef37; prospective, before EVT-6 is evaluated): (1) A-5 is revised: the
+  EVT-5(c) first-execution FAIL (ratio 0.9424) stands as a gating FAIL and is not converted into a diagnostic (the
+  earlier A-5 wording is marked superseded); new gating row EVT-6 (12C → 11B, 10B, 9Be, 7Be at 2.1 GeV/u on 12C, 2e4
+  events each, post-closure widths vs the held-out Greiner widths 106 ± 4, 134 ± 3, 133 ± 3, 145 ± 2 MeV/c from
+  arXiv:2501.14354 Table 1; ≥ 3 of 4 within 2σ_exp ⊕ 10 % and the 4th within 25 %; prediction computed once) with the
+  integration rule: EVT-6 pass → EVT-5(c) FAIL retained and treated as superseded by the held-out evidence; EVT-6 fail →
+  both FAILs stand and integration needs an operator authorization (V3-008 I3 precedent), no tuning; the S3 step row
+  lists EVT-6. (2) The S3a EVT-4 values were lab-frame shifts compared with projectile-frame systematics (an error); the
+  "3–6×" statements in 0047 (§4 and §5 markers, limitation 12) are replaced by "to be stated from the corrected record
+  (S3a fix 1)" with a placeholder the orchestrator fills.
+- 2026-11-30 (S3a fix 1 execution record: EVT-6 first execution;
+  `validation/results/nuclear/v3-009/evt6-attempt-1.json`, reproduced by the committed test; forced channels at 2.1
+  GeV/u on C, 2e4 events each, seeds 601–604, zero partition failures). Verdict FAIL (1 of 4 within tolerance, 3
+  required; all four within 25 %), preserved, never re-graded:
+
+| Fragment (channel) | Model width (MeV/c) | Greiner 2.1 GeV/u (MeV/c) | Ratio | Tolerance √((2σ)² + (0.1w)²) | Within tolerance | Within 25 % |
+|---|---|---|---|---|---|---|
+| 11B (11B + p) | 88.0 | 106 ± 4 | 0.830 | ± 13.3 | no | yes |
+| 10B (10B + n + p) | 113.8 | 134 ± 3 | 0.849 | ± 14.7 | no | yes |
+| 9Be (9Be + 3He) | 117.1 | 133 ± 3 | 0.880 | ± 14.6 | no | yes |
+| 7Be (7Be + n + α) | 131.2 | 145 ± 2 | 0.905 | ± 15.0 | yes | yes |
+
+Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV/u fit) lies ≈ 11 % below the σ0
+  implied by the Greiner 2.1 GeV/u widths, and the A-3 closure compresses the width further (≈ 6 % at 300 MeV/u, less
+  at 2.1 GeV/u); the two data sets disagree at the 10 % level and the model follows the lower one. EVT-5(c) and EVT-6
+  FAIL both stand; integration requires an operator authorization of the retained failures (V3-008 I3 precedent;
+  decision 0047 A-5 revised outcome, limitation 13).
+- 2026-11-30 (amendment A-6, prospective, before any evidence sample; Codex REVIEW-5ef07e11 on 7f0f42e4): the closure
+  boost acts on the light-piece (participant) system only, with the A-3 refined equation, feasibility and root rule and
+  P_in − P_fragment; the projectile-like fragment keeps its Goldhaber/Van Bibber draw, so the A-3 width compression is
+  removed and the light pieces carry the deceleration (limitation 12 rewritten; EVT-4 re-defined to report both shifts).
+  The EVT-5(c) and EVT-6 FAILs stay recorded as evaluations of the A-3 closure; EVT-5 is re-executed as EVT-5′ ((c) a
+  gating consistency check); EVT-6 is not re-run; new gating row EVT-7 compares σ0,eff for 12C → 11B and 16O → 15N at
+  300 MeV/u with both nucl-ex/0702050 values (93.5 ± 7.9, 97.4 ± 8.0 MeV/c) within 1 σ_exp, plus the light-piece shift
+  sign and the CONS-5 bound. Integration: EVT-5′ and EVT-7 pass → no waiver; EVT-7 fails → operator decision. Recorded
+  with the row: σ0,eff ≈ 94.6 by construction, so EVT-7 tests σ0, not the closure. Limitation 13 gets a dated
+  correction: the Greiner-implied σ0 is 106, 99.4, 84.9, 81.3 MeV/c (11B, 10B, 9Be, 7Be), not uniformly above 94.6.
+- 2026-11-30 (A-6 scope note): EVT-7 tests the ΔA = 1 fragment width scale, not the participant closure (CONS-6; TOPAS
+  BUILD-Z/DIST for Z = 1, 2); the single-σ0 Goldhaber form overestimates large-mass-loss widths by up to ≈ 16 % against
+  the Greiner widths and would still fail EVT-6 (2 of 4) under A-6, recorded as limitation 13, not a tuning target, no
+  ΔA-dependent width in V3-009; EVT-5′ (c) is a gating consistency check (ratio 1 ± 1 %).
+- 2026-11-30 (S3a fix 2 execution record; records `validation/results/nuclear/v3-009/evt5prime-attempt-1.json`,
+  `evt7-attempt-1.json` and the regenerated `evt4-cons6-record.json`; the A-3 records `evt5-attempt-1.json` and
+  `evt6-attempt-1.json` are kept, tagged `superseded_by_amendment` A-6 and `reproducible_at_commit` 7f0f42e4, and their
+  reproducibility tests are removed): EVT-5′ (12C → 11B + p on O, 300 MeV/u, 2e4 events): (a) PASS (root rule exact;
+  closure residual 9e-15; on-shell residual 1.5e-15), (b) PASS (light-piece lab shift −79.4 ± 1.3 MeV/c; fragment shift
+  0 by construction), (c) PASS (width ratio 1.0000000000000002), (d) PASS (`partition_failure` 0, redraw rate 0.0012).
+  EVT-7 PASS: σ0,eff 94.26 MeV/c for 12C → 11B (+0.10 σ from 93.5 ± 7.9) and 94.27 MeV/c for 16O → 15N (−0.39 σ from
+  97.4 ± 8.0); light-piece shifts −81.3 and −70.1 MeV/c (negative at > 50 SE); `partition_failure` 0. CONS-6 under A-6:
+  `partition_failure` 0 everywhere; redraw rates on H 0.114 (4He), 0.193 (12C), 0.275 (16O), ≤ 0.001 elsewhere. EVT-4
+  (report-only; light-piece system, per removed nucleon, projectile frame): 12C on O 200 −35.9 ± 2.9, 12C on H 300 −50.5
+  ± 1.6, 16O on C 300 −27.6 ± 1.5, 4He on O 150 −65.8 ± 5.2 MeV/c (the participants carry the deceleration). Both gating
+  rows pass; per the A-6 integration rule the EVT-5(c) and EVT-6 FAILs are retained as records of the superseded A-3
+  closure (documented, no waiver needed).
+- 2026-11-30 (S3a fix 3 clarification, Codex REVIEW-f59370ed on ccda6ca3): the above-domain energy destination is a
+  schema-1.2 (S5) deliverable and never enters the frozen schemas 1.0/1.1. (1) S5's schema 1.2 contents:
+  version-dispatched validation rules (1.0/1.1 keep the exact six-key nuclear block and closure semantics; 1.2 adds the
+  ion-nuclear tally block incl. `fragment_above_domain_energy`, the `fragment_escaped_z1..z8` sub-terms, the
+  `M_*_estimate` fields and the species axis), the beamlet array for the above-domain destination with its
+  reconciliation in `_check_beamlet_bundle`, old-version rejection of the new keys, 1.2 round-trip tests, and the forced
+  above-domain beamlet save/reopen regression (CONS-2 end-to-end) (S5 row, PER-12, CONS-2 notes; 0047 §13 marker). (2)
+  Until S5, results of ion + nuclear runs are not persistable: `save()` refuses them fail-closed ("schema 1.2 pending");
+  S3b and S4 tests operate on in-memory results; no evidence sample is drawn before S5 completes (the sample seal is
+  S7).
+- 2026-12-01 (S3b execution record; commit 339e0ba2 [corrected by S3b fix 2: CI run 46529536174 at 373f5e80 is the S3a evidence at the parent commit, not S3b evidence; S3b evidence in the S3b fix 2 entry]; all rows CI, synthetic
+  qualified table over every Z ≥ 2 species, python backend): CAP-1 full matrix sweep PASS [overstated, superseded by S3b fix 3]; CAP-2 PASS; CAP-3 energy
+  windows PASS; CAP-4 PASS, with the default stopping id derived as `bethe-ionmc-v2` (rule "ion-nuclear-v2-default";
+  0047 §7 dated clarification); CAP-5 support matrix PASS; CAP-6 PASS; CAP-7 PASS; CAP-8 PASS; CAP-9 PASS; CAP-STACK
+  PASS (`MAX_PARTICLES` 32); CONS-2 end-to-end in memory PASS (control fails); CONS-4 PASS; LET-2 PASS; SR-1 partial
+  PASS; REG-1 and REG-2 digests unchanged (no REG-2 fixture move needed). New fail-closed rule: an untabulated Z ≥ 2
+  fragment species is counted in `fragment_untabulated` (energy dropped like above-domain; CONS-5 bound ≤ 1e-4 N; 0 on
+  the full table). Tallies and influence with ion + nuclear are refused fail-closed until S4/S5. Lazy ion-MCS mapping
+  per fragment species over the source E/A band + 10 % (LV-tier MCS-on test passed in the logged run 20261130T231041Z-s3b-tests2; no exact-SHA validation record yet).
+  Source-consumer audit pin 238/371 → 246/394 (decision 0046 dated note; every new reader takes the projectile species).
+- 2026-12-01 (S3b fix 2, review REVIEW-4a5e0a62ab9e459b8c5525775ca9633c): (1) evidence correction: S3b evidence
+  (corrected 2026-12-01, S3b fix 2, review REVIEW-4a5e0a62ab9e459b8c5525775ca9633c): the pytest tests in
+  `tests/ionmc/test_v3_009_contract.py` and `tests/ionmc/test_v3_009_ion_transport.py`, plus the logged local runs on
+  the tree committed as 339e0ba2 under telemetry/test-logs: 20261130T231041Z-s3b-tests2 (LV tier, 270 passed),
+  20261130T231315Z-s3b-tests2-ci (CI-like, 263 passed) and 20261130T234732Z-v3009-s3b-fix1-full-ci-like (the full
+  CI-equivalent suite, 5096 passed; the record-binding test failed by design before the regeneration in 9cce1d5f). CI
+  run 46529536174 is the S3a evidence at the parent commit 373f5e80, not S3b evidence. The CI run at the pushed S3b SHA
+  is to be recorded in the next Status entry after the push. The LV MCS-on run is the LV-tier test
+  `test_lv_mcs_on_carbon_with_fragments_runs_and_identity_closes` in `tests/ionmc/test_v3_009_ion_transport.py` (it
+  skips in CI), executed in the logged run 20261130T231041Z-s3b-tests2 on that tree. No exact-SHA local-validation
+  record exists for it yet; the S3b `record_local_validation` (suite name to be cited in the next Status entry) will
+  bind it. The S3b Status entry, the S3b row notes and the 0047 §6–§14 S3b markers are corrected accordingly. (2)
+  Beamlet memory accounting now counts the nuclear and ion-nuclear tally/counter blocks for ion + nuclear runs
+  (regression with a tight budget). (3) `validate_identity_block` admits exactly the "ion-nuclear-v2-default" transition
+  when fragment species are transported; tampered variants are rejected. (4) The documentation's model-id list includes
+  `bethe-ionmc-v2`.
+- 2026-12-01 (S3b fix 3, review REVIEW-3d9bd860269b42a489bfea15267de568 on 226ce559): finding: the CAP-1 sweep covered
+  only pencil / influence off / tallies none and let, so the S3b "full matrix" claim was overstated (old text kept and
+  marked). Resolution: the sweep (`tests/ionmc/test_v3_009_contract.py::test_cap1_full_matrix_declared_equals_enforced`)
+  spans sources {pencil, beamlets} × influence {off, on} × tallies {none, let, full} × backends {python, warp-cpu} ×
+  precisions × models {v1 default, v2, v1+ls-eff} × the domain classes: 3456 cells (1728 ion + nuclear), with no
+  disagree or third verdict. Ion + nuclear outcome classes: OK only on python with influence off and tallies none
+  (pencil and beamlets; v1-default and v2); influence on → "ion-nuclear-influence-pending"; pencil let/full →
+  "ion-nuclear-tallies-pending"; beamlets let/full → the older V3-007 rule "beamlet-tallies" (takes precedence);
+  warp-cpu → "nuclear-python-only"; out-of-window classes → "source-energy-domain"; v1+ls-eff refused everywhere. Sweep
+  wall time ≈ 9 s. The beamlet width test no longer skips on `ConfigError` (the ion + nuclear `BeamletSet` must
+  validate). Logged runs s3b-fix3: LV 190 passed; CI-like 187 passed, 3 skipped. No src change.
+- 2026-12-01 (S3b fix 4, review REVIEW-611384fd2a1a411aa9b7c8c6643b5316 on 3db1bff2): finding: the CAP-1 sweep omitted
+  warp-cuda, trace on/off and bethe-ionmc-v1+ls-bare_mixed (the S3b fix 3 numbers are superseded; old text kept and
+  marked). Resolution: the sweep (`tests/ionmc/test_v3_009_contract.py::test_cap1_full_matrix_declared_equals_enforced`)
+  uses the Matrix defaults for backends (python, warp-cpu, warp-cuda), trace (off, on) and models (v1 default,
+  v1+ls-eff, v1+ls-bare_mixed) plus v2, × species {4He, 12C, 16O} × tallies {none, let, full} × sources {pencil,
+  beamlets} × influence {off, on} × the domain classes: 13824 cells, no disagree or third verdict, wall time ≈ 25 s.
+  Every ion + nuclear warp-cpu and warp-cuda cell is declared UNSUPPORTED (rules nuclear-python-only /
+  ion-nuclear-tallies-pending / beamlet-tallies / ion-nuclear-influence-pending), and `validate` refuses it with the
+  same error on a host without a CUDA device (no not-evaluated cells; `validate` is a pre-transport check). Trace on/off
+  gives an identical (declared, rule) pair for every ion + nuclear cell; both LS variants are refused with ion +
+  nuclear. Logged runs s3b-fix4: LV 190 passed (85 s); CI-like 187 passed, 3 skipped (57 s). No src change.
+- 2026-12-01 (S3b fix 5, review REVIEW-a51edbd0be984efc9ae73b110062ae0b on 2ada4489): finding: in
+  `src/ionmc/transport/reference.py` the ion-event Philox reservation `ION_EVENT_BLOCKS` was 1 + 16·17 = 273, while the
+  17 momentum attempts (redraw_max 16 + 1) span blocks nc … nc + 289, so after a `partition_failure` the next nuclear
+  candidate's blocks overlapped attempt 17's (RNG independence violated in the accepted, bounded `partition_failure`
+  path). Fix: `ION_EVENT_ATTEMPTS` = 17, `ION_EVENT_BLOCKS` = 1 + 17·17 = 290; regression
+  `test_event_block_reservation_is_tight_and_disjoint` (the constant equals 1 + (kin.redraw_max + 1)·17 from the loaded
+  table's kinematics; the uni callback is driven over every attempt and slot by patching `sample_ion_event`; touched
+  blocks lie in [nc, nc + 290), the last block nc + 289 is touched, and the next candidate is disjoint). No ion +
+  nuclear digest is frozen anywhere; REG-1/REG-2 and `test_v3_008_rows_ci` are unchanged (nuclear-off runs draw nothing
+  new). Logged runs s3b-fix5: LV 255 passed, 3 skipped; CI-like 252 passed, 6 skipped. The S3a records are unaffected:
+  reference.py is not a bound module, and each record binds the tree at its `computed_at_head` commit. Decision 0047
+  states no per-event block count and is unchanged.
+- 2026-12-01 (S3b validation and push): S3b pushed at 036fd335 after the signed passing review
+  REVIEW-7f97b36b7279413a9ca7d88e1dbd2ee9 and local validation VAL-20261201-021741-223188. Review chain:
+  REVIEW-4a5e0a62, REVIEW-3d9bd860, REVIEW-611384fd, REVIEW-a51edbd0 (all changes_required, fixed as S3b fix 2–5),
+  REVIEW-7f97b36b (pass). Full suite: 5102 passed; the only non-passing cases are the environmental P1c cases. CI run at
+  036fd335: run 46559985148, superseded by the green run 46569236148 at 66e63ea3 (S4 fix 1 push; PR #97 merge
+  state CLEAN at both). PR #97 merge state CLEAN at 036fd335 (checks passed); the exact CI record of
+  run 46559985148 is read after the S4 push.
+- 2026-12-01 (S4 execution record; bookkeeping closure, no new physics): (a) REG-2: the fixture needs no move
+  (digests identical, verified in S3b). (b) CONS-5 in-memory accessor `counters_summary()` with the bounds of the CONS-5
+  row: `queue_overflow` = 0 and `genealogy_overflow` = 0; `partition_failure`/N ≤ 1e-4; `generation_cap_overflow`/N ≤
+  1e-3; `fragment_above_domain`/N ≤ 1e-4; `fragment_above_domain_energy` ≤ 1e-4 × `initial` (value reported); plus the
+  S3b rule `fragment_untabulated`/N ≤ 1e-4 (S3b execution record). The implemented values (worker report): the accessor `counters_summary(result, n_histories)` and `CONS5_BOUNDS` live in `src/ionmc/transport/run.py` (RawTransport carries no N, so N is an explicit argument; N ≤ 0 raises `ValueError`); the bounds are the frozen ones: `generation_cap_overflow`/N ≤ 1e-3, `fragment_above_domain`/N ≤ 1e-4, `fragment_untabulated`/N ≤ 1e-4, `partition_failure`/N ≤ 1e-4, `fragment_above_domain_energy`/`initial` ≤ 1e-4; `secondary_proton_above_250`/N is reported but has no frozen bound (0047 counts it, never refuses) and is not in `CONS5_BOUNDS`; `within_bounds` names the offending key. [S4 fix 1: plus the exact-zero checks `CONS5_EXACT_ZERO` = (`queue_overflow`,
+  `genealogy_overflow`), reported in `counts` and listed as violations] (c) The capability-text sentence "species_transported equals producible()" already holds
+  (CAP-2, S3b). (d) The REVIEW-7f97b36b minor finding (Philox padding wording) is fixed in S4 (0047 §10 marker: 290
+  blocks, last production block nc + 288, one block padding). Tests: `tests/ionmc/test_v3_009_counters.py` (a synthetic 12C run within bounds; a forced counter above a bound gives `within_bounds` False naming the key; N = 0 raises); the regression `test_event_block_reservation_is_tight_and_disjoint` drives the 64-slot maximum (maximum touched block nc + 288; the 290-block reservation pads one block; docstring corrected, the REVIEW-7f97b36b minor). Logged runs s4-counters: LV 48 passed; CI-like 45 passed, 3 skipped; 14 hooks; mypy clean. CONS-5 row marked "accessor implemented (S4); LV evaluation in S7".
+- 2026-12-01 (S4 fix 1, review REVIEW-c74ec20fa0cf4c3f84435cb5940f97fd on 7182d1f2): (1) important:
+  `counters_summary()` checked only the ion-nuclear counters, while the frozen CONS-5 row also requires `queue_overflow`
+  = 0 and `genealogy_overflow` = 0 (`COUNTER_NAMES`). Fixed by an exact-zero section `CONS5_EXACT_ZERO` =
+  (`queue_overflow`, `genealogy_overflow`) in `src/ionmc/transport/run.py`, read from the same place as `CONS5_BOUNDS`,
+  reported in `counts`, with violations listed and `bounds` gaining an "exact_zero" entry; regressions force each
+  overflow to 1, giving `within_bounds` False naming the key. (2) minor: the docstring of
+  `test_event_block_reservation_is_tight_and_disjoint` is corrected (maximum touched block nc + 288; nc + 289 is
+  intentional padding). Tests: logged runs s4-fix1 (LV tier with cache: 30 passed; CI-like: 28 passed, 2 skipped).
+  CI run 46569236148 at 66e63ea3 (S4 fix 1 push): green; tests 03:32–03:50 UTC, docs and pre-commit green.
+- 2026-12-01 (S4 validation and push) [recorded 2026-12-02; the entry was missing]: signed passing review
+  REVIEW-46683ea80be440b6b332a9924260db1a on 66e63ea3; local validation VAL-20261201-033158-2C547C; pushed 66e63ea3.
+  Review chain: REVIEW-c74ec20f (changes_required, fixed as S4 fix 1), REVIEW-46683ea8 (pass). CI run 46569236148 at
+  66e63ea3 green (tests 03:32–03:50 UTC; docs and pre-commit green). The S3b CI record (S3b validation and push entry):
+  run 46559985148 at 036fd335 (first CI exposure of the S3b commits; PR #97 CLEAN) superseded by this green run; the
+  S3b row notes carry this record [2026-12-02].
+- 2026-12-01 (S5 scope clarification; prospective, before any S5 commit; no acceptance threshold changed): the frozen
+  S5 row reads "species tallies, schema 1.2 (1.3 negative controls moved by dated notes in plans v3-006/v3-007),
+  influence species axis" with rows PER-12, MEM-9, REG-3, CAP-10a, CAP-10b. The S5 species deliverable is the
+  species-resolved DOSE arrays (`species_energy_mev`, `species_dose_gy` per grid, 16 slices, rule E: own (Z, class)
+  slice for transported particles and their cutoff residuals, the interacting parent's own slice for `nuclear_local`),
+  always on for ion + nuclear pencil runs and independent of the 0040 tally modes. The memory budget gains the grid term
+  8·B·S·17 for ion + nuclear in S5a. The tally-mode guard for ion + nuclear (tallies ≠ none →
+  "ion-nuclear-tallies-pending") stays until S6, because lifting it exposes `path_bound_exceeded`: the per-history
+  path/capacity bounds of the 0040 tally machinery do not exist for fragments yet. Species FLUENCE, LET and lookup
+  tallies therefore move to S6 together with the fragment path bounds. This is a step assignment, not a criterion
+  change: none of the S5 rows (PER-12, MEM-9, REG-3, CAP-10a, CAP-10b) requires species fluence, and the per-Z fluence
+  of BUILD-Z is graded in S8 after S6. No amendment A-7 is needed. Decision 0047 §13 ("Tallies by Z = 1…8 × {primary,
+  secondary}") is satisfied by S5 + S6 together; whether 0047 needs a note is the orchestrator's decision.
+- 2026-12-01 (S5a execution record): schema 1.2 pencil writer/reader in `src/ionmc/results.py` and the new
+  `src/ionmc/_result_schema_1_2.py`. 1.2 keys: `ion_nuclear_mev` {`fragment_above_domain_energy`,
+  `fragment_escaped_z1..z8`, `secondary_energy_p/d/t`}; `accounting.ion_nuclear` {`m_num_p/d/t`, `M_p/d/t_estimate`,
+  `M_estimate`, `kappa_z1`, `cons5`}; top-level `species_axis` (16 rows: index 2·(Z − 1) + class, Z = 1…8, class
+  primary/secondary); the five ion-nuclear counters; per-grid `species_energy_mev` and `species_dose_gy` arrays (x, y,
+  z, 16), scored always on by rule E: transported particles and their cutoff residuals deposit into their own (Z, class)
+  slice; `nuclear_local` deposits go to the interacting parent's own (Z, class) slice in
+  `src/ionmc/transport/reference.py` (sums in `run.py` raw.meta). The writer emits 1.2 for every run (decision A); old
+  versions reject the new keys; 1.2 round trip; forced save/reopen of a pencil ion + nuclear result; beamlet + ion
+  nuclear save refused "schema-1.2 beamlets pending (S5b)"; capability `persisted: true (schema 1.2)`, text "scoring
+  tallies and influence pending S5b/S6 (species dose slices are always scored)"; tally guard untouched, CAP-1 unchanged.
+  Memory: the pencil check and the `allocation_terms` grid term use 1 + N_SPECIES planes for ion + nuclear (tight-budget
+  test: old budget refused, new − 1 refused, new accepted). frozen12 `bethe-ionmc-v2` entries tested equal to the
+  registry; `_check_writable_version` reads cfg.source once (audit pin 246/394 held). Pins changed with the dated note
+  "[2026-12-01, V3-009 S5a: schema 1.2]": test_v3_006_results_format `_v12` "1.2" → "1.3"; test_v3_007_persist
+  unknown-version and save-refusal "1.2" → "1.3" and written-version asserts "1.1" → "1.2" (five sites; the golden 1.1
+  assert unchanged); test_v3_009_contract persisted True; test_scoring_channels capability substring;
+  test_v3_009_ion_events writer refusal → plain ResultFormatError for an inconsistent bare balance;
+  `tests/ionmc/data/v3_007/gen_golden.py` passes schema_version="1.1". Logged runs: s5a-2 (LV: 573 passed, 1 skipped, 1
+  failed, a wrongly changed golden 1.1 pin, reverted), s5a-3ci (CI-like: 565 passed, 10 skipped), s5a-4ci reduced rerun
+  (370 passed, 5 skipped); schema12 tests < 3 s; 14 hooks; mypy clean over src/ionmc (91 files). Full suite: v3009-s5a-full-ci-like (empty cache, no IONMC_REQUIRE_DATA/LV_TIER): 5127 passed, 221 skipped, 2
+  xfailed; the only failures are the environmental tests/ionmc/test_ion_em_p1c.py cases (skip in CI).
+- 2026-12-01 (S5a fix 1, review REVIEW-f13fd4a00341449f92e1f570d35c42a3 on c26b36fd; three important findings): (1)
+  the 16 per-species energy buffers were allocated with `np.zeros`, not the instrumented `alloc_zeros`, so
+  `record_allocations()` saw 1/17 of the grid planes (a MEM-9 measurement would have been invalid); fixed by
+  instrumented allocation, with a regression (recorded bytes == the `allocation_terms` grid term; nuclear-off
+  unchanged). (2) The 1.2 reader accepted ion-nuclear beamlet bundles through the legacy path although the writer
+  refuses them; `load()` now refuses them ("schema-1.2 beamlets pending (S5b)"), with a negative regression. (3) Tier-1
+  validation bound the species arrays only by sums; now every energy slice is finite and ≥ 0, every dose slice is
+  derived from its energy slice and the voxel mass with the exact NaN pattern, and Σ slices == energy, with tamper
+  regressions (compensating ±δ, redistributed dose, single-slice NaN). logged runs s5a-fix1 (LV tier with cache: 402 passed, 1 skipped) and s5a-fix1-ci (CI-like: 396 passed, 7 skipped); the slice-sum check is |Σ slices − energy_mev| ≤ 1e-12 × max|energy_mev| per grid (not bitwise: the writer reduces each slice separately), the dose-slice derivation 1e-12 relative
+- 2026-12-01 (S5a validation and push): signed passing review REVIEW-59e901f811414a84b4faf00539d7dbe1 on 9ea09c0c;
+  local validation VAL-20261201-051227-AE34EB; pushed 9ea09c0c (47 commits ahead of develop). CI run 46581268820 at 9ea09c0c green (tests 05:12–05:32 UTC, 19.5 min;
+  docs and pre-commit green). The CI tests job now takes ≈ 19.5 min in total; the V3-009 additions so far stay within
+  their ≤ 2 min budget (S3b ≈ 25 s sweep + S5a < 3 s + S5b ≈ 6 s), the rest is pre-existing.
+- 2026-12-01 (S5b execution record; beamlets + influence for ion + nuclear under schema 1.2): transport: the ion +
+  nuclear influence accumulator is [16, G·B, V_inf] int64 via `alloc_zeros` with the rule-E slice; `_flush_group`
+  extracts the 16 slices and forms the exact int64 composite as their sum in place (`test_mem9_audit_lv` passes after an
+  initial 5760 B overshoot from a separate composite buffer was removed). New `src/ionmc/transport/species_raw.py`
+  (`SpeciesBeamletRaw`; tally.py untouched); `src/ionmc/influence.py` `SpeciesInfluence` (composite, 16 slices,
+  `plan_dose`, `plan_uncertainty`, `plan_dose_by_species`, per-slice τ, `from_loaded`; the composite is truncated on its
+  own, so its discarded count is measured on the composite and bounded by n_vox as in 1.1, and each slice keeps its own
+  measured count); `src/ionmc/simulation.py` `ColumnSet.species` (CAP-10b). Persisted layout: the composite keeps the
+  plain `influence__<array>` names; slices `influence__s00..s15__<array>` carry the same 17 arrays and shapes as 1.1
+  (origin name "sNN"); per-beamlet `beamlet__<k>` [J] for the 12 `ION_NUCLEAR_BALANCE_KEYS`; top-level `species_axis`
+  (S5a). `src/ionmc/results.py`: writer and reader for the beamlet arrays and slices; 1.1 documents carrying them
+  refused by name; `_check_beamlet_bundle` reconciles the 12 ion-nuclear balance keys; `_check_influence_species_slices`
+  applies the per-array rules per slice, Σ slices = composite entry-wise at 1e-12 for τ = 0, and |composite − Σ
+  truncated slices| ≤ n_sp·τ·(column max of the composite dose) for τ > 0; a stale composite is refused; strict
+  negatives over 29 non-negative beamlet keys. `src/ionmc/config.py`: MEM-9 n_sp = 16 for ion + nuclear influence only;
+  influence refusal removed; `src/ionmc/contract.py`: "ion-nuclear-influence-pending" removed; CAP-1 expectations
+  updated (beamlets + influence OK; pencil + influence refused; influence + trace refused as "influence-diagnostics").
+  Audit pin (246, 394) unchanged (no new `config.source` readers). Tests: new
+  `tests/ionmc/test_v3_009_schema12_beamlets.py` (≈ 6 s CI); LV tier (IONMC_LV_TIER=1, worktree cache, three foreground
+  chunks): 328 passed, 1 skipped; CI-like: 319 passed, 10 skipped (114 s); 14 hooks; mypy clean (92 files). Full suite:
+  Full suite: v3009-s5b-full-ci-like (empty cache, no IONMC_REQUIRE_DATA/LV_TIER): 5159 passed, 223 skipped, 2
+  xfailed; the only failures are the environmental tests/ionmc/test_ion_em_p1c.py cases (skip in CI).
+- 2026-12-01 (S5b fix 1, review REVIEW-aecbab7072d746f4bf2c00b9d3aa9c08 on f8339d32; three findings): (1) important:
+  the species-slice validation returned before enforcing `in_grid_energy_mev` == kept + discarded per slice and never
+  reconciled the per-slice pre-threshold totals with the composite, so a digest-consistent bundle could alter a nonzero
+  slice's in-grid energy at τ = 0. Fixed: the identities are enforced per slice, and Σ slices == composite for the
+  τ-independent totals, with tamper regressions. (2) important: `docs/results/format.md` still said every run emits 1.1
+  and documented none of 1.2 (ion-nuclear blocks, species grid arrays, beamlet balance arrays, species influence
+  arrays); the workflow/architecture prose still said ion nuclear is refused and omitted `SpeciesInfluence` and
+  `ColumnSet.species`. Fixed: the docs carry the exact 1.2 key list, and the docs tests assert it against the
+  `_result_schema_1_2` constants. This pulls the S5c docs item forward; S5c keeps the CLI/report work and the remaining
+  docs (cli.md, configuration). (3) minor: the `plan_dose_by_species` docstring is qualified (exact sum only at τ = 0).
+  logged runs s5b-fix1 (LV tier with cache: 183 passed, 1 skipped) and s5b-fix1-ci (CI-like: 179 passed, 5 skipped); docs run s5b-docs (260 passed, 2 skipped); identities: per slice in_grid == kept + discarded at the 1.1 INF-7 tolerance for every tau, Σ slice in_grid == composite in_grid at 1e-12 of the composite maximum for every tau (tau-independent totals); kept/discarded sums are additive only at tau = 0 and are not asserted separately
+- 2026-12-01 (S5b fix 2, review REVIEW-cf8648a9a22d48b0b3307ba3dabdd63b on 1c010b33; three findings): (1) important:
+  residual stale docs claims fixed: `docs/architecture/transport.md` (~477, "ion sources electromagnetic-only" /
+  "nuclear=True fails for Z ≥ 2"), `docs/physics/em-transport.md` (~240, the same refusal), `docs/cli.md` (~129, "all
+  beamlet bundles are schema 1.1") and `docs/configuration/index.md` (~136, missing the 17-plane grid and 16-plane
+  influence memory multipliers). Negative docs assertions were added for the obsolete phrases. (2) minor: the
+  `SpeciesInfluence` class docstring is qualified (exact sum only at τ = 0). (3) minor: a coherent τ > 0 slice tamper
+  regression (discarded energy, in-grid energy and fraction changed together) that fails specifically on the
+  slice-sum-vs-composite reconciliation. logged runs s5b-fix2 (LV tier with cache: 57 passed; CI-like: 55 passed, 2 skipped) and s5b-docs2 (254 passed, 2 skipped; test_v3_006_docs.py 29 passed); the coherent tamper runs at tau = 0.5 (at 0.05 no slice discards in that configuration) and is refused with "in_grid_energy_mev do not sum to the composite"; 11 obsolete phrases asserted absent from docs/*.md (generated decision copies keep their historical wording); also fixed docs/getting-started/index.md and docs/development/program-plan.md legacy wording
+- 2026-12-01 (S5b fix 3, review REVIEW-c46adfa84b20414fb0f2de8af63147db on 902527e1; one finding):
+  `docs/getting-started/index.md` (~98) still claimed that every nonzero counter raises `TransportLimitError` and that
+  nuclear=True is rejected until nuclear interactions exist. Rewritten: the python backend supports proton and ion +
+  nuclear runs with the required table; the ion-nuclear counters are report-only [corrected by S5b fix 4: `CONS5_BOUNDS` covers `generation_cap_overflow`, `fragment_above_domain`, `fragment_untabulated`, `partition_failure` (count fractions) and the `fragment_above_domain_energy` fraction; `CONS5_EXACT_ZERO` covers `queue_overflow` and `genealogy_overflow`; `secondary_proton_above_250` is reported with no frozen bound; `mcs_table_bracket_miss` is report-only and outside CONS-5]; the hard-limit
+  counters keep `TransportLimitError`. Negative docs assertions were added for the stale phrases. logged run s5b-docs3 (260 passed, 2 skipped); report-only counters verified in code: generation_cap_overflow,
+  fragment_above_domain, secondary_proton_above_250, partition_failure, fragment_untabulated, mcs_table_bracket_miss;
+  the hard-limit counters keep TransportLimitError unless allow_invalid_result is set.
+- 2026-12-01 (S5b fix 4, review REVIEW-0952a7815a20411bb88d9466d7790d55 on 86f269c4; one finding): the S5b fix 3
+  sentence (in `docs/getting-started/index.md` and this plan) listed the report-only counters as bounded by CONS-5,
+  which overstates coverage. Fixed: the docs sentence is corrected (`CONS5_BOUNDS`: four count fractions plus the
+  above-domain energy fraction; `CONS5_EXACT_ZERO`: `queue_overflow`, `genealogy_overflow`; `secondary_proton_above_250`
+  reported without a frozen bound; `mcs_table_bracket_miss` report-only, outside CONS-5), and the docs assertion is
+  derived from `CONS5_BOUNDS`/`CONS5_EXACT_ZERO`; the S5b fix 3 entry carries a bracketed correction. logged runs s5b-docs4 and s5b-docs4-final (36 passed; test_v3_006_docs.py 31 passed after a
+  ruff-format fix); the docs assertion test_doc1_cons5_coverage_matches_run_constants derives the bounded keys from
+  run.CONS5_BOUNDS and CONS5_EXACT_ZERO.
+- 2026-12-01 (S5b validation and push): signed passing review REVIEW-1d507e43e93d4f26abaebb27961f430a on 84feaa62;
+  local validation VAL-20261201-075057-D5BD6E; pushed 84feaa62 (52 commits ahead of develop). Review chain:
+  REVIEW-aecbab70, REVIEW-cf8648a9, REVIEW-c46adfa8, REVIEW-0952a781 (changes_required, fixed as S5b fix 1–4),
+  REVIEW-1d507e43 (pass). CI run 46601783577 at 84feaa62 green (tests 07:51–08:11 UTC, 20.0 min; docs
+  and pre-commit green).
+- 2026-12-01 (S5c execution record): `src/ionmc/report.py` gains the schema-1.2 ion + nuclear sections "Species axis",
+  "Ion-nuclear energy block", "Omitted-interaction estimate" (M_*_estimate with kappa_z1, labelled an estimate), "CONS-5
+  summary" and "Influence species slices" (influence bundles only), and the plots `species__dose_depth.svg` and
+  `species__distal.svg`. `docs/cli.md` ("Schema-1.2 report sections"), `docs/results/index.md` and
+  `docs/configuration/index.md` are updated; `src/ionmc/cli.py` needed no change; `ionmc capabilities` keeps `persisted`
+  as a bool. New `tests/ionmc/test_v3_009_cli12.py` (8 tests, ≈ 4 s): CLI round trip on 1.2 pencil ion + nuclear and
+  beamlet/influence bundles, report sections present, verify passes on valid and fails on tampered bundles; the CLI
+  tests patch `configio._dataset_ids` because the synthetic table is in no cache. The 1.0 and 1.1 goldens regenerate
+  byte-identical (asserted). `tests/ionmc/test_v3_006_docs.py` adds "schema-1.2-pending" and "schema 1.2 pending" to
+  OBSOLETE_PHRASES with the dated note "[2026-12-01, V3-009 S5c: schema 1.2 docs/report]"; no other pin changed. Logged
+  runs s5c (CI-like: 420 passed, 28 skipped) and s5c-lv (447 passed, 1 skipped); strict docs build clean; 14 hooks; mypy
+  clean. Full suite: v3009-s5c-full-ci-like (empty cache, no IONMC_REQUIRE_DATA/LV_TIER): 5175 passed, 223
+  skipped, 2 xfailed; the only failures are the environmental tests/ionmc/test_ion_em_p1c.py cases (skip in CI).
+- 2026-12-01 (S5c fix 1, review REVIEW-1f45737b5e2a43bd854063a5b1ad8a93 on e231c90d; two findings): (1) important:
+  `docs/cli.md` repeated the CONS-5 overstatement ("the bound and fraction of each counter"). It is reworded to the
+  exact `CONS5_BOUNDS` / `CONS5_EXACT_ZERO` coverage, and the constants-derived docs test now also covers `docs/cli.md`.
+  (2) minor: the species profile axis was called the "beam axis", although the implementation projects on the Cartesian
+  grid axis with the largest source-direction component. It is relabelled "selected Cartesian profile axis" in the docs
+  and the report titles, with an oblique-source regression (direction (0.6, 0, 0.8) → axis z). logged run s5c-fix1c (CI-like: 46 passed); new tests test_doc1_cons5_coverage_cli_page_matches_run_constants and test_oblique_source_names_the_profile_axis; the 1.0/1.1 golden reports stay byte-identical.
+- 2026-12-01 (S5c fix 2, review REVIEW-79d7883035f44ffc83cc33bf595639b2 on cf4c4a2b; four findings): (1) important:
+  the distal-species plot assumed that depth increases with the coordinate (R80 search toward larger indices; distal =
+  coordinates ≥ R80) and ignored the sign of the dominant source-direction component. The profile is now oriented by
+  that sign, with negative-axis regressions. (2) important: the ion-table loader did not reject negative partition
+  multiplicities: a signed null transformation (n + 1, p + 1, d − 1) passes the Z/A checks, while the runtime list
+  multiplication emits no products for the negative count. Every partition count is now required to be ≥ 0, with a
+  resealed malformed-table test. (3) important: the loader validated source pins only for the sidecar entries present,
+  not for the complete canonical `SOURCE_IDS` set. The exact required set with its version/role/hash fields is now
+  enforced, with omission tests. (4) minor: `data build` accepted `--points-per-decade`, `--diagnostic-events` and
+  `--strict` for `nuclear-ion` and ignored them, and `nuclear-ion` was undocumented; these options are now refused and
+  the target is documented. `src/ionmc/nuclear/ion_tables.py` is a bound module of the S3a records, so the records are
+  regenerated at the clean fix commit in a follow-up commit (two-step binding). logged runs s5c-fix2 (CI-like: 117 passed, 23 skipped; cli12 alone 13 passed), s5c-loader2 (LV tier: 115 passed + the expected record-binding failure before regeneration) and s5c-loader2-ci (97 passed, 18 skipped + the same expected failure); test helpers updated: tests/ionmc/test_v3_009_ion_table.py `_write` pins the complete SOURCE_IDS set; the order-dependent bare import in test_tally_and_influence_refusal_reason replaced by an importlib load (passes alone).
+- 2026-12-01 (S5c fix 3, review REVIEW-9dd23451942347f18ed10bdf556c952d on 1c5b78df; one finding): the loader compared
+  only the sha256 of each source record with the registry; version and role were only required to be non-empty, so a
+  resealed sidecar could replace a canonical version or relabel a calibration/construction source as evaluation. Fixed:
+  sha256, version and role are compared against the registry, with tests using valid-but-wrong strings.
+  `src/ionmc/nuclear/ion_tables.py` is a bound module, so the S3a records are regenerated again at the clean fix commit
+  (two-step binding). logged runs s5c-loader3 (LV tier: 41 passed + the expected record-binding failure before regeneration) and s5c-loader3-ci (27 passed, 14 skipped + the same); sha256 (NuclearTablePinError), version and role (NuclearTableStaleError naming the source and the field) are compared against DATASETS[sid], the registry the builder reads; the full table ca653279 still loads.
+- 2026-12-01 (S5c validation and push): signed passing review REVIEW-d013b039911a406a939cc66987701c82 on 43c6ff18;
+  local validation VAL-20261201-104431-FE76CE; pushed 43c6ff18 (58 commits ahead of develop). Review chain:
+  REVIEW-1f45737b, REVIEW-79d78830, REVIEW-9dd23451 (changes_required, fixed as S5c fix 1–3), REVIEW-d013b039 (pass). CI run 46629625623 at 43c6ff18 green (tests 10:44–11:12 UTC, 27.7 min; docs
+  and pre-commit green). The CI tests job grew from 20.0 min (84feaa62) to 27.7 min at 43c6ff18 although S5c added
+  ≈ 4 s of tests; runner variance is suspected. The next run (S6a push) is to be timed; if it also exceeds 25 min,
+  the V3-009 additions (CAP-1 sweep ≈ 35 s with the dose mode, the S6a world setups ≈ 9 s) are re-measured against
+  the ≤ 2 min budget before S7.
+- 2026-12-01 (S6a execution record): new `src/ionmc/transport/ion_path_terms.py` (`ion_nuclear_path_terms`,
+  `ion_nuclear_q_min_mev`, `PATH_TERMS_RULE` "ion-nuclear-path-terms-v1"; the generation cap is read from
+  `reference.ION_GENERATION_CAP`) derives the per-species path-bound terms at run time from the existing table (no
+  builder or id change; `src/ionmc/nuclear` untouched). N_s,max = m_s·(1 + (cap − 1)·⌊Z_P/2⌋) from charge conservation
+  (12C: 7·m_s; 16O: 9·m_s; e.g. 12C 400 MeV/u: p 42, d 14, t 14, 3He 14, α 21, 7 per Li6–C11; 16O: p 72, d 18, t 18, 3He
+  18, α 36, 9 per heavy fragment); T_lab,max,s = the 500 MeV/u × A_s domain cap (the 6σ × 3-generation formula exceeds
+  it everywhere); Q_min = 0 for 12C/16O. B_L grows from ≈ 136 mm (primary only) to ≈ 2.84e5 mm for 12C 200 MeV/u on the
+  synthetic table: loose but rigorous. The precision floor at N = 3000, B = 10 (16O 430 MeV/u) holds (L quanta ≥ 2^-16
+  mm; an inflated bound is refused at validation); this is a known precision trade-off, to be tightened in S6b/S7 if the
+  LET quanta prove too coarse (0047 limitation 14). [2026-12-02, dated correction (S6b-1 finding): "the precision floor
+  holds" covered kind L only; under the v1 bound kind LS2 is above the floor for every C and O frozen case (C
+  200/300/400, O 150/250/300/400 MeV/u) at N = 3000, B = 10 with LET + lookup tallies (He 120/180/220 pass). The
+  floor stays a fail-closed refusal (rule let-quantum-floor); planned remedy S6b-2 (per-species LS2 quanta with exact
+  recombination and the energy-conservation bound, rule ion-nuclear-path-terms-v2); N = 3000 and B = 10 stay; a
+  frozen case still failing after S6b-2 gets LET-5 recorded as a limitation for that case.] `channels.py` `IonCapacity` (species row/check widened with the
+  producible set; the memory check now counts the 16 species slice planes; OPEN POINT: the per-history python rows over
+  N are still not counted for pencil runs); B_L per species. Provenance: dated clarification "[2026-12-01, V3-009 S6a:
+  path-term provenance]" of schema 1.2: `accounting.ion_nuclear` gains `path_terms_rule` and `path_terms` (species →
+  n_max, t_lab_max_mev, mpb_mm), with `_result_schema_1_2` keys, the `results.py` writer and `docs/results/format.md`
+  updated (no evidence bundle exists yet); numeric terms also in `tallies.bounds` (`path_term:<species>:…`,
+  `Q_min_mev`). Guard lift: pencil ion + nuclear dose/fluence OK on python; LET/full/spectrum →
+  "ion-nuclear-let-lookup-pending" until S6b; CAP-1 matrix gains the "dose" mode (test ≈ 35 s). Species fluence:
+  per-request channels with `z_slice_fluence_request` (`scoring.py`) expanding Z-slices to species ids, persisted
+  expanded; `path_bound_exceeded` 0 on a dose + fluence run. The LET scorer wiring (`begin_step` species) and the
+  LS/LS2/ES envelopes beyond the primary (documented on `IonCapacity`) are S6b. Tests: `tests/ionmc/test_v3_009_let.py`
+  (bounds part) and `tests/ionmc/test_v3_009_fluence.py` (≈ 9 s together). CI time: the S6a additions (≈ 9 s new tests
+  plus ≈ 10 s added to the CAP-1 sweep) exceed the ≤ 0.1 min S6a target and are recorded against the V3-009 total of ≤ 2
+  min. LV run s6a: 332 passed, 2 stale expectations fixed afterwards LV rerun after the two expectation fixes: v3009-s6a-lv-rerun (LV tier with cache, ten files incl. the S6a, schema-1.2, scoring, contract and record tests): 304 passed in 190 s.; CI-like on 4 files: 37 passed,
+  2 skipped; 14 hooks; mypy clean. Full suite: v3009-s6a-full-ci-like (empty cache, no IONMC_REQUIRE_DATA/LV_TIER): 5197 passed, 223 skipped, 2 xfailed; the only failures are the environmental tests/ionmc/test_ion_em_p1c.py cases (skip in CI).
+  [2026-12-02, deviations from the S6 design (DECIDED 1) and the S6a brief, recorded after the fact; no frozen criterion
+  changed] (a) N_s,max is the charge-conservation bound m_s·(1 + (cap − 1)·⌊Z_P/2⌋) instead of the brief's per-generation
+  sum over the event-model support; (b) T_lab,max,s is the `bethe-ionmc-v2` domain cap 500 MeV/u × A_s, because the
+  6σ formula of the brief exceeds it everywhere; (c) the terms live in `src/ionmc/transport/ion_path_terms.py`, not in
+  `src/ionmc/nuclear/ion_tables.py`, because ion_tables.py is a hash-bound record module of the S3a records (Option A:
+  no record regeneration, table id and records unchanged).
+- 2026-12-01 (S6a fix 1, review REVIEW-a35bd99d121d4060a550587fd9d039fa on e212ed52; four findings): (1) important:
+  ion + nuclear dose/fluence results could not be reopened reliably. The reader re-derived the channel species rows
+  without the fragment ids, read the proton-nuclear-only `history_energy_bound_mev`, and omitted the 16 species planes
+  from its memory re-computation. Fixed: the three derivations are mode-aware and shared with `compile_channels`, with a
+  save/load regression. (2) important: `path_terms_rule` and `path_terms` were not validated by `_check_ion_nuclear`.
+  Fixed: the canonical rule is required, and the mapping is exact with finite non-negative fields bound to
+  `effective.tallies.bounds`, with tamper regressions. (3) important: the capability report called `producible` with
+  nuclear off for ions and listed every tally quantity, although LET/lookup are refused until S6b. Fixed: the report is
+  derived from the contract's accepted set per (source, mode), with `producible(nuclear=True)` for ion + nuclear; stale
+  tests updated. (4) minor: `docs/results/format.md` still said every ion + nuclear tally mode other than none is
+  refused. Fixed: the S6a subset is documented, with negative and positive docs assertions. logged runs s6a-fix1 (LV tier: 371 passed, 1 skipped, before lint-only edits) and s6a-fix1-ci (CI-like: 365 passed, 7 skipped), s6a-cap (CI-like: 200 passed, 2 skipped); reader derivations: species rows via the same _species_row as compile_channels with the ion_nuclear_species ids (effective.nuclear.species must equal that set), energy bound max(E_hi, E_hi − Q_min) with Q_min from effective.tallies.bounds, memory nvox·17 + total; _check_path_terms binds path_terms to the path_term:<species>:<field> bounds keys; the capability report derives accepted quantities from config.ION_NUCLEAR_TALLY_QUANTITIES and the refusal rule from contract.run_combination_status; docs fixed at docs/results/format.md:415, workflow.md:212, architecture/transport.md:264/479, configuration/index.md:312.
+- 2026-12-01 (S6a fix 2, review REVIEW-98b086d2e21b4fc6920f5db737de607e on 67486d50; three findings): (1) important:
+  the capability report stayed contradictory for ion + nuclear: `_nuclear_capabilities` was proton-only,
+  `_species_roles` classified the transported Li–O fragments as pseudo-species via the static transported flag, and
+  `_unsupported_species` omitted them. Fixed: every section is source/mode-aware, pseudo-species are defined by the
+  absence of a projectile, and concrete fragment assertions were added. (2) important: the new 1.2 reader checks
+  depended on live definitions (the live `PATH_TERMS_RULE` and the live species registry). Fixed: the rule string and
+  the projectile → species rows are frozen in `_result_schema_1_2`, the reader uses only frozen data, and drift tests
+  check live == frozen today, so a future change forces a conscious 1.3 decision. (3) minor: the docs understated the
+  accepted set (edep, dose, fluence), and the transport page still said primary-only / p-d-only. Fixed: the exact sets
+  are documented, with derived assertions. logged runs s6a-fix2 (LV tier: 373 passed, 1 skipped) and s6a-fix2-ci (367 passed, 7 skipped), s6a-cap2 (CI-like: 201 passed, 2 skipped); frozen in _result_schema_1_2: PATH_TERMS_RULE, the species name → id map, the transported ids, the nuclear_local id, the 65 slots and ION_NUCLEAR_SPECIES_IDS for alpha/carbon12/oxygen16; the capability report gains secondary_by_source and secondaries_by_source (carbon12 lists boron11 and lithium7, alpha lists helium3, nuclear-off none; 27 unsupported-species entries, was 3).
+- 2026-12-02 (S6a fix 3, review REVIEW-7721bcacafca47e2853fc99e31902788 on 0b5a3e08; one finding): important: the
+  shared nuclear capability block still described only the proton path (table "nuclear-proton", the
+  deuteron-specific cutoff, capacity citing 0041) although ion sources are in scope. Fixed in `src/ionmc/simulation.py`:
+  the block is per source class with explicit ion fields (table family nuclear-ion with the builder/schema constants,
+  required stopping id `bethe-ionmc-v2`, the generation cap, the 0047 path-term rule and capacity, the applicable
+  cutoffs, a reference to the CONS-5 bounds), every value read from the place `validate` reads it; tests compare the
+  ion block with the enforced setup, and the proton block stays unchanged. logged run s6a-cap3 (CI-like: 218 passed, 2 skipped; capability tests re-run after a line-length edit: 11 passed); the ion block nuclear.ion reads sources from config.ION_PROJECTILES, table_builder/table_schema from ion_build, stopping_model_required from stopping_models.BETHE_V2_ID, generation_cap from ion_path_terms, max_particles_per_history from channels.MAX_PARTICLES, path_terms_rule from ion_path_terms, the cutoff default from PhysicsOptions, cons5 bounds from transport.run; the proton fields carry a scope note.
+- 2026-12-02 (S6a validation and push): signed passing review REVIEW-98a2f6d156a940b5b24512a66f1d425f on 923edc3e;
+  local validation VAL-20261202-100132-DB8F25; pushed 923edc3e (62 commits ahead of develop). Review chain:
+  REVIEW-a35bd99d, REVIEW-98b086d2, REVIEW-7721bcac (changes_required, fixed as S6a fix 1–3), REVIEW-98a2f6d1 (pass).
+  CI at 923edc3e: checks passed (PR #97 merge state CLEAN, observed 2026-12-02 10:58 UTC; the run id and the tests-job
+  duration are read with inspect_task_ci after the S6b push, since the local head cd0c7027 is ahead of the pushed head).
+- 2026-12-02 (S6b-1 execution record; uncommitted): pencil LET and lookup tallies accepted for ion + nuclear on python;
+  `fluence_spectrum` refused "ion-nuclear-spectrum-unsupported" ("full" stays refused). LET species wiring fixed in
+  `src/ionmc/transport/reference.py` (`species_tables` and `_let_species()` at the step and floor-step calls): the ion
+  path had used the primary's water row for every species, an S6a-era defect that no result carried (LET was refused);
+  the LET-3 fixture (generated at the clean S6a head 923edc3e, records-only commit cd0c7027) stays bitwise equal, since
+  nuclear-off is unaffected. LS/LS2/ES envelopes over every transported species up to its own T_lab,max
+  (`IonCapacity.species_water`, `species_e_cut_mev`). The per-history python rows are counted in the memory check of
+  `compile_channels` (outside the persisted `memory_bytes`, which the 1.2 reader recomputes), closing the S6a open
+  point. Lookup: fragment species accepted (`lookup_capable`), `expand_z_keys`, `from_file(producible_names=…)`,
+  `z_key_expansion`; the Z-key form is persisted as `accounting.ion_nuclear.lookup_z_keys` (dated 1.2 clarification
+  "[2026-12-02, V3-009 S6b: lookup Z-key provenance]": frozen keys, writer, reader validation, format.md, docs key
+  test, save/reopen test); the lookup channels of an ion + nuclear run share one common quantum (the largest table
+  value over all producible species); the species-blind test asserts 1e-12 rel. without slack. CAP-1: "let-lookup"
+  mode, "ld" with generation "all", the quantum floor declared conditionally by the contract through the same
+  validate function (rule let-quantum-floor, `QuantumFloorError`), sweep ≈ 80 s; the capability report gains a
+  `conditional` entry (C and O hit the floor at N = 3000, B = 10, He passes). LET-5 hook
+  `validation/scripts/nuclear/let5_curve.py`; report rows for LET/fluence of 1.2 bundles; docs (format.md,
+  workflow.md, transport.md, configuration/index.md) with docs tests. LET-4: the identity is exact under `point_v1`;
+  under the ion default `continuous_residual_v1` the cutoff residual stays in LET by the V3-008 convention (dated
+  clarification of the LET-4 test condition; 0047 limitation 16). Floor table (real table ca653279, u = 0.0745):
+  He 120/180/220 pass; C 200/300/400 quantum 2^-16 above the floor; O 150/250/300/400 quantum 2^-14 above the floor
+  (remedy S6b-2). Logged runs s6b-tests-ci (199 passed, 3 skipped) and s6b-tests-lv (201 passed, 1 failed: the
+  species-blind test before its fix; test_v3_009_lookup.py 6 passed after). LV rerun v3009-s6b1-lv-rerun (LV tier with cache, ten files incl. the LET-3 fixture, docs, scoring-channel, cli12 and record tests): 222 passed in 200 s. Full suite: v3009-s6b1-full-ci-like (empty cache, no IONMC_REQUIRE_DATA/LV_TIER): 5225 passed, 224 skipped, 2 xfailed, plus one new failure test_v3_006_configio::test_cfg1_every_field_of_every_config_dataclass_is_generated_and_round_trips (the derived LookupTable.z_key_expansion was not produced by the config I/O load; fixed: configio passes producible_names to LookupTable.from_file, Z-keyed config added to the generator list, run s6b1-configio 191 passed, 24 skipped); the confirming full suite is v3009-s6b1-full-ci-like-2 (numbers in the commit message).
+- 2026-12-05 (S6b-1 fix 1, review REVIEW-686e6852430a46a09e6a7cef56426361 on eb15f4c3; three findings): (1) important:
+  `_check_lookup_z_keys` validated historical 1.2 bundles with the live species registry. Fixed: the species → (Z, A,
+  class) mapping is frozen in `_result_schema_1_2`, with a drift test and a registry-monkeypatch test on a non-empty
+  `lookup_z_keys`. (2) important: a species-filtered lookup with a subset table could raise `KeyError` in the
+  common-quantum calculation. Fixed: the common maximum is taken over the selected species' rows (or a named
+  refusal), with a subset-table regression. (3) important: the mixed-field envelope applied the continuous-residual
+  lower bound min(cutoff, 2·table_floor) only to the primary, not to the fragment species, so `s_max` and the exponents
+  could miss fragment stopping powers between the table floor and half the cutoff. Fixed: the bound is applied per
+  species, with a discriminating envelope test. logged runs s6b1-fix1-reader (LV tier: 469 passed, 1 skipped; CI-like: 461 passed, 9 skipped — six files incl. the contract tests after the resolver refactor) and s6b1-fix1-channels (LV tier: 154 passed, 6 skipped; CI-like: 153 passed, 7 skipped — seven channel/scoring/V3-009 files incl. the LET-3 fixture test); frozen SPECIES_ZA (name → Z, A, transported) in _result_schema_1_2; contract.reconcile gains keyword-only species_resolver / ion_nuclear_species_fn (live defaults) and the 1.2 reader passes the frozen twins (no module-attribute swap); the common lookup quantum is the maximum over the selected species' rows; per-species continuous-residual lower bound min(cutoff_s, 2·table_floor_s) with a discriminating lithium7 envelope test (fails with the bound disabled).
+- 2026-12-05 (S6b-1 validation and push): signed passing review REVIEW-ed7d8e6450564fe4afdd62b2d1c3290e on 1488e1f2;
+  local validation VAL-20261205-151002-F29DEF; pushed 1488e1f2 (65 commits ahead of develop). Review chain:
+  REVIEW-686e6852 (changes_required, fixed as S6b-1 fix 1), REVIEW-ed7d8e64 (pass). CI run 47534624847 at 1488e1f2:
+  tests job FAILED (docs and pre-commit green; tests 21.3 min): 1 failed, 5237 passed — tests/ionmc/test_v3_009_let.py
+  LET-3 fixture test. The recomputed cases match the fixture in structure and most digests, but let_t/let_d/let_d_eps
+  differ in the last floating-point digits on the GitHub runner (e.g. 12C let_d 21.38599284971906 vs
+  21.385992849719038; 16O let_t 34.46849017001471 vs …73): the per-voxel LET reductions over batches use numpy SIMD
+  summation whose rounding depends on the CPU vector width, so the fixture is bitwise-reproducible only on the
+  generating host. The frozen LET-3 row ("exact") is NOT weakened: the fix (S6b-1 fix 2, prospective) makes the LET
+  assembly and the fixture digests platform-deterministic (integer-domain sums of the fixed-point accumulators with a
+  single IEEE division per voxel, or exactly-rounded fsum, without changing the LET definition), then regenerates the
+  fixture at the clean fix commit (two-step binding; the ULP-level change is in reduction order only, documented).
+  Until then the branch is red in CI. [2026-12-05: addressed by S6b-1 fix 2 (LET determinism) and S6b-1 fix 3:
+  the suspected divergent layer is the vectorised numpy log/exp of the table build, not the reductions (consistent with
+  the failure, not provable on the generating host); confirmation pending the exact-head CI run after the push (run id
+  and SHA to be recorded) [2026-12-06: confirmed by CI run 47620255475 at 36f70dac (2026-12-06)].]
+- 2026-12-05 (S6b-2 execution record; uncommitted): per-(species, class) LS2 sub-accumulators for the ion + nuclear
+  channels (`src/ionmc/transport/channels.py`, `scoring_ref.py`; `recombine_ls2` / `recombined_sums`: exact big-integer
+  recombination to the finest common power-of-two quantum; LET-1 stays exact, tested); the precision floor is checked
+  per sub-accumulator with the global unit u. Energy-conservation bound `energy_path_bound` (E_avail/S*_min, S*_min the
+  numeric minimum attained at bin ends, dense-grid test; v2 ≤ v1 test); rule "ion-nuclear-path-terms-v2" emitted; the
+  reader accepts the frozen set `PATH_TERMS_RULES` {v1, v2} and recomputes B_L by the recorded rule. B_L v1 → v2:
+  12C 400 MeV/u 284174 → 22330 mm; 16O 400 MeV/u 465612 → 29572 mm. Persistence: the raw sub-accumulators as int64
+  `batch_sub_NN` arrays next to the float64 `batch_num` and `recombined_from`; the reader re-sums them exactly and
+  requires bitwise equality (tamper tests: altered sub-accumulator, altered recombined value → refused); frozen 1.2
+  keys, `docs/results/format.md`, `docs/configuration/index.md`, `docs/architecture/transport.md` and the docs tests
+  updated. Memory: the pencil check in `compile_channels` counts every sub-accumulator and residual column, the
+  reader's formula agrees (round trip), twin test; `allocation_estimate` unchanged (beamlet runs refuse scoring
+  tallies); per-species keys fit (12C: 18 sub-accumulators, 648 kB + 1.8 MB per-history rows; 16O: 31, 835 kB +
+  2.1 MB), no group fallback. Floor re-evaluation on the real table ca653279 (the LV-tier test asserts the loaded id
+  and that the recorded terms equal a recomputation; the synthetic world reproduces the same terms, which depend only
+  on the event support and kinematics) at N = 3000, B = 10: all ten frozen cases pass with A + B; LS2 margins He 120:
+  316, He 180/220: 153, C 200/300/400: 4.77, O 150: 4.77, O 250/300/400: 2.38; sub-accumulator keys He 5, C 18, O 31.
+  B alone (single quantum, v2 bound) still fails O 250/300 (2^-19) and O 400 (2^-18). The capability `conditional`
+  entry wording is updated by the worker. CI time of the new tests ≈ 13 s (synthetic floor sweep 8.0 s, LET-1
+  sub-accumulator test 3.5 s), recorded against the V3-009 total. CI-like run 517 passed, 9 skipped; LV 524 passed, 1
+  skipped before the last item; hooks; mypy clean; the LET-3 fixture test is green locally (the CI determinism fix is
+  S6b-1 fix 2). LV rerun s6b2-lv2 (LV tier with cache, the S6b set + schema12/schema12_beamlets/docs/scoring_channels/v3_007_persist/let_offline/results_format incl. the LET-3 fixture test): 525 passed, 1 skipped (287 s); CI-like s6b2-ci3: 517 passed, 9 skipped (223 s). Full suite: v3009-s6b2-full-ci-like (empty cache, no IONMC_REQUIRE_DATA/LV_TIER): 5241 passed, 225 skipped, 2 xfailed; the only failures are the environmental tests/ionmc/test_ion_em_p1c.py cases (skip in CI).
+- 2026-12-05 (S6b-2 fix 1, review REVIEW-8e632771090749a396bf4ec674727c1f on acc37b7e; two findings): (1) important:
+  the 1.2 reader claimed to accept `path_terms_rule` v1 bundles but derived the v2 (sub-accumulator) layout regardless
+  of the recorded rule. Decision (orchestrator, dated 2026-12-05, supersedes s6b2-design DECIDED 5 and the 0047 §13
+  S6b-2 clarification on this point): the readable rule set is {"ion-nuclear-path-terms-v2"} only; a bundle recording
+  v1 is refused with a named `ResultFormatError` before any plan derivation. Justification: no evidence bundle was ever
+  persisted under v1 (the S6a/S6b-1 writer produced test artefacts only; the sample seal is S7). `PATH_TERMS_RULES`
+  stays the historical name set for documentation. (2) important: the per-species LS2 capacity bounds had no runtime
+  guard: `path_bound_exceeded` checked only the total path against the global B_L, and the parallel partial merges
+  added int64 values unchecked. Fixed: per-(species, class) path accounting per history, with the invalidating counter
+  when any child exceeds its own bound, checked merges, and adversarial tests. logged runs s6b2-fix1-reader (LV tier: 399 passed; CI-like: 393 passed) and s6b2-fix1-guard (LV tier: 174 passed; CI-like: 123 passed, 4 skipped); READABLE_PATH_TERMS_RULES = {v2} with _require_readable_rule before any plan derivation; ChannelPlan.sub_path_bound_mm per channel, the scorer accumulates the per-child path per history and sets path_bound_exceeded when any child exceeds its bound (rule ls2-sub-path-guard; the Warp kernels carry no such guard because ion + nuclear runs are python-only); the int64 merge pre-check channel_merge_overflows / checked_merge_partials in run.py (exact Python-integer partial sums; a range violation counts accumulator_overflow and invalidates the result) with a forced-overflow test; no tally.py edit.
+- 2026-12-05 (S6b-2 fix 2, review REVIEW-0ee6979e0b32479eabddc6114a5348b5 on 809e5374; two findings): (1) important:
+  the merge guard compared against the int64 limit instead of the accumulator capacity `MAX_QUANTA` = 2^62 (with the
+  >= semantics of `rows_to_partial_many`). Fixed, with an end-to-end test of `checked_merge_partials` and the
+  counter. (2) important: `channel_merge_overflows` converted whole channel arrays to object dtype (unbounded
+  temporary memory in every multi-worker run). Fixed: bounded, vectorised int64 overflow detection folded into the
+  sequential merge, no object arrays, with a memory assertion. logged runs s6b2-fix2 (LV tier: 165 passed; CI-like: 143 passed, 22 skipped); the guard compares the running merged sum against tally.MAX_QUANTA (2^62, >= semantics); the check is int64-only, chunked at 2^20 elements, a bounded second pass over the partials (peak memory asserted with tracemalloc on a 10^6-element channel); end-to-end test of checked_merge_partials (accumulator_overflow incremented; normal merge bitwise unchanged).
+  REVIEW-1f187ed2d4bb45e1a1f0ab75df02a427 signed pass on ccf54e89 (one minor: the merge-memory regression threshold did
+  not discriminate the old object-array implementation — tightened in S6b-1 fix 2). The S6b-2 validation record and
+  push follow the S6b-1 fix 2 (LET determinism) so that the next CI run can be green.
+- 2026-12-05 (S6b-1 fix 2 — LET determinism; uncommitted): localisation: no CI test compares proton LET transport
+  output bitwise; the ion LET chain is `transport/tables.py` vectorised np.log/np.exp/np.interp (~239–260, ~313) →
+  scalar scorer → quantised int64 → `reduce_ratio` (sequential IEEE adds, order-deterministic) → fixture digests. This
+  host's numpy dispatches AVX2 (scalar libm for log/exp); the GitHub runner takes numpy's AVX-512 float64 log/exp
+  kernels (ULP differences): consistent with the CI failure, not provable locally. A discriminating experiment (numpy
+  path vs a scalar math.log/exp shim) gave bitwise-identical LET-3 digests on this host. Decision D1 (dated
+  2026-12-05): the persisted table path uses element-wise scalar libm (`_plog`/`_pexp`/`_plog1p`/`_pexpm1` in
+  `src/ionmc/transport/tables.py` for the water row, ln_s, f_mass, ln_r, ln_e_of_r, `_exact_inverse`, and a
+  tables-local `_range_increments` replacing the np.exp/np.expm1 of `stopping.exact_loglog_range_increments` on that
+  path; `stopping.py` untouched); no numpy dispatch pin. New `tests/ionmc/test_tables_determinism.py` (bitwise
+  recomputation with math loops for proton and alpha; a source guard against np.log/exp/expm1/log1p/log2/log10/
+  power/sqrt on that path). The committed LET-3 fixture needs NO regeneration (digests identical on this host);
+  REG-1/REG-2, `test_v3_008_rows_ci` and the proton table hashes unchanged; table build time 0.6 → 1.6 ms (alpha Bethe
+  tables). The merge-memory regression is tightened (distinct int64 values, 48 MiB tracemalloc threshold; new 17.2 MiB
+  vs the old object-array implementation 122 MiB; the REVIEW-1f187ed2 minor). Stale LV-only pin:
+  `tests/ionmc/test_nuclear_transport_config.py` CAPABILITIES_SHA256 296220c8 → d3f1e447 (the capability report changed
+  legitimately: `window_total_mev_nuclear` for the ions, the nuclear text, `secondary_by_source`, the fragment species
+  entries; carbon12 `species_details` now asserted explicitly from `producible` and the conditional entry). Process
+  finding: the old pin was already stale relative to d4d68a7 (145dbd5f), because the test runs only with the cache and
+  was absent from the LV reruns since S3b; the file is in the LV rerun set from now on. Logged runs s6b1-fix2 (LV tier:
+  371 passed, 3 skipped, plus that pin failure before its fix), s6b1-fix2-ci (163 passed, 8 skipped), s6b1-fix2-mem (28
+  passed, 2 skipped), s6b1-fix2-cap/-cap2 (11 passed). Full suite: the first attempt v3009-s6b1-fix2-full-ci-like (5238 passed) failed tests/ionmc/test_range_quadrature.py (14 failures incl. the environmental P1c cases) because a tables-local copy of stopping.exact_loglog_range_increments bypassed the function those tests patch; corrected by making that function scalar-libm in place (stopping.py; the hash-bound D3 range-attribution record is regenerated at the clean commit, numerics unchanged, hash fields only); the confirming full suite v3009-s6b1-fix2-full-ci-like-2 is reported in the commit message. LV cache-gated run v3009-s6b1-fix2-lv-gated (all 30 cache/LV-gated files): 1085 passed; failures only the environmental P1c cases, the known test_steps_v13 host re-derivation pin, and the QUAL-6 reproduction test's dirty-tree refusal (passes at a clean commit).
+- 2026-12-05 (S6b-1 fix 3, review REVIEW-b9ddfcf411ca4e2282d104815582a3c3 on f334271b; three findings): (1) important:
+  the determinism fix left `BetheStoppingSource.table()` (np.geomspace, vectorised log/exp/sqrt) and the np.log inputs
+  of `build_table()` vectorised upstream of the scalarised path. Fixed: the complete source-to-transport path is
+  scalarised, the source guard is extended to `stopping.py`, and the bitwise recomputation test starts from the Bethe
+  spec; the D3 record is regenerated again (hash only). (2) important: the LET-3 row claimed that the first CI run at
+  the S6b-1 fix 2 head confirms the repair, although no exact-head CI run exists (the only run is the failed
+  47534624847 at 1488e1f2). Corrected: the LET-3 note and the CI-failure note of the S6b-1 validation entry now say
+  "confirmation pending the exact-head CI run after the push (run id and SHA to be recorded)", and the divergent layer
+  is stated as suspected (consistent with the failure, not provable on the generating host). (3) minor: the
+  `checked_merge_partials` docstring now names `MAX_QUANTA`. logged runs s6b1-fix3 (CI-like: 268 passed, 9 skipped; LV tier: 276 passed, 3 skipped + the two D3 hash tests before the regeneration); scalar libm now covers the Bethe chain (the geomspace grid via math log10/pow, log10, pow, exp, the bracket log) and build_table's log inputs; np.sqrt and squares left as correctly rounded (comment); 32 tables (4 materials × 5 projectiles × ls off/eff) hash identically against HEAD; the D3 numerics identical except input_sha256. Scope (decision) [reworded 2026-12-05, S6b-1 fix 4, review REVIEW-e9dbfd10]: the persisted bethe-ionmc-v1/v2 table path is evaluated with scalar libm and is bitwise-invariant between the vectorised and scalar paths on the generating host (32 tables hashed identically); cross-platform (CPU-dispatch) invariance is the goal and its confirmation is pending the exact-head CI run [2026-12-06: confirmed by CI run 47620255475 at 36f70dac (2026-12-06)]; glibc libm versions may still differ between hosts (a residual limitation); the scope is the bethe-ionmc-v1/v2 path only — lindhard_sorensen.py (ls variants), stopping_icru90.py and exact_omega.py stay vectorised and are off the V3-009 persisted path (limitation).
+- 2026-12-05 (S6b-1 fix 4, review REVIEW-e9dbfd1049794c0185eb65f66a186d56 on 2b3ce4e6; two findings): (1) important:
+  the determinism regression was circular (ln_s built from the production `s_el_mass`), and the source guard omitted
+  `barkas_term`/`bloch_term` (a NumPy reduction remained). Fixed: an independent scalar reconstruction of the water
+  rows in the test, `bloch_term` sequential, the guard extended; the D3 record is regenerated again (hash only).
+  (2) important: 0047 limitation 17 (and the S6b-1 fix 3 scope sentence) said platform determinism "is established",
+  while §11 and this plan say confirmation is pending, and the `TransportTables` docstring calls the hash
+  machine-specific. Corrected in both documents to the scoped, evidenced statement: the persisted bethe-ionmc-v1/v2 table path is evaluated with scalar libm and is bitwise-invariant between the vectorised and scalar paths on the generating host (32 tables hashed identically); cross-platform (CPU-dispatch) invariance is the goal and its confirmation is pending the exact-head CI run; glibc libm versions may still differ between hosts (a residual limitation). logged runs s6b1-fix4 (CI-like: 203 passed, 9 skipped; LV tier: 211 passed, 3 skipped + the two D3 hash tests before the regeneration); bloch_term uses _pairwise_row_sum (numpy's pairwise order written out element-wise; bitwise-checked against np.sum); the source guard covers kinematics, shell_correction_over_z, barkas_term, bloch_term and every callee and forbids numpy sum/mean/prod reductions; the water-table test re-implements the full Bethe mass stopping with math only in the production evaluation order (grid, S and range bitwise equal for proton and alpha); 32 tables hash identically against HEAD; the D3 numerics identical except input_sha256.
+- 2026-12-05 (S6b-2 and S6b-1 fix 2–4 validation and push): signed passing review
+  REVIEW-32e2996e558d430485c837a85dfb99f0 on f56e1772; local validation VAL-20261205-220549-200A70; pushed f56e1772 (74
+  commits ahead of develop). Review chains: S6b-2: REVIEW-8e632771 → REVIEW-0ee6979e (changes_required, fixed as S6b-2
+  fix 1–2) → REVIEW-1f187ed2 (pass, one minor fixed in S6b-1 fix 2); S6b-1 fix 2–4: REVIEW-b9ddfcf4 → REVIEW-e9dbfd10
+  (changes_required, fixed as S6b-1 fix 3–4) → REVIEW-32e2996e (pass). CI run 47574918888 at f56e1772: docs and
+  pre-commit green; the tests job was CANCELLED at the workflow's 30-minute step timeout (22:06:14–22:36:15 UTC) — the
+  scalar-libm Bethe/table path (S6b-1 fix 2–4) slowed the full suite from 30 to 41 min locally, so the job no longer
+  fits; the LET-3 cross-platform confirmation therefore remains pending [2026-12-06: confirmed by CI run 47620255475 at 36f70dac (2026-12-06)]. Remedy (S6b-1 fix 5, prospective): restore
+  the suite time by optimising the scalar path with every table bitwise identical (the 32-table hash check and the
+  determinism tests stay the gate); the CI timeout is not raised.
+- 2026-12-05 (S7 design decisions; prospective, before any evidence sample; no threshold changed): sharding 2 × 1500 per
+  main/held-out case, ATT 2 × 2000, THIN 2 × 5000 (§B.6 clarification); control options built as diagnostic-only
+  options with provenance after an inventory of the existing hooks; LET/fluence tallies on the main runs with the
+  non-perturbation precondition; CONS-5 per combined case with per-shard values recorded (row clarification); budget
+  overrun after the rehearsal → STOP; prospective row REG-4; control priority by the rehearsal throughput (§B.6);
+  retention after the seal review (§D clarification); held-out sealed with main (§C clarification); the host-built
+  table id must equal ca653279, else STOP. Design: scratchpad s7-design.md (DECIDED 2026-12-05).
+  [2026-12-05, clarifications (orchestrator decisions; prospective, before any evidence sample)] (a) The ATT control
+  is σ_R × 1.10 with fragments transported as in the main runs. A worker-proposed composite
+  "sigma_r_x1p10+fragments_local" was rejected: a control's definition is frozen, and the budget is settled by the
+  rehearsal throughput. (b) Sizes and seed rows of the controls the plan left unsized: BUILD-Z control 1 × 1000
+  histories per case at He 220, C 400, O 400 (r = 10); TD-FULL-N control (nuclear off) 3000 histories for C 400 and
+  O 400 in 2 × 1500 shards (r = 11); THIN control 1 × 1000 per THIN case (r = 12); the §C r-map is extended with
+  rows 10–12 (reserved rows become assigned; nothing else changes). (c) The `partial_zpm1_x1p5` control preserves
+  σ_eff (the retained total), not σ_R; this is recorded in the effective summary, with dated notes on the BUILD-Z and
+  THIN control cells. (d) The controls are the diagnostic-only option `PhysicsOptions.nuclear_control` (enum none |
+  sigma_r_x1p10 | fragments_local | zero_widths | partial_zpm1_x1p5), persisted as
+  `effective.nuclear.nuclear_control` (omitted when "none"; dated 1.2 clarification "[2026-12-05, V3-009 S7a:
+  diagnostic control provenance]").
+- 2026-12-05 (S6b-1 fix 5 — performance; uncommitted): the hot spot was `bloch_term`'s `_pairwise_row_sum` (numpy
+  column adds per 256-row chunk; `bloch_term` called 1658 times in two LET tests). New `_pairwise_col_sum` resolves
+  numpy's pairwise recursion on integer block sizes with exactly-rounded adds (bitwise identical to `np.sum`, tested);
+  the scalar helpers use `np.fromiter(map(math.fn, …))`. 60 table builds: 0.359 s before fix 2, 0.69 s after fix 2–4,
+  0.22 s now; the two slow LET tests 41 → 22 s. The 32-table hash identity holds; the D3 record is regenerated again
+  (hash only). Logged runs: perf CI-like 203 passed; LV 205 passed plus the two D3 hash tests (before the
+  regeneration). Full suite: v3009-s7a-perf-full-ci-like (empty cache, no IONMC_REQUIRE_DATA/LV_TIER): 5272 passed, 225 skipped, 2 xfailed in 31:17 (the pre-fix wall time is restored); failures: the two D3 record tests (expected before the regeneration), the environmental tests/ionmc/test_ion_em_p1c.py cases, and the CAP-1c raise-site checklist (the nuclear_control refusal added one raise site: fixed afterwards in the test file, rule nuclear-control-ion-nuclear-only, pins 27 → 28 / 30 → 31; test-only change).
+- 2026-12-05 (S7a execution record; uncommitted): `PhysicsOptions.nuclear_control` (none | sigma_r_x1p10 |
+  fragments_local | zero_widths | partial_zpm1_x1p5; diagnostic-only, refused unless ion + nuclear on python), with the
+  controls in the new non-bound module `src/ionmc/nuclear_controls.py` (σ_R × 1.10 table wrapper; zero widths via
+  `dataclasses.replace` after `from_sidecar`; `partial_zpm1_x1p5` σ_eff-preserving; `fragments_local` in
+  `reference.py` books every charged product to `nuclear_local` at the interaction point); persisted as
+  `effective.nuclear.nuclear_control` (omitted when "none") and `nuclear_control_rule` (dated 1.2 clarification;
+  format.md and configuration docs). Evidence driver `validation/scripts/nuclear/v3009_driver.py` (subcommands plan,
+  ledger, rehearsal-plan, shard, combine, summarise, manifest, prof1, project) and `v3009_observables.py` (IDD 1 mm,
+  tail bins, per-Z fluence planes at 2 mm, lateral profiles, LET-5 curves via `let5_curve`, CONS-5 per combined case
+  with per-shard values). Exact combine rule `exact-int-concat-v1`: the shard partials carry the int64 grid quanta and
+  the channel accumulators (incl. the LS2 sub-accumulators and species slices); the combine embeds shard j at batch
+  rows [jB, (j+1)B), uses `merge_partials` + `_assemble`, forms every ratio once from summed integers, refuses differing
+  plan/quanta/k, and the summary records the shard RUN ids, the rule and the partial digests. Case plan: ATT σ_R × 1.10
+  with fragments transported (r = 3); BUILD-Z (r = 10) and THIN control (r = 12) at 1 × 1000; TD-FULL-N (r = 11) at
+  2 × 1500 for C 400/O 400. Seed ledger `validation/results/nuclear/v3-009/seed-ledger.json` with its test (the five
+  smoke seeds 20905004/05/28/29/58 consumed by local non-evidence runs; the rehearsal plan starts at 20905006);
+  precondition test (tallies do not perturb transport: counters, energy arrays and balance bitwise identical); REG-4
+  row test; PROF-1 hook. Deviations: the combined-vs-single equality is tested as the row-concatenation identity (each
+  shard has its own seed); the ledger entries lack the code sha (to be added before the first evidence run); the
+  real-table CLI was not re-run after the final code (synthetic path tested). [2026-12-06, S7a fix 5: host runs produce the shard and PROF-1 outputs under `validation/generated/v3009/<mode>/` (published by the host runner under RUN-<id>/); combine and manifest run locally at the same clean HEAD after `materialize_host_run_records`;
+  `--run-id` and every table/physics option were removed.] [2026-12-06, S7a fix 7: workflow host runs → `materialize_host_run_records` → ledger-bind (fills the seed-ledger run ids from the verified host records at a clean HEAD) → commit → manifest.] [2026-12-06, S7a fix 8; supersedes the fix 7 workflow: host runs at the evidence SHA S → materialize records → ledger-bind at S → commit T → manifest at T (the seal verifies the signed runs against S; the sealing HEAD is clean and equal to S or a descendant whose diff from S is confined to the allowed non-code paths) → commit U.] [2026-12-06, S7a fix 9: between S and the sealing HEAD only the machine-generated artifacts may change (seed ledger, the planned units' summary files, the seal manifest, the PROF-1 output); plans, decisions, docs, README, tests, scripts, src and infrastructure stay byte-identical, so every plan or decision edit about the rehearsal or evidence (incl. the Status entry with its run counts) is written after the seal commit U, never between S and T.] Logged runs: S7a LV 123 passed, CI-like
+  116 passed, 7 skipped (last set); earlier CI-like 281 passed on 15 files; hooks; mypy clean. Full suite: v3009-s7a-perf-full-ci-like (empty cache, no IONMC_REQUIRE_DATA/LV_TIER): 5272 passed, 225 skipped, 2 xfailed in 31:17 (the pre-fix wall time is restored); failures: the two D3 record tests (expected before the regeneration), the environmental tests/ionmc/test_ion_em_p1c.py cases, and the CAP-1c raise-site checklist (the nuclear_control refusal added one raise site: fixed afterwards in the test file, rule nuclear-control-ion-nuclear-only, pins 27 → 28 / 30 → 31; test-only change).
+- 2026-12-06 (S7a fix 1, review REVIEW-e2a099b9fd8d419e87bc85e3b615a9ff on 21d0c912; four findings): (1) important:
+  `fragments_local` double-counted the localised products in the per-event conservation audit, so every control event
+  tripped `nuclear_conservation`. Fixed, with a zero-count regression. (2) important: the combiner and the manifest did
+  not bind the partials to their lineage (table id, code sha and dirty flag, full effective configuration, seed/shard
+  slot, control), and the manifest hard-coded a default table id. Fixed: fail-closed lineage checks with mismatch
+  regressions. (3) important: the ATT wrapper scaled only σ_eff. Corrected to the frozen definition "σ_R × 1.10 = all
+  absolute cross sections scaled, branching unchanged" (σ_R, σ_eff, the dropped share and every channel σ × 1.10; CDF
+  unchanged). This corrects the implementation; it is NOT an amendment of the control (ATT control cell note updated).
+  (4) minor: the determinism guard now covers `_pairwise_col_sum` structurally. logged runs 20261205T234706Z-s7a-fix-lv (78 passed) and -ci (74 passed, 4 skipped); guard-colsum (7 passed); full CI-like suite 20261205T235056Z-s7a-fix1-fullsuite: 5278 passed, the only failures the pre-existing tests/ionmc/test_ion_em_p1c.py local cache artefact (3 failed + 1 error; CI skips that file); LV-gated 20261206T002354Z-s7a-fix1-lv-gated: 1086 passed (failures: p1c and the steps_v13 tree pin only)
+- 2026-12-06 (S7a fix 2, review REVIEW-4811905ede3c4f08adb34959ca3ad44e on 112d893b; fix 1 items accepted; two
+  important findings): (1) the combine bound only the seed and the control per shard, accepted a shard prefix and
+  never compared the assembling code with the records' code sha. Fixed: full planned-shard equality, a complete shard
+  set, and the current clean HEAD must equal every record's `code_sha` (`allow_dirty` removed). (2) The manifest was
+  fail-open: raw JSON, no planned inventory, summaries not validated against their input digests, the planned seed
+  list written regardless, and the PROF-1 output omitted. Fixed: the manifest is built from the planned inventory, with
+  `load_partial` integrity, summary-lineage checks, the current-HEAD check, PROF-1 and the summaries included, and
+  refusal on any missing or stale artifact. logged runs 20261206T004920Z-s7a-seal-lv and -ci (19 passed each)
+- 2026-12-06 (S7a fix 3, review REVIEW-d3b76019b5254435836b65c138bd8323 on 9922a190; fix 2 accepted; two findings):
+  (1) important: the PROF-1 output carried no lineage (no code sha or dirty flag, table id, effective configuration or
+  run identity), and sealing checked only its seed, so a stale, dirty or wrong-N profile could be sealed under the
+  current SHA. Fixed: `prof1.json` persists the full lineage incl. its planned entry (n = 50 fixed; overrides
+  refused) and refuses dirty trees; the manifest verifies the plan, code sha, table id, `eff_digest` and seed, with
+  wrong-N, stale-SHA and dirty-run regressions. (2) minor: the emitted rehearsal instructions ran `manifest` before
+  `prof1`, which fails closed. Fixed: PROF-1 and every combine precede `manifest`, and the order is tested. logged runs 20261206T010049Z-s7a-prof1-lv and -ci (14 passed each)
+- 2026-12-06 (S7a fix 4, review REVIEW-d3071ba9c5c3480dbf4503609c6d928a on 0db687e0; fix 3 accepted except one
+  remaining PROF-1 point): the manifest only required a nonempty `eff_digest` and a `run_id` key. Fixed: the manifest
+  recomputes the effective configuration of PROF-1 and of every partial from the planned entry, and requires equality
+  of the digest and of the loaded table id, the planned physics options and table request, and a nonempty run id
+  recorded in the manifest; regressions for a wrong digest, non-default physics, a null run id and a differing table
+  request. logged runs 20261206T011245Z-s7a-recompute-lv and -ci (15 passed each)
+- 2026-12-06 (S7a fix 5, review REVIEW-b7ce2829f7ac4cf0af8953c61136c5aa on 7fd5b618; fix 4 accepted except one
+  point): the seal's expected configuration was still caller-controlled (manifest arguments, `--table-id`,
+  `IONMC_V3009_TABLE`), and the run identity was a self-asserted string. Fix (brief scratchpad s7a-fix5-brief.md):
+  (A) the evidence table id ca653279… and the physics options (none) are frozen constants of the driver; no
+  subcommand accepts a table or physics option; combine and manifest require every record to carry exactly the frozen
+  configuration (recomputed digests), so an internally consistent but unplanned run set is refused. (B) `--run-id` is
+  removed; the shard/prof1 outputs live under `validation/generated/v3009/<mode>/` and are published by the host
+  runner under RUN-<id>/; combine and manifest discover each planned artifact in exactly one RUN directory, reproduce
+  that run's published-output manifest, and verify the signed host-run record (signer host-runner, committed trust
+  file, task V3-009, run id, sha = current clean HEAD = record code sha, succeeded, not dirty); the RUN ids and the
+  record digests are recorded in the manifest; regressions for unsigned, replayed, tampered, ambiguous and failed
+  runs. Workflow convention: host runs produce the partials; combine and manifest run locally at the same clean HEAD
+  after `materialize_host_run_records` (S7 row and S7a execution record aligned by dated notes). logged runs 20261206T012953Z-s7a-signed-lv and -ci (84 passed each)
+- 2026-12-06 (S7a fix 6, review REVIEW-a500a5abe40940dc9497d0820c98759b on 6b4bd38b; fix 5 accepted in substance;
+  three findings): (1) the argv of the signed host-run record was not checked. Fixed: the seal requires the argv to
+  equal the canonical shard / PROF-1 invocation (`expected_argv`). (2) The summaries were locally writable and only
+  lineage-checked. Fixed: the manifest recomputes every summary from the verified partials and requires the complete
+  canonical document to match, with valid = True. (3) The clean-HEAD check excluded the verification infrastructure.
+  Fixed: the dirty check covers `src`, `validation/scripts`, `infrastructure` and `tests/ionmc`; the trust map is
+  read from the HEAD blob; the attestation, host-record and published-manifest modules must equal their HEAD blobs
+  before import. The driver bootstraps the frozen host environment itself (`HOST_ENV`: cache dir
+  `.ionmc-cache/ionmc-data`, `IONMC_REQUIRE_DATA=1`, `IONMC_SINGLE_PROCESS=1`, single-threaded BLAS; `src` on
+  `sys.path`) for the shard and prof1 subcommands, persists it in every record, and combine/manifest require it, so
+  the canonical argv is self-sufficient. logged runs 20261206T014615Z-s7a-pinned-lv and -ci (86 passed each); 20261206T015401Z-s7a-hostenv2-lv and -ci (18 passed each)
+- 2026-12-06 (S7a fix 7, review REVIEW-ef6dab4ddfba450e9c548e039fa33112 on e5ba596b; fix 6 accepted (argv,
+  summaries, pinning); two findings): (1) `HOST_ENV` was applied after numpy's import. Fixed: a module-level bootstrap
+  before any third-party import for the shard/prof1 subcommands; the records persist `host_env_before_numpy` and the
+  thread-pool state (threadpoolctl if available), required by combine/manifest; a fresh-process regression via an
+  env-probe subcommand. (2) The manifest hashed the live writable seed ledger. Fixed: the ledger is read from the HEAD
+  blob (the on-disk bytes must equal it) and validated against the plan and the verified runs (every planned seed
+  consumed, `run_id` equal to the verified RUN id); a ledger-bind step fills the run ids from the verified host
+  records at a clean HEAD before the manifest. Workflow: host runs → materialize records → ledger-bind → commit →
+  manifest (dated notes on the S7 row and the S7a execution record). logged runs 20261206T021003Z-s7a-ledger-lv and -ci (92 passed each)
+- 2026-12-06 (S7a fix 8, review REVIEW-d74691f6664c4520aed4c064b2257c32 on 6f7fe7bb; fix 7 accepted in substance;
+  two findings): (1) BLOCKING: the ledger-bind commit created a SHA cycle (records bound to S, the manifest at T
+  rejected them). Fixed by a two-step evidence pattern: the seal verifies the signed runs against the evidence SHA S
+  carried by the records, and requires the sealing HEAD H to be clean and equal to S or a descendant whose diff from S
+  is confined to the allowed non-code paths (seed ledger, summaries, seal manifest, plans, decisions, docs); the
+  manifest records `evidence_sha` and `seal_sha`. Workflow: host runs at S → materialize → ledger-bind at S → commit T
+  → manifest at T → commit U (dated workflow notes updated). (2) The thread-pool verification was fail-open (optional
+  library). Fixed: a mandatory dependency-free probe (the thread count from /proc/self/status after a BLAS matmul at
+  bootstrap), persisted in every record; combine and manifest require threads = 1. logged runs 20261206T022639Z-s7a-sha-lv and -ci (93 passed each)
+- 2026-12-06 (S7a fix 9, review REVIEW-5c8cac58f37440cbb0e84f9fe4fee68e on e91c58a4; fix 8 accepted (no SHA cycle,
+  mandatory thread probe); three findings): (1) BLOCKING: the S → T allowlist admitted plan, decision and docs edits
+  after the evidence. Fixed: restricted to exactly the machine-generated artifacts (seed ledger, the planned units'
+  summary files, the seal manifest, the PROF-1 output); plans, decisions, docs, README, tests, scripts, src and
+  infrastructure must be byte-identical between S and the sealing HEAD, and the manifest records the plan and decision
+  blob ids at S. (2) The sealing cleanliness was the partial code-path check. Fixed: the whole tracked tree must be
+  clean, and untracked files are allowed only under `validation/generated/`. (3) The diff followed renames. Fixed:
+  `--no-renames` name-status, every path validated, non-A/M/D statuses refused. Consequence for the workflow: the
+  Status entry with the run counts of the rehearsal or evidence is written AFTER the seal commit (U), never between S
+  and T (dated workflow notes updated). logged runs 20261206T024340Z-s7a-seal2-lv and -ci (95 passed each)
+- 2026-12-06 (S7a fix 10, review REVIEW-c9f623cde147409b9bbc48bfbe20d532 on 7fd195ff; fix 9 accepted; one BLOCKING
+  regression introduced by fix 9): the S → T transition check was given only the current unit's summary as allowed,
+  so a multi-unit evidence seal would refuse the other planned units' committed summaries. Fixed: the allowed set is
+  derived once from the complete planned unit set of the mode, with a two-unit evidence-mode regression. logged runs 20261206T025836Z-s7a-multiunit-lv and -ci (29 passed each); s7a-fix10-check (driver, ledger, controls, host-run gate): 104 passed
+- 2026-12-06 (S7a fix 11, review REVIEW-f96f8111eb424bf3abe9ef9ea98fb3c7 on 4d00de5c; fix 10 accepted (multi-unit
+  seal); one contract finding): the ion + nuclear support-matrix check validated only the mean source energy against
+  the lower bound of the projectile window (E0 + 6σ_E against the upper), so a source with nonzero spread could reach
+  below the declared and evidenced lower domain. Fixed: E0 − 6σ_E ≥ the lower bound is enforced for pencil and
+  beamlet sources, with nonzero-spread regressions (CAP-3; the row text already states "E0 ± 6σ_E"; a dated
+  correction marks the overstated S3b PASS note). logged runs cap3-window3 (LV 177 passed; CI-like 171 passed, 6 skipped); full CI-like suite 20261206T033609Z-s7a-fix11-fullsuite: 5298 passed, 225 skipped, 2 xfailed (p1c artefact only), wall 32:38; LV-gated 20261206T040909Z-s7a-fix11-lv-gated: 1088 passed (failures: p1c and the steps_v13 tree pin only). Validation VAL-20261206-042326-59D617; signed pass REVIEW-7f4b9b1c33044905b2f0b114c3d07529; pushed 79bed986; CI run 47607987412 (result not inspected: the local head had moved; superseded; the first inspected run of the S7a line is 47620255475 at 36f70dac)
+- 2026-12-06 (S7 rehearsal pass 1, sealed d0225c10; diagnostic, NON-EVIDENCE): 55 host runs at the clean evidence
+  SHA f7587934: 54 shards of the 27 rehearsal units (2 shards × 30 histories; THIN cases 2 × 100) plus PROF-1 (50
+  histories), RUN-20261206T043458Z-c5e50a26 … RUN-20261206T050511Z-182d3e29, 2.9–60 s per shard, PROF-1 176 s. Every
+  run succeeded on the host with the canonical argv; all 55 signed records were materialized. ledger-bind at f7587934
+  bound every seed (run id, host-record sha256, code sha) and wrote the 27 summaries to the ignored rehearsal cache;
+  the ledger was committed as d0225c10 (T); `manifest --rehearsal` at d0225c10 sealed: evidence_sha f7587934,
+  seal_sha d0225c10, plan_blob b7efa1dc, decision_blob b18c13ea, 55 run ids, 55 host records, 136 digests, table
+  ca653279. Logged runs rehearsal-combine-attC (refused: cache directory not set, finding 1), rehearsal-combine-attC-2,
+  rehearsal-ledger-bind, rehearsal-manifest, rehearsal-project. Diagnostic findings, to be fixed before the evidence
+  runs: (1) the driver applies `HOST_ENV` (incl. `IONMC_CACHE_DIR`) only for shard/prof1, so the local
+  combine/ledger-bind/manifest steps needed the cache directory passed explicitly; (2) numpy RuntimeWarnings (nanmean
+  of an empty slice; ddof) in the observables for the 30-history rehearsal samples. Pass 1 is diagnostic and
+  non-evidence; the driver fix for (1)/(2) follows as a reviewed commit, and the evidence runs use the fixed driver.
+  A second rehearsal pass, if needed, requires fresh single-use seeds; that is a decision to be made after the
+  throughput projection.
+- 2026-12-06 (S7 rehearsal fix 1, review REVIEW-0421773cab5045e7b25d6c67adf7da68 on 7ace7ad4; rehearsal fixes
+  accepted; two findings): (1) the capability report and `docs/architecture/transport.md` still stated the
+  energy-window rule as E0 + 6σ_E only. Fixed: the reported rule is mode-aware from the validator's single source of
+  truth (ion + nuclear: E0 ± 6σ_E inside the window), with a regression on the machine-readable report. (2) The
+  warning-free R80 batch SEM divided by the total batch count while ignoring undefined batches. Fixed: the SEM is
+  taken over the finite batches with `n_valid_batches` reported, and is undefined when fewer than two batches are
+  finite (dated prospective clarification under "Statistical evaluation", §D). logged runs 20261206T054331Z-s7a-b10-lv and -ci (36 passed each); 20261206T054658Z-s7-rfix1-contract-lv (122 passed);
+  20261206T054958Z-s7-rfix1-contract-ci (116 passed, 6 skipped); full CI-like suite 20261206T055354Z-s7-rfix1-fullsuite:
+  5304 passed, 225 skipped, 2 xfailed (p1c artefact only), wall 33:00; LV-gated 20261206T062717Z-s7-rfix1-lv-gated:
+  1089 passed (failures: p1c and the steps_v13 tree pin only). Commit 0f007347; signed pass
+  REVIEW-205facb9345145e2a5a4eb75cb864779 (one minor: a docs-wording assertion for the ion + nuclear energy-window
+  rule, added in the next test commit); VAL-20261206-064215-E0D4ED; pushed 0f007347 (its CI run was superseded by the 36f70dac push before completion; the first inspected run of the S7a line is 47620255475 at 36f70dac).
+- 2026-12-06 (CI record, PR #97): CI run 47620255475 at 36f70dac: docs and pre-commit green; the tests job FAILED with
+  exactly one failure in 24:21 (5312 passed, 222 skipped, 1 xfailed):
+  `tests/ionmc/test_ion_em_mapping_src.py::test_packing_equals_transport_tables_row_and_default_hash_untouched` —
+  `np.array_equal(pack_transport_row(tt), pack_path(tab).pack)` is False on the GitHub runner (passes locally; the
+  printed head/tail elements are identical, so a platform-dependent last-digit difference between the two packing
+  paths of the same Bethe table is the likely cause: the transport-tables row path is scalar libm since S6b-1 fix 2–5,
+  the mapping script's own path may still use numpy SIMD log/exp). Under investigation; the fix follows as a reviewed
+  commit before the evidence runs. Consequences: (1) the suite now fits the 30-minute CI step (24:21; the S6b-1 fix 5
+  remedy worked); (2) `tests/ionmc/test_v3_009_let.py::test_let3_nuclear_off_bitwise_vs_fixture` passed on the GitHub
+  runner: the LET-3 cross-platform confirmation is recorded in the LET-3 row, the S6b-1 CI-failure note, the S6b-1
+  fix 3/4 scope note and the cancelled-run record; (3) the CI run of the 79bed986 push (47607987412) was not inspected
+  (superseded), the 0f007347 run was superseded by the 36f70dac push before completion; 47620255475 is the first
+  inspected run of the S7a line.
+- 2026-12-06 (pack_path fix 2, review REVIEW-1846bf977a0e4a2e945c431175f97939 on 9f7b26f2; two findings): (1)
+  `src/ionmc/simulation.py`: the let-quantum-floor note of the capability report still said the frozen C/O cases
+  "currently hit" the floor, which has been stale since S6b-2. Fixed: a current support statement, with a regression.
+  (2) The numpy exp sites of `exact_omega.py` (mapping-cell grid abscissae) DO feed a hashed artifact (the root-solved q
+  and bracket-width rows hashed by `IonMappingData.table_summary()` and persisted in the effective-configuration /
+  evidence digest), so the 0047 limitation-17 note "outside the declared scope by design" was wrong (dated correction
+  in 0047; the wrong sentence is kept and marked superseded). Fixed: scalarised; the structural guard covers the whole
+  mapping-construction path; a pinned mapping-table hash regression (one frozen case) is added, confirmed
+  cross-platform only by CI. The LET-3 cross-platform confirmation of CI run 47620255475 stands (the test passed on
+  the runner at 36f70dac). logged runs lv9 and ci9 (61 passed, 2 skipped each); lv9b and ci9b (63 passed, 2 skipped each);
+  20261206T075120Z-s7a-floornote-lv (124 passed) and -ci (118 passed, 6 skipped); full CI-like suite
+  20261206T075807Z-s7-ppfix2-fullsuite: 5309 passed, 225 skipped, 2 xfailed (p1c artefact only), wall 32:45; LV-gated
+  20261206T083104Z-s7-ppfix2-lv-gated: 1091 passed (failures: p1c and the steps_v13 tree pin only). Reviews:
+  REVIEW-f1cf55a5 failed to start (dirty checkout during a planner edit); REVIEW-1846bf97 changes_required (the two
+  findings above); REVIEW-23c186ba656c462fbf7bb29023bfaf80 signed pass, no findings. VAL-20261206-084510-FC00D8; pushed
+  297524f1.
+- 2026-12-06 (CI record, PR #97): CI run 47629506829 at 297524f1: docs and pre-commit green; the tests job was
+  CANCELLED at the 30-minute step limit at 93 % progress (08:45:31–09:15:35 UTC). Compared with run 47620255475 (24:21),
+  every segment was uniformly ≈ 1.3× slower (runner variance; the local suite is unchanged at 32:45), so the suite has
+  no margin under the limit. The run was cancelled before completion, so neither the pinned mapping hash
+  (`MAPPING_TABLE_SHA256_C_WATER`) nor the pack_path packing equality is confirmed cross-platform yet. Remedy
+  (prospective, dated 2026-12-06): the CI tests job is split into three deterministic file shards
+  (`infrastructure/ci/partition_tests.py`; the same command and the same timeout per shard; the 30-minute limit is not
+  raised); the evidence runs start only after a green sharded run.
+- 2026-12-07 (S7 evidence campaign sealed at de0c2a15): evidence SHA ecdd6b85. CI run 47793609115 at ecdd6b85 fully
+  green (shards 7:21 / 6:20 / 13:00 plus the aggregator "tests"); the mapping-hash pin cb9f8cb6… and the pack_path
+  equality are confirmed cross-platform, and LET-3 is confirmed again; this is the first fully green CI run of the S7a
+  line (the earlier runs stay as recorded). 46 host runs on 2026-12-07 10:03–20:53 UTC (RUN-20261207T100312Z-fd54de70
+  … RUN-20261207T205041Z-ead879f2 = PROF-1), all succeeded (exit 0, clean, canonical argv): 10.27 host hours against
+  the 14.7 h projection. The two att-O shards (2060 s and 2065 s) outlasted the MCP client's 1800 s idle limit and were
+  recovered from their signed records (the host job is unaffected by the client cut). All 46 records were
+  materialized; `ledger-bind` (evidence mode) at ecdd6b85 verified every artifact and wrote the ledger and the 27
+  summaries → T commit 14497245; `manifest` at T sealed → U commit de0c2a15 (`seal-manifest.json`: evidence_sha
+  ecdd6b85, seal_sha 14497245, plan_blob ff0f572e, decision_blob 98efe3f7, table ca653279, 46 seeds / run ids / host
+  records, 118 digests). Every summary is valid with B = 10 per unit; R80 is undefined for the three THIN cases by
+  construction (no distal fall-off). Logged runs evidence-ledger-bind, evidence-manifest, evidence-project. The
+  evidence is sealed and UNGRADED: no row is graded and no number is interpreted before the S8a TOPAS package and the
+  S8b grading.
+- 2026-12-07 (S8a pre-registration and seal note; prospective, before any TOPAS run; no tolerance changed): (A) seal
+  note added to §C (seal manifest commit de0c2a15 [field name corrected 2026-12-07: sealing_head_sha 14497245,
+  seal_manifest_commit de0c2a15], evidence_sha ecdd6b85, seal review REVIEW-492ddbc415a84ab2bdc120bb86c765c2 =
+  the signed pass on 52c712bc, which contains de0c2a15; VAL-20261207-211157-BA2036). (B) Pre-registration (orchestrator
+  decisions on the S8a brief): ATT graded like-for-like against the TOPAS Z_P fluence of all generations (identical to
+  the sealed ionmc `survival_primary_zp`), the primary-generation-only fluence a diagnostic only (ATT row note); THIN
+  partial = per-Z fluence in the last 2 mm plane per primary normalised to the entrance Z_P fluence, for Z_P − 1 and
+  Z_P − 2, computed identically on both sides (THIN row note); smoke seeds = parts 10–19 of the tested case, timing
+  smokes cases 2, 4, 7 at part 10, P-XS and P-FILT on case 4 parts 11 and 12 (§C note); the bundle generator and the
+  TOPAS loader are S8a code deliverables (reviewed, tested, aggregates only, REG-4); lateral per-Z (Z = 1, 2) fluence
+  is scored on the full 20 × 20 × 200 grid. (C) Limitation (0047 limitation 18): eleven sealed summaries (the THIN
+  cases and others with undefined values) contain bare NaN tokens, valid for Python's json module but not RFC 8259.
+  The sealed artifacts are kept as sealed: a regenerated summary cannot be resealed against the sealed driver without
+  re-running the campaign. Every reader of these files must use a NaN-tolerant parser (Python json is), and all new S8
+  records (TOPAS aggregates, grading records) serialise undefined values as null (the minor note of
+  REVIEW-492ddbc4).
+- 2026-12-07 (S8a smokes and sizing note; code_sha 38f5f3a2): the §C seal note fields are renamed (review
+  REVIEW-6f9f634760654206927246b43af828e3 on 38f5f3a2, minor): `sealing_head_sha` 14497245 (= the manifest's
+  `seal_sha`) and `seal_manifest_commit` de0c2a15. Smokes at code_sha 38f5f3a2: timing
+  REF-710cde48913952cb0602-305dc24b (case 4, C 400, 200 primaries, 4.06 s execution ≈ 20 ms/primary),
+  REF-13d28ab93f151c3c6378-b8c1ec9c (case 7, O 400, 4.6 s ≈ 23 ms), REF-7370bfa6b21e5c950366-5a8e292f (case 2, He 220,
+  1.8 s ≈ 9 ms). Unit check PASSED on all three: the entrance-plane Z_P fluence is 1.0e-4 /mm² per primary =
+  1/(100 mm)², so TOPAS `Fluence` is per bin volume and the loader divides by the histories only. Smoke R80_T 275.4 /
+  208.5 / 308.8 mm (200 primaries; informational and ungraded; the sealed ionmc values are not compared here). P-XS
+  REF-f3f14365c79ab06e44ce-fdcdd421 (20 primaries): ion inelastic = Binary Light Ion Cascade 0–110 MeV/n, QMD 100
+  MeV/n–6 GeV/n, FTFP above; cross sections Glauber-Gribov nucleus–nucleus (0 eV–25.6 PeV); ionIoni
+  Lindhard–Sørensen (lineage note). P-FILT REF-188fa0da1b3e66073c16-a607ef01 FAILED at TOPAS startup
+  (`OnlyIncludeParticlesCharged` was emitted as a boolean; it must be the string vector "Positive" "Negative"): generator
+  fix (P-FILT bundle only) and rerun before P-CUT. Dated SIZING NOTE (§B.7 budget): measured ≈ 9 / 20 / 23 ms per
+  primary (He / C / O) → the evidence parts (13 cases × 20 000 plus P-CUT 2 × 2000 primaries) ≈ 1.3 h plus the smokes,
+  ≪ the 10 h REF cap → proceed. [superseded for cases 1–10 by the §B.7 amendment below: re-timing at 0.05 mm
+  follows; replaced by the 2026-12-07 sizing note in §B.7 at code_sha c4027534.] P-FILT: REF-188fa0da1b3e66073c16-a607ef01 (38f5f3a2) and REF-5424a49d8dd8e92a8a61-ab975dfb (67887ee8)
+  failed at TOPAS startup (boolean charged filter; ion name "C12"); both preserved. REF-45828c0ebe4eb7366ce6-d238c540
+  (0c169297, 1000 primaries, 18 s) PASSED: Σ_{Z=1..6} of the Z-filtered fluence is within 1.6 % of the all-charged
+  fluence at every depth (typically 0.2–1 %; the residual is the charged non-nuclear particles) [2026-12-07: an
+  observation, not a "within MC error" statement; quantified criterion in the P-FILT row]; the primary-only Z = 6
+  fluence is ≤ the all-generation Z = 6 fluence everywhere (entrance 9.953e-5 vs 9.962e-5 /mm²/primary); the ancestor
+  filter "GenericIon(6,12)" is accepted and ≥ the Z = 6 fluence everywhere. P-CUT (cases 14/15, 2000 primaries each,
+  code_sha 0c169297): the frozen rule fails (R80_T +0.09 % > 0.035 %), so cases 1–10 revert to `CutForElectron`
+  0.05 mm by the dated prospective amendment in §B.7, before any evidence part; the sizing note is re-derived after
+  re-timing. Reviews REVIEW-6f9f6347 (changes_required) → REVIEW-a073658a (pass, 67887ee8) → REVIEW-0c4a6a0c (pass,
+  0c169297); VAL-20261207-215424-1B5708; pushed 0c169297 (CI pending).
+- 2026-12-07 (S8a sizing at 0.05 mm and review REVIEW-dbdfce9f3b5f48748dcba0f1f48dbfdf on c4027534; two findings):
+  sizing note at code_sha c4027534 in §B.7 (≈ 7 h projected ≤ the 10 h REF cap → proceed). Findings: (1) the loader
+  did not validate the scorer/component names; fixed with refusal tests. (2) The recorded P-FILT pass used the 1 km
+  bundle while the amendment had moved part 12 to 0.05 mm. Dated clarification: the P-FILT smoke bundle (case 4, part
+  12) keeps `CutForElectron` 1 km, because its Σ_Z criterion is meaningful only without transported electrons; the pass
+  REF-45828c0ebe4eb7366ce6-d238c540 is preserved as the record of the 1 km bundle; the quantified criterion is stated
+  prospectively in the P-FILT row before the rerun on the hash-bound bundle, and the 1.6 % observed in REF-45828c0e… is
+  quoted as an observation only.
+- 2026-12-07 (S8a P-FILT rerun and evidence parts started): P-FILT rerun on the hash-bound bundle at code_sha
+  eb64e763, REF-b0f042348b128d68ad08-da6e0742 (1000 primaries, 18 s), passes the four pre-registered criteria over all
+  200 depth bins (charged fluence ≥ 1e-6 everywhere): (a) max excess of Σ_Z over charged·(1 + 3σ) = −0.083 (never
+  exceeded); (b) max (charged − Σ_Z)/charged = 1.6 % ≤ 2 %; (c) primary-only Z_P ≤ all-generation Z_P in every bin;
+  (d) ancestor ≥ Z_P in every bin; values identical to REF-45828c0e… (same seed and physics; TOPAS is deterministic per
+  seed). Codex review REVIEW-40be10cd31db4ef5a758d9363a648a4f on eb64e763 (changes_required): `filter_consistency()`
+  did not parse `eflu_zp.csv` (EnergyFluence scorer EFluZP). The loader now validates it too (criterion (e): the Z_P
+  energy fluence is ≥ 0 and zero where the Z_P fluence is zero); the P-FILT run record is re-evaluated with the
+  extended check before this entry is finalised. Evidence parts started: the TOPAS evidence parts (cases 1–13, parts
+  0–3, frozen bundle-set digest e04356e3…) start at code_sha eb64e763, a descendant of the seal manifest commit
+  de0c2a15; the bundles are unchanged by the pending loader fix.
+- 2026-12-08 (S8a evidence complete; records committed at 5f161007; NOTHING GRADED): commit 719b2aa7 adds
+  `validation/scripts/nuclear/v3009_topas_records.py` with its tests (signed-record, bundle, seal and log bindings;
+  subcommands `build`, `check`, `pfilt`) and the THIN loader clarification; commit 5f161007 adds the records generated
+  at 719b2aa7 under `validation/results/nuclear/v3-009/topas/` (`index.json`, `runs/<REF>.json` × 52,
+  `case-1..13.json`, `summary.json`, `filter-consistency.json`) and `topas-evidence-runs.txt` (run list); `check`
+  reproduces the directory byte for byte. Campaign: 52 parts (cases 1–13 × parts 0–3, 5000 primaries each, seeds
+  20907000 + 100·part + case): 51 parts at code_sha 96720385 and case 1 part 0 (REF-f63fcd5078f86c78ff49-48b83a31)
+  at eb64e763, an ancestor of 96720385 and a descendant of the seal manifest commit de0c2a15, whose bundle files are
+  byte-identical at both commits (verified by the records builder against HEAD and the frozen manifest); the commit
+  message of 5f161007 says "all 52 at 96720385", which is inaccurate: the committed `index.json` carries the true
+  per-run code_sha, and the message is not evidence (CI run 47935639133 fully green at 96720385;
+  VAL-20261207-223049-36BE16), 2026-12-07 22:16 → 2026-12-08 02:52 UTC. Every run
+  succeeded (exit 0, no missing outputs, no timeout, empty stderr); 15 237 s = 4.23 h engine time (the sizing note
+  projected ≈ 7 h; cap 10 h). Per-part times: He 78–107 s, C 266–642 s, O 216–874 s, THIN 3–9 s. Logs: 92 Geant4 had012
+  warnings in total (QMD energy non-conservation, re-sampled, "just a warning"; at most 7 per part; none in the He
+  cases), zero killed/stuck tracks, 5000 histories reported in every part (per-run counts in `index.json` "log";
+  per-case "log_totals"). THIN clarification (He grades Z_P − 1 only; THIN row note; it surfaced when the records
+  builder raised on case 11 after the THIN TOPAS outputs existed and before any record was written or compared with
+  ionmc; definitional). Tooling: `assign_reference_data_role` refuses run-output digests, so the §G evaluation role is
+  carried by the signed reference-runner records bound in `runs/<REF>.json` (§G note); `record_scientific_event`
+  failed on five attempts (dirty and clean tree; with REF ids, with an acquisition id, with an empty list; the task id
+  in both cases) with no error message, so no event id exists for this milestone; the milestone is recorded here and in
+  the signed VAL record instead; not blocking. No ionmc quantity
+  was recomputed and nothing is graded; grading is S8b.
+- 2026-12-08 (S8b decisions and CONS-5 outcome; binding, before any ionmc-vs-TOPAS comparison): (A) CONS-5 graded as
+  recorded from the sealed `counters_summary.combined` of every LV unit: FAIL (23 of the 25 units with counters violate;
+  2 within bounds; 2 nuclear-off units carry no counters) [count stated 2026-12-08, review REVIEW-b4800613; CONS-5 and
+  THIN-He are graded by `v3009_grade.py cons5` / `thin-he` at the clean commit that follows the grader review, writing `validation/results/nuclear/v3-009/grading/cons5.json` and `thin-he.json` in a records-only commit; until then this outcome text is the pre-registered consequence of the sealed counters, and the grading records will be cited by commit in the next Status entry]. Per-unit violations (fraction of N, or
+  of `initial` for the energy fraction; bounds 1e-4, generation cap 1e-3): att-C: fragment_above_domain 0.0835, energy fraction 0.0097, generation_cap_overflow 0.0055, partition_failure 0.0125; att-He: partition_failure 0.00625; att-O: fragment_above_domain 0.037, energy fraction 0.00353, generation_cap_overflow 0.0187, partition_failure 0.0152; buildz-C: fragment_above_domain 0.063, energy fraction 0.00707, generation_cap_overflow 0.009, partition_failure 0.018; buildz-He: partition_failure 0.003; buildz-O: fragment_above_domain 0.03, energy fraction 0.00269, generation_cap_overflow 0.012, partition_failure 0.014; case1: partition_failure 0.008; case2: fragment_above_domain 0.000333, energy fraction 0.00019, partition_failure 0.00567; case3: partition_failure 0.024; case4: fragment_above_domain 0.062, energy fraction 0.00716, generation_cap_overflow 0.005, partition_failure 0.00933; case5: partition_failure 0.0317; case6: fragment_above_domain 0.001, energy fraction 0.000114, generation_cap_overflow 0.00667, partition_failure 0.0217; case7: fragment_above_domain 0.0327, energy fraction 0.00307, generation_cap_overflow 0.014, partition_failure 0.0177; case8: partition_failure 0.00633; case9: fragment_above_domain 0.00267, energy fraction 0.000383, generation_cap_overflow 0.002, partition_failure 0.0157; case10: generation_cap_overflow 0.00133, partition_failure 0.0273; case12: fragment_above_domain 0.0297, energy fraction 0.00351; case13: fragment_above_domain 0.0137, energy fraction 0.0014; dist-C: partition_failure 0.008; dist-O: partition_failure 0.008; lat-O: generation_cap_overflow 0.023, partition_failure 0.001; thinctl-C: fragment_above_domain 0.023, energy fraction 0.00269; thinctl-O: fragment_above_domain 0.015, energy fraction 0.00132; within bounds: case11, thinctl-He; no counters (nuclear off): tdfulln-C, tdfulln-O.
+  The sealed bounds equal the frozen ones. A FAIL stays FAIL; no bound changes. (B) Under the frozen 0047 §6 ("an
+  evidence run … fails closed") the violating units are not valid evidence: no ionmc-vs-TOPAS comparison is computed on
+  them in this campaign, not even report-only; TD-FULL-N, ATT, BUILD-Z, DIST, LAT-FRAG, THIN-C/O and O-* have no
+  campaign-1 verdict ("not evaluable — evidence failed closed (CONS-5)"); the held-out cases 8–10 remain ungraded.
+  (C) THIN-He (case 11 and `thinctl-He`, both within the bounds) is to be graded per the pre-registration (Z_P − 1
+  only; record `grading/thin-he.json`).
+  (D) Process finding: the S7 driver sealed units with `within_bounds` False instead of failing closed (s7-design §6
+  stated the rule; the plan text of the S7 decisions did not carry it; no review caught it). The driver is fixed
+  before campaign 2 (`combine` and `ledger-bind` refuse a violating unit in evidence mode); the campaign-1 seal
+  de0c2a15 stays as the preserved record. Pre-registration (1)–(9) under §D "Statistical evaluation". Disclosures:
+  planner (2026-12-08): read-only inspections displayed the sealed ionmc `r80_mm` and `sr1.M_estimate` of all 27 units
+  (held-out 8–10 included), the TOPAS `point` values of case 4 and the THIN partials of cases 11 and 13; no difference
+  was computed. Orchestrator (verbatim, dated 2026-12-08 ≈ 02:55 UTC): "during the S8a records sanity check the
+  orchestrator printed topas/summary.json point values for ALL cases 1–13 — r80_t_mm, s_xstar_all_gen and
+  r20_minus_r80_mm for cases 1–10 (held-out 8–10 included) and thin_partial for 11–13 — plus their part-to-part SEs;
+  per-Z plane values, tail fractions and lateral moments were NOT displayed; no ionmc value of cases 8–10 was seen by
+  the orchestrator and no difference was computed." Together with the planner's read of the sealed ionmc R80/M,
+  TD-FULL-N and ATT at the held-out cases are no longer blind: they carry the SEEN flag (pre-registration (9));
+  BUILD-Z, DIST and LAT-FRAG at 8–10 remain blind. New blind held-out cases 16–18 are pre-registered (§B "Cases"
+  note). Campaign 2: amendment A-7 outline in decision 0047 (pending the CONS-5 attribution, `validation/plans/v3-009/cons5-attribution.md`;
+  model changes to be listed before any campaign-2 run).
+- 2026-12-08 (S8b campaign-1 grading recorded; A-7 applied): grading records committed at 1922d0fd, produced by
+  `v3009_grade.py` at d1fde478 (review chain REVIEW-0ba90dde → REVIEW-b4800613 → REVIEW-ab07b950 → REVIEW-461abd48 →
+  REVIEW-39804c3e signed pass; the reviews enforced the grader hardening: fail-closed on controls and counters, the
+  SEEN evidence class, the exact nuclear-off unit set, count-derived counter fractions with the denominator bound to
+  the summary history count, held-out control provenance). CONS-5: FAIL (`grading/cons5.json`, record digest
+  9b4e5c41…): 23 of the 25 units with counters violate; maxima `partition_failure` 3.2e-2, `fragment_above_domain`
+  8.4e-2, its energy fraction 9.7e-3, `generation_cap_overflow` 2.3e-2. THIN-He: FAIL (`grading/thin-he.json`, record
+  digest c97dec21…): Z_P − 1 partial behind 2 cm per entrance He, ionmc 0.0574 vs TOPAS 0.1357 (−57.7 % vs the 35 %
+  calibrated tolerance); the control `thinctl-He` 0.0606 (−55.3 %) also fails, so the row is discriminating; SR-1 M
+  3.5e-4. Every other TOPAS-graded row is not evaluable in campaign 1 (CONS-5). A FAIL stays FAIL. Attribution
+  HYPOTHESIS for THIN-He (unverified, no re-grading): the pre-registered THIN partial counts ALL Z = 1 fluence on the
+  TOPAS side (including target-fragmentation protons from oxygen/hydrogen knock-out and secondary-generation protons),
+  whereas ionmc transports projectile fragments only (target fragments are outside the model; SR-1); a
+  projectile-ancestry-filtered TOPAS Z = 1 fluence (the P-FILT ancestor filter, exercised in REF-b0f04234…) would
+  isolate that; it is NOT applied to this row; it is pre-registered as the new row THIN-PA for campaign 2. A-7 applied
+  (decision 0047 Amendments; the campaign-2 section under §D; rows STOP-ID-3, EVT-8, THIN-PA; the §C rows 13 and
+  21–34; the blind cases 16–21 in §B; limitation 20 and the QUAL-6 attribution note); A-7 is frozen when the cap
+  probe record enters the cap value. Process rule (prospective): every rehearsal and evidence Status entry states the
+  CONS-5 outcome of every unit.
+- 2026-12-08 (A-7(i) implementation note): With the builder-4 table format and the CAP-4 refusal of v2 + nuclear,
+  the sealed campaign-1 manifest can no longer be re-verified through the "run" contract. Decision: a VERIFICATION-ONLY
+  path. The loader accepts builder-3 tables only when explicitly asked (`legacy_builders`); the contract's
+  `validate(purpose="verify-sealed")` accepts only the frozen campaign-1 pair (`bethe-ionmc-v2` + table ca653279…) and
+  marks it non-runnable; the driver takes `--campaign 1|2`, with campaign 1 accepted only by the manifest, combine and
+  ledger-bind verification and refused by shard, prof1 and capprobe. Campaign 2 = `CAMPAIGN2_TABLE_ID`
+  d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095 (A-7(ii) builder-5: builder 4's 1000 MeV/u grids,
+  qualified Q < 1 at the new nodes, plus the build-time partition-feasibility exclusion; this supersedes the builder-4
+  id 2a609c61f9ee7ea6f29baa6a338ae5d41272132847694cfaf5a3f1feb8b69291) + `bethe-ionmc-v3` (spec_sha256 d7c21700…), node rule: the 541 v2 nodes + 61 extension nodes to 1000
+  MeV/u. The floor sweep passes for all ten frozen cases under v3 (minimum LS2 margin 1.55 at C 400 and O 250/300/400;
+  ≥ 3.1 elsewhere; alpha 117–158); the mapping pin is unchanged; `CAPABILITIES_SHA256` is re-pinned d3f1e447 →
+  d4e4b0c8… (the capability report names v3). The sealed campaign-1 manifest must reproduce byte-identically through
+  the verification path (CONFIRMED 2026-12-08 at the clean A-7(i) commit edbed470: every planned campaign-1 shard's
+  effective-configuration digest and loaded table id recomputed through `validate(purpose="verify-sealed")`
+  equal the signed shard records bound by `seal-manifest.json`, 45 of 45 shards, 27 distinct configurations,
+  table ca653279…; log `telemetry/test-logs/20261208T104622Z-a7i-verify-sealed`; the `manifest --campaign 1`
+  subcommand itself refuses any HEAD other than the evidence sha by design, so the check used the driver's
+  own `_validate`/`build_config`/`eff_digest` functions from a read-only script).
+- [2026-12-08, A-7(iii) probe rule clarification (prospective: no probe has run; from review
+  REVIEW-23b339c812594169a10418d950e3ceef)] The probe runs every candidate cap EXACTLY (`ION_GENERATION_CAP` = c for c
+  ∈ {5, 6}, one run per case and cap, N ≥ 1e4 per case, non-evidence seeds of row 13: k = i + 20·(c − 5) for case
+  index i in the probe case list, contingent second shard k + 50) and the selection quantity is the run's own
+  `generation_cap_overflow` counter divided by N, the quantity the CONS-5 rule bounds, not a history count inferred
+  from a higher-cap trajectory (a suppressed particle continues EM-only and can reach further candidates, so no lower
+  cap is reproducible from a cap-6 run). Choice rule: N_cap = the smallest c ∈ {5, 6} whose one-sided 95 %
+  Clopper–Pearson upper bound of the overflow fraction is ≤ 1e-3 at every probed case (1–13 and the blind cases
+  16–21); the point estimates are reported. If neither candidate meets it: STOP (a criterion/model question; the cap
+  is not chosen; frozen-criteria rule). Readiness (fail closed): `capprobe` refuses until the A-7(ii)
+  partition-feasibility builder is committed; campaign-2 `shard`/`prof1` refuse until the frozen cap is entered in the
+  driver. Every probe record is bound to its signed host-run record, a clean code SHA shared by all records and
+  reachable from HEAD, the campaign-2 table id, `bethe-ionmc-v3`, its case, cap, shard and ledger seed before
+  aggregation. Statistical note (prospective): the CONS-5 point rule `generation_cap_overflow` ≤ 1e-3·N admits only
+  ⌊1e-3·N⌋ counts per unit, so the campaign-2 N per unit is set before the rehearsal such that P(count > 1e-3·N) ≤ 1 %
+  at the chosen cap's upper95 rate (Poisson), subject to the host budget (STOP if unaffordable). Not a clinical claim.
+- [2026-12-08, A-7(ii) implementation note (builder-5, table d882c587…; worker log
+  telemetry/test-logs/20261208T113139Z-a7-partition)] Implemented rule (a precision of the amendment text; frozen as
+  implemented): at every energy node k a channel is excluded from the node CDF (its σ added to the dropped share, recorded
+  per node in the sidecar array `partition_excluded_mb`, never redistributed) when the A-6 closure with ALL projectile-frame
+  momenta zero is infeasible (K < g_min) at the LOWEST energy the node can be drawn at, grid[max(k − 1, 0)] (a node is also
+  drawn as the upper bracket of the interval below it; feasibility is non-decreasing in energy, so λ = 0 is then feasible
+  wherever the node is drawn); one infeasible partition candidate of nonzero weight excludes the whole channel (variants
+  "all candidates infeasible" / weight share give similar deficits). Runtime: after the 17th failed draw the last draw's
+  momenta are scaled by the largest feasible λ ∈ [0, 1) from a fixed 40-step bisection (no extra random numbers; the
+  uniform call sequence and the products of 4767 non-fallback events are bitwise identical to the pre-change code,
+  `ION_EVENT_BLOCKS` = 290 unchanged); counter `partition_lambda_fallback` (report-only, no bound). Row EVT-8: 0
+  `partition_failure` on the grid {10 … 430} MeV/u × {H, O} × {4He, 12C, 16O} on the synthetic (CI) and the full (LV) table.
+  Biases to carry into limitations 11–13: (a) the excluded σ fraction reaches 1.0 at 10 MeV/u on H and stays above 1e-3 up
+  to about 42 / 55 / 64 MeV/u (4He / 12C / 16O) on H; on O the maximum is 0.36 / 0.62 / 0.33, up to about 22 / 21 / 17
+  MeV/u; (b) fallback fractions (full table): 12C+H 0.45 at 50, 0.16 at 75, 0.02 at 100 MeV/u; 16O+H 0.57 at 30, 0.14 at
+  100; 12C+O 0.60 at 15–20; mean λ 0.25–0.8; about 0 above 150 MeV/u on H and above 30 MeV/u on O. These are low-E/A
+  (last-millimetre) model biases; the dose effect is bounded by the local deposition of those fragments (UNVERIFIED; the
+  campaign-2 TD-FULL-N / DIST rows test it). Not a clinical claim.
+- [2026-12-08, A-7(iii) probe rule revision 2 (prospective: no probe has run; from review
+  REVIEW-d340b1b7574f4fabbeed5a35ce92432d)] (1) The candidate set is {6} (the genealogy maximum): a higher
+  cap suppresses fewer interactions and is the more complete model, and the path-term cost difference
+  between 5 and 6 is immaterial (N_s,max = m_s·(1 + (cap − 1)·⌊Z_P/2⌋); memory unchanged in structure); the
+  "smallest cap" rule was a cost rule only and would have doubled the probe host time (19 cases × 2 caps × ≥
+  1e4 histories). The cap-6 probe seeds are unchanged (row 13, k = i + 20, contingent shard k + 50); the
+  cap-5 ledger entries are withdrawn unused. (2) The probe applies the candidate cap during validation AND
+  transport (path terms, tally capacity and effective metadata derive from the probed cap), records the full
+  counter set and the result validity; a record with `valid` ≠ True or a nonzero `genealogy_overflow` /
+  `queue_overflow` is refused by the aggregation. (3) `generation_cap_overflow` is a per-history count X_h ≥
+  0 (several suppressed candidates per history are possible), not a Bernoulli outcome, so no binomial bound
+  applies. The probe retains the per-history counts (histogram) and the choice rule on the i.i.d.
+  history-level sample is: N_cap = 6 iff at every probed case x̄ ≤ 5e-4 (the point estimate at half the
+  CONS-5 bound: the margin, not a distributional assumption, carries the guarantee) AND x̄ + 1.645·s/√N ≤
+  1e-3 (the one-sided 95 % large-sample limit of the mean from the sample SD s, N ≥ 1e4, reported with the
+  full histogram); otherwise STOP (the cap is not chosen). (4) Sizing of the campaign-2 N per unit: the
+  non-parametric bootstrap of the probe's per-history counts (2000 replicates, fixed generator seed
+  20901300) gives P(Σ_{h≤N} X_h > 1e-3·N) per case for N ∈ {3000, 5000, 10000, 20000}; the campaign-2 N per
+  unit is the smallest N of that grid with P ≤ 1 % at every case, entered by the dated freeze note (STOP if
+  unaffordable within the host budget). The Poisson sizing note above is superseded. (5) Binding until the
+  freeze: the aggregation requires every probe record's code SHA to EQUAL the (clean) aggregation HEAD and
+  records that commit's `src/ionmc` tree hash; the freeze note enters it as `A7_FROZEN_SRC_TREE`, and
+  campaign-2 `shard`/`prof1` refuse unless `HEAD:src/ionmc` equals it, so any transport-code change after
+  the probe requires a new probe. Not a clinical claim.
+- [2026-12-08, A-7(iii) probe rule revision 3 (prospective: no probe has run; from review
+  REVIEW-58e0021dae8e4259be317e100e242d64)] (1) No distribution-free finite-sample upper bound on the per-history mean of a
+  rare recurrent count is attainable at the 1e-3 scale with an affordable N: the per-history multiplicity has no hard engine
+  bound, and even with a multiplicity bound M the exact Bernoulli route M·p_u(95 %) on P(X ≥ 1) exceeds 1e-3 at N = 1e4 as
+  soon as about 5 histories are affected (M = 3) or for an all-zero sample (M ≥ 4), while Bernstein-type bounds are looser
+  still. The probe therefore makes NO coverage claim; the large-sample limit of revision 2 is withdrawn. The choice rule is
+  an explicit empirical margin rule: N_cap = 6 iff at every probed case the point estimate x̄ ≤ 5e-4 at N ≥ 1e4, reported
+  with the per-history histogram, the maximum multiplicity, the number of affected histories and the exact one-sided 95 %
+  Clopper–Pearson bound on P(X ≥ 1) (diagnostics). The test of the cap is the fail-closed CONS-5 gate on the campaign-2
+  evidence itself. (2) Sizing is a projection, not a guarantee: the bootstrap P(Σ_{h≤N} X_h > 1e-3·N) from the probe
+  histogram assigns zero mass to unseen tails, carries Monte-Carlo error (reported as its bootstrap SE), and the control
+  units are not probed. The campaign-2 N per unit is the smallest grid N ∈ {3000, 5000, 10000, 20000} with projected
+  P ≤ 1 % at every probed case (never below 3000), entered by the dated freeze note. A CONS-5-invalid evidence unit fails
+  closed as before; a CONS-5-invalid CONTROL unit makes its row NOT PROVEN (a row never passes on an invalid control; the
+  grader implements this before campaign-2 grading), so unprobed controls cannot produce a false pass. (3) Freeze binding
+  beyond `src/ionmc`: the aggregation records the driver-inputs digest (table id, physics options, stopping id, cases,
+  probe cases, the geometry/source constants and the source text of `build_config`) in `cap-probe.json`; the freeze note
+  enters `A7_FROZEN_PROBE_SHA256` (sha256 of the committed `cap-probe.json`) and `A7_FROZEN_INPUTS_SHA256`, and campaign-2
+  `shard`/`prof1` refuse unless the committed summary has that digest, its `n_cap` equals the frozen cap and the engine cap,
+  its inputs digest equals the frozen one and the digest recomputed now, and its `src/ionmc` tree equals the frozen one and
+  `HEAD:src/ionmc`. Addendum (2026-12-08, review REVIEW-564c7efd50f545719c359c7fd52b7e8e): the driver-inputs digest binds the complete driver source (normalized only in the four freeze-constant lines) and the canonical campaign plans (`shard_plan`, `rehearsal_plan`, `capprobe_plan`: controls, nuclear/thin modes, history plans, seeds) together with the `src/ionmc` tree, so any driver or plan change after the probe other than entering the freeze constants invalidates the freeze and requires a new probe or a dated re-binding amendment. Not a clinical claim.
+- [2026-12-08, A-7(iii) engine cap entered before the probe (review REVIEW-9c508db5617b424ab9017b63900834f6)]
+  `ION_GENERATION_CAP` = 6 is entered in the engine BEFORE the exact-SHA probe, so that the probe commit's `src/ionmc`
+  tree is the one the freeze binds; the probe then confirms the cap (x̄ ≤ 5e-4 at every case) or STOPs it, and on STOP
+  campaign 2 does not run under any cap until a dated amendment. The sealed campaign-1 records (cap 3) are verified under a
+  cap-3 override on the campaign-1 verification path only (`FROZEN_GENERATION_CAP`); the override is refused for every
+  campaign-2 run. Consequences at cap 6: N_s,max = m_s·(1 + 5·⌊Z_P/2⌋) (O: ×21 against ×9 at cap 3), the floor margins are
+  re-evaluated (values in the Status entry of the commit), the memory structure is unchanged and the Philox genealogy ids
+  stay below 2^30. Not a clinical claim.
+- [2026-12-08, A-7(iii) histories per batch at cap 6 (prospective, before the probe)] At cap 6 the LS2 sub-accumulator
+  quantum at 300 histories per batch (2^-20) lies above the 2^-16·u precision floor for C and O (u ≈ 0.048), i.e. the
+  path-term capacity growth costs one bit; cap 5 would not recover a full bit (capacity ratio 17/21). The designed
+  remedy is applied as a run parameter: every campaign-2 unit and the cap probe run at 50 histories per batch
+  (`CAMPAIGN2_HISTORIES_PER_BATCH`; n_batches = N / 50; the rehearsal uses 2 batches of at most 50 histories, which only
+  lowers the quantum), the largest value of the sweep grid (300, 150, 100, 75, 50) at which the floor sweep passes every
+  frozen and blind case on the campaign-2 table at cap 6 and which divides every planned N (75 also passes the floor but
+  divides neither 5000 nor 10000; minimum LS2 margin 1.55). The sealed campaign-1 configuration (cap 3, 300 per batch)
+  is unchanged and verified under the cap-3 override. The path-term rule string `PATH_TERMS_RULE` is not bumped: the
+  formula is unchanged and the cap is an input read from the engine, not copied. Not a clinical claim.
+- [2026-12-08, A-7(iii) probe sharding (prospective, before the probe; review REVIEW-9d45d5344b804b7fb1597f1694c45796)]
+  At 50 histories per batch a 10 000-history probe shard would need 200 batches, whose per-batch tally arrays of a
+  full-depth case (≈ 2.2 GB) exceed the run memory budget (2^31 B); the probe therefore runs as four shards of 2 500
+  histories (50 batches each; seeds of row 13, k = 20 + i + 20·s for case index i and shard s = 0..3), all four required
+  and summed per case before the choice rule and the sizing. A CI test validates the heaviest planned configurations
+  (probe shard, main and THIN evidence shards, the largest sizing-grid N per unit as sharded by the campaign-2 plan) under
+  the engine cap 6. Not a clinical claim.
+- [2026-12-08, A-7(iii) superseded probe records] Probe shards run at a code SHA other than the aggregation HEAD (the first
+  two shards of case 1 ran at 55769e3e before a lint-only commit) are superseded: never used, never deleted, listed in
+  `cap-probe.json` under `superseded_records` with their run ids and SHAs; exactly one record at the aggregation HEAD is
+  required per (case, cap, shard). Not a clinical claim.
+
+Not a clinical claim.
+- 2026-12-08 (A-7 implemented: (i) stopping v3 + builder-4 grids, (ii) partition feasibility, (iii) cap-probe rule
+  revisions 1–3; records regenerated; NO campaign-2 run, NO probe run, A-7 NOT frozen): commits edbed470 (A-7(i);
+  sealed campaign-1 verification path CONFIRMED, see the A-7(i) note), 380c63b3 / ce52a038 / 9a5d6813 / abeb50a3
+  (A-7(iii) probe code after reviews REVIEW-23b339c8, REVIEW-d340b1b7, REVIEW-58e0021d, REVIEW-564c7efd; signed pass
+  REVIEW-5c8379fd on abeb50a3) and 7ff88e1d (A-7(ii) builder-5, table d882c587…, EVT-8 = 0 partition failures on the
+  full grid). The S3a records `evt5prime-attempt-1.json`, `evt7-attempt-1.json`, `evt4-cons6-record.json` and
+  `species-support.json` were regenerated at the clean commit abeb50a3 by their committed generators (two-step; log
+  `telemetry/test-logs/20261208T132311Z-a7-records-regen`): the EVT-4 closure-shift means and the CONS-6 redraw rates
+  moved because the synthetic fixture table is built by builder-5 (default e_max 1000 MeV/u, exact log-grid end points,
+  partition exclusion); `species-support.json` changed in the last floating-point digit only; `qual6-attempt-3.json` is
+  bound to `ion_partition.py` / `ion_xs.py` only and reproduces unchanged; the D3 / LET-3 / seal / summary / TOPAS /
+  grading records are untouched (campaign-1 evidence is sealed under its own code sha). The binding tests pass (51,
+  log `telemetry/test-logs/20261208T132311Z-a7-records-bind`). Campaign-2 readiness: `capprobe` is enabled
+  (`A7_PARTITION_FEASIBILITY_BUILDER` = builder-5); `shard`/`prof1` stay refused until the dated freeze note enters
+  `A7_FROZEN_CAP`, `A7_FROZEN_SRC_TREE`, `A7_FROZEN_PROBE_SHA256` and `A7_FROZEN_INPUTS_SHA256`. Next: the cap probe
+  on the host (19 cases, cap 6, N = 1e4, row-13 seeds k = i + 20), `capprobe-summary` as a records-only commit, the
+  freeze note, rehearsal, campaign-2 evidence. Process note: 48 files accidentally reformatted by an implementation
+  worker were restored from HEAD under operator authorization IR-20261208-053316-2171A6 (formatting-only, verified by
+  AST equality; patch preserved). Not a clinical claim.

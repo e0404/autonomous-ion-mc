@@ -286,6 +286,32 @@ def _slab_toml(
     return path
 
 
+def _z_keyed_lookup_config(tmp_path: Path) -> SimulationConfig:
+    """[2026-12-02, V3-009 S6b-1] The slab TOML with a Z-keyed lookup file (``Z=1`` expands to the
+    species the run produces: the proton)."""
+    tmp_path.mkdir(exist_ok=True)
+    cfg_dir = _copy_inputs(tmp_path)
+    doc = json.loads(LOOKUP_FILE.read_text(encoding="utf-8"))
+    doc["species"] = {"Z=1": doc["species"]["proton"]}
+    (tmp_path / "inputs" / "lookup.json").write_text(json.dumps(doc), encoding="utf-8")
+    assert cfg_dir.is_dir()
+    return load_toml_full(_slab_toml(tmp_path)).config
+
+
+def test_cfg1_z_keyed_lookup_file_expands_and_round_trips(tmp_path: Path) -> None:
+    """[2026-12-02, V3-009 S6b-1] a Z-keyed lookup file loads expanded; the manifest round trip
+    (which reloads the file) reproduces the same table and record."""
+    c = _z_keyed_lookup_config(tmp_path)
+    assert list(c.lookups[0].values) == ["proton"]
+    assert {k: list(v) for k, v in c.lookups[0].z_key_expansion.items()} == {"Z=1": ["proton"]}
+    loaded = load_toml_full(tmp_path / "cfg" / "slab.toml")
+    d = to_dict(loaded.config, manifest=loaded.manifest)
+    rebuilt = from_dict(json.loads(json.dumps(d)), manifest=loaded.manifest)
+    assert rebuilt.lookups[0].content_sha256 == c.lookups[0].content_sha256
+    assert rebuilt.lookups[0].z_key_expansion == c.lookups[0].z_key_expansion
+    loaded.manifest.verify(rebuilt)
+
+
 def _api_slab_from_files(tmp_path: Path) -> SimulationConfig:
     """The API construction equal to :func:`_slab_toml` (same files, loaded by hand)."""
     inputs = tmp_path / "inputs"
@@ -356,6 +382,7 @@ def test_cfg1_api_config_round_trip_without_manifest(name: str) -> None:
 def test_cfg1_every_field_of_every_config_dataclass_is_generated_and_round_trips(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    zk = _z_keyed_lookup_config(tmp_path / "zk")
     # the nuclear dataset check needs a cache table; its mapping is tested separately (CFG-3)
     monkeypatch.setattr(configio, "_dataset_ids", lambda *a, **k: ())
     loaded = load_toml_full(_slab_toml(tmp_path))
@@ -368,6 +395,10 @@ def test_cfg1_every_field_of_every_config_dataclass_is_generated_and_round_trips
         CUSTOM_MATERIAL_BOX,
         ALPHA_BOX,
         BEAMLET_INFLUENCE,  # V3-007 S1: BeamletSet, Beamlet, InfluenceOptions
+        zk,  # [2026-12-02, V3-009 S6b-1] LookupTable.z_key_expansion (derived from a Z-keyed file)
+        dataclasses.replace(  # [2026-12-05, V3-009 S7a] the diagnostic nuclear_control field
+            ALPHA_BOX, physics=dataclasses.replace(ALPHA_BOX.physics, nuclear_control="zero_widths")
+        ),
     ]
     expected_classes = {
         "SimulationConfig",

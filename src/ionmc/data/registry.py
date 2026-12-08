@@ -17,6 +17,7 @@ from dataclasses import dataclass
 
 ROLES = ("construction", "calibration", "evaluation", "exploratory")
 
+_NTRS_LICENSE = "NASA NTRS GOV_PUBLIC_USE_PERMITTED (API metadata)"
 _ENDF_LICENSE = "No licence text; free public download from the NNDC (BNL)"
 _EXFOR_LICENSE = "CC BY 4.0 (EXFOR, IAEA Nuclear Data Section)"
 _EXFOR_CITATION = (
@@ -206,6 +207,145 @@ DATASETS: dict[str, Dataset] = {
                 "with `ionmc data import`."
             ),
             role="exploratory",
+        ),
+        Dataset(
+            id="iaea-charge-radii-2024",
+            version=(
+                "IAEA NDS nuclear charge radii table (charge_radii.csv, last-modified 2024-02-21)"
+            ),
+            url="https://www-nds.iaea.org/radii/charge_radii.csv",
+            method="GET",
+            post_body=None,
+            sha256="683d028dae93235376ddf7a345f736561ee7c0dba070091912c034bdf740eee6",
+            bytes=28869,
+            license="Licence text not read (UNVERIFIABLE); free public download from the IAEA NDS",
+            citation=(
+                "I. Angeli, K.P. Marinova, At. Data Nucl. Data Tables 99 (2013) 69 (table and "
+                "later updates, IAEA NDS)"
+            ),
+            parser="charge_radii_csv",
+            description=(
+                "rms nuclear charge radii for the Tripathi r_i = 1.29 r_rms (P-RAD; decision 0047)."
+            ),
+            role="construction",
+        ),
+        Dataset(
+            id="exfor-o1044",
+            version="EXFOR master entry O1044",
+            url="https://www-nds.iaea.org/nrdc/exfor-master/entry/o/o1044.txt",
+            method="GET",
+            post_body=None,
+            sha256="7e94d5a449e7eaebdfefdb355b2be3bbffef0c6490ee5e551eeb1e86671bf373",
+            bytes=12150,
+            license=_EXFOR_LICENSE,
+            citation=_EXFOR_CITATION.format(
+                experiment="Golovchenko et al., Phys. Rev. C 66 (2002) 014609", entry="O1044"
+            ),
+            parser="exfor",
+            description=(
+                "12C fragment-production cross sections on water (calibration, decision 0047)."
+            ),
+            role="calibration",
+        ),
+        Dataset(
+            id="exfor-o2435",
+            version="EXFOR master entry O2435",
+            url="https://www-nds.iaea.org/nrdc/exfor-master/entry/o/o2435.txt",
+            method="GET",
+            post_body=None,
+            sha256="bc6580e87fa7ad2a5e218009f6b390c4724f2d4aa611ee49ff8d2f820d33c501",
+            bytes=7209,
+            license=_EXFOR_LICENSE,
+            citation=_EXFOR_CITATION.format(
+                experiment="Horst et al., Phys. Rev. C 96 (2017) 024624", entry="O2435"
+            ),
+            parser="exfor",
+            description="4He + 12C cross sections (calibration cross-check, decision 0047).",
+            role="calibration",
+        ),
+        Dataset(
+            id="exfor-o2441",
+            version="EXFOR master entry O2441",
+            url="https://www-nds.iaea.org/nrdc/exfor-master/entry/o/o2441.txt",
+            method="GET",
+            post_body=None,
+            sha256="44b31396da342eb5c3575c106fd1604c2dd7338327706e24d33caf037be62b06",
+            bytes=28836,
+            license=_EXFOR_LICENSE,
+            citation=_EXFOR_CITATION.format(
+                experiment="Horst et al., Phys. Rev. C 99 (2019) 014603", entry="O2441"
+            ),
+            parser="exfor",
+            description="4He on C, H, Si, O cross sections (calibration, decision 0047).",
+            role="calibration",
+        ),
+        Dataset(
+            id="tripathi-tp3621",
+            version="NASA/TP-3621 (1997), NTRS 19970011098",
+            url="https://ntrs.nasa.gov/api/citations/19970011098/downloads/19970011098.pdf",
+            method="GET",
+            post_body=None,
+            sha256="870b7012c754b4155cce8e3e284c80838bd4fa7a65394b66619351a85c9e88a4",
+            bytes=627072,
+            license=_NTRS_LICENSE,
+            citation=(
+                "R.K. Tripathi, F.A. Cucinotta, J.W. Wilson, NASA TP-3621 (1997), universal "
+                "parameterization of absorption cross sections"
+            ),
+            parser="reference_pdf",
+            description=(
+                "Tripathi universal sigma_R equations (read from page images); construction source."
+            ),
+            role="construction",
+        ),
+        Dataset(
+            id="tripathi-tp1999-209726",
+            version="NASA/TP-1999-209726, NTRS 20000004258",
+            url="https://ntrs.nasa.gov/api/citations/20000004258/downloads/20000004258.pdf",
+            method="GET",
+            post_body=None,
+            sha256="033c6414848609e3717e50a83714c9175c3893cf9699f4423dc87757924582a8",
+            bytes=520218,
+            license=_NTRS_LICENSE,
+            citation=(
+                "R.K. Tripathi, F.A. Cucinotta, J.W. Wilson, NASA TP-1999-209726, universal "
+                "parameterization of absorption cross sections - light systems"
+            ),
+            parser="reference_pdf",
+            description=(
+                "Tripathi light-system sigma_R equations and Tables 1-2; construction source."
+            ),
+            role="construction",
+        ),
+        Dataset(
+            id="nucfrg2-tp3533",
+            version="NASA/TP-3533 (1995), NTRS 19960003438",
+            url="https://ntrs.nasa.gov/api/citations/19960003438/downloads/19960003438.pdf",
+            method="GET",
+            post_body=None,
+            sha256="b92c992112ee72f9ad41ca3a2a89b6527bd9fc55d00ab6ad92ba61af95d99e49",
+            bytes=615422,
+            license=_NTRS_LICENSE,
+            citation="NASA TP-3533 (1995), NUCFRG2 semiempirical nuclear fragmentation model",
+            parser="reference_pdf",
+            description="NUCFRG2 abrasion-ablation partition rule; construction source.",
+            role="construction",
+        ),
+        Dataset(
+            id="toshito-2007-arxiv",
+            version="Toshito et al., arXiv:nucl-ex/0703043",
+            url="https://arxiv.org/pdf/nucl-ex/0703043",
+            method="GET",
+            post_body=None,
+            sha256="6433902a4b4f5fd11b2f952203200b570f15638646cb120b497a80d6ee375ded",
+            bytes=829158,
+            license="arXiv preprint; licence text not read (UNVERIFIABLE)",
+            citation="T. Toshito et al., Phys. Rev. C 75 (2007) 054606",
+            parser="reference_pdf",
+            description=(
+                "12C fragment-production cross sections on water (Table III); calibration source."
+            ),
+            role="calibration",
         ),
     )
 }

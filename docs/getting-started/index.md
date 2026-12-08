@@ -12,7 +12,8 @@ Python reference backend and the Warp CPU and CUDA backends. `ionmc.capabilities
 supported species with their energy domains, cutoff rule, nuclear support, multiple-scattering
 mapping, Lindhard-Sorensen option default and producible tallies. Protons are the default
 example below; ion sources (z >= 2) use the same API (`PencilBeamSource(ALPHA, ...)`), electromagnetic
-interactions only (no nuclear interactions, fragments or secondary ions).
+interactions by default; `nuclear=True` for an ion source is the python-backend ion + nuclear model (fragments and
+secondary ions, schema 1.2).
 
 ## Installation
 
@@ -94,9 +95,20 @@ print(result.valid, dose.dose_gy.shape, result.energy_balance.relative_residual)
 
 `result.grid("dose")` holds the mean energy and dose per primary (`energy_mev`, `dose_gy`), their
 standard errors and the defined-value mask; `result.energy_balance` and `result.counters` report
-where the energy went and whether any transport limit was hit (a nonzero counter raises
-`TransportLimitError`). `nuclear` has no default and `nuclear=True` is rejected until nuclear
-interactions are implemented. See [transport engine](../architecture/transport.md) and
+where the energy went and whether any transport limit was hit. A nonzero hard-limit counter
+(`step_truncation`, `stall`, `straggling_rejection`, `genealogy_overflow`, `queue_overflow`,
+`source_energy_out_of_range`, `energy_inversion`, `accumulator_overflow`, `scoring_pieces_overflow`, the nuclear
+conditional counters, `mcs_mapping_failure`, and the channel counters `lookup_out_of_domain` and
+`path_bound_exceeded`) invalidates the result and raises `TransportLimitError` unless `allow_invalid_result` is set.
+The ion + nuclear counters `generation_cap_overflow`, `fragment_above_domain`, `secondary_proton_above_250`,
+`partition_failure` and `fragment_untabulated` never raise and never invalidate a result; `mcs_table_bracket_miss` is
+likewise report-only. In the LV tier `counters_summary()` (row CONS-5) bounds the count fractions of exactly
+`generation_cap_overflow`, `fragment_above_domain`, `fragment_untabulated` and `partition_failure`, bounds the
+`fragment_above_domain_energy` fraction, and requires `queue_overflow` and `genealogy_overflow` to be zero.
+`secondary_proton_above_250` is counted and reported with no frozen bound, and `mcs_table_bracket_miss` is outside
+CONS-5. `nuclear` has
+no default; `nuclear=True` is supported on the python backend for protons (decision 0041) and for ions
+(V3-009, decision 0047) and is refused on a Warp backend. See [transport engine](../architecture/transport.md) and
 [EM transport](../physics/em-transport.md).
 
 ## Configuration files, results and the workflow

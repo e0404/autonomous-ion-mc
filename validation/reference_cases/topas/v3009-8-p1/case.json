@@ -1,0 +1,35 @@
+{
+  "input": "input.txt",
+  "physics": [
+    "Geant4_Modular (OpenTOPAS 4.3 / Geant4 11.4.2), FULL, byte-identical to the V3-008 FULL bundles: sv:Ph/Default/Modules = 7 g4em-standard_opt4, g4h-phy_QGSP_BIC_HP, g4decay, g4h-elastic_HP, g4stopping, g4ion-QMD, g4radioactivedecay"
+  ],
+  "source": "alpha (He 180 MeV/u, Z = 2, A = 4), BeamEnergy 720 MeV total kinetic energy, sigma_E 0.5 % (BeamEnergySpread 0.5 %), Gaussian lateral sigma 3 mm per axis, no divergence, from z = -5 mm along +z",
+  "geometry": "G4_WATER box 100 x 100 x 400 mm (x,y centred on the beam axis; z from 0 to 400 mm) in a G4_Galactic world 400 x 400 x 1200 mm",
+  "materials": "G4_WATER (Geant4 NIST material, I=78 eV, density 1.0 g/cm3); G4_Galactic world",
+  "cuts": "CutForAllParticles = 0.05 mm; CutForElectron = 0.05 mm (P-CUT outcome: IDD-type bundles revert from 1 km to 0.05 mm, plan B.7); EMRangeMax = 10 GeV; Ts/MaxStepNumber = 1e7",
+  "histories": 5000,
+  "seeds": [
+    20907108
+  ],
+  "scorers": [
+    "IDD: EnergyDeposit (MeV, run total), 1x1x400 bins (1 mm; full 100x100 mm cross section); Report Sum",
+    "FluZ1: Fluence (mm-2, run total), 1x1x200 bins (2 mm), all generations, atomic number 1; Report Sum",
+    "FluZ2: Fluence (mm-2, run total), 1x1x200 bins (2 mm), all generations, atomic number 2; Report Sum",
+    "FluPrimZ2: as FluZ2 with OnlyIncludeParticlesOfGeneration = Primary (diagnostic); Report Sum",
+    "LatZ1: Fluence (mm-2, run total), 20x20x200 bins (5 mm x 5 mm x 2 mm), all generations, atomic number 1; OutputType Binary; Report Sum",
+    "LatZ2: Fluence (mm-2, run total), 20x20x200 bins (5 mm x 5 mm x 2 mm), all generations, atomic number 2; OutputType Binary; Report Sum"
+  ],
+  "units": "CSV: TOPAS run totals; EnergyDeposit in MeV per bin (divide by histories: MeV per primary per bin); Fluence = step length / bin volume in mm-2 (divide by histories: per primary per mm2; no further volume division). Binary lateral files: x-fastest float64, Sum. Bins 0-based, z from the entrance face, x,y centred on the beam axis",
+  "rationale": "V3-009 plan (validation/plans/v3-009-acceptance.md B.3/B.7/C): reference side of the V3-009 rows, case 8 (He 180 MeV/u), part 1 of 4 (N_T = 4 x 5000); not run before the reviewed seal; outputs not materialized before the ionmc samples are sealed",
+  "expected_outputs": [
+    "idd_edep.csv",
+    "flu_z1.csv",
+    "flu_z2.csv",
+    "flu_prim_z2.csv",
+    "lat_z1.bin",
+    "lat_z1.binheader",
+    "lat_z2.bin",
+    "lat_z2.binheader"
+  ],
+  "arguments": []
+}

@@ -215,8 +215,10 @@ def _missing_key(d: dict[str, Any]) -> None:
 
 
 # V3-006 OUT-4 unknown-version control moved "1.1" -> "1.2" (dated note in plan v3-006; V3-007 S5)
+# and "1.2" -> "1.3" (V3-009 S5a: 1.2 is now the written version; plan v3-009 REG-3; dated note in
+# plan v3-006/v3-007)
 def _v12(d: dict[str, Any]) -> None:
-    d["schema_version"] = "1.2"
+    d["schema_version"] = "1.3"
 
 
 def _v20(d: dict[str, Any]) -> None:

@@ -44,7 +44,7 @@ from ionmc.config import (
 )
 from ionmc.environment import describe_environment
 from ionmc.errors import TransportLimitError, UnsupportedCombinationError
-from ionmc.influence import InfluenceMatrix
+from ionmc.influence import InfluenceMatrix, SpeciesInfluence
 from ionmc.lookup import AXES as LOOKUP_AXES
 from ionmc.lookup import AXIS_SPACINGS as LOOKUP_AXIS_SPACINGS
 from ionmc.physics.exact_omega import (
@@ -79,10 +79,14 @@ from ionmc.transport.channels import (
     MAX_PARTICLES,
     MAX_SPECTRUM_BINS,
     PIECE_COUNT_NAME,
+    recombined_sums,
 )
 from ionmc.transport.run import run_range, run_transport
+from ionmc.transport.species_raw import SpeciesBeamletRaw
 from ionmc.transport.tally import (
+    ION_NUCLEAR_TALLY_NAMES,
     NUCLEAR_TALLY_NAMES,
+    QUANTUM_MEV,
     BeamletAccumulation,
     BeamletBalance,
     BeamletRaw,
@@ -166,6 +170,45 @@ class IonTransportCounters(TransportCounters):
             "mcs_mapping_failure": self.mcs_mapping_failure,
             "mcs_table_bracket_miss": self.mcs_table_bracket_miss,
         }
+
+
+@dataclass(frozen=True)
+class IonNuclearTransportCounters(TransportCounters):
+    """The counters of an ion + nuclear run (decision 0047 section 9): every block in the order
+    ``COUNTER_NAMES``, ion, nuclear, ion + nuclear.  ``generation_cap_overflow``,
+    ``fragment_above_domain``, ``secondary_proton_above_250`` and ``partition_failure`` and the
+    diagnostic ``mcs_table_bracket_miss`` are reported, they do not invalidate a result (the
+    evidence-run thresholds of section 6 are applied by the grading script); every other counter
+    does."""
+
+    mcs_mapping_failure: int = 0
+    mcs_table_bracket_miss: int = 0
+    majorant_violation: int = 0
+    nuclear_rejection_limit: int = 0
+    nuclear_conservation: int = 0
+    generation_cap_overflow: int = 0
+    fragment_above_domain: int = 0
+    secondary_proton_above_250: int = 0
+    partition_failure: int = 0
+    fragment_untabulated: int = 0
+    partition_lambda_fallback: int = 0
+
+    _REPORT_ONLY = (
+        "mcs_table_bracket_miss",
+        "generation_cap_overflow",
+        "fragment_above_domain",
+        "secondary_proton_above_250",
+        "partition_failure",
+        "fragment_untabulated",
+        "partition_lambda_fallback",
+    )
+
+    @property
+    def any_nonzero(self) -> bool:
+        return any(v for k, v in self.as_dict().items() if k not in self._REPORT_ONLY)
+
+    def as_dict(self) -> dict[str, int]:
+        return {f.name: int(getattr(self, f.name)) for f in dataclasses.fields(self)}
 
 
 @dataclass(frozen=True)
@@ -253,12 +296,17 @@ class EnergyBalance:
         )
 
 
+ION_FRAGMENT_ABOVE_DOMAIN = "fragment_above_domain_energy"
+
+
 @dataclass(frozen=True)
 class NuclearEnergyBalance(EnergyBalance):
     """Energy balance of a ``nuclear=True`` run (decision 0041 section 5, amended 2026-10-07):
     ``initial = step_deposit + cutoff + nuclear_local + escaped + nuclear_escaped_neutron +
     nuclear_escaped_gamma + nuclear_binding + nuclear_imbalance + truncated + unaccounted`` and,
     for every grid, ``in_grid + quantization + outside = step_deposit + cutoff + nuclear_local``.
+    An ion + nuclear run also carries the additive destination ``fragment_above_domain_energy``
+    (0047 section 9) in ``nuclear_mev``.
     ``nuclear_mev`` holds the six ``NUCLEAR_TALLY_NAMES`` (``nuclear_alpha_local`` is the alpha
     part of ``nuclear_local``, not a separate destination; ``nuclear_binding`` and
     ``nuclear_imbalance`` are signed)."""
@@ -274,6 +322,7 @@ class NuclearEnergyBalance(EnergyBalance):
             + n["nuclear_escaped_gamma"]
             + n["nuclear_binding"]
             + n["nuclear_imbalance"]
+            + n.get(ION_FRAGMENT_ABOVE_DOMAIN, 0.0)  # additive, ion + nuclear runs (0047 sec. 9)
         )
 
     @property
@@ -311,6 +360,12 @@ class GridResult:
     low_batch_count: bool
     batch_energy_mev: NDArray[np.float64]
     valid: bool
+    species_energy_mev: NDArray[np.float64] | None = None
+    """Ion + nuclear runs (0047 rule E): mean deposited energy per primary of every species slice,
+    shape ``(nx, ny, nz, 16)``, last axis ``2 (Z - 1) + (0 primary | 1 secondary)``; the sum over
+    the axis is ``energy_mev`` (to rounding). None for every other run."""
+    species_dose_gy: NDArray[np.float64] | None = None
+    """Dose of every species slice, shape of ``species_energy_mev`` (NaN where the mass is 0)."""
     quantities: Mapping[str, QuantityResult] = field(default_factory=lambda: MappingProxyType({}))
 
 
@@ -347,6 +402,9 @@ class Result:
     beamlet_raw: BeamletRaw | None = None
     """Raw per-beamlet balances and influence accumulators of a beamlet run (V3-007 S2; python
     backend; the CSC conversion and persistence are S4/S5), else None."""
+    ion_nuclear_tallies: Mapping[str, float] = field(default_factory=dict)
+    """The ``ION_NUCLEAR_TALLY_NAMES`` totals (MeV) of an ion + nuclear run (0047 section 9;
+    persisted by schema 1.2), empty otherwise."""
 
     def channel_batches(self, index: int) -> NDArray[np.int64]:
         """Integer per-batch accumulators ``[B, size]`` of channel ``index`` of the compiled plan
@@ -355,6 +413,11 @@ class Result:
         if plan is None or self.channel_raw is None:
             raise KeyError("this result has no scoring channels")
         c = plan.channels[index]
+        if c.recombined_from:
+            raise KeyError(
+                f"channel {index} is the exact recombination of the sub-accumulators "
+                f"{list(c.recombined_from)} (no integer accumulator of its own)"
+            )
         out: NDArray[np.int64] = self.channel_raw.acc[:, c.offset : c.offset + c.size].copy()
         return out
 
@@ -396,7 +459,7 @@ def _tally_capabilities(nuclear: bool = False) -> dict[str, Any]:
         "producible_by_source": {
             proj.name: [
                 {"species": n, "generation": g}
-                for n, g in sorted(producible(proj, nuclear=nuclear and proj.z == 1))
+                for n, g in sorted(producible(proj, nuclear=nuclear))
             ]
             for proj in (PROTON, *ION_PROJECTILES)
         },
@@ -453,22 +516,66 @@ def _tally_capabilities(nuclear: bool = False) -> dict[str, Any]:
 E_CUT_DEUTERON_DEFAULT_MEV = 4.0  # PhysicsOptions.e_cut_deuteron_mev (checked by a test)
 
 
+def _ion_nuclear_capabilities() -> dict[str, Any]:
+    """The ion-source counterpart of the proton nuclear fields (decision 0047); every value is
+    read from the constant the validation or the engine reads it from."""
+    from ionmc.config import PhysicsOptions
+    from ionmc.nuclear.ion_build import BUILDER_VERSION, SCHEMA
+    from ionmc.physics.stopping_models import BETHE_V3_ID
+    from ionmc.transport.ion_path_terms import PATH_TERMS_RULE, generation_cap
+    from ionmc.transport.run import CONS5_BOUNDS, CONS5_EXACT_ZERO
+
+    return {
+        "sources": [p.name for p in ION_PROJECTILES],
+        "table_family": "nuclear-ion",
+        "table": "derived nuclear-ion table by id (NuclearIonTable: loaded, re-hashed, "
+        "source pins and qualification checked)",
+        "table_builder": BUILDER_VERSION,
+        "table_schema": SCHEMA,
+        "stopping_model_required": BETHE_V3_ID,
+        "stopping_model_rule": "ion-nuclear-v3-default (decision 0047 section 7, A-7)",
+        "generation_cap": generation_cap(),
+        "max_particles_per_history": MAX_PARTICLES,
+        "path_terms_rule": PATH_TERMS_RULE,
+        "capacity": "per-species path terms and the exothermic energy bound follow decision "
+        "0047 (rule 'path_terms_rule'); MAX_PARTICLES bounds the particles of one history",
+        "cutoff_rule": "e_cut_ion_mev_per_u x A per transported species (a secondary proton "
+        "therefore uses e_cut_ion_mev_per_u x 1)",
+        "cutoff_mev_per_u_default": PhysicsOptions.__dataclass_fields__[
+            "e_cut_ion_mev_per_u"
+        ].default,
+        "e_cut_mev_applies": "proton sources only; refused for an ion source unless default",
+        "cons5_bounds": dict(CONS5_BOUNDS),
+        "cons5_exact_zero": list(CONS5_EXACT_ZERO),
+        "cons5_reference": "row CONS-5 (validation plan v3-009; decision 0047 sections 5, 6, 9)",
+    }
+
+
 def _nuclear_capabilities() -> dict[str, Any]:
     """The ``nuclear`` section of the capability report (only with ``nuclear=True``)."""
     pairs = sorted(producible(PROTON, nuclear=True))
+    by_source = {
+        proj.name: sorted(n for n, g in producible(proj, nuclear=True) if g == "secondary")
+        for proj in (PROTON, *ION_PROJECTILES)
+    }  # [2026-12-01, V3-009 S6a fix 2] source-aware: the fragments of an ion source included
     return {
         "backends": ["python"],
         "warp_backends": "not before V3-005B (rejected before transport)",
-        "source": "proton only; E0 + 6 sigma_E <= 250 MeV",
+        "source": "proton (E0 + 6 sigma_E <= 250 MeV) and, for ions, the ion + nuclear model "
+        "(python, bethe-ionmc-v3, decision 0047); 'producible' and 'secondaries' are the proton "
+        "scope, 'secondaries_by_source' the matrix of every source",
         "stopping": "analytic Bethe (deuteron table needed); 'nist-star' is rejected",
         "table": "derived nuclear-proton table by id (loaded, re-hashed, source pins checked)",
         "elements": "every element of every material needs an evaluated or surrogate entry",
         "producible": [{"species": n, "generation": g} for n, g in pairs],
         "secondaries": ["proton", "deuteron"],
+        "secondaries_by_source": by_source,
         "local_deposit": "nuclear_local (alpha, residual recoil; generation = parent + 1)",
         "deuteron_cutoff_mev_default": E_CUT_DEUTERON_DEFAULT_MEV,
         "max_particles_per_history": MAX_PARTICLES,
         "capacity": "B_L and the E bound follow decision 0041 section 5 (amended 2026-10-08)",
+        "scope_of_the_fields_above": "proton source only (decision 0041); ion sources: see 'ion'",
+        "ion": _ion_nuclear_capabilities(),
     }
 
 
@@ -500,14 +607,80 @@ def _proton_energy_domain() -> dict[str, Any]:
     }
 
 
+def _source_tallies(pairs: list[tuple[str, str]], ion: bool, nuclear: bool) -> dict[str, Any]:
+    """Per-source tally capability of a mode ([2026-12-01, V3-009 S6a fix 1]): for an ion source
+    with ``nuclear=True`` the accepted quantities are ``config.ION_NUCLEAR_TALLY_QUANTITIES`` (what
+    ``validate`` enforces and the CAP-1 sweep checks) and the others are listed as refused with the
+    contract rule; every other mode accepts every quantity."""
+    from ionmc.config import ION_NUCLEAR_TALLY_QUANTITIES
+    from ionmc.contract import run_combination_status
+
+    accepted = [
+        q for q in TALLY_QUANTITIES if not (ion and nuclear) or q in ION_NUCLEAR_TALLY_QUANTITIES
+    ]
+    entry: dict[str, Any] = {
+        "producible": [{"species": n, "generation": g} for n, g in pairs],
+        "quantities": accepted,
+        "note": (
+            "primary generation of the source species only; other species and "
+            "generation 'secondary' fail closed"
+            if not nuclear
+            else "primary and nuclear secondaries (protons, deuterons, nuclear_local)"
+            if not ion
+            else "primary and nuclear secondaries (every transported species, "
+            "species_transported == producible())"
+        ),
+    }
+    if ion and nuclear:
+        rule = run_combination_status(
+            "python", "float64", True, True, False, 1, ION_PROJECTILES[0], True
+        )[1]
+        entry["refused_quantities"] = {q: rule for q in TALLY_QUANTITIES if q not in accepted}
+        entry["conditional"] = {  # [2026-12-02, V3-009 S6b] documented open finding
+            "rule": "let-quantum-floor",
+            "quantities": [q for q in accepted if q.startswith(("let_", "lookup_"))],
+            "note": _let_floor_note(),
+        }
+    return entry
+
+
+LET_FLOOR_FROZEN_CASES: tuple[tuple[str, tuple[float, ...]], ...] = (
+    ("alpha", (120.0, 180.0, 220.0)),
+    ("carbon12", (200.0, 300.0, 400.0)),
+    ("oxygen16", (150.0, 250.0, 300.0, 400.0)),
+)
+"""The ten frozen V3-009 cases (projectile, MeV/u) that pass the ``let-quantum-floor`` rule at
+``LET_FLOOR_FROZEN_N`` histories in ``LET_FLOOR_FROZEN_B`` batches with the host-built table
+``LET_FLOOR_FROZEN_TABLE`` (since S6b-2: per-species LS2 sub-accumulators and the v2 energy
+bound; plan v3-009 and decision 0047 limitation 14).  The report's note is built from these."""
+LET_FLOOR_FROZEN_N, LET_FLOOR_FROZEN_B = 3000, 10
+LET_FLOOR_FROZEN_TABLE = (
+    "d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095"  # A-7 (campaign 1: ca653279)
+)
+
+
+def _let_floor_note() -> str:
+    cases = "; ".join(
+        f"{name} " + "/".join(f"{e:g}" for e in energies)
+        for name, energies in LET_FLOOR_FROZEN_CASES
+    )
+    return (
+        "LET and lookup tallies are refused when the LS/LS2/FE quantum exceeds the precision "
+        "floor (rule let-quantum-floor, evaluated by validate for every configuration); all "
+        f"{sum(len(e) for _, e in LET_FLOOR_FROZEN_CASES)} frozen cases ({cases} MeV/u at "
+        f"N = {LET_FLOOR_FROZEN_N}, B = {LET_FLOOR_FROZEN_B}, table "
+        f"{LET_FLOOR_FROZEN_TABLE[:8]}) pass it; other configurations that would overflow "
+        "the floor are still refused"
+    )
+
+
 def _species_capabilities(nuclear: bool = False) -> dict[str, Any]:
     """Per-species capability matrix, derived from the objects that enforce it
     (``ION_PROJECTILES``, ``ION_DOMAIN_MEV_PER_U``, ``producible``, ``validate``)."""
     out: dict[str, Any] = {}
-    channel_quantities = list(TALLY_QUANTITIES)
     for proj in (PROTON, *ION_PROJECTILES):
         ion = proj.z >= 2
-        pairs = sorted(producible(proj, nuclear=nuclear and not ion))
+        pairs = sorted(producible(proj, nuclear=nuclear))  # ion + nuclear: fragments included
         entry: dict[str, Any] = {
             "symbol": proj.symbol,
             "z": proj.z,
@@ -518,7 +691,13 @@ def _species_capabilities(nuclear: bool = False) -> dict[str, Any]:
                     "unit": "MeV/u",
                     "min": ION_DOMAIN_MEV_PER_U[proj.name][0],
                     "max": ION_DOMAIN_MEV_PER_U[proj.name][1],
-                    "rule": "min <= E0/A and (E0 + 6 sigma_E)/A <= max (decision 0043 section 5)",
+                    "rule": (
+                        "min <= (E0 - 6 sigma_E)/A and E0/A <= max and (E0 + 6 sigma_E)/A <= max "
+                        "(the whole interval E0 +- 6 sigma_E lies inside [min, max]; ion + "
+                        "nuclear, decision 0043 section 5, V3-009)"
+                        if nuclear
+                        else "min <= E0/A and (E0 + 6 sigma_E)/A <= max (decision 0043 section 5)"
+                    ),
                 }
                 if ion
                 else _proton_energy_domain()
@@ -533,8 +712,15 @@ def _species_capabilities(nuclear: bool = False) -> dict[str, Any]:
                 else {"rule": "e_cut_mev (total MeV)", "e_cut_mev_default": 2.0}
             ),
             "nuclear": (
-                "not supported (z >= 2: nuclear=True fails closed; nuclear interactions, "
-                "fragments and secondary ions are V3-009)"
+                "supported on the python backend with nuclear=True and stopping_model "
+                "'bethe-ionmc-v3' (V3-009: exclusive ion event model, fragment transport; "
+                "water = evidence candidate, other H/C/N/O/P/Ca compositions theory-only; Z = 1 "
+                "secondaries are EM-only and the omitted-interaction estimate M is a diagnostic; "
+                "pencil tallies supported (dose, fluence, species fluence); LET/lookup S6b; "
+                "influence as 16 species slices + composite (S5b; "
+                "species dose slices are always scored); persisted: true (schema 1.2); "
+                "transported species = the producible() set: the primary and every registry "
+                "species with Z <= Z_P and A <= A_P)"
                 if ion
                 else "supported on the python backend with nuclear=True (proton source only)"
             ),
@@ -593,62 +779,68 @@ def _species_capabilities(nuclear: bool = False) -> dict[str, Any]:
                 if ion
                 else "tabulated (Bethe, NIST PSTAR) or analytic"
             ),
-            "tallies": {
-                "producible": [{"species": n, "generation": g} for n, g in pairs],
-                "quantities": channel_quantities,
-                "note": (
-                    "primary generation of the source species only; other species and "
-                    "generation 'secondary' fail closed"
-                    if not nuclear or ion
-                    else "primary and nuclear secondaries (protons, deuterons, nuclear_local)"
-                ),
-            },
+            "tallies": _source_tallies(pairs, ion=ion, nuclear=nuclear),
         }
         out[proj.name] = entry
     return out
 
 
-def _species_roles(nuclear: bool = False) -> dict[str, list[str]]:
+def _species_roles(nuclear: bool = False) -> dict[str, Any]:
     """The species by role (derived from ``ION_PROJECTILES``, ``producible`` and the registry):
-    ``source`` the primary source species; ``producible_secondary`` the transported species that
-    a source of the report's mode can produce as secondaries (generation >= 1; with
-    ``nuclear=True`` the nuclear secondaries of a proton source); ``producible_pseudo`` the
-    pseudo-species (local deposits, not transported) that can be produced."""
+    ``source`` the primary source species; ``producible_secondary`` the species with a projectile
+    that a source of the report's mode can produce as secondaries (generation 'secondary'; with
+    ``nuclear=True`` the nuclear secondaries of a proton source and the fragment nuclides of an ion
+    source: they are transported in that mode although the static ``Species.transported`` flag is
+    False); ``producible_pseudo`` the pseudo-species (no projectile: local deposits) that can be
+    produced; ``secondary_by_source`` the per-source secondary list [2026-12-01, V3-009 S6a fix 2].
+    """
     sources = [PROTON, *ION_PROJECTILES]
-    secondary: set[str] = set()
-    for proj in sources:
-        secondary |= {
-            n for n, g in producible(proj, nuclear=nuclear and proj.z == 1) if g == "secondary"
-        }
-    transported = {sp.name for sp in REGISTRY if sp.transported}
+    per = {
+        proj.name: {n for n, g in producible(proj, nuclear=nuclear) if g == "secondary"}
+        for proj in sources
+    }
+    secondary = set().union(*per.values())
     return {
         "source": [p.name for p in sources],
-        "producible_secondary": [sp.name for sp in REGISTRY if sp.name in secondary & transported],
-        "producible_pseudo": [
-            sp.name for sp in REGISTRY if sp.name in secondary and sp.name not in transported
+        "producible_secondary": [
+            sp.name for sp in REGISTRY if sp.name in secondary and sp.projectile is not None
         ],
+        "producible_pseudo": [
+            sp.name for sp in REGISTRY if sp.name in secondary and sp.projectile is None
+        ],
+        "secondary_by_source": {
+            n: [sp.name for sp in REGISTRY if sp.name in v and sp.projectile is not None]
+            for n, v in per.items()
+        },
     }
 
 
 def _unsupported_species(nuclear: bool = False) -> list[dict[str, str]]:
-    """Registry species with a transport path that are not supported as a primary source, with
-    their status as a producible secondary in the report's mode (``nuclear``): a species that a
-    proton source produces with ``nuclear=True`` (deuteron) is reported as producible there."""
+    """Registry species with a projectile that are not supported as a primary source, with their
+    status as a producible secondary in the report's mode (``nuclear``), derived from the
+    per-source matrix of ``_species_roles`` (deuteron from a proton source, the fragment nuclides
+    from the ion sources)."""
     supported = {PROTON.name, *(p.name for p in ION_PROJECTILES)}
-    secondary = set(_species_roles(nuclear)["producible_secondary"])
-    return [
-        {
-            "species": s.name,
-            "as_source": "not supported (fails closed)",
-            "as_secondary": (
-                "producible (nuclear secondary of a proton source, nuclear=True, decision 0041)"
-                if s.name in secondary
-                else "not producible (a request fails closed)"
-            ),
-        }
-        for s in REGISTRY
-        if s.transported and s.name not in supported
-    ]
+    by_source = _species_roles(nuclear)["secondary_by_source"]
+    out = []
+    for s in REGISTRY:
+        if s.projectile is None or s.name in supported:
+            continue
+        srcs = [n for n, v in by_source.items() if s.name in v]
+        out.append(
+            {
+                "species": s.name,
+                "as_source": "not supported (fails closed)",
+                "as_secondary": (
+                    "producible (nuclear secondary of "
+                    + ", ".join(srcs)
+                    + " sources, nuclear=True, decisions 0041/0047)"
+                    if srcs
+                    else "not producible (a request fails closed)"
+                ),
+            }
+        )
+    return out
 
 
 def capabilities(nuclear: bool = False) -> dict[str, Any]:
@@ -828,6 +1020,7 @@ class ColumnSet:
     influence: InfluenceMatrix
     balances: tuple[BeamletBalance, ...]
     counters: TransportCounters
+    species: SpeciesInfluence | None = None  # ion + nuclear: the 16 slice columns (CAP-10b)
 
 
 class Simulation:
@@ -838,6 +1031,8 @@ class Simulation:
         t0 = time.perf_counter()
         self.config = config
         self.effective: EffectiveConfig = validate(config)
+        if not self.effective.runnable:  # defensive: validate() is called with purpose="run" here
+            raise RuntimeError("an effective configuration with runnable=False cannot be run")
         self._validated_config = config  # the object validate() saw (reassignment guard)
         # requested -> effective reconciliation (decision 0045 section 4): raises before transport;
         # kept here (not a Result field); results.save recomputes it from the persisted blocks
@@ -913,15 +1108,23 @@ class Simulation:
         offs = bs.offsets()
         accs: list[BeamletAccumulation] = []
         bals: list[BeamletBalance] = []
+        sp_accs: list[list[BeamletAccumulation]] = []
         for k, j in enumerate(ids):
             part = run_range(eff, int(offs[j]), int(offs[j + 1]), self._device_context)
             raw = part.beamlets
             assert raw is not None and len(raw.accumulations) == 1 and len(raw.balances) == 1
             bals.append(raw.balances[0])
             accs.append(dataclasses.replace(raw.accumulations[0], beamlet_id=k))  # column k
+            if isinstance(raw, SpeciesBeamletRaw):  # ion + nuclear: the 16 slice columns as well
+                if not sp_accs:
+                    sp_accs = [[] for _ in raw.species_accumulations]
+                for sl, per in zip(sp_accs, raw.species_accumulations, strict=True):
+                    sl.append(dataclasses.replace(per[0], beamlet_id=k))
         total = {k: sum(b.counters[k] for b in bals) for k in bals[0].counters}
         counters: TransportCounters
-        if eff.nuclear is not None:
+        if eff.ion_nuclear is not None:
+            counters = IonNuclearTransportCounters(**total)
+        elif eff.nuclear is not None:
             counters = NuclearTransportCounters(**total)
         elif eff.is_ion:
             counters = IonTransportCounters(**total)
@@ -933,17 +1136,24 @@ class Simulation:
                 f"transport limits violated {nonzero}; no ColumnSet is returned"
             )
         grid = next(g for g in cfg.scoring if g.name == infl.grid)
+        kw: dict[str, Any] = {
+            "grid_shape": grid.shape, "mass_g": voxel_mass_g(grid, eff.geometry),
+            "n_batches": cfg.run.n_batches, "threshold_rel": infl.threshold_rel,
+            "persist_batches": infl.persist_batches,
+            "weights": [bs.beamlets[j].weight for j in ids],
+            "labels": [bs.beamlets[j].label for j in ids],
+        }  # fmt: skip
+        if sp_accs:
+            ssub = SpeciesBeamletRaw(
+                offs, eff.influence_group_size, tuple(bals), tuple(accs), infl.grid,
+                tuple(tuple(sl) for sl in sp_accs),
+            )  # fmt: skip
+            species = SpeciesInfluence.from_accumulation(ssub, **kw)
+            return ColumnSet(
+                tuple(ids), offs[ids].copy(), species.composite, tuple(bals), counters, species
+            )
         sub = BeamletRaw(offs, eff.influence_group_size, tuple(bals), tuple(accs), infl.grid)
-        matrix = InfluenceMatrix.from_accumulation(
-            sub,
-            grid_shape=grid.shape,
-            mass_g=voxel_mass_g(grid, eff.geometry),
-            n_batches=cfg.run.n_batches,
-            threshold_rel=infl.threshold_rel,
-            persist_batches=infl.persist_batches,
-            weights=[bs.beamlets[j].weight for j in ids],
-            labels=[bs.beamlets[j].label for j in ids],
-        )
+        matrix = InfluenceMatrix.from_accumulation(sub, **kw)
         return ColumnSet(tuple(ids), offs[ids].copy(), matrix, tuple(bals), counters)
 
 
@@ -1001,6 +1211,7 @@ def _with_timings(result: Result, timings: dict[str, float]) -> Result:
         channel_raw=result.channel_raw,
         lookups=result.lookups,
         beamlet_raw=result.beamlet_raw,
+        ion_nuclear_tallies=result.ion_nuclear_tallies,
     )
 
 
@@ -1008,6 +1219,8 @@ def _channel_sums(eff: EffectiveConfig, ch: ChannelRaw, index: int) -> NDArray[n
     """Per-batch sums ``[B, size]`` of channel ``index`` in the channel unit (float64)."""
     assert eff.channels is not None
     c = eff.channels.channels[index]
+    if c.recombined_from:  # exact big-integer recombination, converted to float64 once
+        return recombined_sums(eff.channels, ch.acc, index)
     block = ch.acc[:, c.offset : c.offset + c.size].astype(np.float64)
     return block * c.quantum
 
@@ -1072,7 +1285,7 @@ def _grid_quantities(gi: int, eff: EffectiveConfig, raw: RawTransport) -> dict[s
         sc = np.repeat(scale, bins) if bins > 1 else scale
         mean = stats.mean * sc
         std = np.sqrt(stats.variance_of_mean) * sc
-        bound = np.repeat(n_pp(ci), bins) * (c.quantum / 2.0) * sc
+        bound = np.repeat(n_pp(ci), bins) * (plan.rounding_quantum(ci) / 2.0) * sc
         defined = mean > 0.0
         if positive_scale_only:
             defined = defined & np.repeat(mass > 0.0, bins)
@@ -1119,8 +1332,8 @@ def _grid_quantities(gi: int, eff: EffectiveConfig, raw: RawTransport) -> dict[s
             xbar = xs.mean(axis=0) / hpb
             ybar = ys.mean(axis=0) / hpb
             bound = ratio_rounding_bound(
-                xbar, n_pp(qd.numerator) * (cn.quantum / 2.0),
-                ybar, n_pp(qd.denominator) * (cd.quantum / 2.0), st.mean,
+                xbar, n_pp(qd.numerator) * (plan.rounding_quantum(qd.numerator) / 2.0),
+                ybar, n_pp(qd.denominator) * (plan.rounding_quantum(qd.denominator) / 2.0), st.mean,
             )  # fmt: skip
             bound = np.where(st.defined_mask, bound, np.nan)  # inf stays inf where defined
             out[req.name] = QuantityResult(
@@ -1151,6 +1364,7 @@ def _grid_result(
     eff: EffectiveConfig,
     valid: bool,
     quantities: Mapping[str, QuantityResult] | None = None,
+    species_quanta: NDArray[np.int64] | None = None,
 ) -> GridResult:
     run = eff.run
     stats = reduce_batches(batch_sums, eff.n_histories // run.n_batches)
@@ -1169,7 +1383,26 @@ def _grid_result(
     per_batch = (batch_sums / float(eff.n_histories // run.n_batches)).reshape(
         (run.n_batches, *shape)
     )
+    sp_en: NDArray[np.float64] | None = None
+    sp_dose: NDArray[np.float64] | None = None
+    if species_quanta is not None:  # (B, 16, V) integer quanta: the same reduction per slice
+        hpb = eff.n_histories // run.n_batches
+        sp_en = np.stack(
+            [
+                reduce_batches(species_quanta[:, k, :].astype(np.float64) * QUANTUM_MEV, hpb).mean
+                for k in range(species_quanta.shape[1])
+            ],
+            axis=-1,
+        ).reshape((*shape, species_quanta.shape[1]))
+        with np.errstate(divide="ignore", invalid="ignore"):
+            sp_dose = np.where(
+                (flat_mass > 0.0).reshape((*shape, 1)),
+                sp_en * scale.reshape((*shape, 1)),
+                np.nan,
+            )
     return GridResult(
+        species_energy_mev=sp_en,
+        species_dose_gy=sp_dose,
         name=grid.name,
         energy_mev=mean.reshape(shape),
         energy_std_mev=std.reshape(shape),
@@ -1190,7 +1423,9 @@ def _grid_result(
 def _assemble(eff: EffectiveConfig, raw: RawTransport) -> Result:
     cfg = eff.requested
     counters: TransportCounters
-    if eff.nuclear is not None:
+    if eff.ion_nuclear is not None:
+        counters = IonNuclearTransportCounters(**raw.counters)
+    elif eff.nuclear is not None:
         counters = NuclearTransportCounters(**raw.counters)
     elif eff.is_ion:
         counters = IonTransportCounters(**raw.counters)
@@ -1199,6 +1434,7 @@ def _assemble(eff: EffectiveConfig, raw: RawTransport) -> Result:
     ood = 0 if raw.channels is None else raw.channels.lookup_out_of_domain
     pbe = 0 if raw.channels is None else raw.channels.path_bound_exceeded
     valid = not counters.any_nonzero and ood == 0 and pbe == 0
+    species_edep = raw.meta.get("species_edep")  # ion + nuclear integer quanta per slice
     used = set() if eff.channels is None else {c.grid for c in eff.channels.channels}
     grids = tuple(
         _grid_result(
@@ -1207,17 +1443,19 @@ def _assemble(eff: EffectiveConfig, raw: RawTransport) -> Result:
             eff,
             valid,
             _grid_quantities(i, eff, raw) if i in used else None,
+            None if species_edep is None else species_edep[i],
         )  # fmt: skip
         for i, g in enumerate(cfg.scoring)
     )
     t = raw.tallies
     lookups = () if eff.channels is None else tuple(lk.provenance() for lk in eff.channels.lookups)
-    balance_cls = EnergyBalance if eff.nuclear is None else NuclearEnergyBalance
-    extra: dict[str, Any] = (
-        {}
-        if eff.nuclear is None
-        else {"nuclear_mev": {k: float(t[k]) for k in NUCLEAR_TALLY_NAMES}}
+    has_nuc = eff.nuclear is not None or eff.ion_nuclear is not None
+    balance_cls = NuclearEnergyBalance if has_nuc else EnergyBalance
+    names = (
+        *NUCLEAR_TALLY_NAMES,
+        *((ION_FRAGMENT_ABOVE_DOMAIN,) if ION_FRAGMENT_ABOVE_DOMAIN in t else ()),
     )
+    extra: dict[str, Any] = {"nuclear_mev": {k: float(t[k]) for k in names}} if has_nuc else {}
     balance = balance_cls(
         initial_mev=t["initial"],
         step_deposit_mev=t["step_deposit"],
@@ -1247,8 +1485,11 @@ def _assemble(eff: EffectiveConfig, raw: RawTransport) -> Result:
         timings={},
         environment=_run_environment(eff, lookups),
         diagnostics=raw.diagnostics,
-        transport_report=raw.meta,
+        transport_report={k: v for k, v in raw.meta.items() if k != "species_edep"},
         channel_raw=raw.channels,
         lookups=lookups,
         beamlet_raw=raw.beamlets,
+        ion_nuclear_tallies=(
+            {k: float(t[k]) for k in ION_NUCLEAR_TALLY_NAMES} if eff.ion_nuclear is not None else {}
+        ),
     )

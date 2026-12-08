@@ -1,0 +1,56 @@
+{
+ "bundle": "v3009-4-p12",
+ "code_sha": "eb64e7630c02100875a3544a248b0e884fc555f8",
+ "filter_consistency": {
+  "all_pass": true,
+  "bin_area_mm2": 10000.0,
+  "criteria": {
+   "a_sum_z_within_charged": {
+    "bin_of_max": 115,
+    "max_excess_over_3sigma": -0.08258679599174842,
+    "n_bins_failing": 0,
+    "pass": true
+   },
+   "b_residual_le_2pct": {
+    "bin_of_max": 105,
+    "max_rel_difference": 0.016159911351174446,
+    "n_bins_failing": 0,
+    "pass": true
+   },
+   "c_primary_le_all_generations": {
+    "bin_of_max": 0,
+    "max_ratio": 0.9990812716355331,
+    "n_bins_failing": 0,
+    "pass": true
+   },
+   "d_ancestor_ge_zp": {
+    "bin_of_min": 0,
+    "min_ratio": 1.5882473970048587,
+    "n_bins_failing": 0,
+    "pass": true
+   },
+   "e_energy_fluence_zp_nonneg_and_zero_where_fluence_zero": {
+    "n_bins_failing": 0,
+    "pass": true
+   }
+  },
+  "entrance_bin": {
+   "ancestor": 0.0001582198441028595,
+   "charged": 0.00010610603541135789,
+   "energy_fluence_zp_mev_mm2": 0.474396484375,
+   "sigma_rel_charged": 0.030699404849477255,
+   "sigma_rel_sum_z": 0.030729394603797623,
+   "sum_z": 0.00010589903223257125,
+   "zp_all_generations": 9.961914271116257e-05,
+   "zp_primary_only": 9.952761977910995e-05
+  },
+  "histories": 1000,
+  "min_charged_fluence": 1e-06,
+  "n_bins": 200,
+  "n_bins_evaluated": 200,
+  "z_p": 6
+ },
+ "run_id": "REF-b0f042348b128d68ad08-da6e0742",
+ "schema": "ionmc-v3009-topas-pfilt-1",
+ "work_sha256": "8bf84288495b01ab8685db82f49182df52e11bcd9ad38fc58642fa4acddb632d"
+}

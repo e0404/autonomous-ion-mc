@@ -1,0 +1,46 @@
+{
+  "a_root_rule": {
+    "events_checked": 2000,
+    "max_rel_residual_g_minus_K": 9.073103050088663e-15,
+    "max_rel_residual_onshell_mass2": 1.4776006575968722e-15,
+    "minimal_abs_y_in_every_checked_event": true,
+    "verdict": "PASS"
+  },
+  "attempt": 1,
+  "b_light_piece_mean_lab_shift_mev_c": {
+    "mean": -79.38692394947999,
+    "se": 1.3261598520090236,
+    "verdict": "PASS",
+    "z": -59.862258557454666
+  },
+  "bound_sha256": {
+    "src/ionmc/nuclear/ion_build.py": "643832af4aabf4b9b5af1a5374194d2b5fbf90190c8d967e0fca48bc7fa5a498",
+    "src/ionmc/nuclear/ion_events.py": "2ca801d11cbcc18724f8515f299a03ac48e58d203d9396393886c8d21cac236c",
+    "src/ionmc/nuclear/ion_partition.py": "f4033ae5481e9eaa49e11bc0139a5814dfbd419159dfa9fedfa49bb5e9e26e38",
+    "src/ionmc/nuclear/ion_rows.py": "1eca6e0846496a4730408481812498260ba3e15c97f87e6afce1bb667a3e74e8",
+    "src/ionmc/nuclear/ion_tables.py": "b7b792056ca1dec2581707e46688d7396dcefe77c5abef2065512a82d459be2d",
+    "src/ionmc/nuclear/ion_xs.py": "1454ca3286f3d2192416612320527b87e93791e874df16d29d32e9c7cc8bce47",
+    "src/ionmc/physics/projectiles.py": "c2e9c12bd087b53ae7a56f123fac02504e2f31b716161d32ce050e518669f759",
+    "src/ionmc/species.py": "42ba06ccca88933ee16799dd71f32de285ab893bea127ad76b51c29dc82e9e6c",
+    "src/ionmc/transport/tally.py": "385614c2fab96b01e2e2c7b185163b7f2c2934215cec103a15aa0e268f372d4d",
+    "validation/results/nuclear/v3-009/s3a_fixture.py": "636bdf136d0520751eac75fe846b28c433da98e358b2be361b1f449eb9c12503"
+  },
+  "c_gate": "ratio 1 +- 1 % (consistency check, gating)",
+  "c_pre_over_goldhaber": 0.9924317557111129,
+  "c_verdict": "PASS",
+  "c_width_ratio_post_over_pre": 1.0000000000000002,
+  "case": "forced 12C -> 11B + p on 16O, 300 MeV/u, synthetic table fixture; closure on the light-piece system",
+  "computed_at_head": "abeb50a3e461ba8c3be03fcea5c55010b1e4bce5",
+  "d_rates": {
+    "bound": 0.0001,
+    "partition_failure": 0,
+    "partition_failure_rate": 0.0,
+    "redraw_rate": 0.0012,
+    "verdict": "PASS"
+  },
+  "n_events": 20000,
+  "note": "Not a clinical claim.",
+  "row": "EVT-5' (A-6)",
+  "seed": 51,
+  "src_ionmc_tree": "cbfc16880e62a1066f2eaf2202fc3dcea9e582e1"
+}
