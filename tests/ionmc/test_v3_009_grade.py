@@ -42,16 +42,19 @@ def idd_curve() -> np.ndarray:
 
 
 def cons5_ok(n: int) -> dict[str, Any]:
-    return {"within_bounds": True, "violations": [], "n_histories": n,
-            "bounds": {"partition_failure": 1e-4, "fragment_above_domain": 1e-4},
-            "fractions": {"partition_failure": 1e-5, "fragment_above_domain": 2e-5}}  # fmt: skip
+    return {
+        "within_bounds": True, "violations": [], "n_histories": n,
+        "bounds": copy.deepcopy(G.FROZEN_STORED_BOUNDS),
+        "counts": {"queue_overflow": 0, "genealogy_overflow": 0},
+        "fractions": {k: b / 10.0 for k, b in G.FROZEN_BOUNDS.items()},
+    }  # fmt: skip
 
 
 def violate(s: dict[str, Any], frac: float = 0.0093) -> None:
     c = s["counters_summary"]["combined"]
     c["within_bounds"] = False
     c["fractions"]["partition_failure"] = frac
-    c["violations"] = [{"name": "partition_failure", "fraction": frac, "bound": 1e-4}]
+    c["violations"] = ["partition_failure"]
 
 
 def make_pair(case: int, *, s_val: float = 0.5, n: int = 3000, m: float = 0.01) -> tuple[Any, Any]:
@@ -68,7 +71,8 @@ def make_pair(case: int, *, s_val: float = 0.5, n: int = 3000, m: float = 0.01) 
         if z_p - 2 >= 1:
             flu[str(z_p - 2)] = [0.1] * (nz - 1) + [0.05]
     s = {
-        "unit": f"case{case}", "n": n, "ion": ion, "e_per_u": G.CASES[case][1],
+        "unit": f"case{case}", "n": n, "ion": ion, "nuclear": True, "control": "none",
+        "e_per_u": G.CASES[case][1],
         "r80_mm": r80, "r20_mm": r20, "r20_minus_r80_mm": width, "r80_batch_se_mm": 0.01,
         "idd_mev_per_primary_1mm": y.tolist(),
         "tail_fractions_r80_plus_1_to_10cm": O.tail_fractions(O.centres(400, 1.0), y, r80),
@@ -99,6 +103,28 @@ def make_pair(case: int, *, s_val: float = 0.5, n: int = 3000, m: float = 0.01) 
     return s, t
 
 
+def discriminating(nm: str, s: dict[str, Any]) -> None:
+    """Make a negative control differ from TOPAS enough to FAIL its row (a power check)."""
+    kind = nm.split("-")[0]
+    if kind == "att":
+        s["survival_primary_zp"] = [0.5**1.3] * 200
+    elif kind == "buildz":
+        s["fluence_per_z_2mm"]["1"] = [10.0] * 200
+    elif kind == "dist":
+        s["idd_mev_per_primary_1mm"][312:350] = [0.5] * 38
+    elif kind == "lat":
+        s["lateral_second_moment_mm2_z1_z2_at_0p5_0p95_r80"]["1"] = [400.0, 400.0]
+    elif kind == "tdfulln":
+        s["r80_mm"] += 3.0
+    elif kind == "thinctl":
+        s["fluence_per_z_2mm"][str(G.Z_P[s["ion"]] - 1)][-1] = 0.9
+
+
+def controls_fail(nm: str, s: dict[str, Any]) -> None:
+    if nm in G.CONTROLS:
+        discriminating(nm, s)
+
+
 def write_tree(root: Path, mutate: Any = None) -> Path:
     """Synthetic sealed summaries (cases 1-13 + the 14 controls), manifest and TOPAS records."""
     res = root / "results"
@@ -111,6 +137,7 @@ def write_tree(root: Path, mutate: Any = None) -> Path:
         s["unit"] = nm
         if ctl and ctl.split("-")[0] == "tdfulln":
             s.pop("counters_summary")
+            s["nuclear"] = False
         if mutate:
             mutate(nm, s)
         raw = (json.dumps(s).replace("1e-04", "1e-4")).encode()
@@ -274,16 +301,40 @@ def test_sr1_flag_and_unit_check() -> None:
     assert g["build_z"]["flag_approximation_dominant"] and g["dist"]["flag_approximation_dominant"]
 
 
-def test_cons5_is_graded_from_sealed_counters_and_a_fail_stays_a_fail() -> None:
+def test_cons5_is_recomputed_against_frozen_thresholds_not_trusted() -> None:
     a, _ = make_pair(1)
     b, _ = make_pair(2)
     assert G.cons5({"case1": a, "case2": b})["verdict"] == "PASS"
-    b["counters_summary"]["combined"]["within_bounds"] = False
-    b["counters_summary"]["combined"]["violations"] = [{"name": "x"}]
-    c = G.cons5({"case1": a, "case2": b})
-    assert c["verdict"] == "FAIL" and c["units"]["case2"]["violations"] == [{"name": "x"}]
-    b["counters_summary"]["combined"]["bounds"] = {"a": 1.0}
-    assert G.cons5({"case1": a, "case2": b})["bounds_identical_across_units"] is False
+    # stored within_bounds / violations claim "fine" but a fraction exceeds the frozen bound
+    cb = b["counters_summary"]["combined"]
+    cb["fractions"]["partition_failure"] = 0.0093
+    st = G.unit_status(b)
+    assert st["within_bounds"] is False and st["violations"] == ["partition_failure"]
+    assert st["stored_within_bounds"] is True and st["stored_violations"] == []
+    assert G.cons5({"case1": a, "case2": b})["verdict"] == "FAIL"
+    cb["fractions"]["partition_failure"] = 1e-5
+    for key, bound in G.FROZEN_BOUNDS.items():  # exactly at the bound passes, above fails
+        cb["fractions"][key] = bound
+        assert G.unit_status(b)["within_bounds"] is True, key
+        cb["fractions"][key] = bound * 1.0001
+        assert G.unit_status(b)["violations"] == [key], key
+        cb["fractions"][key] = bound / 10
+    for key in G.FROZEN_EXACT_ZERO:  # exactly zero
+        cb["counts"][key] = 1
+        assert G.unit_status(b)["violations"] == [key]
+        cb["counts"][key] = 0
+    cb["fractions"].pop("fragment_untabulated")  # a missing counter is a violation
+    assert G.unit_status(b)["violations"] == ["fragment_untabulated:missing"]
+    cb["fractions"]["fragment_untabulated"] = 1e-5
+    cb["bounds"]["partition_failure"] = 1.0  # a loosened stored bound is refused outright
+    with pytest.raises(G.GradeError, match="stored CONS-5 bounds differ from the frozen bounds"):
+        G.unit_status(b, "case2")
+    assert G.FROZEN_BOUNDS == {
+        "generation_cap_overflow": 1e-3, "fragment_above_domain": 1e-4,
+        "fragment_untabulated": 1e-4, "partition_failure": 1e-4,
+        "fragment_above_domain_energy_fraction": 1e-4,
+    }  # fmt: skip
+    assert G.FROZEN_EXACT_ZERO == ("queue_overflow", "genealogy_overflow")
 
 
 def test_control_rules() -> None:
@@ -306,19 +357,55 @@ def test_control_rules() -> None:
 
 
 # ----------------------------------------------------------------------------- end to end
-def test_main_heldout_report_determinism_and_write_once(tmp_path: Path) -> None:
+def test_non_discriminating_controls_never_give_a_pass(tmp_path: Path) -> None:
+    """Identical controls do not fail: ATT -> NOT PROVEN + STOP, LAT-FRAG -> report, others NOT
+    PROVEN (point differences stay recorded); a FAIL stays a FAIL."""
     res = write_tree(tmp_path)
+    main = G.run_main(res, tmp_path / "grading")
+    assert main["row_control_ok"] == {r: False for r in (*G.ROWS, "thin")}
+    assert len(main["controls_not_failing"]) == 14
+    assert main["stop_flags"] and main["lat_frag_becomes_report"] is True
+    for row, ions in main["rows"].items():
+        for ion, v in ions.items():
+            want = "report" if row == "lat_frag" else G.NOT_PROVEN
+            assert v["verdict"] == want and all(v["cases"].values()), (row, ion)
+    # a row that FAILS still reports FAIL (the control does not rescue or hide it)
+    bad = write_tree(
+        tmp_path / "f", lambda nm, s: s.update(r80_mm=s["r80_mm"] + 9) if nm == "case1" else None
+    )
+    assert G.run_main(bad, tmp_path / "g2")["rows"]["td_full_n"]["He"]["verdict"] == "FAIL"
+
+
+def test_controls_per_row_each_failing_row_is_proven_independently(tmp_path: Path) -> None:
+    only = {"buildz-He", "buildz-C", "buildz-O"}  # only the BUILD-Z controls discriminate
+
+    res = write_tree(tmp_path, lambda nm, s: discriminating(nm, s) if nm in only else None)
+    main = G.run_main(res, tmp_path / "grading")
+    assert main["row_control_ok"]["build_z"] is True
+    assert all(v["verdict"] == "PASS" for v in main["rows"]["build_z"].values())
+    assert all(v["verdict"] == G.NOT_PROVEN for v in main["rows"]["dist"].values())
+    # one non-failing control of a row spoils it
+    res2 = write_tree(
+        tmp_path / "b", lambda nm, s: discriminating(nm, s) if nm == "dist-C" else None
+    )
+    assert G.run_main(res2, tmp_path / "g2")["row_control_ok"]["dist"] is False
+
+
+def test_main_heldout_report_determinism_write_once_and_evidence_class(tmp_path: Path) -> None:
+    res = write_tree(tmp_path, controls_fail)
     out = tmp_path / "grading"
     with pytest.raises(G.GradeError, match="needs the committed main.json"):
         G.run_heldout(res, out)
     main = G.run_main(res, out)
     assert sorted(map(int, main["cases"])) == [1, 2, 3, 4, 5, 6, 7, 11, 12, 13]
     assert sorted(main["controls"]) == sorted(G.CONTROLS)
-    # every control equals TOPAS here, so none fails: the ATT control flags STOP, LAT becomes report
-    assert main["stop_flags"] and main["lat_frag_becomes_report"] is True
+    assert all(c["failed"] for c in main["controls"].values())
+    assert main["stop_flags"] == [] and main["lat_frag_becomes_report"] is False
+    assert all(main["row_control_ok"].values())
     assert main["rows"]["td_full_n"]["He"]["verdict"] == "PASS"
-    assert main["rows"]["lat_frag"]["C"]["verdict"] == "report"
+    assert main["rows"]["lat_frag"]["C"]["verdict"] == "PASS"
     assert main["rows"]["thin"]["O"]["cases"] == {"13": True}
+    assert main["rows"]["td_full_n"]["C"]["counts_as_blind_evidence"] is True
     assert main["cons5"]["verdict"] == "PASS" and "digest" in main
     assert "NaN" not in (out / "main.json").read_text()
     # deterministic: a second grading into a fresh directory is byte-identical
@@ -326,25 +413,62 @@ def test_main_heldout_report_determinism_and_write_once(tmp_path: Path) -> None:
     assert (tmp_path / "again/main.json").read_bytes() == (out / "main.json").read_bytes()
     held = G.run_heldout(res, out)
     assert sorted(map(int, held["cases"])) == [8, 9, 10] and held["main_digest"] == main["digest"]
-    assert held["controls"]["see"] == "main.json"
+    assert (
+        held["controls"]["see"] == "main.json" and held["row_control_ok"] == main["row_control_ok"]
+    )
+    # evidence class: TD-FULL-N and ATT at 8-10 are seen-reference; the rest is blind
+    for c in ("8", "9", "10"):
+        ec = held["cases"][c]["evidence_class"]
+        assert ec["td_full_n"] == ec["att"] == G.SEEN_CLASS
+        assert {ec[r] for r in ("build_z", "dist", "lat_frag")} == {"blind"}
+    assert all(
+        v["counts_as_blind_evidence"] is (row not in ("td_full_n", "att"))
+        for row, ions in held["rows"].items()
+        for v in ions.values()
+    )
+    assert all(
+        g["evidence_class"][r] == "blind"
+        for g in main["cases"].values()
+        for r in g["evidence_class"]
+    )
     text = G.report(out)
     assert "## main" in text and "## heldout" in text and "case 9" in text
+    assert "SEEN-REFERENCE (not blind evidence)" in text and G.SEEN_CLASS in text
     # a FAIL is never overwritten: a different re-grade of an existing record refuses
     worse = write_tree(
-        tmp_path / "w", lambda nm, s: s.update(r80_mm=s["r80_mm"] + 9) if nm == "case1" else None
+        tmp_path / "w",
+        lambda nm, s: (
+            controls_fail(nm, s),
+            s.update(r80_mm=s["r80_mm"] + 9) if nm == "case1" else None,
+        ),
     )
     with pytest.raises(G.GradeError, match="write-once"):
         G.run_main(worse, out)
     # held-out refuses when the committed main.json was altered after it was written
     rec = json.loads((out / "main.json").read_text())
     rec["rows"]["td_full_n"]["He"]["verdict"] = "FAIL"
-    (out / "main.json").write_text(json.dumps(rec))
-    with pytest.raises(G.GradeError, match="digest does not match"):
-        G.run_heldout(res, tmp_path / "other") if False else G.load_record(out / "main.json")
     (tmp_path / "other").mkdir()
     (tmp_path / "other/main.json").write_text(json.dumps(rec))
     with pytest.raises(G.GradeError, match="digest does not match"):
         G.run_heldout(res, tmp_path / "other")
+
+
+def test_heldout_inherits_non_discriminating_controls_from_main_json(tmp_path: Path) -> None:
+    res = write_tree(tmp_path)  # controls identical to TOPAS: main.json records them as not failing
+    out = tmp_path / "grading"
+    main = G.run_main(res, out)
+    assert not any(main["row_control_ok"].values())
+    held = G.run_heldout(res, out)
+    for row, ions in held["rows"].items():
+        for v in ions.values():
+            assert v["verdict"] == (G.NOT_PROVEN if row != "lat_frag" else "report")
+    assert held["stop_flags"] == main["stop_flags"]
+    # main.json without control outcomes (or altered consistently) cannot license a held-out PASS
+    rec = {k: v for k, v in main.items() if k not in ("row_control_ok", "digest")}
+    with pytest.raises(G.GradeError, match="control outcomes recorded in main.json"):
+        G.grade(res, "heldout", rec)
+    with pytest.raises(G.GradeError, match="control outcomes recorded in main.json"):
+        G.grade(res, "heldout", None)
 
 
 def test_digest_checks_before_reading_numbers(tmp_path: Path) -> None:
@@ -384,13 +508,21 @@ def test_nan_tokens_in_sealed_summaries_are_tolerated_end_to_end(tmp_path: Path)
 def test_unit_status_and_gate() -> None:
     s, _t = make_pair(4)
     assert G.unit_status(s)["within_bounds"] is True
-    s.pop("counters_summary")
-    assert G.unit_status(s) == {"has_counters": False, "within_bounds": None, "violations": []}
-    G.gate_units({"tdfulln-C": s})  # nuclear off: passes
+    s.pop("counters_summary")  # a nuclear-ON unit without counters is out of the gate
+    assert G.unit_status(s) == {"has_counters": False, "within_bounds": False,
+                                "violations": ["no_counters"], "nuclear_off": False}  # fmt: skip
+    with pytest.raises(G.GradeError, match=r"case4 \(1 violation"):
+        G.gate_units({"case4": s})
+    off = {**s, "nuclear": False, "control": "none"}  # nuclear off, control none: acceptable
+    assert G.unit_status(off) == {"has_counters": False, "within_bounds": None, "violations": [],
+                                  "nuclear_off": True}  # fmt: skip
+    G.gate_units({"tdfulln-C": off})
+    for bad_off in ({**off, "control": "sigma_r_x1p10"}, {**off, "nuclear": True}):
+        assert G.unit_status(bad_off)["within_bounds"] is False  # only nuclear-off + none
     bad, _ = make_pair(2)
     violate(bad)
     with pytest.raises(G.GradeError, match=r"evidence failed closed.*case2 \(1 violation"):
-        G.gate_units({"case2": bad, "tdfulln-C": s})
+        G.gate_units({"case2": bad, "tdfulln-C": off})
 
 
 @pytest.mark.parametrize("unit", ["case4", "att-C", "thinctl-He"])
@@ -429,18 +561,27 @@ def test_cons5_command_records_every_unit_and_reads_no_topas_file(tmp_path: Path
     def mut(nm: str, s: dict[str, Any]) -> None:
         if nm in ("case2", "buildz-O"):
             violate(s, 0.05 if nm == "case2" else 0.02)
+        if nm == "case3":  # stored flags lie: fraction above the bound, stored says fine
+            s["counters_summary"]["combined"]["fractions"]["generation_cap_overflow"] = 0.01
+        if nm == "att-He":  # a nuclear-ON unit without counters is a violation, not "n/a"
+            s.pop("counters_summary")
 
     res = write_tree(tmp_path, mut)
     import shutil
 
     shutil.rmtree(res / "topas")  # the cons5 command must not need (or read) any TOPAS record
     rec = G.run_cons5(res, tmp_path / "grading")
-    assert rec["verdict"] == "FAIL" and rec["units_violating"] == ["buildz-O", "case2"]
-    assert rec["n_units"] == 27 and rec["units_without_counters"] == ["tdfulln-C", "tdfulln-O"]
-    assert rec["units"]["case2"]["violations"][0]["name"] == "partition_failure"
+    assert rec["verdict"] == "FAIL"
+    assert rec["units_violating"] == ["att-He", "buildz-O", "case2", "case3"]
+    assert rec["n_units"] == 27
+    assert rec["units_without_counters_nuclear_off"] == ["tdfulln-C", "tdfulln-O"]
+    assert rec["units"]["case2"]["violations"] == ["partition_failure"]
+    assert rec["units"]["case3"]["violations"] == ["generation_cap_overflow"]
+    assert rec["units"]["case3"]["stored_within_bounds"] is True  # reported, not trusted
+    assert rec["units"]["att-He"]["violations"] == ["no_counters"]
     assert rec["units"]["case1"]["within_bounds"] is True and rec["units"]["case1"]["per_shard"]
     assert rec["max_fraction_by_counter"]["partition_failure"]["unit"] == "case2"
-    assert rec["bounds_identical_across_units"] is True and "digest" in rec
+    assert rec["frozen_bounds"] == G.FROZEN_STORED_BOUNDS and "digest" in rec
     again = G.run_cons5(res, tmp_path / "grading")  # identical re-run is a no-op
     assert again == rec
     G.run_cons5(res, tmp_path / "other")
@@ -451,6 +592,13 @@ def test_cons5_command_records_every_unit_and_reads_no_topas_file(tmp_path: Path
     assert G.run_cons5(clean, tmp_path / "cgrading")["verdict"] == "PASS"
     with pytest.raises(G.GradeError, match="write-once"):  # a FAIL is never overwritten
         G.run_cons5(clean, tmp_path / "grading")
+    loose = write_tree(
+        tmp_path / "l",
+        lambda nm, s: s["counters_summary"]["combined"]["bounds"].update(partition_failure=1.0)
+        if nm == "case5" else None,
+    )  # fmt: skip
+    with pytest.raises(G.GradeError, match="stored CONS-5 bounds differ"):
+        G.run_cons5(loose, tmp_path / "lg")
 
 
 def _thin_tree(tmp_path: Path, ctl_fails: bool = True, case_ok: bool = True, **kw: Any) -> Path:

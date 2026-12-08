@@ -14,6 +14,15 @@ case unit and control unit a command uses must be within its CONS-5 counter boun
 (``counters_summary.combined.within_bounds``; nuclear-off units carry none and pass); otherwise the
 command refuses ("evidence failed closed").
 
+CONS-5 is RECOMPUTED from the stored counts / fractions against the frozen thresholds (the stored
+``within_bounds`` is reported, never trusted; stored bounds that differ from the frozen ones refuse);
+a unit without counters is acceptable only for the nuclear-off units (``nuclear`` False, control
+``none``).  A gating row never PASSES unless its negative control FAILED (ATT: NOT PROVEN + STOP,
+LAT-FRAG: report-only, other rows: NOT PROVEN); ``heldout`` inherits the control outcomes recorded
+in ``main.json``.  Every (row, case) carries an ``evidence_class``: TD-FULL-N and ATT at cases 8-10
+are "seen-reference" (TOPAS point values were displayed before campaign 2) and never count as blind
+evidence.
+
 Subcommands: ``cons5`` (every sealed unit's counters as recorded; no TOPAS file is read),
 ``thin-he`` (case 11 against the TOPAS case 11 only, control ``thinctl-He`` must fail), ``main`` /
 ``heldout`` (the full pre-registered rows; refuse unless every involved unit is valid; ``heldout``
@@ -63,6 +72,20 @@ CONTROLS: dict[str, tuple[str, int]] = {
     "thinctl-He": ("thin", 11), "thinctl-C": ("thin", 12), "thinctl-O": ("thin", 13),
 }  # fmt: skip
 ROWS = ("td_full_n", "att", "build_z", "dist", "lat_frag")
+ROW_LABEL = {"td_full_n": "TD-FULL-N", "att": "ATT", "build_z": "BUILD-Z", "dist": "DIST",
+             "lat_frag": "LAT-FRAG", "thin": "THIN"}  # fmt: skip
+SEEN_CLASS = "seen-reference (orchestrator 2026-12-08: TOPAS point values displayed)"
+SEEN_ROWS = frozenset((r, c) for r in ("TD-FULL-N", "ATT") for c in (8, 9, 10))
+NOT_PROVEN = "NOT PROVEN \u2014 control not discriminating"
+# FROZEN CONS-5 thresholds (src/ionmc/transport/run.py CONS5_BOUNDS / CONS5_EXACT_ZERO; plan row
+# CONS-5; decision 0047 sections 5, 6, 9): the grader recomputes every violation from the stored
+# counts / fractions against these and refuses if a summary's stored bounds differ.
+FROZEN_BOUNDS: dict[str, float] = {
+    "generation_cap_overflow": 1e-3, "fragment_above_domain": 1e-4, "fragment_untabulated": 1e-4,
+    "partition_failure": 1e-4, "fragment_above_domain_energy_fraction": 1e-4,
+}  # fmt: skip
+FROZEN_EXACT_ZERO: tuple[str, ...] = ("queue_overflow", "genealogy_overflow")
+FROZEN_STORED_BOUNDS = {**FROZEN_BOUNDS, "exact_zero": list(FROZEN_EXACT_ZERO)}
 
 
 class GradeError(ValueError):
@@ -135,19 +158,43 @@ def verify_topas(results: Path, cases: list[int]) -> dict[str, Any]:
     return out
 
 
-def unit_status(s: dict[str, Any]) -> dict[str, Any]:
-    """CONS-5 status of one sealed unit as recorded; nuclear-off units carry no counters."""
+def recompute_violations(c: dict[str, Any], what: str) -> list[str]:
+    """Violated counters of one stored CONS-5 block, recomputed from the stored fractions / counts
+    against the FROZEN thresholds; the stored bounds must equal the frozen ones (else refuse)."""
+    if c.get("bounds") != FROZEN_STORED_BOUNDS:
+        raise GradeError(f"{what}: stored CONS-5 bounds differ from the frozen bounds")
+    viol = []
+    for k, b in FROZEN_BOUNDS.items():
+        v = c["fractions"].get(k)
+        if v is None or v > b:
+            viol.append(k if v is not None else f"{k}:missing")
+    for k in FROZEN_EXACT_ZERO:
+        n = c["counts"].get(k)
+        if n is None or n != 0:
+            viol.append(k if n is not None else f"{k}:missing")
+    return sorted(viol)
+
+
+def unit_status(s: dict[str, Any], what: str = "unit") -> dict[str, Any]:
+    """CONS-5 status of one sealed unit, RECOMPUTED against the frozen thresholds (the stored
+    ``within_bounds`` is reported, not trusted).  Counters may be absent only for a nuclear-off unit
+    (``nuclear`` False, control ``none``: tdfulln-C/O); any other unit without counters is out."""
     c = (s.get("counters_summary") or {}).get("combined")
     if c is None:
-        return {"has_counters": False, "within_bounds": None, "violations": []}
-    return {"has_counters": True, "within_bounds": bool(c["within_bounds"]),
-            "violations": c["violations"]}  # fmt: skip
+        if s.get("nuclear") is False and s.get("control") == "none":
+            return {"has_counters": False, "within_bounds": None, "violations": [],
+                    "nuclear_off": True}  # fmt: skip
+        return {"has_counters": False, "within_bounds": False, "violations": ["no_counters"],
+                "nuclear_off": False}  # fmt: skip
+    viol = recompute_violations(c, what)
+    return {"has_counters": True, "within_bounds": not viol, "violations": viol,
+            "stored_within_bounds": c.get("within_bounds"), "stored_violations": c.get("violations")}  # fmt: skip
 
 
 def gate_units(units: dict[str, dict[str, Any]]) -> None:
-    """Refuse (no comparison is computed) if any unit is out of its CONS-5 bounds."""
-    bad = {u: unit_status(s)["violations"] for u, s in sorted(units.items())
-           if unit_status(s)["within_bounds"] is False}  # fmt: skip
+    """Refuse (no comparison is computed) if any unit is out of the frozen CONS-5 bounds."""
+    st = {u: unit_status(s, u) for u, s in sorted(units.items())}
+    bad = {u: v["violations"] for u, v in st.items() if v["within_bounds"] is False}
     if bad:
         names = ", ".join(f"{u} ({len(v)} violation(s))" for u, v in bad.items())
         raise GradeError("evidence failed closed (CONS-5, decision 0047 section 6): units out of "
@@ -301,21 +348,19 @@ def sr1(s: dict[str, Any]) -> dict[str, Any]:
 
 
 def cons5(units: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    """The CONS-5 bounds row from the sealed counters of every unit, as recorded."""
-    per, bounds = {}, []
-    for name, s in sorted(units.items()):
-        c = (s.get("counters_summary") or {}).get("combined")
-        if c is None:
-            per[name] = {"within_bounds": None, "note": "no counters (nuclear off)"}
-            continue
-        per[name] = {"within_bounds": c["within_bounds"], "violations": c["violations"],
-                     "bounds": c["bounds"], "n_histories": c["n_histories"]}  # fmt: skip
-        bounds.append(c["bounds"])
-    return {"units": per, "bounds_identical_across_units": all(b == bounds[0] for b in bounds),
+    """The CONS-5 bounds row of the graded units, recomputed against the frozen thresholds."""
+    per = {name: unit_status(s, name) for name, s in sorted(units.items())}
+    return {"units": per, "frozen_bounds": FROZEN_STORED_BOUNDS,
             "verdict": "PASS" if all(v["within_bounds"] is not False for v in per.values()) else "FAIL"}  # fmt: skip
 
 
 # ----------------------------------------------------------------------------- composition
+def evidence_class(row: str, case: int) -> str:
+    """"blind", or the seen-reference class (TD-FULL-N and ATT at the held-out cases 8-10, whose
+    TOPAS point values were displayed before campaign 2); the verdict is kept either way."""
+    return SEEN_CLASS if (ROW_LABEL[row], case) in SEEN_ROWS else "blind"
+
+
 def grade_case(c: int, s: dict[str, Any], t: dict[str, Any]) -> dict[str, Any]:
     ion, e = CASES[c]
     tols = TOL[TOL_SET[ion]]
@@ -323,7 +368,9 @@ def grade_case(c: int, s: dict[str, Any], t: dict[str, Any]) -> dict[str, Any]:
                            "r80_t_mm": t["point"].get("r80_t_mm"), "sr1": sr1(s)}  # fmt: skip
     if c in THIN_CASES:
         out["thin"] = thin(s, t, Z_P[ion], tols)
+        out["evidence_class"] = {"thin": evidence_class("thin", c)}
         return out
+    out["evidence_class"] = {r: evidence_class(r, c) for r in ROWS}
     flag = out["sr1"]["approximation_dominant"]
     out["td_full_n"] = td_full_n(s, t)
     out["att"] = att(s, t, int(s["n"]), int(t["n_total"]))
@@ -360,16 +407,26 @@ def grade_control(name: str, s: dict[str, Any], t: dict[str, Any]) -> dict[str, 
     return {"control": name, "row": row, "topas_case": c, "failed": bool(failed), "result": res}
 
 
-def aggregate(
-    cases: dict[int, dict[str, Any]], controls: dict[str, dict[str, Any]]
-) -> dict[str, Any]:
-    """Row verdicts per ion over the graded cases, with the control rules applied."""
-    stops = [f"{k}: control not discriminating" for k, v in controls.items()
-             if v["row"] == "att" and not v["failed"]]  # fmt: skip
-    nonfail = [k for k, v in controls.items() if not v["failed"]]
-    lat_report = "lat-O" in nonfail
+def row_control_ok(controls: dict[str, dict[str, Any]]) -> dict[str, bool]:
+    """Per row: True iff EVERY negative control of the row failed (the row is discriminating)."""
+    ok: dict[str, bool] = {}
+    for v in controls.values():
+        ok[v["row"]] = ok.get(v["row"], True) and bool(v["failed"])
+    return ok
+
+
+def aggregate(cases: dict[int, dict[str, Any]], ctl_ok: dict[str, bool],
+              nonfail: list[str]) -> dict[str, Any]:  # fmt: skip
+    """Row verdicts per ion over the graded cases.  A gating row never PASSES unless its negative
+    control FAILED: ATT -> NOT PROVEN + STOP flag, LAT-FRAG -> report-only, every other row ->
+    NOT PROVEN (a FAIL stays FAIL; point differences stay recorded)."""
+    stops = ["att: control not discriminating (STOP: dated amendment required)"
+             for _ in [0] if ctl_ok.get("att") is False]  # fmt: skip
+    lat_report = ctl_ok.get("lat_frag") is False
     rows: dict[str, Any] = {}
     for row in (*ROWS, "thin"):
+        if row not in ctl_ok and any(row in g for g in cases.values()):
+            raise GradeError(f"no negative-control outcome for row {ROW_LABEL[row]}")
         for ion in ("He", "C", "O"):
             res = {c: g[row]["pass"] for c, g in sorted(cases.items())
                    if g["ion"] == ion and row in g}  # fmt: skip
@@ -379,13 +436,15 @@ def aggregate(
             if not res:
                 continue
             v = "PASS" if all(res.values()) else "FAIL"
-            if row == "lat_frag" and lat_report:
-                v = "report"
-            rows.setdefault(row, {})[ion] = {"cases": res, "verdict": v}
+            if v == "PASS" and not ctl_ok[row]:
+                v = "report" if row == "lat_frag" else NOT_PROVEN
+            klass = {c: cases[c]["evidence_class"][row] for c in res}
+            rows.setdefault(row, {})[ion] = {"cases": res, "verdict": v, "evidence_class": klass,
+                                             "counts_as_blind_evidence": all(k == "blind" for k in klass.values())}  # fmt: skip
     ledger = sorted({(g["ion"], g["e_per_u"]) for g in cases.values()
                      if g["sr1"]["approximation_dominant"]})  # fmt: skip
     return {"rows": rows, "stop_flags": stops, "controls_not_failing": nonfail,
-            "lat_frag_becomes_report": lat_report,
+            "row_control_ok": ctl_ok, "lat_frag_becomes_report": lat_report,
             "ledger_downgrade_theory_only_distal_fragment_field": [list(x) for x in ledger]}  # fmt: skip
 
 
@@ -394,7 +453,7 @@ def with_digest(rec: dict[str, Any]) -> dict[str, Any]:
     return {**body, "digest": sha(dumps(body).encode())}
 
 
-def grade(results: Path, which: str) -> dict[str, Any]:
+def grade(results: Path, which: str, main_rec: dict[str, Any] | None = None) -> dict[str, Any]:
     main = which == "main"
     cases = [*MAIN_CASES, *THIN_CASES] if main else list(HELD_CASES)
     controls = sorted(CONTROLS) if main else []
@@ -408,10 +467,16 @@ def grade(results: Path, which: str) -> dict[str, Any]:
            for n in controls}  # fmt: skip
     units = {**{f"case{c}": s for c, s in sm.items()},
              **{n: sv["summaries"][f"summary-{n}.json"] for n in controls}}  # fmt: skip
+    if main:
+        ctl_ok, nonfail = row_control_ok(ctl), sorted(k for k, v in ctl.items() if not v["failed"])
+    else:  # held-out rows inherit the control outcomes RECORDED in main.json
+        if main_rec is None or "row_control_ok" not in main_rec:
+            raise GradeError("held-out grading needs the control outcomes recorded in main.json")
+        ctl_ok, nonfail = main_rec["row_control_ok"], main_rec["controls_not_failing"]
     rec: dict[str, Any] = {"schema": SCHEMA, "set": which,
                            "input_digests": {**sv["digests"], **tv["digests"]},
                            "cases": {str(c): g for c, g in graded.items()}, "controls": ctl,
-                           **aggregate(graded, ctl), "cons5": cons5(units)}  # fmt: skip
+                           **aggregate(graded, ctl_ok, nonfail), "cons5": cons5(units)}  # fmt: skip
     out: dict[str, Any] = loads(dumps(rec))  # the JSON form (string keys, null for undefined)
     return out
 
@@ -443,7 +508,7 @@ def run_heldout(results: Path = RESULTS, out: Path = GRADING) -> dict[str, Any]:
     if not (out / "main.json").is_file():
         raise GradeError("held-out grading needs the committed main.json first")
     main = load_record(out / "main.json")
-    rec = grade(results, "heldout")
+    rec = grade(results, "heldout", main)
     rec["controls"] = {"see": "main.json", "main_digest": main["digest"]}
     rec["main_digest"] = main["digest"]
     rec = with_digest(rec)
@@ -461,26 +526,32 @@ def run_cons5(results: Path = RESULTS, out: Path = GRADING) -> dict[str, Any]:
     maxima: dict[str, Any] = {}
     for nm, s in sorted(sv["summaries"].items()):
         u = nm[len("summary-"):-len(".json")]
+        st = unit_status(s, u)  # recomputed against the frozen thresholds; bounds must equal them
         c = (s.get("counters_summary") or {}).get("combined")
         if c is None:
-            nocounters.append(u)
+            if st["nuclear_off"]:
+                nocounters.append(u)  # accepted: nuclear off (control none), no counters exist
+            else:
+                units[u] = {"within_bounds": False, "violations": ["no_counters"]}
             continue
-        per_shard = [{"n_histories": sh["n_histories"], "within_bounds": sh["within_bounds"],
-                      "violations": sh["violations"], "fractions": sh["fractions"]}
+        per_shard = [{"n_histories": sh["n_histories"], "fractions": sh["fractions"],
+                      "within_bounds": not recompute_violations(sh, f"{u} shard"),
+                      "violations": recompute_violations(sh, f"{u} shard")}
                      for sh in s["counters_summary"].get("per_shard", [])]  # fmt: skip
-        units[u] = {"within_bounds": c["within_bounds"], "violations": c["violations"],
-                    "fractions": c["fractions"], "bounds": c["bounds"],
-                    "n_histories": c["n_histories"], "per_shard": per_shard}  # fmt: skip
+        units[u] = {"within_bounds": st["within_bounds"], "violations": st["violations"],
+                    "stored_within_bounds": st["stored_within_bounds"],
+                    "stored_violations": st["stored_violations"], "counts": c["counts"],
+                    "fractions": c["fractions"], "n_histories": c["n_histories"],
+                    "per_shard": per_shard}  # fmt: skip
         for k, v in c["fractions"].items():
             if v is not None and (k not in maxima or v > maxima[k]["value"]):
-                maxima[k] = {"value": v, "unit": u, "bound": c["bounds"].get(k)}
-    bounds = [u["bounds"] for u in units.values()]
+                maxima[k] = {"value": v, "unit": u, "bound": FROZEN_BOUNDS.get(k)}
     bad = sorted(u for u, v in units.items() if v["within_bounds"] is False)
     rec = with_digest({"schema": SCHEMA, "set": "cons5", "input_digests": sv["digests"],
-                       "units": units, "units_without_counters": nocounters,
+                       "frozen_bounds": FROZEN_STORED_BOUNDS, "units": units,
+                       "units_without_counters_nuclear_off": nocounters,
                        "n_units": len(units) + len(nocounters), "n_units_violating": len(bad),
                        "units_violating": bad, "max_fraction_by_counter": maxima,
-                       "bounds_identical_across_units": all(b == bounds[0] for b in bounds),
                        "verdict": "FAIL" if bad else "PASS"})  # fmt: skip
     final: dict[str, Any] = loads(dumps(rec))
     write_once(out / "cons5.json", dumps(final))
@@ -521,7 +592,7 @@ def report(out: Path = GRADING) -> str:
         c5 = load_record(out / "cons5.json")
         lines += [f"## CONS-5 (digest {c5['digest'][:12]}): {c5['verdict']}", "",
                   f"{c5['n_units_violating']} of {len(c5['units'])} units with counters violate the "
-                  f"bounds; without counters: {c5['units_without_counters']}", "",
+                  f"bounds; without counters: {c5['units_without_counters_nuclear_off']}", "",
                   "| counter | max fraction | unit | bound |", "|---|---|---|---|"]  # fmt: skip
         for k, v in sorted(c5["max_fraction_by_counter"].items()):
             lines.append(f"| {k} | {_fmt(v['value'])} | {v['unit']} | {_fmt(v['bound'])} |")
@@ -540,19 +611,27 @@ def report(out: Path = GRADING) -> str:
         if not (out / f"{nm}.json").is_file():
             continue
         rec = load_record(out / f"{nm}.json")
-        lines += [f"## {nm} (digest {rec['digest'][:12]})", "", "| row | ion | verdict | cases |",
-                  "|---|---|---|---|"]  # fmt: skip
+        lines += [f"## {nm} (digest {rec['digest'][:12]})", "", "| row | ion | verdict | cases | evidence class |",
+                  "|---|---|---|---|---|"]  # fmt: skip
         for row, ions in rec["rows"].items():
             for ion, v in ions.items():
-                lines.append(f"| {row} | {ion} | {v['verdict']} | {v['cases']} |")
+                klass = "blind" if v["counts_as_blind_evidence"] else "SEEN-REFERENCE (not blind evidence)"
+                lines.append(f"| {row} | {ion} | {v['verdict']} | {v['cases']} | {klass} |")
         lines += ["", f"CONS-5: {rec['cons5']['verdict']}; stop flags: {rec['stop_flags']}", ""]
         for c, g in rec["cases"].items():
-            lines += [f"### case {c} ({g['ion']} {g['e_per_u']:g} MeV/u), M = {_fmt(g['sr1']['M_estimate'])}",
-                      "", "| row | point | ionmc | TOPAS | diff | tol | verdict |", "|---|---|---|---|---|---|---|"]  # fmt: skip
+            lines += [f"### case {c} ({g['ion']} {g['e_per_u']:g} MeV/u), "
+                      f"M = {_fmt(g['sr1']['M_estimate'])}", ""]  # fmt: skip
+            lines += [f"- {ROW_LABEL[r]}: pass = {g[r].get('pass')}; {g['evidence_class'][r]}"
+                      for r in (*ROWS, "thin") if r in g]  # fmt: skip
+            lines += ["", "| row | class | point | ionmc | TOPAS | diff | tol | verdict |",
+                      "|---|---|---|---|---|---|---|---|"]  # fmt: skip
             for row in (*ROWS, "thin"):
                 for p in g.get(row, {}).get("points", []):
                     key = {k: p[k] for k in ("z", "f", "bin") if k in p}
-                    lines.append(f"| {row} | {key} | {_fmt(p.get('ionmc', p.get('width_ionmc')))} | {_fmt(p.get('topas', p.get('width_topas')))} | "
+                    klass = g["evidence_class"].get(row, "blind")
+                    ion_v = _fmt(p.get("ionmc", p.get("width_ionmc")))
+                    top_v = _fmt(p.get("topas", p.get("width_topas")))
+                    lines.append(f"| {row} | {klass} | {key} | {ion_v} | {top_v} | "
                                  f"{_fmt(p.get('rel', p.get('abs_diff')))} | "
                                  f"{_fmt(p.get('tol', p.get('rel_tol')))} | {p['pass']} |")  # fmt: skip
             lines.append("")

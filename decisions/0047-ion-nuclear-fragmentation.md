@@ -651,7 +651,7 @@ transport disabled for the control only); `partial_zpm1_x1p5` preserves σ_eff (
     re-running the campaign); every reader must use a NaN-tolerant parser (Python json is), and all new S8 records
     (TOPAS aggregates, grading records) serialise undefined values as null.
 19. Campaign-1 evidence failed closed (2026-12-08): the evidence of seal de0c2a15 failed closed on the CONS-5 counter
-    bounds in 25 of 27 units. `partition_failure`, `fragment_above_domain` and `generation_cap_overflow` occur at the
+    bounds in 23 of the 25 units with counters (2 within bounds; the 2 nuclear-off units carry none). `partition_failure`, `fragment_above_domain` and `generation_cap_overflow` occur at the
     evidence configurations at rates far above the frozen ENG bounds, although the CI/LV tests and records of S3–S4
     (small N, other configurations) stayed within them. The attribution is open (amendment A-7, outline).
 
@@ -695,10 +695,11 @@ eb64e763 with byte-identical bundle files; records committed
 at 5f161007 under `validation/results/nuclear/v3-009/topas/`); no ionmc quantity was recomputed and no row is graded
 yet (S8b).
 
-[2026-12-08, campaign 1] CONS-5 FAIL as recorded: 25 of 27 evidence units exceed the frozen counter bounds of §6 /
+[2026-12-08, campaign 1] CONS-5 FAIL as recorded: 23 of the 25 evidence units with counters exceed the frozen counter bounds of §6 /
 CONS-5 (`partition_failure` up to 3.2 %, `fragment_above_domain` up to 8.4 % with an energy fraction up to 1 %,
 `generation_cap_overflow` up to 2.3 %); under §6 these runs fail closed, and no TOPAS comparison is computed on them.
-THIN-He is graded (case 11 and its control within the bounds; verdict in the plan); every other TOPAS-graded row is
+THIN-He is to be graded (case 11 and its control within the bounds; grading records `grading/cons5.json` and
+`grading/thin-he.json`, cited by commit in the plan once written); every other TOPAS-graded row is
 not evaluable in campaign 1. Campaign 2 follows by prospective amendment (A-7, outline); campaign 1 stays recorded.
 Not a clinical claim.
 
