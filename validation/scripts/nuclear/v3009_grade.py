@@ -85,6 +85,10 @@ FROZEN_BOUNDS: dict[str, float] = {
     "partition_failure": 1e-4, "fragment_above_domain_energy_fraction": 1e-4,
 }  # fmt: skip
 FROZEN_EXACT_ZERO: tuple[str, ...] = ("queue_overflow", "genealogy_overflow")
+COUNT_BOUNDS = ("generation_cap_overflow", "fragment_above_domain", "fragment_untabulated",
+                "partition_failure")  # fraction = count / n_histories  # fmt: skip
+ENERGY_FRACTION = "fragment_above_domain_energy_fraction"  # no count: stored, finite, >= 0
+NUCLEAR_OFF_UNITS = frozenset({"tdfulln-C", "tdfulln-O"})  # the only units without counters
 FROZEN_STORED_BOUNDS = {**FROZEN_BOUNDS, "exact_zero": list(FROZEN_EXACT_ZERO)}
 
 
@@ -158,30 +162,65 @@ def verify_topas(results: Path, cases: list[int]) -> dict[str, Any]:
     return out
 
 
+def _count(c: dict[str, Any], k: str, what: str) -> int | None:
+    v: Any = c.get("counts", {}).get(k)
+    if v is None:
+        return None
+    if isinstance(v, bool) or not isinstance(v, int) or v < 0:
+        raise GradeError(f"{what}: count {k} = {v!r} is not a non-negative integer")
+    return int(v)
+
+
 def recompute_violations(c: dict[str, Any], what: str) -> list[str]:
-    """Violated counters of one stored CONS-5 block, recomputed from the stored fractions / counts
-    against the FROZEN thresholds; the stored bounds must equal the frozen ones (else refuse)."""
+    """Violated counters of one stored CONS-5 block, RECOMPUTED against the FROZEN thresholds:
+    every count-based fraction is ``counts[k] / n_histories`` and the stored fraction must agree
+    (relative 1e-12) or the block is refused; the exact-zero counters are checked on the counts;
+    the energy fraction (no count) is taken from the stored value (finite, >= 0).  The stored
+    bounds must equal the frozen ones (else refuse)."""
     if c.get("bounds") != FROZEN_STORED_BOUNDS:
         raise GradeError(f"{what}: stored CONS-5 bounds differ from the frozen bounds")
+    n = c.get("n_histories")
+    if isinstance(n, bool) or not isinstance(n, int) or n <= 0:
+        raise GradeError(f"{what}: n_histories {n!r} is not a positive integer")
     viol = []
-    for k, b in FROZEN_BOUNDS.items():
-        v = c["fractions"].get(k)
-        if v is None or v > b:
-            viol.append(k if v is not None else f"{k}:missing")
+    for k in COUNT_BOUNDS:
+        cnt = _count(c, k, what)
+        if cnt is None:
+            viol.append(f"{k}:missing")
+            continue
+        frac = cnt / n
+        stored = c.get("fractions", {}).get(k)
+        if (not isinstance(stored, (int, float)) or isinstance(stored, bool)
+                or not math.isclose(stored, frac, rel_tol=1e-12, abs_tol=0.0)):  # fmt: skip
+            raise GradeError(f"{what}: stored fraction {k} = {stored!r} differs from "
+                             f"count / n_histories = {frac!r}")  # fmt: skip
+        if frac > FROZEN_BOUNDS[k]:
+            viol.append(k)
+    e = c.get("fractions", {}).get(ENERGY_FRACTION)
+    if e is None:
+        viol.append(f"{ENERGY_FRACTION}:missing")
+    elif isinstance(e, bool) or not isinstance(e, (int, float)) or not math.isfinite(e) or e < 0.0:
+        raise GradeError(f"{what}: {ENERGY_FRACTION} = {e!r} is not a finite non-negative value")
+    elif e > FROZEN_BOUNDS[ENERGY_FRACTION]:
+        viol.append(ENERGY_FRACTION)
     for k in FROZEN_EXACT_ZERO:
-        n = c["counts"].get(k)
-        if n is None or n != 0:
-            viol.append(k if n is not None else f"{k}:missing")
+        cnt = _count(c, k, what)
+        if cnt is None:
+            viol.append(f"{k}:missing")
+        elif cnt != 0:
+            viol.append(k)
     return sorted(viol)
 
 
 def unit_status(s: dict[str, Any], what: str = "unit") -> dict[str, Any]:
     """CONS-5 status of one sealed unit, RECOMPUTED against the frozen thresholds (the stored
-    ``within_bounds`` is reported, not trusted).  Counters may be absent only for a nuclear-off unit
-    (``nuclear`` False, control ``none``: tdfulln-C/O); any other unit without counters is out."""
+    ``within_bounds`` is reported, not trusted).  Counters may be absent ONLY for the frozen
+    ``NUCLEAR_OFF_UNITS`` (tdfulln-C/O, by unit name, with ``nuclear`` False and control ``none``);
+    any other unit without counters is out."""
     c = (s.get("counters_summary") or {}).get("combined")
     if c is None:
-        if s.get("nuclear") is False and s.get("control") == "none":
+        if (s.get("unit") in NUCLEAR_OFF_UNITS and s.get("nuclear") is False
+                and s.get("control") == "none"):  # fmt: skip
             return {"has_counters": False, "within_bounds": None, "violations": [],
                     "nuclear_off": True}  # fmt: skip
         return {"has_counters": False, "within_bounds": False, "violations": ["no_counters"],
@@ -469,10 +508,9 @@ def grade(results: Path, which: str, main_rec: dict[str, Any] | None = None) -> 
              **{n: sv["summaries"][f"summary-{n}.json"] for n in controls}}  # fmt: skip
     if main:
         ctl_ok, nonfail = row_control_ok(ctl), sorted(k for k, v in ctl.items() if not v["failed"])
-    else:  # held-out rows inherit the control outcomes RECORDED in main.json
-        if main_rec is None or "row_control_ok" not in main_rec:
-            raise GradeError("held-out grading needs the control outcomes recorded in main.json")
-        ctl_ok, nonfail = main_rec["row_control_ok"], main_rec["controls_not_failing"]
+    else:  # held-out rows inherit the control outcomes of main.json, RECOMPUTED and bound
+        fresh = bound_main_controls(results, main_rec)
+        ctl_ok, nonfail = row_control_ok(fresh), sorted(k for k, v in fresh.items() if not v["failed"])
     rec: dict[str, Any] = {"schema": SCHEMA, "set": which,
                            "input_digests": {**sv["digests"], **tv["digests"]},
                            "cases": {str(c): g for c, g in graded.items()}, "controls": ctl,
@@ -496,6 +534,38 @@ def load_record(path: Path) -> dict[str, Any]:
     if with_digest(rec)["digest"] != rec.get("digest"):
         raise GradeError(f"{path.name}: digest does not match its content")
     return rec  # type: ignore[no-any-return]
+
+
+def bound_main_controls(results: Path, main_rec: dict[str, Any] | None) -> dict[str, Any]:
+    """The held-out control outcomes: main.json must record all controls and the digests of the
+    control summaries and TOPAS inputs it used, every one equal to the current tree (summaries bound
+    to ``seal-manifest.json``, TOPAS cases to ``topas/index.json``); the control outcomes are then
+    RECOMPUTED from the tree and must equal the recorded ones.  The recorded booleans are never
+    copied."""
+    recorded = (main_rec or {}).get("controls")
+    if not isinstance(recorded, dict) or sorted(recorded) != sorted(CONTROLS):
+        raise GradeError("held-out grading needs the control outcomes recorded in main.json")
+    dig = main_rec.get("input_digests", {}) if main_rec else {}
+    man = loads((results / "seal-manifest.json").read_text())
+    cases = sorted({CONTROLS[n][1] for n in CONTROLS})
+    need = [f"summary-{n}.json" for n in CONTROLS] + [f"topas/case-{c}.json" for c in cases]
+    need.append("topas/index.json")
+    for k in need:
+        f = results / k
+        cur = sha(f.read_bytes()) if f.is_file() else None
+        if cur is None or dig.get(k) != cur:
+            raise GradeError(f"main.json is stale: recorded digest of {k} differs from the tree")
+        if k.startswith("summary-") and man["digests"].get(f"summary/{k}") != cur:
+            raise GradeError(f"{k}: sha256 differs from seal-manifest.json")
+    sv = verify_summaries(results, [f"summary-{n}.json" for n in CONTROLS])
+    gate_units({k[8:-5]: v for k, v in sv["summaries"].items()})
+    tv = verify_topas(results, cases)
+    fresh = {n: grade_control(n, sv["summaries"][f"summary-{n}.json"], tv["topas"][CONTROLS[n][1]])
+             for n in sorted(CONTROLS)}  # fmt: skip
+    if loads(dumps(fresh)) != recorded:
+        raise GradeError("recomputed control outcomes differ from those recorded in main.json")
+    out: dict[str, Any] = loads(dumps(fresh))
+    return out
 
 
 def run_main(results: Path = RESULTS, out: Path = GRADING) -> dict[str, Any]:

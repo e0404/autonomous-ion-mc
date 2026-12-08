@@ -45,15 +45,23 @@ def cons5_ok(n: int) -> dict[str, Any]:
     return {
         "within_bounds": True, "violations": [], "n_histories": n,
         "bounds": copy.deepcopy(G.FROZEN_STORED_BOUNDS),
-        "counts": {"queue_overflow": 0, "genealogy_overflow": 0},
-        "fractions": {k: b / 10.0 for k, b in G.FROZEN_BOUNDS.items()},
+        "counts": {k: 0 for k in (*G.COUNT_BOUNDS, *G.FROZEN_EXACT_ZERO)},
+        "fractions": {**{k: 0.0 for k in G.COUNT_BOUNDS}, G.ENERGY_FRACTION: 1e-5},
     }  # fmt: skip
+
+
+def set_count(s: dict[str, Any], key: str, count: int) -> None:
+    """Set a counter and the consistent stored fraction (stored flags are left as they were)."""
+    c = s["counters_summary"]["combined"]
+    c["counts"][key] = count
+    if key in G.COUNT_BOUNDS:
+        c["fractions"][key] = count / c["n_histories"]
 
 
 def violate(s: dict[str, Any], frac: float = 0.0093) -> None:
     c = s["counters_summary"]["combined"]
+    set_count(s, "partition_failure", round(frac * c["n_histories"]))
     c["within_bounds"] = False
-    c["fractions"]["partition_failure"] = frac
     c["violations"] = ["partition_failure"]
 
 
@@ -303,29 +311,40 @@ def test_sr1_flag_and_unit_check() -> None:
 
 def test_cons5_is_recomputed_against_frozen_thresholds_not_trusted() -> None:
     a, _ = make_pair(1)
-    b, _ = make_pair(2)
+    b, _ = make_pair(2)  # n = 3000
     assert G.cons5({"case1": a, "case2": b})["verdict"] == "PASS"
-    # stored within_bounds / violations claim "fine" but a fraction exceeds the frozen bound
     cb = b["counters_summary"]["combined"]
-    cb["fractions"]["partition_failure"] = 0.0093
+    # stored within_bounds / violations claim "fine" but the count exceeds the frozen bound
+    set_count(b, "partition_failure", 28)  # 28 / 3000 = 0.93 %
     st = G.unit_status(b)
     assert st["within_bounds"] is False and st["violations"] == ["partition_failure"]
     assert st["stored_within_bounds"] is True and st["stored_violations"] == []
     assert G.cons5({"case1": a, "case2": b})["verdict"] == "FAIL"
-    cb["fractions"]["partition_failure"] = 1e-5
-    for key, bound in G.FROZEN_BOUNDS.items():  # exactly at the bound passes, above fails
-        cb["fractions"][key] = bound
+    set_count(b, "partition_failure", 0)
+    n = cb["n_histories"]
+    for key in G.COUNT_BOUNDS:  # at the bound passes; one count more fails (counts, not fractions)
+        at = math.floor(G.FROZEN_BOUNDS[key] * n)
+        set_count(b, key, at)
         assert G.unit_status(b)["within_bounds"] is True, key
-        cb["fractions"][key] = bound * 1.0001
+        set_count(b, key, at + 1)
         assert G.unit_status(b)["violations"] == [key], key
-        cb["fractions"][key] = bound / 10
-    for key in G.FROZEN_EXACT_ZERO:  # exactly zero
-        cb["counts"][key] = 1
+        set_count(b, key, 0)
+    cb["fractions"][G.ENERGY_FRACTION] = 1e-4  # no count: the stored value is used
+    assert G.unit_status(b)["within_bounds"] is True
+    cb["fractions"][G.ENERGY_FRACTION] = 1.0001e-4
+    assert G.unit_status(b)["violations"] == [G.ENERGY_FRACTION]
+    for bad in (float("nan"), -1e-6, float("inf")):  # must be finite and non-negative
+        cb["fractions"][G.ENERGY_FRACTION] = bad
+        with pytest.raises(G.GradeError, match="finite non-negative"):
+            G.unit_status(b, "case2")
+    cb["fractions"][G.ENERGY_FRACTION] = 1e-5
+    for key in G.FROZEN_EXACT_ZERO:  # exactly zero, on the counts
+        set_count(b, key, 1)
         assert G.unit_status(b)["violations"] == [key]
-        cb["counts"][key] = 0
-    cb["fractions"].pop("fragment_untabulated")  # a missing counter is a violation
+        set_count(b, key, 0)
+    cb["counts"].pop("fragment_untabulated")  # a missing counter is a violation
     assert G.unit_status(b)["violations"] == ["fragment_untabulated:missing"]
-    cb["fractions"]["fragment_untabulated"] = 1e-5
+    set_count(b, "fragment_untabulated", 0)
     cb["bounds"]["partition_failure"] = 1.0  # a loosened stored bound is refused outright
     with pytest.raises(G.GradeError, match="stored CONS-5 bounds differ from the frozen bounds"):
         G.unit_status(b, "case2")
@@ -335,6 +354,32 @@ def test_cons5_is_recomputed_against_frozen_thresholds_not_trusted() -> None:
         "fragment_above_domain_energy_fraction": 1e-4,
     }  # fmt: skip
     assert G.FROZEN_EXACT_ZERO == ("queue_overflow", "genealogy_overflow")
+
+
+def test_stored_fractions_must_agree_with_counts_and_n_histories() -> None:
+    """Regression: partition_failure = 100 with n = 3000 and a stored fraction 0 is caught."""
+    s, _ = make_pair(4)
+    c = s["counters_summary"]["combined"]
+    c["counts"]["partition_failure"] = 100  # stored fraction stays 0.0
+    with pytest.raises(G.GradeError, match=r"stored fraction partition_failure = 0.0 differs from"):
+        G.unit_status(s, "case4")
+    with pytest.raises(G.GradeError, match="differs from"):
+        G.gate_units({"case4": s})
+    c["fractions"]["partition_failure"] = 100 / 3000 * (1 + 1e-13)  # within 1e-12 relative: agrees
+    assert G.unit_status(s)["violations"] == ["partition_failure"]
+    c["fractions"]["partition_failure"] = 100 / 3000 * (1 + 1e-9)
+    with pytest.raises(G.GradeError, match="differs from"):
+        G.unit_status(s, "case4")
+    c["fractions"]["partition_failure"] = 100 / 3000
+    for bad_n in (0, -5, 3000.0, True, None):
+        c["n_histories"] = bad_n
+        with pytest.raises(G.GradeError, match="not a positive integer"):
+            G.unit_status(s, "case4")
+    c["n_histories"] = 3000
+    for bad_count in (-1, 2.5, True, float("nan")):
+        c["counts"]["partition_failure"] = bad_count
+        with pytest.raises(G.GradeError, match="not a non-negative integer"):
+            G.unit_status(s, "case4")
 
 
 def test_control_rules() -> None:
@@ -463,12 +508,72 @@ def test_heldout_inherits_non_discriminating_controls_from_main_json(tmp_path: P
         for v in ions.values():
             assert v["verdict"] == (G.NOT_PROVEN if row != "lat_frag" else "report")
     assert held["stop_flags"] == main["stop_flags"]
-    # main.json without control outcomes (or altered consistently) cannot license a held-out PASS
-    rec = {k: v for k, v in main.items() if k not in ("row_control_ok", "digest")}
+    # the booleans are recomputed from main["controls"]: the stored row_control_ok is not read
+    rec = {k: v for k, v in main.items() if k not in ("row_control_ok", "controls_not_failing")}
+    assert G.grade(res, "heldout", rec)["row_control_ok"] == main["row_control_ok"]
+    # main.json without the control outcomes cannot license a held-out result
+    rec = {k: v for k, v in main.items() if k not in ("controls", "digest")}
     with pytest.raises(G.GradeError, match="control outcomes recorded in main.json"):
         G.grade(res, "heldout", rec)
     with pytest.raises(G.GradeError, match="control outcomes recorded in main.json"):
         G.grade(res, "heldout", None)
+
+
+def _reseal(res: Path, name: str) -> None:
+    """Rewrite the seal manifest so that it agrees with the (altered) summary on disk."""
+    man = json.loads((res / "seal-manifest.json").read_text())
+    man["digests"][f"summary/{name}"] = hashlib.sha256((res / name).read_bytes()).hexdigest()
+    (res / "seal-manifest.json").write_text(json.dumps(man))
+
+
+def test_heldout_refuses_a_stale_or_altered_main_json(tmp_path: Path) -> None:
+    res = write_tree(tmp_path, controls_fail)
+    out = tmp_path / "grading"
+    main = G.run_main(res, out)
+    # (1) a control summary changes after main.json was written (and the seal manifest is made
+    # consistent with it): main.json's recorded input digest no longer equals the tree
+    p = res / "summary-att-C.json"
+    s = json.loads(p.read_text())
+    s["survival_primary_zp"] = [0.5] * 200  # the control now passes (not discriminating)
+    p.write_text(json.dumps(s))
+    _reseal(res, "summary-att-C.json")
+    with pytest.raises(G.GradeError, match=r"main.json is stale: .*summary-att-C.json"):
+        G.run_heldout(res, out)
+    # ... also when main.json is rewritten with a recomputed self digest over the stale content
+    stale = G.with_digest({k: v for k, v in main.items() if k != "digest"})
+    (out / "main.json").write_text(G.dumps(stale))
+    with pytest.raises(G.GradeError, match="main.json is stale"):
+        G.run_heldout(res, out)
+    assert not (out / "heldout.json").exists()
+    # (2) a TOPAS input changed (case file bytes differ from the recorded digest)
+    res2 = write_tree(tmp_path / "b", controls_fail)
+    out2 = tmp_path / "grading2"
+    G.run_main(res2, out2)
+    (res2 / "topas/case-4.json").write_text((res2 / "topas/case-4.json").read_text() + " ")
+    with pytest.raises(G.GradeError, match=r"main.json is stale: .*topas/case-4.json"):
+        G.run_heldout(res2, out2)
+    # (3) main.json altered in its recorded control outcomes with a recomputed self digest,
+    # inputs unchanged: the outcomes recomputed from the tree differ -> refused
+    res3 = write_tree(tmp_path / "c")  # the controls do not fail in this tree
+    out3 = tmp_path / "grading3"
+    m3 = G.run_main(res3, out3)
+    forged = {k: v for k, v in m3.items() if k != "digest"}
+    for v in forged["controls"].values():
+        v["failed"] = True  # claims every control failed
+    (out3 / "main.json").write_text(G.dumps(G.with_digest(forged)))
+    with pytest.raises(G.GradeError, match="recomputed control outcomes differ"):
+        G.run_heldout(res3, out3)
+    # (4) a main.json that records no digest of a control summary
+    res4 = write_tree(tmp_path / "d")
+    out4 = tmp_path / "grading4"
+    m4 = G.run_main(res4, out4)
+    short = {k: v for k, v in m4.items() if k != "digest"}
+    short["input_digests"] = {
+        k: v for k, v in short["input_digests"].items() if k != "summary-buildz-O.json"
+    }
+    (out4 / "main.json").write_text(G.dumps(G.with_digest(short)))
+    with pytest.raises(G.GradeError, match="main.json is stale"):
+        G.run_heldout(res4, out4)
 
 
 def test_digest_checks_before_reading_numbers(tmp_path: Path) -> None:
@@ -513,12 +618,20 @@ def test_unit_status_and_gate() -> None:
                                 "violations": ["no_counters"], "nuclear_off": False}  # fmt: skip
     with pytest.raises(G.GradeError, match=r"case4 \(1 violation"):
         G.gate_units({"case4": s})
-    off = {**s, "nuclear": False, "control": "none"}  # nuclear off, control none: acceptable
+    assert G.NUCLEAR_OFF_UNITS == {"tdfulln-C", "tdfulln-O"}
+    off = {**s, "unit": "tdfulln-C", "nuclear": False, "control": "none"}  # the frozen units
     assert G.unit_status(off) == {"has_counters": False, "within_bounds": None, "violations": [],
                                   "nuclear_off": True}  # fmt: skip
     G.gate_units({"tdfulln-C": off})
-    for bad_off in ({**off, "control": "sigma_r_x1p10"}, {**off, "nuclear": True}):
-        assert G.unit_status(bad_off)["within_bounds"] is False  # only nuclear-off + none
+    nameless = {k: v for k, v in off.items() if k != "unit"}
+    for bad_off in (
+        {**off, "control": "sigma_r_x1p10"}, {**off, "nuclear": True}, {**off, "unit": "case4"},
+        {**off, "unit": "att-C"}, {**off, "unit": "tdfulln-He"}, nameless,
+    ):  # fmt: skip
+        assert G.unit_status(bad_off)["within_bounds"] is False  # name AND nuclear off AND none
+    relabeled = {**s, "unit": "case4", "nuclear": False, "control": "none"}  # case relabeled off
+    with pytest.raises(G.GradeError, match=r"case4 \(1 violation"):
+        G.gate_units({"case4": relabeled})
     bad, _ = make_pair(2)
     violate(bad)
     with pytest.raises(G.GradeError, match=r"evidence failed closed.*case2 \(1 violation"):
@@ -561,8 +674,8 @@ def test_cons5_command_records_every_unit_and_reads_no_topas_file(tmp_path: Path
     def mut(nm: str, s: dict[str, Any]) -> None:
         if nm in ("case2", "buildz-O"):
             violate(s, 0.05 if nm == "case2" else 0.02)
-        if nm == "case3":  # stored flags lie: fraction above the bound, stored says fine
-            s["counters_summary"]["combined"]["fractions"]["generation_cap_overflow"] = 0.01
+        if nm == "case3":  # stored flags lie: count above the bound, stored says fine
+            set_count(s, "generation_cap_overflow", 30)  # 1 % > 0.1 %
         if nm == "att-He":  # a nuclear-ON unit without counters is a violation, not "n/a"
             s.pop("counters_summary")
 
