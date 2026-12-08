@@ -39,3 +39,9 @@ the v2 domain unless v3 defines a concatenated grid (v2 nodes + extension). The 
 `spec_sha256` (new spec; the v2 hash is unchanged), `_BETHE_E_MAX` / schema data copy (`_result_schema_1_2.py:93-96`, a new id ⇒ schema
 clarification), the default rule (`stopping_selection.py:110-113,598`), path terms (`nuclear/build.py:581-613`, `channels.py:880-896`
 envelopes up to T_lab,max,s), the mapping pin/D3, and the S3a/EVT/CONS/QUAL records (two-step regeneration).
+
+## Provenance (re-run 2026-12-08, committed probe)
+
+- **a7_stop_check** (script at code SHA e91fe683): command `.venv/bin/python -B validation/plans/v3-009/probes/a7_stop_check.py --out validation/plans/v3-009/probes/out/a7_stop_check.json`; deterministic (no random numbers); inputs: the committed stopping module and the water material; no cache object; log directory `/home/wahln/.local/share/ionmc-experiment/experiment-v3/telemetry/test-logs/20261208T040259Z-s8q3`; output `validation/plans/v3-009/probes/out/a7_stop_check.json`, sha256 `84951501f529fc9630d9837f28fef12366db9d8f6864ee367b2048d262a87327`.
+
+The numbers of sections 1-4 and 6 were reproduced by this run (X0 crossing 1.738 / 936.1 MeV/u, delta(1000 MeV/u) 0.0238 / 0.0266 / 0.0269 / 0.0270 and dS/S -1.20e-3 ... -1.35e-3, zero at 600 and 800; C/Z 2.3e-4 at 1 GeV/u; W_H 0.0173 and 0.0150; the LS terms (alpha 4.7e-5 -> 4.3e-5, C 4.2e-4 -> 3.9e-4, O 7.5e-4 -> 6.9e-4, p 9.6e-4 -> 1.03e-3); grid sizes 541 / 601 with 1 common node; 141.08 and 177.7 nodes). One small difference: section 2 states qL1 <= 5e-4 (<= 5e-5 of L), but the probe gives qL1 = 5.18e-4 for O-16 at 500 MeV/u (5.2e-5 of L); the other points are below 5e-4. The note's analysis is unchanged.

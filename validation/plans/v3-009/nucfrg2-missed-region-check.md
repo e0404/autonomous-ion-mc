@@ -43,3 +43,9 @@ Discriminating evidence, all doable as cheap scratch work:
 (a) per-(Z,A) comparison of all TP Table 3 NUCFRG2 rows for 12C+C 250 with ours, separating the Σσ(ΔA) shape from the charge split;
 (b) digitise TP Fig. 1 (C–Cu, ΔA vs b, both E_x curves) and overlay delta_a_curve for C+Cu;
 (c) re-split ΔA = 1 by Z_P/A_P instead of Rudstam and check the printed 56.19/56.33.
+
+## Provenance (re-run 2026-12-08, committed probe)
+
+- **missed_region_check** (script at code SHA e91fe683): command `env IONMC_CACHE_DIR=.ionmc-cache/ionmc-data .venv/bin/python -B validation/plans/v3-009/probes/missed_region_check.py --out validation/plans/v3-009/probes/out/missed_region_check.json`; deterministic (no random numbers); inputs: the committed partition module and the AME2020 mass table (cache object `ame2020-mass`); log directory `/home/wahln/.local/share/ionmc-experiment/experiment-v3/telemetry/test-logs/20261208T040315Z-s8q4`; output `validation/plans/v3-009/probes/out/missed_region_check.json`, sha256 `ad807344776ee193590839e0431811607bd66930a38538f3e8332980ba121853`.
+
+The table of section 2 was reproduced by this run (geometric central 1.3 / 2.8 / 61.6 / 64.2 mb, top region 714 / 714 / 551 / 550 / 638 / 621 mb, max Delta_abr 9.73 / 10.18 / 3.11 / 3.27 / 13.0 / 9.37, (0,0) share T 0.660 / 0.660 / 0.836 / 0.837 / 0 / 0 (the module's (0,0) channel over its total), share B 0.003 / 0.007 / 0.34 / 0.35, 11C / 11B 13.3 / 72.2, 13.4 / 72.3, 6.1 / 32.8, 12.6 / 68.4 mb; geometric fraction of the total 0.11-0.23 %; 12C+C 11C + 11B = 81.1 mb). No difference from the text. (The probe's own geometric share of the central region, `shareT` = 0.646 for C+O, uses the integrated areas rather than the module's channel cross sections; the note quotes the module's share.)

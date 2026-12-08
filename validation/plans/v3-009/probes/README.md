@@ -39,3 +39,12 @@ Inputs common to the table probes: the nuclear-ion table `ca653279b480d108069856
 Two runs of `cons5_probe.py` and `cons5_chan.py` give byte-identical JSON (fixed seeds, fixed loop
 order).  The JSON outputs are committed together with their sha256, the commit that produced them
 and the log directories as a "Provenance" section of each note.
+
+## Committed outputs (run at code SHA e91fe683, LV mode)
+
+| output | sha256 | log directory |
+|---|---|---|
+| `out/cons5_probe.json` | `fba91e90841dd32718ef579a4ec2eafd47a60697e8f366247444506e7cd0e4ee` | `/home/wahln/.local/share/ionmc-experiment/experiment-v3/telemetry/test-logs/20261208T040229Z-s8q1` |
+| `out/cons5_chan.json` | `f0d8b410d6de14be7c6cb245e5c66d8b3c05a23156dc85b4037e114a7b24d969` | `/home/wahln/.local/share/ionmc-experiment/experiment-v3/telemetry/test-logs/20261208T040244Z-s8q2` |
+| `out/a7_stop_check.json` | `84951501f529fc9630d9837f28fef12366db9d8f6864ee367b2048d262a87327` | `/home/wahln/.local/share/ionmc-experiment/experiment-v3/telemetry/test-logs/20261208T040259Z-s8q3` |
+| `out/missed_region_check.json` | `ad807344776ee193590839e0431811607bd66930a38538f3e8332980ba121853` | `/home/wahln/.local/share/ionmc-experiment/experiment-v3/telemetry/test-logs/20261208T040315Z-s8q4` |
