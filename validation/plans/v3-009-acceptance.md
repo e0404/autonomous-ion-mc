@@ -300,8 +300,10 @@ rehearsal (with the gate) → evidence → seal 2 → blind TOPAS runs → S8b.
 **Seeds** (frag9, §C; extent unchanged):
 - rows 21–32 for the campaign-2 units, mirroring rows 1–12 with the same k rules;
 - row 33 for the blind cases 16–18 (k = 10·(i − 1) + shard);
+- row 34 for the blind THIN cases 19–21 (k = 10·(i − 1) + shard);
 - row 13 for the attribution probes and the cap probe (non-evidence);
-- rows 14–20 and 34–49 reserved.
+- rows 14–20 and 35–49 reserved [corrected 2026-12-08, review REVIEW-cc20d00a: row 34 is assigned to the blind THIN
+  cases 19–21].
 - The guard test and the §C r-map are updated in the A-7 commit. The campaign-1 ledger stays as is; campaign 2 writes
   `seed-ledger-c2.json`.
 
