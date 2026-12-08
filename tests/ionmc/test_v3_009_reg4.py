@@ -40,6 +40,9 @@ def _longest(o: Any) -> int:
 
 
 def test_v3_009_json_summaries_are_aggregates() -> None:
-    for f in sorted(RESULTS.glob("*.json")):
-        assert f.stat().st_size <= MAX_BYTES, f.name
-        assert _longest(json.loads(f.read_text())) <= MAX_ARRAY, f.name
+    files = sorted(RESULTS.rglob("*.json"))  # recursive: topas/, topas/runs/, grading/ ...
+    assert files
+    for f in files:
+        rel = f.relative_to(RESULTS).as_posix()
+        assert f.stat().st_size <= MAX_BYTES, rel
+        assert _longest(json.loads(f.read_text())) <= MAX_ARRAY, rel

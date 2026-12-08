@@ -222,6 +222,9 @@ def _lat_axes(pitch: float) -> tuple[F64, F64]:
 def observables(cur: dict[str, Any], z_p: int, thin: bool) -> dict[str, Any]:
     """Scalar observables of (part-mean) curves; NaN where undefined (see :func:`jsonable`).
 
+    IDD: ``idd_total_mev_per_primary`` (sum of the 1 mm bins) and ``idd_peak_fraction`` (largest bin
+    over the total).
+
     THIN: the last-plane fluence of Z_P - 1 and Z_P - 2 over the entrance Z_P fluence.  Z_P - 2 is
     undefined for He (Z = 0 is not scored); the key is absent."""
     flu, lat = cur["flu"], cur["lat"]
@@ -238,6 +241,11 @@ def observables(cur: dict[str, Any], z_p: int, thin: bool) -> dict[str, Any]:
     z_idd = OBS.centres(cur["idd"].size, cur["pitch_idd_mm"])
     r80, r20, width = OBS.r80_r20(z_idd, cur["idd"])
     out.update({"r80_t_mm": r80, "r20_mm": r20, "r20_minus_r80_mm": width})
+    idd_total = float(np.sum(cur["idd"]))  # MeV per primary, whole 1 mm IDD
+    out["idd_total_mev_per_primary"] = idd_total
+    out["idd_peak_fraction"] = (  # largest 1 mm bin over the total (DIST absolute branch, S8b)
+        float(np.max(cur["idd"])) / idd_total if idd_total > 0.0 else float("nan")
+    )
     if not math.isfinite(r80):
         return out
     out["tail_fractions"] = OBS.tail_fractions(z_idd, cur["idd"], r80)
@@ -348,13 +356,17 @@ def filter_consistency(outputs: Path, histories: int, z_p: int, nz: int = 200) -
 
     Per depth bin: ``sum_z`` (fluence summed over Z = 1..Z_P), ``charged`` (OnlyIncludeParticlesCharged
     = Positive, Negative), their relative difference ``(charged - sum_z) / charged`` and the counting
-    relative sigma of each, ``1 / sqrt(fluence * A_bin * N)`` (A_bin the transverse bin area [mm^2], N the
-    histories; about the number of tracks crossing the bin).  Criteria over the bins with
+    relative sigma of each, ``1 / sqrt(fluence * A_bin * N)`` (A_bin the transverse bin area [mm^2], N
+    the histories; about the number of tracks crossing the bin).  Criteria over the bins with
     ``charged >= 1e-6`` mm^-2 per primary: (a) ``sum_z <= charged (1 + 3 sigma)`` in every bin, sigma the
     quadrature sum of the two relative sigmas (Z-filtered set contained in the charged set); (b) max
     ``(charged - sum_z) / charged <= 2 %`` (non-nuclear charged particles); (c) the primary-only Z_P
     fluence does not exceed the all-generation Z_P fluence in any bin; (d) the ancestor-filtered
-    fluence is at least the Z_P fluence in every bin; (e) the Z_P EnergyFluence (EFluZP) is >= 0 and zero in every bin where the all-generation Z_P fluence is zero.  Nothing is committed but this record."""
+    fluence is at least the Z_P fluence in every bin; (e) the Z_P EnergyFluence (EFluZP) is >= 0 and
+    zero in every bin where the all-generation Z_P fluence is zero.
+
+    Aggregates only (REG-4): per criterion the pass flag, the extreme value with its bin index and
+    the number of failing bins; the entrance-bin values; no per-bin arrays."""
     outputs = Path(outputs)
     n = int(histories)
 
@@ -375,6 +387,7 @@ def filter_consistency(outputs: Path, histories: int, z_p: int, nz: int = 200) -
     sel = charged >= FILT_MIN_FLUENCE
     if not np.any(sel):
         raise TopasIoError(f"{outputs}: no bin has a charged fluence >= {FILT_MIN_FLUENCE:g}")
+    idx = np.flatnonzero(sel)  # evaluated bin indices
 
     def sig(f: F64) -> F64:
         with np.errstate(divide="ignore", invalid="ignore"):
@@ -384,14 +397,21 @@ def filter_consistency(outputs: Path, histories: int, z_p: int, nz: int = 200) -
     sigma = np.sqrt(sig_c**2 + sig_s**2)
     with np.errstate(divide="ignore", invalid="ignore"):
         rel = np.where(charged > 0.0, (charged - sum_z) / charged, 0.0)
-    ok_a = bool(np.all(sum_z[sel] <= charged[sel] * (1.0 + 3.0 * sigma[sel])))
-    max_resid = float(np.max(rel[sel]))
-    ok_b = max_resid <= FILT_MAX_RESIDUAL
+        excess = np.where(sel, sum_z / np.where(sel, charged, 1.0) - 1.0 - 3.0 * sigma, -np.inf)
     tol = 1.0 + 1e-12
+    bad_a = sel & (excess > 0.0)
+    bad_b = sel & (rel > FILT_MAX_RESIDUAL)
+    bad_c = sel & (prim.values > zp_all * tol)
+    bad_d = sel & (anc.values * tol < zp_all)
     efluence = efl.values
-    ok_e = bool(np.all(efluence >= 0.0) and np.all(efluence[zp_all == 0.0] == 0.0))
-    ok_c = bool(np.all(prim.values[sel] <= zp_all[sel] * tol))
-    ok_d = bool(np.all(anc.values[sel] * tol >= zp_all[sel]))
+    bad_e = (efluence < 0.0) | ((zp_all == 0.0) & (efluence != 0.0))
+    ia = int(np.argmax(excess))
+    ib = int(idx[np.argmax(rel[idx])])
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ratio_c = np.where(sel & (zp_all > 0.0), prim.values / np.where(zp_all > 0.0, zp_all, 1.0), -np.inf)
+        ratio_d = np.where(sel & (zp_all > 0.0), anc.values / np.where(zp_all > 0.0, zp_all, 1.0), np.inf)
+    ic, idn = int(np.argmax(ratio_c)), int(np.argmin(ratio_d))
+    ok = [not b.any() for b in (bad_a, bad_b, bad_c, bad_d, bad_e)]
     out: dict[str, Any] = jsonable(
         {
             "histories": n,
@@ -400,34 +420,47 @@ def filter_consistency(outputs: Path, histories: int, z_p: int, nz: int = 200) -
             "min_charged_fluence": FILT_MIN_FLUENCE,
             "n_bins": int(charged.size),
             "n_bins_evaluated": int(sel.sum()),
-            "per_bin": {
-                "sum_z": sum_z,
-                "charged": charged,
-                "rel_difference": rel,
-                "sigma_rel_charged": sig_c,
-                "sigma_rel_sum_z": sig_s,
-                "energy_fluence_zp_mev_mm2": efluence,
+            "entrance_bin": {
+                "sum_z": float(sum_z[0]),
+                "charged": float(charged[0]),
+                "zp_all_generations": float(zp_all[0]),
+                "zp_primary_only": float(prim.values[0]),
+                "ancestor": float(anc.values[0]),
+                "energy_fluence_zp_mev_mm2": float(efluence[0]),
+                "sigma_rel_charged": float(sig_c[0]),
+                "sigma_rel_sum_z": float(sig_s[0]),
             },
             "criteria": {
-                "a_sum_z_within_charged": {"pass": ok_a, "max_excess_over_3sigma": float(
-                    np.max(sum_z[sel] / charged[sel] - 1.0 - 3.0 * sigma[sel])
-                )},
-                "b_residual_le_2pct": {"pass": ok_b, "max_rel_difference": max_resid},
-                "c_primary_le_all_generations": {
-                    "pass": ok_c,
-                    "max_ratio": float(np.max(prim.values[sel] / zp_all[sel]))
-                    if np.all(zp_all[sel] > 0.0)
-                    else None,
+                "a_sum_z_within_charged": {
+                    "pass": ok[0],
+                    "max_excess_over_3sigma": float(excess[ia]),
+                    "bin_of_max": ia,
+                    "n_bins_failing": int(bad_a.sum()),
                 },
-                "e_energy_fluence_zp_nonneg_and_zero_where_fluence_zero": {"pass": ok_e},
+                "b_residual_le_2pct": {
+                    "pass": ok[1],
+                    "max_rel_difference": float(rel[ib]),
+                    "bin_of_max": ib,
+                    "n_bins_failing": int(bad_b.sum()),
+                },
+                "c_primary_le_all_generations": {
+                    "pass": ok[2],
+                    "max_ratio": float(ratio_c[ic]) if np.isfinite(ratio_c[ic]) else None,
+                    "bin_of_max": ic,
+                    "n_bins_failing": int(bad_c.sum()),
+                },
                 "d_ancestor_ge_zp": {
-                    "pass": ok_d,
-                    "min_ratio": float(np.min(anc.values[sel] / zp_all[sel]))
-                    if np.all(zp_all[sel] > 0.0)
-                    else None,
+                    "pass": ok[3],
+                    "min_ratio": float(ratio_d[idn]) if np.isfinite(ratio_d[idn]) else None,
+                    "bin_of_min": idn,
+                    "n_bins_failing": int(bad_d.sum()),
+                },
+                "e_energy_fluence_zp_nonneg_and_zero_where_fluence_zero": {
+                    "pass": ok[4],
+                    "n_bins_failing": int(bad_e.sum()),
                 },
             },
-            "all_pass": bool(ok_a and ok_b and ok_c and ok_d and ok_e),
+            "all_pass": bool(all(ok)),
         }
     )
     return out

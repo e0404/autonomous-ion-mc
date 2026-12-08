@@ -332,18 +332,31 @@ def build_records(
     root: Path = ROOT,
     git: Git | None = None,
     trust: dict[str, Any] | None = None,
+    cases: tuple[int, ...] | None = None,
 ) -> dict[str, str]:
-    """``{relative path under the output dir: text}`` of every record; raises before any output."""
+    """``{relative path under the output dir: text}`` of every record; raises before any output.
+
+    The run set must be EXACTLY the evidence set: cases 1-13 (``gen.CASES``), parts 0-3, 52 unique
+    run ids (``cases`` narrows the expected set for synthetic tests only; the CLI never passes it)."""
     git, manifest, seal, trust0 = _context(root, git)
     trust = trust if trust is not None else trust0
     _common, _rrr, io, gen = _modules(root)
+    ids = [rid for _c, _p, rid in runs]
+    if len(set(ids)) != len(ids):
+        dup = sorted({r for r in ids if ids.count(r) > 1})
+        raise RecordsError(f"duplicate run ids: {dup}")
     by_case: dict[int, dict[int, str]] = {}
     for c, p, rid in runs:
-        by_case.setdefault(c, {})[p] = rid
-    if not by_case:
-        raise RecordsError("no runs")
+        if p in by_case.setdefault(c, {}):
+            raise RecordsError(f"duplicate run for case {c} part {p}")
+        by_case[c][p] = rid
+    expected = tuple(sorted(cases)) if cases is not None else tuple(sorted(gen.CASES))
+    if tuple(sorted(by_case)) != expected:
+        missing = sorted(set(expected) - set(by_case))
+        extra = sorted(set(by_case) - set(expected))
+        raise RecordsError(f"cases must be exactly {list(expected)}: missing {missing}, extra {extra}")
     for c, parts in by_case.items():
-        if c not in gen.CASES or tuple(sorted(parts)) != EVIDENCE_PARTS:
+        if tuple(sorted(parts)) != EVIDENCE_PARTS:
             raise RecordsError(f"case {c}: parts {sorted(parts)} != {list(EVIDENCE_PARTS)} (K = 4)")
     out: dict[str, str] = {}
     index_runs: list[dict[str, Any]] = []

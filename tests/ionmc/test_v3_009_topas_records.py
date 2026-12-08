@@ -186,7 +186,8 @@ def build(
     runs: list[tuple[int, int, str]], cache: Path, fg: FakeGit | None = None
 ) -> dict[str, str]:
     fg = fg or FakeGit()
-    return REC.build_records(runs, cache, root=ROOT, git=fg.git(), trust=TRUST)
+    # cases=(1,): the synthetic fixtures hold case 1 only (the default is the full 1-13 set)
+    return REC.build_records(runs, cache, root=ROOT, git=fg.git(), trust=TRUST, cases=(1,))
 
 
 def test_build_records_and_determinism(tmp_path: Path) -> None:
@@ -445,3 +446,28 @@ def test_committed_topas_records_regenerate_from_the_cache_lv_tier() -> None:
     assert set(by_sha.values()) == {EVIDENCE_CODE_SHA} and len(by_sha) == 51
     pfilt = json.loads((out / "filter-consistency.json").read_text())
     assert pfilt["run_id"] == PFILT_RUN_ID
+
+
+def test_exactly_cases_1_to_13_and_unique_run_ids_required(tmp_path: Path) -> None:
+    runs = make_case(tmp_path)
+    fg = FakeGit()
+    # default (the real evidence set): case 1 alone is a missing-cases refusal
+    with pytest.raises(
+        REC.RecordsError, match=r"missing \[2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13\]"
+    ):
+        REC.build_records(runs, tmp_path, root=ROOT, git=fg.git(), trust=TRUST)
+    # an extra case beyond the expected set
+    extra = runs + [(14, p, f"REF-extra-{p}") for p in range(4)]
+    refuse(extra, tmp_path, r"extra \[14\]")
+    # a missing case (expected 1 and 2, only 1 present)
+    with pytest.raises(REC.RecordsError, match=r"missing \[2\]"):
+        REC.build_records(runs, tmp_path, root=ROOT, git=fg.git(), trust=TRUST, cases=(1, 2))
+    # the same run id listed for two (case, part) slots
+    dup = [runs[0], (1, 1, runs[0][2]), runs[2], runs[3]]
+    refuse(dup, tmp_path, "duplicate run ids")
+    # the full set needs 52 unique ids: 13 cases x 4 parts
+    full = [(c, p, f"REF-{c}-{p}") for c in range(1, 14) for p in range(4)]
+    assert len({r for _c, _p, r in full}) == 52
+    full[5] = (full[5][0], full[5][1], full[4][2])
+    with pytest.raises(REC.RecordsError, match="duplicate run ids"):
+        REC.build_records(full, tmp_path, root=ROOT, git=fg.git(), trust=TRUST)

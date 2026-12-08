@@ -7,6 +7,7 @@ import importlib.util
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -340,12 +341,18 @@ def test_filter_consistency_pass_and_failures(tmp_path: Path) -> None:
     r = IO.filter_consistency(tmp_path / "ok", n, 2, 4)
     assert r["all_pass"] is True and r["n_bins_evaluated"] == 4
     assert r["criteria"]["b_residual_le_2pct"]["max_rel_difference"] == pytest.approx(1 - 1 / 1.01)
-    assert len(r["per_bin"]["sum_z"]) == 4
+    assert "per_bin" not in r  # aggregates only (REG-4): no per-bin arrays in the record
+    assert r["entrance_bin"]["charged"] == pytest.approx(2 * 1e-3 * 1.01)
+    assert r["entrance_bin"]["sum_z"] == pytest.approx(2e-3)
+    assert r["criteria"]["a_sum_z_within_charged"]["n_bins_failing"] == 0
+    assert r["criteria"]["b_residual_le_2pct"]["bin_of_max"] in range(4)
     json.loads(IO.dumps(r))
     # sum over Z far above the charged fluence (3 sigma_rel ~ 0.1)
     _write_filt(tmp_path / "over", 2, 4, scale_charged=0.5, n=n)
     r = IO.filter_consistency(tmp_path / "over", n, 2, 4)
     assert r["criteria"]["a_sum_z_within_charged"]["pass"] is False and r["all_pass"] is False
+    assert r["criteria"]["a_sum_z_within_charged"]["n_bins_failing"] == 4
+    assert r["criteria"]["a_sum_z_within_charged"]["max_excess_over_3sigma"] > 0.0
     # 5 % residual: charged exceeds sum over Z by 5 %
     _write_filt(tmp_path / "res", 2, 4, scale_charged=1.0 / 0.95, n=n)
     r = IO.filter_consistency(tmp_path / "res", n, 2, 4)
@@ -371,7 +378,8 @@ def test_energy_fluence_validated_and_criterion_e(tmp_path: Path) -> None:
     _write_filt(d, 2, 4, n=n)
     r = IO.filter_consistency(d, n, 2, 4)
     crit = r["criteria"]["e_energy_fluence_zp_nonneg_and_zero_where_fluence_zero"]
-    assert crit["pass"] is True and r["per_bin"]["energy_fluence_zp_mev_mm2"] == [5.0] * 4
+    assert crit["pass"] is True and crit["n_bins_failing"] == 0
+    assert r["entrance_bin"]["energy_fluence_zp_mev_mm2"] == 5.0
     ef = d / "eflu_zp.csv"
     good = csv_text("EnergyFluence", "MeV/mm2", 4, {0: 1.0}, scorer="EFluZP")
     ef.write_text(good)  # bins 1..3 zero while the Z_P fluence is non-zero: still fine
@@ -405,3 +413,42 @@ def test_energy_fluence_validated_and_criterion_e(tmp_path: Path) -> None:
     )
     r = IO.filter_consistency(tmp_path / "z", n, 2, 4)
     assert r["criteria"]["e_energy_fluence_zp_nonneg_and_zero_where_fluence_zero"]["pass"] is False
+
+
+def test_filter_consistency_record_has_no_long_arrays(tmp_path: Path) -> None:
+    n = 1000
+    _write_filt(tmp_path / "f", 2, 200, n=n)
+    r = IO.filter_consistency(tmp_path / "f", n, 2, 200)
+
+    def longest(o: Any) -> int:
+        if isinstance(o, list):
+            return max([len(o), *(longest(x) for x in o)], default=0)
+        if isinstance(o, dict):
+            return max((longest(v) for v in o.values()), default=0)
+        return 0
+
+    assert longest(r) <= 4 and r["n_bins"] == 200 and r["n_bins_evaluated"] == 200
+
+
+def test_idd_peak_fraction_and_total_flow_through_combination(tmp_path: Path) -> None:
+    """The DIST absolute branch needs max(1 mm IDD bin) / IDD total of the (part-mean) IDD."""
+    case = _case_for(1, 0)
+    parts = []
+    for k in range(4):
+        d = tmp_path / f"p{k}"
+        _write_part(d, case, 2, False, 1.0 + 0.1 * k, 5000)
+        parts.append(IO.part_curves(d, case, 2, False))
+    obs = IO.observables(parts[0], 2, False)
+    idd = parts[0]["idd"]
+    assert obs["idd_total_mev_per_primary"] == pytest.approx(float(idd.sum()))
+    assert obs["idd_peak_fraction"] == pytest.approx(float(idd.max() / idd.sum()))
+    res = IO.combine_parts(parts, 2, False)
+    mean = np.mean([p["idd"] for p in parts], axis=0)
+    assert res["point"]["idd_total_mev_per_primary"] == pytest.approx(float(mean.sum()))
+    assert res["point"]["idd_peak_fraction"] == pytest.approx(float(mean.max() / mean.sum()))
+    # the scale differs between the parts (total), the shape does not (peak fraction)
+    assert res["se_part_to_part"]["idd_total_mev_per_primary"] > 0.0
+    assert res["se_part_to_part"]["idd_peak_fraction"] == pytest.approx(0.0, abs=1e-12)
+    assert len(res["per_part"]) == 4 and "idd_peak_fraction" in res["per_part"][0]
+    thin = {**parts[0], "idd": np.ones(20), "flu": {1: np.ones(10), 2: np.ones(10)}}
+    assert "idd_peak_fraction" not in IO.observables(thin, 2, True)  # THIN records do not carry it
