@@ -165,7 +165,9 @@ Aggregates only (REG-4); no bundle, partial or array is stored in Git.
 | `topas/index.json`, `topas/runs/<REF>.json` | per-run bindings to the signed reference-runner records, bundles, seal and logs |
 | `topas/case-1..13.json`, `topas/summary.json` | per-case TOPAS point values and part-to-part SEs (K = 4) |
 | `topas/filter-consistency.json` | P-FILT criteria (a)–(e) |
+| `grading/cons5.json` | S8b campaign 1: CONS-5 graded from the sealed counters (FAIL; 23 of 25 units with counters violate) |
+| `grading/thin-he.json` | S8b campaign 1: THIN-He graded (FAIL) |
 
-Nothing is graded in these records; grading is plan step S8b.
+The topas and summary records are ungraded inputs; the grading records are produced by `validation/scripts/nuclear/v3009_grade.py` (S8b).
 
 Not a clinical claim.

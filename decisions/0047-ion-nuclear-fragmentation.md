@@ -22,8 +22,8 @@
   gating FAIL; replacement discriminator EVT-6.]
 - Amended 2026-11-30 (A-6; prospective, before any evidence sample): the closure boost acts on the light-piece
   (participant) system only; the projectile-like fragment keeps its projectile-frame Fermi draw (see Amendments).
-- Outlined 2026-12-08 (A-7, OUTLINE, pending the CONS-5 attribution): campaign 2 of the evidence after the campaign-1
-  CONS-5 fail-closed (see Amendments).
+- Amended 2026-12-08 (A-7; prospective, before any campaign-2 sample; it replaces the outline of the same day): campaign 2
+  of the evidence after the campaign-1 CONS-5 fail-closed (see Amendments).
 - Task: V3-009. Base: `v3/develop` 7ecce78a (V3-007, decision 0046) plus the housekeeping commits a31f3558 and
   f2e17beb on the task branch.
 - Affects: physics (new ion nuclear model), data (new derived table family), species registry (appends), stopping
@@ -653,7 +653,20 @@ transport disabled for the control only); `partial_zpm1_x1p5` preserves σ_eff (
 19. Campaign-1 evidence failed closed (2026-12-08): the evidence of seal de0c2a15 failed closed on the CONS-5 counter
     bounds in 23 of the 25 units with counters (2 within bounds; the 2 nuclear-off units carry none). `partition_failure`, `fragment_above_domain` and `generation_cap_overflow` occur at the
     evidence configurations at rates far above the frozen ENG bounds, although the CI/LV tests and records of S3–S4
-    (small N, other configurations) stayed within them. The attribution is open (amendment A-7, outline).
+    (small N, other configurations) stayed within them. The attribution is open (amendment A-7, outline). [2026-12-08:
+    attributed; A-7 lists the fixes.]
+20. Full-disintegration share (2026-12-08; missed-region rule of TP-3533 eqs (38)-(39), transcribed faithfully). For r_P < r_T, every cell with total ΔA = Δ_abr + Δ_abl (eq. (24)) ≥ A_P − 0.5 is
+    assigned to the (0,0) channel (the projectile 'disintegrates into single nucleons', no α); for r_P ≥ r_T that
+    region is ignored (σ_dropped). At 250 MeV/u the (0,0) share of the channel weight is 0.660 for 12C + 16O and
+    0.836 for 4He + 16O; 16O + 16O and 12C + 12C give 0 (equal radii; dropped). Under the abraded-only reading the
+    shares would be 0.003 and 0.34, but that reading contradicts the printed symbol (missed-region check of 2026-12-08, `validation/plans/v3-009/nucfrg2-missed-region-check.md`). The size follows from the implemented ΔA(r) curve, whose top region
+    is 50–57 % of the geometric area for C + C and C + O, although the TP calls it 'the central collisions'. The
+    'single nucleons, no α' assumption is physically poor: measured 12C breakup has an α production of the order of
+    1 b at 400 MeV/u (Toppi et al., PRC 93 (2016) 064601 — FROM MEMORY, not verified) and large multi-α channels;
+    4He mass-changing exceeds charge-changing (Horst 2019, EXFOR O2441). Expected effects: more free protons and
+    fewer α in BUILD-Z (Z = 1/2), THIN, DIST and SR-1 M; more protons above 250/500 MeV. No change in V3-009.
+    Campaign 2 grades the model as transcribed. Any correction is a later source-justified decision (A-8) with its
+    own blind discriminator, never justified by the TOPAS comparison.
 
 ## Uncertainty
 
@@ -782,6 +795,15 @@ applied. The light-particle partitions are branch-specific mixtures (up to four 
 branch σ share). None of the 12 QUAL-6 values changed (3 of 12, FAIL). The attempt-3 record carries the module and
 ion_xs hashes, the clean commit and src/ionmc tree named in the record itself (`computed_at_head`, `src_ionmc_tree`, verified by the reproducibility test; the record is regenerated at a clean commit whenever ion_xs.py or ion_partition.py change — S2b fix 3b at 41b3797b, S2c stage 1 at b0fa134f; the first binding statement naming 3e4c9016 was wrong and is superseded) and the gate wording "every one of the 12 values within 10 %", and every
 diagnostic is reproduced by the committed test. Not a clinical claim.
+
+[2026-12-08, QUAL-6 attribution note; no re-grading, the FAIL stands] Attribution of the 12C + C 250 MeV/u 11C deficit
+(ours 12.6 mb vs printed 56.19 mb): It is not reached by the missed-region rule (r_P = r_T; the top region is dropped,
+and the ΔA = 1 bin is identical under both readings). It comes from (1) the eq. (30) Rudstam charge split at A = 11,
+which gives 11C = 15.5 % of the A = 11 yield vs the printed 50 % (at A = 10 the Rudstam split matches the print:
+10C/10B 0.0065 vs 0.0064). The TP code evidently does not use Rudstam for ΔA = 1; its 50/50 matches the Z_P/A_P ratio
+of eq. (33). And from (2) the one-nucleon-removal cross section σ(ΔA = 1) = 81 mb vs 112.5 mb printed (−28 %; the E_x
+= E'_x branch gives only 18.5 mb). Recorded as attribution only (missed-region check of 2026-12-08); no change in
+V3-009.
 
 ### A-3 (2026-11-30, prospective, before any sample; S3 preparation): kinematic closure replaces "shift = 0"
 
@@ -964,15 +986,169 @@ rows (EVT-5′, EVT-7) pass, so under the A-6 integration rule the EVT-5(c) and 
 the superseded A-3 closure (documented; no waiver needed). EVT-7 tests the ΔA = 1 width scale, not the participant
 closure (A-6 scope paragraph above); limitation 13 stands. Not a clinical claim.
 
-### A-7 (OUTLINE, 2026-12-08; pending the CONS-5 attribution, `cons5-attribution.md`; model changes to be listed before any campaign-2 run)
+### A-7 (2026-12-08, prospective, before any campaign-2 sample; frozen when the probe record enters the cap value): campaign 2 after the CONS-5 fail-closed
 
-Campaign 2 of the V3-009 evidence after the campaign-1 CONS-5 fail-closed. Unchanged (frozen): every row text,
-tolerance set and bound (CONS-5 included), the cases 1–13, N, B, the shard sizes, the controls and the S8b
-pre-registration (1)–(9) of the plan. Changed: the implementation, only by attributed fixes needed to meet the frozen
-counter bounds (every physics-parameter change listed here with a justification independent of the TOPAS values);
-the driver's evidence-mode fail-closed; new ionmc seeds (frag9 reserved rows; mapping to be fixed here); a new seal.
-The campaign-1 TOPAS references are reused as independent references. Blindness: TD-FULL-N and ATT at cases 8–10
-carry the SEEN flag (plan, 2026-12-08); the new blind held-out cases 16–18 (He 150, C 250, O 200 MeV/u; ionmc seed row
-33; TOPAS seeds 20907000 + 100·part + case, run only after the campaign-2 seal) are pre-registered in the plan. If any
-bound or criterion must change, STOP: the failed row stays FAIL and a new held-out discriminator is defined
-prospectively (not part of A-7). Not a clinical claim.
+**Status of campaign 1 (unchanged).** CONS-5 FAIL (23 of the 25 units with counters); THIN-He FAIL (graded 2026-12-08);
+the other TOPAS-graded rows are not evaluable in campaign 1; the seal de0c2a15 is preserved.
+
+**Frozen (unchanged by A-7):**
+- every plan row text, tolerance set and bound (CONS-5: `queue_overflow` = `genealogy_overflow` = 0;
+  `partition_failure`, `fragment_above_domain`, `fragment_untabulated`/N ≤ 1e-4; `fragment_above_domain_energy` ≤
+  1e-4 × initial; `generation_cap_overflow`/N ≤ 1e-3);
+- the cases 1–13, N, B and the shards;
+- the controls and their definitions;
+- the S8b pre-registration (1)–(9);
+- the SEEN flags;
+- the blind cases 16–21 and the THIN-PA row (below);
+- the target nuclides;
+- the support matrix (§14), except the internal domain upper edge named in (i);
+- the §6 EM-only Z = 1 treatment;
+- the A-6 closure, except the fallback of (ii).
+
+**Changes.** Each is justified by the attribution (internal counters and event sampling), independent of any TOPAS
+value. Each lands as reviewed code with its regression before any campaign-2 sample.
+
+#### (i) Stopping/transport domain extension: `fragment_above_domain` (CONS-5 attribution of 2026-12-08, `validation/plans/v3-009/cons5-attribution.md`)
+
+**Finding.** Under A-6 the light pieces take the fragment's Goldhaber fluctuation. At 400 MeV/u a ≈ 1.3σ draw lifts
+a proton above 500 MeV, the `bethe-ionmc-v2` upper edge (`stopping_models.py:256`). That gives up to 8.4 % of
+histories with dropped energy up to 1 % of `initial`; most are protons (≈ 90 %), then d, α and rare Li. A kinematic
+cap is rejected as an artificial bias.
+
+**Change** (after the A-7(i) verification of 2026-12-08, `validation/plans/v3-009/a7-stopping-v3-verification.md`):
+- A new immutable stopping id `bethe-ionmc-v3` (0044 immutability; v1/v2 untouched): the v2 formula unchanged,
+  including the Sternheimer density effect it already evaluates, and the per-species water rows, extended to 1–1000
+  MeV/u for every registered species.
+- **Frozen construction rule:** the v3 energy grid = the v2 nodes (`stopping.log_grid`, 541 nodes on the v2 domain) +
+  an appended extension segment to 1000 MeV/u. A fresh `log_grid` to 1000 MeV/u would give 601 nodes sharing only one
+  node with v2. Interpolation is unchanged on the v2 domain, so S and range on the v2 domain are bitwise equal to v2.
+- **Ion-nuclear table:** BOTH grids are extended to 1000 MeV/u. The Z ≥ 2 grid (`grid_e_per_u`) and the Z = 1 grid
+  (`z1_grid`; p/d/t above 500 MeV/u currently raise, `ion_tables.py:331-333`) are both bounded by
+  `e_max_per_u = 500` (`ion_build.py:69`). The grids are linspace in ln E (`ion_build.py:81-82`), so no extension
+  preserves the old nodes: every node moves, and the table id is new.
+- **Calibration** (not a new decision): the frozen §3/A-4 rule already applies f_k at every node above the data
+  energies ("extrapolation beyond the data energies is declared"). The Q < 1 check is re-evaluated at the new nodes;
+  a failure reverts the projectile (QUAL-7 sidecar rule).
+
+**Physics justification** (verified 2026-12-08, the A-7(i) verification, `validation/plans/v3-009/a7-stopping-v3-verification.md`):
+- **Density effect.** v2 already evaluates δ (`stopping.py:223-233, 410`; water Sternheimer parameters
+  `materials.py:167,181`). For water δ = 0 below βγ = 1.738 (936.1 MeV/u); at 1000 MeV/u δ = 0.024–0.027 (p…O), i.e.
+  ΔS/S = −1.20e-3 … −1.35e-3. The v2 formula carries over unchanged; no bound is needed for water. The non-water §14
+  compositions have no Sternheimer data (δ = 0), already a v2 limitation; the estimate is up to ≈ 2 % of S at 1 GeV/u
+  (theory-only materials; limitation update).
+- **Shell, Barkas, Bloch: verified.** These are closed forms with no 500 MeV/u edge.
+  - Shell (Bichsel, lower limit only): C/Z = 2.3e-4 at 1 GeV/u.
+  - Bloch: exact series.
+  - Barkas (ARB F table): clamps to F(0.02) for the H target above ≈ 305 MeV/u, already inside v2; qL1 ≤ 5e-5 of L.
+- **LS/Mott beyond the default: verified bound ≤ 1.1e-3 of L.** (ΔL_LS − Bloch − Mott)/L at 500 → 1000 MeV/u:
+  α 4.7e-5 → 4.3e-5, C 4.2e-4 → 3.9e-4, O 7.5e-4 → 6.9e-4, p (no Mott in v2) 9.6e-4 → 1.03e-3. The default
+  convention (LS off) is consistent with v2; this is recorded as a limitation.
+- **Effective charge.** Fully stripped (as v2).
+- **Tripathi σ_R.** The TP-3621 abstract states validity "for the entire energy range from a few AMeV to a few AGeV"
+  (NTRS 19970022375; no cached copy; ENG note).
+- **Selection (CAP-4; orchestrator decision 2026-12-08):**
+  - with ion + nuclear, an explicit `bethe-ionmc-v2` is refused (fail closed, `UnsupportedCombinationError` naming
+    the fragment-domain reason), and the default rule becomes `ion-nuclear-v3-default`;
+  - v2 stays accepted for nuclear-off ion runs and readable in persisted campaign-1 results (frozen data);
+  - no silent switching: the effective id is persisted as before.
+- **Row STOP-ID-3:** `bethe-ionmc-v3` equals `bethe-ionmc-v2` bitwise at the v2 nodes (S, range and every table
+  array on the v2 domain); v2 `spec_sha256` is unchanged; v3 has its own `spec_sha256`.
+
+**Consequences, to regenerate and verify:**
+- the new spec and `_BETHE_E_MAX`, plus the schema-1.2 frozen data copy for the reader (`_result_schema_1_2.py:93-96`;
+  dated schema clarification);
+- the default stopping rule for ion + nuclear (`stopping_selection.py:110-113, 598`) switches to v3; nuclear-off and
+  proton defaults are unchanged (REG-1/REG-2/LET-3 bitwise; VERIFY);
+- new transport tables (the scalar-libm path; the 32-table hash check extends);
+- the ion MCS mapping coverage to 1000 MeV/u (mapping pin, D3 record: two-step);
+- the LET water rows and envelopes up to T_lab,max,s (`channels.py:880-896`);
+- the path terms (`nuclear/build.py:581-613`; T_lab,max,s = 1000 MeV/u × A_s), with the floor margins re-evaluated;
+- the S2 qualification records (QUAL-1..7; QUAL-6 stays a recorded FAIL) and the S3a/EVT/CONS records, all by the
+  two-step rule.
+
+#### (ii) Partition feasibility: `partition_failure` (CONS-5 attribution of 2026-12-08, `validation/plans/v3-009/cons5-attribution.md`)
+
+**Finding.**
+- 17 failed draws of the A-6 light-piece closure (no real root) occur at low E/A, mostly on 1H.
+- They are 0 at ≥ 200 MeV/u and up to 99 % per event at 20 MeV/u.
+- ≥ 90 % of failures come from the Fermi draws: zero widths reduce lat-O from 1.8 % to 0.1 %.
+- The remainder is deterministic infeasibility near threshold (no C + H channel below ≈ 17 MeV/u, even with zero
+  momenta).
+
+**Change.**
+- **(a) Build-time threshold.** Every channel whose zero-momentum closure is infeasible at the lower bracketing energy
+  node is excluded from that node's CDF and added to σ_dropped (the S2c fix 3 mechanism: excluded, not
+  redistributed). This gives a new table id.
+- **(b) Runtime fallback.** After the 17th failed draw, all projectile-frame momenta of the event are scaled by the
+  largest λ ∈ [0, 1) for which the closure is feasible. λ comes from a deterministic bisection with a fixed iteration
+  count and consumes no extra random numbers (Philox reservation unchanged; VERIFY).
+- **Consequence.** With (a), λ = 0 is always feasible at the event's energy (feasibility is non-decreasing in energy
+  above the node; VERIFY), so `partition_failure` = 0 by construction. A new report-only counter
+  `partition_lambda_fallback` records the fallback events; it needs a dated schema-1.2 clarification for the counter
+  key.
+
+**Biases (recorded, limitation update):**
+- (a) σ_eff is slightly lower in the bins near the threshold (the last millimetres of fragment ranges; deposits there
+  are local anyway). Limitation 11 is extended.
+- (b) The momentum spectra are narrower for low-E/A fallback events (≈ 1 % of histories). Limitations 12/13 are
+  extended.
+
+**Rows.**
+- New CI row EVT-8: event-level failure = 0 on the grid 10–430 MeV/u × targets {H, O} for 4He, 12C, 16O and every
+  re-interacting fragment species (synthetic and full table, LV); the fallback fraction is reported.
+- EVT-5′/EVT-7 records are regenerated (the ion_events module is bound). They must still pass. If one fails, the
+  FAIL is recorded and the frozen-criteria rule applies.
+
+#### (iii) Generation cap: `generation_cap_overflow` (CONS-5 attribution of 2026-12-08, `validation/plans/v3-009/cons5-attribution.md`)
+
+**Finding.** With cap 3, 0.07–2.3 % of histories reach a suppressed generation-3 interaction (O 400 1.4 %; lat-O
+2.3 %; He 0). The per-generation ratio is r ≈ 0.2–0.4 (estimate).
+
+**Change.** 0047 §6 "up to generation 3" is amended (the cap value N_cap is entered here from the probe record by a
+dated note before freezing; until then A-7 is not frozen): the cap is the smallest value that meets ≤ 1e-3 at every
+frozen case (including blind 16–18) by a forced-chain probe. Candidates are 5 or 6; the genealogy encoding allows up
+to 6 (`rng/philox.py:159-179`; VERIFY that the id fits below 2^30 at the chosen cap).
+
+**Consequences.**
+- The stack bound Σ Z ≤ Z_P is unchanged (§10; CAP-STACK re-run).
+- Path terms: N_s,max = m_s·(1 + (cap − 1)·⌊Z_P/2⌋) grows (O: ×9 → ×21 at cap 6). The v2 energy bound min(…)
+  usually binds; the floor margins are re-evaluated.
+- Memory of per-history rows and sub-accumulators is unchanged in structure.
+- The Philox per-event reservation is unchanged; more events per history.
+- REG-1 is unaffected (nuclear off).
+- The probe record (cap → overflow fraction per case, N ≥ 1e4 events, non-evidence seeds of row 13) is committed
+  before the choice.
+
+#### (iv) Driver fail-closed
+
+`combine` and `ledger-bind` refuse a unit with `within_bounds` False in evidence mode (being implemented). The
+rehearsal reports the CONS-5 outcome of every unit and STOPs before evidence on any violation.
+
+**Blind cases (pre-registered; part of A-7).**
+- Held-out 16–18: He 150, C 250, O 200 MeV/u; ionmc N = 3000, B = 10, 2 × 1500, seed row 33.
+- Blind THIN 19–21: 2 cm water at the same energies; ionmc N = 10 000, 2 × 5000, seed row 34.
+- k = 10·(i − 1) + shard in both rows.
+- TOPAS: 4 × 5000 per case (16–18 at `CutForElectron` 0.05 mm as cases 1–10; 19–21 at 1 km as 11–13); seeds
+  20907000 + 100·part + case; run only after the campaign-2 seal.
+- Rows and tolerances as for the held-out and THIN rows; graded once, after the campaign-2 main and held-out
+  grading.
+- SEEN flags: TD-FULL-N and ATT at 8–10 (pre-registration (9)). The THIN 11–13 SEEN flag is NOT triggered, because
+  no ΔA correction enters A-7; the display of the THIN partials on 2026-12-08 stays disclosed in the plan.
+
+**THIN-PA discriminator (new pre-registered row, 2026-12-08; prospective).** The campaign-1 THIN-He FAIL (Z_P − 1
+partial: ionmc 0.0574 vs TOPAS 0.1357 per entrance He) has the UNVERIFIED attribution hypothesis that the TOPAS Z = 1
+fluence includes target-fragmentation and secondary-generation protons, which ionmc does not transport (target
+fragments are local, limitation 4). For the blind THIN cases 19–21 (and, report-only, for cases 11–13 in campaign 2) the
+TOPAS bundles additionally score the projectile-ancestry Z = 1 and Z = 2 fluence (ancestor filter
+`OnlyIncludeIfParticleOrAncestorNamed`, exercised by P-FILT). The row THIN-PA (the projectile-ancestry partial: the
+last-plane projectile-ancestry fluence of Z_P − 1 and Z_P − 2 over the entrance Z_P fluence; He Z_P − 1 only) is
+graded with the THIN tolerances. The original THIN rows keep their frozen definition, and the campaign-1 THIN-He FAIL
+stands.
+
+**Fragmentation model unchanged.** The (0,0) full-disintegration rule is faithful to TP-3533 (missed-region check of 2026-12-08, `validation/plans/v3-009/nucfrg2-missed-region-check.md`), so A-7 makes no change; campaign 2 grades the model as transcribed (limitation 20). Any correction is a
+later, source-justified decision (A-8) with its own blind cases.
+
+**Scope rule.** No other model or parameter change is part of A-7. Any further change needs its own source-based
+justification and amendment. If any bound or criterion must change: STOP (frozen-criteria-after-FAIL).
+
+Not a clinical claim.
