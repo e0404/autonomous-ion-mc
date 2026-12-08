@@ -552,7 +552,10 @@ transport disabled for the control only); `partial_zpm1_x1p5` preserves σ_eff (
 1. No independent mixed-field LET reference: TOPAS documents only `ProtonLET` (literature check 7a); LET-MIX is
    self-consistency plus a report-only curve.
 2. THIN compares our partials with TOPAS QMD partials, which themselves deviate from data by 10–30 % [M, R:202-206];
-   THIN gates only Z_P − 1 and Z_P − 2.
+   THIN gates only Z_P − 1 and Z_P − 2. [2026-12-08, definitional clarification: 4He has no charged Z_P − 2 species
+   (Z = 0 is scored by no Z filter on either side; the sealed ionmc Z-slices start at Z = 1), so THIN-He grades Z_P − 1
+   only; this surfaced when the TOPAS records builder raised on case 11, before any record was written or compared
+   with ionmc; no tolerance or definition of a computable quantity changes.]
 3. Every Z = 1 secondary (p, d, t) is transported EM-only (§6). The omitted-interaction estimate M (κ = 1.3 envelope,
    Tripathi σ_R for every supported element, no energy cap; triton = max(deuteron, 3He rule), ENG) is a declared
    diagnostic, not an error bound or a validated uncertainty. It is persisted for every run and reported beside every
@@ -678,6 +681,11 @@ To be filled at integration (rows, exact SHAs, verdicts). Not a clinical claim.
 [2026-12-07, status] The ionmc evidence samples (main, held-out, THIN and the controls) are sealed at de0c2a15
 (evidence SHA ecdd6b85; plan S7 Status entry); no row is graded yet. Grading follows in S8b against the TOPAS package
 of S8a.
+
+[2026-12-08, status] The TOPAS reference evidence of S8a is complete (52 parts: 51 at code_sha 96720385, one at its ancestor
+eb64e763 with byte-identical bundle files; records committed
+at 5f161007 under `validation/results/nuclear/v3-009/topas/`); no ionmc quantity was recomputed and no row is graded
+yet (S8b).
 
 ## Amendments
 

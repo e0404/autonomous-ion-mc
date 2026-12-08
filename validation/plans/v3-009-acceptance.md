@@ -266,7 +266,7 @@ feature disabled or report-only by dated amendment)**
 | BUILD-Z-{He,C,O} | per-Z fluence at 4 depth planes (0.25/0.5/0.75/0.95 R80_T), Z = 1…Z_P − 1 | §B.4 | Z_P − 1 partial × 1.5, renormalised to σ_R **[2026-12-05, clarification]** renormalised to the retained total σ_eff = σ_R − σ_dropped, the transported interaction rate since S2c fix 3/4 (0047 §3, §14), recorded in the effective summary; option `partial_zpm1_x1p5` **[2026-12-05, implemented (S7a, uncommitted): diagnostic-only `PhysicsOptions.nuclear_control` = `partial_zpm1_x1p5`, σ_eff-preserving, 1 × 1000 per case, r = 10]** |
 | DIST-{He,C,O} | IDD R80 + 1…10 cm (1 cm bins) | §B.4 | fragments deposited locally **[2026-12-05, implemented (S7a, uncommitted): diagnostic-only `PhysicsOptions.nuclear_control` = `fragments_local`: every charged product booked to `nuclear_local` at the interaction point, r = 4]** |
 | LAT-FRAG-{He,C,O} | per-Z (Z = 1, 2) lateral second moment at 0.5 and 0.95 R80_T | 30 % | zero momentum widths (if the control passes at the frozen N the row becomes *report* by this pre-registered rule) **[2026-12-05, implemented (S7a, uncommitted): diagnostic-only `PhysicsOptions.nuclear_control` = `zero_widths` (σ0 = σ_D = 0 after loading), r = 5]** |
-| THIN-{He,C,O} | charge-changing partials Z_P − 1, Z_P − 2 behind 2 cm water **[2026-12-07, prospective pre-registration (S8a), before any TOPAS run]** THIN partial = per-Z fluence in the last 2 mm plane per primary, normalised to the entrance Z_P fluence, for Z_P − 1 and Z_P − 2, computed identically from the sealed ionmc THIN summaries and the TOPAS outputs | §B.4; lighter Z *report* | Z_P − 1 partial × 1.5 **[2026-12-05, clarification]** option `partial_zpm1_x1p5` on the THIN slab, σ_eff preserved as for BUILD-Z **[2026-12-05, implemented (S7a, uncommitted): diagnostic-only `PhysicsOptions.nuclear_control`, 1 × 1000 per THIN case, r = 12]** |
+| THIN-{He,C,O} | charge-changing partials Z_P − 1, Z_P − 2 behind 2 cm water **[2026-12-07, prospective pre-registration (S8a), before any TOPAS run]** THIN partial = per-Z fluence in the last 2 mm plane per primary, normalised to the entrance Z_P fluence, for Z_P − 1 and Z_P − 2, computed identically from the sealed ionmc THIN summaries and the TOPAS outputs **[2026-12-08, clarification (definitional; no tolerance or definition change for computable quantities)]** the He THIN case has no Z_P − 2 charged species: Z = 0 is scored by no Z filter on either side, and the sealed ionmc fluence Z-slices start at Z = 1 (`summary-case11.json` `fluence_per_z_2mm` holds keys 1 and 2 only), so THIN-He grades Z_P − 1 only; C and O are unchanged. This surfaced when the TOPAS records builder raised on case 11 AFTER the THIN TOPAS outputs existed but BEFORE any record was written or compared with ionmc | §B.4; lighter Z *report* | Z_P − 1 partial × 1.5 **[2026-12-05, clarification]** option `partial_zpm1_x1p5` on the THIN slab, σ_eff preserved as for BUILD-Z **[2026-12-05, implemented (S7a, uncommitted): diagnostic-only `PhysicsOptions.nuclear_control`, 1 × 1000 per THIN case, r = 12]** |
 | TD-FULL-N-{He,C,O} | total IDD: (a) \|ΔR80\| ≤ max(min(0.35 % R80_T, 1.0 mm), 0.05 mm); (b) R20 − R80 within 10 % (P8:232); A_frag allowance of P8:233 removed | as stated | nuclear off (must fail (a) or the DIST row) **[2026-12-05, S7a (uncommitted)]** plain `nuclear=False`, C 400 and O 400 at 2 × 1500 (r = 11) |
 | O-RANGE, O-ATT, O-BUILD, O-DIST, O-THIN | the oxygen instances of the rows above at O 150/300/400 (+ held-out 250) | as above | as above |
 | O-LET | LET-1..LET-4 on an oxygen run + LET-5 curve | as LET | as LET |
@@ -311,7 +311,10 @@ Through the reference-data roles (`acquire_reference_data`, `assign_reference_da
 - S2 commit: `validation/results/nuclear/v3-009/nucfrg2-equations.md`, the exact NUCFRG2 construction equations
   transcribed from the TP-3533 page images with a second check (row QUAL-6);
 - report-only theory: Sihver 1993, Kox 1987;
-- evaluation: TOPAS FULL bundles (S8a) through `run_reference_calculation`.
+- evaluation: TOPAS FULL bundles (S8a) through `run_reference_calculation`. **[2026-12-08, clarification]**
+  `assign_reference_data_role` refuses run-output digests (they are not acquired data), so the evaluation role of the
+  TOPAS outputs is carried by the signed reference-runner records bound in
+  `validation/results/nuclear/v3-009/topas/runs/<REF>.json`.
 
 ## Status
 
@@ -1363,5 +1366,29 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   extended check before this entry is finalised. Evidence parts started: the TOPAS evidence parts (cases 1–13, parts
   0–3, frozen bundle-set digest e04356e3…) start at code_sha eb64e763, a descendant of the seal manifest commit
   de0c2a15; the bundles are unchanged by the pending loader fix.
+- 2026-12-08 (S8a evidence complete; records committed at 5f161007; NOTHING GRADED): commit 719b2aa7 adds
+  `validation/scripts/nuclear/v3009_topas_records.py` with its tests (signed-record, bundle, seal and log bindings;
+  subcommands `build`, `check`, `pfilt`) and the THIN loader clarification; commit 5f161007 adds the records generated
+  at 719b2aa7 under `validation/results/nuclear/v3-009/topas/` (`index.json`, `runs/<REF>.json` × 52,
+  `case-1..13.json`, `summary.json`, `filter-consistency.json`) and `topas-evidence-runs.txt` (run list); `check`
+  reproduces the directory byte for byte. Campaign: 52 parts (cases 1–13 × parts 0–3, 5000 primaries each, seeds
+  20907000 + 100·part + case): 51 parts at code_sha 96720385 and case 1 part 0 (REF-f63fcd5078f86c78ff49-48b83a31)
+  at eb64e763, an ancestor of 96720385 and a descendant of the seal manifest commit de0c2a15, whose bundle files are
+  byte-identical at both commits (verified by the records builder against HEAD and the frozen manifest); the commit
+  message of 5f161007 says "all 52 at 96720385", which is inaccurate: the committed `index.json` carries the true
+  per-run code_sha, and the message is not evidence (CI run 47935639133 fully green at 96720385;
+  VAL-20261207-223049-36BE16), 2026-12-07 22:16 → 2026-12-08 02:52 UTC. Every run
+  succeeded (exit 0, no missing outputs, no timeout, empty stderr); 15 237 s = 4.23 h engine time (the sizing note
+  projected ≈ 7 h; cap 10 h). Per-part times: He 78–107 s, C 266–642 s, O 216–874 s, THIN 3–9 s. Logs: 92 Geant4 had012
+  warnings in total (QMD energy non-conservation, re-sampled, "just a warning"; at most 7 per part; none in the He
+  cases), zero killed/stuck tracks, 5000 histories reported in every part (per-run counts in `index.json` "log";
+  per-case "log_totals"). THIN clarification (He grades Z_P − 1 only; THIN row note; it surfaced when the records
+  builder raised on case 11 after the THIN TOPAS outputs existed and before any record was written or compared with
+  ionmc; definitional). Tooling: `assign_reference_data_role` refuses run-output digests, so the §G evaluation role is
+  carried by the signed reference-runner records bound in `runs/<REF>.json` (§G note); `record_scientific_event`
+  failed on five attempts (dirty and clean tree; with REF ids, with an acquisition id, with an empty list; the task id
+  in both cases) with no error message, so no event id exists for this milestone; the milestone is recorded here and in
+  the signed VAL record instead; not blocking. No ionmc quantity
+  was recomputed and nothing is graded; grading is S8b.
 
 Not a clinical claim.

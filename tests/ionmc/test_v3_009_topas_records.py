@@ -413,3 +413,35 @@ def test_log_tampering_and_content_refused(tmp_path: Path) -> None:
     runs = make_case(c)
     _resign(c, runs[1][2], stderr_sha256="0" * 64)
     refuse(runs, c, "stderr.txt sha256 differs")
+
+
+EVIDENCE_CODE_SHA = "96720385e00995e76767b39f0178d311bfba20ba"
+# the first run (case 1 part 0) ran at the earlier seal descendant eb64e763 (an ancestor)
+FIRST_RUN_CODE_SHA = "eb64e7630c02100875a3544a248b0e884fc555f8"
+PFILT_RUN_ID = "REF-b0f042348b128d68ad08-da6e0742"
+
+
+def test_committed_topas_records_regenerate_from_the_cache_lv_tier() -> None:
+    """LV tier only (IONMC_LV_TIER=1 and the 52 materialized runs of topas-evidence-runs.txt in
+    ``.ionmc-cache/reference-runs``): regenerate the records from the signed runs, the committed
+    bundles and the sealed code, and require byte equality with the committed directory.  Skipped
+    wherever the cache is absent (CI)."""
+    if os.environ.get("IONMC_LV_TIER") != "1":
+        pytest.skip("LV tier only: set IONMC_LV_TIER=1 (needs the materialized TOPAS runs)")
+    runs_file = ROOT / "validation/results/nuclear/v3-009/topas-evidence-runs.txt"
+    cache = ROOT / ".ionmc-cache/reference-runs"
+    runs = REC.parse_runs(runs_file.read_text())
+    assert len(runs) == 52
+    missing = [rid for _, _, rid in runs if not (cache / rid / "record.json").is_file()]
+    if missing:
+        pytest.skip(f"TOPAS run cache incomplete ({len(missing)} of 52 run dirs missing)")
+    out = ROOT / REC.OUT_REL
+    records = REC.build_records(runs, cache, root=ROOT)
+    assert REC.check_records(records, out) == []
+    index = json.loads((out / "index.json").read_text())
+    assert len(index["runs"]) == 52
+    by_sha = {(r["case"], r["part"]): r["code_sha"] for r in index["runs"]}
+    assert by_sha.pop((1, 0)) == FIRST_RUN_CODE_SHA
+    assert set(by_sha.values()) == {EVIDENCE_CODE_SHA} and len(by_sha) == 51
+    pfilt = json.loads((out / "filter-consistency.json").read_text())
+    assert pfilt["run_id"] == PFILT_RUN_ID

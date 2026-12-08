@@ -151,4 +151,21 @@ operator authorization of the retained failures, V3-008 I3 precedent), limitatio
 Under the A-6 integration rule the A-3 FAILs are retained as records of the superseded closure; no waiver is needed
 (decision 0047 A-6 outcome paragraph).
 
+## 8. S7 evidence samples and S8a TOPAS reference records (2026-12-08)
+
+Aggregates only (REG-4); no bundle, partial or array is stored in Git.
+
+| Record | Content |
+|---|---|
+| `seed-ledger.json` | consumed seeds with host run ids and record digests (S7) |
+| `seal-manifest.json` | the S7 seal: evidence_sha ecdd6b85, sealing head 14497245, added by de0c2a15 |
+| `summary-case1..13.json`, `summary-<control>-<ion>.json` | sealed ionmc summaries of the main, held-out, THIN and control units |
+| `topas-frozen-bundles.json` | frozen TOPAS bundle manifest (bundle-set digest) |
+| `topas-evidence-runs.txt` | run list of the 52 TOPAS evidence parts |
+| `topas/index.json`, `topas/runs/<REF>.json` | per-run bindings to the signed reference-runner records, bundles, seal and logs |
+| `topas/case-1..13.json`, `topas/summary.json` | per-case TOPAS point values and part-to-part SEs (K = 4) |
+| `topas/filter-consistency.json` | P-FILT criteria (a)–(e) |
+
+Nothing is graded in these records; grading is plan step S8b.
+
 Not a clinical claim.
