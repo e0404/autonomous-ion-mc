@@ -1133,6 +1133,23 @@ to 6 (`rng/philox.py:159-179`; VERIFY that the id fits below 2^30 at the chosen 
 - The probe record (cap → overflow fraction per case, N ≥ 1e4 events, non-evidence seeds of row 13) is committed
   before the choice.
 
+[2026-12-08, A-7(iii) probe rule clarification (prospective: no probe has run; from review
+REVIEW-23b339c812594169a10418d950e3ceef)] The probe runs every candidate cap EXACTLY (`ION_GENERATION_CAP` = c for c ∈
+{5, 6}, one run per case and cap, N ≥ 1e4 per case, non-evidence seeds of row 13: k = i + 20·(c − 5) for case index i
+in the probe case list, contingent second shard k + 50) and the selection quantity is the run's own
+`generation_cap_overflow` counter divided by N, the quantity the CONS-5 rule bounds, not a history count inferred from
+a higher-cap trajectory (a suppressed particle continues EM-only and can reach further candidates, so no lower cap is
+reproducible from a cap-6 run). Choice rule: N_cap = the smallest c ∈ {5, 6} whose one-sided 95 % Clopper–Pearson
+upper bound of the overflow fraction is ≤ 1e-3 at every probed case (1–13 and the blind cases 16–21); the point
+estimates are reported. If neither candidate meets it: STOP (a criterion/model question; the cap is not chosen;
+frozen-criteria rule). Readiness (fail closed): `capprobe` refuses until the A-7(ii) partition-feasibility builder is
+committed; campaign-2 `shard`/`prof1` refuse until the frozen cap is entered in the driver. Every probe record is
+bound to its signed host-run record, a clean code SHA shared by all records and reachable from HEAD, the campaign-2
+table id, `bethe-ionmc-v3`, its case, cap, shard and ledger seed before aggregation. Statistical note (prospective):
+the CONS-5 point rule `generation_cap_overflow` ≤ 1e-3·N admits only ⌊1e-3·N⌋ counts per unit, so the campaign-2 N per
+unit is set before the rehearsal such that P(count > 1e-3·N) ≤ 1 % at the chosen cap's upper95 rate (Poisson), subject
+to the host budget (STOP if unaffordable). Not a clinical claim.
+
 #### (iv) Driver fail-closed
 
 `combine` and `ledger-bind` refuse a unit with `within_bounds` False in evidence mode (being implemented). The

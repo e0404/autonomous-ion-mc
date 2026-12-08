@@ -498,9 +498,10 @@ def run_shard(p: dict[str, Any], *, _unplanned_table: str | None = None,
     from ionmc.transport import reference
     from ionmc.transport.run import run_range
 
-    if reference.ION_GENERATION_CAP != FROZEN_GENERATION_CAP:  # the probe cap is capprobe-only
-        raise SystemExit("run_shard refused: the generation cap is not the frozen "
-                         f"{FROZEN_GENERATION_CAP} (the probe override is reachable only "
+    if frozen_cap() is None or reference.ION_GENERATION_CAP != frozen_cap():
+        # the probe cap is capprobe-only; campaign 2 runs only after the A-7 freeze
+        raise SystemExit("run_shard refused: A-7 is not frozen (cap) or the generation cap is not "
+                         f"the frozen {frozen_cap()} (the probe override is reachable only "
                          "through `capprobe`)")  # fmt: skip
     _require_run_campaign("shard")
     table_id = _unplanned_table or EVIDENCE_TABLE_ID
@@ -737,9 +738,10 @@ def _host_modules() -> tuple[Any, Any, Any]:
     return attest, hrr, r2_io
 
 
-def discover(generated: Path, rehearsal: bool, name: str) -> tuple[Path, str]:
+def discover(generated: Path, rehearsal: bool, name: str,
+             subdir: str | None = None) -> tuple[Path, str]:  # fmt: skip
     """The one published artifact ``generated/RUN-*/v3009/<mode>/<name>`` and its RUN id."""
-    hits = sorted(generated.glob(f"RUN-*/v3009/{_mode(rehearsal)}/{name}"))
+    hits = sorted(generated.glob(f"RUN-*/v3009/{subdir or _mode(rehearsal)}/{name}"))
     if len(hits) != 1:
         what = "missing" if not hits else f"ambiguous ({len(hits)} runs)"
         raise SystemExit(f"refused: published artifact {name} is {what}")
@@ -777,7 +779,8 @@ def verify_host_run(rid: str, generated: Path, host_records: Path, sha: str,
 
 
 def bind_artifacts(items: list[tuple[Path, str]], rehearsal: bool, generated: Path,
-                   host_records: Path, sha: str, argv: list[str]) -> dict[str, str]:  # fmt: skip
+                   host_records: Path, sha: str, argv: list[str],
+                   subdir: str | None = None) -> dict[str, str]:  # fmt: skip
     """Every artifact's bytes equal its published-manifest entry of a verified signed run;
     returns {RUN id: sha256 of its record file}."""
     out: dict[str, str] = {}
@@ -785,7 +788,7 @@ def bind_artifacts(items: list[tuple[Path, str]], rehearsal: bool, generated: Pa
     for path, rid in items:
         if rid not in cache:
             cache[rid], out[rid] = verify_host_run(rid, generated, host_records, sha, argv)
-        key = f"validation/generated/v3009/{_mode(rehearsal)}/{path.name}"
+        key = f"validation/generated/v3009/{subdir or _mode(rehearsal)}/{path.name}"
         if cache[rid].get(key) != _sha(path):
             raise SystemExit(f"refused: {path.name} differs from the published manifest of {rid}")
     return out
@@ -1258,90 +1261,114 @@ def write_summary(unit: str, rehearsal: bool, generated: Path | None = None,
 
 # ------------------------------------------------------------------------- A-7(iii) cap probe
 FROZEN_GENERATION_CAP = 3
-"""The frozen ``reference.ION_GENERATION_CAP`` of the evidence runs; ``run_shard`` refuses any other
-value."""
-CAP_PROBE = 6
-"""Probe cap: the genealogy limit (``rng/philox.py``: a child of a generation-5 particle is the last
-allowed, ids ``< 32**6 = 2**30``), so every generation <= 6 can be reached; an interaction point
-REACHED at generation 6 is suppressed and counted, never expanded."""
+"""The frozen ``reference.ION_GENERATION_CAP`` of the campaign-1 (sealed, verification-only)
+records; the campaign-2 value is ``A7_FROZEN_CAP`` (see ``frozen_cap``)."""
+A7_PARTITION_FEASIBILITY_BUILDER: str | None = None
+"""``ion_build.BUILDER_VERSION`` of the A-7(ii) partition-feasibility commit (set by that commit);
+``capprobe`` refuses until it equals ``ionmc.nuclear.ion_build.BUILDER_VERSION``."""
+A7_FROZEN_CAP: int | None = None
+"""The campaign-2 generation cap, entered by the dated A-7 freeze note after the probe; campaign-2
+``shard`` / ``prof1`` refuse until it is set and equals ``reference.ION_GENERATION_CAP``."""
 CAPPROBE_ROW = 13
 CAPPROBE_N = 10_000
-CAPPROBE_SHARD_SEED_OFFSET = 50  # shard s of case index k: seed row 13, k + 50 s
-CAPPROBE_CHOICES = (4, 5, 6)
-CAPPROBE_BOUND = 5e-4
+CAPPROBE_SHARD_SEED_OFFSET = 50  # contingent shard s: k + 50 s
+CAPPROBE_CAP_K_STRIDE = 20  # cap c: k = i + 20 (c - 5)
+CAPPROBE_CHOICES = (5, 6)
+CAPPROBE_BOUND = 1e-3  # = CONS5_BOUNDS["generation_cap_overflow"] (asserted in the tests)
 CAPPROBE_CASES: tuple[tuple[int, str, float, bool], ...] = (
     *((c, ion, e, c >= 11) for c, (ion, e) in CASES.items()),
     (16, "He", 150.0, False), (17, "C", 250.0, False), (18, "O", 200.0, False),
     (19, "He", 150.0, True), (20, "C", 250.0, True), (21, "O", 200.0, True),
 )  # fmt: skip
-"""Every frozen case 1-13 and the blind cases 16-21 (19-21 on the 2 cm slab), k = list index."""
+"""Every frozen case 1-13 and the blind cases 16-21 (19-21 on the 2 cm slab), index i = list
+position."""
 CAPPROBE_LEDGER_REL = "validation/results/nuclear/v3-009/cap-probe-ledger.json"
 CAPPROBE_SUMMARY_REL = "validation/results/nuclear/v3-009/cap-probe.json"
 _CAPPROBE_ACTIVE = False
+
+
+def frozen_cap() -> int | None:
+    """The generation cap a ``run_shard`` must run at: ``FROZEN_GENERATION_CAP`` for campaign 1
+    (verification only) and ``A7_FROZEN_CAP`` (None until the A-7 freeze) for campaign 2."""
+    return FROZEN_GENERATION_CAP if CAMPAIGN == 1 else A7_FROZEN_CAP
+
+
+def require_a7_frozen(what: str) -> None:
+    """Campaign-2 ``shard`` / ``prof1`` refuse until the A-7 cap is frozen in this module and is
+    the engine's cap (fail closed)."""
+    from ionmc.transport import reference
+
+    cap = frozen_cap()
+    if cap is None or reference.ION_GENERATION_CAP != cap:
+        raise SystemExit(f"{what} refused: A-7 is not frozen (cap)")
+
+
+def require_capprobe_ready() -> None:
+    """``capprobe`` refuses until the A-7(ii) partition-feasibility builder is committed."""
+    from ionmc.nuclear import ion_build
+
+    if (A7_PARTITION_FEASIBILITY_BUILDER is None
+            or A7_PARTITION_FEASIBILITY_BUILDER != ion_build.BUILDER_VERSION):  # fmt: skip
+        raise SystemExit("capprobe refused: A-7(ii) partition feasibility is not committed")
 
 
 def capprobe_dir() -> Path:
     return generated_dir() / "v3009" / "capprobe"
 
 
+def capprobe_entry(case: int, cap: int, shard: int = 0, n: int = CAPPROBE_N) -> dict[str, Any]:
+    """Plan entry of (case, cap, shard): non-evidence seed of row 13, k = i + 20 (cap - 5) +
+    50 shard (< 100, inside the frag9 family)."""
+    if cap not in CAPPROBE_CHOICES or shard not in (0, 1):
+        raise ValueError(f"capprobe entry: cap {cap} / shard {shard} is not planned")
+    i, (c, ion, e, thin) = next((j, t) for j, t in enumerate(CAPPROBE_CASES) if t[0] == case)
+    k = i + CAPPROBE_CAP_K_STRIDE * (cap - CAPPROBE_CHOICES[0]) + CAPPROBE_SHARD_SEED_OFFSET * shard
+    return {"unit": f"case{c}-cap{cap}", "case": c, "cap": cap, "shard": shard, "r": CAPPROBE_ROW,
+            "k": k, "seed": evidence_seed(CAPPROBE_ROW, k), "n": n, "batches": 5, "ion": ion,
+            "e_per_u": e, "control": "none", "nuclear": True, "thin": thin}  # fmt: skip
+
+
 def capprobe_plan() -> list[dict[str, Any]]:
-    """Per case: ``case``, ``k``, ``seed`` = 20901300 + k (row 13), ion, E/u, thin, n, 5 batches."""
-    return [{"unit": f"case{c}", "case": c, "shard": 0, "r": CAPPROBE_ROW, "k": k,
-             "seed": evidence_seed(CAPPROBE_ROW, k), "n": CAPPROBE_N, "batches": 5, "ion": ion,
-             "e_per_u": e, "control": "none", "nuclear": True, "thin": thin}
-            for k, (c, ion, e, thin) in enumerate(CAPPROBE_CASES)]  # fmt: skip
+    """One shard-0 entry per (case, cap), cases in ``CAPPROBE_CASES`` order, cap 5 then 6."""
+    return [capprobe_entry(c, cap) for cap in CAPPROBE_CHOICES for c, *_ in CAPPROBE_CASES]
+
+
+def capprobe_file_name(case: int, cap: int, shard: int) -> str:
+    return f"case{case}-cap{cap}.json" if shard == 0 else f"case{case}-cap{cap}-s{shard}.json"
+
+
+def capprobe_argv(p: dict[str, Any]) -> list[str]:
+    """The canonical host invocation of probe entry ``p`` (signed in the run record)."""
+    return [HOST_PYTHON, DRIVER_REL, "capprobe", "--case", str(p["case"]), "--cap", str(p["cap"]),
+            "--shard", str(p["shard"])]  # fmt: skip
 
 
 def capprobe_ledger() -> dict[str, Any]:
-    """The probe's own ledger (not the evidence ledger): a planned seed per case (shard 0) and a
-    contingent second shard seed ``k + 50`` per case (used only if one shard exceeds 3600 s)."""
+    """The probe's own ledger (not the evidence ledger): per case and cap a planned shard-0 seed
+    and a contingent shard-1 seed (used only if one shard exceeds 3600 s): 76 entries."""
     entries = []
-    for p in capprobe_plan():
-        entries.append({"seed": p["seed"], "r": p["r"], "k": p["k"], "unit": p["unit"], "shard": 0,
-                        "purpose": "A-7(iii) cap probe (non-evidence)", "status": "planned",
-                        "run_id": None})  # fmt: skip
-        entries.append({"seed": evidence_seed(CAPPROBE_ROW, p["k"] + CAPPROBE_SHARD_SEED_OFFSET),
-                        "r": p["r"], "k": p["k"] + CAPPROBE_SHARD_SEED_OFFSET, "unit": p["unit"],
-                        "shard": 1, "purpose": "A-7(iii) cap probe (non-evidence), contingent "
-                        "second shard", "status": "planned-contingent", "run_id": None})  # fmt: skip
+    for cap in CAPPROBE_CHOICES:
+        for c, *_ in CAPPROBE_CASES:
+            for s in (0, 1):
+                p = capprobe_entry(c, cap, s)
+                entries.append({"seed": p["seed"], "r": p["r"], "k": p["k"], "unit": p["unit"],
+                                "case": c, "cap": cap, "shard": s,
+                                "purpose": "A-7(iii) cap probe (non-evidence)"
+                                + (", contingent second shard" if s else ""),
+                                "status": "planned-contingent" if s else "planned",
+                                "run_id": None})  # fmt: skip
     return {"schema": 1, "family": "frag9", "base": BASE, "row": CAPPROBE_ROW, "entries": entries}
 
 
-class GenerationProbe:
-    """Per-history maximum generation at which an interaction point was REACHED (suppressed or
-    not), and the reached counts per generation."""
+class forced_cap_override:  # noqa: N801  (a context manager used like a function)
+    """DIAGNOSTIC-ONLY: ``reference.ION_GENERATION_CAP`` = ``cap`` (a candidate, run EXACTLY: no
+    history is inferred from a higher-cap trajectory).  Entered only inside ``capprobe`` (refused
+    otherwise); restores the engine cap on exit."""
 
     def __init__(self, cap: int) -> None:
-        self.gmax: dict[int, int] = {}
-        self.per_gen = [0] * (cap + 1)
+        self.cap = cap
 
-    def reached(self, h: int, gen: int) -> None:
-        self.per_gen[gen] += 1
-        if gen > self.gmax.get(h, -1):
-            self.gmax[h] = gen
-
-
-def histogram(gmax: dict[int, int], n: int, cap: int) -> dict[str, int]:
-    """Histories per g_max: key ``-1`` = no interaction point reached, ``0..cap``."""
-    out = {str(g): 0 for g in range(-1, cap + 1)}
-    out["-1"] = n - len(gmax)
-    for g in gmax.values():
-        out[str(g)] += 1
-    return out
-
-
-def ge_counts(hist: dict[str, int], cap: int) -> dict[str, int]:
-    """Histories with g_max >= c for c = 3..cap."""
-    return {str(c): sum(v for g, v in hist.items() if int(g) >= c) for c in range(3, cap + 1)}
-
-
-class forced_chain_probe:  # noqa: N801  (a context manager used like a function)
-    """DIAGNOSTIC-ONLY: ``reference.ION_GENERATION_CAP`` = ``CAP_PROBE`` and a wrapper of
-    ``_Reference._candidate`` that records the generation of every REACHED interaction point
-    (accepted candidate: event done, partition failure, or suppressed by the cap).  Entered only
-    inside ``capprobe`` (refused otherwise); restores everything on exit."""
-
-    def __enter__(self) -> GenerationProbe:
+    def __enter__(self) -> None:
         if not _CAPPROBE_ACTIVE:
             raise SystemExit(
                 "the generation-cap probe override is reachable only through `capprobe`"
@@ -1349,62 +1376,52 @@ class forced_chain_probe:  # noqa: N801  (a context manager used like a function
         from ionmc.transport import reference
 
         self._ref: Any = reference
-        self._orig_cap = self._ref.ION_GENERATION_CAP
-        self._orig = reference._Reference._candidate
-        probe = GenerationProbe(CAP_PROBE)
-        orig = self._orig
-
-        def candidate(slf: Any, h: int, *args: Any) -> Any:
-            c = slf.counters
-            ov, pf, mv = (c["generation_cap_overflow"], c["partition_failure"],
-                          c["majorant_violation"])  # fmt: skip
-            out = orig(slf, h, *args)
-            if (c["generation_cap_overflow"] != ov or c["partition_failure"] != pf
-                    or (out[2] and c["majorant_violation"] == mv)):  # fmt: skip
-                probe.reached(h, slf.generation)
-            return out
-
-        setattr(self._ref, "ION_GENERATION_CAP", CAP_PROBE)
-        reference._Reference._candidate = candidate  # type: ignore[method-assign,assignment]
-        return probe
+        self._orig_cap = reference.ION_GENERATION_CAP
+        setattr(reference, "ION_GENERATION_CAP", self.cap)
 
     def __exit__(self, *exc: object) -> None:
         setattr(self._ref, "ION_GENERATION_CAP", self._orig_cap)
-        self._ref._Reference._candidate = self._orig
 
 
 def run_capprobe(p: dict[str, Any], out_dir: Path | None = None) -> Path:
-    """Run one probe shard of plan entry ``p`` (cap ``CAP_PROBE``) and write its JSON record."""
+    """Run probe entry ``p`` at its cap EXACTLY and write its JSON record: all ion-nuclear
+    counters (report-only except ``generation_cap_overflow``) and overflow = counter / n."""
     global _CAPPROBE_ACTIVE
     from ionmc.config import validate
     from ionmc.transport.run import run_range
+    from ionmc.transport.tally import ION_NUCLEAR_COUNTER_NAMES
 
     _require_run_campaign("capprobe")
+    if p["cap"] not in CAPPROBE_CHOICES:
+        raise SystemExit(f"capprobe refused: cap {p['cap']} is not in {CAPPROBE_CHOICES}")
     cfg = build_config(
         p, p["n"], p["batches"], p["seed"], EVIDENCE_TABLE_ID, EVIDENCE_PHYSICS_EXTRA
     )
     eff = validate(cfg)
     _CAPPROBE_ACTIVE = True
     try:
-        with forced_chain_probe() as probe:
+        with forced_cap_override(p["cap"]):
             t0 = time.perf_counter()
-            run_range(eff, 0, p["n"])
+            part = run_range(eff, 0, p["n"])
             wall = time.perf_counter() - t0
     finally:
         _CAPPROBE_ACTIVE = False
-    hist = histogram(probe.gmax, p["n"], CAP_PROBE)
+    res = _finish(eff, [part])
+    counters = res.counters.as_dict()
+    counts = {k: int(counters[k]) for k in ION_NUCLEAR_COUNTER_NAMES}
     rec = {
-        "schema": 1, "kind": "cap-probe", "plan": p, "case": p["case"], "n": p["n"],
-        "seed": p["seed"], "cap_probe": CAP_PROBE, "g_max_histogram": hist,
-        "ge_counts": ge_counts(hist, CAP_PROBE), "reached_per_generation": probe.per_gen,
+        "schema": 2, "kind": "cap-probe", "plan": p, "case": p["case"], "cap": p["cap"],
+        "shard": p["shard"], "n": p["n"], "seed": p["seed"], "counters": counts,
+        "overflow": counts["generation_cap_overflow"] / p["n"],
         "code_sha": git_state()[0], "dirty": git_state()[1], "table_request": EVIDENCE_TABLE_ID,
         "table_id": _loaded_table_id(eff),
         "stopping_model": str(cfg.physics.stopping_model), "wall_s": wall,
         "hist_per_s": p["n"] / wall, "host_env": observed_host_env(),
+        "host_env_before_numpy": HOST_ENV_APPLIED_BEFORE_NUMPY, "thread_probe": THREAD_PROBE,
     }  # fmt: skip
     d = out_dir or capprobe_dir()
     d.mkdir(parents=True, exist_ok=True)
-    f = d / (f"case{p['case']}.json" if p["shard"] == 0 else f"case{p['case']}-s{p['shard']}.json")
+    f = d / capprobe_file_name(p["case"], p["cap"], p["shard"])
     f.write_text(json.dumps(rec, indent=1) + "\n", encoding="utf-8")
     return f
 
@@ -1426,49 +1443,95 @@ def binom_upper(k: int, n: int, conf: float = 0.95) -> float:
     return hi
 
 
-def capprobe_choice(cases: dict[str, tuple[int, dict[str, int]]]) -> dict[str, Any]:
-    """The frozen choice rule: N_cap = the smallest c in {4, 5, 6} with overflow(c) = k_c / n <=
-    5e-4 at EVERY case (point estimate; the one-sided 95 % binomial upper bound is reported too);
-    none -> ``stop`` True (a criterion/model question; the cap is NOT chosen)."""
+def capprobe_choice(cases: dict[int, dict[str, tuple[int, int]]]) -> dict[str, Any]:
+    """Decision 0047 (iii): ``cases[cap][case] = (n, k)`` with k = the run's own
+    ``generation_cap_overflow`` count.  N_cap = the smallest c in (5, 6) whose one-sided 95 %
+    Clopper-Pearson upper bound of k / n is <= 1e-3 at EVERY case; the point estimates are
+    reported; none -> ``stop`` True (a criterion/model question; the cap is NOT chosen)."""
     table: dict[str, Any] = {}
-    for c in (3, *CAPPROBE_CHOICES):
+    for c in CAPPROBE_CHOICES:
         per = {}
-        for name, (n, ge) in sorted(cases.items()):
-            k = ge[str(c)]
+        for name, (n, k) in sorted(cases[c].items()):
             per[name] = {"n": n, "k": k, "overflow": k / n, "upper95": binom_upper(k, n)}
-        worst = max(per.values(), key=lambda v: v["overflow"])
-        table[str(c)] = {"cases": per, "max_overflow": worst["overflow"],
+        table[str(c)] = {"cases": per,
+                         "max_overflow": max(v["overflow"] for v in per.values()),
                          "max_upper95": max(v["upper95"] for v in per.values()),
-                         "meets_bound": all(v["overflow"] <= CAPPROBE_BOUND for v in per.values())}  # fmt: skip
+                         "meets_bound": all(v["upper95"] <= CAPPROBE_BOUND
+                                            for v in per.values())}  # fmt: skip
     chosen = next((c for c in CAPPROBE_CHOICES if table[str(c)]["meets_bound"]), None)
-    return {"bound": CAPPROBE_BOUND, "candidates": list(CAPPROBE_CHOICES), "n_cap": chosen,
-            "stop": chosen is None, "by_cap": table}  # fmt: skip
+    return {"bound": CAPPROBE_BOUND, "rule": "one-sided 95 % Clopper-Pearson upper bound <= bound",
+            "candidates": list(CAPPROBE_CHOICES), "n_cap": chosen, "stop": chosen is None,
+            "by_cap": table}  # fmt: skip
 
 
-def capprobe_summary(src: Path | None = None) -> dict[str, Any]:
-    """Aggregate the per-case probe records (shards summed) into the choice-rule document."""
-    d = src or capprobe_dir()
-    agg: dict[str, tuple[int, dict[str, int]]] = {}
-    meta: dict[str, Any] = {}
-    for c, *_ in CAPPROBE_CASES:
-        files = sorted(d.glob(f"case{c}.json")) + sorted(d.glob(f"case{c}-s*.json"))
-        if not files:
-            raise SystemExit(f"capprobe-summary refused: no record for case{c} in {d}")
-        recs = [json.loads(f.read_text()) for f in files]
-        n = sum(r["n"] for r in recs)
-        if n < CAPPROBE_N or any(r["cap_probe"] != CAP_PROBE for r in recs):
-            raise SystemExit(f"capprobe-summary refused: case{c} has n = {n} or a wrong cap")
-        agg[f"case{c}"] = (
-            n,
-            {k: sum(r["ge_counts"][k] for r in recs) for k in recs[0]["ge_counts"]},
-        )
-        meta[f"case{c}"] = {"seeds": [r["seed"] for r in recs], "wall_s": [r["wall_s"] for r in recs],
-                            "code_sha": sorted({r["code_sha"] for r in recs}),
-                            "dirty": any(r["dirty"] for r in recs),
-                            "table_id": sorted({str(r["table_id"]) for r in recs}),
-                            "stopping_model": sorted({r["stopping_model"] for r in recs})}  # fmt: skip
-    return {"schema": 1, "kind": "cap-probe-summary", "cap_probe": CAP_PROBE,
-            **capprobe_choice(agg), "provenance": meta}  # fmt: skip
+def _capprobe_records(generated: Path, case: int, cap: int) -> list[tuple[Path, str, int]]:
+    """The published records of (case, cap): exactly one shard 0 (and shard 1 only if present)."""
+    out: list[tuple[Path, str, int]] = []
+    for s in (0, 1):
+        name = capprobe_file_name(case, cap, s)
+        hits = sorted(generated.glob(f"RUN-*/v3009/capprobe/{name}"))
+        if len(hits) > 1 or (s == 0 and not hits):
+            what = "missing" if not hits else f"ambiguous ({len(hits)} runs)"
+            raise SystemExit(f"capprobe-summary refused: record {name} is {what}")
+        if hits:
+            out.append((hits[0], hits[0].relative_to(generated).parts[0], s))
+    return out
+
+
+def capprobe_summary(generated: Path | None = None,
+                     host_records: Path | None = None) -> dict[str, Any]:  # fmt: skip
+    """Bind every probe record to its signed host run and to its plan / ledger entry, then
+    aggregate (shards summed) into the choice-rule document (refusals are ``SystemExit``)."""
+    if A7_FROZEN_CAP is not None:
+        raise SystemExit("capprobe-summary refused: A-7 is already frozen (the choice precedes it)")
+    generated = generated if generated is not None else generated_dir()
+    host_records = host_records if host_records is not None else host_records_dir()
+    ledger_seeds = {(e["case"], e["cap"], e["shard"]): e["seed"] for e in capprobe_ledger()["entries"]}
+    found = {(c, cap): _capprobe_records(generated, c, cap)
+             for cap in CAPPROBE_CHOICES for c, *_ in CAPPROBE_CASES}  # fmt: skip
+    loaded = [(f, rid, s, json.loads(f.read_text())) for fl in found.values() for f, rid, s in fl]
+    shas = {r.get("code_sha") for *_, r in loaded}
+    if len(shas) != 1 or None in shas or any(r.get("dirty") is not False for *_, r in loaded):
+        raise SystemExit("capprobe-summary refused: the records differ in code sha or are dirty")
+    sha = str(next(iter(shas)))
+    if not _git_is_ancestor(sha, "HEAD"):
+        raise SystemExit("capprobe-summary refused: the code sha is not an ancestor of HEAD")
+    seen: set[int] = set()
+    rows: dict[tuple[int, int], list[dict[str, Any]]] = {}
+    for f, rid, s, r in loaded:
+        case, cap = r.get("case"), r.get("cap")
+        p = capprobe_entry(case, cap, s) if (
+            cap in CAPPROBE_CHOICES and s in (0, 1)
+            and case in {c[0] for c in CAPPROBE_CASES}) else None  # fmt: skip
+        if p is None or f.name != capprobe_file_name(case, cap, s) or r.get("shard") != s:
+            raise SystemExit(f"capprobe-summary refused: {f.name} is not a planned (case, cap)")
+        if (r.get("table_request") != EVIDENCE_TABLE_ID or r.get("table_id") != CAMPAIGN2_TABLE_ID
+                or r.get("stopping_model") != "bethe-ionmc-v3" or not host_env_ok(r)):  # fmt: skip
+            raise SystemExit(f"capprobe-summary refused: {f.name} table / stopping model / host "
+                             "environment differ from campaign 2")  # fmt: skip
+        if r["plan"] != p or r.get("n") != p["n"]:
+            raise SystemExit(f"capprobe-summary refused: {f.name} plan differs from the planned "
+                             "entry")  # fmt: skip
+        if r.get("seed") != p["seed"] or r["seed"] != ledger_seeds[(case, cap, s)]:
+            raise SystemExit(f"capprobe-summary refused: {f.name} seed differs from the ledger")
+        if r["seed"] in seen:
+            raise SystemExit(f"capprobe-summary refused: seed {r['seed']} appears twice")
+        seen.add(r["seed"])
+        bind_artifacts([(f, rid)], False, generated, host_records, sha, capprobe_argv(p),
+                       subdir="capprobe")  # fmt: skip
+        rows.setdefault((case, cap), []).append({
+            "run_id": rid, "seed": r["seed"], "code_sha": r["code_sha"], "shard": s, "n": r["n"],
+            "counters": r["counters"], "overflow": r["overflow"],
+            "upper95": binom_upper(r["counters"]["generation_cap_overflow"], r["n"])})  # fmt: skip
+    agg: dict[int, dict[str, tuple[int, int]]] = {cap: {} for cap in CAPPROBE_CHOICES}
+    for (case, cap), rs in sorted(rows.items()):
+        n = sum(x["n"] for x in rs)
+        if n < CAPPROBE_N:
+            raise SystemExit(f"capprobe-summary refused: case{case} cap {cap} has n = {n}")
+        agg[cap][f"case{case}"] = (n, sum(x["counters"]["generation_cap_overflow"] for x in rs))
+    prov = {f"case{c}-cap{cap}": rows[(c, cap)] for (c, cap) in sorted(rows)}
+    return {"schema": 2, "kind": "cap-probe-summary", "code_sha": sha,
+            **capprobe_choice(agg), "records": prov}  # fmt: skip
 
 
 def main(argv: list[str]) -> int:
@@ -1498,6 +1561,7 @@ def main(argv: list[str]) -> int:
         "capprobe", help="A-7(iii) forced-chain generation-cap probe (non-evidence)"
     )
     cp.add_argument("--case", type=int, required=True, choices=[c[0] for c in CAPPROBE_CASES])
+    cp.add_argument("--cap", type=int, required=True, choices=list(CAPPROBE_CHOICES))
     cp.add_argument("--shard", type=int, default=0, choices=[0, 1])
     cp.add_argument("--n", type=int, default=CAPPROBE_N)
     cp.add_argument("--campaign", type=int, choices=[1, 2], default=2)
@@ -1522,8 +1586,14 @@ def main(argv: list[str]) -> int:
         _require_run_campaign(
             a.cmd
         )  # campaign 1 is verification-only (manifest/combine/ledger-bind)
+        if a.cmd == "capprobe":
+            require_capprobe_ready()
+        else:
+            require_a7_frozen(a.cmd)
         apply_host_env()
     if a.cmd == "env-probe":
+        if a.target == "capprobe":  # (env-probe shard / prof1 only print the environment)
+            require_capprobe_ready()
         print(json.dumps({"host_env_before_numpy": HOST_ENV_APPLIED_BEFORE_NUMPY,
                           "env": {k: os.environ.get(k) for k in HOST_ENV},
                           "thread_probe": THREAD_PROBE}))  # fmt: skip
@@ -1544,10 +1614,7 @@ def main(argv: list[str]) -> int:
             )
             print(out_dir / f"summary-{u}.json")
     elif a.cmd == "capprobe":
-        p = next(q for q in capprobe_plan() if q["case"] == a.case)
-        p = {**p, "n": a.n, "shard": a.shard,
-             "seed": p["seed"] + CAPPROBE_SHARD_SEED_OFFSET * a.shard}  # fmt: skip
-        print(run_capprobe(p))
+        print(run_capprobe(capprobe_entry(a.case, a.cap, a.shard, a.n)))
     elif a.cmd == "capprobe-ledger":
         (ROOT / CAPPROBE_LEDGER_REL).write_text(json.dumps(capprobe_ledger(), indent=1) + "\n")
         print(ROOT / CAPPROBE_LEDGER_REL)
@@ -1556,7 +1623,7 @@ def main(argv: list[str]) -> int:
         (ROOT / CAPPROBE_SUMMARY_REL).write_text(json.dumps(doc, indent=1) + "\n")
         print(ROOT / CAPPROBE_SUMMARY_REL)
         if doc["stop"]:
-            print("STOP: no cap in {4, 5, 6} meets the bound at every case")
+            print("STOP: no cap in (5, 6) meets the bound at every case")
             return 3
     elif a.cmd == "plan":
         print(json.dumps({"evidence": shard_plan(), "rehearsal": rehearsal_plan()}, indent=1))
