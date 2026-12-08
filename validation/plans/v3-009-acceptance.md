@@ -1618,6 +1618,13 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   divides neither 5000 nor 10000; minimum LS2 margin 1.55). The sealed campaign-1 configuration (cap 3, 300 per batch)
   is unchanged and verified under the cap-3 override. The path-term rule string `PATH_TERMS_RULE` is not bumped: the
   formula is unchanged and the cap is an input read from the engine, not copied. Not a clinical claim.
+- [2026-12-08, A-7(iii) probe sharding (prospective, before the probe; review REVIEW-9d45d5344b804b7fb1597f1694c45796)]
+  At 50 histories per batch a 10 000-history probe shard would need 200 batches, whose per-batch tally arrays of a
+  full-depth case (≈ 2.2 GB) exceed the run memory budget (2^31 B); the probe therefore runs as four shards of 2 500
+  histories (50 batches each; seeds of row 13, k = 20 + i + 20·s for case index i and shard s = 0..3), all four required
+  and summed per case before the choice rule and the sizing. A CI test validates the heaviest planned configurations
+  (probe shard, main and THIN evidence shards, the largest sizing-grid N per unit as sharded by the campaign-2 plan) under
+  the engine cap 6. Not a clinical claim.
 
 Not a clinical claim.
 - 2026-12-08 (A-7 implemented: (i) stopping v3 + builder-4 grids, (ii) partition feasibility, (iii) cap-probe rule

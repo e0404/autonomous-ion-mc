@@ -145,6 +145,19 @@ def campaign2_batches(n: int) -> int:
     return n // CAMPAIGN2_HISTORIES_PER_BATCH
 
 
+def campaign2_shards(n_unit: int, thin: bool) -> list[int]:
+    """Histories of each shard of a unit of ``n_unit`` histories: full shards of ``N_SHARD_MAIN``
+    (1500; full-depth cases) or ``N_SHARD_THIN`` (5000; THIN slab) and one remainder shard if
+    ``n_unit`` is not a multiple (it must divide into batches of ``CAMPAIGN2_HISTORIES_PER_BATCH``).
+    ``shard_plan`` is this rule at the planned N = 3000 (10 000 THIN)."""
+    per = N_SHARD_THIN if thin else N_SHARD_MAIN
+    out = [per] * (n_unit // per)
+    if n_unit % per:
+        campaign2_batches(n_unit % per)  # refuses a remainder that is not whole batches
+        out.append(n_unit % per)
+    return out
+
+
 EXTRA_UNITS_PREFIX = ("buildz", "tdfulln", "thinctl")  # the controls after ATT, DIST, LAT
 
 
@@ -1304,7 +1317,9 @@ campaign-2 ``shard`` / ``prof1`` refuse unless it is set and equals the digest r
 the committed summary's ``inputs_digest``."""
 CAPPROBE_ROW = 13
 CAPPROBE_N = 10_000
-CAPPROBE_SHARD_SEED_OFFSET = 50  # contingent shard s: k + 50 s
+CAPPROBE_SHARDS = 4  # per case; all required, summed per case (memory budget at 50 per batch)
+CAPPROBE_N_SHARD = CAPPROBE_N // CAPPROBE_SHARDS  # 2500 histories = 50 batches per shard
+CAPPROBE_SHARD_K_STRIDE = 20  # shard s: k + 20 s (k = 20 + i + 20 s <= 98 < 100)
 CAPPROBE_CAP_K_STRIDE = 20  # cap c: k = i + 20 (c - 5); the seed formula is kept for cap 6
 CAPPROBE_K_CAP_BASE = 5
 CAPPROBE_CHOICES = (6,)  # revision 2: the genealogy maximum only
@@ -1422,25 +1437,26 @@ def capprobe_dir() -> Path:
     return generated_dir() / "v3009" / "capprobe"
 
 
-def capprobe_entry(case: int, cap: int, shard: int = 0, n: int = CAPPROBE_N) -> dict[str, Any]:
+def capprobe_entry(case: int, cap: int, shard: int = 0, n: int = CAPPROBE_N_SHARD) -> dict[str, Any]:
     """Plan entry of (case, cap, shard): non-evidence seed of row 13, k = i + 20 (cap - 5) +
-    50 shard (cap 6: k = i + 20 + 50 shard; < 100, inside the frag9 family)."""
-    if cap not in CAPPROBE_CHOICES or shard not in (0, 1):
+    20 shard (cap 6: k = 20 + i + 20 shard <= 98; inside the frag9 family); 2500 histories."""
+    if cap not in CAPPROBE_CHOICES or shard not in range(CAPPROBE_SHARDS):
         raise ValueError(f"capprobe entry: cap {cap} / shard {shard} is not planned")
     i, (c, ion, e, thin) = next((j, t) for j, t in enumerate(CAPPROBE_CASES) if t[0] == case)
-    k = i + CAPPROBE_CAP_K_STRIDE * (cap - CAPPROBE_K_CAP_BASE) + CAPPROBE_SHARD_SEED_OFFSET * shard
+    k = i + CAPPROBE_CAP_K_STRIDE * (cap - CAPPROBE_K_CAP_BASE) + CAPPROBE_SHARD_K_STRIDE * shard
     return {"unit": f"case{c}-cap{cap}", "case": c, "cap": cap, "shard": shard, "r": CAPPROBE_ROW,
             "k": k, "seed": evidence_seed(CAPPROBE_ROW, k), "n": n, "batches": campaign2_batches(n),
             "ion": ion, "e_per_u": e, "control": "none", "nuclear": True, "thin": thin}  # fmt: skip
 
 
 def capprobe_plan() -> list[dict[str, Any]]:
-    """One shard-0 entry per (case, cap), cases in ``CAPPROBE_CASES`` order (cap 6)."""
-    return [capprobe_entry(c, cap) for cap in CAPPROBE_CHOICES for c, *_ in CAPPROBE_CASES]
+    """One entry per (case, cap, shard s = 0..3), cases in ``CAPPROBE_CASES`` order (cap 6)."""
+    return [capprobe_entry(c, cap, s) for cap in CAPPROBE_CHOICES for c, *_ in CAPPROBE_CASES
+            for s in range(CAPPROBE_SHARDS)]  # fmt: skip
 
 
 def capprobe_file_name(case: int, cap: int, shard: int) -> str:
-    return f"case{case}-cap{cap}.json" if shard == 0 else f"case{case}-cap{cap}-s{shard}.json"
+    return f"case{case}-cap{cap}-s{shard}.json"
 
 
 def capprobe_argv(p: dict[str, Any]) -> list[str]:
@@ -1450,19 +1466,17 @@ def capprobe_argv(p: dict[str, Any]) -> list[str]:
 
 
 def capprobe_ledger() -> dict[str, Any]:
-    """The probe's own ledger (not the evidence ledger): per case and cap a planned shard-0 seed
-    and a contingent shard-1 seed (used only if one shard exceeds 3600 s): 38 entries."""
+    """The probe's own ledger (not the evidence ledger): per case and cap four planned shard seeds
+    (all required): 76 entries."""
     entries = []
     for cap in CAPPROBE_CHOICES:
         for c, *_ in CAPPROBE_CASES:
-            for s in (0, 1):
+            for s in range(CAPPROBE_SHARDS):
                 p = capprobe_entry(c, cap, s)
                 entries.append({"seed": p["seed"], "r": p["r"], "k": p["k"], "unit": p["unit"],
                                 "case": c, "cap": cap, "shard": s,
-                                "purpose": "A-7(iii) cap probe (non-evidence)"
-                                + (", contingent second shard" if s else ""),
-                                "status": "planned-contingent" if s else "planned",
-                                "run_id": None})  # fmt: skip
+                                "purpose": "A-7(iii) cap probe (non-evidence)",
+                                "status": "planned", "run_id": None})  # fmt: skip
     return {"schema": 1, "family": "frag9", "base": BASE, "row": CAPPROBE_ROW, "entries": entries}
 
 
@@ -1680,16 +1694,15 @@ def capprobe_sizing(hists: dict[str, dict[int, int]]) -> dict[str, Any]:
 
 
 def _capprobe_records(generated: Path, case: int, cap: int) -> list[tuple[Path, str, int]]:
-    """The published records of (case, cap): exactly one shard 0 (and shard 1 only if present)."""
+    """The published records of (case, cap): exactly one per shard, all four required."""
     out: list[tuple[Path, str, int]] = []
-    for s in (0, 1):
+    for s in range(CAPPROBE_SHARDS):
         name = capprobe_file_name(case, cap, s)
         hits = sorted(generated.glob(f"RUN-*/v3009/capprobe/{name}"))
-        if len(hits) > 1 or (s == 0 and not hits):
+        if len(hits) != 1:
             what = "missing" if not hits else f"ambiguous ({len(hits)} runs)"
             raise SystemExit(f"capprobe-summary refused: record {name} is {what}")
-        if hits:
-            out.append((hits[0], hits[0].relative_to(generated).parts[0], s))
+        out.append((hits[0], hits[0].relative_to(generated).parts[0], s))
     return out
 
 
@@ -1725,7 +1738,7 @@ def capprobe_summary(generated: Path | None = None,
     for f, rid, s, r in loaded:
         case, cap = r.get("case"), r.get("cap")
         p = capprobe_entry(case, cap, s) if (
-            cap in CAPPROBE_CHOICES and s in (0, 1)
+            cap in CAPPROBE_CHOICES and s in range(CAPPROBE_SHARDS)
             and case in {c[0] for c in CAPPROBE_CASES}) else None  # fmt: skip
         if p is None or f.name != capprobe_file_name(case, cap, s) or r.get("shard") != s:
             raise SystemExit(f"capprobe-summary refused: {f.name} is not a planned (case, cap)")
@@ -1765,8 +1778,9 @@ def capprobe_summary(generated: Path | None = None,
     agg: dict[int, dict[str, dict[int, int]]] = {cap: {} for cap in CAPPROBE_CHOICES}
     for (case, cap), rs in sorted(rows.items()):
         n = sum(x["n"] for x in rs)
-        if n < CAPPROBE_N:
-            raise SystemExit(f"capprobe-summary refused: case{case} cap {cap} has n = {n}")
+        if n != CAPPROBE_N or sorted(x["shard"] for x in rs) != list(range(CAPPROBE_SHARDS)):
+            raise SystemExit(f"capprobe-summary refused: case{case} cap {cap} has n = {n} "
+                             f"(shards {sorted(x['shard'] for x in rs)})")  # fmt: skip
         tot: dict[int, int] = {}
         for x in rs:  # shards of one case are summed into one histogram
             for c, m in _hist_from_json(x["histogram"]).items():
@@ -1807,8 +1821,8 @@ def main(argv: list[str]) -> int:
     )
     cp.add_argument("--case", type=int, required=True, choices=[c[0] for c in CAPPROBE_CASES])
     cp.add_argument("--cap", type=int, required=True, choices=list(CAPPROBE_CHOICES))
-    cp.add_argument("--shard", type=int, default=0, choices=[0, 1])
-    cp.add_argument("--n", type=int, default=CAPPROBE_N)
+    cp.add_argument("--shard", type=int, required=True, choices=list(range(CAPPROBE_SHARDS)))
+    cp.add_argument("--n", type=int, default=CAPPROBE_N_SHARD)
     cp.add_argument("--campaign", type=int, choices=[1, 2], default=2)
     sub.add_parser("capprobe-ledger")
     sub.add_parser("capprobe-summary")

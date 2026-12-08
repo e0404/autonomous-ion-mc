@@ -145,25 +145,27 @@ def test_seed_plan_row13_layout_and_ledger() -> None:
 
     plan = D.capprobe_plan()
     cases = [c[0] for c in D.CAPPROBE_CASES]
-    assert cases == [*range(1, 14), *range(16, 22)] and len(plan) == 19
+    assert cases == [*range(1, 14), *range(16, 22)]
     for p in plan:
         i = cases.index(p["case"])
-        assert p["k"] == i + 20 * (p["cap"] - 5) == i + 20 and p["shard"] == 0
+        assert p["k"] == 20 + i + 20 * p["shard"] and p["shard"] in range(4)
         assert p["seed"] == 20901300 + p["k"]
-        assert p["n"] >= 1e4 and p["control"] == "none" and p["nuclear"]
+        assert p["n"] == 2500 and p["batches"] == 50 and p["control"] == "none" and p["nuclear"]
+    assert len(plan) == 19 * 4 and {p["shard"] for p in plan} == {0, 1, 2, 3}
+    assert D.CAPPROBE_SHARDS * D.CAPPROBE_N_SHARD == D.CAPPROBE_N == 10_000
     assert {p["cap"] for p in plan} == {6}
     assert {p["case"] for p in plan if p["thin"]} == {11, 12, 13, 19, 20, 21}
     led = D.capprobe_ledger()
-    assert len(led["entries"]) == 38
+    assert len(led["entries"]) == 76
     seeds = [e["seed"] for e in led["entries"]]
     assert len(seeds) == len(set(seeds))
-    assert max(e["k"] for e in led["entries"]) == 18 + 20 + 50 < SF.FRAG9_K_MAX + 1
+    assert max(e["k"] for e in led["entries"]) == 18 + 20 + 60 == 98 < 100 <= SF.FRAG9_K_MAX + 1
     assert set(seeds) <= SF.frag9_seeds()
     assert not {s["seed"] for s in D.ledger()["entries"]} & set(seeds)  # evidence ledger
     assert not set(seeds) & {7, 12345}  # the attribution probes use fixed seeds 7 and 12345
-    assert {e["status"] for e in led["entries"]} == {"planned", "planned-contingent"}
+    assert {e["status"] for e in led["entries"]} == {"planned"}
     s1 = D.capprobe_entry(3, 6, 1)
-    assert s1["k"] == D.capprobe_entry(3, 6, 0)["k"] + 50 and s1["shard"] == 1
+    assert s1["k"] == D.capprobe_entry(3, 6, 0)["k"] + 20 and s1["shard"] == 1
     assert s1["seed"] == 20900000 + 1300 + s1["k"]
 
 
@@ -185,6 +187,8 @@ def test_cli_capprobe_arguments() -> None:
         ["capprobe", "--case", "14", "--cap", "6"],  # P-CUT case: not in the probe
         ["capprobe", "--case", "1", "--cap", "5"],  # 5 is no longer a candidate
         ["capprobe", "--case", "1"],
+        ["capprobe", "--case", "1", "--cap", "6"],  # the shard is required
+        ["capprobe", "--case", "1", "--cap", "6", "--shard", "4"],  # shards are 0..3
     ):  # the cap is required
         with pytest.raises(SystemExit) as e:
             D.main(argv)
@@ -204,7 +208,7 @@ def test_a7ii_builder_is_pinned_and_the_cap_is_unset() -> None:
     assert D.A7_FROZEN_PROBE_SHA256 is None and D.A7_FROZEN_INPUTS_SHA256 is None
 
 
-@pytest.mark.parametrize("argv", [["capprobe", "--case", "1", "--cap", "6"],
+@pytest.mark.parametrize("argv", [["capprobe", "--case", "1", "--cap", "6", "--shard", "0"],
                                   ["env-probe", "capprobe"]])  # fmt: skip
 def test_capprobe_refused_until_a7_partition_feasibility_is_committed(
     argv: list[str], monkeypatch: pytest.MonkeyPatch
@@ -383,7 +387,7 @@ def test_summary_refused_once_any_freeze_constant_is_set(
 SHA = "a" * 40
 
 
-def _record(case: int, cap: int, shard: int, k: int = 0, n: int = 10_000) -> dict:
+def _record(case: int, cap: int, shard: int, k: int = 0, n: int = 2_500) -> dict:
     p = D.capprobe_entry(case, cap, shard)
     hist = {"0": n - k, "1": k} if k else {"0": n}  # k histories with one overflow each
     return {
@@ -426,7 +430,8 @@ class _Tree:
     def full(self, k: dict[tuple[int, int], int] | None = None) -> None:
         for cap in D.CAPPROBE_CHOICES:
             for c, *_ in D.CAPPROBE_CASES:
-                self.put(_record(c, cap, 0, (k or {}).get((c, cap), 0)))
+                for s in range(D.CAPPROBE_SHARDS):  # the case's overflow k sits in shard 0
+                    self.put(_record(c, cap, s, (k or {}).get((c, cap), 0) if s == 0 else 0))
 
     def _verify(self, rid: str, generated: Path, host_records: Path, sha: str, argv: list[str]):
         if self.bad_argv.get(rid, argv) != argv:
@@ -452,13 +457,13 @@ def test_summary_binds_every_record_and_chooses(tree: _Tree) -> None:
     assert doc["n_cap"] is None and doc["stop"] and doc["code_sha"] == SHA
     assert doc["src_ionmc_tree"] == "7" * 40 and "sizing" in doc
     assert doc["inputs_digest"] == D.driver_inputs_digest()
-    assert len(tree.calls) == 19
-    rid, argv = next(c for c in tree.calls if c[0] == "RUN-case4-cap6")
+    assert len(tree.calls) == 76
+    rid, argv = next(c for c in tree.calls if c[0] == "RUN-case4-cap6-s0")
     assert argv == D.capprobe_argv(D.capprobe_entry(4, 6, 0))
     row = doc["records"]["case4-cap6"][0]
-    assert row["run_id"] == "RUN-case4-cap6" and row["seed"] == D.capprobe_entry(4, 6)["seed"]
-    assert row["counters"]["secondary_proton_above_250"] == 3 and row["n"] == 10_000
-    assert row["overflow"] == 9e-4 and row["code_sha"] == SHA and row["valid"] is True
+    assert row["run_id"] == "RUN-case4-cap6-s0" and row["seed"] == D.capprobe_entry(4, 6)["seed"]
+    assert row["counters"]["secondary_proton_above_250"] == 3 and row["n"] == 2_500
+    assert row["overflow"] == 9 / 2_500 and row["code_sha"] == SHA and row["valid"] is True
 
 
 def test_summary_refuses_a_record_with_a_different_inputs_digest(tree: _Tree) -> None:
@@ -477,12 +482,18 @@ def test_summary_chooses_cap6_on_clean_records(tree: _Tree) -> None:
     assert doc["sizing"]["n_per_unit"] in (3000, 5000, 10000, 20000, None)
 
 
-def test_summary_sums_a_contingent_second_shard(tree: _Tree) -> None:
+def test_summary_sums_the_four_shards(tree: _Tree) -> None:
     tree.full()
-    tree.put(_record(1, 6, 1, k=1))
+    tree.put(_record(1, 6, 1, k=1))  # replaces shard 1 of case 1 (one overflow history)
     doc = _summ(tree)
     c = doc["by_cap"]["6"]["cases"]["case1"]
-    assert c["n"] == 20_000 and c["total"] == 1 and c["histogram"] == {"0": 19_999, "1": 1}
+    assert c["n"] == 10_000 and c["total"] == 1 and c["histogram"] == {"0": 9_999, "1": 1}
+
+
+def test_summary_refuses_a_missing_shard(tree: _Tree) -> None:
+    tree.full()
+    next(tree.gen.glob("RUN-case7-cap6-s2/v3009/capprobe/*.json")).unlink()
+    _refuse(tree, "missing")
 
 
 def _refuse(tree: _Tree, match: str) -> None:
@@ -492,7 +503,7 @@ def _refuse(tree: _Tree, match: str) -> None:
 
 def test_summary_refuses_a_missing_record(tree: _Tree) -> None:
     tree.full()
-    next(tree.gen.glob("RUN-case7-cap6/v3009/capprobe/*.json")).unlink()
+    next(tree.gen.glob("RUN-case7-cap6-s0/v3009/capprobe/*.json")).unlink()
     _refuse(tree, "missing")
 
 
@@ -529,7 +540,7 @@ def test_summary_refuses_altered_records(tree: _Tree, mutate: object, match: str
     tree.full()
     rec = _record(7, 6, 0)
     mutate(rec)  # type: ignore[operator]
-    tree.put(rec, name=D.capprobe_file_name(7, 6, 0), rid="RUN-case7-cap6")
+    tree.put(rec, name=D.capprobe_file_name(7, 6, 0), rid="RUN-case7-cap6-s0")
     _refuse(tree, match)
 
 
@@ -543,7 +554,7 @@ def test_summary_refuses_a_duplicate_seed(tree: _Tree) -> None:
 
 def test_summary_refuses_a_too_small_sample(tree: _Tree) -> None:
     tree.full()
-    tree.put(_record(7, 6, 0, n=9_999), rid="RUN-case7-cap6")
+    tree.put(_record(7, 6, 0, n=2_499), rid="RUN-case7-cap6-s0")
     _refuse(tree, "plan differs|n = ")
 
 
@@ -565,13 +576,13 @@ def test_summary_refuses_a_dirty_aggregation_tree(
 
 def test_summary_refuses_a_wrong_host_command(tree: _Tree) -> None:
     tree.full()
-    tree.bad_argv["RUN-case7-cap6"] = [*D.capprobe_argv(D.capprobe_entry(7, 6)), "--n", "1"]
+    tree.bad_argv["RUN-case7-cap6-s0"] = [*D.capprobe_argv(D.capprobe_entry(7, 6)), "--n", "1"]
     _refuse(tree, "planned command")
 
 
 def test_summary_refuses_a_record_altered_after_publication(tree: _Tree) -> None:
     tree.full()
-    f = next(tree.gen.glob("RUN-case7-cap6/v3009/capprobe/*.json"))
+    f = next(tree.gen.glob("RUN-case7-cap6-s0/v3009/capprobe/*.json"))
     orig_verify = tree._verify
 
     def stale(rid: str, *a: object):  # manifest taken BEFORE the record was altered
@@ -637,7 +648,7 @@ def test_run_capprobe_end_to_end_on_the_synthetic_table(
     p = {**D.capprobe_entry(3, 6), "n": 6, "batches": 2}
     f = D.run_capprobe(p, tmp_path)
     rec = json.loads(f.read_text())
-    assert f.name == "case3-cap6.json" and rec["cap"] == 6 and rec["seed"] == 20901322
+    assert f.name == "case3-cap6-s0.json" and rec["cap"] == 6 and rec["seed"] == 20901322
     assert caps == [6]  # the requested candidate, exactly
     # validation ran under the candidate cap: the path terms derive from it (!= the cap-3 ones)
     from ionmc.config import validate
@@ -696,7 +707,9 @@ def test_campaign_constants_agree_with_the_contract() -> None:
 def test_run_commands_refuse_campaign_1(cmd: str, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(D, "CAMPAIGN", 2)
     argv = [cmd, "--campaign", "1"] + (
-        ["--case", str(D.CAPPROBE_CASES[0][0]), "--cap", "6"] if cmd == "capprobe" else []
+        ["--case", str(D.CAPPROBE_CASES[0][0]), "--cap", "6", "--shard", "0"]
+        if cmd == "capprobe"
+        else []
     )
     with pytest.raises(SystemExit, match="campaign 1 is verification-only"):
         D.main(argv)
@@ -836,3 +849,80 @@ def test_campaign1_verification_digests_reproduce_under_the_cap_3_override(
                                      D.EVIDENCE_PHYSICS_EXTRA))  # fmt: skip
     assert reference.ION_GENERATION_CAP == 6
     assert D.eff_digest(eff) == rec["eff_digest"]
+
+
+# ---- planned-configuration validation under the engine cap 6 ------------------------------------
+def _planned_configs() -> list[tuple[str, dict, int, int]]:
+    """(label, plan entry, n, batches) of the heaviest planned configurations: the deepest
+    full-depth probe shard, a main evidence shard, a THIN evidence shard, and the largest shard of
+    the largest sizing-grid N (20 000) per unit as sharded by ``campaign2_shards``."""
+    probe = next(p for p in D.capprobe_plan() if p["case"] == 7 and p["shard"] == 0)
+    assert probe["ion"] == "O" and probe["e_per_u"] == 400.0 and not probe["thin"]
+    main = next(p for p in D.shard_plan() if p["unit"] == "case1" and p["shard"] == 0)
+    thin = next(p for p in D.shard_plan() if p["unit"] == "case11" and p["shard"] == 0)
+    nmax = max(D.CAPPROBE_SIZING_NS)
+    out = [("probe shard (O 400, full depth)", probe, probe["n"], probe["batches"]),
+           ("main evidence shard", main, main["n"], main["batches"]),
+           ("THIN evidence shard", thin, thin["n"], thin["batches"])]  # fmt: skip
+    for lab, p in (("sizing N=20000 main/held-out (O 400)", probe), ("sizing N=20000 THIN", thin)):
+        sizes = D.campaign2_shards(nmax, p["thin"])
+        assert sum(sizes) == nmax
+        for n in sorted(set(sizes)):  # the full shards and the remainder shard
+            out.append((f"{lab}, shard of {n}", p, n, D.campaign2_batches(n)))
+    return out
+
+
+def _accumulator_bytes(cfg: object, n_batches: int) -> int:
+    """The per-batch tally bytes ``validate`` compares with the memory budget (config.py)."""
+    from ionmc.config import N_SPECIES
+
+    return n_batches * sum(g.n_voxels for g in cfg.scoring) * 8 * (1 + N_SPECIES)  # type: ignore[attr-defined]
+
+
+def _validate_planned(table_id: str, extra: dict) -> list[str]:
+    from ionmc.config import validate
+    from ionmc.transport import reference
+
+    assert reference.ION_GENERATION_CAP == 6
+    figs = []
+    for lab, p, n, b in _planned_configs():
+        assert n // b == D.CAMPAIGN2_HISTORIES_PER_BATCH
+        cfg = D.build_config(p, n, b, p["seed"], table_id, extra)
+        validate(cfg)  # no memory-budget or LS2-floor refusal under the engine cap 6
+        mem = _accumulator_bytes(cfg, b)
+        assert mem <= cfg.run.memory_budget_bytes  # type: ignore[attr-defined]
+        figs.append(f"{lab}: n={n} batches={b} accumulators={mem / 2**30:.3f} GiB")
+    return figs
+
+
+def test_planned_configurations_validate_under_cap_6_synthetic_table(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The memory budget and the LS2 floor depend on geometry, tallies and batches, not on the
+    table contents: the synthetic table validates every heaviest planned configuration."""
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import _v3_009_world as W  # type: ignore[import-not-found]
+
+    tid = W.get_world().patch(monkeypatch)
+    figs = _validate_planned(tid, {"multiple_scattering": False})
+    assert len(figs) == 6, figs
+    # why the probe is sharded: 10 000 histories at 50 per batch (200 batches) exceed 2^31 B
+    from ionmc.config import validate
+
+    p = next(q for q in D.capprobe_plan() if q["case"] == 7)
+    cfg = D.build_config(p, 10_000, 200, p["seed"], tid, {"multiple_scattering": False})
+    assert _accumulator_bytes(cfg, 200) > cfg.run.memory_budget_bytes
+    with pytest.raises(Exception, match="memory budget"):
+        validate(cfg)
+
+
+def test_planned_configurations_validate_under_cap_6_real_table() -> None:
+    import os
+
+    if os.environ.get("IONMC_LV_TIER") != "1" or not _cache_has(D.CAMPAIGN2_TABLE_ID):
+        pytest.skip("LV tier and the campaign-2 table in IONMC_CACHE_DIR only")
+    figs = _validate_planned(D.EVIDENCE_TABLE_ID, D.EVIDENCE_PHYSICS_EXTRA)
+    print("\n".join(figs))
+    assert len(figs) == 6, figs
