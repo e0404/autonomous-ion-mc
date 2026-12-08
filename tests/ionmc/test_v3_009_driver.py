@@ -83,6 +83,8 @@ def shards(tmp_path_factory: pytest.TempPathFactory):
     mp.setattr(DRV, "EVIDENCE_PHYSICS_EXTRA", EXTRA)
     mp.setattr(DRV, "A7_FROZEN_CAP", DRV.FROZEN_GENERATION_CAP)  # synthetic: the engine cap 3
     mp.setattr(DRV, "A7_FROZEN_SRC_TREE", DRV.git_src_tree())  # synthetic: the current tree
+    # the probe-summary binding is pinned in test_v3_009_capprobe (synthetic table: other digest)
+    mp.setattr(DRV, "require_a7_probe_binding", lambda *a, **k: None)
     mp.setattr(DRV, "git_state", lambda: (SHA, False))  # a clean tree at a fixed HEAD
     mp.setattr(DRV, "_git_status", lambda untracked: [])  # (the real checks: see the seal tests)
     mp.setattr(DRV, "HOST_ENV_APPLIED_BEFORE_NUMPY", True)  # (the fresh-process test proves it)

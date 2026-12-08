@@ -56,7 +56,7 @@ def test_candidates_and_bound() -> None:
     assert D.CAPPROBE_CHOICES == (6,)
     assert D.CAPPROBE_BOUND == CONS5_BOUNDS["generation_cap_overflow"] == 1e-3
     assert D.CAPPROBE_POINT_MARGIN == 5e-4
-    assert not hasattr(D, "binom_upper")
+    assert not hasattr(D, "CAPPROBE_CLT_Z")
 
 
 def _hist(n: int, **counts: int) -> dict[int, int]:
@@ -79,34 +79,40 @@ def test_hist_stats_multiplicity_greater_than_one() -> None:
     m = 11 / 10_000
     var = ((10_000 - 6) * m**2 + 3 * (1 - m) ** 2 + 2 * (2 - m) ** 2 + (4 - m) ** 2) / 9_999
     assert st["sample_sd"] == pytest.approx(math.sqrt(var), rel=1e-12)
-    assert st["clt_upper95"] == pytest.approx(m + 1.645 * math.sqrt(var) / 100, rel=1e-12)
+    assert st["n_affected"] == 6 and "clt_upper95" not in st
+    assert st["p_any_upper95"] == pytest.approx(D.binom_upper(6, 10_000))
+    assert st["m_times_p_upper"] == pytest.approx(4 * st["p_any_upper95"])
+    z = D.hist_stats(_hist(10_000))  # all-zero: the exact bound is 1 - 0.05**(1/n)
+    assert z["n_affected"] == 0 and z["max_count"] == 0
+    assert z["p_any_upper95"] == pytest.approx(1 - 0.05 ** (1 / 10_000), rel=1e-6)
 
 
-def test_choice_rule_both_pass() -> None:
+def test_choice_rule_all_zero_and_small_mean_meet() -> None:
     ch = D.capprobe_choice(_cases([_hist(10_000), _hist(10_000, c1=2)]))
     assert ch["n_cap"] == 6 and not ch["stop"] and ch["by_cap"]["6"]["meets_bound"]
     assert ch["by_cap"]["6"]["cases"]["case0"]["histogram"] == {"0": 10_000}
+    assert ch["coverage_claim"] is None and ch["rule"] == D.CAPPROBE_RULE
+    assert "clt" not in str(ch).lower()
 
 
-def test_choice_rule_margin_fails_clt_passes_is_impossible_to_hide() -> None:
-    # mean 6e-4 > 5e-4: the point margin fails although the CLT limit (<= 1e-3) may pass
-    h = _hist(100_000, c1=60)
-    st = D.hist_stats(h)
-    assert st["mean"] > D.CAPPROBE_POINT_MARGIN and st["clt_upper95"] <= D.CAPPROBE_BOUND
+def test_choice_rule_margin_exceeded_stops() -> None:
+    h = _hist(100_000, c1=60)  # mean 6e-4 > 5e-4
     ch = D.capprobe_choice(_cases([_hist(100_000), h]))
     assert ch["stop"] and ch["n_cap"] is None
     assert ch["by_cap"]["6"]["cases"]["case1"]["meets_point"] is False
-    assert ch["by_cap"]["6"]["cases"]["case1"]["meets_clt"] is True
 
 
-def test_choice_rule_clt_fails_margin_passes() -> None:
-    # a heavy tail: mean 4e-4 <= 5e-4 but the SD (one history with 4 overflows) fails the limit
-    h = _hist(10_000, c4=1)
-    st = D.hist_stats(h)
-    assert st["mean"] <= D.CAPPROBE_POINT_MARGIN and st["clt_upper95"] > D.CAPPROBE_BOUND
-    ch = D.capprobe_choice(_cases([h]))
-    assert ch["stop"] and ch["by_cap"]["6"]["cases"]["case0"]["meets_clt"] is False
-    assert ch["by_cap"]["6"]["cases"]["case0"]["meets_point"] is True
+def test_choice_rule_counts_multiplicity_in_the_mean() -> None:
+    # 3 histories with 2 overflows each + 1 with 4: mean 1e-3 at N = 1e4 > 5e-4 (not 4e-4)
+    ch = D.capprobe_choice(_cases([_hist(10_000, c2=3, c4=1)]))
+    assert ch["stop"] and ch["by_cap"]["6"]["cases"]["case0"]["mean"] == 10 / 10_000
+    # one history with 4 overflows: mean 4e-4 meets the margin (no tail penalty: a margin rule)
+    assert D.capprobe_choice(_cases([_hist(10_000, c4=1)]))["n_cap"] == 6
+
+
+def test_choice_rule_refuses_small_n() -> None:
+    with pytest.raises(SystemExit, match="n = 9999"):
+        D.capprobe_choice(_cases([_hist(9_999)]))
 
 
 def test_choice_rule_stop_when_both_fail() -> None:
@@ -119,12 +125,15 @@ def test_sizing_is_deterministic_and_picks_the_smallest_n() -> None:
     a, b = D.capprobe_sizing(hists), D.capprobe_sizing(hists)
     assert a == b and a["generator_seed"] == 20901300 and a["replicates"] == 2000
     assert set(a["failure_probability"]) == {"3000", "5000", "10000", "20000"}
-    assert a["failure_probability"]["3000"]["case0"] == 0.0
+    assert a["kind"] == "projection" and "Monte-Carlo error p_fail_se" in a["caveats"]
+    assert a["failure_probability"]["3000"]["case0"] == {"p_fail": 0.0, "p_fail_se": 0.0}
+    p = a["failure_probability"]["10000"]["case1"]
+    assert p["p_fail_se"] == pytest.approx((p["p_fail"] * (1 - p["p_fail"]) / 2000) ** 0.5)
     # one overflow in 1e4 histories: P(sum > 1e-3 N) is the P(at least N/1000 + 1 events): small
     assert a["n_per_unit"] == 3000
     bad = D.capprobe_sizing({"case0": _hist(10_000, c1=40)})  # mean 4e-3 > 1e-3: always fails
     assert bad["n_per_unit"] is None
-    assert all(v["case0"] > 0.9 for v in bad["failure_probability"].values())
+    assert all(v["case0"]["p_fail"] > 0.9 for v in bad["failure_probability"].values())
 
 
 def test_seed_plan_row13_layout_and_ledger() -> None:
@@ -188,6 +197,7 @@ def test_a7ii_builder_is_pinned_and_the_cap_is_unset() -> None:
         == "ionmc-nuclear-ion-builder-5"
     )
     assert D.A7_FROZEN_CAP is None and D.A7_FROZEN_SRC_TREE is None
+    assert D.A7_FROZEN_PROBE_SHA256 is None and D.A7_FROZEN_INPUTS_SHA256 is None
 
 
 @pytest.mark.parametrize("argv", [["capprobe", "--case", "1", "--cap", "6"],
@@ -242,7 +252,71 @@ def test_campaign2_refused_unless_the_src_tree_is_frozen_and_unchanged(
     with pytest.raises(SystemExit, match=r"src/ionmc changed since the cap probe"):
         D.run_shard({})
     monkeypatch.setattr(D, "git_src_tree", lambda: "0" * 40)
-    D.require_a7_frozen("shard")  # both set and equal: passes
+    with pytest.raises(SystemExit, match=r"A-7 is not frozen \(probe summary / inputs digest\)"):
+        D.require_a7_frozen("shard")  # cap and tree are set; the probe binding is not
+
+
+def _freeze(mp: pytest.MonkeyPatch, tmp_path: Path, **over: object) -> Path:
+    """All four constants set against a synthetic cap-probe.json (engine cap 3, tree 0 * 40)."""
+    import hashlib
+    import json
+
+    doc = {"n_cap": 3, "inputs_digest": D.driver_inputs_digest(), "src_ionmc_tree": "0" * 40}
+    doc.update(over)  # type: ignore[arg-type]
+    path = tmp_path / "cap-probe.json"
+    path.write_text(json.dumps(doc))
+    mp.setattr(D, "CAMPAIGN", 2)
+    mp.setattr(D, "A7_FROZEN_CAP", 3)
+    mp.setattr(D, "A7_FROZEN_SRC_TREE", "0" * 40)
+    mp.setattr(D, "git_src_tree", lambda: "0" * 40)
+    mp.setattr(D, "A7_FROZEN_PROBE_SHA256", hashlib.sha256(path.read_bytes()).hexdigest())
+    mp.setattr(D, "A7_FROZEN_INPUTS_SHA256", D.driver_inputs_digest())
+    return path
+
+
+def test_probe_binding_passes_and_pins_every_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _freeze(monkeypatch, tmp_path)
+    D.require_a7_probe_binding("shard", 3, path)  # all four set, everything consistent
+    with pytest.raises(SystemExit, match="missing"):
+        D.require_a7_probe_binding("shard", 3, tmp_path / "none.json")
+    path.write_text(path.read_text() + " ")  # the committed file changed
+    with pytest.raises(SystemExit, match="frozen sha256"):
+        D.require_a7_probe_binding("shard", 3, path)
+    for over, msg in (({"n_cap": 6}, "n_cap"), ({"inputs_digest": "x"}, "driver inputs"),
+                      ({"src_ionmc_tree": "9" * 40}, "src/ionmc tree")):  # fmt: skip
+        path = _freeze(monkeypatch, tmp_path, **over)
+        with pytest.raises(SystemExit, match=msg):
+            D.require_a7_probe_binding("shard", 3, path)
+    path = _freeze(monkeypatch, tmp_path)
+    monkeypatch.setattr(D, "A7_FROZEN_INPUTS_SHA256", "0" * 64)  # frozen digest != recomputed
+    with pytest.raises(SystemExit, match="driver inputs"):
+        D.require_a7_probe_binding("shard", 3, path)
+    monkeypatch.setattr(D, "A7_FROZEN_INPUTS_SHA256", None)
+    with pytest.raises(SystemExit, match="probe summary / inputs digest"):
+        D.require_a7_probe_binding("shard", 3, path)
+    monkeypatch.setattr(D, "A7_FROZEN_INPUTS_SHA256", D.driver_inputs_digest())
+    monkeypatch.setattr(D, "A7_FROZEN_PROBE_SHA256", None)
+    with pytest.raises(SystemExit, match="probe summary / inputs digest"):
+        D.require_a7_probe_binding("shard", 3, path)
+    monkeypatch.setattr(D, "CAMPAIGN", 1)
+    D.require_a7_probe_binding("shard", 3, path)  # campaign 1 is verification only
+
+
+def test_driver_inputs_digest_changes_with_every_input(monkeypatch: pytest.MonkeyPatch) -> None:
+    base = D.driver_inputs_digest()
+    assert base == D.driver_inputs_digest()
+    for name, val in (("EVIDENCE_TABLE_ID", "f" * 64), ("EVIDENCE_PHYSICS_EXTRA", {"x": 1}),
+                      ("CASES", {1: ("He", 1.0)}), ("CAPPROBE_CASES", ()),
+                      ("CAPPROBE_N", 123), ("ION", {"He": "alpha"}),
+                      ("CAMPAIGN1_STOPPING_ID", "other")):  # fmt: skip
+        with monkeypatch.context() as m:
+            m.setattr(D, name, val)
+            assert D.driver_inputs_digest() != base, name
+    with monkeypatch.context() as m:
+        m.setattr(D.inspect, "getsource", lambda fn: "def build_config(): pass")
+        assert D.driver_inputs_digest() != base
 
 
 def test_git_src_tree_is_the_head_tree_of_src_ionmc() -> None:
@@ -262,8 +336,9 @@ def test_frozen_cap_is_campaign_aware(monkeypatch: pytest.MonkeyPatch) -> None:
     assert D.frozen_cap() == 6
 
 
-@pytest.mark.parametrize("name", ["A7_FROZEN_CAP", "A7_FROZEN_SRC_TREE"])
-def test_summary_refused_once_either_freeze_constant_is_set(
+@pytest.mark.parametrize("name", ["A7_FROZEN_CAP", "A7_FROZEN_SRC_TREE",
+                                  "A7_FROZEN_PROBE_SHA256", "A7_FROZEN_INPUTS_SHA256"])  # fmt: skip
+def test_summary_refused_once_any_freeze_constant_is_set(
     name: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(D, name, 6 if name == "A7_FROZEN_CAP" else "0" * 40)
@@ -286,7 +361,8 @@ def _record(case: int, cap: int, shard: int, k: int = 0, n: int = 10_000) -> dic
                      "fragment_untabulated": 0, "partition_lambda_fallback": 0,
                      "genealogy_overflow": 0, "queue_overflow": 0},
         "per_history_overflow_histogram": hist,
-        "overflow": k / n, "code_sha": SHA, "dirty": False,
+        "overflow": k / n, "inputs_digest": D.driver_inputs_digest(), "code_sha": SHA,
+        "dirty": False,
         "table_request": D.EVIDENCE_TABLE_ID, "table_id": D.CAMPAIGN2_TABLE_ID,
         "stopping_model": "bethe-ionmc-v3", "wall_s": 1.0, "hist_per_s": 1.0,
         "host_env": dict(D.HOST_ENV), "host_env_before_numpy": True,
@@ -342,6 +418,7 @@ def test_summary_binds_every_record_and_chooses(tree: _Tree) -> None:
     doc = _summ(tree)
     assert doc["n_cap"] is None and doc["stop"] and doc["code_sha"] == SHA
     assert doc["src_ionmc_tree"] == "7" * 40 and "sizing" in doc
+    assert doc["inputs_digest"] == D.driver_inputs_digest()
     assert len(tree.calls) == 19
     rid, argv = next(c for c in tree.calls if c[0] == "RUN-case4-cap6")
     assert argv == D.capprobe_argv(D.capprobe_entry(4, 6, 0))
@@ -349,6 +426,15 @@ def test_summary_binds_every_record_and_chooses(tree: _Tree) -> None:
     assert row["run_id"] == "RUN-case4-cap6" and row["seed"] == D.capprobe_entry(4, 6)["seed"]
     assert row["counters"]["secondary_proton_above_250"] == 3 and row["n"] == 10_000
     assert row["overflow"] == 9e-4 and row["code_sha"] == SHA and row["valid"] is True
+
+
+def test_summary_refuses_a_record_with_a_different_inputs_digest(tree: _Tree) -> None:
+    tree.full()
+    rec = _record(2, 6, 0)
+    rec["inputs_digest"] = "0" * 64
+    tree.put(rec)
+    with pytest.raises(SystemExit, match="inputs_digest"):
+        _summ(tree)
 
 
 def test_summary_chooses_cap6_on_clean_records(tree: _Tree) -> None:

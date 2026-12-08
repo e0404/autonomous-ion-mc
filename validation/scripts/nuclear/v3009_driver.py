@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import cProfile
 import hashlib
+import inspect
 import io
 import json
 import math
@@ -1274,6 +1275,13 @@ A7_FROZEN_SRC_TREE: str | None = None
 """``git rev-parse HEAD:src/ionmc`` of the probed code, entered with ``A7_FROZEN_CAP`` by the dated
 A-7 freeze note; campaign-2 ``shard`` / ``prof1`` refuse unless both are set and the tree equals
 HEAD's (any transport-code change after the probe requires a new probe)."""
+A7_FROZEN_PROBE_SHA256: str | None = None
+"""sha256 of the committed ``cap-probe.json`` (``CAPPROBE_SUMMARY_REL``), entered by the dated A-7
+freeze note; campaign-2 ``shard`` / ``prof1`` refuse unless it is set and matches the file."""
+A7_FROZEN_INPUTS_SHA256: str | None = None
+"""``driver_inputs_digest()`` of the probed driver inputs, entered by the dated A-7 freeze note;
+campaign-2 ``shard`` / ``prof1`` refuse unless it is set and equals the digest recomputed now and
+the committed summary's ``inputs_digest``."""
 CAPPROBE_ROW = 13
 CAPPROBE_N = 10_000
 CAPPROBE_SHARD_SEED_OFFSET = 50  # contingent shard s: k + 50 s
@@ -1282,7 +1290,6 @@ CAPPROBE_K_CAP_BASE = 5
 CAPPROBE_CHOICES = (6,)  # revision 2: the genealogy maximum only
 CAPPROBE_BOUND = 1e-3  # = CONS5_BOUNDS["generation_cap_overflow"] (asserted in the tests)
 CAPPROBE_POINT_MARGIN = 5e-4  # the mean must be <= half the CONS-5 bound
-CAPPROBE_CLT_Z = 1.645  # one-sided 95 % large-sample limit of the mean
 CAPPROBE_SIZING_NS = (3000, 5000, 10000, 20000)
 CAPPROBE_SIZING_REPLICATES = 2000
 CAPPROBE_SIZING_SEED = 20901300
@@ -1314,6 +1321,44 @@ def require_a7_frozen(what: str) -> None:
     if cap is None or reference.ION_GENERATION_CAP != cap:
         raise SystemExit(f"{what} refused: A-7 is not frozen (cap)")
     require_a7_src_tree(what)
+    require_a7_probe_binding(what, cap)
+
+
+def driver_inputs_digest() -> str:
+    """sha256 of the canonical JSON of the campaign-2 driver inputs the probe depends on: table id,
+    physics options, stopping id, cases, probe cases / N, the geometry and source constants and the
+    source text of ``build_config`` (which holds the box, grids, beam and tallies)."""
+    doc = {"table": EVIDENCE_TABLE_ID, "physics_extra": EVIDENCE_PHYSICS_EXTRA,
+           "stopping": "bethe-ionmc-v3", "cases": CASES, "capprobe_cases": CAPPROBE_CASES,
+           "capprobe_n": CAPPROBE_N, "build_config_source": inspect.getsource(build_config),
+           "geometry": {"ion": ION, "campaign": CAMPAIGN,
+                        "campaign1_stopping_id": CAMPAIGN1_STOPPING_ID}}  # fmt: skip
+    blob = json.dumps(doc, sort_keys=True, default=str)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+def require_a7_probe_binding(what: str, cap: int, summary_path: Path | None = None) -> None:
+    """Campaign 2 only: all four freeze constants are set and the committed ``cap-probe.json`` is
+    the frozen one (sha256), carries the frozen cap, driver-inputs digest (also recomputed now) and
+    ``src/ionmc`` tree (also HEAD's)."""
+    if CAMPAIGN == 1:
+        return
+    if A7_FROZEN_PROBE_SHA256 is None or A7_FROZEN_INPUTS_SHA256 is None:
+        raise SystemExit(f"{what} refused: A-7 is not frozen (probe summary / inputs digest)")
+    path = summary_path if summary_path is not None else ROOT / CAPPROBE_SUMMARY_REL
+    if not path.is_file():
+        raise SystemExit(f"{what} refused: the committed cap-probe.json is missing")
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != A7_FROZEN_PROBE_SHA256:
+        raise SystemExit(f"{what} refused: cap-probe.json differs from the frozen sha256")
+    doc = json.loads(raw)
+    if not (doc.get("n_cap") == A7_FROZEN_CAP == cap):
+        raise SystemExit(f"{what} refused: cap-probe.json n_cap differs from the frozen cap")
+    if not (doc.get("inputs_digest") == A7_FROZEN_INPUTS_SHA256 == driver_inputs_digest()):
+        raise SystemExit(f"{what} refused: driver inputs changed since the cap probe")
+    if not (doc.get("src_ionmc_tree") == A7_FROZEN_SRC_TREE == git_src_tree()):
+        raise SystemExit(f"{what} refused: cap-probe.json src/ionmc tree differs from the frozen "
+                         "tree / HEAD")  # fmt: skip
 
 
 def git_src_tree() -> str:
@@ -1413,10 +1458,25 @@ class forced_cap_override:  # noqa: N801  (a context manager used like a functio
         setattr(self._ref, "ION_GENERATION_CAP", self._orig_cap)
 
 
+def binom_upper(k: int, n: int, conf: float = 0.95) -> float:
+    """Exact one-sided Clopper-Pearson upper bound of a Bernoulli probability (k of n); DIAGNOSTIC
+    (used for P(X >= 1) only)."""
+    if k >= n:
+        return 1.0
+    lo, hi = 0.0, 1.0
+    for _ in range(100):
+        mid = 0.5 * (lo + hi)
+        cdf = sum(math.comb(n, j) * mid**j * (1 - mid) ** (n - j) for j in range(k + 1))
+        lo, hi = (mid, hi) if cdf > 1 - conf else (lo, mid)
+    return hi
+
+
 def hist_stats(hist: dict[int, int]) -> dict[str, Any]:
     """Statistics of a per-history count histogram ``{count: n_histories}`` (count 0 included):
-    n, total, mean, sample SD (ddof = 1), maximum count and the one-sided 95 % large-sample
-    upper limit of the mean (mean + 1.645 s / sqrt(n))."""
+    n, total, mean, sample SD (ddof = 1), maximum count, n_affected (histories with X >= 1) and the
+    DIAGNOSTICS ``p_any_upper95`` (exact one-sided 95 % Clopper-Pearson bound on P(X >= 1)) and
+    ``m_times_p_upper`` = max_count * p_any_upper95 (NOT a bound: max_count is observed, not a hard
+    bound).  No coverage claim is made for the mean."""
     n = sum(hist.values())
     total = sum(c * m for c, m in hist.items())
     if n < 2:
@@ -1424,9 +1484,11 @@ def hist_stats(hist: dict[int, int]) -> dict[str, Any]:
     mean = total / n
     var = sum(m * (c - mean) ** 2 for c, m in hist.items()) / (n - 1)
     sd = math.sqrt(var)
-    return {"n": n, "total": total, "mean": mean, "sample_sd": sd,
-            "max_count": max(c for c, m in hist.items() if m),
-            "clt_upper95": mean + CAPPROBE_CLT_Z * sd / math.sqrt(n)}  # fmt: skip
+    mx = max(c for c, m in hist.items() if m)
+    aff = sum(m for c, m in hist.items() if c >= 1)
+    p_up = binom_upper(aff, n)
+    return {"n": n, "total": total, "mean": mean, "sample_sd": sd, "max_count": mx,
+            "n_affected": aff, "p_any_upper95": p_up, "m_times_p_upper": mx * p_up}  # fmt: skip
 
 
 def _hist_from_json(h: dict[str, int]) -> dict[int, int]:
@@ -1471,8 +1533,8 @@ class _OverflowPerHistory:
 def run_capprobe(p: dict[str, Any], out_dir: Path | None = None) -> Path:
     """Run probe entry ``p`` at its cap EXACTLY (validation AND transport under the candidate cap)
     and write its JSON record: the full counter set, the result validity and the per-history
-    ``generation_cap_overflow`` histogram with its mean, sample SD, maximum and large-sample
-    upper limit."""
+    ``generation_cap_overflow`` histogram with its mean, sample SD, maximum, affected-history count
+    and the diagnostics of ``hist_stats``."""
     global _CAPPROBE_ACTIVE
     from ionmc.config import validate
     from ionmc.transport.run import run_range
@@ -1505,7 +1567,8 @@ def run_capprobe(p: dict[str, Any], out_dir: Path | None = None) -> Path:
         "counters": counters,
         "per_history_overflow_histogram": {str(c): m for c, m in hist.items()},
         "mean": st["mean"], "sample_sd": st["sample_sd"], "max_count": st["max_count"],
-        "clt_upper95": st["clt_upper95"], "overflow": gco / p["n"],
+        "n_affected": st["n_affected"], "p_any_upper95": st["p_any_upper95"],
+        "overflow": gco / p["n"], "inputs_digest": driver_inputs_digest(),
         "code_sha": git_state()[0], "dirty": git_state()[1], "table_request": EVIDENCE_TABLE_ID,
         "table_id": _loaded_table_id(eff),
         "stopping_model": str(cfg.physics.stopping_model), "wall_s": wall,
@@ -1519,52 +1582,61 @@ def run_capprobe(p: dict[str, Any], out_dir: Path | None = None) -> Path:
     return f
 
 
+CAPPROBE_RULE = ("empirical margin rule: mean <= 5e-4 at every case at N >= 1e4; no "
+                 "finite-sample coverage claim; the fail-closed CONS-5 gate on the campaign-2 "
+                 "evidence is the test")  # fmt: skip
+
+
 def capprobe_choice(cases: dict[int, dict[str, dict[int, int]]]) -> dict[str, Any]:
-    """Decision 0047 (iii) revision 2: ``cases[cap][case] = {count: n_histories}`` (the per-history
+    """Decision 0047 (iii) revision 3: ``cases[cap][case] = {count: n_histories}`` (the per-history
     ``generation_cap_overflow`` histogram, count 0 included).  N_cap = 6 iff at EVERY case the mean
-    is <= 5e-4 (``CAPPROBE_POINT_MARGIN``) AND mean + 1.645 s / sqrt(n) <= 1e-3
-    (``CAPPROBE_BOUND``); otherwise ``stop`` True (a criterion/model question; the cap is NOT
-    chosen)."""
+    is <= 5e-4 (``CAPPROBE_POINT_MARGIN``, N >= 1e4); otherwise ``stop`` True (a criterion / model
+    question; the cap is NOT chosen).  An empirical margin rule: no coverage claim."""
     table: dict[str, Any] = {}
     for c in CAPPROBE_CHOICES:
         per = {}
         for name, hist in sorted(cases[c].items()):
             st = hist_stats(hist)
+            if st["n"] < CAPPROBE_N:
+                raise SystemExit(f"capprobe: {name} has n = {st['n']} < {CAPPROBE_N}")
             per[name] = {**st, "histogram": {str(k): v for k, v in sorted(hist.items())},
-                         "meets_point": st["mean"] <= CAPPROBE_POINT_MARGIN,
-                         "meets_clt": st["clt_upper95"] <= CAPPROBE_BOUND}  # fmt: skip
+                         "meets_point": st["mean"] <= CAPPROBE_POINT_MARGIN}  # fmt: skip
         table[str(c)] = {"cases": per,
                          "max_mean": max(v["mean"] for v in per.values()),
-                         "max_clt_upper95": max(v["clt_upper95"] for v in per.values()),
-                         "meets_bound": all(v["meets_point"] and v["meets_clt"]
-                                            for v in per.values())}  # fmt: skip
+                         "meets_bound": all(v["meets_point"] for v in per.values())}  # fmt: skip
     chosen = next((c for c in CAPPROBE_CHOICES if table[str(c)]["meets_bound"]), None)
     return {"bound": CAPPROBE_BOUND, "point_margin": CAPPROBE_POINT_MARGIN,
-            "rule": "every case: mean <= 5e-4 and mean + 1.645 s / sqrt(n) <= 1e-3",
+            "rule": CAPPROBE_RULE, "coverage_claim": None,
             "candidates": list(CAPPROBE_CHOICES), "n_cap": chosen, "stop": chosen is None,
             "by_cap": table}  # fmt: skip
 
 
 def capprobe_sizing(hists: dict[str, dict[int, int]]) -> dict[str, Any]:
-    """Non-parametric bootstrap sizing of the campaign-2 N per unit: per case and N in
+    """Bootstrap PROJECTION of the campaign-2 N per unit (not a guarantee): per case and N in
     ``CAPPROBE_SIZING_NS`` the probability P(sum_{h <= N} X_h > 1e-3 N) over 2000 replicates drawn
-    from the per-history histogram (generator seed 20901300, deterministic); ``n_per_unit`` = the
-    smallest N with P <= 1 % at every case (None if none)."""
+    from the per-history histogram (generator seed 20901300, deterministic) with its Monte-Carlo
+    error ``p_fail_se`` = sqrt(p (1 - p) / B); unseen tails have zero bootstrap mass and the control
+    units are not probed.  ``n_per_unit`` = the smallest grid N (never below 3000) with p_fail <= 1 %
+    at every probed case (None if none)."""
     rng = np.random.default_rng(CAPPROBE_SIZING_SEED)
-    probs: dict[str, dict[str, float]] = {}
+    reps = CAPPROBE_SIZING_REPLICATES
+    probs: dict[str, dict[str, dict[str, float]]] = {}
     for n_h in CAPPROBE_SIZING_NS:
-        row: dict[str, float] = {}
+        row: dict[str, dict[str, float]] = {}
         for name, hist in sorted(hists.items()):
             vals = np.array(sorted(hist), dtype=np.int64)
             w = np.array([hist[int(v)] for v in vals], dtype=np.float64)
-            draws = rng.multinomial(n_h, w / w.sum(), size=CAPPROBE_SIZING_REPLICATES)
+            draws = rng.multinomial(n_h, w / w.sum(), size=reps)
             sums = draws @ vals
-            row[name] = float(np.mean(sums > CAPPROBE_BOUND * n_h))
+            p = float(np.mean(sums > CAPPROBE_BOUND * n_h))
+            row[name] = {"p_fail": p, "p_fail_se": math.sqrt(p * (1 - p) / reps)}
         probs[str(n_h)] = row
-    ok = [n_h for n_h in CAPPROBE_SIZING_NS
-          if all(v <= CAPPROBE_SIZING_PMAX for v in probs[str(n_h)].values())]  # fmt: skip
-    return {"method": "non-parametric bootstrap of the per-history counts",
-            "replicates": CAPPROBE_SIZING_REPLICATES, "generator_seed": CAPPROBE_SIZING_SEED,
+    ok = [n_h for n_h in CAPPROBE_SIZING_NS if n_h >= 3000
+          and all(v["p_fail"] <= CAPPROBE_SIZING_PMAX for v in probs[str(n_h)].values())]  # fmt: skip
+    return {"kind": "projection", "method": "non-parametric bootstrap of the per-history counts",
+            "caveats": ["unseen tails have zero bootstrap mass", "control units are not probed",
+                        "Monte-Carlo error p_fail_se"],
+            "replicates": reps, "generator_seed": CAPPROBE_SIZING_SEED,
             "p_max": CAPPROBE_SIZING_PMAX, "failure_probability": probs,
             "n_per_unit": ok[0] if ok else None}  # fmt: skip
 
@@ -1589,7 +1661,8 @@ def capprobe_summary(generated: Path | None = None,
     aggregate (shards summed) into the choice-rule document (refusals are ``SystemExit``)."""
     from ionmc.transport.run import CONS5_EXACT_ZERO
 
-    if A7_FROZEN_CAP is not None or A7_FROZEN_SRC_TREE is not None:
+    if any(x is not None for x in (A7_FROZEN_CAP, A7_FROZEN_SRC_TREE, A7_FROZEN_PROBE_SHA256,
+                                   A7_FROZEN_INPUTS_SHA256)):  # fmt: skip
         raise SystemExit("capprobe-summary refused: A-7 is already frozen (the choice precedes it)")
     generated = generated if generated is not None else generated_dir()
     host_records = host_records if host_records is not None else host_records_dir()
@@ -1608,6 +1681,7 @@ def capprobe_summary(generated: Path | None = None,
         raise SystemExit("capprobe-summary refused: the records' code sha is not the aggregation "
                          "HEAD (the probe runs at the committed HEAD)")  # fmt: skip
     src_tree = git_src_tree()
+    digest = driver_inputs_digest()
     seen: set[int] = set()
     rows: dict[tuple[int, int], list[dict[str, Any]]] = {}
     for f, rid, s, r in loaded:
@@ -1625,6 +1699,9 @@ def capprobe_summary(generated: Path | None = None,
         if r.get("valid") is not True or any(cnt.get(k) != 0 for k in CONS5_EXACT_ZERO):
             raise SystemExit(f"capprobe-summary refused: {f.name} is not valid or has a nonzero "
                              "genealogy / queue overflow")  # fmt: skip
+        if r.get("inputs_digest") != digest:
+            raise SystemExit(f"capprobe-summary refused: {f.name} inputs_digest differs from the "
+                             "driver inputs")  # fmt: skip
         if r["plan"] != p or r.get("n") != p["n"]:
             raise SystemExit(f"capprobe-summary refused: {f.name} plan differs from the planned "
                              "entry")  # fmt: skip
@@ -1660,6 +1737,7 @@ def capprobe_summary(generated: Path | None = None,
     prov = {f"case{c}-cap{cap}": rows[(c, cap)] for (c, cap) in sorted(rows)}
     sizing = capprobe_sizing({k: v for cap in CAPPROBE_CHOICES for k, v in agg[cap].items()})
     return {"schema": 3, "kind": "cap-probe-summary", "code_sha": sha, "src_ionmc_tree": src_tree,
+            "inputs_digest": digest,
             **capprobe_choice(agg), "sizing": sizing, "records": prov}  # fmt: skip
 
 

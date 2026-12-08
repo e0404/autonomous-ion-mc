@@ -1575,5 +1575,26 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   records that commit's `src/ionmc` tree hash; the freeze note enters it as `A7_FROZEN_SRC_TREE`, and
   campaign-2 `shard`/`prof1` refuse unless `HEAD:src/ionmc` equals it, so any transport-code change after
   the probe requires a new probe. Not a clinical claim.
+- [2026-12-08, A-7(iii) probe rule revision 3 (prospective: no probe has run; from review
+  REVIEW-58e0021dae8e4259be317e100e242d64)] (1) No distribution-free finite-sample upper bound on the per-history mean of a
+  rare recurrent count is attainable at the 1e-3 scale with an affordable N: the per-history multiplicity has no hard engine
+  bound, and even with a multiplicity bound M the exact Bernoulli route M·p_u(95 %) on P(X ≥ 1) exceeds 1e-3 at N = 1e4 as
+  soon as about 5 histories are affected (M = 3) or for an all-zero sample (M ≥ 4), while Bernstein-type bounds are looser
+  still. The probe therefore makes NO coverage claim; the large-sample limit of revision 2 is withdrawn. The choice rule is
+  an explicit empirical margin rule: N_cap = 6 iff at every probed case the point estimate x̄ ≤ 5e-4 at N ≥ 1e4, reported
+  with the per-history histogram, the maximum multiplicity, the number of affected histories and the exact one-sided 95 %
+  Clopper–Pearson bound on P(X ≥ 1) (diagnostics). The test of the cap is the fail-closed CONS-5 gate on the campaign-2
+  evidence itself. (2) Sizing is a projection, not a guarantee: the bootstrap P(Σ_{h≤N} X_h > 1e-3·N) from the probe
+  histogram assigns zero mass to unseen tails, carries Monte-Carlo error (reported as its bootstrap SE), and the control
+  units are not probed. The campaign-2 N per unit is the smallest grid N ∈ {3000, 5000, 10000, 20000} with projected
+  P ≤ 1 % at every probed case (never below 3000), entered by the dated freeze note. A CONS-5-invalid evidence unit fails
+  closed as before; a CONS-5-invalid CONTROL unit makes its row NOT PROVEN (a row never passes on an invalid control; the
+  grader implements this before campaign-2 grading), so unprobed controls cannot produce a false pass. (3) Freeze binding
+  beyond `src/ionmc`: the aggregation records the driver-inputs digest (table id, physics options, stopping id, cases,
+  probe cases, the geometry/source constants and the source text of `build_config`) in `cap-probe.json`; the freeze note
+  enters `A7_FROZEN_PROBE_SHA256` (sha256 of the committed `cap-probe.json`) and `A7_FROZEN_INPUTS_SHA256`, and campaign-2
+  `shard`/`prof1` refuse unless the committed summary has that digest, its `n_cap` equals the frozen cap and the engine cap,
+  its inputs digest equals the frozen one and the digest recomputed now, and its `src/ionmc` tree equals the frozen one and
+  `HEAD:src/ionmc`. Not a clinical claim.
 
 Not a clinical claim.
