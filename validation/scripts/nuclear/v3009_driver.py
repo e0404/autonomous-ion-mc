@@ -17,12 +17,12 @@ from __future__ import annotations
 import argparse
 import cProfile
 import hashlib
-import inspect
 import io
 import json
 import math
 import os
 import pstats
+import re
 import subprocess
 import sys
 import time
@@ -1324,15 +1324,26 @@ def require_a7_frozen(what: str) -> None:
     require_a7_probe_binding(what, cap)
 
 
+_FROZEN_LINE = re.compile(r"^(A7_FROZEN_\w+)(\s*:[^=\n]*)?=.*$", re.MULTILINE)
+
+
+def normalized_driver_source(text: str) -> str:
+    """``text`` with the value of every module-level ``A7_FROZEN_*`` assignment replaced by a
+    placeholder, so that entering the four freeze constants does not change the digest."""
+    return _FROZEN_LINE.sub(lambda m: f"{m.group(1)}{m.group(2) or ''}= <FROZEN>", text)
+
+
 def driver_inputs_digest() -> str:
-    """sha256 of the canonical JSON of the campaign-2 driver inputs the probe depends on: table id,
-    physics options, stopping id, cases, probe cases / N, the geometry and source constants and the
-    source text of ``build_config`` (which holds the box, grids, beam and tallies)."""
-    doc = {"table": EVIDENCE_TABLE_ID, "physics_extra": EVIDENCE_PHYSICS_EXTRA,
-           "stopping": "bethe-ionmc-v3", "cases": CASES, "capprobe_cases": CAPPROBE_CASES,
-           "capprobe_n": CAPPROBE_N, "build_config_source": inspect.getsource(build_config),
-           "geometry": {"ion": ION, "campaign": CAMPAIGN,
-                        "campaign1_stopping_id": CAMPAIGN1_STOPPING_ID}}  # fmt: skip
+    """sha256 of the canonical JSON of the complete normalized driver source and the canonical
+    campaign plans.  It binds the complete normalized driver source and the canonical campaign
+    plans (controls, nuclear/thin modes, history plans, seeds); any driver change after the probe
+    other than entering the four freeze constants invalidates the freeze and requires a new probe
+    or a dated re-binding amendment."""
+    doc = {"driver_source": normalized_driver_source(Path(__file__).read_text(encoding="utf-8")),
+           "shard_plan": shard_plan(), "rehearsal_plan": rehearsal_plan(),
+           "capprobe_plan": capprobe_plan(), "table": EVIDENCE_TABLE_ID,
+           "physics_extra": EVIDENCE_PHYSICS_EXTRA, "stopping": "bethe-ionmc-v3",
+           "src_ionmc_tree": git_src_tree()}  # fmt: skip
     blob = json.dumps(doc, sort_keys=True, default=str)
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 

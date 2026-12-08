@@ -1595,6 +1595,6 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   enters `A7_FROZEN_PROBE_SHA256` (sha256 of the committed `cap-probe.json`) and `A7_FROZEN_INPUTS_SHA256`, and campaign-2
   `shard`/`prof1` refuse unless the committed summary has that digest, its `n_cap` equals the frozen cap and the engine cap,
   its inputs digest equals the frozen one and the digest recomputed now, and its `src/ionmc` tree equals the frozen one and
-  `HEAD:src/ionmc`. Not a clinical claim.
+  `HEAD:src/ionmc`. Addendum (2026-12-08, review REVIEW-564c7efd50f545719c359c7fd52b7e8e): the driver-inputs digest binds the complete driver source (normalized only in the four freeze-constant lines) and the canonical campaign plans (`shard_plan`, `rehearsal_plan`, `capprobe_plan`: controls, nuclear/thin modes, history plans, seeds) together with the `src/ionmc` tree, so any driver or plan change after the probe other than entering the freeze constants invalidates the freeze and requires a new probe or a dated re-binding amendment. Not a clinical claim.
 
 Not a clinical claim.

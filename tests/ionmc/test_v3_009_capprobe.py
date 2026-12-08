@@ -261,14 +261,14 @@ def _freeze(mp: pytest.MonkeyPatch, tmp_path: Path, **over: object) -> Path:
     import hashlib
     import json
 
-    doc = {"n_cap": 3, "inputs_digest": D.driver_inputs_digest(), "src_ionmc_tree": "0" * 40}
-    doc.update(over)  # type: ignore[arg-type]
-    path = tmp_path / "cap-probe.json"
-    path.write_text(json.dumps(doc))
     mp.setattr(D, "CAMPAIGN", 2)
     mp.setattr(D, "A7_FROZEN_CAP", 3)
     mp.setattr(D, "A7_FROZEN_SRC_TREE", "0" * 40)
     mp.setattr(D, "git_src_tree", lambda: "0" * 40)
+    doc = {"n_cap": 3, "inputs_digest": D.driver_inputs_digest(), "src_ionmc_tree": "0" * 40}
+    doc.update(over)  # type: ignore[arg-type]
+    path = tmp_path / "cap-probe.json"
+    path.write_text(json.dumps(doc))
     mp.setattr(D, "A7_FROZEN_PROBE_SHA256", hashlib.sha256(path.read_bytes()).hexdigest())
     mp.setattr(D, "A7_FROZEN_INPUTS_SHA256", D.driver_inputs_digest())
     return path
@@ -304,19 +304,48 @@ def test_probe_binding_passes_and_pins_every_refusal(
     D.require_a7_probe_binding("shard", 3, path)  # campaign 1 is verification only
 
 
-def test_driver_inputs_digest_changes_with_every_input(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_normalized_driver_source_ignores_only_the_freeze_constants(tmp_path: Path) -> None:
+    text = _P.read_text(encoding="utf-8")
+    frozen = text
+    for name, val in (("A7_FROZEN_CAP: int | None", "6"), ("A7_FROZEN_SRC_TREE: str | None", "'a'"),
+                      ("A7_FROZEN_PROBE_SHA256: str | None", "'b'"),
+                      ("A7_FROZEN_INPUTS_SHA256: str | None", "'c'")):  # fmt: skip
+        old = f"\n{name} = None\n"
+        assert old in frozen
+        frozen = frozen.replace(old, f"\n{name} = {val}\n")
+    assert frozen != text
+    (tmp_path / "copy.py").write_text(frozen, encoding="utf-8")
+    assert D.normalized_driver_source(frozen) == D.normalized_driver_source(text)
+    other = text.replace("def driver_inputs_digest", "# x\ndef driver_inputs_digest")
+    assert other != text
+    assert D.normalized_driver_source(other) != D.normalized_driver_source(text)
+
+
+def test_driver_inputs_digest_changes_with_driver_source_plans_and_inputs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     base = D.driver_inputs_digest()
     assert base == D.driver_inputs_digest()
-    for name, val in (("EVIDENCE_TABLE_ID", "f" * 64), ("EVIDENCE_PHYSICS_EXTRA", {"x": 1}),
-                      ("CASES", {1: ("He", 1.0)}), ("CAPPROBE_CASES", ()),
-                      ("CAPPROBE_N", 123), ("ION", {"He": "alpha"}),
-                      ("CAMPAIGN1_STOPPING_ID", "other")):  # fmt: skip
+    text = _P.read_text(encoding="utf-8")
+    with monkeypatch.context() as m:
+        m.setattr(D.Path, "read_text", lambda self, *a, **k: text + "\n# changed\n")
+        assert D.driver_inputs_digest() != base
+    with monkeypatch.context() as m:  # freeze constants entered: digest unchanged
+        frozen = text.replace("\nA7_FROZEN_CAP: int | None = None\n",
+                              "\nA7_FROZEN_CAP: int | None = 6\n")  # fmt: skip
+        assert frozen != text
+        m.setattr(D.Path, "read_text", lambda self, *a, **k: frozen)
+        assert D.driver_inputs_digest() == base
+    plan = D.shard_plan()
+    for key, val in (("control", "other"), ("n", plan[0]["n"] + 1), ("seed", plan[0]["seed"] + 1)):
+        mod = [dict(plan[0], **{key: val}), *plan[1:]]
+        with monkeypatch.context() as m:
+            m.setattr(D, "shard_plan", lambda mod=mod: mod)
+            assert D.driver_inputs_digest() != base, key
+    for name, val in (("EVIDENCE_TABLE_ID", "f" * 64), ("EVIDENCE_PHYSICS_EXTRA", {"x": 1})):
         with monkeypatch.context() as m:
             m.setattr(D, name, val)
             assert D.driver_inputs_digest() != base, name
-    with monkeypatch.context() as m:
-        m.setattr(D.inspect, "getsource", lambda fn: "def build_config(): pass")
-        assert D.driver_inputs_digest() != base
 
 
 def test_git_src_tree_is_the_head_tree_of_src_ionmc() -> None:
