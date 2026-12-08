@@ -16,6 +16,8 @@
  "n_total": 20000,
  "per_part": [
   {
+   "idd_peak_fraction": 0.034322100681805,
+   "idd_total_mev_per_primary": 2274.150939175415,
    "lateral_second_moment_mm2": {
     "z1": [
      211.40917586473233,
@@ -83,6 +85,8 @@
    ]
   },
   {
+   "idd_peak_fraction": 0.03397866960821032,
+   "idd_total_mev_per_primary": 2275.2761406326294,
    "lateral_second_moment_mm2": {
     "z1": [
      203.13989594120073,
@@ -150,6 +154,8 @@
    ]
   },
   {
+   "idd_peak_fraction": 0.03440663988907376,
+   "idd_total_mev_per_primary": 2275.92443645935,
    "lateral_second_moment_mm2": {
     "z1": [
      208.04271008531043,
@@ -217,6 +223,8 @@
    ]
   },
   {
+   "idd_peak_fraction": 0.034486610050336826,
+   "idd_total_mev_per_primary": 2269.401620970154,
    "lateral_second_moment_mm2": {
     "z1": [
      178.88924557247464,
@@ -285,6 +293,8 @@
   }
  ],
  "point": {
+  "idd_peak_fraction": 0.03429838834468328,
+  "idd_total_mev_per_primary": 2273.688284309387,
   "lateral_second_moment_mm2": {
    "z1": [
     200.06624892257273,
@@ -359,6 +369,8 @@
  ],
  "schema": "ionmc-v3009-topas-case-1",
  "se_part_to_part": {
+  "idd_peak_fraction": 0.00011177659945858652,
+  "idd_total_mev_per_primary": 1.4751044101472108,
   "lateral_second_moment_mm2": {
    "z1": [
     7.358832662536247,

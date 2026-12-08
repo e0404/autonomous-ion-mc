@@ -2,6 +2,8 @@
  "cases": {
   "1": {
    "point": {
+    "idd_peak_fraction": 0.02726872732114677,
+    "idd_total_mev_per_primary": 450.3829596646909,
     "lateral_second_moment_mm2": {
      "z1": [
       161.5073940285012,
@@ -45,6 +47,8 @@
     ]
    },
    "se_part_to_part": {
+    "idd_peak_fraction": 0.0001647498941998607,
+    "idd_total_mev_per_primary": 0.6284639366733209,
     "lateral_second_moment_mm2": {
      "z1": [
       7.422787287440586,
@@ -90,6 +94,8 @@
   },
   "10": {
    "point": {
+    "idd_peak_fraction": 0.029336196112122678,
+    "idd_total_mev_per_primary": 3738.0672865997312,
     "lateral_second_moment_mm2": {
      "z1": [
       247.10405975152725,
@@ -169,6 +175,8 @@
     ]
    },
    "se_part_to_part": {
+    "idd_peak_fraction": 7.826464589259843e-05,
+    "idd_total_mev_per_primary": 3.7253720942828736,
     "lateral_second_moment_mm2": {
      "z1": [
       4.481051470054501,
@@ -296,6 +304,8 @@
   },
   "2": {
    "point": {
+    "idd_peak_fraction": 0.007267335150036541,
+    "idd_total_mev_per_primary": 728.4266913726806,
     "lateral_second_moment_mm2": {
      "z1": [
       511.5820588170113,
@@ -339,6 +349,8 @@
     ]
    },
    "se_part_to_part": {
+    "idd_peak_fraction": 7.167744982693502e-05,
+    "idd_total_mev_per_primary": 1.8789810684132502,
     "lateral_second_moment_mm2": {
      "z1": [
       7.968697689260321,
@@ -384,6 +396,8 @@
   },
   "3": {
    "point": {
+    "idd_peak_fraction": 0.03429838834468328,
+    "idd_total_mev_per_primary": 2273.688284309387,
     "lateral_second_moment_mm2": {
      "z1": [
       200.06624892257273,
@@ -451,6 +465,8 @@
     ]
    },
    "se_part_to_part": {
+    "idd_peak_fraction": 0.00011177659945858652,
+    "idd_total_mev_per_primary": 1.4751044101472108,
     "lateral_second_moment_mm2": {
      "z1": [
       7.358832662536247,
@@ -520,6 +536,8 @@
   },
   "4": {
    "point": {
+    "idd_peak_fraction": 0.0074072029789749175,
+    "idd_total_mev_per_primary": 3529.5724241943353,
     "lateral_second_moment_mm2": {
      "z1": [
       531.0981924658784,
@@ -587,6 +605,8 @@
     ]
    },
    "se_part_to_part": {
+    "idd_peak_fraction": 6.253454196608337e-05,
+    "idd_total_mev_per_primary": 7.992792692805977,
     "lateral_second_moment_mm2": {
      "z1": [
       6.92685233259506,
@@ -656,6 +676,8 @@
   },
   "5": {
    "point": {
+    "idd_peak_fraction": 0.07968316405401113,
+    "idd_total_mev_per_primary": 2349.481173000383,
     "lateral_second_moment_mm2": {
      "z1": [
       87.67633891145402,
@@ -735,6 +757,8 @@
     ]
    },
    "se_part_to_part": {
+    "idd_peak_fraction": 0.000266310074684154,
+    "idd_total_mev_per_primary": 1.0250165084219953,
     "lateral_second_moment_mm2": {
      "z1": [
       5.579000149639633,
@@ -816,6 +840,8 @@
   },
   "6": {
    "point": {
+    "idd_peak_fraction": 0.02047856131968951,
+    "idd_total_mev_per_primary": 4313.736488049317,
     "lateral_second_moment_mm2": {
      "z1": [
       339.9155609591228,
@@ -895,6 +921,8 @@
     ]
    },
    "se_part_to_part": {
+    "idd_peak_fraction": 5.070612256902917e-05,
+    "idd_total_mev_per_primary": 3.5981271765374476,
     "lateral_second_moment_mm2": {
      "z1": [
       6.035656344215516,
@@ -976,6 +1004,8 @@
   },
   "7": {
    "point": {
+    "idd_peak_fraction": 0.010858621241558994,
+    "idd_total_mev_per_primary": 5136.00800546875,
     "lateral_second_moment_mm2": {
      "z1": [
       459.7037660782455,
@@ -1055,6 +1085,8 @@
     ]
    },
    "se_part_to_part": {
+    "idd_peak_fraction": 2.597334738890144e-05,
+    "idd_total_mev_per_primary": 4.2885680180572985,
     "lateral_second_moment_mm2": {
      "z1": [
       3.506772154706418,
@@ -1136,6 +1168,8 @@
   },
   "8": {
    "point": {
+    "idd_peak_fraction": 0.011720343611683665,
+    "idd_total_mev_per_primary": 636.7784223171234,
     "lateral_second_moment_mm2": {
      "z1": [
       373.5091288128669,
@@ -1179,6 +1213,8 @@
     ]
    },
    "se_part_to_part": {
+    "idd_peak_fraction": 4.558955014374306e-05,
+    "idd_total_mev_per_primary": 0.47214657803616955,
     "lateral_second_moment_mm2": {
      "z1": [
       7.15130273146641,
@@ -1224,6 +1260,8 @@
   },
   "9": {
    "point": {
+    "idd_peak_fraction": 0.014065695984907534,
+    "idd_total_mev_per_primary": 3113.3283781860355,
     "lateral_second_moment_mm2": {
      "z1": [
       404.1348287900932,
@@ -1291,6 +1329,8 @@
     ]
    },
    "se_part_to_part": {
+    "idd_peak_fraction": 4.1146825534955576e-05,
+    "idd_total_mev_per_primary": 3.8568377684479884,
     "lateral_second_moment_mm2": {
      "z1": [
       1.0199385832400865,
