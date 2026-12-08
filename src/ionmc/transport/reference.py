@@ -137,9 +137,12 @@ ION_EVENT_BLOCKS = 1 + ION_EVENT_ATTEMPTS * ION_EVENT_BLOCKS_PER_ATTEMPT
 arithmetic ``nc + 1 + (a - 1) 17 + s // 4`` simple).  ``sample_ion_event`` emits at most 16
 products (64 slots, ``s // 4 <= 15``), so the last block ever touched is ``nc + 288``; the
 reservation pads one block."""
-ION_GENERATION_CAP = 3
+ION_GENERATION_CAP = 6
 """Z >= 2 fragments interact up to this generation; deeper interaction points are suppressed and
-counted in ``generation_cap_overflow`` (decision 0047 section 6)."""
+counted in ``generation_cap_overflow`` (decision 0047 section 6).  Decision 0047 A-7(iii): the
+candidate cap of the generation-cap probe (confirmed or STOPped by the probe record); the sealed
+campaign-1 records were produced at cap 3 and are verified under the cap-3 override of the
+campaign-1 verification path."""
 _PDT = "pdt"
 END_NUCLEAR = 5
 """History end code (diagnostics only, not part of ``tally``): the primary ended in a nuclear

@@ -131,6 +131,20 @@ CONTROLS: tuple[tuple[str, str, str, float, str, bool, bool, int, int], ...] = (
     ("thinctl-C", "thinctl", "C", 400.0, "partial_zpm1_x1p5", True, True, 1, 1000),
     ("thinctl-O", "thinctl", "O", 400.0, "partial_zpm1_x1p5", True, True, 1, 1000),
 )  # fmt: skip
+CAMPAIGN2_HISTORIES_PER_BATCH = 50
+"""A-7(iii) (cap 6): the fixed histories per batch of every campaign-2 unit and of the cap probe, the
+largest sweep-grid value (300, 150, 100, 75, 50) that passes the LS2 precision floor for every frozen
+and blind case at cap 6 AND divides every planned N (75 passes the floor but divides neither 5000
+nor 10000).  ``n_batches = N / hpb``; campaign 1 (verification only) keeps its sealed 300."""
+
+
+def campaign2_batches(n: int) -> int:
+    """``n / CAMPAIGN2_HISTORIES_PER_BATCH``; refuses a non-divisible ``n``."""
+    if n % CAMPAIGN2_HISTORIES_PER_BATCH:
+        raise ValueError(f"n = {n} is not divisible by {CAMPAIGN2_HISTORIES_PER_BATCH} per batch")
+    return n // CAMPAIGN2_HISTORIES_PER_BATCH
+
+
 EXTRA_UNITS_PREFIX = ("buildz", "tdfulln", "thinctl")  # the controls after ATT, DIST, LAT
 
 
@@ -179,7 +193,9 @@ def shard_plan() -> list[dict[str, Any]]:
     for q in out:
         n_shards[q["unit"]] = n_shards.get(q["unit"], 0) + 1
     for q in out:  # B = 10 batches in every unit's COMBINED run (the frozen batch-SE rule)
-        q["batches"] = 10 // n_shards[q["unit"]]
+        q["batches"] = (
+            campaign2_batches(q["n"]) if CAMPAIGN == 2 else 10 // n_shards[q["unit"]]
+        )
     out.append({"unit": "prof1", "shard": 0, "r": R["prof1"], "k": 0,
                 "seed": evidence_seed(R["prof1"], 0), "n": 50, "batches": 2, "ion": "O",
                 "e_per_u": 400.0, "control": "none", "nuclear": True, "thin": False})  # fmt: skip
@@ -188,7 +204,8 @@ def shard_plan() -> list[dict[str, Any]]:
 
 def rehearsal_plan() -> list[dict[str, Any]]:
     """The rehearsal: every unit (not prof1), 2 shards x 2 batches x 15 histories (THIN cases
-    2 x 2 x 50), seeds from 20905004 in unit order; then prof1 on the next seed."""
+    2 x 2 x 50), seeds from 20905004 in unit order; then prof1 on the next seed.  2 batches of
+    at most ``CAMPAIGN2_HISTORIES_PER_BATCH`` histories (smaller batches only lower the LS2 floor)."""
     by_unit: dict[str, dict[str, Any]] = {}
     for p in shard_plan():
         by_unit.setdefault(p["unit"], p)
@@ -252,9 +269,11 @@ def _validate(cfg: Any) -> Any:
     the sealed pair (purpose ``verify-sealed``, non-runnable); everything else is a ``run``."""
     from ionmc.config import validate
 
-    return validate(
-        cfg, purpose="verify-sealed" if CAMPAIGN == 1 and cfg.physics.nuclear else "run"
-    )
+    purpose = "verify-sealed" if CAMPAIGN == 1 and cfg.physics.nuclear else "run"
+    if CAMPAIGN == 1:  # the sealed campaign-1 records were produced at the cap-3 engine
+        with forced_cap_override(FROZEN_GENERATION_CAP):
+            return validate(cfg, purpose=purpose)
+    return validate(cfg, purpose=purpose)
 
 
 def build_config(p: dict[str, Any], n: int, n_batches: int, seed: int, table_id: str,
@@ -499,6 +518,7 @@ def run_shard(p: dict[str, Any], *, _unplanned_table: str | None = None,
     from ionmc.transport import reference
     from ionmc.transport.run import run_range
 
+    _require_run_campaign("shard")
     if frozen_cap() is None or reference.ION_GENERATION_CAP != frozen_cap():
         # the probe cap is capprobe-only; campaign 2 runs only after the A-7 freeze
         raise SystemExit("run_shard refused: A-7 is not frozen (cap) or the generation cap is not "
@@ -1410,8 +1430,8 @@ def capprobe_entry(case: int, cap: int, shard: int = 0, n: int = CAPPROBE_N) -> 
     i, (c, ion, e, thin) = next((j, t) for j, t in enumerate(CAPPROBE_CASES) if t[0] == case)
     k = i + CAPPROBE_CAP_K_STRIDE * (cap - CAPPROBE_K_CAP_BASE) + CAPPROBE_SHARD_SEED_OFFSET * shard
     return {"unit": f"case{c}-cap{cap}", "case": c, "cap": cap, "shard": shard, "r": CAPPROBE_ROW,
-            "k": k, "seed": evidence_seed(CAPPROBE_ROW, k), "n": n, "batches": 5, "ion": ion,
-            "e_per_u": e, "control": "none", "nuclear": True, "thin": thin}  # fmt: skip
+            "k": k, "seed": evidence_seed(CAPPROBE_ROW, k), "n": n, "batches": campaign2_batches(n),
+            "ion": ion, "e_per_u": e, "control": "none", "nuclear": True, "thin": thin}  # fmt: skip
 
 
 def capprobe_plan() -> list[dict[str, Any]]:
@@ -1448,16 +1468,18 @@ def capprobe_ledger() -> dict[str, Any]:
 
 class forced_cap_override:  # noqa: N801  (a context manager used like a function)
     """DIAGNOSTIC-ONLY: ``reference.ION_GENERATION_CAP`` = ``cap`` (a candidate, run EXACTLY: no
-    history is inferred from a higher-cap trajectory).  Entered only inside ``capprobe`` (refused
-    otherwise); restores the engine cap on exit."""
+    history is inferred from a higher-cap trajectory).  Entered only inside ``capprobe`` or on the
+    campaign-1 verification path (cap ``FROZEN_GENERATION_CAP``, the sealed records); refused
+    otherwise, in particular for every campaign-2 run; restores the engine cap on exit."""
 
     def __init__(self, cap: int) -> None:
         self.cap = cap
 
     def __enter__(self) -> None:
-        if not _CAPPROBE_ACTIVE:
+        if not (_CAPPROBE_ACTIVE or (CAMPAIGN == 1 and self.cap == FROZEN_GENERATION_CAP)):
             raise SystemExit(
-                "the generation-cap probe override is reachable only through `capprobe`"
+                "the generation-cap override is reachable only through `capprobe` and the "
+                "campaign-1 verification path"
             )
         from ionmc.transport import reference
 
@@ -1553,6 +1575,11 @@ def run_capprobe(p: dict[str, Any], out_dir: Path | None = None) -> Path:
     _require_run_campaign("capprobe")
     if p["cap"] not in CAPPROBE_CHOICES:
         raise SystemExit(f"capprobe refused: cap {p['cap']} is not in {CAPPROBE_CHOICES}")
+    from ionmc.transport import reference as _engine
+
+    if p["cap"] != _engine.ION_GENERATION_CAP:
+        raise SystemExit(f"capprobe refused: the probe cap {p['cap']} must equal the engine cap "
+                         f"{_engine.ION_GENERATION_CAP}")  # fmt: skip
     cfg = build_config(
         p, p["n"], p["batches"], p["seed"], EVIDENCE_TABLE_ID, EVIDENCE_PHYSICS_EXTRA
     )

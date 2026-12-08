@@ -120,8 +120,10 @@ def test_path_terms_are_upper_bounds(world: Any, name: str, e_per_u: float) -> N
     e_hi = e_per_u * pr.a
     terms = P.ion_nuclear_path_terms(world.table, pr, e_hi)
     raw_t = P.ion_nuclear_path_terms(world.table, pr, e_hi, cap_per_u=None)
-    assert P.generation_cap() == ref.ION_GENERATION_CAP == 3
-    per_event = {k: v[0] / (1 + 2 * (pr.z // 2)) for k, v in terms.items()}
+    assert P.generation_cap() == ref.ION_GENERATION_CAP == 6  # A-7(iii) candidate cap
+    per_event = {
+        k: v[0] / (1 + (ref.ION_GENERATION_CAP - 1) * (pr.z // 2)) for k, v in terms.items()
+    }
     rng = np.random.default_rng(7)
     n = 10000 if LV else 1500
     obs_n: dict[str, int] = {}
@@ -217,8 +219,10 @@ def test_forced_long_path_sets_path_bound_exceeded(
 
 
 def test_precision_floor_n3000_b10(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    """16O 430 MeV/u, N = 3000, B = 10: every quantum is above the 2^-16 u_c floor (fails closed
-    otherwise); an inflated bound is refused at validation."""
+    """The SEALED campaign-1 configuration (cap 3, 300 histories per batch): 16O 430 MeV/u,
+    N = 3000, B = 10: every quantum is above the 2^-16 u_c floor (fails closed otherwise); an
+    inflated bound is refused at validation."""
+    monkeypatch.setattr(ref, "ION_GENERATION_CAP", 3)
     eff = _tallied(world, monkeypatch, "oxygen16", 430.0, 3000, 10)
     ch = [c for c in eff.channels.channels if c.kind in ("L", "E")]
     assert ch and all(c.k >= 16 for c in ch if c.kind == "L")  # quantum <= 2^-16 mm
@@ -515,7 +519,7 @@ FROZEN_CASES = (
 REAL_TABLE_ID = "d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095"
 
 
-def _floor_config(proj: str, e_per_u: float, table_id: str | None = None) -> Any:
+def _floor_config(proj: str, e_per_u: float, table_id: str | None = None, hpb: int = 300) -> Any:
     from ionmc.lookup import LookupTable, lookup_capable, resample_uniform
     from ionmc.scoring import TallyRequest
     from ionmc.species import producible
@@ -541,7 +545,7 @@ def _floor_config(proj: str, e_per_u: float, table_id: str | None = None) -> Any
         TallyRequest("ls", "dose", "lookup_sum", lookup="lk"),
     )
     return dataclasses.replace(
-        c, tallies=tallies, lookups=(lk,), run=dataclasses.replace(c.run, n_batches=10)
+        c, tallies=tallies, lookups=(lk,), run=dataclasses.replace(c.run, n_batches=3000 // hpb)
     )
 
 
@@ -561,13 +565,22 @@ def _margins(plan: Any) -> list[tuple[str, int, float]]:
     return out
 
 
-def _floor_sweep(mp: pytest.MonkeyPatch | None, table_id: str | None) -> None:
+CAMPAIGN2_HPB = 50  # = v3009_driver.CAMPAIGN2_HISTORIES_PER_BATCH (asserted in test_v3_009_driver)
+BLIND_CASES = (("alpha", 150.0), ("carbon12", 250.0), ("oxygen16", 200.0))
+
+
+def _floor_sweep(
+    mp: pytest.MonkeyPatch | None,
+    table_id: str | None,
+    hpb: int = CAMPAIGN2_HPB,
+    cases: tuple[tuple[str, float], ...] = FROZEN_CASES + BLIND_CASES,
+) -> None:
     import re
 
     from ionmc.transport import channels as CH
 
-    for proj, e in FROZEN_CASES:
-        c = _floor_config(proj, e, table_id)
+    for proj, e in cases:
+        c = _floor_config(proj, e, table_id, hpb)
         eff = cfg.validate(c)  # A + B: no QuantumFloorError
         m = _margins(eff.channels)
         assert all(x[2] >= 1.0 for x in m)
@@ -592,7 +605,25 @@ def _floor_sweep(mp: pytest.MonkeyPatch | None, table_id: str | None) -> None:
 
 def test_let_floor_all_frozen_cases_synthetic(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     world.patch(monkeypatch)
-    _floor_sweep(None, None)
+    _floor_sweep(None, None)  # campaign 2: cap 6, CAMPAIGN2_HPB, frozen + blind cases
+
+
+def test_let_floor_campaign1_sealed_configuration(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Campaign 1 (verification only): cap 3 override, 300 histories per batch, still passes."""
+    world.patch(monkeypatch)
+    monkeypatch.setattr(ref, "ION_GENERATION_CAP", 3)
+    _floor_sweep(None, None, 300, (("carbon12", 400.0), ("oxygen16", 400.0)))
+
+
+def test_let_floor_cap6_300_per_batch_fails_closed(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reason for the fixed histories per batch: C 400 at cap 6 and 300 per batch is refused."""
+    world.patch(monkeypatch)
+    with pytest.raises(UnsupportedCombinationError, match="quantum"):
+        cfg.validate(_floor_config("carbon12", 400.0, None, 300))
 
 
 def test_let_floor_negative_control_single_quantum_raises(
@@ -622,14 +653,14 @@ def test_let_floor_all_frozen_cases_real_table() -> None:
     real = NuclearIonTable.load(REAL_TABLE_ID, cache)
     assert real.table_id == REAL_TABLE_ID and real.table_id != W.TABLE_ID
     assert real is not W.World3b().table
-    eff = cfg.validate(_floor_config("carbon12", 400.0, REAL_TABLE_ID))
+    eff = cfg.validate(_floor_config("carbon12", 400.0, REAL_TABLE_ID, CAMPAIGN2_HPB))
     assert eff.summary()["nuclear"]["table_id"] == REAL_TABLE_ID
     pr = species_by_name("carbon12").projectile
     terms = P.ion_nuclear_path_terms(real, pr, 400.0 * pr.a)
     for sp, (n, t) in terms.items():
         assert eff.channels.bounds[f"path_term:{sp}:n_max"] == n
         assert eff.channels.bounds[f"path_term:{sp}:t_lab_max_mev"] == t
-    _floor_sweep(None, REAL_TABLE_ID)
+    _floor_sweep(None, REAL_TABLE_ID)  # campaign 2: cap 6, CAMPAIGN2_HPB, frozen + blind cases
 
 
 def _capture_energy_bound(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
@@ -651,7 +682,7 @@ def test_energy_bound_s_min_is_bin_end_minimum(world: Any, monkeypatch: pytest.M
     material over [E_floor, T_max,s] (and equals it up to the grid resolution)."""
     world.patch(monkeypatch)
     rec = _capture_energy_bound(monkeypatch)
-    eff = cfg.validate(_floor_config("carbon12", 400.0))
+    eff = cfg.validate(_floor_config("carbon12", 400.0, None, CAMPAIGN2_HPB))
     tabs, rho, terms, e_av = rec["args"]
     s_node, bound = P.energy_path_bound(tabs, rho, terms, e_av)
     assert eff.channels.bounds["path_term:energy:s_min_lin"] == s_node

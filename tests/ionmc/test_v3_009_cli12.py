@@ -283,6 +283,8 @@ def test_negative_direction_distal_is_downstream(
     low = PENCIL.replace(
         "kinetic_energy_mev = 2400.0", "kinetic_energy_mev = 1200.0"
     )  # stops in the box
+    # 128 histories: at 16 a run can have zero nuclear events (undefined voxel beyond the range)
+    low = low.replace("n_histories = 16", "n_histories = 128")
     neg = low.replace("position_mm = [0.0, 0.0, -5.0]", f"position_mm = [{pos}]")
     neg = neg.replace("direction = [0.0, 0.0, 1.0]", f"direction = [{direction}]")
     ctl = low.replace("direction = [0.0, 0.0, 1.0]", f"direction = [{mirror_dir}]")

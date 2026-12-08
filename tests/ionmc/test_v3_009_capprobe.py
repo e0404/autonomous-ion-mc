@@ -26,14 +26,18 @@ def test_probe_override_refused_outside_capprobe() -> None:
 
     with pytest.raises(SystemExit, match="capprobe"), D.forced_cap_override(6):
         pass
-    assert reference.ION_GENERATION_CAP == D.FROZEN_GENERATION_CAP == 3
+    # the engine carries the candidate cap; the sealed campaign-1 records are cap 3 (override)
+    assert reference.ION_GENERATION_CAP == 6 and D.FROZEN_GENERATION_CAP == 3
+    assert D.CAMPAIGN == 2
+    with pytest.raises(SystemExit, match="capprobe"), D.forced_cap_override(3):
+        pass  # the cap-3 override is refused on every campaign-2 path
 
 
 def test_run_shard_refuses_a_nonfrozen_cap(monkeypatch: pytest.MonkeyPatch) -> None:
     from ionmc.transport import reference
 
     monkeypatch.setattr(D, "A7_FROZEN_CAP", 3)
-    monkeypatch.setattr(reference, "ION_GENERATION_CAP", 6)
+    assert reference.ION_GENERATION_CAP == 6
     with pytest.raises(SystemExit, match="frozen"):
         D.run_shard({})
 
@@ -47,7 +51,7 @@ def test_override_sets_the_requested_candidate_and_restores(
     for cap in D.CAPPROBE_CHOICES:
         with D.forced_cap_override(cap):
             assert reference.ION_GENERATION_CAP == cap
-        assert reference.ION_GENERATION_CAP == 3
+        assert reference.ION_GENERATION_CAP == 6
 
 
 def test_candidates_and_bound() -> None:
@@ -229,8 +233,8 @@ def test_campaign2_shard_and_prof1_refused_until_the_cap_is_frozen(
     monkeypatch.setattr(D, "CAMPAIGN", 2)
     with pytest.raises(SystemExit, match=r"A-7 is not frozen \(cap\)"):
         D.main(argv)
-    monkeypatch.setattr(D, "A7_FROZEN_CAP", 6)  # frozen at 6 but the engine runs at 3
-    assert reference.ION_GENERATION_CAP == 3
+    monkeypatch.setattr(D, "A7_FROZEN_CAP", 3)  # frozen at 3 but the engine runs at 6
+    assert reference.ION_GENERATION_CAP == 6
     with pytest.raises(SystemExit, match=r"A-7 is not frozen \(cap\)"):
         D.main(argv)
 
@@ -241,8 +245,8 @@ def test_campaign2_refused_unless_the_src_tree_is_frozen_and_unchanged(
     from ionmc.transport import reference
 
     monkeypatch.setattr(D, "CAMPAIGN", 2)
-    monkeypatch.setattr(D, "A7_FROZEN_CAP", 3)  # the engine's own cap: only the tree is missing
-    assert reference.ION_GENERATION_CAP == 3
+    monkeypatch.setattr(D, "A7_FROZEN_CAP", 6)  # the engine's own cap: only the tree is missing
+    assert reference.ION_GENERATION_CAP == 6
     with pytest.raises(SystemExit, match=r"A-7 is not frozen \(src/ionmc tree\)"):
         D.require_a7_frozen("shard")
     monkeypatch.setattr(D, "A7_FROZEN_SRC_TREE", "0" * 40)
@@ -641,7 +645,9 @@ def test_run_capprobe_end_to_end_on_the_synthetic_table(
     cfg = D.build_config(p, p["n"], p["batches"], p["seed"], D.EVIDENCE_TABLE_ID,
                          D.EVIDENCE_PHYSICS_EXTRA)  # fmt: skip
     assert [c for c, _ in seen] == [6]
-    validate(cfg)
+    with monkeypatch.context() as mc:  # the cap-3 terms for comparison
+        mc.setattr(reference, "ION_GENERATION_CAP", 3)
+        validate(cfg)
     assert [c for c, _ in seen] == [6, 3]
     t6, t3 = seen[0][1], seen[1][1]
     assert t6 != t3 and all(t6[k][0] >= t3[k][0] for k in t3)  # N_s,max grows with the cap
@@ -655,7 +661,7 @@ def test_run_capprobe_end_to_end_on_the_synthetic_table(
     assert sum(c * m for c, m in hist.items()) == rec["counters"]["generation_cap_overflow"]
     assert rec["mean"] == rec["counters"]["generation_cap_overflow"] / 6
     assert rec["max_count"] == max(c for c, m in hist.items() if m)
-    assert reference.ION_GENERATION_CAP == 3 and D._CAPPROBE_ACTIVE is False
+    assert reference.ION_GENERATION_CAP == 6 and D._CAPPROBE_ACTIVE is False
     from ionmc.transport.reference import _Reference
 
     assert _Reference._candidate.__name__ == "_candidate"  # the diagnostic wrapper is removed
@@ -762,10 +768,10 @@ def test_legacy_loader_only_with_the_explicit_keyword_and_digests_reproduce() ->
     # a sealed summary's eff digest and table id reproduce through the verification path
     root = Path(__file__).resolve().parents[2] / "validation/results/nuclear/v3-009"
     summ = json.loads((root / "summary-att-He.json").read_text())
-    plan = next(p for p in D.shard_plan() if p["unit"] == "att-He")
     monkey = pytest.MonkeyPatch()
     try:
         monkey.setattr(D, "CAMPAIGN", 1)
+        plan = next(p for p in D.shard_plan() if p["unit"] == "att-He")  # sealed 5 batches
         cfg_ = D.build_config(
             plan, plan["n"], plan["batches"], plan["seed"], D._evidence_table(), {}
         )
@@ -774,3 +780,59 @@ def test_legacy_loader_only_with_the_explicit_keyword_and_digests_reproduce() ->
         monkey.undo()
     assert not eff.runnable
     assert D.eff_digest(eff) == summ["eff_digest"] and D._loaded_table_id(eff) == tid
+
+
+def test_probe_cap_must_equal_the_engine_cap(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from ionmc.transport import reference
+
+    monkeypatch.setattr(reference, "ION_GENERATION_CAP", 3)
+    with pytest.raises(SystemExit, match="must equal the engine cap"):
+        D.run_capprobe({**D.capprobe_entry(3, 6), "n": 2, "batches": 1}, tmp_path)
+
+
+def test_override_allowed_only_for_the_sealed_cap_on_campaign_1(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ionmc.transport import reference
+
+    monkeypatch.setattr(D, "CAMPAIGN", 1)
+    with D.forced_cap_override(D.FROZEN_GENERATION_CAP):
+        assert reference.ION_GENERATION_CAP == 3
+    assert reference.ION_GENERATION_CAP == 6
+    with pytest.raises(SystemExit), D.forced_cap_override(6):
+        pass
+
+
+def test_philox_genealogy_ids_at_cap_6_stay_below_2_30() -> None:
+    from ionmc.rng.philox import MAX_GENEALOGY_ID, MAX_PARENT_GENERATION, child_genealogy_id
+    from ionmc.transport import reference
+
+    last = 0
+    for g in range(reference.ION_GENERATION_CAP - 1):  # the deepest id: 31 at every generation
+        last = child_genealogy_id(last, g, 31)
+    assert last < MAX_GENEALOGY_ID and reference.ION_GENERATION_CAP - 1 <= MAX_PARENT_GENERATION
+
+
+def test_campaign1_verification_digests_reproduce_under_the_cap_3_override(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Sealed campaign-1 shard records (cap 3) verify under the override while the engine is 6."""
+    import json
+    import os
+
+    if os.environ.get("IONMC_LV_TIER") != "1":
+        pytest.skip("LV tier and the local cache only")
+    from ionmc.transport import reference
+
+    monkeypatch.setattr(D, "CAMPAIGN", 1)
+    recs = sorted(D.generated_dir().glob("*/v3009/evidence/*-s0.json"))
+    if not recs:
+        pytest.skip("no campaign-1 shard record in the local cache")
+    rec = json.loads(recs[0].read_text())
+    p = rec["plan"]
+    eff = D._validate(D.build_config(p, p["n"], p["batches"], p["seed"], D._evidence_table(),
+                                     D.EVIDENCE_PHYSICS_EXTRA))  # fmt: skip
+    assert reference.ION_GENERATION_CAP == 6
+    assert D.eff_digest(eff) == rec["eff_digest"]

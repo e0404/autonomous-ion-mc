@@ -1166,6 +1166,10 @@ ALLOWLIST: dict[Event, tuple[str, int]] = {
     ("config.py", "_ion_nuclear_setup_checks", "<bare>"): (ENV, 1),
     ("config.py", "_ion_nuclear_setup_checks", "<root>:config.source"): (ENV, 1),
     ("config.py", "_ion_nuclear_setup_checks", _PROJ): (ENV, 5),
+    # V3-009 A-7(i) ``_check_purpose``: the existing config.source section, projectile species only
+    # (the same for pencil and set; no beamlet-level source value is read)
+    ("config.py", "_check_purpose", "<root>:config.source"): (ENV, 1),
+    ("config.py", "_check_purpose", _PROJ): (ENV, 1),
     ("config.py", "_ion_nuclear_tables", "<bare>"): (ENV, 1),
     ("config.py", "_ion_nuclear_tables", "<root>:config.source"): (ENV, 1),
     ("config.py", "_ion_nuclear_tables", _PROJ): (ENV, 4),
@@ -1285,7 +1289,7 @@ ALLOWLIST: dict[Event, tuple[str, int]] = {
     ("physics/stopping_models.py", "_bethe_exact", "options"): (NOT, 2),
     # propagated callee _bethe_options (physics/stopping_models.py)
     ("physics/stopping_models.py", "_bethe_options", "<param>:_bethe_options.source"): (NOT, 1),
-    ("physics/stopping_models.py", "_bethe_options", "name"): (NOT, 1),
+    ("physics/stopping_models.py", "_bethe_options", "name"): (NOT, 2),  # +1: v3 grid rule
     ("physics/stopping_models.py", "_bethe_options", "options"): (NOT, 1),
     ("physics/stopping_models.py", "_bethe_options", "points_per_decade"): (NOT, 1),
     # propagated callee _bethe_spec (physics/stopping_models.py)
@@ -1360,7 +1364,8 @@ def test_beam2_inventory_size_is_pinned() -> None:
     got = (len(ALLOWLIST), sum(n for _c, n in ALLOWLIST.values()))
     # S6b: Simulation.influence_columns (beamlet columns)
     # [2026-12-02, V3-009 S6b-1: 1 new reader (+2 occurrences), all envelope]
-    assert got == (247, 396)
+    # [2026-12-08, V3-009 A-7(iii): _check_purpose (2 keys) + the 2nd `name` read (+1 occurrence)]
+    assert got == (249, 399)
 
 
 def test_beam2_a_duplicate_occurrence_in_the_repository_fails_naming_the_scope() -> None:

@@ -1220,6 +1220,17 @@ enters `A7_FROZEN_PROBE_SHA256` (sha256 of the committed `cap-probe.json`) and `
 its inputs digest equals the frozen one and the digest recomputed now, and its `src/ionmc` tree equals the frozen one and
 `HEAD:src/ionmc`. Addendum (2026-12-08, review REVIEW-564c7efd50f545719c359c7fd52b7e8e): the driver-inputs digest binds the complete driver source (normalized only in the four freeze-constant lines) and the canonical campaign plans (`shard_plan`, `rehearsal_plan`, `capprobe_plan`: controls, nuclear/thin modes, history plans, seeds) together with the `src/ionmc` tree, so any driver or plan change after the probe other than entering the freeze constants invalidates the freeze and requires a new probe or a dated re-binding amendment. Not a clinical claim.
 
+[2026-12-08, A-7(iii) engine cap entered before the probe (review REVIEW-9c508db5617b424ab9017b63900834f6)]
+`ION_GENERATION_CAP` = 6 is entered in the engine BEFORE the exact-SHA probe, so that the probe commit's `src/ionmc`
+tree is the one the freeze binds; the probe then confirms the cap (x̄ ≤ 5e-4 at every case) or STOPs it, and on STOP
+campaign 2 does not run under any cap until a dated amendment. The sealed campaign-1 records (cap 3) are verified under a
+cap-3 override on the campaign-1 verification path only (`FROZEN_GENERATION_CAP`); the override is refused for every
+campaign-2 run. Consequences at cap 6: N_s,max = m_s·(1 + 5·⌊Z_P/2⌋) (O: ×21 against ×9 at cap 3), the floor margins are
+re-evaluated (values in the Status entry of the commit), the memory structure is unchanged and the Philox genealogy ids
+stay below 2^30. Not a clinical claim.
+
+[2026-12-08, A-7(iii) histories per batch at cap 6 (prospective, before the probe)] At cap 6 the LS2 sub-accumulator quantum at 300 histories per batch (2^-20) lies above the 2^-16·u precision floor for C and O (u ≈ 0.048), i.e. the path-term capacity growth costs one bit; cap 5 would not recover a full bit (capacity ratio 17/21). The designed remedy is applied as a run parameter: every campaign-2 unit and the cap probe run at 50 histories per batch (`CAMPAIGN2_HISTORIES_PER_BATCH`; n_batches = N / 50; the rehearsal uses 2 batches of at most 50 histories, which only lowers the quantum), the largest value of the sweep grid (300, 150, 100, 75, 50) at which the floor sweep passes every frozen and blind case on the campaign-2 table at cap 6 and which divides every planned N (75 also passes the floor but divides neither 5000 nor 10000; minimum LS2 margin 1.55). The sealed campaign-1 configuration (cap 3, 300 per batch) is unchanged and verified under the cap-3 override. The path-term rule string `PATH_TERMS_RULE` is not bumped: the formula is unchanged and the cap is an input read from the engine, not copied. Not a clinical claim.
+
 #### (iv) Driver fail-closed
 
 `combine` and `ledger-bind` refuse a unit with `within_bounds` False in evidence mode (being implemented). The

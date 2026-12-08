@@ -81,7 +81,7 @@ def shards(tmp_path_factory: pytest.TempPathFactory):
     W.get_world().patch(mp)  # type: ignore[attr-defined]
     mp.setattr(DRV, "EVIDENCE_TABLE_ID", W.TABLE_ID)  # type: ignore[attr-defined]
     mp.setattr(DRV, "EVIDENCE_PHYSICS_EXTRA", EXTRA)
-    mp.setattr(DRV, "A7_FROZEN_CAP", DRV.FROZEN_GENERATION_CAP)  # synthetic: the engine cap 3
+    mp.setattr(DRV, "A7_FROZEN_CAP", 6)  # synthetic: the engine cap (candidate 6)
     mp.setattr(DRV, "A7_FROZEN_SRC_TREE", DRV.git_src_tree())  # synthetic: the current tree
     # the probe-summary binding is pinned in test_v3_009_capprobe (synthetic table: other digest)
     mp.setattr(DRV, "require_a7_probe_binding", lambda *a, **k: None)
@@ -798,16 +798,30 @@ def test_every_subcommand_freezes_cache_env_without_external_setting() -> None:
         assert (out["env"]["IONMC_SINGLE_PROCESS"] == "1") is host, target
 
 
-def test_every_evidence_unit_combines_to_ten_batches() -> None:
+def test_every_evidence_unit_runs_at_fixed_histories_per_batch() -> None:
+    """A-7(iii) cap 6: every campaign-2 shard runs at CAMPAIGN2_HISTORIES_PER_BATCH exactly."""
+    hpb = DRV.CAMPAIGN2_HISTORIES_PER_BATCH
+    assert hpb == 50 and DRV.CAMPAIGN == 2
+    plan = [p for p in DRV.shard_plan() if p["unit"] != "prof1"]
+    for p in plan:
+        assert p["n"] % hpb == 0 and p["batches"] == p["n"] // hpb, p["unit"]
+    assert {p["batches"] for p in plan if p["unit"] == "case1"} == {30}
+    assert {p["batches"] for p in plan if p["unit"] == "case11"} == {100}
+    assert next(p for p in DRV.shard_plan() if p["unit"] == "prof1")["batches"] == 2
+    assert all(
+        p["n"] // p["batches"] <= hpb for p in DRV.rehearsal_plan()
+    )  # smaller only lowers LS2
+    assert all(p["n"] // p["batches"] == hpb for p in DRV.capprobe_plan())
+    with pytest.raises(ValueError):
+        DRV.campaign2_batches(1525)
+
+
+def test_campaign1_plan_keeps_the_sealed_ten_batches(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(DRV, "CAMPAIGN", 1)
     plan = [p for p in DRV.shard_plan() if p["unit"] != "prof1"]
     for unit in {p["unit"] for p in plan}:
-        sh = [p for p in plan if p["unit"] == unit]
-        assert sum(p["batches"] for p in sh) == 10, unit
-        assert all(p["n"] % p["batches"] == 0 for p in sh), unit
-    assert {p["batches"] for p in plan if p["unit"] == "buildz-C"} == {10}
+        assert sum(p["batches"] for p in plan if p["unit"] == unit) == 10, unit
     assert {p["batches"] for p in plan if p["unit"] == "case1"} == {5}
-    assert next(p for p in DRV.shard_plan() if p["unit"] == "prof1")["batches"] == 2
-    assert all(p["batches"] == 2 for p in DRV.rehearsal_plan())  # the rehearsal is unchanged
 
 
 # --- CONS-5 gate (decision 0047 section 6): evidence mode fails closed ---------------------------
