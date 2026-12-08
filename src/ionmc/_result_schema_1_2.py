@@ -65,6 +65,11 @@ ION_NUCLEAR_ACCOUNTING_KEYS = (
 NUCLEAR_CONTROLS = (
     "none", "sigma_r_x1p10", "fragments_local", "zero_widths", "partial_zpm1_x1p5",
 )  # fmt: skip
+# [2026-12-xx, V3-009 A-7: partition_lambda_fallback] ``counters.partition_lambda_fallback`` (a
+# non-negative integer, last key of ``ION_NUCLEAR_COUNTER_KEYS``) counts the ion nuclear events that
+# used the momentum scale lambda < 1 of amendment A-7(ii); report-only, no bound, never a violation;
+# ``accounting.ion_nuclear.cons5.report_only`` repeats it (count, fraction).  No evidence bundle of
+# the earlier counter set was ever accepted as evidence: the reader requires the key.
 ION_NUCLEAR_SPECIES = ("p", "d", "t")
 
 #: counters of an ion + nuclear run beyond the nuclear block (same names as the engine)
@@ -74,6 +79,7 @@ ION_NUCLEAR_COUNTER_KEYS = (
     "secondary_proton_above_250",
     "partition_failure",
     "fragment_untabulated",
+    "partition_lambda_fallback",
 )
 
 #: species axis of the per-species tallies: index = 2 (Z - 1) + c, Z = 1..8, class c in

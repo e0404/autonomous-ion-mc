@@ -12,8 +12,9 @@ applied at setup time to the loaded table / kinematics (this module) or in the p
 ``sigma_r_x1p10``         the whole reaction cross-section x 1.10 with the channel branching
                           unchanged: every absolute cross-section of the table (``sigma_r_mb``,
                           ``sigma_eff_mb``, ``dropped_sigma_mb``, ``unregistered_dropped_mb``,
-                          ``chan_sigma_mb``) x 1.10; ``chan_cdf``, the partitions and the Z = 1
-                          omitted-interaction cross-sections are unchanged.
+                          ``partition_excluded_mb``, ``chan_sigma_mb``) x 1.10; ``chan_cdf``, the
+                          partitions and the Z = 1 omitted-interaction cross-sections are
+                          unchanged.
 ``fragments_local``       no charged product of a nuclear event is stacked: its kinetic energy is
                           booked to ``nuclear_local`` at the interaction point (see reference.py)
 ``zero_widths``           ``sigma0 = sigma_D = 0`` in the fragment-kinematics draw
@@ -57,7 +58,8 @@ CONTROL_RULES: dict[str, str] = {
 }
 SIGMA_R_FACTOR = 1.10
 ABSOLUTE_SIGMA_ARRAYS = (
-    "sigma_r_mb", "sigma_eff_mb", "dropped_sigma_mb", "unregistered_dropped_mb", "chan_sigma_mb",
+    "sigma_r_mb", "sigma_eff_mb", "dropped_sigma_mb", "unregistered_dropped_mb",
+    "partition_excluded_mb", "chan_sigma_mb",
 )  # fmt: skip
 PARTIAL_FACTOR = 1.5
 
@@ -114,6 +116,7 @@ def apply_nuclear_control(
         scaled = {
             k: np.asarray(table.arrays[k], dtype=np.float64) * SIGMA_R_FACTOR
             for k in ABSOLUTE_SIGMA_ARRAYS
+            if k in table.arrays  # a legacy (verification-only) table lacks partition_excluded_mb
         }
         rows_table = samp = _with_arrays(table, **scaled)
     if "partial_zpm1_x1p5" in parts:

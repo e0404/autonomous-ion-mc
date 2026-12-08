@@ -1195,6 +1195,8 @@ class _Reference:
         if ev.status != "ok":
             ctr["partition_failure"] += 1
             return False
+        if ev.lam < 1.0:  # A-7(ii): report-only, no bound
+            ctr["partition_lambda_fallback"] += 1
         gen = self.generation + 1
         t_sum = 0.0
         n_children = 0

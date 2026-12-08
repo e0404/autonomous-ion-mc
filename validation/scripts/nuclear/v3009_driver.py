@@ -90,7 +90,7 @@ BASE = 20900000
 REHEARSAL_BASE = 20905004  # window 20905000-20906999; 20905001-20905003 are the LET-3 fixture
 CAMPAIGN1_TABLE_ID = "ca653279b480d10806985603705784b31a602298be45d8557dd56238bbc74706"
 CAMPAIGN1_STOPPING_ID = "bethe-ionmc-v2"
-CAMPAIGN2_TABLE_ID = "2a609c61f9ee7ea6f29baa6a338ae5d41272132847694cfaf5a3f1feb8b69291"
+CAMPAIGN2_TABLE_ID = "d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095"
 EVIDENCE_TABLE_ID = CAMPAIGN2_TABLE_ID  # the table of NEW runs (campaign 2, bethe-ionmc-v3)
 CAMPAIGN = 2
 """1 only for the verification of the sealed campaign-1 records (``--campaign 1`` of ``manifest``,
@@ -1263,7 +1263,7 @@ def write_summary(unit: str, rehearsal: bool, generated: Path | None = None,
 FROZEN_GENERATION_CAP = 3
 """The frozen ``reference.ION_GENERATION_CAP`` of the campaign-1 (sealed, verification-only)
 records; the campaign-2 value is ``A7_FROZEN_CAP`` (see ``frozen_cap``)."""
-A7_PARTITION_FEASIBILITY_BUILDER: str | None = None
+A7_PARTITION_FEASIBILITY_BUILDER: str | None = "ionmc-nuclear-ion-builder-5"
 """``ion_build.BUILDER_VERSION`` of the A-7(ii) partition-feasibility commit (set by that commit);
 ``capprobe`` refuses until it equals ``ionmc.nuclear.ion_build.BUILDER_VERSION``."""
 A7_FROZEN_CAP: int | None = None

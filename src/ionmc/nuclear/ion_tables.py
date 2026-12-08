@@ -50,6 +50,7 @@ ARRAY_SCHEMA: Mapping[str, tuple[tuple[int | str, ...], str]] = MappingProxyType
         "sigma_r_mb": (("P", "T", "G"), "float64"),
         "dropped_sigma_mb": (("P", "T", "G"), "float64"),
         "unregistered_dropped_mb": (("P", "T", "G"), "float64"),
+        "partition_excluded_mb": (("P", "T", "G"), "float64"),
         "sigma_eff_mb": (("P", "T", "G"), "float64"),
         "n_r": (("P", "T", "G"), "float64"),
         "chan_za": (("P", "C", 2), "int16"),
@@ -78,8 +79,13 @@ def _validate_arrays(table_id: str, info: dict[str, Any], arrays: dict[str, NDAr
     def bad(msg: str) -> NuclearTableStaleError:
         return NuclearTableStaleError(f"nuclear-ion table {table_id}: {msg}")
 
-    if set(arrays) != set(ARRAY_SCHEMA):
-        diff = sorted(set(arrays) ^ set(ARRAY_SCHEMA))
+    # a legacy (verification-only) builder-3/4 table predates the A-7(ii) exclusion array
+    legacy = info.get("builder_version") != BUILDER_VERSION
+    schema = {
+        k: v for k, v in ARRAY_SCHEMA.items() if not (legacy and k == "partition_excluded_mb")
+    }
+    if set(arrays) != set(schema):
+        diff = sorted(set(arrays) ^ set(schema))
         raise bad(f"array names differ from the canonical schema ({diff})")
     dims = {
         "P": len(info["projectiles"]),
@@ -88,13 +94,13 @@ def _validate_arrays(table_id: str, info: dict[str, Any], arrays: dict[str, NDAr
         "C": arrays["chan_za"].shape[1] if arrays["chan_za"].ndim == 3 else -1,
         "Z": arrays["z1_grid"].shape[0],
     }
-    for name, (rule, dtype) in ARRAY_SCHEMA.items():
+    for name, (rule, dtype) in schema.items():
         want = tuple(dims[d] if isinstance(d, str) else d for d in rule)
         if arrays[name].shape != want or str(arrays[name].dtype) != dtype:
             got = f"{arrays[name].shape}/{arrays[name].dtype}"
             raise bad(f"array {name}: {got} != canonical {want}/{dtype}")
     man = info.get("npz_arrays")
-    if not isinstance(man, dict) or set(man) != set(ARRAY_SCHEMA):
+    if not isinstance(man, dict) or set(man) != set(schema):
         raise bad("the sidecar manifest npz_arrays differs from the canonical array set")
     for name, (shape, dtype) in man.items():
         a = arrays[name]
@@ -116,6 +122,21 @@ def _validate_arrays(table_id: str, info: dict[str, Any], arrays: dict[str, NDAr
         raise bad("sigma_eff differs from the sum of the retained channels")
     if np.any(eff > srr * (1.0 + 1e-12) + 1e-300):
         raise bad("sigma_eff exceeds sigma_r")
+    ex = arrays.get("partition_excluded_mb", np.zeros_like(srr))
+    drp, unr = arrays["dropped_sigma_mb"], arrays["unregistered_dropped_mb"]
+    if np.any(ex < 0.0) or np.any(drp < unr + ex - 1e-12 * scale):
+        raise bad("partition_excluded_mb is negative or exceeds the dropped share (A-7(ii))")
+    pos = srr > 0.0
+    if np.any(pos & (np.abs(srr - drp - eff) > 1e-12 * scale)):
+        raise bad("sigma_eff differs from sigma_r - dropped_sigma_mb (A-7(ii) exclusion)")
+    rec = info.get("partition_exclusion")
+    want_frac = float(np.max(np.where(pos, ex / np.where(pos, srr, 1.0), 0.0)))
+    if not legacy and (
+        not isinstance(rec, dict)
+        or abs(float(rec.get("excluded_sum_mb", -1.0)) - float(ex.sum())) > 1e-12 * scale
+        or abs(float(rec.get("max_excluded_fraction", -1.0)) - want_frac) > 1e-12
+    ):
+        raise bad("partition_excluded_mb differs from the sidecar partition_exclusion record")
     if np.any(np.diff(cdf, axis=-1) < -1e-15):
         raise bad("a channel CDF is not monotone non-decreasing")
     last = cdf[..., -1]

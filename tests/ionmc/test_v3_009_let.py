@@ -512,7 +512,7 @@ FROZEN_CASES = (
     ("carbon12", 200.0), ("carbon12", 300.0), ("carbon12", 400.0),
     ("oxygen16", 150.0), ("oxygen16", 250.0), ("oxygen16", 300.0), ("oxygen16", 400.0),
 )  # fmt: skip
-REAL_TABLE_ID = "2a609c61f9ee7ea6f29baa6a338ae5d41272132847694cfaf5a3f1feb8b69291"
+REAL_TABLE_ID = "d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095"
 
 
 def _floor_config(proj: str, e_per_u: float, table_id: str | None = None) -> Any:
@@ -607,9 +607,9 @@ def test_let_floor_negative_control_single_quantum_raises(
         cfg.validate(_floor_config("oxygen16", 400.0))
 
 
-@pytest.mark.skipif(not LV, reason="real table 2a609c61 (LV tier, cache)")
+@pytest.mark.skipif(not LV, reason="real table d882c587 (LV tier, cache)")
 def test_let_floor_all_frozen_cases_real_table() -> None:
-    """The sweep on the committed table 2a609c61. The path terms depend only on the live-event
+    """The sweep on the committed table d882c587. The path terms depend only on the live-event
     support and the kinematics sidecar (not on cross-section values), which the synthetic world
     reproduces, so B_L and the margins equal the synthetic ones; the identity of the loaded table
     is asserted here instead."""

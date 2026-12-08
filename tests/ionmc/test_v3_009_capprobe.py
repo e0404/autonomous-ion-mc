@@ -143,8 +143,15 @@ def test_cli_capprobe_arguments() -> None:
 
 
 # ---- readiness gate (fail closed) ---------------------------------------------------------------
-def test_today_both_constants_are_unset() -> None:
-    assert D.A7_PARTITION_FEASIBILITY_BUILDER is None and D.A7_FROZEN_CAP is None
+def test_a7ii_builder_is_pinned_and_the_cap_is_unset() -> None:
+    from ionmc.nuclear import ion_build
+
+    assert (
+        D.A7_PARTITION_FEASIBILITY_BUILDER
+        == ion_build.BUILDER_VERSION
+        == "ionmc-nuclear-ion-builder-5"
+    )
+    assert D.A7_FROZEN_CAP is None
 
 
 @pytest.mark.parametrize("argv", [["capprobe", "--case", "1", "--cap", "5"],
@@ -155,6 +162,8 @@ def test_capprobe_refused_until_a7_partition_feasibility_is_committed(
     from ionmc.nuclear import ion_build
 
     monkeypatch.setattr(D, "CAMPAIGN", 2)
+    D.require_capprobe_ready()  # the pinned builder equals ion_build.BUILDER_VERSION: ready
+    monkeypatch.setattr(D, "A7_PARTITION_FEASIBILITY_BUILDER", None)
     with pytest.raises(SystemExit, match="A-7.ii. partition feasibility is not committed"):
         D.main(argv)
     monkeypatch.setattr(D, "A7_PARTITION_FEASIBILITY_BUILDER", "ionmc-nuclear-ion-builder-3")
@@ -206,7 +215,7 @@ def _record(case: int, cap: int, shard: int, k: int = 0, n: int = 10_000) -> dic
         "n": n, "seed": p["seed"],
         "counters": {"generation_cap_overflow": k, "fragment_above_domain": 0,
                      "secondary_proton_above_250": 3, "partition_failure": 0,
-                     "fragment_untabulated": 0},
+                     "fragment_untabulated": 0, "partition_lambda_fallback": 0},
         "overflow": k / n, "code_sha": SHA, "dirty": False,
         "table_request": D.EVIDENCE_TABLE_ID, "table_id": D.CAMPAIGN2_TABLE_ID,
         "stopping_model": "bethe-ionmc-v3", "wall_s": 1.0, "hist_per_s": 1.0,
@@ -408,7 +417,8 @@ def test_run_capprobe_end_to_end_on_the_synthetic_table(
     assert rec["overflow"] == rec["counters"]["generation_cap_overflow"] / 6
     assert set(rec["counters"]) == {"generation_cap_overflow", "fragment_above_domain",
                                     "secondary_proton_above_250", "partition_failure",
-                                    "fragment_untabulated"}  # fmt: skip
+                                    "fragment_untabulated",
+                                    "partition_lambda_fallback"}  # fmt: skip
     assert reference.ION_GENERATION_CAP == 3 and D._CAPPROBE_ACTIVE is False
 
 
@@ -434,7 +444,7 @@ def test_campaign_constants_agree_with_the_contract() -> None:
     assert D.CAMPAIGN1_TABLE_ID == cfg.SEALED_CAMPAIGN1_TABLE_ID
     assert D.CAMPAIGN1_STOPPING_ID == "bethe-ionmc-v2"
     assert D.CAMPAIGN2_TABLE_ID == D.EVIDENCE_TABLE_ID
-    assert D.CAMPAIGN2_TABLE_ID.startswith("2a609c61")
+    assert D.CAMPAIGN2_TABLE_ID.startswith("d882c587")
 
 
 @pytest.mark.parametrize("cmd", ["shard", "prof1", "capprobe"])
@@ -456,7 +466,7 @@ def test_run_commands_refuse_campaign_1(cmd: str, monkeypatch: pytest.MonkeyPatc
         ("bethe-ionmc-v3", None, True),  # right table, wrong stopping id
         (
             "bethe-ionmc-v2",
-            "2a609c61f9ee7ea6f29baa6a338ae5d41272132847694cfaf5a3f1feb8b69291",
+            "d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095",
             True,
         ),
         ("bethe-ionmc-v2", "synthetic-ion-s3b", True),

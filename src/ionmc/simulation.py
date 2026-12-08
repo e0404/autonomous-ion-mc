@@ -191,6 +191,7 @@ class IonNuclearTransportCounters(TransportCounters):
     secondary_proton_above_250: int = 0
     partition_failure: int = 0
     fragment_untabulated: int = 0
+    partition_lambda_fallback: int = 0
 
     _REPORT_ONLY = (
         "mcs_table_bracket_miss",
@@ -199,6 +200,7 @@ class IonNuclearTransportCounters(TransportCounters):
         "secondary_proton_above_250",
         "partition_failure",
         "fragment_untabulated",
+        "partition_lambda_fallback",
     )
 
     @property
@@ -653,7 +655,7 @@ LET_FLOOR_FROZEN_CASES: tuple[tuple[str, tuple[float, ...]], ...] = (
 bound; plan v3-009 and decision 0047 limitation 14).  The report's note is built from these."""
 LET_FLOOR_FROZEN_N, LET_FLOOR_FROZEN_B = 3000, 10
 LET_FLOOR_FROZEN_TABLE = (
-    "2a609c61f9ee7ea6f29baa6a338ae5d41272132847694cfaf5a3f1feb8b69291"  # A-7 (campaign 1: ca653279)
+    "d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095"  # A-7 (campaign 1: ca653279)
 )
 
 

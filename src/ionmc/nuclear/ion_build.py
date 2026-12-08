@@ -36,7 +36,9 @@ from ionmc.nuclear.build import BuildError, BuildResult, table_id, write_npz_det
 
 # Format 2 adds sigma_eff_mb / rate_definition and the rate-weighted node sampling; format 1 was
 # never released (V3-009 S2c development only), so no migration exists: the loader refuses it.
-BUILDER_VERSION = "ionmc-nuclear-ion-builder-4"  # 4: grids to 1000 MeV/u (decision 0047 A-7)
+BUILDER_VERSION = "ionmc-nuclear-ion-builder-5"
+"""4: grids to 1000 MeV/u (decision 0047 A-7(i)); 5: build-time partition-feasibility exclusion
+(A-7(ii), array ``partition_excluded_mb``)."""
 SCHEMA = "ionmc-nuclear-ion-table-2"
 QUALIFICATION_FIELDS = (
     "sum_identity",
@@ -160,19 +162,27 @@ def build_ion_arrays(
     # absent channels carry weight 0 (the loader asserts sum weights = 1 for a drawn channel)
     sig_r = np.zeros((n_p, n_t, n_g))
     dropped = np.zeros((n_p, n_t, n_g))
+    excluded = np.zeros((n_p, n_t, n_g))  # A-7(ii): zero-momentum closure infeasible (in dropped)
     unreg = np.zeros((n_p, n_t, n_g))
     n_r = np.zeros((n_p, n_t, n_g))
     calib = np.ones((n_p, n_t, ic.NDZ))
     flags = dict.fromkeys(QUALIFICATION_FIELDS, True)
     max_rel = 0.0
     max_drop_frac = 0.0
+    max_excl_frac = 0.0
+    from ionmc.nuclear.ion_events import zero_momentum_feasible  # noqa: PLC0415 (import cycle)
+    from ionmc.physics.projectiles import PROTON  # noqa: PLC0415
+
     for ip, (zp, ap) in enumerate(projectiles):
         idx = {k: i for i, k in enumerate(keys[ip])}
         seen: set[tuple[int, int, int]] = set()
         for k, i in idx.items():
             a_za[ip, i] = k[:2]
             a_org[ip, i] = k[2:]
-        for it, (sym, _, _) in enumerate(elements):
+        for it, (sym, zt, at) in enumerate(elements):
+            m_t = float(
+                PROTON.mass_mev if (zt, at) == (1, 1) else nuclear_mass_mev(dict(ame), zt, at)
+            )
             f = cals[zp, ap].f_for(sym)
             calib[ip, it] = f
             for ig in range(n_g):
@@ -197,18 +207,42 @@ def build_ion_arrays(
                         seen.add((it, ig, c))
                         cnt[ip, it, ig, c] = nd.counts[r]
                         wgt[ip, it, ig, c] = nd.weights[r]
-                dropped[ip, it, ig] += unreg[ip, it, ig]
+                # A-7(ii): a channel whose closure with ALL projectile-frame momenta zero is
+                # infeasible at the LOWEST energy node this node can be drawn at (the lower node
+                # of the interval below it: the node is also drawn as the upper node) is excluded,
+                # never redistributed, and its sigma added to the dropped share.  One infeasible
+                # partition candidate of nonzero weight excludes the channel.
+                e_low = float(grid[max(ig - 1, 0)])
+                for c in np.nonzero(sig[ip, it, ig] > 0.0)[0]:
+                    cands = [
+                        tuple(int(x) for x in cnt[ip, it, ig, c, k])
+                        for k in range(ipart.N_CAND)
+                        if wgt[ip, it, ig, c, k] > 0.0
+                    ]
+                    zf = (int(a_za[ip, c, 0]), int(a_za[ip, c, 1]))
+                    if not all(
+                        zero_momentum_feasible(zp, ap, m_t, zf, cn_, e_low * ap) for cn_ in cands
+                    ):
+                        excluded[ip, it, ig] += sig[ip, it, ig, c]
+                        sig[ip, it, ig, c] = 0.0
+                        cnt[ip, it, ig, c] = 0
+                        wgt[ip, it, ig, c] = 0.0
+                dropped[ip, it, ig] += unreg[ip, it, ig] + excluded[ip, it, ig]
                 if nd.sigma_r_mb > 0.0:
                     tot = float(sig[ip, it, ig].sum())
-                    eff = nd.sigma_r_mb - nd.dropped_mb - unreg[ip, it, ig]
+                    gone = unreg[ip, it, ig] + excluded[ip, it, ig]
+                    eff = nd.sigma_r_mb - nd.dropped_mb - gone
                     max_rel = max(max_rel, abs(tot - eff) / nd.sigma_r_mb)
-                    max_drop_frac = max(
-                        max_drop_frac, (nd.dropped_mb + unreg[ip, it, ig]) / nd.sigma_r_mb
-                    )
-                    c_sum = np.cumsum(sig[ip, it, ig])
-                    last = int(np.nonzero(sig[ip, it, ig] > 0.0)[0][-1])
-                    cdf[ip, it, ig] = c_sum / c_sum[last]
-                    cdf[ip, it, ig, last:] = 1.0
+                    max_drop_frac = max(max_drop_frac, (nd.dropped_mb + gone) / nd.sigma_r_mb)
+                    max_excl_frac = max(max_excl_frac, excluded[ip, it, ig] / nd.sigma_r_mb)
+                    live_c = np.nonzero(sig[ip, it, ig] > 0.0)[0]
+                    if live_c.size == 0:  # every channel excluded: a zero-rate node
+                        cdf[ip, it, ig] = 0.0
+                    else:
+                        c_sum = np.cumsum(sig[ip, it, ig])
+                        last = int(live_c[-1])
+                        cdf[ip, it, ig] = c_sum / c_sum[last]
+                        cdf[ip, it, ig, last:] = 1.0
     flags["sum_identity"] = bool(max_rel <= 1.0e-12)
     flags["sigma_nonneg_finite"] = bool(
         np.all(np.isfinite(sig)) and np.all(sig >= 0.0) and np.all(np.isfinite(sig_r))
@@ -258,6 +292,7 @@ def build_ion_arrays(
         "sigma_r_mb": sig_r,
         "dropped_sigma_mb": dropped,
         "unregistered_dropped_mb": unreg,
+        "partition_excluded_mb": excluded,
         "sigma_eff_mb": sig.sum(axis=-1),
         "n_r": n_r,
         "chan_za": a_za,
@@ -275,6 +310,8 @@ def build_ion_arrays(
         "calibration": {f"{z}-{a}": cals[z, a].to_json() for z, a in projectiles},
         "max_sum_identity_rel": max_rel,
         "max_dropped_fraction": max_drop_frac,
+        "max_partition_excluded_fraction": max_excl_frac,
+        "partition_excluded_sum_mb": float(excluded.sum()),
         "support": sorted([list(k) for k in support]),
         "unregistered_nuclides": sorted([list(k) for k in unreg_names]),
         "flags": flags,
@@ -360,6 +397,16 @@ def sidecar_document(
         "normalisation": "sum channels = sigma_R - dropped_sigma_mb; sigma_R = 0 -> zero channels",
         "n_r_applied": False,
         "max_dropped_fraction": meta["max_dropped_fraction"],
+        "partition_exclusion": {
+            "rule": "decision 0047 A-7(ii): a channel (any partition candidate of nonzero weight) "
+            "whose closure with ALL projectile-frame momenta zero is infeasible (K < g_min, "
+            "ion_events.closure_terms) at the lowest energy node the node can be drawn at "
+            "(grid[max(k-1, 0)]; feasibility is non-decreasing in energy) is excluded from the "
+            "node CDF and its sigma added to dropped_sigma_mb (excluded, not redistributed); "
+            "per node in the array partition_excluded_mb",
+            "max_excluded_fraction": meta["max_partition_excluded_fraction"],
+            "excluded_sum_mb": meta["partition_excluded_sum_mb"],
+        },
         "max_sum_identity_rel": meta["max_sum_identity_rel"],
         "kinematics": {
             "sigma0_mev_c": ion_xs.SIGMA0_MEV_C,

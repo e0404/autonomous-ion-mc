@@ -454,7 +454,7 @@ def test_full_table_never_leaves_a_fragment_untabulated() -> None:
     from ionmc.data import cache
 
     derived = Path(cache.resolve_cache_dir(None)) / "derived"
-    tid = "2a609c61f9ee7ea6f29baa6a338ae5d41272132847694cfaf5a3f1feb8b69291"  # campaign 2 (A-7)
+    tid = "d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095"  # campaign 2 (A-7)
     if not (derived / f"nuclear-ion-{tid}.json").is_file():
         pytest.skip(f"the campaign-2 nuclear-ion table {tid[:8]} is not in the cache")
     for proj, e in (("alpha", 100.0), ("carbon12", 200.0), ("oxygen16", 200.0)):

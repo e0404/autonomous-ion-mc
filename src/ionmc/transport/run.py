@@ -132,6 +132,10 @@ one place they are read from: counter fractions ``count / N`` and the energy fra
 reported but has no frozen bound (0047 section 7: counted, not refused)."""
 
 
+CONS5_REPORT_ONLY: tuple[str, ...] = ("partition_lambda_fallback",)
+"""Counters reported by ``counters_summary`` under ``report_only`` with no bound and never a
+violation (decision 0047 A-7(ii): events that used the momentum scale lambda < 1)."""
+
 CONS5_EXACT_ZERO: tuple[str, ...] = ("queue_overflow", "genealogy_overflow")
 """Counters that must be exactly 0 in every LV run (row CONS-5), read with ``CONS5_BOUNDS``."""
 
@@ -147,9 +151,9 @@ def counters_summary(result: Any, n_histories: int) -> dict[str, Any]:
     raw = getattr(result, "raw", result)
     if n_histories <= 0:
         raise ValueError(f"counters_summary needs n_histories > 0, got {n_histories}")
-    keys = (*ION_NUCLEAR_COUNTER_NAMES,)
+    keys = tuple(k for k in ION_NUCLEAR_COUNTER_NAMES if k not in CONS5_REPORT_ONLY)
     if (
-        any(k not in raw.counters for k in keys)
+        any(k not in raw.counters for k in (*keys, *CONS5_REPORT_ONLY))
         or "fragment_above_domain_energy" not in raw.tallies
     ):
         raise ValueError("counters_summary needs the counters of an ion + nuclear run")
@@ -166,6 +170,10 @@ def counters_summary(result: Any, n_histories: int) -> dict[str, Any]:
         "n_histories": n_histories,
         "counts": counts,
         "fractions": fractions,
+        "report_only": {
+            k: {"count": int(raw.counters[k]), "fraction": int(raw.counters[k]) / n_histories}
+            for k in CONS5_REPORT_ONLY
+        },
         "bounds": {**CONS5_BOUNDS, "exact_zero": list(CONS5_EXACT_ZERO)},
         "violations": violations,
         "within_bounds": not violations,

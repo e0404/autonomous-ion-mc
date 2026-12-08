@@ -1072,8 +1072,9 @@ path. The loader accepts builder-3 tables only when explicitly asked (`legacy_bu
 `validate(purpose="verify-sealed")` accepts only the frozen campaign-1 pair (`bethe-ionmc-v2` + table ca653279…) and
 marks it non-runnable; the driver takes `--campaign 1|2`, with campaign 1 accepted only by the manifest, combine and
 ledger-bind verification and refused by shard, prof1 and capprobe. Campaign 2 = `CAMPAIGN2_TABLE_ID`
-2a609c61f9ee7ea6f29baa6a338ae5d41272132847694cfaf5a3f1feb8b69291 (builder 4, 1000 MeV/u grids, qualified Q < 1 at the
-new nodes) + `bethe-ionmc-v3` (spec_sha256 d7c21700…), node rule: the 541 v2 nodes + 61 extension nodes to 1000
+d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095 (A-7(ii) builder-5: builder 4's 1000 MeV/u grids,
+qualified Q < 1 at the new nodes, plus the build-time partition-feasibility exclusion; this supersedes the builder-4
+id 2a609c61f9ee7ea6f29baa6a338ae5d41272132847694cfaf5a3f1feb8b69291) + `bethe-ionmc-v3` (spec_sha256 d7c21700…), node rule: the 541 v2 nodes + 61 extension nodes to 1000
 MeV/u. The floor sweep passes for all ten frozen cases under v3 (minimum LS2 margin 1.55 at C 400 and O 250/300/400;
 ≥ 3.1 elsewhere; alpha 117–158); the mapping pin is unchanged; `CAPABILITIES_SHA256` is re-pinned d3f1e447 →
 d4e4b0c8… (the capability report names v3). The sealed campaign-1 manifest must reproduce byte-identically through
@@ -1112,6 +1113,25 @@ at the clean A-7(i) commit and its outcome is recorded in the next Status entry)
   re-interacting fragment species (synthetic and full table, LV); the fallback fraction is reported.
 - EVT-5′/EVT-7 records are regenerated (the ion_events module is bound). They must still pass. If one fails, the
   FAIL is recorded and the frozen-criteria rule applies.
+
+[2026-12-08, A-7(ii) implementation note (builder-5, table d882c587…; worker log
+telemetry/test-logs/20261208T113139Z-a7-partition)] Implemented rule (a precision of the amendment text; frozen as
+implemented): at every energy node k a channel is excluded from the node CDF (its σ added to the dropped share, recorded
+per node in the sidecar array `partition_excluded_mb`, never redistributed) when the A-6 closure with ALL projectile-frame
+momenta zero is infeasible (K < g_min) at the LOWEST energy the node can be drawn at, grid[max(k − 1, 0)] (a node is also
+drawn as the upper bracket of the interval below it; feasibility is non-decreasing in energy, so λ = 0 is then feasible
+wherever the node is drawn); one infeasible partition candidate of nonzero weight excludes the whole channel (variants
+"all candidates infeasible" / weight share give similar deficits). Runtime: after the 17th failed draw the last draw's
+momenta are scaled by the largest feasible λ ∈ [0, 1) from a fixed 40-step bisection (no extra random numbers; the
+uniform call sequence and the products of 4767 non-fallback events are bitwise identical to the pre-change code,
+`ION_EVENT_BLOCKS` = 290 unchanged); counter `partition_lambda_fallback` (report-only, no bound). Row EVT-8: 0
+`partition_failure` on the grid {10 … 430} MeV/u × {H, O} × {4He, 12C, 16O} on the synthetic (CI) and the full (LV) table.
+Biases to carry into limitations 11–13: (a) the excluded σ fraction reaches 1.0 at 10 MeV/u on H and stays above 1e-3 up
+to about 42 / 55 / 64 MeV/u (4He / 12C / 16O) on H; on O the maximum is 0.36 / 0.62 / 0.33, up to about 22 / 21 / 17
+MeV/u; (b) fallback fractions (full table): 12C+H 0.45 at 50, 0.16 at 75, 0.02 at 100 MeV/u; 16O+H 0.57 at 30, 0.14 at
+100; 12C+O 0.60 at 15–20; mean λ 0.25–0.8; about 0 above 150 MeV/u on H and above 30 MeV/u on O. These are low-E/A
+(last-millimetre) model biases; the dose effect is bounded by the local deposition of those fragments (UNVERIFIED; the
+campaign-2 TD-FULL-N / DIST rows test it). Not a clinical claim.
 
 #### (iii) Generation cap: `generation_cap_overflow` (CONS-5 attribution of 2026-12-08, `validation/plans/v3-009/cons5-attribution.md`)
 

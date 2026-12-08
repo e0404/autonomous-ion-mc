@@ -92,7 +92,10 @@ def test_qual2_sum_identity(mini: Any) -> None:
     eff = a["sigma_r_mb"] - a["dropped_sigma_mb"]
     assert np.all(a["sigma_r_mb"] > 0.0) or np.any(a["sigma_r_mb"] == 0.0)
     assert np.max(np.abs(tot - eff) / np.where(a["sigma_r_mb"] > 0, a["sigma_r_mb"], 1.0)) <= 1e-12
-    assert np.all(a["chan_cdf"][..., -1] == 1.0) and np.all(np.diff(a["chan_cdf"], axis=-1) >= 0)
+    live = a["sigma_eff_mb"] > 0.0  # a fully excluded node (A-7(ii)) is a zero row
+    assert np.all(a["chan_cdf"][..., -1][live] == 1.0) and np.all(
+        np.diff(a["chan_cdf"], axis=-1) >= 0
+    )
 
 
 def test_qual3_exact_z_a_conservation(mini: Any) -> None:
