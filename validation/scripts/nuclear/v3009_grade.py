@@ -225,6 +225,18 @@ def unit_status(s: dict[str, Any], what: str = "unit") -> dict[str, Any]:
                     "nuclear_off": True}  # fmt: skip
         return {"has_counters": False, "within_bounds": False, "violations": ["no_counters"],
                 "nuclear_off": False}  # fmt: skip
+    n_sum = s.get("n")
+    if isinstance(n_sum, bool) or not isinstance(n_sum, int) or c.get("n_histories") != n_sum:
+        raise GradeError(f"{what}: combined n_histories {c.get('n_histories')!r} differs from the "
+                         f"summary's history count n = {n_sum!r}")  # fmt: skip
+    shards = (s.get("counters_summary") or {}).get("per_shard") or []
+    if shards:
+        if sum(sh.get("n_histories", -1) for sh in shards) != n_sum:
+            raise GradeError(f"{what}: per-shard n_histories do not sum to n = {n_sum}")
+        for k in (*COUNT_BOUNDS, *FROZEN_EXACT_ZERO):
+            tot = sum(sh.get("counts", {}).get(k, 0) for sh in shards)
+            if tot != c.get("counts", {}).get(k, 0):
+                raise GradeError(f"{what}: per-shard counts of {k} do not sum to the combined count")
     viol = recompute_violations(c, what)
     return {"has_counters": True, "within_bounds": not viol, "violations": viol,
             "stored_within_bounds": c.get("within_bounds"), "stored_violations": c.get("violations")}  # fmt: skip

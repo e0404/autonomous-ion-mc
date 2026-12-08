@@ -51,11 +51,17 @@ def cons5_ok(n: int) -> dict[str, Any]:
 
 
 def set_count(s: dict[str, Any], key: str, count: int) -> None:
-    """Set a counter and the consistent stored fraction (stored flags are left as they were)."""
-    c = s["counters_summary"]["combined"]
-    c["counts"][key] = count
+    """Set a counter (combined and shard 0, so the shard sums agree) and the consistent stored
+    fractions (stored flags are left as they were)."""
+    cs = s["counters_summary"]
+    for c in (cs["combined"], *cs["per_shard"][:1]):
+        c["counts"][key] = count
+        if key in G.COUNT_BOUNDS:
+            c["fractions"][key] = count / c["n_histories"]
+    for c in cs["per_shard"][1:]:
+        c["counts"][key] = 0
     if key in G.COUNT_BOUNDS:
-        c["fractions"][key] = count / c["n_histories"]
+        cs["combined"]["fractions"][key] = count / cs["combined"]["n_histories"]
 
 
 def violate(s: dict[str, Any], frac: float = 0.0093) -> None:
@@ -87,7 +93,10 @@ def make_pair(case: int, *, s_val: float = 0.5, n: int = 3000, m: float = 0.01) 
         "fluence_per_z_2mm": flu, "survival_primary_zp": [s_val] * nz,
         "lateral_second_moment_mm2_z1_z2_at_0p5_0p95_r80": {"1": [25.0, 25.0], "2": [16.0, 16.0]},
         "sr1": {"M_estimate": m},
-        "counters_summary": {"combined": cons5_ok(n), "per_shard": [cons5_ok(n // 2)] * 2},
+        "counters_summary": {
+            "combined": cons5_ok(n),
+            "per_shard": [cons5_ok(n // 2), cons5_ok(n - n // 2)],
+        },
     }  # fmt: skip
     pf = float(y.max() / y.sum())
     t: dict[str, Any] = {
@@ -356,11 +365,41 @@ def test_cons5_is_recomputed_against_frozen_thresholds_not_trusted() -> None:
     assert G.FROZEN_EXACT_ZERO == ("queue_overflow", "genealogy_overflow")
 
 
+def test_combined_counters_must_match_the_summary_n_and_the_shards() -> None:
+    """Regression: n = 3000 with combined n_histories = 1e6, partition_failure = 100 and a
+    self-consistent stored fraction 1e-4 (inside the bound) must be refused."""
+    s, _ = make_pair(4)
+    c = s["counters_summary"]["combined"]
+    c["n_histories"] = 1_000_000
+    c["counts"]["partition_failure"] = 100
+    c["fractions"]["partition_failure"] = 100 / 1_000_000  # = 1e-4: self-consistent, within bound
+    with pytest.raises(G.GradeError, match=r"n_histories 1000000 differs from the summary's"):
+        G.unit_status(s, "case4")
+    with pytest.raises(G.GradeError, match="differs from the summary's"):
+        G.gate_units({"case4": s})
+    s, _ = make_pair(4)  # shards: n and counts must sum to the combined values
+    s["counters_summary"]["per_shard"][0]["n_histories"] += 1
+    with pytest.raises(G.GradeError, match="per-shard n_histories do not sum"):
+        G.unit_status(s, "case4")
+    s, _ = make_pair(4)
+    s["counters_summary"]["per_shard"][1]["counts"]["queue_overflow"] = 1
+    with pytest.raises(G.GradeError, match="per-shard counts of queue_overflow do not sum"):
+        G.unit_status(s, "case4")
+    s, _ = make_pair(4)
+    s["n"] = 3001
+    with pytest.raises(G.GradeError, match="differs from the summary's"):
+        G.unit_status(s, "case4")
+    s, _ = make_pair(4)
+    s["counters_summary"]["per_shard"] = []  # no per-shard counters: only the n check applies
+    assert G.unit_status(s)["within_bounds"] is True
+
+
 def test_stored_fractions_must_agree_with_counts_and_n_histories() -> None:
     """Regression: partition_failure = 100 with n = 3000 and a stored fraction 0 is caught."""
     s, _ = make_pair(4)
     c = s["counters_summary"]["combined"]
-    c["counts"]["partition_failure"] = 100  # stored fraction stays 0.0
+    set_count(s, "partition_failure", 100)
+    c["fractions"]["partition_failure"] = 0.0  # the stored fraction claims 0
     with pytest.raises(G.GradeError, match=r"stored fraction partition_failure = 0.0 differs from"):
         G.unit_status(s, "case4")
     with pytest.raises(G.GradeError, match="differs from"):
@@ -374,12 +413,12 @@ def test_stored_fractions_must_agree_with_counts_and_n_histories() -> None:
     for bad_n in (0, -5, 3000.0, True, None):
         c["n_histories"] = bad_n
         with pytest.raises(G.GradeError, match="not a positive integer"):
-            G.unit_status(s, "case4")
+            G.recompute_violations(c, "case4")
     c["n_histories"] = 3000
     for bad_count in (-1, 2.5, True, float("nan")):
         c["counts"]["partition_failure"] = bad_count
         with pytest.raises(G.GradeError, match="not a non-negative integer"):
-            G.unit_status(s, "case4")
+            G.recompute_violations(c, "case4")
 
 
 def test_control_rules() -> None:
