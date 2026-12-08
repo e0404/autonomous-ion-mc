@@ -127,9 +127,18 @@ V2_SPECIES = (
     "oxygen14",
     "oxygen15",
 )
-REGISTERED_SOURCE_CLASS = {V2_MODEL_ID: "BetheStoppingSource"}
-REGISTERED_E_MAX_PER_U = {V2_MODEL_ID: dict.fromkeys(V2_SPECIES, 500.0)}
-REGISTERED_MATERIAL_RULE = {V2_MODEL_ID: "any"}
+# [2026-12-xx, V3-009 A-7: bethe-ionmc-v3] the registered model ``bethe-ionmc-v3`` (decision 0047
+# amendment A-7): the v2 numerics and species set on the v3 grid, window 1-1000 MeV per nucleon for
+# every species; a data copy of the registry entry, like V2.  A persisted campaign-1 result (v2,
+# window 500) stays readable.
+V3_MODEL_ID = "bethe-ionmc-v3"
+V3_E_MAX_PER_U = 1000.0
+REGISTERED_SOURCE_CLASS = {V2_MODEL_ID: "BetheStoppingSource", V3_MODEL_ID: "BetheStoppingSource"}
+REGISTERED_E_MAX_PER_U = {
+    V2_MODEL_ID: dict.fromkeys(V2_SPECIES, 500.0),
+    V3_MODEL_ID: dict.fromkeys(V2_SPECIES, V3_E_MAX_PER_U),
+}
+REGISTERED_MATERIAL_RULE = {V2_MODEL_ID: "any", V3_MODEL_ID: "any"}
 
 
 # [2026-12-01, V3-009 S6a fix 2 (REVIEW-98b086d2)] Engine definitions frozen for the 1.2 reader, so

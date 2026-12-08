@@ -35,7 +35,7 @@ def _load() -> Any:
 
 
 W = _load()
-V1, V2 = "bethe-ionmc-v1", "bethe-ionmc-v2"
+V1, V2 = "bethe-ionmc-v1", "bethe-ionmc-v3"  # V2: the ion + nuclear default (A-7: v3)
 
 
 @pytest.fixture(scope="module")

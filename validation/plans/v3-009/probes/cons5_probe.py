@@ -106,7 +106,7 @@ def main() -> None:
                         "mean_draws": draws / n_ev,
                         "above_domain_per_event": sum(above.values()) / n_ev,
                         "above_domain_top": {f"{k[0]},{k[1]}": v for k, v in top_above.items()},
-                        "protons_above_250_per_event": p250 / n_ev,
+                        "protons_250_to_500_per_event": p250 / n_ev,
                         "top_failing_channels": [[repr(k), v] for k, v in failch.most_common(3)],
                     }
                 )

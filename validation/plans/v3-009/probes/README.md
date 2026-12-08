@@ -24,7 +24,7 @@ Inputs common to the table probes: the nuclear-ion table `ca653279b480d108069856
 ## What each probe reports
 
 - **cons5_probe**: per (projectile, target element, E/u): event failure rate, mean draws, above-domain
-  pieces (E/A > 500 MeV/u) per event with the most frequent species, protons above 250 MeV per event
+  pieces (E/A > 500 MeV/u) per event with the most frequent species, protons with 250 < T <= 500 MeV per event (`protons_250_to_500_per_event`; T > 500 MeV is counted as above-domain)
   and the most frequent failing channels.
 - **cons5_chan**: per point: effective cross section (mb), mean charge loss, probability of full
   disintegration (0, 0), mean number of proton pieces and the four most frequent (Z, A) channels.
@@ -40,11 +40,13 @@ Two runs of `cons5_probe.py` and `cons5_chan.py` give byte-identical JSON (fixed
 order).  The JSON outputs are committed together with their sha256, the commit that produced them
 and the log directories as a "Provenance" section of each note.
 
-## Committed outputs (run at code SHA e91fe683, LV mode)
+## Committed outputs (run at code SHA e91fe683, LV mode; `cons5_probe.json` re-run 2026-12-08 as s8r1 after the field rename below)
 
 | output | sha256 | log directory |
 |---|---|---|
-| `out/cons5_probe.json` | `fba91e90841dd32718ef579a4ec2eafd47a60697e8f366247444506e7cd0e4ee` | `/home/wahln/.local/share/ionmc-experiment/experiment-v3/telemetry/test-logs/20261208T040229Z-s8q1` |
+| `out/cons5_probe.json` | `94e502949a6fa3ece3c019821438bfa22a6961802b5edd53464682aa997bfa7b` | `/home/wahln/.local/share/ionmc-experiment/experiment-v3/telemetry/test-logs/20261208T041448Z-s8r1` |
 | `out/cons5_chan.json` | `f0d8b410d6de14be7c6cb245e5c66d8b3c05a23156dc85b4037e114a7b24d969` | `/home/wahln/.local/share/ionmc-experiment/experiment-v3/telemetry/test-logs/20261208T040244Z-s8q2` |
 | `out/a7_stop_check.json` | `84951501f529fc9630d9837f28fef12366db9d8f6864ee367b2048d262a87327` | `/home/wahln/.local/share/ionmc-experiment/experiment-v3/telemetry/test-logs/20261208T040259Z-s8q3` |
 | `out/missed_region_check.json` | `ad807344776ee193590839e0431811607bd66930a38538f3e8332980ba121853` | `/home/wahln/.local/share/ionmc-experiment/experiment-v3/telemetry/test-logs/20261208T040315Z-s8q4` |
+
+**cons5_probe re-run (s8r1; Codex REVIEW-9c6cd54e minor finding):** only a label changed. The JSON field `protons_above_250_per_event` counted 250 < T <= 500 MeV (the above-domain branch takes T > 500 first) and is renamed `protons_250_to_500_per_event`; every number is identical (the diff to the earlier output is the 31 renamed lines). The re-run used the committed `src` of HEAD (the working tree's table loader was being edited concurrently).

@@ -24,9 +24,12 @@ from ionmc.transport.tables import TransportTables
 TABLES_PY = Path(__file__).resolve().parents[2] / "src/ionmc/transport/tables.py"
 
 
+@pytest.mark.parametrize("model", [None, "bethe-ionmc-v3"], ids=["v1", "v3"])
 @pytest.mark.parametrize("proj", [PROTON, ALPHA], ids=lambda p: p.name)
-def test_table_arrays_match_scalar_math_bitwise(proj) -> None:  # type: ignore[no-untyped-def]
-    src = BetheStoppingSource()
+def test_table_arrays_match_scalar_math_bitwise(proj, model) -> None:  # type: ignore[no-untyped-def]
+    from ionmc.physics.stopping_models import resolve  # noqa: PLC0415
+
+    src = BetheStoppingSource() if model is None else resolve(model)  # v3: 602 nodes to 1000 MeV/u
     t = src.table(WATER, proj)
     kw = {} if proj is PROTON else {"projectile": proj}
     tt = TransportTables.from_stopping_tables(
@@ -151,6 +154,7 @@ def test_bethe_source_path_has_no_numpy_transcendentals() -> None:
     )
     fns = (
         st.log_grid,
+        st.log_grid_v3,  # the bethe-ionmc-v3 grid (the v2 nodes + an extension): scalar libm only
         st.kinematics,
         st.density_effect,
         st._shell_c,

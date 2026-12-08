@@ -107,10 +107,11 @@ class StoppingSelection:
 
 def effective_model_id(requested_id: str, projectile: Projectile, ion_nuclear: bool = False) -> str:
     """Effective id: the requested one, except a z = 1 projectile with an LS variant (ROLE-3) and
-    the default id of an ion + nuclear run, which resolves to ``bethe-ionmc-v2`` (0047 section 7,
-    rule ``ion-nuclear-v2-default``)."""
+    the default id of an ion + nuclear run, which resolves to ``bethe-ionmc-v3`` (0047 section 7
+    and amendment A-7, rule ``ion-nuclear-v3-default``; ``bethe-ionmc-v2`` ends at 500 MeV/u and is
+    refused with ion + nuclear)."""
     if ion_nuclear and projectile.z >= 2 and requested_id == DEFAULT_STOPPING_MODEL_ID:
-        return _models.BETHE_V2_ID
+        return _models.BETHE_V3_ID
     if projectile.z == 1 and requested_id in LS_VARIANT_IDS:
         return DEFAULT_STOPPING_MODEL_ID
     return requested_id
@@ -572,7 +573,7 @@ def validate_identity_block(
     use, and names a table of a projectile that was transported (``transported`` overrides the
     block's own ``species_transported``): a pin of a projectile that was not transported is
     rejected (PER-3 negative control); the requested/effective ids agree except the z = 1 LS no-op
-    and the ion + nuclear default resolution ``bethe-ionmc-v1`` -> ``bethe-ionmc-v2`` (admitted only
+    and the ion + nuclear default resolution ``bethe-ionmc-v1`` -> ``bethe-ionmc-v3`` (admitted only
     when a Z >= 2 projectile and a further species it can produce were transported).
     """
     missing = [k for k in BLOCK_KEYS if k not in block]
@@ -595,8 +596,8 @@ def validate_identity_block(
             )
     req, eff = block["model_id_requested"], block["model_id_effective"]
     ls_noop = req in LS_VARIANT_IDS and eff == DEFAULT_STOPPING_MODEL_ID
-    v2_default = req == DEFAULT_STOPPING_MODEL_ID and eff == _models.BETHE_V2_ID
-    if v2_default:  # rule ion-nuclear-v2-default: only for a run that transports fragments
+    v2_default = req == DEFAULT_STOPPING_MODEL_ID and eff == _models.BETHE_V3_ID
+    if v2_default:  # rule ion-nuclear-v3-default: only for a run that transports fragments
         from ionmc.species import REGISTRY, producible  # noqa: PLC0415
 
         v2_default = False

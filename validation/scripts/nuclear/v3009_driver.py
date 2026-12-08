@@ -19,6 +19,7 @@ import cProfile
 import hashlib
 import io
 import json
+import math
 import os
 import pstats
 import subprocess
@@ -52,8 +53,8 @@ HOST_ENV_APPLIED_BEFORE_NUMPY: bool = False
 def _is_host_subcommand(argv: list[str]) -> bool:
     """``shard`` / ``prof1`` (or the hidden ``env-probe shard|prof1``) as the first positionals."""
     tok = [t for t in argv[1:] if not t.startswith("-")]
-    return tok[:1] in (["shard"], ["prof1"]) or tok[:2] in (["env-probe", "shard"],
-                                                            ["env-probe", "prof1"])  # fmt: skip
+    return tok[:1] in (["shard"], ["prof1"], ["capprobe"]) or tok[:2] in (
+        ["env-probe", "shard"], ["env-probe", "prof1"], ["env-probe", "capprobe"])  # fmt: skip
 
 
 def _apply_host_env_early() -> None:
@@ -87,7 +88,15 @@ LEDGER_REL = "validation/results/nuclear/v3-009/seed-ledger.json"
 CACHE = ROOT / ".ionmc-cache"
 BASE = 20900000
 REHEARSAL_BASE = 20905004  # window 20905000-20906999; 20905001-20905003 are the LET-3 fixture
-EVIDENCE_TABLE_ID = "ca653279b480d10806985603705784b31a602298be45d8557dd56238bbc74706"
+CAMPAIGN1_TABLE_ID = "ca653279b480d10806985603705784b31a602298be45d8557dd56238bbc74706"
+CAMPAIGN1_STOPPING_ID = "bethe-ionmc-v2"
+CAMPAIGN2_TABLE_ID = "2a609c61f9ee7ea6f29baa6a338ae5d41272132847694cfaf5a3f1feb8b69291"
+EVIDENCE_TABLE_ID = CAMPAIGN2_TABLE_ID  # the table of NEW runs (campaign 2, bethe-ionmc-v3)
+CAMPAIGN = 2
+"""1 only for the verification of the sealed campaign-1 records (``--campaign 1`` of ``manifest``,
+``combine``, ``summarise``, ``ledger-bind``): the sealed pair (stopping v2, table ca653279) is
+loaded read-only and recomputes the digests (``validate(..., purpose="verify-sealed")``); campaign 1
+can never run (shard / prof1 / capprobe refuse it)."""
 EVIDENCE_PHYSICS_EXTRA: dict[str, Any] = {}
 """The frozen evidence configuration: the host-built table id and NO physics option beyond the
 defaults (serialised as ``{}`` everywhere).  There is no CLI or caller input for either; tests
@@ -226,6 +235,27 @@ def ledger() -> dict[str, Any]:
 
 
 # ----------------------------------------------------------------------------- running a shard
+def _evidence_table() -> str:
+    """The table request of the active campaign (campaign 1 = the sealed id, verification only)."""
+    return CAMPAIGN1_TABLE_ID if CAMPAIGN == 1 else EVIDENCE_TABLE_ID
+
+
+def _require_run_campaign(what: str) -> None:
+    if CAMPAIGN != 2:
+        raise SystemExit(f"{what} refused: campaign 1 is verification-only (sealed records); "
+                         "new runs use --campaign 2")  # fmt: skip
+
+
+def _validate(cfg: Any) -> Any:
+    """``validate`` with the purpose of the active campaign: campaign-1 ion + nuclear entries are
+    the sealed pair (purpose ``verify-sealed``, non-runnable); everything else is a ``run``."""
+    from ionmc.config import validate
+
+    return validate(
+        cfg, purpose="verify-sealed" if CAMPAIGN == 1 and cfg.physics.nuclear else "run"
+    )
+
+
 def build_config(p: dict[str, Any], n: int, n_batches: int, seed: int, table_id: str,
                  physics_extra: dict[str, Any] | None = None) -> Any:  # fmt: skip
     """Water box 10 x 10 x 40 cm (THIN: 2 cm), sigma_lat 3 mm, sigma_E 0.5 %; tallies: dose / LET on
@@ -252,7 +282,10 @@ def build_config(p: dict[str, Any], n: int, n_batches: int, seed: int, table_id:
     if p["nuclear"]:
         tallies += [z_slice_fluence_request(f"fz{z}", "flu", z, sp) for z in range(1, sp.z + 1)]
         tallies += [z_slice_fluence_request(f"lz{z}", "lat", z, sp) for z in (1, 2)]
-    kw: dict[str, Any] = {"nuclear": bool(p["nuclear"]), "stopping_model": "bethe-ionmc-v2",
+    # A-7: ion + nuclear runs use bethe-ionmc-v3 (an explicit v2 is refused); the nuclear-off
+    # controls keep v2 (accepted for nuclear-off ion runs; their tables are bitwise v3's on the v2 domain)
+    model = "bethe-ionmc-v3" if p["nuclear"] and CAMPAIGN == 2 else CAMPAIGN1_STOPPING_ID
+    kw: dict[str, Any] = {"nuclear": bool(p["nuclear"]), "stopping_model": model,
                           "nuclear_table_id": table_id if p["nuclear"] else None,
                           "nuclear_control": p["control"]}  # fmt: skip
     kw.update(physics_extra or {})
@@ -462,8 +495,14 @@ def run_shard(p: dict[str, Any], *, _unplanned_table: str | None = None,
     table and physics are the frozen evidence configuration; the two underscore keywords exist for
     TESTS ONLY (to produce a consistently wrong record that the seal must refuse)."""
     from ionmc.config import validate
+    from ionmc.transport import reference
     from ionmc.transport.run import run_range
 
+    if reference.ION_GENERATION_CAP != FROZEN_GENERATION_CAP:  # the probe cap is capprobe-only
+        raise SystemExit("run_shard refused: the generation cap is not the frozen "
+                         f"{FROZEN_GENERATION_CAP} (the probe override is reachable only "
+                         "through `capprobe`)")  # fmt: skip
+    _require_run_campaign("shard")
     table_id = _unplanned_table or EVIDENCE_TABLE_ID
     physics_extra = dict(
         EVIDENCE_PHYSICS_EXTRA if _unplanned_physics is None else _unplanned_physics
@@ -809,7 +848,7 @@ def combine(loaded: list[tuple[dict[str, Any], Any]], rehearsal: bool = False,
         or not all(isinstance(v, str) and v for v in run_ids.values())
     ):
         raise SystemExit("combine refused: the partials are not bound to signed host runs")
-    if any(r["table_request"] != EVIDENCE_TABLE_ID or r["physics_extra"] != EVIDENCE_PHYSICS_EXTRA
+    if any(r["table_request"] != _evidence_table() or r["physics_extra"] != EVIDENCE_PHYSICS_EXTRA
            or not host_env_ok(r) for r in recs):  # fmt: skip
         raise SystemExit("combine refused: table request / physics options / host environment are "
                          "not the frozen evidence configuration")  # fmt: skip
@@ -834,8 +873,8 @@ def combine(loaded: list[tuple[dict[str, Any], Any]], rehearsal: bool = False,
         raise SystemExit("combine refused: shards differ in channel-plan quanta / k")
     n, b_s, n_sh = recs[0]["n"], recs[0]["plan"]["batches"], len(recs)
     plan = {**recs[0]["plan"], "n": n * n_sh, "batches": b_s * n_sh}
-    eff = validate(build_config(plan, plan["n"], plan["batches"], recs[0]["plan"]["seed"],
-                                EVIDENCE_TABLE_ID, EVIDENCE_PHYSICS_EXTRA))  # fmt: skip
+    eff = _validate(build_config(plan, plan["n"], plan["batches"], recs[0]["plan"]["seed"],
+                                 _evidence_table(), EVIDENCE_PHYSICS_EXTRA))  # fmt: skip
     if _loaded_table_id(eff) != recs[0]["table_id"] or eff_digest(eff) != recs[0]["eff_digest"]:
         raise SystemExit("combine refused: the combined run's table id / effective configuration "
                          "differ from the shards'")  # fmt: skip
@@ -1104,14 +1143,14 @@ def make_manifest(
         key = json.dumps({k: v for k, v in p.items() if k not in ("shard", "seed", "k")},
                          sort_keys=True)  # fmt: skip
         if key not in digests:
-            eff = validate(build_config(p, p["n"], p["batches"], p["seed"], EVIDENCE_TABLE_ID,
-                                        EVIDENCE_PHYSICS_EXTRA))  # fmt: skip
+            eff = _validate(build_config(p, p["n"], p["batches"], p["seed"], _evidence_table(),
+                                         EVIDENCE_PHYSICS_EXTRA))  # fmt: skip
             digests[key] = (eff_digest(eff), _loaded_table_id(eff))
         return digests[key]
 
     def bound(what: str, r: dict[str, Any], p: dict[str, Any]) -> None:
         dg, tid = expect(p)
-        if (r.get("table_request") != EVIDENCE_TABLE_ID
+        if (r.get("table_request") != _evidence_table()
                 or r.get("physics_extra") != EVIDENCE_PHYSICS_EXTRA
                 or not host_env_ok(r)
                 or r.get("eff_digest") != dg or r.get("table_id") != tid):  # fmt: skip
@@ -1197,7 +1236,7 @@ def make_manifest(
         "decision_blob": _git_blob(sha, DECISION_REL),
         "dirty": False,
         "table_id": next(iter(tids)) if tids else None,
-        "table_request": EVIDENCE_TABLE_ID,
+        "table_request": _evidence_table(),
         "seeds": seeds,
         "run_ids": run_ids,
         "host_records": host,
@@ -1217,6 +1256,221 @@ def write_summary(unit: str, rehearsal: bool, generated: Path | None = None,
     return f
 
 
+# ------------------------------------------------------------------------- A-7(iii) cap probe
+FROZEN_GENERATION_CAP = 3
+"""The frozen ``reference.ION_GENERATION_CAP`` of the evidence runs; ``run_shard`` refuses any other
+value."""
+CAP_PROBE = 6
+"""Probe cap: the genealogy limit (``rng/philox.py``: a child of a generation-5 particle is the last
+allowed, ids ``< 32**6 = 2**30``), so every generation <= 6 can be reached; an interaction point
+REACHED at generation 6 is suppressed and counted, never expanded."""
+CAPPROBE_ROW = 13
+CAPPROBE_N = 10_000
+CAPPROBE_SHARD_SEED_OFFSET = 50  # shard s of case index k: seed row 13, k + 50 s
+CAPPROBE_CHOICES = (4, 5, 6)
+CAPPROBE_BOUND = 5e-4
+CAPPROBE_CASES: tuple[tuple[int, str, float, bool], ...] = (
+    *((c, ion, e, c >= 11) for c, (ion, e) in CASES.items()),
+    (16, "He", 150.0, False), (17, "C", 250.0, False), (18, "O", 200.0, False),
+    (19, "He", 150.0, True), (20, "C", 250.0, True), (21, "O", 200.0, True),
+)  # fmt: skip
+"""Every frozen case 1-13 and the blind cases 16-21 (19-21 on the 2 cm slab), k = list index."""
+CAPPROBE_LEDGER_REL = "validation/results/nuclear/v3-009/cap-probe-ledger.json"
+CAPPROBE_SUMMARY_REL = "validation/results/nuclear/v3-009/cap-probe.json"
+_CAPPROBE_ACTIVE = False
+
+
+def capprobe_dir() -> Path:
+    return generated_dir() / "v3009" / "capprobe"
+
+
+def capprobe_plan() -> list[dict[str, Any]]:
+    """Per case: ``case``, ``k``, ``seed`` = 20901300 + k (row 13), ion, E/u, thin, n, 5 batches."""
+    return [{"unit": f"case{c}", "case": c, "shard": 0, "r": CAPPROBE_ROW, "k": k,
+             "seed": evidence_seed(CAPPROBE_ROW, k), "n": CAPPROBE_N, "batches": 5, "ion": ion,
+             "e_per_u": e, "control": "none", "nuclear": True, "thin": thin}
+            for k, (c, ion, e, thin) in enumerate(CAPPROBE_CASES)]  # fmt: skip
+
+
+def capprobe_ledger() -> dict[str, Any]:
+    """The probe's own ledger (not the evidence ledger): a planned seed per case (shard 0) and a
+    contingent second shard seed ``k + 50`` per case (used only if one shard exceeds 3600 s)."""
+    entries = []
+    for p in capprobe_plan():
+        entries.append({"seed": p["seed"], "r": p["r"], "k": p["k"], "unit": p["unit"], "shard": 0,
+                        "purpose": "A-7(iii) cap probe (non-evidence)", "status": "planned",
+                        "run_id": None})  # fmt: skip
+        entries.append({"seed": evidence_seed(CAPPROBE_ROW, p["k"] + CAPPROBE_SHARD_SEED_OFFSET),
+                        "r": p["r"], "k": p["k"] + CAPPROBE_SHARD_SEED_OFFSET, "unit": p["unit"],
+                        "shard": 1, "purpose": "A-7(iii) cap probe (non-evidence), contingent "
+                        "second shard", "status": "planned-contingent", "run_id": None})  # fmt: skip
+    return {"schema": 1, "family": "frag9", "base": BASE, "row": CAPPROBE_ROW, "entries": entries}
+
+
+class GenerationProbe:
+    """Per-history maximum generation at which an interaction point was REACHED (suppressed or
+    not), and the reached counts per generation."""
+
+    def __init__(self, cap: int) -> None:
+        self.gmax: dict[int, int] = {}
+        self.per_gen = [0] * (cap + 1)
+
+    def reached(self, h: int, gen: int) -> None:
+        self.per_gen[gen] += 1
+        if gen > self.gmax.get(h, -1):
+            self.gmax[h] = gen
+
+
+def histogram(gmax: dict[int, int], n: int, cap: int) -> dict[str, int]:
+    """Histories per g_max: key ``-1`` = no interaction point reached, ``0..cap``."""
+    out = {str(g): 0 for g in range(-1, cap + 1)}
+    out["-1"] = n - len(gmax)
+    for g in gmax.values():
+        out[str(g)] += 1
+    return out
+
+
+def ge_counts(hist: dict[str, int], cap: int) -> dict[str, int]:
+    """Histories with g_max >= c for c = 3..cap."""
+    return {str(c): sum(v for g, v in hist.items() if int(g) >= c) for c in range(3, cap + 1)}
+
+
+class forced_chain_probe:  # noqa: N801  (a context manager used like a function)
+    """DIAGNOSTIC-ONLY: ``reference.ION_GENERATION_CAP`` = ``CAP_PROBE`` and a wrapper of
+    ``_Reference._candidate`` that records the generation of every REACHED interaction point
+    (accepted candidate: event done, partition failure, or suppressed by the cap).  Entered only
+    inside ``capprobe`` (refused otherwise); restores everything on exit."""
+
+    def __enter__(self) -> GenerationProbe:
+        if not _CAPPROBE_ACTIVE:
+            raise SystemExit(
+                "the generation-cap probe override is reachable only through `capprobe`"
+            )
+        from ionmc.transport import reference
+
+        self._ref: Any = reference
+        self._orig_cap = self._ref.ION_GENERATION_CAP
+        self._orig = reference._Reference._candidate
+        probe = GenerationProbe(CAP_PROBE)
+        orig = self._orig
+
+        def candidate(slf: Any, h: int, *args: Any) -> Any:
+            c = slf.counters
+            ov, pf, mv = (c["generation_cap_overflow"], c["partition_failure"],
+                          c["majorant_violation"])  # fmt: skip
+            out = orig(slf, h, *args)
+            if (c["generation_cap_overflow"] != ov or c["partition_failure"] != pf
+                    or (out[2] and c["majorant_violation"] == mv)):  # fmt: skip
+                probe.reached(h, slf.generation)
+            return out
+
+        setattr(self._ref, "ION_GENERATION_CAP", CAP_PROBE)
+        reference._Reference._candidate = candidate  # type: ignore[method-assign,assignment]
+        return probe
+
+    def __exit__(self, *exc: object) -> None:
+        setattr(self._ref, "ION_GENERATION_CAP", self._orig_cap)
+        self._ref._Reference._candidate = self._orig
+
+
+def run_capprobe(p: dict[str, Any], out_dir: Path | None = None) -> Path:
+    """Run one probe shard of plan entry ``p`` (cap ``CAP_PROBE``) and write its JSON record."""
+    global _CAPPROBE_ACTIVE
+    from ionmc.config import validate
+    from ionmc.transport.run import run_range
+
+    _require_run_campaign("capprobe")
+    cfg = build_config(
+        p, p["n"], p["batches"], p["seed"], EVIDENCE_TABLE_ID, EVIDENCE_PHYSICS_EXTRA
+    )
+    eff = validate(cfg)
+    _CAPPROBE_ACTIVE = True
+    try:
+        with forced_chain_probe() as probe:
+            t0 = time.perf_counter()
+            run_range(eff, 0, p["n"])
+            wall = time.perf_counter() - t0
+    finally:
+        _CAPPROBE_ACTIVE = False
+    hist = histogram(probe.gmax, p["n"], CAP_PROBE)
+    rec = {
+        "schema": 1, "kind": "cap-probe", "plan": p, "case": p["case"], "n": p["n"],
+        "seed": p["seed"], "cap_probe": CAP_PROBE, "g_max_histogram": hist,
+        "ge_counts": ge_counts(hist, CAP_PROBE), "reached_per_generation": probe.per_gen,
+        "code_sha": git_state()[0], "dirty": git_state()[1], "table_request": EVIDENCE_TABLE_ID,
+        "table_id": _loaded_table_id(eff),
+        "stopping_model": str(cfg.physics.stopping_model), "wall_s": wall,
+        "hist_per_s": p["n"] / wall, "host_env": observed_host_env(),
+    }  # fmt: skip
+    d = out_dir or capprobe_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    f = d / (f"case{p['case']}.json" if p["shard"] == 0 else f"case{p['case']}-s{p['shard']}.json")
+    f.write_text(json.dumps(rec, indent=1) + "\n", encoding="utf-8")
+    return f
+
+
+def binom_upper(k: int, n: int, conf: float = 0.95) -> float:
+    """One-sided exact (Clopper-Pearson) upper bound p_u: P(X <= k | n, p_u) = 1 - conf."""
+    if k >= n:
+        return 1.0
+
+    def cdf(p: float) -> float:
+        lp, lq = math.log(p), math.log1p(-p)
+        return sum(math.exp(math.lgamma(n + 1) - math.lgamma(i + 1) - math.lgamma(n - i + 1)
+                            + i * lp + (n - i) * lq) for i in range(k + 1))  # fmt: skip
+
+    lo, hi = k / n, 1.0 - 1e-15
+    for _ in range(100):
+        mid = 0.5 * (lo + hi)
+        lo, hi = (mid, hi) if cdf(mid) > 1.0 - conf else (lo, mid)
+    return hi
+
+
+def capprobe_choice(cases: dict[str, tuple[int, dict[str, int]]]) -> dict[str, Any]:
+    """The frozen choice rule: N_cap = the smallest c in {4, 5, 6} with overflow(c) = k_c / n <=
+    5e-4 at EVERY case (point estimate; the one-sided 95 % binomial upper bound is reported too);
+    none -> ``stop`` True (a criterion/model question; the cap is NOT chosen)."""
+    table: dict[str, Any] = {}
+    for c in (3, *CAPPROBE_CHOICES):
+        per = {}
+        for name, (n, ge) in sorted(cases.items()):
+            k = ge[str(c)]
+            per[name] = {"n": n, "k": k, "overflow": k / n, "upper95": binom_upper(k, n)}
+        worst = max(per.values(), key=lambda v: v["overflow"])
+        table[str(c)] = {"cases": per, "max_overflow": worst["overflow"],
+                         "max_upper95": max(v["upper95"] for v in per.values()),
+                         "meets_bound": all(v["overflow"] <= CAPPROBE_BOUND for v in per.values())}  # fmt: skip
+    chosen = next((c for c in CAPPROBE_CHOICES if table[str(c)]["meets_bound"]), None)
+    return {"bound": CAPPROBE_BOUND, "candidates": list(CAPPROBE_CHOICES), "n_cap": chosen,
+            "stop": chosen is None, "by_cap": table}  # fmt: skip
+
+
+def capprobe_summary(src: Path | None = None) -> dict[str, Any]:
+    """Aggregate the per-case probe records (shards summed) into the choice-rule document."""
+    d = src or capprobe_dir()
+    agg: dict[str, tuple[int, dict[str, int]]] = {}
+    meta: dict[str, Any] = {}
+    for c, *_ in CAPPROBE_CASES:
+        files = sorted(d.glob(f"case{c}.json")) + sorted(d.glob(f"case{c}-s*.json"))
+        if not files:
+            raise SystemExit(f"capprobe-summary refused: no record for case{c} in {d}")
+        recs = [json.loads(f.read_text()) for f in files]
+        n = sum(r["n"] for r in recs)
+        if n < CAPPROBE_N or any(r["cap_probe"] != CAP_PROBE for r in recs):
+            raise SystemExit(f"capprobe-summary refused: case{c} has n = {n} or a wrong cap")
+        agg[f"case{c}"] = (
+            n,
+            {k: sum(r["ge_counts"][k] for r in recs) for k in recs[0]["ge_counts"]},
+        )
+        meta[f"case{c}"] = {"seeds": [r["seed"] for r in recs], "wall_s": [r["wall_s"] for r in recs],
+                            "code_sha": sorted({r["code_sha"] for r in recs}),
+                            "dirty": any(r["dirty"] for r in recs),
+                            "table_id": sorted({str(r["table_id"]) for r in recs}),
+                            "stopping_model": sorted({r["stopping_model"] for r in recs})}  # fmt: skip
+    return {"schema": 1, "kind": "cap-probe-summary", "cap_probe": CAP_PROBE,
+            **capprobe_choice(agg), "provenance": meta}  # fmt: skip
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="v3009_driver")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -1225,6 +1479,7 @@ def main(argv: list[str]) -> int:
     sub.add_parser("rehearsal-plan")
     lb = sub.add_parser("ledger-bind")
     lb.add_argument("--rehearsal", action="store_true")
+    lb.add_argument("--campaign", type=int, choices=[1, 2], default=2)
     lb.add_argument("--generated", type=Path, default=None)
     lb.add_argument("--host-records", type=Path, default=None)
     probe = sub.add_parser("env-probe", help=argparse.SUPPRESS)
@@ -1235,11 +1490,22 @@ def main(argv: list[str]) -> int:
         s.add_argument("--shard", type=int, default=0)
         s.add_argument("--n", type=int)
         s.add_argument("--rehearsal", action="store_true")
+        s.add_argument("--campaign", type=int, choices=[1, 2], default=2)
         if name in ("combine", "summarise"):
             s.add_argument("--generated", type=Path, default=None)
             s.add_argument("--host-records", type=Path, default=None)
+    cp = sub.add_parser(
+        "capprobe", help="A-7(iii) forced-chain generation-cap probe (non-evidence)"
+    )
+    cp.add_argument("--case", type=int, required=True, choices=[c[0] for c in CAPPROBE_CASES])
+    cp.add_argument("--shard", type=int, default=0, choices=[0, 1])
+    cp.add_argument("--n", type=int, default=CAPPROBE_N)
+    cp.add_argument("--campaign", type=int, choices=[1, 2], default=2)
+    sub.add_parser("capprobe-ledger")
+    sub.add_parser("capprobe-summary")
     mf = sub.add_parser("manifest")
     mf.add_argument("--rehearsal", action="store_true")
+    mf.add_argument("--campaign", type=int, choices=[1, 2], default=2)
     mf.add_argument("--generated", type=Path, default=None)
     mf.add_argument("--host-records", type=Path, default=None)
     pj = sub.add_parser("project")
@@ -1250,7 +1516,12 @@ def main(argv: list[str]) -> int:
     if src in sys.path:
         sys.path.remove(src)
     sys.path.insert(0, src)
-    if a.cmd in ("shard", "prof1"):
+    global CAMPAIGN
+    CAMPAIGN = int(getattr(a, "campaign", 2))
+    if a.cmd in ("shard", "prof1", "capprobe"):
+        _require_run_campaign(
+            a.cmd
+        )  # campaign 1 is verification-only (manifest/combine/ledger-bind)
         apply_host_env()
     if a.cmd == "env-probe":
         print(json.dumps({"host_env_before_numpy": HOST_ENV_APPLIED_BEFORE_NUMPY,
@@ -1272,6 +1543,21 @@ def main(argv: list[str]) -> int:
                 json.dumps(sm, indent=1, default=float) + "\n"
             )
             print(out_dir / f"summary-{u}.json")
+    elif a.cmd == "capprobe":
+        p = next(q for q in capprobe_plan() if q["case"] == a.case)
+        p = {**p, "n": a.n, "shard": a.shard,
+             "seed": p["seed"] + CAPPROBE_SHARD_SEED_OFFSET * a.shard}  # fmt: skip
+        print(run_capprobe(p))
+    elif a.cmd == "capprobe-ledger":
+        (ROOT / CAPPROBE_LEDGER_REL).write_text(json.dumps(capprobe_ledger(), indent=1) + "\n")
+        print(ROOT / CAPPROBE_LEDGER_REL)
+    elif a.cmd == "capprobe-summary":
+        doc = capprobe_summary()
+        (ROOT / CAPPROBE_SUMMARY_REL).write_text(json.dumps(doc, indent=1) + "\n")
+        print(ROOT / CAPPROBE_SUMMARY_REL)
+        if doc["stop"]:
+            print("STOP: no cap in {4, 5, 6} meets the bound at every case")
+            return 3
     elif a.cmd == "plan":
         print(json.dumps({"evidence": shard_plan(), "rehearsal": rehearsal_plan()}, indent=1))
     elif a.cmd == "ledger":

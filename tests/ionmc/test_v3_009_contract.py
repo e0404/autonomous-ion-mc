@@ -106,13 +106,16 @@ def test_cap6_tallies_and_declared_matrix() -> None:
     from ionmc.species import species_by_name
 
     c12 = species_by_name("carbon12").projectile
-    v2 = "bethe-ionmc-v2"
-    assert contract.source_window_total_mev(c12, v2, True) == contract.source_window_total_mev(
-        c12, v2
+    v3 = "bethe-ionmc-v3"
+    assert contract.source_window_total_mev(c12, v3, True) == contract.source_window_total_mev(
+        c12, v3
     )
     assert contract.source_window_total_mev(
         c12, "bethe-ionmc-v1", True
-    ) == contract.source_window_total_mev(c12, v2)
+    ) == contract.source_window_total_mev(c12, v3)
+    # CAP-4 (A-7): an explicit v2 with ion + nuclear is refused whatever the energy
+    assert contract.source_window_total_mev(c12, "bethe-ionmc-v2", True) is None
+    assert contract.source_window_total_mev(c12, "bethe-ionmc-v2") is not None  # nuclear off
     assert contract.source_window_total_mev(c12, "bethe-ionmc-v1+ls-eff", True) is None
     assert (
         contract.run_combination_status("python", "float64", True, False, False, 1, c12)[0]
@@ -142,7 +145,7 @@ def test_cap1_full_matrix_declared_equals_enforced() -> None:
     ions = tuple(species_by_name(n).projectile for n in ("alpha", "carbon12", "oxygen16"))
     matrix = contract.Matrix(
         species=ions,
-        models=(*contract.Matrix.models, "bethe-ionmc-v2"),
+        models=(*contract.Matrix.models, "bethe-ionmc-v2", "bethe-ionmc-v3"),
         nuclear_table_id=W.TABLE_ID,
         tallies=("none", "dose", "let", "let-lookup", "full"),
         sources=("pencil", "beamlets"),
@@ -169,7 +172,7 @@ def test_cap1_full_matrix_declared_equals_enforced() -> None:
     # [2026-12-02, V3-009 S6b] the expectation is derived: a LET/lookup pencil cell is OK or hits
     # the LS/LS2/FE quantum floor (rule "let-quantum-floor", the function validate uses)
     ll = [o for o in nuc if o.source == "pencil" and o.tallies in ("let", "let-lookup")
-          and o.backend == "python" and o.model in ("bethe-ionmc-v1", "bethe-ionmc-v2")
+          and o.backend == "python" and o.model in ("bethe-ionmc-v1", "bethe-ionmc-v3")
           and not o.influence and (o.declared != contract.UNSUPPORTED
                                    or o.rule == "let-quantum-floor")]  # fmt: skip
     assert ll and all(o.rule in ("supported", "let-quantum-floor") for o in ll)
@@ -178,7 +181,9 @@ def test_cap1_full_matrix_declared_equals_enforced() -> None:
     assert all(o.source == "beamlets" for o in ok if o.influence)
     assert any(o.influence for o in ok)
     assert {o.source for o in ok} == {"pencil", "beamlets"}
-    assert {o.model for o in ok} == {"bethe-ionmc-v1", "bethe-ionmc-v2"}  # default derives to v2
+    # the default derives to v3; an explicit v2 with ion + nuclear is refused (CAP-4, A-7)
+    assert {o.model for o in ok} == {"bethe-ionmc-v1", "bethe-ionmc-v3"}
+    assert all(o.declared != contract.OK for o in nuc if o.model == "bethe-ionmc-v2")
     assert all(o.actual == contract.OK for o in ok if o.verdict == "agree")
     # per dimension, on the ion + nuclear cells
     assert {o.backend for o in nuc} == set(cfg.BACKENDS) and "warp-cuda" in cfg.BACKENDS
@@ -209,7 +214,7 @@ def test_cap1_full_matrix_declared_equals_enforced() -> None:
         o
         for o in nuc
         if o.backend == "python" and o.tallies == "full" and not o.influence
-        and o.model not in W_LS
+        and o.model not in W_LS and o.model != "bethe-ionmc-v2"  # v2: refused first (CAP-4, A-7)
     ]  # fmt: skip
     assert {o.tallies for o in tal} == {"full"}
     assert all(o.declared == contract.UNSUPPORTED for o in tal)
@@ -320,7 +325,7 @@ def test_capability_ion_nuclear_block_equals_the_enforced_setup(proj: str) -> No
     assert (
         eff.requested.physics.selection.requested_id
         == blk["stopping_model_required"]
-        == "bethe-ionmc-v2"
+        == "bethe-ionmc-v3"
     )
     assert blk["generation_cap"] == ION_GENERATION_CAP
     assert blk["max_particles_per_history"] == MAX_PARTICLES

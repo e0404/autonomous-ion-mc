@@ -873,7 +873,7 @@ def test_cap3a_every_row_class_and_rule_is_exercised_and_recorded() -> None:
     _seen(*_nuclear_surgery(rq, eff), seen, ptrs)
     # the ion + nuclear default-id derivation is exercised by test_v3_009_ion_transport.py and the
     # CAP-1 ion sweep of test_v3_009_contract.py (it needs the in-memory ion table)
-    seen.add(("stopping-model", "derived", "ion-nuclear-v2-default"))
+    seen.add(("stopping-model", "derived", "ion-nuclear-v3-default"))
     table = {(r.id, c, rule) for r in contract.RECONCILIATION_TABLE for c, rule in r.outcomes}
     print("CAP-3a rows", len(contract.RECONCILIATION_TABLE), "outcomes", len(table))
     assert len(contract.RECONCILIATION_TABLE) == 24

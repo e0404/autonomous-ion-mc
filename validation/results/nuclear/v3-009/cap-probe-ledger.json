@@ -1,0 +1,388 @@
+{
+ "schema": 1,
+ "family": "frag9",
+ "base": 20900000,
+ "row": 13,
+ "entries": [
+  {
+   "seed": 20901300,
+   "r": 13,
+   "k": 0,
+   "unit": "case1",
+   "shard": 0,
+   "purpose": "A-7(iii) cap probe (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20901350,
+   "r": 13,
+   "k": 50,
+   "unit": "case1",
+   "shard": 1,
+   "purpose": "A-7(iii) cap probe (non-evidence), contingent second shard",
+   "status": "planned-contingent",
+   "run_id": null
+  },
+  {
+   "seed": 20901301,
+   "r": 13,
+   "k": 1,
+   "unit": "case2",
+   "shard": 0,
+   "purpose": "A-7(iii) cap probe (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20901351,
+   "r": 13,
+   "k": 51,
+   "unit": "case2",
+   "shard": 1,
+   "purpose": "A-7(iii) cap probe (non-evidence), contingent second shard",
+   "status": "planned-contingent",
+   "run_id": null
+  },
+  {
+   "seed": 20901302,
+   "r": 13,
+   "k": 2,
+   "unit": "case3",
+   "shard": 0,
+   "purpose": "A-7(iii) cap probe (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20901352,
+   "r": 13,
+   "k": 52,
+   "unit": "case3",
+   "shard": 1,
+   "purpose": "A-7(iii) cap probe (non-evidence), contingent second shard",
+   "status": "planned-contingent",
+   "run_id": null
+  },
+  {
+   "seed": 20901303,
+   "r": 13,
+   "k": 3,
+   "unit": "case4",
+   "shard": 0,
+   "purpose": "A-7(iii) cap probe (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20901353,
+   "r": 13,
+   "k": 53,
+   "unit": "case4",
+   "shard": 1,
+   "purpose": "A-7(iii) cap probe (non-evidence), contingent second shard",
+   "status": "planned-contingent",
+   "run_id": null
+  },
+  {
+   "seed": 20901304,
+   "r": 13,
+   "k": 4,
+   "unit": "case5",
+   "shard": 0,
+   "purpose": "A-7(iii) cap probe (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20901354,
+   "r": 13,
+   "k": 54,
+   "unit": "case5",
+   "shard": 1,
+   "purpose": "A-7(iii) cap probe (non-evidence), contingent second shard",
+   "status": "planned-contingent",
+   "run_id": null
+  },
+  {
+   "seed": 20901305,
+   "r": 13,
+   "k": 5,
+   "unit": "case6",
+   "shard": 0,
+   "purpose": "A-7(iii) cap probe (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20901355,
+   "r": 13,
+   "k": 55,
+   "unit": "case6",
+   "shard": 1,
+   "purpose": "A-7(iii) cap probe (non-evidence), contingent second shard",
+   "status": "planned-contingent",
+   "run_id": null
+  },
+  {
+   "seed": 20901306,
+   "r": 13,
+   "k": 6,
+   "unit": "case7",
+   "shard": 0,
+   "purpose": "A-7(iii) cap probe (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20901356,
+   "r": 13,
+   "k": 56,
+   "unit": "case7",
+   "shard": 1,
+   "purpose": "A-7(iii) cap probe (non-evidence), contingent second shard",
+   "status": "planned-contingent",
+   "run_id": null
+  },
+  {
+   "seed": 20901307,
+   "r": 13,
+   "k": 7,
+   "unit": "case8",
+   "shard": 0,
+   "purpose": "A-7(iii) cap probe (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20901357,
+   "r": 13,
+   "k": 57,
+   "unit": "case8",
+   "shard": 1,
+   "purpose": "A-7(iii) cap probe (non-evidence), contingent second shard",
+   "status": "planned-contingent",
+   "run_id": null
+  },
+  {
+   "seed": 20901308,
+   "r": 13,
+   "k": 8,
+   "unit": "case9",
+   "shard": 0,
+   "purpose": "A-7(iii) cap probe (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20901358,
+   "r": 13,
+   "k": 58,
+   "unit": "case9",
+   "shard": 1,
+   "purpose": "A-7(iii) cap probe (non-evidence), contingent second shard",
+   "status": "planned-contingent",
+   "run_id": null
+  },
+  {
+   "seed": 20901309,
+   "r": 13,
+   "k": 9,
+   "unit": "case10",
+   "shard": 0,
+   "purpose": "A-7(iii) cap probe (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20901359,
+   "r": 13,
+   "k": 59,
+   "unit": "case10",
+   "shard": 1,
+   "purpose": "A-7(iii) cap probe (non-evidence), contingent second shard",
+   "status": "planned-contingent",
+   "run_id": null
+  },
+  {
+   "seed": 20901310,
+   "r": 13,
+   "k": 10,
+   "unit": "case11",
+   "shard": 0,
+   "purpose": "A-7(iii) cap probe (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20901360,
+   "r": 13,
+   "k": 60,
+   "unit": "case11",
+   "shard": 1,
+   "purpose": "A-7(iii) cap probe (non-evidence), contingent second shard",
+   "status": "planned-contingent",
+   "run_id": null
+  },
+  {
+   "seed": 20901311,
+   "r": 13,
+   "k": 11,
+   "unit": "case12",
+   "shard": 0,
+   "purpose": "A-7(iii) cap probe (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20901361,
+   "r": 13,
+   "k": 61,
+   "unit": "case12",
+   "shard": 1,
+   "purpose": "A-7(iii) cap probe (non-evidence), contingent second shard",
+   "status": "planned-contingent",
+   "run_id": null
+  },
+  {
+   "seed": 20901312,
+   "r": 13,
+   "k": 12,
+   "unit": "case13",
+   "shard": 0,
+   "purpose": "A-7(iii) cap probe (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20901362,
+   "r": 13,
+   "k": 62,
+   "unit": "case13",
+   "shard": 1,
+   "purpose": "A-7(iii) cap probe (non-evidence), contingent second shard",
+   "status": "planned-contingent",
+   "run_id": null
+  },
+  {
+   "seed": 20901313,
+   "r": 13,
+   "k": 13,
+   "unit": "case16",
+   "shard": 0,
+   "purpose": "A-7(iii) cap probe (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20901363,
+   "r": 13,
+   "k": 63,
+   "unit": "case16",
+   "shard": 1,
+   "purpose": "A-7(iii) cap probe (non-evidence), contingent second shard",
+   "status": "planned-contingent",
+   "run_id": null
+  },
+  {
+   "seed": 20901314,
+   "r": 13,
+   "k": 14,
+   "unit": "case17",
+   "shard": 0,
+   "purpose": "A-7(iii) cap probe (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20901364,
+   "r": 13,
+   "k": 64,
+   "unit": "case17",
+   "shard": 1,
+   "purpose": "A-7(iii) cap probe (non-evidence), contingent second shard",
+   "status": "planned-contingent",
+   "run_id": null
+  },
+  {
+   "seed": 20901315,
+   "r": 13,
+   "k": 15,
+   "unit": "case18",
+   "shard": 0,
+   "purpose": "A-7(iii) cap probe (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20901365,
+   "r": 13,
+   "k": 65,
+   "unit": "case18",
+   "shard": 1,
+   "purpose": "A-7(iii) cap probe (non-evidence), contingent second shard",
+   "status": "planned-contingent",
+   "run_id": null
+  },
+  {
+   "seed": 20901316,
+   "r": 13,
+   "k": 16,
+   "unit": "case19",
+   "shard": 0,
+   "purpose": "A-7(iii) cap probe (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20901366,
+   "r": 13,
+   "k": 66,
+   "unit": "case19",
+   "shard": 1,
+   "purpose": "A-7(iii) cap probe (non-evidence), contingent second shard",
+   "status": "planned-contingent",
+   "run_id": null
+  },
+  {
+   "seed": 20901317,
+   "r": 13,
+   "k": 17,
+   "unit": "case20",
+   "shard": 0,
+   "purpose": "A-7(iii) cap probe (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20901367,
+   "r": 13,
+   "k": 67,
+   "unit": "case20",
+   "shard": 1,
+   "purpose": "A-7(iii) cap probe (non-evidence), contingent second shard",
+   "status": "planned-contingent",
+   "run_id": null
+  },
+  {
+   "seed": 20901318,
+   "r": 13,
+   "k": 18,
+   "unit": "case21",
+   "shard": 0,
+   "purpose": "A-7(iii) cap probe (non-evidence)",
+   "status": "planned",
+   "run_id": null
+  },
+  {
+   "seed": 20901368,
+   "r": 13,
+   "k": 68,
+   "unit": "case21",
+   "shard": 1,
+   "purpose": "A-7(iii) cap probe (non-evidence), contingent second shard",
+   "status": "planned-contingent",
+   "run_id": null
+  }
+ ]
+}

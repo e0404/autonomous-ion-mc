@@ -1503,5 +1503,18 @@ Interpretation (recorded, no tuning): the frozen σ0 = 94.6 MeV/c (FRAGM 300 MeV
   21–34; the blind cases 16–21 in §B; limitation 20 and the QUAL-6 attribution note); A-7 is frozen when the cap
   probe record enters the cap value. Process rule (prospective): every rehearsal and evidence Status entry states the
   CONS-5 outcome of every unit.
+- 2026-12-08 (A-7(i) implementation note): With the builder-4 table format and the CAP-4 refusal of v2 + nuclear,
+  the sealed campaign-1 manifest can no longer be re-verified through the "run" contract. Decision: a VERIFICATION-ONLY
+  path. The loader accepts builder-3 tables only when explicitly asked (`legacy_builders`); the contract's
+  `validate(purpose="verify-sealed")` accepts only the frozen campaign-1 pair (`bethe-ionmc-v2` + table ca653279…) and
+  marks it non-runnable; the driver takes `--campaign 1|2`, with campaign 1 accepted only by the manifest, combine and
+  ledger-bind verification and refused by shard, prof1 and capprobe. Campaign 2 = `CAMPAIGN2_TABLE_ID`
+  2a609c61f9ee7ea6f29baa6a338ae5d41272132847694cfaf5a3f1feb8b69291 (builder 4, 1000 MeV/u grids, qualified Q < 1 at the
+  new nodes) + `bethe-ionmc-v3` (spec_sha256 d7c21700…), node rule: the 541 v2 nodes + 61 extension nodes to 1000
+  MeV/u. The floor sweep passes for all ten frozen cases under v3 (minimum LS2 margin 1.55 at C 400 and O 250/300/400;
+  ≥ 3.1 elsewhere; alpha 117–158); the mapping pin is unchanged; `CAPABILITIES_SHA256` is re-pinned d3f1e447 →
+  d4e4b0c8… (the capability report names v3). The sealed campaign-1 manifest must reproduce byte-identically through
+  the verification path (PENDING CONFIRMATION: `manifest --campaign 1` refuses a dirty tree, so the check runs
+  at the clean A-7(i) commit and its outcome is recorded in the next Status entry).
 
 Not a clinical claim.

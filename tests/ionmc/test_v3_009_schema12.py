@@ -296,6 +296,23 @@ def test_frozen12_v2_entries_equal_the_registry() -> None:
     assert len(spec_sha256(spec)) == 64
 
 
+def test_frozen12_v3_entries_equal_the_registry() -> None:
+    """The data copy of ``bethe-ionmc-v3`` (A-7) cannot drift from the registry."""
+    from ionmc.physics.stopping_models import STOPPING_MODELS, spec_sha256
+
+    spec = STOPPING_MODELS[frozen12.V3_MODEL_ID]
+    assert spec.model_id == frozen12.V3_MODEL_ID and spec.version == "3"
+    assert set(spec.domain.species) == set(frozen12.V2_SPECIES)  # the v2 species set
+    assert dict(spec.domain.e_max_per_u) == frozen12.REGISTERED_E_MAX_PER_U[frozen12.V3_MODEL_ID]
+    assert set(spec.domain.e_max_per_u.values()) == {1000.0} == {frozen12.V3_E_MAX_PER_U}
+    assert float(min(spec.domain.e_min_per_u.values())) == 1.0
+    assert frozen12.REGISTERED_SOURCE_CLASS[frozen12.V3_MODEL_ID] == "BetheStoppingSource"
+    assert frozen12.REGISTERED_MATERIAL_RULE[frozen12.V3_MODEL_ID] == "any"
+    assert spec.domain.material_rule.startswith("any ") and len(spec_sha256(spec)) == 64
+    # v2 stays readable: its window is still 500
+    assert set(frozen12.REGISTERED_E_MAX_PER_U[frozen12.V2_MODEL_ID].values()) == {500.0}
+
+
 def test_species_slice_memory_budget(patched: Any) -> None:
     """The pencil accumulator budget counts the composite plus the 16 species planes."""
     from ionmc import config as cfg

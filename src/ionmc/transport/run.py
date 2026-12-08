@@ -73,6 +73,8 @@ def run_range(
 ) -> PartialTransport:
     """Transport histories ``[h0, h1)`` in this process on the backend of ``eff``; ``cache`` holds
     the Warp device context across runs of one ``Simulation``."""
+    if not eff.runnable:  # validate(purpose="verify-sealed") output is for digests only
+        raise RuntimeError("an effective configuration with runnable=False cannot be run")
     if eff.backend == "python":
         from ionmc.transport.reference import run_reference_range
 

@@ -249,17 +249,19 @@ At least one grid; the number of grids is limited. Grid arrays are written in C 
 
 `nuclear` has no default and `stopping_model` is required: a missing `stopping_model` is a
 `ConfigError` naming `physics.stopping_model`. Possible model ids: `bethe-ionmc-v1`,
-`bethe-ionmc-v1+ls-eff`, `bethe-ionmc-v1+ls-bare_mixed`, `bethe-ionmc-v2`,
+`bethe-ionmc-v1+ls-eff`, `bethe-ionmc-v1+ls-bare_mixed`, `bethe-ionmc-v2`, `bethe-ionmc-v3`,
 `nist-pstar-astar-water-2005` and `icru90-water-v1` (the tabulated ones need their cached datasets,
-see the [workflow](../workflow.md)). An explicit `bethe-ionmc-v2` is accepted for ion sources with
-or without nuclear; the default id `bethe-ionmc-v1` resolves to `bethe-ionmc-v2` for ion + nuclear
-runs (derived, rule "ion-nuclear-v2-default"); the LS variants, `icru90-water-v1` and
+see the [workflow](../workflow.md)). An explicit `bethe-ionmc-v2` is accepted for ion sources without
+nuclear but refused with ion + nuclear (it ends at 500 MeV/u, below the fragment domain; decision
+0047 amendment A-7); `bethe-ionmc-v3` (the v2 numerics, every species to 1000 MeV/u) is accepted with
+or without nuclear; the default id `bethe-ionmc-v1` resolves to `bethe-ionmc-v3` for ion + nuclear
+runs (derived, rule "ion-nuclear-v3-default"); the LS variants, `icru90-water-v1` and
 `nist-pstar-astar-water-2005` are refused with ion + nuclear.
 A user stopping object exists only in the API.
 
 | Key | Type | Required | Default | Meaning |
 |---|---|---|---|---|
-| `nuclear` | bool | yes | | nuclear interactions (python backend only; ion sources need `bethe-ionmc-v2` or the default id, which resolves to it) |
+| `nuclear` | bool | yes | | nuclear interactions (python backend only; ion sources need `bethe-ionmc-v3` or the default id, which resolves to it) |
 | `stopping_model` | string | yes | | registered stopping model id |
 | `straggling` | bool | no | true | energy-loss straggling |
 | `straggling_model` | string | no | bohr_gamma_v1 | straggling model (`bohr_gamma_v1` or `bohr_gauss_clamped_gamma_v1`) |
@@ -370,7 +372,7 @@ The table is `ionmc.contract.RECONCILIATION_TABLE`; each run records the outcome
 | `geometry-box` | `geometry` | derived `box-to-voxel` |
 | `geometry-voxel` | `geometry` | equal `equal` |
 | `scoring` | `scoring` | equal `equal` |
-| `stopping-model` | `physics.stopping_model`, `physics.stopping` | equal `equal`; derived `ls-variant-z1-default`; derived `user-object-id`; derived `ion-nuclear-v2-default` (requested default id `bethe-ionmc-v1`, effective `bethe-ionmc-v2`, only for an ion + nuclear run) |
+| `stopping-model` | `physics.stopping_model`, `physics.stopping` | equal `equal`; derived `ls-variant-z1-default`; derived `user-object-id`; derived `ion-nuclear-v3-default` (requested default id `bethe-ionmc-v1`, effective `bethe-ionmc-v3`, only for an ion + nuclear run) |
 | `stopping-identity` | `physics.nuclear`, `tallies` | derived `deuteron-and-water-row` |
 | `ls` | `physics.stopping.options.ls` | derived `ls-z1-off`; equal `equal` |
 | `physics-flags` | `physics.nuclear`, `physics.straggling`, `physics.multiple_scattering`, `physics.delta_electrons` | equal `equal` |

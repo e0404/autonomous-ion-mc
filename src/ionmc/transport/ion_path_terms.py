@@ -21,8 +21,9 @@ PATH_TERMS_RULE = "ion-nuclear-path-terms-v2"
 ``v2`` (S6b-2, [2026-12-05]): the secondary part is capped by energy conservation,
 ``B_L = 1.25 (mpb(E_hi) + min(sum_s N_s,max mpb_s(T_lab,max,s), E_avail / S*_min))``
 (:func:`energy_path_bound`).  The terms ``N_s,max`` and ``T_lab,max,s`` are those of v1."""
-DOMAIN_TOP_MEV_PER_U = 500.0
-"""Top of the ``bethe-ionmc-v2`` stopping domain [MeV/u]: no species is transported above it."""
+DOMAIN_TOP_MEV_PER_U = 1000.0
+"""Top of the ``bethe-ionmc-v3`` stopping domain [MeV/u] (decision 0047 amendment A-7; ``v2`` ended
+at 500): no species is transported above it."""
 T_MARGIN_REL = 0.05
 """Engineering margin (5 %) on the kinetic-energy bound of a species."""
 SIGMA_COVERAGE = 6.0

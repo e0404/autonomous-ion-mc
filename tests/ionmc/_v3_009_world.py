@@ -71,7 +71,7 @@ class World3b:
     def patch(self, monkeypatch: Any) -> str:
         t = self.table
         monkeypatch.setattr(
-            NuclearIonTable, "load", classmethod(lambda cls, tid, cache_dir=None: t)
+            NuclearIonTable, "load", classmethod(lambda cls, tid, cache_dir=None, **_kw: t)
         )
         monkeypatch.setattr(cfg, "_ion_targets", lambda table: self.targets)
         return TABLE_ID
@@ -111,7 +111,8 @@ def make_config(
         cfg.PhysicsOptions(
             nuclear=nuclear,
             nuclear_table_id=TABLE_ID if nuclear else None,
-            stopping_model="bethe-ionmc-v2",
+            # A-7: ion + nuclear needs v3 (an explicit v2 is refused); nuclear off keeps v2 (LET-3)
+            stopping_model="bethe-ionmc-v3" if nuclear else "bethe-ionmc-v2",
             **kw,
         ),
         cfg.RunOptions("python", "float64", seed, n, n_batches=4, cpu_workers=1),

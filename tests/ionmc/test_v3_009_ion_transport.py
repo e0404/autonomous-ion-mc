@@ -143,7 +143,7 @@ def test_let2_per_species_water_rows_match_v2(world: Any, monkeypatch: pytest.Mo
     world.patch(monkeypatch)
     eff = cfg.validate(W.make_config(n=4))
     it = eff.ion_nuclear
-    src = resolve("bethe-ionmc-v2")
+    src = resolve("bethe-ionmc-v3")  # the ion + nuclear tables of a run (A-7)
     sp_tabs = {}
     for i, p in it.species.items():
         st = src.table(WATER, p)
@@ -224,18 +224,30 @@ def test_default_stopping_id_resolves_to_v2_with_rule(
     blk = eff.summary()["stopping"]
     assert (
         blk["model_id_requested"] == "bethe-ionmc-v1"
-        and blk["model_id_effective"] == "bethe-ionmc-v2"
+        and blk["model_id_effective"] == "bethe-ionmc-v3"
     )
     assert eff.ion_nuclear is not None
     from ionmc.simulation import Simulation
 
-    Simulation(dflt)  # the contract records derived:ion-nuclear-v2-default
+    Simulation(dflt)  # the contract records derived:ion-nuclear-v3-default
     assert DERIVED == "derived"
     ls = dataclasses.replace(
         base, physics=dataclasses.replace(base.physics, stopping_model="bethe-ionmc-v1+ls-eff")
     )
-    with pytest.raises(UnsupportedCombinationError, match="bethe-ionmc-v2"):
+    with pytest.raises(UnsupportedCombinationError, match="bethe-ionmc-v3"):
         cfg.validate(ls)
+    # CAP-4 (A-7): an explicit v2 is refused with ion + nuclear and names the fragment-domain reason
+    v2 = dataclasses.replace(
+        base, physics=dataclasses.replace(base.physics, stopping_model="bethe-ionmc-v2")
+    )
+    with pytest.raises(
+        UnsupportedCombinationError, match=r"bethe-ionmc-v2 ends at 500 MeV/u, below the fragment"
+    ):
+        cfg.validate(v2)
+    v3 = dataclasses.replace(
+        base, physics=dataclasses.replace(base.physics, stopping_model="bethe-ionmc-v3")
+    )
+    assert cfg.validate(v3).summary()["stopping"]["model_id_effective"] == "bethe-ionmc-v3"
 
 
 def test_tally_and_influence_refusal_reason(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -326,7 +338,9 @@ def test_cap7_z1_estimate_sweep_finite_nonnegative_kappa_from_sidecar(
     info = thaw(world.table.info)
     info["kappa_z1"] = 2.0 * float(info["kappa_z1"])
     t2 = NuclearIonTable(info, world.table.arrays, world.table.npz_path)
-    monkeypatch.setattr(NuclearIonTable, "load", classmethod(lambda cls, tid, cache_dir=None: t2))
+    monkeypatch.setattr(
+        NuclearIonTable, "load", classmethod(lambda cls, tid, cache_dir=None, **_kw: t2)
+    )
     eff2 = validate(W.make_config(n=4))
     assert abs(eff2.ion_nuclear.kappa_z1 / it.kappa_z1 - 2.0) < 1e-15
     r2 = ref._Reference(eff2)
@@ -440,10 +454,9 @@ def test_full_table_never_leaves_a_fragment_untabulated() -> None:
     from ionmc.data import cache
 
     derived = Path(cache.resolve_cache_dir(None)) / "derived"
-    found = sorted(derived.glob("nuclear-ion-*.json")) if derived.is_dir() else []
-    if not found:
-        pytest.skip("no built nuclear-ion table in the cache")
-    tid = found[-1].stem.removeprefix("nuclear-ion-")
+    tid = "2a609c61f9ee7ea6f29baa6a338ae5d41272132847694cfaf5a3f1feb8b69291"  # campaign 2 (A-7)
+    if not (derived / f"nuclear-ion-{tid}.json").is_file():
+        pytest.skip(f"the campaign-2 nuclear-ion table {tid[:8]} is not in the cache")
     for proj, e in (("alpha", 100.0), ("carbon12", 200.0), ("oxygen16", 200.0)):
         c = W.make_config(proj, e, n=8)
         c = dataclasses.replace(c, physics=dataclasses.replace(c.physics, nuclear_table_id=tid))

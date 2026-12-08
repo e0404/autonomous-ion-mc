@@ -41,10 +41,11 @@ def _initial() -> dict[str, tuple[EvidenceRecord, ...]]:
         out[h] = (
             EvidenceRecord(h, "unvalidated", None, "validation/plans/v3-013-acceptance.md", None),
         )
-    h = spec_sha256(ids["bethe-ionmc-v2"])  # decision 0047; evidence graded in V3-009
-    out[h] = (
-        EvidenceRecord(h, "unvalidated", None, "validation/plans/v3-009-acceptance.md", None),
-    )
+    for mid in ("bethe-ionmc-v2", "bethe-ionmc-v3"):  # decision 0047; evidence graded in V3-009
+        h = spec_sha256(ids[mid])
+        out[h] = (
+            EvidenceRecord(h, "unvalidated", None, "validation/plans/v3-009-acceptance.md", None),
+        )
     for mid in ("nist-pstar-astar-water-2005", "icru90-water-v1"):
         h = spec_sha256(ids[mid])
         out[h] = (

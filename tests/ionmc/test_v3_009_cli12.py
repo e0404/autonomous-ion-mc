@@ -52,7 +52,7 @@ shape = [6, 6, 5]
 [physics]
 nuclear = true
 nuclear_table_id = "synthetic-ion-s3b"
-stopping_model = "bethe-ionmc-v2"
+stopping_model = "bethe-ionmc-v3"
 multiple_scattering = false
 
 [run]

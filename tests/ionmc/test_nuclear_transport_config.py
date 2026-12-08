@@ -418,7 +418,7 @@ def test_nuclear_effective_config_and_capabilities(make_config: MakeConfig, tid:
     dom_on, dom_off = c_on["energy_domain"], c_off["energy_domain"]
     assert {k for k in dom_on if dom_on[k] != dom_off.get(k)} == {"rule"}
     assert "(E0 - 6 sigma_E)/A" in dom_on["rule"] and "E0 - 6" not in dom_off["rule"]
-    assert "python backend" in c_on["nuclear"] and "bethe-ionmc-v2" in c_on["nuclear"]
+    assert "python backend" in c_on["nuclear"] and "bethe-ionmc-v3" in c_on["nuclear"]
     c_prod = {(p["species"], p["generation"]) for p in c_on["tallies"]["producible"]}
     assert c_prod == producible(species_by_name("carbon12").projectile, True)
     assert c_on["tallies"]["conditional"]["rule"] == "let-quantum-floor"
@@ -447,7 +447,8 @@ def test_nuclear_effective_config_and_capabilities(make_config: MakeConfig, tid:
 # conditional quantum-floor entry and per-source secondaries; old 296220c8 -> new d3f1e447;
 # the old pin was already stale relative to d4d68a7 (digest 145dbd5f): this test only runs with
 # the cache and was not in the LV reruns since S3b]
-CAPABILITIES_SHA256 = "d3f1e4472413c76f7ee1e3905ed600522bc4a44403e97b95c1d80e42a7e25858"
+# [2026-12-08, V3-009 A-7(i): the ion + nuclear block names bethe-ionmc-v3; d3f1e447 -> d4e4b0c8]
+CAPABILITIES_SHA256 = "d4e4b0c8a90e5fbb103681f43a3af02f510bba3936991ddc1e7f9e710931ed72"
 
 
 def test_capacity_bounds_follow_decision_0041_section_5(

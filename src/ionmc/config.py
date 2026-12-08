@@ -53,7 +53,7 @@ from ionmc.physics.exact_omega import (
 from ionmc.physics.projectiles import ALPHA, CARBON12, DEUTERON, OXYGEN16, PROTON, Projectile
 from ionmc.physics.scattering import scattering_length_g_cm2
 from ionmc.physics.stopping import StoppingSource, StoppingTable
-from ionmc.physics.stopping_models import BETHE_V2_ID, DEFAULT_STOPPING_MODEL_ID
+from ionmc.physics.stopping_models import BETHE_V2_ID, BETHE_V3_ID, DEFAULT_STOPPING_MODEL_ID
 from ionmc.physics.stopping_selection import (
     StoppingSelection,
     assert_identity_stable,
@@ -720,6 +720,7 @@ class EffectiveConfig:
     influence_group_size: int | None = None
     influence_group_origin: str | None = None
     ion_nuclear: IonNuclearSetup | None = None
+    runnable: bool = True  # False only for validate(purpose="verify-sealed") (digest recomputation)
 
     @property
     def run(self) -> RunOptions:
@@ -1073,13 +1074,17 @@ def _ion_capacity(setup: IonNuclearSetup, e_hi_mev: float, config: SimulationCon
     """Capacity inputs of an ion + nuclear run: the per-species path terms derived from the table
     (``ion_path_terms``), the exothermic energy bound and the species slice planes."""
     from ionmc.transport.ion_path_terms import (
+        DOMAIN_TOP_MEV_PER_U,
         PATH_TERMS_RULE,
         ion_nuclear_path_terms,
         ion_nuclear_q_min_mev,
     )
 
     prim = setup.species[setup.primary_id]
-    terms = ion_nuclear_path_terms(setup.table, prim, e_hi_mev)
+    # the domain top of the run's stopping model: v3 1000 MeV/u; v2 (500) only under
+    # validate(purpose="verify-sealed"), the frozen campaign-1 configuration
+    cap = 500.0 if config.physics.stopping_model == BETHE_V2_ID else DOMAIN_TOP_MEV_PER_U
+    terms = ion_nuclear_path_terms(setup.table, prim, e_hi_mev, cap_per_u=cap)
     by_name = {p.name: setup.tables[i] for i, p in setup.species.items()}
     q_min = ion_nuclear_q_min_mev(setup.table, prim)
     return IonCapacity(
@@ -1285,11 +1290,19 @@ def _ion_targets(table: Any) -> dict[str, Any]:
     return out
 
 
-def _ion_nuclear_setup_checks(config: SimulationConfig, geometry: VoxelGeometry) -> Any:
+SEALED_CAMPAIGN1_TABLE_ID = "ca653279b480d10806985603705784b31a602298be45d8557dd56238bbc74706"
+SEALED_CAMPAIGN1_BUILDER = "ionmc-nuclear-ion-builder-3"
+VALIDATE_PURPOSES = ("run", "verify-sealed")
+
+
+def _ion_nuclear_setup_checks(
+    config: SimulationConfig, geometry: VoxelGeometry, purpose: str = "run"
+) -> Any:
     """Fail-closed support matrix of an ion + nuclear run (decision 0047 section 14): backend
-    python, stopping model ``bethe-ionmc-v2`` (requested explicitly), a tabulated projectile, every
-    material element in the table, no scoring channels and no influence yet (S4).  The energy
-    windows are the unchanged V3-008 windows (``validate``).  Returns the loaded table."""
+    python, stopping model ``bethe-ionmc-v3`` (default id or explicit; an explicit v2 is refused),
+    a tabulated projectile, every material element in the table, no scoring channels and no
+    influence yet (S4).  The energy windows are the unchanged V3-008 windows (``validate``).
+    Returns the loaded table."""
     from ionmc.nuclear.ion_tables import NuclearIonTable
 
     src, ph, run = config.source, config.physics, config.run
@@ -1298,12 +1311,18 @@ def _ion_nuclear_setup_checks(config: SimulationConfig, geometry: VoxelGeometry)
             f"nuclear=True for the ion source {src.projectile.name!r} requires backend 'python' "
             f"(got {run.backend!r}): the Warp ion nuclear kernels are not implemented"
         )
-    if ph.selection.requested_id != BETHE_V2_ID:
+    sealed = purpose == "verify-sealed"  # the frozen campaign-1 pair only (checked in validate)
+    if ph.selection.requested_id != (BETHE_V2_ID if sealed else BETHE_V3_ID):
+        why = (
+            "bethe-ionmc-v2 ends at 500 MeV/u, below the fragment domain (fragments above it are "
+            "not transported; decision 0047 amendment A-7)"
+            if ph.selection.requested_id == BETHE_V2_ID
+            else "fragment species need the v3 stopping domain (decision 0047 section 7, A-7)"
+        )
         raise fail(
             f"nuclear=True for the ion source {src.projectile.name!r} requires "
-            f"stopping_model='{BETHE_V2_ID}' or the default id "
-            f"(got {ph.selection.requested_id!r}): fragment species "
-            "need the v2 stopping domain (decision 0047 section 7)"
+            f"stopping_model='{BETHE_V3_ID}' or the default id "
+            f"(got {ph.selection.requested_id!r}): {why}"
         )
     unsupported = sorted({str(t.quantity) for t in config.tallies} - ION_NUCLEAR_TALLY_QUANTITIES)
     if unsupported:  # rule ion-nuclear-spectrum-unsupported (V3-009 S6b)
@@ -1314,7 +1333,9 @@ def _ion_nuclear_setup_checks(config: SimulationConfig, geometry: VoxelGeometry)
         )
     if ph.nuclear_table_id is None:
         raise fail("nuclear=True needs PhysicsOptions.nuclear_table_id (the derived nuclear table)")
-    table = NuclearIonTable.load(ph.nuclear_table_id)
+    table = NuclearIonTable.load(
+        ph.nuclear_table_id, legacy_builders=(SEALED_CAMPAIGN1_BUILDER,) if sealed else ()
+    )
     if (src.projectile.z, src.projectile.a) not in table.projectiles:
         raise fail(f"the nuclear-ion table has no projectile {src.projectile.name!r}")
     for m in geometry.materials:
@@ -1334,7 +1355,7 @@ def _ion_nuclear_tables(
     table: Any,
     built: list[StoppingTable],
 ) -> IonNuclearSetup:
-    """Per-species stopping tables (``bethe-ionmc-v2``), cutoffs, macroscopic rows and targets of an
+    """Per-species stopping tables (``bethe-ionmc-v3``), cutoffs, macroscopic rows and targets of an
     ion + nuclear run.  ``built`` collects every stopping table for the identity-stability check."""
     from ionmc.nuclear.ion_events import IonKinematics
     from ionmc.nuclear.ion_rows import ion_material_rows
@@ -1817,14 +1838,38 @@ def _with_derived_histories(config: SimulationConfig) -> SimulationConfig:
     return replace(config, run=run)
 
 
-def validate(config: SimulationConfig) -> EffectiveConfig:
+def _check_purpose(config: SimulationConfig, purpose: str) -> None:
+    """``validate`` purposes (A-7): ``verify-sealed`` accepts only the frozen campaign-1 pair."""
+    if purpose not in VALIDATE_PURPOSES:
+        raise fail(f"purpose must be one of {VALIDATE_PURPOSES} (got {purpose!r})")
+    if purpose == "verify-sealed" and not (
+        config.physics.nuclear
+        and config.source.projectile.z >= 2
+        and config.physics.stopping is None
+        and config.physics.stopping_model == BETHE_V2_ID
+        and config.physics.nuclear_table_id == SEALED_CAMPAIGN1_TABLE_ID
+    ):
+        raise fail(
+            "purpose='verify-sealed' accepts only the frozen campaign-1 pair: ion + nuclear with "
+            f"stopping_model='{BETHE_V2_ID}' and nuclear_table_id={SEALED_CAMPAIGN1_TABLE_ID!r}"
+        )
+
+
+def validate(config: SimulationConfig, *, purpose: str = "run") -> EffectiveConfig:
     """Check every fail-closed rule and return the effective configuration.
+
+    ``purpose`` is ``"run"`` (default) or ``"verify-sealed"``: the latter accepts ONLY the frozen
+    campaign-1 pair (ion + nuclear, ``bethe-ionmc-v2`` and the table ``SEALED_CAMPAIGN1_TABLE_ID``,
+    loaded read-only despite its older builder version) to recompute the digests of the sealed
+    records and returns an effective configuration with ``runnable=False`` (``Simulation`` refuses
+    it).  Decision 0047 A-7 (CAP-4 applies to ``"run"``).
 
     Raises ``UnsupportedCombinationError`` for an unsupported or invalid request and
     ``BackendUnavailableError`` for a backend that is not available (nothing falls back).
     """
     if not isinstance(config, SimulationConfig):
         raise fail("config must be a SimulationConfig")
+    _check_purpose(config, purpose)
     requested = config
     config = _with_derived_histories(config)
     if (
@@ -1832,8 +1877,8 @@ def validate(config: SimulationConfig) -> EffectiveConfig:
         and config.source.projectile.z >= 2
         and config.physics.stopping is None
         and config.physics.stopping_model == DEFAULT_STOPPING_MODEL_ID
-    ):  # rule ion-nuclear-v2-default (0047 section 7): the tables of the run are v2's
-        config = replace(config, physics=replace(config.physics, stopping_model=BETHE_V2_ID))
+    ):  # rule ion-nuclear-v3-default (0047 section 7, A-7): the tables of the run are v3's
+        config = replace(config, physics=replace(config.physics, stopping_model=BETHE_V3_ID))
     src, ph, run = config.source, config.physics, config.run
     n_hist = run.n_histories
     assert n_hist is not None  # resolved by _with_derived_histories
@@ -1881,7 +1926,7 @@ def validate(config: SimulationConfig) -> EffectiveConfig:
             "run (nuclear=True, python backend); it is refused otherwise"
         )
     if ph.nuclear and is_ion:  # ion + nuclear (V3-009, decision 0047 section 14)
-        ion_table = _ion_nuclear_setup_checks(config, geometry)
+        ion_table = _ion_nuclear_setup_checks(config, geometry, purpose)
     elif ph.nuclear:
         nuc_table, nuc_rows = _nuclear_setup_checks(config, geometry)
     sel = ph.selection  # the one stopping source of the run (decision 0044 section 2)
@@ -2110,6 +2155,7 @@ def validate(config: SimulationConfig) -> EffectiveConfig:
         channels=channels,
         nuclear=nuclear,
         ion_nuclear=ion_nuclear,
+        runnable=purpose != "verify-sealed",
         fdm_domain=fdm_domain,
         ion_mapping=ion_mapping,
         rng={

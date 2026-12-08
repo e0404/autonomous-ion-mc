@@ -208,7 +208,17 @@ class NuclearIonTable:
         self.elements = [e["symbol"] for e in info["elements"]]
 
     @classmethod
-    def load(cls, table_id: str, cache_dir: str | Path | None = None) -> NuclearIonTable:
+    def load(
+        cls,
+        table_id: str,
+        cache_dir: str | Path | None = None,
+        *,
+        legacy_builders: tuple[str, ...] = (),
+    ) -> NuclearIonTable:
+        """Load a qualified table.  ``legacy_builders`` (default empty: a table of another builder
+        version is stale) names builder versions accepted READ-ONLY; it exists only for the
+        verification of the sealed campaign-1 records (decision 0047 A-7, ``validate(...,
+        purpose="verify-sealed")``) and is never passed by transport."""
         cdir = cache.resolve_cache_dir(cache_dir)
         npz_path = cdir / "derived" / f"nuclear-ion-{table_id}.npz"
         json_path = npz_path.with_suffix(".json")
@@ -228,7 +238,10 @@ class NuclearIonTable:
                     raise NuclearTableStaleError(
                         f"nuclear-ion table {table_id}: source {sid} {fld} differs from registry"
                     )
-        if info.get("schema") != SCHEMA or info.get("builder_version") != BUILDER_VERSION:
+        if info.get("schema") != SCHEMA or info.get("builder_version") not in (
+            BUILDER_VERSION,
+            *legacy_builders,
+        ):
             raise NuclearTableStaleError(
                 f"nuclear-ion table {table_id}: format mismatch (schema {info.get('schema')!r}, "
                 f"builder {info.get('builder_version')!r}; expected {SCHEMA!r}, "

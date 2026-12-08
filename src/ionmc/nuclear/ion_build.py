@@ -36,7 +36,7 @@ from ionmc.nuclear.build import BuildError, BuildResult, table_id, write_npz_det
 
 # Format 2 adds sigma_eff_mb / rate_definition and the rate-weighted node sampling; format 1 was
 # never released (V3-009 S2c development only), so no migration exists: the loader refuses it.
-BUILDER_VERSION = "ionmc-nuclear-ion-builder-3"
+BUILDER_VERSION = "ionmc-nuclear-ion-builder-4"  # 4: grids to 1000 MeV/u (decision 0047 A-7)
 SCHEMA = "ionmc-nuclear-ion-table-2"
 QUALIFICATION_FIELDS = (
     "sum_identity",
@@ -66,7 +66,7 @@ MASS_TOLERANCE_MEV = 1.0e-3
 class IonBuildOptions:
     n_grid: int = 120
     e_min_per_u: float = 10.0
-    e_max_per_u: float = 500.0
+    e_max_per_u: float = 1000.0  # A-7: bounds both grid_e_per_u and z1_grid (was 500)
     z1_n_grid: int = 160
     z1_e_min_per_u: float = 1.0
     p_floor: float = 1.0e-3
@@ -79,7 +79,12 @@ class IonBuildOptions:
 
 
 def log_grid(lo: float, hi: float, n: int) -> NDArray[np.float64]:
-    return np.exp(np.linspace(np.log(lo), np.log(hi), n))
+    g = np.exp(np.linspace(np.log(lo), np.log(hi), n))
+    g[0], g[-1] = (
+        lo,
+        hi,
+    )  # exact end points (A-7: 1000 MeV/u itself lies on the grid)
+    return np.asarray(g)
 
 
 def load_calibration_points(

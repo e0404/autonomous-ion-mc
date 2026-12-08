@@ -519,7 +519,7 @@ def _ion_nuclear_capabilities() -> dict[str, Any]:
     read from the constant the validation or the engine reads it from."""
     from ionmc.config import PhysicsOptions
     from ionmc.nuclear.ion_build import BUILDER_VERSION, SCHEMA
-    from ionmc.physics.stopping_models import BETHE_V2_ID
+    from ionmc.physics.stopping_models import BETHE_V3_ID
     from ionmc.transport.ion_path_terms import PATH_TERMS_RULE, generation_cap
     from ionmc.transport.run import CONS5_BOUNDS, CONS5_EXACT_ZERO
 
@@ -530,8 +530,8 @@ def _ion_nuclear_capabilities() -> dict[str, Any]:
         "source pins and qualification checked)",
         "table_builder": BUILDER_VERSION,
         "table_schema": SCHEMA,
-        "stopping_model_required": BETHE_V2_ID,
-        "stopping_model_rule": "ion-nuclear-v2-default (decision 0047 section 7)",
+        "stopping_model_required": BETHE_V3_ID,
+        "stopping_model_rule": "ion-nuclear-v3-default (decision 0047 section 7, A-7)",
         "generation_cap": generation_cap(),
         "max_particles_per_history": MAX_PARTICLES,
         "path_terms_rule": PATH_TERMS_RULE,
@@ -560,7 +560,7 @@ def _nuclear_capabilities() -> dict[str, Any]:
         "backends": ["python"],
         "warp_backends": "not before V3-005B (rejected before transport)",
         "source": "proton (E0 + 6 sigma_E <= 250 MeV) and, for ions, the ion + nuclear model "
-        "(python, bethe-ionmc-v2, decision 0047); 'producible' and 'secondaries' are the proton "
+        "(python, bethe-ionmc-v3, decision 0047); 'producible' and 'secondaries' are the proton "
         "scope, 'secondaries_by_source' the matrix of every source",
         "stopping": "analytic Bethe (deuteron table needed); 'nist-star' is rejected",
         "table": "derived nuclear-proton table by id (loaded, re-hashed, source pins checked)",
@@ -652,7 +652,9 @@ LET_FLOOR_FROZEN_CASES: tuple[tuple[str, tuple[float, ...]], ...] = (
 ``LET_FLOOR_FROZEN_TABLE`` (since S6b-2: per-species LS2 sub-accumulators and the v2 energy
 bound; plan v3-009 and decision 0047 limitation 14).  The report's note is built from these."""
 LET_FLOOR_FROZEN_N, LET_FLOOR_FROZEN_B = 3000, 10
-LET_FLOOR_FROZEN_TABLE = "ca653279b480d10806985603705784b31a602298be45d8557dd56238bbc74706"
+LET_FLOOR_FROZEN_TABLE = (
+    "2a609c61f9ee7ea6f29baa6a338ae5d41272132847694cfaf5a3f1feb8b69291"  # A-7 (campaign 1: ca653279)
+)
 
 
 def _let_floor_note() -> str:
@@ -709,7 +711,7 @@ def _species_capabilities(nuclear: bool = False) -> dict[str, Any]:
             ),
             "nuclear": (
                 "supported on the python backend with nuclear=True and stopping_model "
-                "'bethe-ionmc-v2' (V3-009: exclusive ion event model, fragment transport; "
+                "'bethe-ionmc-v3' (V3-009: exclusive ion event model, fragment transport; "
                 "water = evidence candidate, other H/C/N/O/P/Ca compositions theory-only; Z = 1 "
                 "secondaries are EM-only and the omitted-interaction estimate M is a diagnostic; "
                 "pencil tallies supported (dose, fluence, species fluence); LET/lookup S6b; "
@@ -1027,6 +1029,8 @@ class Simulation:
         t0 = time.perf_counter()
         self.config = config
         self.effective: EffectiveConfig = validate(config)
+        if not self.effective.runnable:  # defensive: validate() is called with purpose="run" here
+            raise RuntimeError("an effective configuration with runnable=False cannot be run")
         self._validated_config = config  # the object validate() saw (reassignment guard)
         # requested -> effective reconciliation (decision 0045 section 4): raises before transport;
         # kept here (not a Result field); results.save recomputes it from the persisted blocks

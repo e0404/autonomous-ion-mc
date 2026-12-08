@@ -433,7 +433,10 @@ The constants of this section are those of the frozen module `ionmc._result_sche
 `tests/ionmc/test_v3_006_docs.py` checks the page against them. Ion + nuclear runs are python-backend only, and the
 tally subset of V3-009 S6a applies: pencil edep, dose, fluence, LET (`let_t`, `let_d`, `let_d_eps`) and lookup tallies are accepted on the python backend (V3-009 S6a/S6b: the LET of every transported charged species at its own water row, per-species and per-Z partials, `edep_excluded_from_let` = cutoff residuals plus nuclear_local deposits, neutrons never contribute; lookup tables are species-keyed, a Z-keyed entry `Z=6` is expanded to every producible isotope before transport and persisted expanded with its `z_key_expansion` record); the fluence spectrum stays refused (rule `ion-nuclear-spectrum-unsupported`, a documented V3-009 limitation); the nuclear-off ion LET is guarded bitwise by a regression fixture produced by the code under test (LET-3); beamlets with tallies are refused (rule `beamlet-tallies`) (the species
 dose slices below are always scored). The default stopping model of an ion + nuclear run is derived (rule
-`ion-nuclear-v2-default`): requested `bethe-ionmc-v1`, effective `bethe-ionmc-v2`.
+`ion-nuclear-v3-default`): requested `bethe-ionmc-v1`, effective `bethe-ionmc-v3` (decision 0047 amendment A-7: the v2 numerics
+and species set, every species to 1000 MeV/u; an explicit `bethe-ionmc-v2` is refused with ion + nuclear, and a persisted
+campaign-1 result with `bethe-ionmc-v2` stays readable from the frozen data copy `V2_*` of `ionmc._result_schema_1_2`; the v3
+copy `V3_MODEL_ID` is the clarification "[2026-12-xx, V3-009 A-7: bethe-ionmc-v3]").
 
 ### Document blocks
 

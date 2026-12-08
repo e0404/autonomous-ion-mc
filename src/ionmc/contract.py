@@ -119,7 +119,7 @@ RECONCILIATION_TABLE: tuple[Row, ...] = (
         "physics.stopping_model physics.stopping",
         "/stopping/model_id_requested /stopping/model_id_effective",
         "equal:equal derived:ls-variant-z1-default derived:user-object-id "
-        "derived:ion-nuclear-v2-default",
+        "derived:ion-nuclear-v3-default",
         "exactly one of the two is required (decision 0044 section 2); absence fails at "
         "PhysicsOptions construction and is not a resolution",
     ),  # fmt: skip
@@ -588,7 +588,7 @@ def _row_stopping(c: _Ctx, z: int) -> None:
     if is_object:
         want, cls, rule = rid, DERIVED, "user-object-id"
     elif z >= 2 and rph["nuclear"] and rid == DEFAULT_STOPPING_MODEL_ID:
-        want, cls, rule = _cfg.BETHE_V2_ID, DERIVED, "ion-nuclear-v2-default"
+        want, cls, rule = _cfg.BETHE_V3_ID, DERIVED, "ion-nuclear-v3-default"
     elif z == 1 and rid in LS_VARIANT_IDS:
         want, cls, rule = DEFAULT_STOPPING_MODEL_ID, DERIVED, "ls-variant-z1-default"
     else:
@@ -950,11 +950,11 @@ def source_window_total_mev(
     species with a stopping model at default cutoffs; ``None`` when the model's domain excludes the
     species or the combination is refused whatever the energy (an ion with nuclear)."""
     if nuclear and species.z >= 2 and model_id == DEFAULT_STOPPING_MODEL_ID:
-        model_id = _cfg.BETHE_V2_ID  # rule ion-nuclear-v2-default
+        model_id = _cfg.BETHE_V3_ID  # rule ion-nuclear-v3-default
     dom = STOPPING_MODELS[model_id].domain
     if species.name not in dom.species:
         return None
-    if nuclear and species.z >= 2 and model_id != _cfg.BETHE_V2_ID:  # v2 required (0047 section 7)
+    if nuclear and species.z >= 2 and model_id != _cfg.BETHE_V3_ID:  # v3 required (0047 A-7)
         return None
     if nuclear and "deuteron" not in dom.species:  # secondary deuterons need a table
         return None

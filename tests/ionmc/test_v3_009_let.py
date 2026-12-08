@@ -88,7 +88,10 @@ def _independent(table: Any, zp: int, ap: int, e_hi: float, cap: bool = True) ->
         pn = math.sqrt((e_hi / ap) * (e_hi / ap + 2 * u))
         pm = pn + gcap * 6.0 * wid[k]
         t = k[1] * (math.sqrt(pm * pm + u * u) - u) * 1.05
-        out[NAME[k]] = (float(best[k] * events), min(t, 500.0 * k[1]) if cap else t)
+        out[NAME[k]] = (
+            float(best[k] * events),
+            min(t, P.DOMAIN_TOP_MEV_PER_U * k[1]) if cap else t,
+        )
     return out
 
 
@@ -104,14 +107,15 @@ def test_path_terms_derived_equal_independent_recomputation(
     # the cap is the domain top for every light species (the governing bound)
     for sp, (_n, t) in got.items():
         a = species_by_name(sp).projectile.a
-        assert t <= 500.0 * a
-    assert got["proton"][1] == 500.0
+        assert t <= 1000.0 * a  # the v3 domain top (A-7; v2: 500)
+    assert got["proton"][1] == 1000.0 == P.DOMAIN_TOP_MEV_PER_U
 
 
 @pytest.mark.parametrize(("name", "e_per_u"), CASES)
 def test_path_terms_are_upper_bounds(world: Any, name: str, e_per_u: float) -> None:
     """N_s,max (per event times the events of a history) and T_lab,max,s (uncapped, the 6 sigma
-    margin; the 500 MeV/u cap is the domain top, nothing above it is transported)."""
+    margin; the 1000 MeV/u cap is the bethe-ionmc-v3 domain top (A-7): nothing above it is
+    transported)."""
     pr = species_by_name(name).projectile
     e_hi = e_per_u * pr.a
     terms = P.ion_nuclear_path_terms(world.table, pr, e_hi)
@@ -508,7 +512,7 @@ FROZEN_CASES = (
     ("carbon12", 200.0), ("carbon12", 300.0), ("carbon12", 400.0),
     ("oxygen16", 150.0), ("oxygen16", 250.0), ("oxygen16", 300.0), ("oxygen16", 400.0),
 )  # fmt: skip
-REAL_TABLE_ID = "ca653279b480d10806985603705784b31a602298be45d8557dd56238bbc74706"
+REAL_TABLE_ID = "2a609c61f9ee7ea6f29baa6a338ae5d41272132847694cfaf5a3f1feb8b69291"
 
 
 def _floor_config(proj: str, e_per_u: float, table_id: str | None = None) -> Any:
@@ -603,9 +607,9 @@ def test_let_floor_negative_control_single_quantum_raises(
         cfg.validate(_floor_config("oxygen16", 400.0))
 
 
-@pytest.mark.skipif(not LV, reason="real table ca653279 (LV tier, cache)")
+@pytest.mark.skipif(not LV, reason="real table 2a609c61 (LV tier, cache)")
 def test_let_floor_all_frozen_cases_real_table() -> None:
-    """The sweep on the committed table ca653279. The path terms depend only on the live-event
+    """The sweep on the committed table 2a609c61. The path terms depend only on the live-event
     support and the kinematics sidecar (not on cross-section values), which the synthetic world
     reproduces, so B_L and the margins equal the synthetic ones; the identity of the loaded table
     is asserted here instead."""

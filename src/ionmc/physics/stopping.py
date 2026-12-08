@@ -543,6 +543,23 @@ def log_grid(e_min: float, e_max: float, points_per_decade: int) -> NDArray[np.f
     return g
 
 
+V3_BASE_E_MAX_PER_U = 500.0  # the top of the v2 grid: the v3 grid contains the v2 nodes up to here
+V3_E_MAX_PER_U = 1000.0  # the top of the ``bethe-ionmc-v3`` domain (decision 0047, amendment A-7)
+
+
+def log_grid_v3(
+    e_min: float, e_max: float, points_per_decade: int, e_base: float = V3_BASE_E_MAX_PER_U
+) -> NDArray[np.float64]:
+    """The ``bethe-ionmc-v3`` energy grid [MeV/u]: the v2 nodes ``log_grid(e_min, e_base, ppd)``
+    (541 nodes at 200 per decade, bitwise those of v2) followed by an extension segment
+    ``(e_base, e_max]`` built by ``log_grid`` with the same points per decade, starting after the
+    last v2 node (decision 0047 A-7, frozen construction rule).  ``log_grid`` itself is unchanged: a
+    fresh grid to ``e_max`` would share only one node with v2."""
+    base = log_grid(e_min, e_base, points_per_decade)
+    ext = log_grid(e_base, e_max, points_per_decade)
+    return np.concatenate((base, ext[1:]))
+
+
 RANGE_CONSTRUCTION = "exact-loglog-quadrature-v1"
 """Identity of the CSDA range construction (decision 0039, V3-003D): the exact integral of the
 log-log interpolated stopping power. It enters the table summaries and the transport-table hash."""
@@ -656,7 +673,10 @@ class BetheStoppingSource:
     def table(self, material: Material, projectile: Projectile) -> StoppingTable:
         """Build the table (float64) for ``projectile`` in ``material``."""
         o = self.options
-        e = log_grid(self.e_min_per_u, self.e_max_per_u, self.points_per_decade)
+        if self.name == "bethe-ionmc-v3":  # the v2 nodes + an extension segment (decision 0047 A-7)
+            e = log_grid_v3(self.e_min_per_u, self.e_max_per_u, self.points_per_decade)
+        else:
+            e = log_grid(self.e_min_per_u, self.e_max_per_u, self.points_per_decade)
         s = bethe_mass_stopping(
             e,
             projectile,
@@ -690,9 +710,11 @@ class BetheStoppingSource:
                 **({"ls": o.ls} if o.ls != "off" and projectile.z >= 2 else {}),
             },
             "start_range": "constant-S approximation a*E_min/S(E_min)",
-            # bethe-ionmc-v2 (decision 0047): same numerics as v1, own identity in the metadata;
+            # bethe-ionmc-v2 / -v3 (decision 0047): the v1 numerics, own identity in the metadata;
             # every other source keeps its metadata (and table hash) byte-identical
-            **({"model_id": self.name} if self.name == "bethe-ionmc-v2" else {}),
+            **(
+                {"model_id": self.name} if self.name in ("bethe-ionmc-v2", "bethe-ionmc-v3") else {}
+            ),
         }
         return build_table(projectile, material, e, s, r0, meta)
 
