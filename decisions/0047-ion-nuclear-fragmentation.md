@@ -22,6 +22,8 @@
   gating FAIL; replacement discriminator EVT-6.]
 - Amended 2026-11-30 (A-6; prospective, before any evidence sample): the closure boost acts on the light-piece
   (participant) system only; the projectile-like fragment keeps its projectile-frame Fermi draw (see Amendments).
+- Outlined 2026-12-08 (A-7, OUTLINE, pending the CONS-5 attribution): campaign 2 of the evidence after the campaign-1
+  CONS-5 fail-closed (see Amendments).
 - Task: V3-009. Base: `v3/develop` 7ecce78a (V3-007, decision 0046) plus the housekeeping commits a31f3558 and
   f2e17beb on the task branch.
 - Affects: physics (new ion nuclear model), data (new derived table family), species registry (appends), stopping
@@ -275,6 +277,8 @@ limitation).
   kinetic energy goes to the additive balance term `fragment_above_domain_energy` (§9), the fragment is dropped and
   the counter `fragment_above_domain` increments. An evidence run fails closed if the count exceeds 1e-4·N or the
   energy exceeds 1e-4 × `initial` (ENG).
+  [2026-12-08] These fail-closed sentences are applied by the S8b grader as a validity gate (plan pre-registration
+  (8)); the S7 driver did not apply them at sealing (process finding, plan S8b Status entry; fixed before campaign 2).
 
 [2026-12-01, implemented (S3b), commit 339e0ba2; evidence: see the S3b evidence note at the end of this section] §6 is implemented on the python
 backend: Z ≥ 2 fragments re-interact and Z = 1 secondaries are EM-only, with the per-step M integrals of SR-1
@@ -646,6 +650,10 @@ transport disabled for the control only); `partial_zpm1_x1p5` preserves σ_eff (
     sealed artifacts are kept as sealed (a regenerated summary cannot be resealed against the sealed driver without
     re-running the campaign); every reader must use a NaN-tolerant parser (Python json is), and all new S8 records
     (TOPAS aggregates, grading records) serialise undefined values as null.
+19. Campaign-1 evidence failed closed (2026-12-08): the evidence of seal de0c2a15 failed closed on the CONS-5 counter
+    bounds in 25 of 27 units. `partition_failure`, `fragment_above_domain` and `generation_cap_overflow` occur at the
+    evidence configurations at rates far above the frozen ENG bounds, although the CI/LV tests and records of S3–S4
+    (small N, other configurations) stayed within them. The attribution is open (amendment A-7, outline).
 
 ## Uncertainty
 
@@ -686,6 +694,13 @@ of S8a.
 eb64e763 with byte-identical bundle files; records committed
 at 5f161007 under `validation/results/nuclear/v3-009/topas/`); no ionmc quantity was recomputed and no row is graded
 yet (S8b).
+
+[2026-12-08, campaign 1] CONS-5 FAIL as recorded: 25 of 27 evidence units exceed the frozen counter bounds of §6 /
+CONS-5 (`partition_failure` up to 3.2 %, `fragment_above_domain` up to 8.4 % with an energy fraction up to 1 %,
+`generation_cap_overflow` up to 2.3 %); under §6 these runs fail closed, and no TOPAS comparison is computed on them.
+THIN-He is graded (case 11 and its control within the bounds; verdict in the plan); every other TOPAS-graded row is
+not evaluable in campaign 1. Campaign 2 follows by prospective amendment (A-7, outline); campaign 1 stays recorded.
+Not a clinical claim.
 
 ## Amendments
 
@@ -947,3 +962,16 @@ EVT-7 PASS: σ0,eff 94.26 MeV/c for 12C → 11B (+0.10 σ from 93.5 ± 7.9) and 
 rows (EVT-5′, EVT-7) pass, so under the A-6 integration rule the EVT-5(c) and EVT-6 FAILs are retained as records of
 the superseded A-3 closure (documented; no waiver needed). EVT-7 tests the ΔA = 1 width scale, not the participant
 closure (A-6 scope paragraph above); limitation 13 stands. Not a clinical claim.
+
+### A-7 (OUTLINE, 2026-12-08; pending the CONS-5 attribution, `cons5-attribution.md`; model changes to be listed before any campaign-2 run)
+
+Campaign 2 of the V3-009 evidence after the campaign-1 CONS-5 fail-closed. Unchanged (frozen): every row text,
+tolerance set and bound (CONS-5 included), the cases 1–13, N, B, the shard sizes, the controls and the S8b
+pre-registration (1)–(9) of the plan. Changed: the implementation, only by attributed fixes needed to meet the frozen
+counter bounds (every physics-parameter change listed here with a justification independent of the TOPAS values);
+the driver's evidence-mode fail-closed; new ionmc seeds (frag9 reserved rows; mapping to be fixed here); a new seal.
+The campaign-1 TOPAS references are reused as independent references. Blindness: TD-FULL-N and ATT at cases 8–10
+carry the SEEN flag (plan, 2026-12-08); the new blind held-out cases 16–18 (He 150, C 250, O 200 MeV/u; ionmc seed row
+33; TOPAS seeds 20907000 + 100·part + case, run only after the campaign-2 seal) are pre-registered in the plan. If any
+bound or criterion must change, STOP: the failed row stays FAIL and a new held-out discriminator is defined
+prospectively (not part of A-7). Not a clinical claim.

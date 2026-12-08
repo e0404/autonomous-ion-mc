@@ -804,3 +804,62 @@ def test_every_evidence_unit_combines_to_ten_batches() -> None:
     assert {p["batches"] for p in plan if p["unit"] == "case1"} == {5}
     assert next(p for p in DRV.shard_plan() if p["unit"] == "prof1")["batches"] == 2
     assert all(p["batches"] == 2 for p in DRV.rehearsal_plan())  # the rehearsal is unchanged
+
+
+# --- CONS-5 gate (decision 0047 section 6): evidence mode fails closed ---------------------------
+VIOLATION = {"name": "partition_failure", "fraction": 0.0093, "bound": 1e-4}
+
+
+def _acc(within: bool) -> dict:
+    return {"cons5": {"within_bounds": within, "violations": [] if within else [VIOLATION]}}
+
+
+def test_cons5_gate_refuses_in_evidence_mode_and_warns_in_rehearsal(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    DRV.cons5_gate("case4", _acc(True), False)  # within bounds: passes
+    DRV.cons5_gate("tdfulln-C", None, False)  # nuclear off: no counters, passes
+    with pytest.raises(SystemExit, match="combine refused: unit case4 violates the CONS-5") as ei:
+        DRV.cons5_gate("case4", _acc(False), False)
+    assert "partition_failure" in str(ei.value) and "0.0093" in str(ei.value)
+    DRV.cons5_gate("case4", _acc(False), True)  # rehearsal: printed only
+    err = capsys.readouterr().err
+    assert "WARNING (rehearsal" in err and "partition_failure" in err
+
+
+def test_combine_applies_the_cons5_gate(shards: dict, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The gate sits in combine(), used by combine_unit and the combine / ledger-bind commands."""
+    loaded = [DRV.load_partial(f) for f in shards["good"]]
+    real = DRV._accounting
+    monkeypatch.setattr(DRV, "_accounting", lambda res: {**real(res), **_acc(False)})  # type: ignore[arg-type]
+    monkeypatch.setattr(DRV, "check_clean_head", lambda *a, **k: None)  # evidence mode, no git
+    with pytest.raises(SystemExit, match="violates the CONS-5"):
+        DRV.combine(loaded, False, planned=lambda u, r: shards["plans"], run_ids=RUNS)
+    comb = DRV.combine(
+        loaded, True, planned=lambda u, r: shards["plans"], run_ids=RUNS
+    )  # rehearsal
+    assert comb["meta"]["accounting"]["cons5"]["within_bounds"] is False
+    monkeypatch.setattr(DRV, "_accounting", lambda res: {**real(res), **_acc(True)})  # type: ignore[arg-type]
+    ok = DRV.combine(loaded, False, planned=lambda u, r: shards["plans"], run_ids=RUNS)
+    assert ok["meta"]["accounting"]["cons5"]["within_bounds"] is True
+
+
+def test_ledger_bind_command_writes_nothing_when_a_unit_violates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ledger = tmp_path / "ledger.json"
+    ledger.write_text("original")
+    monkeypatch.setattr(DRV, "ROOT", tmp_path)
+    monkeypatch.setattr(DRV, "LEDGER_REL", "ledger.json")
+    monkeypatch.setattr(DRV, "ledger_bind", lambda *a, **k: {"entries": []})
+
+    def violating(unit: str, rehearsal: bool, *a: object) -> dict:
+        DRV.cons5_gate(unit, _acc(False), rehearsal)
+        raise AssertionError("unreachable in evidence mode")
+
+    monkeypatch.setattr(DRV, "combine_unit", violating)
+    with pytest.raises(SystemExit, match="violates the CONS-5"):
+        DRV.main(["ledger-bind"])
+    assert (
+        ledger.read_text() == "original"
+    )  # the ledger is rewritten only after every unit combined

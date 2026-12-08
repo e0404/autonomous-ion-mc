@@ -845,6 +845,7 @@ def combine(loaded: list[tuple[dict[str, Any], Any]], rehearsal: bool = False,
         )
     by_slot = sorted(loaded, key=lambda x: x[0]["plan"]["shard"])
     res = _finish(eff, [_embed(pt, j, n, b_s, b_s * n_sh) for j, (_, pt) in enumerate(by_slot)])
+    cons5_gate(plan["unit"], _accounting(res), rehearsal)  # 0047 section 6: fail closed
     meta = {
         "n": plan["n"], "shards": n_sh, "plan": plan, "seeds": [r["plan"]["seed"] for r in recs],
         "run_ids": [run_ids[r["plan"]["shard"]] for r in recs], "combine_rule": COMBINE_RULE,
@@ -859,6 +860,24 @@ def combine(loaded: list[tuple[dict[str, Any], Any]], rehearsal: bool = False,
         "effective_control": recs[0]["effective_control"], "accounting": _accounting(res),
     }  # fmt: skip
     return {"arrays": arrays_of(res), "meta": meta, "result": res}
+
+
+def cons5_gate(unit: str, accounting: dict[str, Any] | None, rehearsal: bool) -> None:
+    """Decision 0047 section 6: an evidence run fails closed on the CONS-5 counter bounds.  A unit
+    whose assembled ``counters_summary.combined.within_bounds`` is False is refused (``combine`` and
+    therefore ``ledger-bind``, before any summary is written); the rehearsal only prints the
+    violations.  Units without counters (nuclear off) pass."""
+    if accounting is None:
+        return
+    c = accounting["cons5"]
+    if c["within_bounds"]:
+        return
+    msg = (f"unit {unit} violates the CONS-5 counter bounds (decision 0047 section 6): "
+           + json.dumps(c["violations"], default=float))  # fmt: skip
+    if rehearsal:
+        print(f"WARNING (rehearsal, not refused): {msg}", file=sys.stderr)
+        return
+    raise SystemExit(f"combine refused: {msg}")
 
 
 def summarise(comb: dict[str, Any]) -> dict[str, Any]:
