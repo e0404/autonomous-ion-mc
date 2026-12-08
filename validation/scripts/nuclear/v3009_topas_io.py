@@ -215,12 +215,15 @@ def part_curves(outputs: Path, case: dict[str, Any], z_p: int, thin: bool) -> di
 
 
 def _lat_axes(pitch: float) -> tuple[F64, F64]:
-    c = (np.arange(LAT_N) + 0.5) * pitch - 0.5 * LAT_N * pitch
+    c = np.asarray((np.arange(LAT_N) + 0.5) * pitch - 0.5 * LAT_N * pitch, dtype=np.float64)
     return c, c
 
 
 def observables(cur: dict[str, Any], z_p: int, thin: bool) -> dict[str, Any]:
-    """Scalar observables of (part-mean) curves; NaN where undefined (see :func:`jsonable`)."""
+    """Scalar observables of (part-mean) curves; NaN where undefined (see :func:`jsonable`).
+
+    THIN: the last-plane fluence of Z_P - 1 and Z_P - 2 over the entrance Z_P fluence.  Z_P - 2 is
+    undefined for He (Z = 0 is not scored); the key is absent."""
     flu, lat = cur["flu"], cur["lat"]
     out: dict[str, Any] = {}
     if thin:
@@ -228,6 +231,7 @@ def observables(cur: dict[str, Any], z_p: int, thin: bool) -> dict[str, Any]:
         out["thin_partial"] = {
             f"z{z_p - d}": (float(flu[z_p - d][-1]) / ent if ent > 0.0 else float("nan"))
             for d in (1, 2)
+            if z_p - d >= 1
         }
         out["entrance_fluence_zp"] = ent
         return out
@@ -388,7 +392,7 @@ def filter_consistency(outputs: Path, histories: int, z_p: int, nz: int = 200) -
     ok_e = bool(np.all(efluence >= 0.0) and np.all(efluence[zp_all == 0.0] == 0.0))
     ok_c = bool(np.all(prim.values[sel] <= zp_all[sel] * tol))
     ok_d = bool(np.all(anc.values[sel] * tol >= zp_all[sel]))
-    return jsonable(
+    out: dict[str, Any] = jsonable(
         {
             "histories": n,
             "z_p": z_p,
@@ -426,3 +430,4 @@ def filter_consistency(outputs: Path, histories: int, z_p: int, nz: int = 200) -
             "all_pass": bool(ok_a and ok_b and ok_c and ok_d and ok_e),
         }
     )
+    return out

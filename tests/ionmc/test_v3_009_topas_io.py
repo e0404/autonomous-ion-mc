@@ -248,6 +248,25 @@ def test_thin_partials(tmp_path: Path) -> None:
     assert res["point"]["thin_partial"]["z4"] == pytest.approx(cur["flu"][4][-1] / ent)
 
 
+def test_thin_partials_helium_has_no_z0_key(tmp_path: Path) -> None:
+    """Z_P - 2 = 0 is not a scored species: only z1 for He; point, SE and per-part keys agree."""
+    case = _case_for(11, 0)
+    parts = []
+    for k in range(4):
+        d = tmp_path / f"p{k}"
+        _write_part(d, case, 2, True, 1.0 + 0.01 * k, 5000)
+        parts.append(IO.part_curves(d, case, 2, True))
+    res = IO.combine_parts(parts, 2, True)
+    assert list(res["point"]["thin_partial"]) == ["z1"]
+    assert list(res["se_part_to_part"]["thin_partial"]) == ["z1"]
+    assert all(list(p["thin_partial"]) == ["z1"] for p in res["per_part"])
+    ent = float(np.mean(parts[0]["flu"][2][:3]))
+    assert IO.observables(parts[0], 2, True)["thin_partial"]["z1"] == pytest.approx(
+        parts[0]["flu"][1][-1] / ent
+    )
+    json.loads(IO.dumps(res))
+
+
 def test_part_curves_refuse_missing_output(tmp_path: Path) -> None:
     case = _case_for(1, 0)
     d = tmp_path / "p"
