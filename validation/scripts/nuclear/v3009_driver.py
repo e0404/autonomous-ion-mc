@@ -1301,17 +1301,17 @@ records; the campaign-2 value is ``A7_FROZEN_CAP`` (see ``frozen_cap``)."""
 A7_PARTITION_FEASIBILITY_BUILDER: str | None = "ionmc-nuclear-ion-builder-5"
 """``ion_build.BUILDER_VERSION`` of the A-7(ii) partition-feasibility commit (set by that commit);
 ``capprobe`` refuses until it equals ``ionmc.nuclear.ion_build.BUILDER_VERSION``."""
-A7_FROZEN_CAP: int | None = None
+A7_FROZEN_CAP: int | None = 6
 """The campaign-2 generation cap, entered by the dated A-7 freeze note after the probe; campaign-2
 ``shard`` / ``prof1`` refuse until it is set and equals ``reference.ION_GENERATION_CAP``."""
-A7_FROZEN_SRC_TREE: str | None = None
+A7_FROZEN_SRC_TREE: str | None = "2bcd4b15918a8fb567dbc4c53e5b6c338983b793"
 """``git rev-parse HEAD:src/ionmc`` of the probed code, entered with ``A7_FROZEN_CAP`` by the dated
 A-7 freeze note; campaign-2 ``shard`` / ``prof1`` refuse unless both are set and the tree equals
 HEAD's (any transport-code change after the probe requires a new probe)."""
-A7_FROZEN_PROBE_SHA256: str | None = None
+A7_FROZEN_PROBE_SHA256: str | None = "d4aab598687c8e47fe145ac923aca1a71ba8ff7cf3e8b96d4ef72a1273c638a1"
 """sha256 of the committed ``cap-probe.json`` (``CAPPROBE_SUMMARY_REL``), entered by the dated A-7
 freeze note; campaign-2 ``shard`` / ``prof1`` refuse unless it is set and matches the file."""
-A7_FROZEN_INPUTS_SHA256: str | None = None
+A7_FROZEN_INPUTS_SHA256: str | None = "696a2d53ff5e5612555fdecd70138daf8daab98d069648455d201b69593fcf41"
 """``driver_inputs_digest()`` of the probed driver inputs, entered by the dated A-7 freeze note;
 campaign-2 ``shard`` / ``prof1`` refuse unless it is set and equals the digest recomputed now and
 the committed summary's ``inputs_digest``."""

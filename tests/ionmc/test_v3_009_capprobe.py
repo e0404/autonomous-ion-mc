@@ -204,8 +204,41 @@ def test_a7ii_builder_is_pinned_and_the_cap_is_unset() -> None:
         == ion_build.BUILDER_VERSION
         == "ionmc-nuclear-ion-builder-5"
     )
-    assert D.A7_FROZEN_CAP is None and D.A7_FROZEN_SRC_TREE is None
-    assert D.A7_FROZEN_PROBE_SHA256 is None and D.A7_FROZEN_INPUTS_SHA256 is None
+
+
+def test_a7_freeze_constants_are_pinned_and_bind_at_head() -> None:
+    import hashlib
+    import json
+    import subprocess
+
+    from ionmc.transport import reference
+
+    assert D.A7_FROZEN_CAP == 6 == reference.ION_GENERATION_CAP
+    assert D.A7_FROZEN_SRC_TREE == "2bcd4b15918a8fb567dbc4c53e5b6c338983b793"
+    assert (
+        D.A7_FROZEN_PROBE_SHA256
+        == "d4aab598687c8e47fe145ac923aca1a71ba8ff7cf3e8b96d4ef72a1273c638a1"
+    )
+    assert (
+        D.A7_FROZEN_INPUTS_SHA256
+        == "696a2d53ff5e5612555fdecd70138daf8daab98d069648455d201b69593fcf41"
+    )
+    path = D.ROOT / D.CAPPROBE_SUMMARY_REL
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == D.A7_FROZEN_PROBE_SHA256
+    doc = json.loads(path.read_text())
+    assert doc["n_cap"] == 6
+    assert doc["inputs_digest"] == D.A7_FROZEN_INPUTS_SHA256
+    assert doc["src_ionmc_tree"] == D.A7_FROZEN_SRC_TREE
+    assert D.driver_inputs_digest() == D.A7_FROZEN_INPUTS_SHA256
+    try:
+        cmd = ["git", "rev-parse", "HEAD:src/ionmc"]
+        tree = subprocess.run(cmd, cwd=D.ROOT, capture_output=True, text=True, check=True)
+        tree = tree.stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        pytest.skip("git HEAD:src/ionmc unavailable")
+    if tree != D.A7_FROZEN_SRC_TREE:
+        pytest.skip("src/ionmc differs from the frozen tree (a new probe is required)")
+    D.require_a7_probe_binding("check", 6)
 
 
 @pytest.mark.parametrize("argv", [["capprobe", "--case", "1", "--cap", "6", "--shard", "0"],
@@ -235,6 +268,7 @@ def test_campaign2_shard_and_prof1_refused_until_the_cap_is_frozen(
     from ionmc.transport import reference
 
     monkeypatch.setattr(D, "CAMPAIGN", 2)
+    monkeypatch.setattr(D, "A7_FROZEN_CAP", None)
     with pytest.raises(SystemExit, match=r"A-7 is not frozen \(cap\)"):
         D.main(argv)
     monkeypatch.setattr(D, "A7_FROZEN_CAP", 3)  # frozen at 3 but the engine runs at 6
@@ -250,6 +284,7 @@ def test_campaign2_refused_unless_the_src_tree_is_frozen_and_unchanged(
 
     monkeypatch.setattr(D, "CAMPAIGN", 2)
     monkeypatch.setattr(D, "A7_FROZEN_CAP", 6)  # the engine's own cap: only the tree is missing
+    monkeypatch.setattr(D, "A7_FROZEN_SRC_TREE", None)
     assert reference.ION_GENERATION_CAP == 6
     with pytest.raises(SystemExit, match=r"A-7 is not frozen \(src/ionmc tree\)"):
         D.require_a7_frozen("shard")
@@ -260,6 +295,7 @@ def test_campaign2_refused_unless_the_src_tree_is_frozen_and_unchanged(
     with pytest.raises(SystemExit, match=r"src/ionmc changed since the cap probe"):
         D.run_shard({})
     monkeypatch.setattr(D, "git_src_tree", lambda: "0" * 40)
+    monkeypatch.setattr(D, "A7_FROZEN_PROBE_SHA256", None)
     with pytest.raises(SystemExit, match=r"A-7 is not frozen \(probe summary / inputs digest\)"):
         D.require_a7_frozen("shard")  # cap and tree are set; the probe binding is not
 
@@ -313,14 +349,16 @@ def test_probe_binding_passes_and_pins_every_refusal(
 
 
 def test_normalized_driver_source_ignores_only_the_freeze_constants(tmp_path: Path) -> None:
+    import re
+
     text = _P.read_text(encoding="utf-8")
     frozen = text
     for name, val in (("A7_FROZEN_CAP: int | None", "6"), ("A7_FROZEN_SRC_TREE: str | None", "'a'"),
                       ("A7_FROZEN_PROBE_SHA256: str | None", "'b'"),
                       ("A7_FROZEN_INPUTS_SHA256: str | None", "'c'")):  # fmt: skip
-        old = f"\n{name} = None\n"
-        assert old in frozen
-        frozen = frozen.replace(old, f"\n{name} = {val}\n")
+        pat = re.compile(rf"^{re.escape(name)} = .*$", re.M)
+        assert len(pat.findall(frozen)) == 1
+        frozen = pat.sub(f"{name} = {val}", frozen)
     assert frozen != text
     (tmp_path / "copy.py").write_text(frozen, encoding="utf-8")
     assert D.normalized_driver_source(frozen) == D.normalized_driver_source(text)
@@ -339,8 +377,8 @@ def test_driver_inputs_digest_changes_with_driver_source_plans_and_inputs(
         m.setattr(D.Path, "read_text", lambda self, *a, **k: text + "\n# changed\n")
         assert D.driver_inputs_digest() != base
     with monkeypatch.context() as m:  # freeze constants entered: digest unchanged
-        frozen = text.replace("\nA7_FROZEN_CAP: int | None = None\n",
-                              "\nA7_FROZEN_CAP: int | None = 6\n")  # fmt: skip
+        frozen = text.replace("\nA7_FROZEN_CAP: int | None = 6\n",
+                              "\nA7_FROZEN_CAP: int | None = 7\n")  # fmt: skip
         assert frozen != text
         m.setattr(D.Path, "read_text", lambda self, *a, **k: frozen)
         assert D.driver_inputs_digest() == base
@@ -368,6 +406,7 @@ def test_frozen_cap_is_campaign_aware(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(D, "CAMPAIGN", 1)
     assert D.frozen_cap() == D.FROZEN_GENERATION_CAP == 3
     monkeypatch.setattr(D, "CAMPAIGN", 2)
+    monkeypatch.setattr(D, "A7_FROZEN_CAP", None)
     assert D.frozen_cap() is None
     monkeypatch.setattr(D, "A7_FROZEN_CAP", 6)
     assert D.frozen_cap() == 6
@@ -417,6 +456,9 @@ class _Tree:
         mp.setattr(D, "verify_host_run", self._verify)
         mp.setattr(D, "git_state", lambda: (SHA, False))
         mp.setattr(D, "git_src_tree", lambda: "7" * 40)
+        for name in ("A7_FROZEN_CAP", "A7_FROZEN_SRC_TREE",
+                     "A7_FROZEN_PROBE_SHA256", "A7_FROZEN_INPUTS_SHA256"):  # fmt: skip
+            mp.setattr(D, name, None)  # the summary runs before the freeze
 
     def put(self, rec: dict, name: str | None = None, rid: str | None = None) -> Path:
         import json

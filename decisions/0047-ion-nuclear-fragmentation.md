@@ -1238,6 +1238,23 @@ two shards of case 1 ran at 55769e3e before a lint-only commit) are superseded: 
 `cap-probe.json` under `superseded_records` with their run ids and SHAs; exactly one record at the aggregation HEAD is
 required per (case, cap, shard). Not a clinical claim.
 
+[2026-12-09, A-7 FREEZE (cap probe complete; decision 0047 (iii))] Probe record `cap-probe.json` (commit f97fcb02, sha256
+d4aab598687c8e47fe145ac923aca1a71ba8ff7cf3e8b96d4ef72a1273c638a1, generated at 89aa3ef3 by `capprobe-summary`): 19 cases
+(1–13 and the blind cases 16–21) × 4 shards × 2 500 histories at cap 6 (190 000 histories, 22.7 h host time, 76 signed
+host runs RUN-20261208T183848Z-5fe6773b … RUN-20261209T201331Z-103fe983), every record valid with zero hard-counter
+violations and `generation_cap_overflow` = 0 in every history; the per-history mean 0.0 ≤ 5e-4 at every case → N_cap = 6:
+the engine cap entered on 2026-12-08 is confirmed, no STOP. (For comparison, campaign 1 at cap 3 had 0.07–2.3 % of
+histories overflowing.) Sizing projection: p_fail = 0 at every grid N (all-zero histograms; the projection's caveats
+hold: unseen tails carry no bootstrap mass and the control units were not probed) → the campaign-2 N per unit stays
+3 000 (the floor; 1 500 per shard, 50 histories per batch). A-7 is FROZEN by the driver constants `A7_FROZEN_CAP` = 6,
+`A7_FROZEN_SRC_TREE` = 2bcd4b15918a8fb567dbc4c53e5b6c338983b793, `A7_FROZEN_PROBE_SHA256` =
+d4aab598687c8e47fe145ac923aca1a71ba8ff7cf3e8b96d4ef72a1273c638a1 and `A7_FROZEN_INPUTS_SHA256` =
+696a2d53ff5e5612555fdecd70138daf8daab98d069648455d201b69593fcf41; campaign-2 `shard`/`prof1` are enabled by them and
+refuse any drift of `src/ionmc`, the driver or the plans; further probe runs are procedurally prohibited (a new probe
+requires a dated re-binding amendment). The two case-1 shards run at 55769e3e before the lint-only commit are superseded
+and listed in the record. Next: the campaign-2 rehearsal (plan §S7 pattern) and the evidence campaign under the
+fail-closed CONS-5 gate. Not a clinical claim.
+
 #### (iv) Driver fail-closed
 
 `combine` and `ledger-bind` refuse a unit with `within_bounds` False in evidence mode (being implemented). The
