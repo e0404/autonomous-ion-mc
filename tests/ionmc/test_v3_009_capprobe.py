@@ -225,11 +225,11 @@ def test_a7_freeze_constants_are_pinned_and_bind_at_head() -> None:
     # original inputs digest; the committed rebinding chain links it to the frozen one
     assert (
         D.A7_FROZEN_INPUTS_SHA256
-        == "c4c36ee24d53343dfabab8973af6db534f5510d13cd40847729c13adf7d76e03"
+        == "94c9d1739e3de93d452c9618eb82c4ce3cf7b5c84360fc7cb8c3edf036fe6c1f"
     )
     assert (
         D.A7_FROZEN_REBIND_SHA256
-        == "7d5e44f6f6949cc3bcf6afaff0b85a09afc65ebc4dd049bd4dc607274eac878c"
+        == "74694668cd69c4b3acc6ab5236d937baed9ac7f6b052a314be33259314c959aa"
     )
     path = D.ROOT / D.CAPPROBE_SUMMARY_REL
     assert hashlib.sha256(path.read_bytes()).hexdigest() == D.A7_FROZEN_PROBE_SHA256
