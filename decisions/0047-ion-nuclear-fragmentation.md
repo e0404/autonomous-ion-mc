@@ -1253,7 +1253,13 @@ digests from those two sources, refuses on any physics difference, and writes th
 units added). `require_a7_probe_binding` accepts a HEAD whose recomputed inputs digest ends the committed chain (sha256
 pinned in `A7_FROZEN_REBIND_SHA256`) and whose recomputed physics digest equals every link's; any other drift still
 refuses. `capprobe` is refused after the freeze. The campaign-2 rehearsal uses fresh seeds of the non-evidence window
-(base 20905100) and includes the blind units. Not a clinical claim.
+(base 20905100) and includes the blind units. RE-BOUND 2026-12-09: `capprobe-rebind --from 89aa3ef3` at the clean commit 5b855767 wrote the chain record
+`cap-probe-rebinding.json` (sha256 7d5e44f6f6949cc3bcf6afaff0b85a09afc65ebc4dd049bd4dc607274eac878c; one link
+89aa3ef3 → 5b855767, inputs digest 696a2d53… → c4c36ee24d53343dfabab8973af6db534f5510d13cd40847729c13adf7d76e03,
+physics digest d26ca01f219b038d8693a8ec6c1cf4cb385adadbd53a37370583cc711d4904c9 equal on both sides, evidence
+units added case16–case21 only, none removed, no physics tuple changed); `A7_FROZEN_INPUTS_SHA256` is re-entered as
+c4c36ee2… and `A7_FROZEN_REBIND_SHA256` as 7d5e44f6…; the campaign-2 seed ledger entries (rows 21–34) were merged
+into `seed-ledger.json` by the committed `ledger` subcommand at the same clean commit. Not a clinical claim.
 d4aab598687c8e47fe145ac923aca1a71ba8ff7cf3e8b96d4ef72a1273c638a1, generated at 89aa3ef3 by `capprobe-summary`): 19 cases
 (1–13 and the blind cases 16–21) × 4 shards × 2 500 histories at cap 6 (190 000 histories, 22.7 h host time, 76 signed
 host runs RUN-20261208T183848Z-5fe6773b … RUN-20261209T201331Z-103fe983), every record valid with zero hard-counter

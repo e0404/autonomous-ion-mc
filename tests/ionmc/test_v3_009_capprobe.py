@@ -219,18 +219,31 @@ def test_a7_freeze_constants_are_pinned_and_bind_at_head() -> None:
         D.A7_FROZEN_PROBE_SHA256
         == "d4aab598687c8e47fe145ac923aca1a71ba8ff7cf3e8b96d4ef72a1273c638a1"
     )
+    # re-bound on 2026-12-09 (campaign-2 seed rows / blind units): the probe record keeps the
+    # original inputs digest; the committed rebinding chain links it to the frozen one
     assert (
         D.A7_FROZEN_INPUTS_SHA256
-        == "696a2d53ff5e5612555fdecd70138daf8daab98d069648455d201b69593fcf41"
+        == "c4c36ee24d53343dfabab8973af6db534f5510d13cd40847729c13adf7d76e03"
+    )
+    assert (
+        D.A7_FROZEN_REBIND_SHA256
+        == "7d5e44f6f6949cc3bcf6afaff0b85a09afc65ebc4dd049bd4dc607274eac878c"
     )
     path = D.ROOT / D.CAPPROBE_SUMMARY_REL
     assert hashlib.sha256(path.read_bytes()).hexdigest() == D.A7_FROZEN_PROBE_SHA256
     doc = json.loads(path.read_text())
     assert doc["n_cap"] == 6
-    assert doc["inputs_digest"] == D.A7_FROZEN_INPUTS_SHA256
+    assert (
+        doc["inputs_digest"] == "696a2d53ff5e5612555fdecd70138daf8daab98d069648455d201b69593fcf41"
+    )
     assert doc["src_ionmc_tree"] == D.A7_FROZEN_SRC_TREE
-    if D.A7_FROZEN_REBIND_SHA256 is None and D.driver_inputs_digest() != D.A7_FROZEN_INPUTS_SHA256:
-        pytest.skip("the A-7 re-binding transition is pending (A7_FROZEN_REBIND_SHA256 not set)")
+    rpath = D.ROOT / D.REBIND_REL
+    assert hashlib.sha256(rpath.read_bytes()).hexdigest() == D.A7_FROZEN_REBIND_SHA256
+    chain = json.loads(rpath.read_text())["chain"]
+    assert chain[0]["from_inputs_digest"] == doc["inputs_digest"]
+    assert chain[-1]["to_inputs_digest"] == D.A7_FROZEN_INPUTS_SHA256
+    assert all(link["physics_digest"] == D.physics_inputs_digest() for link in chain)
+    assert D.driver_inputs_digest() == D.A7_FROZEN_INPUTS_SHA256
     try:
         cmd = ["git", "rev-parse", "HEAD:src/ionmc"]
         tree = subprocess.run(cmd, cwd=D.ROOT, capture_output=True, text=True, check=True)
@@ -414,7 +427,8 @@ def test_frozen_cap_is_campaign_aware(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.parametrize("name", ["A7_FROZEN_CAP", "A7_FROZEN_SRC_TREE",
-                                  "A7_FROZEN_PROBE_SHA256", "A7_FROZEN_INPUTS_SHA256"])  # fmt: skip
+                                  "A7_FROZEN_PROBE_SHA256", "A7_FROZEN_INPUTS_SHA256",
+                                  "A7_FROZEN_REBIND_SHA256"])  # fmt: skip
 def test_summary_refused_once_any_freeze_constant_is_set(
     name: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -457,8 +471,8 @@ class _Tree:
         mp.setattr(D, "verify_host_run", self._verify)
         mp.setattr(D, "git_state", lambda: (SHA, False))
         mp.setattr(D, "git_src_tree", lambda: "7" * 40)
-        for name in ("A7_FROZEN_CAP", "A7_FROZEN_SRC_TREE",
-                     "A7_FROZEN_PROBE_SHA256", "A7_FROZEN_INPUTS_SHA256"):  # fmt: skip
+        for name in ("A7_FROZEN_CAP", "A7_FROZEN_SRC_TREE", "A7_FROZEN_PROBE_SHA256",
+                     "A7_FROZEN_INPUTS_SHA256", "A7_FROZEN_REBIND_SHA256"):  # fmt: skip
             mp.setattr(D, name, None)  # the summary runs before the freeze
 
     def put(self, rec: dict, name: str | None = None, rid: str | None = None) -> Path:
