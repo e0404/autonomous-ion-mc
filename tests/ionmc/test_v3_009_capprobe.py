@@ -229,7 +229,8 @@ def test_a7_freeze_constants_are_pinned_and_bind_at_head() -> None:
     assert doc["n_cap"] == 6
     assert doc["inputs_digest"] == D.A7_FROZEN_INPUTS_SHA256
     assert doc["src_ionmc_tree"] == D.A7_FROZEN_SRC_TREE
-    assert D.driver_inputs_digest() == D.A7_FROZEN_INPUTS_SHA256
+    if D.A7_FROZEN_REBIND_SHA256 is None and D.driver_inputs_digest() != D.A7_FROZEN_INPUTS_SHA256:
+        pytest.skip("the A-7 re-binding transition is pending (A7_FROZEN_REBIND_SHA256 not set)")
     try:
         cmd = ["git", "rev-parse", "HEAD:src/ionmc"]
         tree = subprocess.run(cmd, cwd=D.ROOT, capture_output=True, text=True, check=True)
@@ -997,3 +998,243 @@ def test_summary_refuses_when_only_superseded_records_exist(tree: _Tree) -> None
     old["code_sha"] = "b" * 40
     tree.put(old, rid="RUN-old")
     _refuse(tree, "missing")
+
+
+# ---- A-7 re-binding transition: physics digest, capprobe-rebind, the chain acceptance ----------
+def _plan_patch(m: pytest.MonkeyPatch, which: str, edit: object) -> None:
+    orig = getattr(D, which)
+    m.setattr(D, which, lambda: [edit(dict(p)) for p in orig()])  # type: ignore[operator]
+
+
+def test_physics_digest_ignores_seeds_rows_k_and_blind_units_but_sees_physics(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base, inputs0 = D.physics_inputs_digest(), D.driver_inputs_digest()
+    assert base == D.physics_inputs_digest() and base != inputs0
+    for which in ("shard_plan", "rehearsal_plan"):  # seed / row / k changes: the same digest
+        with monkeypatch.context() as m:
+            _plan_patch(m, which, lambda p: {**p, "seed": 1, "r": 9, "k": 3})
+            assert D.physics_inputs_digest() == base, which
+    with monkeypatch.context() as m:  # campaign-1 rows instead of 21-32
+        m.setattr(D, "R2", dict(D.R1))
+        assert D.physics_inputs_digest() == base and D.driver_inputs_digest() != inputs0
+    with monkeypatch.context() as m:  # the blind units are not part of the digest
+        orig = D.shard_plan
+        m.setattr(D, "shard_plan", lambda: [p for p in orig() if p["unit"] not in D.BLIND_UNITS])
+        assert D.physics_inputs_digest() == base
+    for which in ("shard_plan", "rehearsal_plan"):
+        for key, val in (("control", "other"), ("n", 12345), ("batches", 7), ("thin", True),
+                         ("nuclear", False), ("e_per_u", 1.5), ("ion", "O")):  # fmt: skip
+            with monkeypatch.context() as m:
+                orig = getattr(D, which)
+                first = orig()[0]
+                if first[key] == val:
+                    continue
+                m.setattr(D, which, lambda o=orig, k=key, v=val: [{**o()[0], k: v}, *o()[1:]])
+                assert D.physics_inputs_digest() != base, (which, key)
+    for name, val in (("EVIDENCE_TABLE_ID", "f" * 64), ("EVIDENCE_PHYSICS_EXTRA", {"x": 1}),
+                      ("N_SHARD_MAIN", 1550)):  # fmt: skip
+        with monkeypatch.context() as m:
+            m.setattr(D, name, val)
+            assert D.physics_inputs_digest() != base, name
+    with monkeypatch.context() as m:
+        m.setattr(D, "git_src_tree", lambda: "7" * 40)
+        assert D.physics_inputs_digest() != base
+    with monkeypatch.context() as m:
+        _plan_patch(m, "capprobe_plan", lambda p: {**p, "n": p["n"] + 50})
+        assert D.physics_inputs_digest() != base
+    with monkeypatch.context() as m:  # build_config source (physics options / geometry literals)
+        real = D.inspect.getsource
+        m.setattr(D.inspect, "getsource", lambda f: real(f) + "# x\n")
+        assert D.physics_inputs_digest() != base
+
+
+class _Rebind:
+    """A synthetic 'old' driver (the current one without the campaign-2 rows and blind units)."""
+
+    def __init__(self, tmp: Path, mp: pytest.MonkeyPatch, old_text: str | None = None) -> None:
+        import json
+
+        text = D.Path(D.__file__).read_text(encoding="utf-8")
+        self.text = (
+            old_text
+            if old_text is not None
+            else (
+                text.replace(
+                    "    if CAMPAIGN == 2:  # blind units", "    if False:  # blind units"
+                ).replace("rows = R1 if CAMPAIGN == 1 else R2", "rows = R1")
+            )
+        )
+        assert self.text != text
+        f = tmp / "old_driver.py"
+        f.write_text(self.text, encoding="utf-8")
+        spec = importlib.util.spec_from_file_location("_old_driver_for_test", f)
+        assert spec is not None and spec.loader is not None
+        self.old = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.old)
+        self.old.CAMPAIGN = 2
+        mp.setattr(D, "git_src_tree", lambda: "0" * 40)  # (before any digest)
+        self.digest = D.driver_inputs_digest(self.old)
+        self.out = tmp / "rebinding.json"
+        mp.setattr(D, "ROOT", tmp)
+        (tmp / D.CAPPROBE_SUMMARY_REL).parent.mkdir(parents=True, exist_ok=True)
+        (tmp / D.CAPPROBE_SUMMARY_REL).write_text(
+            json.dumps({"inputs_digest": self.digest, "src_ionmc_tree": "0" * 40})
+        )
+        mp.setattr(D, "A7_FROZEN_INPUTS_SHA256", self.digest)
+        mp.setattr(D, "A7_FROZEN_SRC_TREE", "0" * 40)
+        mp.setattr(D, "git_src_tree", lambda: "0" * 40)
+        mp.setattr(D, "git_state", lambda: ("c" * 40, False))
+        mp.setattr(D, "_driver_source_at", lambda sha: self.text)
+
+
+def test_rebind_accepts_equal_physics_and_records_the_chain(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rb = _Rebind(tmp_path, monkeypatch)
+    assert rb.digest != D.driver_inputs_digest()  # the seed rows / blind units changed the inputs
+    assert D.physics_inputs_digest(rb.old) == D.physics_inputs_digest()
+    doc = D.capprobe_rebind("a" * 40, rb.out)
+    assert doc["schema"] == 1 and doc["kind"] == "a7-rebinding-chain" and len(doc["chain"]) == 1
+    link = doc["chain"][0]
+    assert link["from_sha"] == "a" * 40 and link["to_sha"] == "c" * 40
+    assert link["from_inputs_digest"] == rb.digest
+    assert link["to_inputs_digest"] == D.driver_inputs_digest()
+    assert link["physics_digest"] == D.physics_inputs_digest()
+    assert link["evidence_units"] == {"added": sorted(D.BLIND_UNITS), "removed": [],
+                                      "physics_changed": []}  # fmt: skip
+    assert "if False:  # blind units" in link["normalized_source_diff"]
+    assert link["written_at_utc"]
+    import json
+
+    rb.out.write_text(json.dumps(doc))
+    with pytest.raises(SystemExit, match="frozen inputs digest"):  # a second link must chain on
+        D.capprobe_rebind("a" * 40, rb.out)
+
+
+def test_rebind_refuses(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import json
+
+    rb = _Rebind(tmp_path, monkeypatch)
+    with monkeypatch.context() as m:  # a dirty tree
+        m.setattr(D, "git_state", lambda: ("c" * 40, True))
+        with pytest.raises(SystemExit, match="dirty"):
+            D.capprobe_rebind("a" * 40, rb.out)
+    with monkeypatch.context() as m:  # the freeze binds another digest than the from-SHA's
+        m.setattr(D, "A7_FROZEN_INPUTS_SHA256", "9" * 64)
+        with pytest.raises(SystemExit, match="frozen inputs digest"):
+            D.capprobe_rebind("a" * 40, rb.out)
+    summ = tmp_path / D.CAPPROBE_SUMMARY_REL
+    summ.write_text(json.dumps({"inputs_digest": "8" * 64, "src_ionmc_tree": "0" * 40}))
+    with pytest.raises(SystemExit, match="frozen inputs digest"):  # wrong from-digest (probe's)
+        D.capprobe_rebind("a" * 40, rb.out)
+    summ.write_text(json.dumps({"inputs_digest": rb.digest, "src_ionmc_tree": "1" * 40}))
+    with pytest.raises(SystemExit, match="src/ionmc tree"):
+        D.capprobe_rebind("a" * 40, rb.out)
+    summ.write_text(json.dumps({"inputs_digest": rb.digest, "src_ionmc_tree": "0" * 40}))
+    # a physics change in the old driver (the thin shard size): refused
+    changed = _Rebind(tmp_path, monkeypatch, rb.text.replace("= 1500, 5000", "= 1500, 5500"))
+    with pytest.raises(SystemExit, match="physics input differs"):
+        D.capprobe_rebind("a" * 40, changed.out)
+    # an old driver that already had a different evidence unit set (a removed unit): refused
+    removed = rb.text.replace('("tdfulln-C", "tdfulln"', '("tdfulln-X", "tdfulln"')
+    chg = _Rebind(tmp_path, monkeypatch, removed)
+    with pytest.raises(SystemExit, match="physics input differs|removed"):
+        D.capprobe_rebind("a" * 40, chg.out)
+    assert not rb.out.exists()  # nothing is written on a refusal (the CLI writes the result)
+
+
+def _chain_world(tmp: Path, mp: pytest.MonkeyPatch, links: int = 1) -> tuple[Path, Path, list]:
+    import hashlib
+    import json
+
+    mp.setattr(D, "CAMPAIGN", 2)
+    mp.setattr(D, "A7_FROZEN_CAP", 3)
+    mp.setattr(D, "A7_FROZEN_SRC_TREE", "0" * 40)
+    mp.setattr(D, "git_src_tree", lambda: "0" * 40)
+    now, phys = D.driver_inputs_digest(), D.physics_inputs_digest()
+    ds = ["a" * 64, *("b" * 64 for _ in range(links - 1)), now]
+    chain = [{"from_inputs_digest": ds[i], "to_inputs_digest": ds[i + 1], "physics_digest": phys}
+             for i in range(links)]  # fmt: skip
+    for i in range(1, links):
+        chain[i]["from_inputs_digest"] = chain[i - 1]["to_inputs_digest"]
+    probe = tmp / "cap-probe.json"
+    probe.write_text(
+        json.dumps({"n_cap": 3, "inputs_digest": "a" * 64, "src_ionmc_tree": "0" * 40})
+    )
+    mp.setattr(D, "A7_FROZEN_PROBE_SHA256", hashlib.sha256(probe.read_bytes()).hexdigest())
+    mp.setattr(D, "A7_FROZEN_INPUTS_SHA256", now)
+    rec = tmp / "rebinding.json"
+    rec.write_text(json.dumps({"schema": 1, "kind": "a7-rebinding-chain", "chain": chain}))
+    mp.setattr(D, "A7_FROZEN_REBIND_SHA256", hashlib.sha256(rec.read_bytes()).hexdigest())
+    return probe, rec, chain
+
+
+def test_binding_accepts_a_committed_chain_ending_at_the_recomputed_digest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    probe, rec, _ = _chain_world(tmp_path, monkeypatch)
+    D.require_a7_probe_binding("shard", 3, probe, rec)
+    probe2, rec2, _ = _chain_world(tmp_path, monkeypatch, links=2)  # a two-link chain
+    D.require_a7_probe_binding("shard", 3, probe2, rec2)
+
+
+def test_binding_chain_refusals(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import hashlib
+    import json
+
+    msg = "driver inputs changed since the cap probe"
+    probe, rec, chain = _chain_world(tmp_path, monkeypatch)
+
+    def put(ch: list) -> None:
+        rec.write_text(json.dumps({"chain": ch}))
+        monkeypatch.setattr(
+            D, "A7_FROZEN_REBIND_SHA256", hashlib.sha256(rec.read_bytes()).hexdigest()
+        )
+
+    with monkeypatch.context() as m:  # no chain pinned: the inputs digest drift refuses
+        m.setattr(D, "A7_FROZEN_REBIND_SHA256", None)
+        with pytest.raises(SystemExit, match=msg):
+            D.require_a7_probe_binding("shard", 3, probe, rec)
+    with monkeypatch.context() as m:  # the record differs from the pinned sha256
+        m.setattr(D, "A7_FROZEN_REBIND_SHA256", "0" * 64)
+        with pytest.raises(SystemExit, match="re-binding record differs"):
+            D.require_a7_probe_binding("shard", 3, probe, rec)
+    with pytest.raises(SystemExit, match="record is missing"):
+        D.require_a7_probe_binding("shard", 3, probe, tmp_path / "none.json")
+    put([{**chain[0], "from_inputs_digest": "z" * 64}])  # does not start at the probe digest
+    with pytest.raises(SystemExit, match="does not start"):
+        D.require_a7_probe_binding("shard", 3, probe, rec)
+    put([{**chain[0], "to_inputs_digest": "z" * 64}])  # does not end at the frozen digest
+    with pytest.raises(SystemExit, match="does not end"):
+        D.require_a7_probe_binding("shard", 3, probe, rec)
+    put([{**chain[0], "physics_digest": "z" * 64}])  # a physics input differs
+    with pytest.raises(SystemExit, match="physics input differs"):
+        D.require_a7_probe_binding("shard", 3, probe, rec)
+    put([{**chain[0], "to_inputs_digest": "b" * 64},
+         {**chain[0], "from_inputs_digest": "c" * 64}])  # fmt: skip
+    with pytest.raises(SystemExit, match="not continuous"):
+        D.require_a7_probe_binding("shard", 3, probe, rec)
+    put([])
+    with pytest.raises(SystemExit, match="does not start"):
+        D.require_a7_probe_binding("shard", 3, probe, rec)
+    put(chain)
+    monkeypatch.setattr(D, "A7_FROZEN_INPUTS_SHA256", "0" * 64)  # frozen digest != chain end
+    with pytest.raises(SystemExit, match="does not end"):
+        D.require_a7_probe_binding("shard", 3, probe, rec)
+    monkeypatch.setattr(D, "A7_FROZEN_INPUTS_SHA256", D.driver_inputs_digest())
+    monkeypatch.setattr(D, "A7_FROZEN_SRC_TREE", "5" * 40)  # src-tree check is unchanged
+    with pytest.raises(SystemExit, match="src/ionmc tree"):
+        D.require_a7_probe_binding("shard", 3, probe, rec)
+
+
+def test_capprobe_is_refused_once_a7_is_frozen(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(D, "CAMPAIGN", 2)
+    D.require_capprobe_ready()
+    monkeypatch.setattr(D, "A7_FROZEN_CAP", 6)
+    with pytest.raises(SystemExit, match="capprobe refused: A-7 is frozen"):
+        D.main(["capprobe", "--case", "1", "--cap", "6", "--shard", "0"])
+    monkeypatch.setattr(D, "A7_FROZEN_CAP", None)  # (unfrozen would start a host job: not run)
+    monkeypatch.setattr(D, "A7_FROZEN_REBIND_SHA256", "0" * 64)
+    with pytest.raises(SystemExit, match="A-7 is already frozen"):
+        D.capprobe_summary()

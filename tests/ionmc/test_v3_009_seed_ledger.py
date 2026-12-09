@@ -27,6 +27,23 @@ FAM = _mod("_v3009_fam", HERE / "test_v3_009_seed_families.py")
 DRV = _mod("_v3009_drv", ROOT / "validation/scripts/nuclear/v3009_driver.py")
 
 
+def _campaign(n: int):
+    """Context manager: the driver in campaign ``n`` (the committed ledger / rehearsal-plan file
+    are the campaign-1 records until the campaign-2 entries are merged in)."""
+    import contextlib
+
+    @contextlib.contextmanager
+    def cm():
+        old = DRV.CAMPAIGN
+        DRV.CAMPAIGN = n
+        try:
+            yield
+        finally:
+            DRV.CAMPAIGN = old
+
+    return cm()
+
+
 def _entries() -> list[dict]:
     return json.loads(LEDGER.read_text())["entries"]
 
@@ -42,20 +59,34 @@ def test_ledger_rules_and_windows() -> None:
             assert e["seed"] in FAM.REHEARSAL
         assert e["status"] in ("planned", "consumed")
     consumed = {e["seed"] for e in _entries() if e["status"] == "consumed"}
-    planned = {p["seed"] for p in DRV.shard_plan()} | {p["seed"] for p in DRV.rehearsal_plan()}
+    planned = set()
+    for c in (1, 2):
+        with _campaign(c):
+            planned |= {p["seed"] for p in DRV.shard_plan()}
+            planned |= {p["seed"] for p in DRV.rehearsal_plan()}
     # (after ledger-bind the planned seeds of verified runs are consumed as well)
     assert consumed - planned == {20905001, 20905002, 20905003, *DRV.SMOKE_CONSUMED}
 
 
 def test_ledger_equals_driver_plan() -> None:
     assert DRV.BASE == FAM.FRAG9_BASE and DRV.REHEARSAL_BASE > 20905003
+    # the committed ledger = the consumed campaign-1 entries, then (once merged by the ``ledger``
+    # subcommand) the planned campaign-2 entries; each part equals its campaign's plan
+    with _campaign(1):
+        plan1 = [p["seed"] for p in DRV.shard_plan()]
+        want = DRV.ledger()["entries"]
+    with _campaign(2):
+        plan2 = [p["seed"] for p in DRV.shard_plan()]
+        want2 = DRV.merged_ledger({"entries": want})["entries"]
     planned = [e["seed"] for e in _entries() if e["r"] is not None]
-    assert planned == [p["seed"] for p in DRV.shard_plan()]
+    assert planned[: len(plan1)] == plan1
+    assert planned[len(plan1) :] in ([], plan2)
+    want = want if len(planned) == len(plan1) else want2
     # ledger-bind adds status "consumed", run_id and provenance fields to the planned entries;
     # everything else (seed, r, k, unit, shard, purpose) is the driver's plan
     core = ("seed", "r", "k", "unit", "shard", "purpose")
     got = json.loads(LEDGER.read_text())["entries"]
-    want = DRV.ledger()["entries"]
+    assert len(got) == len(want)
     assert [{k: e[k] for k in core} for e in got] == [{k: e[k] for k in core} for e in want]
     for g, w in zip(got, want, strict=True):
         assert g["status"] in ("planned", "consumed") and w["status"] in ("planned", "consumed")
@@ -64,7 +95,8 @@ def test_ledger_equals_driver_plan() -> None:
 
 
 def test_frozen_shard_rule() -> None:
-    plan = DRV.shard_plan()
+    with _campaign(1):  # (campaign 2 uses rows 21-32: see test_v3_009_driver)
+        plan = DRV.shard_plan()
     main = [p for p in plan if p["unit"].startswith("case") and p["r"] == 1]
     assert [p["k"] for p in main if p["unit"] == "case3"] == [20, 21]
     assert all(p["n"] == 1500 for p in main) and len(main) == 14
@@ -83,4 +115,5 @@ def test_frozen_shard_rule() -> None:
 
 def test_rehearsal_plan_file_equals_driver() -> None:
     doc = json.loads((ROOT / "validation/results/nuclear/v3-009/rehearsal-plan.json").read_text())
-    assert doc["units"] == json.loads(json.dumps(DRV.rehearsal_plan()))
+    with _campaign(1):  # the committed file is the campaign-1 rehearsal plan
+        assert doc["units"] == json.loads(json.dumps(DRV.rehearsal_plan()))

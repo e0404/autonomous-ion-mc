@@ -16,7 +16,11 @@ from __future__ import annotations
 
 import argparse
 import cProfile
+import datetime
+import difflib
 import hashlib
+import importlib.util
+import inspect
 import io
 import json
 import math
@@ -25,6 +29,7 @@ import pstats
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -89,6 +94,9 @@ LEDGER_REL = "validation/results/nuclear/v3-009/seed-ledger.json"
 CACHE = ROOT / ".ionmc-cache"
 BASE = 20900000
 REHEARSAL_BASE = 20905004  # window 20905000-20906999; 20905001-20905003 are the LET-3 fixture
+REHEARSAL2_BASE = 20905100
+"""Campaign-2 rehearsal seeds (non-evidence window): campaign 1 consumed 20905004-20905063 and the
+smokes of ``SMOKE_CONSUMED``; the campaign-2 rehearsal (including the blind units) starts here."""
 CAMPAIGN1_TABLE_ID = "ca653279b480d10806985603705784b31a602298be45d8557dd56238bbc74706"
 CAMPAIGN1_STOPPING_ID = "bethe-ionmc-v2"
 CAMPAIGN2_TABLE_ID = "d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095"
@@ -103,14 +111,24 @@ EVIDENCE_PHYSICS_EXTRA: dict[str, Any] = {}
 defaults (serialised as ``{}`` everywhere).  There is no CLI or caller input for either; tests
 patch these module constants."""
 REPO_ROOT = HERE.parents[2]  # the code (imports); ``ROOT`` is the worktree the artifacts live in
-R = {"main": 1, "held": 2, "att": 3, "dist": 4, "lat": 5, "thin": 6, "mem": 7, "prof1": 8,
+R1 = {"main": 1, "held": 2, "att": 3, "dist": 4, "lat": 5, "thin": 6, "mem": 7, "prof1": 8,
      "conv": 9, "buildz": 10, "tdfulln": 11, "thinctl": 12}  # fmt: skip
+R = R1  # campaign-1 rows (the sealed verification path); ``shard_plan`` picks R1 / R2 by campaign
+R2 = {k: v + 20 for k, v in R1.items()}  # campaign 2: rows 21-32 mirror rows 1-12 (same k rules)
+R_BLIND_MAIN, R_BLIND_THIN = 33, 34  # campaign 2: blind cases 16-18 / THIN blind cases 19-21
 ION = {"He": "alpha", "C": "carbon12", "O": "oxygen16"}
 CASES: dict[int, tuple[str, float]] = {
     1: ("He", 120.0), 2: ("He", 220.0), 3: ("C", 200.0), 4: ("C", 400.0), 5: ("O", 150.0),
     6: ("O", 300.0), 7: ("O", 400.0), 8: ("He", 180.0), 9: ("C", 300.0), 10: ("O", 250.0),
     11: ("He", 220.0), 12: ("C", 400.0), 13: ("O", 400.0),
 }  # fmt: skip
+BLIND_CASES: dict[int, tuple[str, float]] = {
+    16: ("He", 150.0), 17: ("C", 250.0), 18: ("O", 200.0),
+    19: ("He", 150.0), 20: ("C", 250.0), 21: ("O", 200.0),
+}  # fmt: skip
+"""Campaign-2 blind cases (plan section B): 16-18 full depth, 19-21 the 2 cm THIN slab; no
+controls.  They exist only in the campaign-2 plans."""
+BLIND_UNITS = frozenset(f"case{c}" for c in BLIND_CASES)
 N_SHARD_MAIN, N_SHARD_THIN = 1500, 5000
 # controls: (unit, r-row, ion, E/u, control, nuclear, thin, shards, n per shard).  ATT is the
 # highest main energy per ion (rule recorded; gating is S8b's), fragments transported as in the
@@ -180,6 +198,7 @@ def shard_plan() -> list[dict[str, Any]]:
     """Every planned shard in ledger order: unit, shard, r, k, seed, n, batches, ion, e_per_u,
     control, nuclear, thin."""
     out: list[dict[str, Any]] = []
+    rows = R1 if CAMPAIGN == 1 else R2  # campaign 2: rows 21-32 (R2)
 
     def add(unit: str, r: int, k: int, s: int, n: int, ion: str, e: float, ctl: str,
             nuc: bool = True, thin: bool = False) -> None:  # fmt: skip
@@ -190,18 +209,25 @@ def shard_plan() -> list[dict[str, Any]]:
     for case, (ion, e) in CASES.items():
         if case <= 7:
             for s in range(2):
-                add(f"case{case}", R["main"], 10 * (case - 1) + s, s, N_SHARD_MAIN, ion, e, "none")
+                add(f"case{case}", rows["main"], 10 * (case - 1) + s, s, N_SHARD_MAIN, ion, e, "none")
         elif case <= 10:
             for s in range(2):
-                add(f"case{case}", R["held"], 10 * (case - 8) + s, s, N_SHARD_MAIN, ion, e, "none")
+                add(f"case{case}", rows["held"], 10 * (case - 8) + s, s, N_SHARD_MAIN, ion, e, "none")
         else:
             for s in range(2):
-                add(f"case{case}", R["thin"], 10 * (case - 11) + s, s, N_SHARD_THIN, ion, e,
+                add(f"case{case}", rows["thin"], 10 * (case - 11) + s, s, N_SHARD_THIN, ion, e,
                     "none", thin=True)  # fmt: skip
     for unit, rk, ion, e, ctl, nuc, thin, n_sh, n in CONTROLS:
         same = [c[0] for c in CONTROLS if c[1] == rk]
         for s in range(n_sh):
-            add(unit, R[rk], 10 * same.index(unit) + s, s, n, ion, e, ctl, nuc, thin)
+            add(unit, rows[rk], 10 * same.index(unit) + s, s, n, ion, e, ctl, nuc, thin)
+    if CAMPAIGN == 2:  # blind units: row 33 (16-18, main type), row 34 (19-21, THIN type)
+        for case, (ion, e) in BLIND_CASES.items():
+            thin = case >= 19
+            i = case - (18 if thin else 15)  # 1..3
+            for s in range(2):
+                add(f"case{case}", R_BLIND_THIN if thin else R_BLIND_MAIN, 10 * (i - 1) + s, s,
+                    N_SHARD_THIN if thin else N_SHARD_MAIN, ion, e, "none", thin=thin)  # fmt: skip
     n_shards: dict[str, int] = {}
     for q in out:
         n_shards[q["unit"]] = n_shards.get(q["unit"], 0) + 1
@@ -209,20 +235,29 @@ def shard_plan() -> list[dict[str, Any]]:
         q["batches"] = (
             campaign2_batches(q["n"]) if CAMPAIGN == 2 else 10 // n_shards[q["unit"]]
         )
-    out.append({"unit": "prof1", "shard": 0, "r": R["prof1"], "k": 0,
-                "seed": evidence_seed(R["prof1"], 0), "n": 50, "batches": 2, "ion": "O",
+    out.append({"unit": "prof1", "shard": 0, "r": rows["prof1"], "k": 0,
+                "seed": evidence_seed(rows["prof1"], 0), "n": 50, "batches": 2, "ion": "O",
                 "e_per_u": 400.0, "control": "none", "nuclear": True, "thin": False})  # fmt: skip
     return out
 
 
+THIN_CASE_UNITS = ("case11", "case12", "case13", *(f"case{c}" for c in BLIND_CASES if c >= 19))
+
+
+def rehearsal_base() -> int:
+    """First rehearsal seed: ``REHEARSAL_BASE`` (campaign 1) or ``REHEARSAL2_BASE`` (campaign 2)."""
+    return REHEARSAL_BASE if CAMPAIGN == 1 else REHEARSAL2_BASE
+
+
 def rehearsal_plan() -> list[dict[str, Any]]:
-    """The rehearsal: every unit (not prof1), 2 shards x 2 batches x 15 histories (THIN cases
-    2 x 2 x 50), seeds from 20905004 in unit order; then prof1 on the next seed.  2 batches of
+    """The rehearsal: every unit (not prof1; campaign 2 includes the blind units), 2 shards x 2
+    batches x 15 histories (THIN cases 2 x 2 x 50), seeds from ``rehearsal_base()`` in unit order;
+    then prof1 on the next seed.  2 batches of
     at most ``CAMPAIGN2_HISTORIES_PER_BATCH`` histories (smaller batches only lower the LS2 floor)."""
     by_unit: dict[str, dict[str, Any]] = {}
     for p in shard_plan():
         by_unit.setdefault(p["unit"], p)
-    out, nxt = [], REHEARSAL_BASE
+    out, nxt = [], rehearsal_base()
 
     def free() -> int:
         nonlocal nxt
@@ -235,7 +270,7 @@ def rehearsal_plan() -> list[dict[str, Any]]:
         if u == "prof1":
             continue
         p = by_unit[u]
-        n_sh = 50 if p["unit"] in ("case11", "case12", "case13") else 15
+        n_sh = 50 if p["unit"] in THIN_CASE_UNITS else 15
         for s in range(2):
             out.append({**p, "shard": s, "seed": free(), "n": 2 * n_sh, "batches": 2, "r": None,
                         "k": None})  # fmt: skip
@@ -263,6 +298,16 @@ def ledger() -> dict[str, Any]:
                         "shard": p["shard"], "purpose": "rehearsal (non-evidence)",
                         "status": "planned", "run_id": None})  # fmt: skip
     return {"schema": 1, "family": "frag9", "base": BASE, "entries": entries}
+
+
+def merged_ledger(existing: dict[str, Any]) -> dict[str, Any]:
+    """``existing`` (the committed ledger; campaign-1 entries stay as they are, consumed) plus the
+    ``ledger()`` entries of the active campaign whose seed it does not list yet (appended in plan
+    order).  The ``ledger`` subcommand writes this, never a bare ``ledger()``."""
+    doc = json.loads(json.dumps(existing))
+    have = {e["seed"] for e in doc["entries"]}
+    doc["entries"] += [e for e in ledger()["entries"] if e["seed"] not in have]
+    return doc
 
 
 # ----------------------------------------------------------------------------- running a shard
@@ -1315,6 +1360,11 @@ A7_FROZEN_INPUTS_SHA256: str | None = "696a2d53ff5e5612555fdecd70138daf8daab98d0
 """``driver_inputs_digest()`` of the probed driver inputs, entered by the dated A-7 freeze note;
 campaign-2 ``shard`` / ``prof1`` refuse unless it is set and equals the digest recomputed now and
 the committed summary's ``inputs_digest``."""
+A7_FROZEN_REBIND_SHA256: str | None = None
+"""sha256 of the committed ``cap-probe-rebinding.json`` (``REBIND_REL``): set only when the driver
+inputs digest changed after the probe by a dated re-binding transition (decision 0047 (iii), A-7
+re-binding).  Then ``A7_FROZEN_INPUTS_SHA256`` is the digest ending the chain."""
+REBIND_REL = "validation/results/nuclear/v3-009/cap-probe-rebinding.json"
 CAPPROBE_ROW = 13
 CAPPROBE_N = 10_000
 CAPPROBE_SHARDS = 4  # per case; all required, summed per case (memory budget at 50 per batch)
@@ -1368,25 +1418,66 @@ def normalized_driver_source(text: str) -> str:
     return _FROZEN_LINE.sub(lambda m: f"{m.group(1)}{m.group(2) or ''}= <FROZEN>", text)
 
 
-def driver_inputs_digest() -> str:
+def _ns(mod: Any) -> dict[str, Any]:
+    """The namespace of ``mod`` (a driver module, e.g. the driver at the probe SHA) or this one."""
+    return vars(mod) if mod is not None else globals()
+
+
+def driver_inputs_digest(mod: Any = None) -> str:
     """sha256 of the canonical JSON of the complete normalized driver source and the canonical
     campaign plans.  It binds the complete normalized driver source and the canonical campaign
     plans (controls, nuclear/thin modes, history plans, seeds); any driver change after the probe
-    other than entering the four freeze constants invalidates the freeze and requires a new probe
-    or a dated re-binding amendment."""
-    doc = {"driver_source": normalized_driver_source(Path(__file__).read_text(encoding="utf-8")),
-           "shard_plan": shard_plan(), "rehearsal_plan": rehearsal_plan(),
-           "capprobe_plan": capprobe_plan(), "table": EVIDENCE_TABLE_ID,
-           "physics_extra": EVIDENCE_PHYSICS_EXTRA, "stopping": "bethe-ionmc-v3",
+    other than entering the freeze constants invalidates the freeze and requires a new probe or
+    the dated re-binding transition (``physics_inputs_digest``, ``capprobe_rebind``).  ``mod``
+    selects another driver module (its own source and plans); the ``src/ionmc`` tree is HEAD's."""
+    g = _ns(mod)
+    text = Path(g["__file__"]).read_text(encoding="utf-8")
+    doc = {"driver_source": g["normalized_driver_source"](text),
+           "shard_plan": g["shard_plan"](), "rehearsal_plan": g["rehearsal_plan"](),
+           "capprobe_plan": g["capprobe_plan"](), "table": g["EVIDENCE_TABLE_ID"],
+           "physics_extra": g["EVIDENCE_PHYSICS_EXTRA"], "stopping": "bethe-ionmc-v3",
            "src_ionmc_tree": git_src_tree()}  # fmt: skip
     blob = json.dumps(doc, sort_keys=True, default=str)
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 
-def require_a7_probe_binding(what: str, cap: int, summary_path: Path | None = None) -> None:
-    """Campaign 2 only: all four freeze constants are set and the committed ``cap-probe.json`` is
-    the frozen one (sha256), carries the frozen cap, driver-inputs digest (also recomputed now) and
-    ``src/ionmc`` tree (also HEAD's)."""
+def _unit_physics(plan: list[dict[str, Any]]) -> list[list[Any]]:
+    """The physics tuple of every planned shard (seed, row and k excluded), sorted; the blind
+    units are left out (they did not exist at the probe: ``capprobe_rebind`` checks them against
+    the probed cases 16-21 instead)."""
+    rows = [[p["unit"], p["ion"], p["e_per_u"], p["control"], p["nuclear"], p["thin"], p["n"],
+             p["batches"]] for p in plan if p["unit"] not in BLIND_UNITS]  # fmt: skip
+    return sorted(rows, key=repr)
+
+
+def physics_inputs_digest(mod: Any = None) -> str:
+    """sha256 of the canonical JSON of every PHYSICS input of the campaign-2 runs and of the cap
+    probe: the ``src/ionmc`` tree, table id, physics options, stopping id, ``build_config``
+    source, the geometry/case constants, the complete cap-probe plan and the per-unit physics
+    tuples (ion, E/u, control, nuclear, thin, N, batches) of the evidence and rehearsal plans.
+    Seeds, rows and k are excluded (a seed-row correction is not a physics change).  ``mod`` as in
+    ``driver_inputs_digest``."""
+    g = _ns(mod)
+    geometry = {k: g[k] for k in ("ION", "CASES", "CONTROLS", "N_SHARD_MAIN", "N_SHARD_THIN",
+                                  "CAMPAIGN2_HISTORIES_PER_BATCH")}  # fmt: skip
+    doc = {"src_ionmc_tree": git_src_tree(), "table": g["EVIDENCE_TABLE_ID"],
+           "physics_extra": g["EVIDENCE_PHYSICS_EXTRA"], "stopping": "bethe-ionmc-v3",
+           "build_config_source": inspect.getsource(g["build_config"]), "geometry": geometry,
+           "capprobe_plan": g["capprobe_plan"](),
+           "evidence_physics": _unit_physics(g["shard_plan"]()),
+           "rehearsal_physics": _unit_physics(g["rehearsal_plan"]())}  # fmt: skip
+    blob = json.dumps(doc, sort_keys=True, default=str)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+def require_a7_probe_binding(what: str, cap: int, summary_path: Path | None = None,
+                             rebind_path: Path | None = None) -> None:  # fmt: skip
+    """Campaign 2 only: the committed ``cap-probe.json`` is the frozen one (sha256), carries the
+    frozen cap and ``src/ionmc`` tree (also HEAD's), and the driver inputs are bound: EITHER its
+    ``inputs_digest`` equals ``A7_FROZEN_INPUTS_SHA256`` and the digest recomputed now, OR
+    ``A7_FROZEN_REBIND_SHA256`` pins the committed re-binding chain, which starts at the probe's
+    digest, is continuous, ends at the frozen and recomputed digest, and whose every link carries
+    the physics digest recomputed now (no physics input changed since the probe)."""
     if CAMPAIGN == 1:
         return
     if A7_FROZEN_PROBE_SHA256 is None or A7_FROZEN_INPUTS_SHA256 is None:
@@ -1400,11 +1491,110 @@ def require_a7_probe_binding(what: str, cap: int, summary_path: Path | None = No
     doc = json.loads(raw)
     if not (doc.get("n_cap") == A7_FROZEN_CAP == cap):
         raise SystemExit(f"{what} refused: cap-probe.json n_cap differs from the frozen cap")
-    if not (doc.get("inputs_digest") == A7_FROZEN_INPUTS_SHA256 == driver_inputs_digest()):
-        raise SystemExit(f"{what} refused: driver inputs changed since the cap probe")
+    now = driver_inputs_digest()
+    if not (doc.get("inputs_digest") == A7_FROZEN_INPUTS_SHA256 == now):
+        _require_rebind_chain(what, doc.get("inputs_digest"), now,
+                              rebind_path)  # fmt: skip
     if not (doc.get("src_ionmc_tree") == A7_FROZEN_SRC_TREE == git_src_tree()):
         raise SystemExit(f"{what} refused: cap-probe.json src/ionmc tree differs from the frozen "
                          "tree / HEAD")  # fmt: skip
+
+
+def _require_rebind_chain(what: str, probe_digest: str | None, now: str,
+                          rebind_path: Path | None) -> None:  # fmt: skip
+    """The re-binding branch of ``require_a7_probe_binding`` (fail closed)."""
+    bad = f"{what} refused: driver inputs changed since the cap probe"
+    if A7_FROZEN_REBIND_SHA256 is None:
+        raise SystemExit(bad)
+    path = rebind_path if rebind_path is not None else ROOT / REBIND_REL
+    if not path.is_file():
+        raise SystemExit(f"{bad} (the re-binding record is missing)")
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != A7_FROZEN_REBIND_SHA256:
+        raise SystemExit(f"{bad} (the re-binding record differs from the frozen sha256)")
+    chain = json.loads(raw).get("chain") or []
+    if not chain or chain[0].get("from_inputs_digest") != probe_digest:
+        raise SystemExit(f"{bad} (the re-binding chain does not start at the probe digest)")
+    for prev, link in zip(chain, chain[1:], strict=False):
+        if link.get("from_inputs_digest") != prev.get("to_inputs_digest"):
+            raise SystemExit(f"{bad} (the re-binding chain is not continuous)")
+    if not (chain[-1].get("to_inputs_digest") == A7_FROZEN_INPUTS_SHA256 == now):
+        raise SystemExit(f"{bad} (the chain does not end at the frozen / recomputed digest)")
+    phys = physics_inputs_digest()
+    if any(link.get("physics_digest") != phys for link in chain):
+        raise SystemExit(f"{bad} (a physics input differs from the probe's)")
+
+
+def _driver_source_at(sha: str) -> str:
+    """The driver source as committed at ``sha`` (``git show``)."""
+    r = subprocess.run(["git", "show", f"{sha}:{DRIVER_REL}"], cwd=ROOT, capture_output=True,
+                       text=True, check=False)  # fmt: skip
+    if r.returncode != 0:
+        raise SystemExit(f"capprobe-rebind refused: the driver is not readable at {sha}")
+    return r.stdout
+
+
+def capprobe_rebind(from_sha: str, out_path: Path | None = None) -> dict[str, Any]:
+    """The dated A-7 re-binding transition (records-only; the CLI writes the returned document).
+    Loads the driver as committed at ``from_sha`` (campaign 2), recomputes both inputs digests and
+    both physics digests, and REFUSES unless the tree is clean, the old inputs digest is the one
+    the freeze binds (the probe's, or the last chain link's), the physics digests are EQUAL, the
+    src/ionmc tree is the frozen one and HEAD's, and the added evidence units are exactly blind
+    units whose physics equals the probed cases.  Appends one link to the chain at ``out_path``."""
+    to_sha, dirty = git_state()
+    if dirty:
+        raise SystemExit("capprobe-rebind refused: the tree is dirty")
+    out_path = out_path if out_path is not None else ROOT / REBIND_REL
+    doc = json.loads(out_path.read_text()) if out_path.is_file() else None
+    chain: list[dict[str, Any]] = list(doc["chain"]) if doc else []
+    probe = json.loads((ROOT / CAPPROBE_SUMMARY_REL).read_text())
+    want_from = chain[-1]["to_inputs_digest"] if chain else probe.get("inputs_digest")
+    old_text = _driver_source_at(from_sha)
+    with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as td:
+        f = Path(td) / "v3009_driver_old.py"
+        f.write_text(old_text, encoding="utf-8")
+        spec = importlib.util.spec_from_file_location("_v3009_driver_old", f)
+        assert spec is not None and spec.loader is not None
+        old = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(old)
+        old.CAMPAIGN = 2
+        old_inputs, old_phys = driver_inputs_digest(old), physics_inputs_digest(old)
+        old_plan = old.shard_plan()
+    new_inputs, new_phys = driver_inputs_digest(), physics_inputs_digest()
+    if not (old_inputs == want_from == A7_FROZEN_INPUTS_SHA256):
+        raise SystemExit("capprobe-rebind refused: the driver at the from-SHA does not have the "
+                         "frozen inputs digest")  # fmt: skip
+    if old_phys != new_phys:
+        raise SystemExit("capprobe-rebind refused: a physics input differs from the from-SHA's")
+    if not (probe.get("src_ionmc_tree") == A7_FROZEN_SRC_TREE == git_src_tree()):
+        raise SystemExit("capprobe-rebind refused: the src/ionmc tree is not the frozen one")
+    units = {p["unit"]: p for p in old_plan}
+    new_plan = shard_plan()
+    now_units = {p["unit"]: p for p in new_plan}
+    added = sorted(set(now_units) - set(units))
+    removed = sorted(set(units) - set(now_units))
+    probed = {f"case{c}": (ion, e, thin) for c, ion, e, thin in CAPPROBE_CASES}
+    changed = sorted(u for u in set(units) & set(now_units)
+                     if _unit_physics([q for q in new_plan if q["unit"] == u])
+                     != _unit_physics([q for q in old_plan if q["unit"] == u]))  # fmt: skip
+    if removed or changed or not set(added) <= BLIND_UNITS:
+        raise SystemExit("capprobe-rebind refused: evidence units removed / changed / not blind: "
+                         f"{removed} {changed} {sorted(set(added) - BLIND_UNITS)}")  # fmt: skip
+    for u in added:
+        q = now_units[u]
+        if (q["ion"], q["e_per_u"], q["thin"]) != probed[u] or not q["nuclear"] \
+                or q["control"] != "none":  # fmt: skip
+            raise SystemExit(f"capprobe-rebind refused: added unit {u} differs from its probed case")
+    new_norm = normalized_driver_source(Path(__file__).read_text(encoding="utf-8"))
+    diff = "".join(difflib.unified_diff(
+        old.normalized_driver_source(old_text).splitlines(keepends=True),
+        new_norm.splitlines(keepends=True), f"driver@{from_sha}", f"driver@{to_sha}"))
+    chain.append({"from_sha": from_sha, "to_sha": to_sha, "from_inputs_digest": old_inputs,
+                  "to_inputs_digest": new_inputs, "physics_digest": new_phys,
+                  "normalized_source_diff": diff,
+                  "evidence_units": {"added": added, "removed": removed, "physics_changed": changed},
+                  "written_at_utc": datetime.datetime.now(datetime.UTC).isoformat()})  # fmt: skip
+    return {"schema": 1, "kind": "a7-rebinding-chain", "chain": chain}
 
 
 def git_src_tree() -> str:
@@ -1730,7 +1920,7 @@ def capprobe_summary(generated: Path | None = None,
     from ionmc.transport.run import CONS5_EXACT_ZERO
 
     if any(x is not None for x in (A7_FROZEN_CAP, A7_FROZEN_SRC_TREE, A7_FROZEN_PROBE_SHA256,
-                                   A7_FROZEN_INPUTS_SHA256)):  # fmt: skip
+                                   A7_FROZEN_INPUTS_SHA256, A7_FROZEN_REBIND_SHA256)):  # fmt: skip
         raise SystemExit("capprobe-summary refused: A-7 is already frozen (the choice precedes it)")
     generated = generated if generated is not None else generated_dir()
     host_records = host_records if host_records is not None else host_records_dir()
@@ -1846,6 +2036,8 @@ def main(argv: list[str]) -> int:
     cp.add_argument("--campaign", type=int, choices=[1, 2], default=2)
     sub.add_parser("capprobe-ledger")
     sub.add_parser("capprobe-summary")
+    rb = sub.add_parser("capprobe-rebind", help="A-7 re-binding transition (records-only)")
+    rb.add_argument("--from", dest="from_sha", required=True)
     mf = sub.add_parser("manifest")
     mf.add_argument("--rehearsal", action="store_true")
     mf.add_argument("--campaign", type=int, choices=[1, 2], default=2)
@@ -1867,6 +2059,9 @@ def main(argv: list[str]) -> int:
         )  # campaign 1 is verification-only (manifest/combine/ledger-bind)
         if a.cmd == "capprobe":
             require_capprobe_ready()
+            if A7_FROZEN_CAP is not None:
+                raise SystemExit("capprobe refused: A-7 is frozen; a new probe requires a dated "
+                                 "re-binding amendment")  # fmt: skip
         else:
             require_a7_frozen(a.cmd)
         apply_host_env()
@@ -1897,6 +2092,10 @@ def main(argv: list[str]) -> int:
     elif a.cmd == "capprobe-ledger":
         (ROOT / CAPPROBE_LEDGER_REL).write_text(json.dumps(capprobe_ledger(), indent=1) + "\n")
         print(ROOT / CAPPROBE_LEDGER_REL)
+    elif a.cmd == "capprobe-rebind":
+        doc = capprobe_rebind(a.from_sha)
+        (ROOT / REBIND_REL).write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
+        print(ROOT / REBIND_REL)
     elif a.cmd == "capprobe-summary":
         doc = capprobe_summary()
         (ROOT / CAPPROBE_SUMMARY_REL).write_text(json.dumps(doc, indent=1) + "\n")
@@ -1907,11 +2106,12 @@ def main(argv: list[str]) -> int:
     elif a.cmd == "plan":
         print(json.dumps({"evidence": shard_plan(), "rehearsal": rehearsal_plan()}, indent=1))
     elif a.cmd == "ledger":
-        LEDGER.write_text(json.dumps(ledger(), indent=1) + "\n", encoding="utf-8")
+        base = json.loads(LEDGER.read_text()) if LEDGER.is_file() else {**ledger(), "entries": []}
+        LEDGER.write_text(json.dumps(merged_ledger(base), indent=1) + "\n", encoding="utf-8")
     elif a.cmd == "rehearsal-plan":
         doc = {
             "schema": 1,
-            "seeds_from": REHEARSAL_BASE,
+            "seeds_from": rehearsal_base(),
             "units": rehearsal_plan(),
             "steps": list(REHEARSAL_STEPS),
         }

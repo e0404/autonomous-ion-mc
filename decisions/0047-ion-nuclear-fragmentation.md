@@ -1239,6 +1239,21 @@ two shards of case 1 ran at 55769e3e before a lint-only commit) are superseded: 
 required per (case, cap, shard). Not a clinical claim.
 
 [2026-12-09, A-7 FREEZE (cap probe complete; decision 0047 (iii))] Probe record `cap-probe.json` (commit f97fcb02, sha256
+
+[2026-12-09, A-7 re-binding transition (prospective; before any campaign-2 run)] The driver's campaign-2 evidence plan
+still used the campaign-1 seed rows 1–12 and lacked the blind units 16–21 (plan §C reserves rows 21–32, 33 and 34 for
+campaign 2); no campaign-2 shard had been run. The correction changes the driver and the canonical plans, hence the
+frozen inputs digest, but not a single physics input of the probe (the `src/ionmc` tree, table id, physics options,
+stopping id, geometry and source, `build_config`, the probed cases, and the per-unit physics tuples ion / energy /
+control / nuclear / thin / N / batches). The transition rule, defined and tested before use: `physics_inputs_digest()`
+(all of the above; seeds, rows and k excluded by construction) must be identical between the driver as committed at the
+probe SHA and the new driver; `capprobe-rebind --from <probe sha>` recomputes both inputs digests and both physics
+digests from those two sources, refuses on any physics difference, and writes the records-only chain
+`cap-probe-rebinding.json` (old → new inputs digest, the physics digest, the normalized-source diff and the evidence
+units added). `require_a7_probe_binding` accepts a HEAD whose recomputed inputs digest ends the committed chain (sha256
+pinned in `A7_FROZEN_REBIND_SHA256`) and whose recomputed physics digest equals every link's; any other drift still
+refuses. `capprobe` is refused after the freeze. The campaign-2 rehearsal uses fresh seeds of the non-evidence window
+(base 20905100) and includes the blind units. Not a clinical claim.
 d4aab598687c8e47fe145ac923aca1a71ba8ff7cf3e8b96d4ef72a1273c638a1, generated at 89aa3ef3 by `capprobe-summary`): 19 cases
 (1–13 and the blind cases 16–21) × 4 shards × 2 500 histories at cap 6 (190 000 histories, 22.7 h host time, 76 signed
 host runs RUN-20261208T183848Z-5fe6773b … RUN-20261209T201331Z-103fe983), every record valid with zero hard-counter

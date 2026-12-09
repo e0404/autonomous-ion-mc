@@ -228,11 +228,11 @@ def test_tampered_partial_refused(shards: dict) -> None:
 
 def test_project_and_rehearsal_plan() -> None:
     rp = DRV.rehearsal_plan()
-    assert rp[0]["seed"] == 20905006 and len({p["seed"] for p in rp}) == len(rp)
+    assert rp[0]["seed"] == DRV.REHEARSAL2_BASE == 20905100
+    assert len({p["seed"] for p in rp}) == len(rp)
     assert not {p["seed"] for p in rp} & set(DRV.SMOKE_CONSUMED)
-    assert all(
-        p["n"] == (100 if p["unit"] in ("case11", "case12", "case13") else 30) for p in rp[:-1]
-    )
+    thin = ("case11", "case12", "case13", "case19", "case20", "case21")
+    assert all(p["n"] == (100 if p["unit"] in thin else 30) for p in rp[:-1])
     units = {p["unit"] for p in DRV.shard_plan() if p["unit"] != "prof1"}
     rate = [{"unit": u, "throughput_hist_per_s": 1.0} for u in units]
     pr = DRV.project(rate, 16.0)
@@ -881,3 +881,56 @@ def test_ledger_bind_command_writes_nothing_when_a_unit_violates(
     assert (
         ledger.read_text() == "original"
     )  # the ledger is rewritten only after every unit combined
+
+
+# --- campaign-2 seed rows and the blind units (plan section C) ------------------------------------
+def test_campaign2_rows_blind_units_and_rehearsal_seeds(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(DRV, "CAMPAIGN", 1)
+    plan1 = DRV.shard_plan()
+    rehearsal1 = DRV.rehearsal_plan()
+    monkeypatch.setattr(DRV, "CAMPAIGN", 2)
+    plan = DRV.shard_plan()
+    assert DRV.R2 == {k: v + 20 for k, v in DRV.R1.items()} and max(DRV.R2.values()) == 32
+    ev = [p for p in plan if p["unit"] != "prof1" and p["unit"] not in DRV.BLIND_UNITS]
+    old = [p for p in plan1 if p["unit"] != "prof1"]
+    assert [(p["unit"], p["shard"], p["r"] - 20, p["k"], p["n"]) for p in ev] == [
+        (p["unit"], p["shard"], p["r"], p["k"], p["n"]) for p in old
+    ]  # rows 21-32 mirror rows 1-12 with the same k rules
+    assert [p["r"] for p in plan if p["unit"] == "prof1"] == [28]
+    blind = [p for p in plan if p["unit"] in DRV.BLIND_UNITS]
+    assert [p["unit"] for p in blind] == [f"case{c}" for c in range(16, 22) for _ in (0, 1)]
+    for p in blind:
+        thin = int(p["unit"][4:]) >= 19
+        i = int(p["unit"][4:]) - (18 if thin else 15)
+        assert p["r"] == (34 if thin else 33) and p["k"] == 10 * (i - 1) + p["shard"]
+        assert p["thin"] is thin and p["n"] == (5000 if thin else 1500) and p["nuclear"]
+        assert p["control"] == "none" and p["batches"] == DRV.campaign2_batches(p["n"])
+        assert (p["ion"], p["e_per_u"]) == DRV.BLIND_CASES[int(p["unit"][4:])]
+    assert [(p["unit"], p["e_per_u"]) for p in blind[::2]][:3] == [
+        ("case16", 150.0), ("case17", 250.0), ("case18", 200.0)]  # fmt: skip
+    seeds = [p["seed"] for p in plan]
+    assert len(seeds) == len(set(seeds))
+    assert all(20900000 <= s <= 20904999 for s in seeds)  # frag9: r <= 49, k <= 99
+    assert all(0 <= p["r"] <= 49 and 0 <= p["k"] <= 99 for p in plan)
+    probe = {p["seed"] for p in DRV.capprobe_plan()}  # row 13
+    assert not set(seeds) & ({p["seed"] for p in plan1} | probe)
+    rp = DRV.rehearsal_plan()
+    assert {p["unit"] for p in rp} >= DRV.BLIND_UNITS
+    assert [p["batches"] for p in rp] == [2] * len(rp)
+    rs = [p["seed"] for p in rp]
+    assert rs[0] == 20905100 and len(set(rs)) == len(rs) and rs == sorted(rs)
+    assert 20905100 <= min(rs) and max(rs) < 20907000  # non-evidence window
+    assert not set(rs) & {p["seed"] for p in rehearsal1} and not set(rs) & set(seeds)
+    assert not set(rs) & set(DRV.SMOKE_CONSUMED)
+    monkeypatch.setattr(DRV, "CAMPAIGN", 1)  # campaign 1 is unchanged
+    assert not any(p["unit"] in DRV.BLIND_UNITS for p in DRV.shard_plan())
+    assert DRV.rehearsal_plan() == rehearsal1 and DRV.rehearsal_plan()[0]["seed"] == 20905006
+
+
+def test_ledger_subcommand_merges_campaign2_entries_keeping_existing_ones() -> None:
+    old = DRV.ledger()
+    base = {**old, "entries": [{**e, "status": "consumed"} for e in old["entries"][:5]]}
+    merged = DRV.merged_ledger(base)
+    assert merged["entries"][:5] == base["entries"]
+    assert [e["seed"] for e in merged["entries"]] == [e["seed"] for e in old["entries"]]
+    assert DRV.merged_ledger(merged) == merged  # idempotent
