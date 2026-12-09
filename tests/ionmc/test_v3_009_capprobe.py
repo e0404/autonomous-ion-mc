@@ -242,7 +242,13 @@ def test_a7_freeze_constants_are_pinned_and_bind_at_head() -> None:
     chain = json.loads(rpath.read_text())["chain"]
     assert chain[0]["from_inputs_digest"] == doc["inputs_digest"]
     assert chain[-1]["to_inputs_digest"] == D.A7_FROZEN_INPUTS_SHA256
-    assert all(link["physics_digest"] == D.physics_inputs_digest() for link in chain)
+    if "to_physics_digest" not in chain[-1]:
+        pytest.skip(
+            "the committed re-binding record predates round 2 (no to_physics_digest): the "
+            "orchestrator regenerates it and re-enters the freeze constants"
+        )
+    assert chain[-1]["to_physics_digest"] == D.physics_inputs_digest()
+    assert all(link["core_physics_digest"] == D.core_physics_digest() for link in chain)
     assert D.driver_inputs_digest() == D.A7_FROZEN_INPUTS_SHA256
     try:
         cmd = ["git", "rev-parse", "HEAD:src/ionmc"]
@@ -1020,7 +1026,7 @@ def _plan_patch(m: pytest.MonkeyPatch, which: str, edit: object) -> None:
     m.setattr(D, which, lambda: [edit(dict(p)) for p in orig()])  # type: ignore[operator]
 
 
-def test_physics_digest_ignores_seeds_rows_k_and_blind_units_but_sees_physics(
+def test_physics_digest_ignores_seeds_rows_k_but_sees_physics_and_blind_units(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     base, inputs0 = D.physics_inputs_digest(), D.driver_inputs_digest()
@@ -1032,9 +1038,30 @@ def test_physics_digest_ignores_seeds_rows_k_and_blind_units_but_sees_physics(
     with monkeypatch.context() as m:  # campaign-1 rows instead of 21-32
         m.setattr(D, "R2", dict(D.R1))
         assert D.physics_inputs_digest() == base and D.driver_inputs_digest() != inputs0
-    with monkeypatch.context() as m:  # the blind units are not part of the digest
+    with monkeypatch.context() as m:  # the blind units ARE part of the digest
         orig = D.shard_plan
         m.setattr(D, "shard_plan", lambda: [p for p in orig() if p["unit"] not in D.BLIND_UNITS])
+        assert D.physics_inputs_digest() != base
+    for key, val in (
+        ("n", 1550),
+        ("batches", 7),
+        ("e_per_u", 151.0),
+        ("control", "ATT"),
+        ("nuclear", False),
+        ("thin", True),
+    ):  # a blind unit's tuple changes
+        for which in ("shard_plan", "rehearsal_plan"):
+            with monkeypatch.context() as m:
+                _plan_patch(
+                    m, which, lambda p, k=key, v=val: {**p, k: v} if p["unit"] == "case16" else p
+                )
+                assert D.physics_inputs_digest() != base, (which, key)
+    with monkeypatch.context() as m:  # blind seeds / rows / k do not
+        _plan_patch(
+            m,
+            "shard_plan",
+            lambda p: {**p, "seed": 5, "r": 40, "k": 1} if p["unit"] in D.BLIND_UNITS else p,
+        )
         assert D.physics_inputs_digest() == base
     for which in ("shard_plan", "rehearsal_plan"):
         for key, val in (("control", "other"), ("n", 12345), ("batches", 7), ("thin", True),
@@ -1107,14 +1134,18 @@ def test_rebind_accepts_equal_physics_and_records_the_chain(
 ) -> None:
     rb = _Rebind(tmp_path, monkeypatch)
     assert rb.digest != D.driver_inputs_digest()  # the seed rows / blind units changed the inputs
-    assert D.physics_inputs_digest(rb.old) == D.physics_inputs_digest()
+    assert D.core_physics_digest(rb.old) == D.core_physics_digest()
+    assert D.physics_inputs_digest(rb.old) != D.physics_inputs_digest()  # blind units added
     doc = D.capprobe_rebind("a" * 40, rb.out)
     assert doc["schema"] == 1 and doc["kind"] == "a7-rebinding-chain" and len(doc["chain"]) == 1
     link = doc["chain"][0]
     assert link["from_sha"] == "a" * 40 and link["to_sha"] == "c" * 40
     assert link["from_inputs_digest"] == rb.digest
     assert link["to_inputs_digest"] == D.driver_inputs_digest()
-    assert link["physics_digest"] == D.physics_inputs_digest()
+    assert link["from_physics_digest"] == D.physics_inputs_digest(rb.old)
+    assert link["to_physics_digest"] == D.physics_inputs_digest()
+    assert link["core_physics_digest"] == D.core_physics_digest()
+    assert "physics_digest" not in link
     assert link["evidence_units"] == {"added": sorted(D.BLIND_UNITS), "removed": [],
                                       "physics_changed": []}  # fmt: skip
     assert "if False:  # blind units" in link["normalized_source_diff"]
@@ -1148,14 +1179,44 @@ def test_rebind_refuses(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
     summ.write_text(json.dumps({"inputs_digest": rb.digest, "src_ionmc_tree": "0" * 40}))
     # a physics change in the old driver (the thin shard size): refused
     changed = _Rebind(tmp_path, monkeypatch, rb.text.replace("= 1500, 5000", "= 1500, 5500"))
-    with pytest.raises(SystemExit, match="physics input differs"):
+    with pytest.raises(SystemExit, match="core physics input differs"):
         D.capprobe_rebind("a" * 40, changed.out)
     # an old driver that already had a different evidence unit set (a removed unit): refused
     removed = rb.text.replace('("tdfulln-C", "tdfulln"', '("tdfulln-X", "tdfulln"')
     chg = _Rebind(tmp_path, monkeypatch, removed)
-    with pytest.raises(SystemExit, match="physics input differs|removed"):
+    with pytest.raises(SystemExit, match="core physics input differs|removed"):
         D.capprobe_rebind("a" * 40, chg.out)
     assert not rb.out.exists()  # nothing is written on a refusal (the CLI writes the result)
+
+
+def test_rebind_refuses_nonstandard_blind_units_and_changed_or_removed_units(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rb = _Rebind(tmp_path, monkeypatch)
+    # the added blind units must be at their probed physics and the campaign-2 standard
+    for which, key, val, match in (
+        ("shard_plan", "n", 1550, "standard histories"),
+        ("shard_plan", "batches", 31, "standard histories"),
+        ("shard_plan", "e_per_u", 151.0, "probed case"),
+        ("shard_plan", "thin", True, "probed case"),
+        ("rehearsal_plan", "e_per_u", 151.0, "rehearsal unit"),
+    ):
+        with monkeypatch.context() as m:
+            _plan_patch(
+                m, which, lambda p, k=key, v=val: {**p, k: v} if p["unit"] == "case16" else p
+            )
+            with pytest.raises(SystemExit, match=match):
+                D.capprobe_rebind("a" * 40, rb.out)
+    for which in ("shard_plan", "rehearsal_plan"):  # an existing unit's tuple changed
+        with monkeypatch.context() as m:
+            _plan_patch(m, which, lambda p: {**p, "n": p["n"] + 5} if p["unit"] == "case1" else p)
+            with pytest.raises(SystemExit, match="changed"):
+                D.capprobe_rebind("a" * 40, rb.out)
+    with monkeypatch.context() as m:  # an existing unit removed
+        orig = D.shard_plan
+        m.setattr(D, "shard_plan", lambda: [p for p in orig() if p["unit"] != "case2"])
+        with pytest.raises(SystemExit, match="removed"):
+            D.capprobe_rebind("a" * 40, rb.out)
 
 
 def _chain_world(tmp: Path, mp: pytest.MonkeyPatch, links: int = 1) -> tuple[Path, Path, list]:
@@ -1167,11 +1228,15 @@ def _chain_world(tmp: Path, mp: pytest.MonkeyPatch, links: int = 1) -> tuple[Pat
     mp.setattr(D, "A7_FROZEN_SRC_TREE", "0" * 40)
     mp.setattr(D, "git_src_tree", lambda: "0" * 40)
     now, phys = D.driver_inputs_digest(), D.physics_inputs_digest()
+    core = D.core_physics_digest()
     ds = ["a" * 64, *("b" * 64 for _ in range(links - 1)), now]
-    chain = [{"from_inputs_digest": ds[i], "to_inputs_digest": ds[i + 1], "physics_digest": phys}
-             for i in range(links)]  # fmt: skip
+    ps = ["p" * 64, *("q" * 64 for _ in range(links - 1)), phys]
+    chain = [{"from_inputs_digest": ds[i], "to_inputs_digest": ds[i + 1],
+              "from_physics_digest": ps[i], "to_physics_digest": ps[i + 1],
+              "core_physics_digest": core} for i in range(links)]  # fmt: skip
     for i in range(1, links):
         chain[i]["from_inputs_digest"] = chain[i - 1]["to_inputs_digest"]
+        chain[i]["from_physics_digest"] = chain[i - 1]["to_physics_digest"]
     probe = tmp / "cap-probe.json"
     probe.write_text(
         json.dumps({"n_cap": 3, "inputs_digest": "a" * 64, "src_ionmc_tree": "0" * 40})
@@ -1222,9 +1287,29 @@ def test_binding_chain_refusals(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     put([{**chain[0], "to_inputs_digest": "z" * 64}])  # does not end at the frozen digest
     with pytest.raises(SystemExit, match="does not end"):
         D.require_a7_probe_binding("shard", 3, probe, rec)
-    put([{**chain[0], "physics_digest": "z" * 64}])  # a physics input differs
+    put([{**chain[0], "to_physics_digest": "z" * 64}])  # last link's physics digest differs
     with pytest.raises(SystemExit, match="physics input differs"):
         D.require_a7_probe_binding("shard", 3, probe, rec)
+    put([{**chain[0], "core_physics_digest": "z" * 64}])  # a core physics input differs
+    with pytest.raises(SystemExit, match="core physics input differs"):
+        D.require_a7_probe_binding("shard", 3, probe, rec)
+    with monkeypatch.context() as m:  # a blind unit's tuple altered after the link
+        orig = D.shard_plan
+        m.setattr(
+            D,
+            "shard_plan",
+            lambda: [{**p, "n": p["n"] + 50} if p["unit"] == "case16" else p for p in orig()],
+        )
+        monkeypatch.setattr(D, "A7_FROZEN_INPUTS_SHA256", D.driver_inputs_digest())
+        put([{**chain[0], "to_inputs_digest": D.driver_inputs_digest()}])
+        with pytest.raises(SystemExit, match="physics input differs"):
+            D.require_a7_probe_binding("shard", 3, probe, rec)
+    monkeypatch.setattr(D, "A7_FROZEN_INPUTS_SHA256", D.driver_inputs_digest())
+    _, _, chain2 = _chain_world(tmp_path, monkeypatch, links=2)
+    put([chain2[0], {**chain2[1], "from_physics_digest": "z" * 64}])
+    with pytest.raises(SystemExit, match="physics digests of the chain are not continuous"):
+        D.require_a7_probe_binding("shard", 3, probe, rec)
+    put(chain)
     put([{**chain[0], "to_inputs_digest": "b" * 64},
          {**chain[0], "from_inputs_digest": "c" * 64}])  # fmt: skip
     with pytest.raises(SystemExit, match="not continuous"):

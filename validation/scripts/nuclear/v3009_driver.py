@@ -1442,28 +1442,45 @@ def driver_inputs_digest(mod: Any = None) -> str:
 
 
 def _unit_physics(plan: list[dict[str, Any]]) -> list[list[Any]]:
-    """The physics tuple of every planned shard (seed, row and k excluded), sorted; the blind
-    units are left out (they did not exist at the probe: ``capprobe_rebind`` checks them against
-    the probed cases 16-21 instead)."""
+    """The physics tuple of every planned shard (seed, row and k excluded), sorted; EVERY unit,
+    the blind ones included (no unit filter: a later change of a blind unit's histories, batches,
+    energy, control, nuclear mode or slab changes the digest)."""
     rows = [[p["unit"], p["ion"], p["e_per_u"], p["control"], p["nuclear"], p["thin"], p["n"],
-             p["batches"]] for p in plan if p["unit"] not in BLIND_UNITS]  # fmt: skip
+             p["batches"]] for p in plan]  # fmt: skip
     return sorted(rows, key=repr)
 
 
-def physics_inputs_digest(mod: Any = None) -> str:
-    """sha256 of the canonical JSON of every PHYSICS input of the campaign-2 runs and of the cap
-    probe: the ``src/ionmc`` tree, table id, physics options, stopping id, ``build_config``
-    source, the geometry/case constants, the complete cap-probe plan and the per-unit physics
-    tuples (ion, E/u, control, nuclear, thin, N, batches) of the evidence and rehearsal plans.
-    Seeds, rows and k are excluded (a seed-row correction is not a physics change).  ``mod`` as in
-    ``driver_inputs_digest``."""
+def _units_physics(plan: list[dict[str, Any]]) -> dict[str, list[list[Any]]]:
+    """``_unit_physics`` grouped by unit."""
+    out: dict[str, list[list[Any]]] = {}
+    for row in _unit_physics(plan):
+        out.setdefault(row[0], []).append(row)
+    return out
+
+
+def core_physics_digest(mod: Any = None) -> str:
+    """sha256 of the canonical JSON of every non-plan PHYSICS input: the ``src/ionmc`` tree, table
+    id, physics options, stopping id, ``build_config`` source, the geometry/case constants and
+    the complete cap-probe plan.  ``mod`` as in ``driver_inputs_digest``."""
     g = _ns(mod)
     geometry = {k: g[k] for k in ("ION", "CASES", "CONTROLS", "N_SHARD_MAIN", "N_SHARD_THIN",
                                   "CAMPAIGN2_HISTORIES_PER_BATCH")}  # fmt: skip
     doc = {"src_ionmc_tree": git_src_tree(), "table": g["EVIDENCE_TABLE_ID"],
            "physics_extra": g["EVIDENCE_PHYSICS_EXTRA"], "stopping": "bethe-ionmc-v3",
            "build_config_source": inspect.getsource(g["build_config"]), "geometry": geometry,
-           "capprobe_plan": g["capprobe_plan"](),
+           "capprobe_plan": g["capprobe_plan"]()}  # fmt: skip
+    blob = json.dumps(doc, sort_keys=True, default=str)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+def physics_inputs_digest(mod: Any = None) -> str:
+    """sha256 of the canonical JSON of every PHYSICS input of the campaign-2 runs and of the cap
+    probe: the ``core_physics_digest`` and the per-unit physics tuples (ion, E/u, control,
+    nuclear, thin, N, batches) of EVERY unit of the evidence and rehearsal plans, blind units
+    included.  Seeds, rows and k are excluded (a seed-row correction is not a physics change).
+    ``mod`` as in ``driver_inputs_digest``."""
+    g = _ns(mod)
+    doc = {"core": core_physics_digest(mod),
            "evidence_physics": _unit_physics(g["shard_plan"]()),
            "rehearsal_physics": _unit_physics(g["rehearsal_plan"]())}  # fmt: skip
     blob = json.dumps(doc, sort_keys=True, default=str)
@@ -1520,9 +1537,15 @@ def _require_rebind_chain(what: str, probe_digest: str | None, now: str,
             raise SystemExit(f"{bad} (the re-binding chain is not continuous)")
     if not (chain[-1].get("to_inputs_digest") == A7_FROZEN_INPUTS_SHA256 == now):
         raise SystemExit(f"{bad} (the chain does not end at the frozen / recomputed digest)")
-    phys = physics_inputs_digest()
-    if any(link.get("physics_digest") != phys for link in chain):
-        raise SystemExit(f"{bad} (a physics input differs from the probe's)")
+    for prev, link in zip(chain, chain[1:], strict=False):
+        if link.get("from_physics_digest") != prev.get("to_physics_digest"):
+            raise SystemExit(f"{bad} (the physics digests of the chain are not continuous)")
+    if chain[-1].get("to_physics_digest") != physics_inputs_digest():
+        raise SystemExit(f"{bad} (a physics input differs from the last link's: a unit or a "
+                         "physics input changed after it)")  # fmt: skip
+    core = core_physics_digest()
+    if any(link.get("core_physics_digest") != core for link in chain):
+        raise SystemExit(f"{bad} (a core physics input differs from the probe's)")
 
 
 def _driver_source_at(sha: str) -> str:
@@ -1559,38 +1582,54 @@ def capprobe_rebind(from_sha: str, out_path: Path | None = None) -> dict[str, An
         spec.loader.exec_module(old)
         old.CAMPAIGN = 2
         old_inputs, old_phys = driver_inputs_digest(old), physics_inputs_digest(old)
-        old_plan = old.shard_plan()
+        old_core = core_physics_digest(old)
+        old_plan, old_rehearsal = old.shard_plan(), old.rehearsal_plan()
     new_inputs, new_phys = driver_inputs_digest(), physics_inputs_digest()
+    new_core = core_physics_digest()
     if not (old_inputs == want_from == A7_FROZEN_INPUTS_SHA256):
         raise SystemExit("capprobe-rebind refused: the driver at the from-SHA does not have the "
                          "frozen inputs digest")  # fmt: skip
-    if old_phys != new_phys:
-        raise SystemExit("capprobe-rebind refused: a physics input differs from the from-SHA's")
+    if old_core != new_core:
+        raise SystemExit("capprobe-rebind refused: a core physics input differs from the "
+                         "from-SHA's")  # fmt: skip
+    if chain and chain[-1].get("to_physics_digest") != old_phys:
+        raise SystemExit("capprobe-rebind refused: the from-SHA's physics digest is not the "
+                         "last link's")  # fmt: skip
     if not (probe.get("src_ionmc_tree") == A7_FROZEN_SRC_TREE == git_src_tree()):
         raise SystemExit("capprobe-rebind refused: the src/ionmc tree is not the frozen one")
-    units = {p["unit"]: p for p in old_plan}
-    new_plan = shard_plan()
-    now_units = {p["unit"]: p for p in new_plan}
-    added = sorted(set(now_units) - set(units))
-    removed = sorted(set(units) - set(now_units))
+    new_plan, new_rehearsal = shard_plan(), rehearsal_plan()
+    old_u, new_u = _units_physics(old_plan), _units_physics(new_plan)
+    old_r, new_r = _units_physics(old_rehearsal), _units_physics(new_rehearsal)
+    added = sorted(set(new_u) - set(old_u))
+    removed = sorted((set(old_u) - set(new_u)) | (set(old_r) - set(new_r)))
+    changed = sorted({u for u in set(old_u) & set(new_u) if old_u[u] != new_u[u]}
+                     | {u for u in set(old_r) & set(new_r) if old_r[u] != new_r[u]})  # fmt: skip
     probed = {f"case{c}": (ion, e, thin) for c, ion, e, thin in CAPPROBE_CASES}
-    changed = sorted(u for u in set(units) & set(now_units)
-                     if _unit_physics([q for q in new_plan if q["unit"] == u])
-                     != _unit_physics([q for q in old_plan if q["unit"] == u]))  # fmt: skip
-    if removed or changed or not set(added) <= BLIND_UNITS:
+    if removed or changed or not set(added) <= BLIND_UNITS \
+            or not set(new_r) - set(old_r) <= set(added):  # fmt: skip
         raise SystemExit("capprobe-rebind refused: evidence units removed / changed / not blind: "
                          f"{removed} {changed} {sorted(set(added) - BLIND_UNITS)}")  # fmt: skip
     for u in added:
-        q = now_units[u]
-        if (q["ion"], q["e_per_u"], q["thin"]) != probed[u] or not q["nuclear"] \
-                or q["control"] != "none":  # fmt: skip
-            raise SystemExit(f"capprobe-rebind refused: added unit {u} differs from its probed case")
+        for q in (p for p in new_plan if p["unit"] == u):
+            n_std = N_SHARD_THIN if q["thin"] else N_SHARD_MAIN
+            if (q["ion"], q["e_per_u"], q["thin"]) != probed[u] or not q["nuclear"] \
+                    or q["control"] != "none":  # fmt: skip
+                raise SystemExit(f"capprobe-rebind refused: added unit {u} differs from its "
+                                 "probed case")  # fmt: skip
+            if q["n"] != n_std or q["batches"] != campaign2_batches(n_std):
+                raise SystemExit(f"capprobe-rebind refused: added unit {u} is not at the "
+                                 "campaign-2 standard histories / batches")  # fmt: skip
+        for r in new_r[u]:
+            if (r[1], r[2], r[5]) != probed[u] or r[3] != "none" or not r[4]:
+                raise SystemExit(f"capprobe-rebind refused: added rehearsal unit {u} differs "
+                                 "from its probed case")  # fmt: skip
     new_norm = normalized_driver_source(Path(__file__).read_text(encoding="utf-8"))
     diff = "".join(difflib.unified_diff(
         old.normalized_driver_source(old_text).splitlines(keepends=True),
         new_norm.splitlines(keepends=True), f"driver@{from_sha}", f"driver@{to_sha}"))
     chain.append({"from_sha": from_sha, "to_sha": to_sha, "from_inputs_digest": old_inputs,
-                  "to_inputs_digest": new_inputs, "physics_digest": new_phys,
+                  "to_inputs_digest": new_inputs, "from_physics_digest": old_phys,
+                  "to_physics_digest": new_phys, "core_physics_digest": new_core,
                   "normalized_source_diff": diff,
                   "evidence_units": {"added": added, "removed": removed, "physics_changed": changed},
                   "written_at_utc": datetime.datetime.now(datetime.UTC).isoformat()})  # fmt: skip
