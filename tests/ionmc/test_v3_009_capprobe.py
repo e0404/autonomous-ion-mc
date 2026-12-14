@@ -1160,6 +1160,58 @@ def test_rebind_accepts_equal_physics_and_records_the_chain(
         D.capprobe_rebind("a" * 40, rb.out)
 
 
+def test_load_driver_at_uses_a_deep_path_and_restores_the_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    text = D.Path(D.__file__).read_text(encoding="utf-8")
+    monkeypatch.setattr(D, "_driver_source_at", lambda sha: text)
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    monkeypatch.setenv("IONMC_CACHE_DIR", "sentinel")
+    before = dict(os.environ)
+    mod, got = D._load_driver_at("a" * 40)
+    assert dict(os.environ) == before
+    assert got == text
+    assert Path(mod.__file__).parts[-5:-1] == ("w", "validation", "scripts", "nuclear")
+    assert mod.CAMPAIGN == 2
+
+
+def test_rebind_appends_a_second_link_that_adds_no_unit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hashlib
+    import json
+
+    rb = _Rebind(tmp_path, monkeypatch)
+    doc = D.capprobe_rebind("a" * 40, rb.out)
+    rb.out.write_text(json.dumps(doc))
+    cur = D.Path(D.__file__).read_text(encoding="utf-8")
+    monkeypatch.setattr(D, "_driver_source_at", lambda sha: cur)
+    monkeypatch.setattr(D, "A7_FROZEN_INPUTS_SHA256", doc["chain"][0]["to_inputs_digest"])
+    doc2 = D.capprobe_rebind("b" * 40, rb.out)
+    chain = doc2["chain"]
+    assert len(chain) == 2
+    assert chain[1]["from_inputs_digest"] == chain[0]["to_inputs_digest"]
+    assert chain[1]["evidence_units"]["added"] == []
+    rb.out.write_text(json.dumps(doc2))
+    monkeypatch.setattr(
+        D, "A7_FROZEN_REBIND_SHA256", hashlib.sha256(rb.out.read_bytes()).hexdigest()
+    )
+    monkeypatch.setattr(D, "A7_FROZEN_INPUTS_SHA256", chain[-1]["to_inputs_digest"])
+    D._require_rebind_chain(
+        "check", chain[0]["from_inputs_digest"], D.driver_inputs_digest(), rb.out
+    )
+    rb.out.write_text(json.dumps(doc))  # negative: the new plan differs from the (current) old one
+    monkeypatch.setattr(D, "A7_FROZEN_INPUTS_SHA256", doc["chain"][0]["to_inputs_digest"])
+    with monkeypatch.context() as m:
+        _plan_patch(
+            m, "shard_plan", lambda p: {**p, "n": p["n"] + 5} if p["unit"] == "case1" else p
+        )
+        with pytest.raises(SystemExit, match="identical|removed|changed"):
+            D.capprobe_rebind("b" * 40, rb.out)
+
+
 def test_rebind_refuses(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import json
 

@@ -240,6 +240,37 @@ def test_project_and_rehearsal_plan() -> None:
     assert pr["hours_with_extra_controls"] > pr["hours_without_extra_controls"]
 
 
+def test_project_reports_the_cons5_table() -> None:
+    bounds = {"generation_cap_overflow": 0.001, "fragment_above_domain": 1e-4,
+              "fragment_untabulated": 1e-4, "partition_failure": 1e-4,
+              "fragment_above_domain_energy_fraction": 1e-4,
+              "exact_zero": ["queue_overflow", "genealogy_overflow"]}  # fmt: skip
+
+    def comb(**over: float) -> dict:
+        fr = {c: 0.0 for c in bounds if c != "exact_zero"}
+        cnt = {"queue_overflow": 0, "genealogy_overflow": 0}
+        for k, v in over.items():
+            (cnt if k in cnt else fr)[k] = v
+        return {"n_histories": 10, "counts": cnt, "fractions": fr, "report_only": {},
+                "bounds": bounds}  # fmt: skip
+
+    def summ(unit: str, c: dict | None) -> dict:
+        d: dict = {"unit": unit, "n": 10, "throughput_hist_per_s": 1.0}
+        if c is not None:
+            d["counters_summary"] = {"combined": c}
+        return d
+
+    pr = DRV.project([summ("case1", comb()),
+                      summ("case2", comb(partition_failure=2e-4, queue_overflow=1)),
+                      summ("tdfulln-C", None)], 16.0)  # fmt: skip
+    t = pr["cons5"]
+    assert t["case1"]["within_bounds"] is True and t["case1"]["violations"] == {}
+    assert t["case2"]["within_bounds"] is False
+    assert t["case2"]["violations"] == {"partition_failure": 2e-4, "queue_overflow": 1}
+    assert t["tdfulln-C"] == {"n": 10, "within_bounds": None, "nuclear_off": True}
+    assert pr["cons5_all_within_bounds"] is False
+
+
 def test_cli_has_no_table_physics_or_run_id_option() -> None:
     for argv in (["shard", "--unit", "case3", "--table-id", "x"],
                  ["shard", "--unit", "case3", "--no-ms"],

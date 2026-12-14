@@ -1614,6 +1614,27 @@ def _driver_source_at(sha: str) -> str:
     return r.stdout
 
 
+def _load_driver_at(from_sha: str) -> tuple[Any, str]:
+    """Execute the driver committed at ``from_sha`` (campaign 2); return the module and its text."""
+    old_text = _driver_source_at(from_sha)
+    saved = dict(os.environ)
+    td = tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR"))  # lives as long as the module
+    try:
+        f = Path(td.name) / "w" / "validation" / "scripts" / "nuclear" / "v3009_driver_old.py"
+        f.parent.mkdir(parents=True)
+        f.write_text(old_text, encoding="utf-8")
+        spec = importlib.util.spec_from_file_location("_v3009_driver_old", f)
+        assert spec is not None and spec.loader is not None
+        old: Any = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(old)
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
+    old._source_tmpdir = td  # the module's source file is re-read later (digests, diff)
+    old.CAMPAIGN = 2
+    return old, old_text
+
+
 def capprobe_rebind(from_sha: str, out_path: Path | None = None) -> dict[str, Any]:
     """The dated A-7 re-binding transition (records-only; the CLI writes the returned document).
     Loads the driver as committed at ``from_sha`` (campaign 2), recomputes both inputs digests and
@@ -1629,18 +1650,10 @@ def capprobe_rebind(from_sha: str, out_path: Path | None = None) -> dict[str, An
     chain: list[dict[str, Any]] = list(doc["chain"]) if doc else []
     probe = json.loads((ROOT / CAPPROBE_SUMMARY_REL).read_text())
     want_from = chain[-1]["to_inputs_digest"] if chain else probe.get("inputs_digest")
-    old_text = _driver_source_at(from_sha)
-    with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as td:
-        f = Path(td) / "v3009_driver_old.py"
-        f.write_text(old_text, encoding="utf-8")
-        spec = importlib.util.spec_from_file_location("_v3009_driver_old", f)
-        assert spec is not None and spec.loader is not None
-        old = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(old)
-        old.CAMPAIGN = 2
-        old_inputs, old_phys = driver_inputs_digest(old), physics_inputs_digest(old)
-        old_core = core_physics_digest(old)
-        old_plan, old_rehearsal = old.shard_plan(), old.rehearsal_plan()
+    old, old_text = _load_driver_at(from_sha)
+    old_inputs, old_phys = driver_inputs_digest(old), physics_inputs_digest(old)
+    old_core = core_physics_digest(old)
+    old_plan, old_rehearsal = old.shard_plan(), old.rehearsal_plan()
     new_inputs, new_phys = driver_inputs_digest(), physics_inputs_digest()
     new_core = core_physics_digest()
     if not (old_inputs == want_from == A7_FROZEN_INPUTS_SHA256):
@@ -1690,7 +1703,11 @@ def capprobe_rebind(from_sha: str, out_path: Path | None = None) -> dict[str, An
             raise SystemExit(f"capprobe-rebind refused: a from-SHA {label} entry is missing, "
                              "changed or duplicated in the new plan")  # fmt: skip
         extra = n_c - o_c
-        if sorted(extra.elements(), key=repr) != sorted(canon, key=repr):
+        if not added:
+            if extra:
+                raise SystemExit("capprobe-rebind refused: a link that adds no evidence unit "
+                                 f"must keep the {label} entries identical")  # fmt: skip
+        elif sorted(extra.elements(), key=repr) != sorted(canon, key=repr):
             raise SystemExit(f"capprobe-rebind refused: the added {label} entries are not exactly "
                              "the frozen canonical blind plans (all six units, shard counts, "
                              "histories, batches)")  # fmt: skip
@@ -2297,11 +2314,26 @@ def project(summaries: list[dict[str, Any]], cap_h: float) -> dict[str, Any]:
             extra_s += per_unit[u]
         else:
             base_s += per_unit[u]
+    cons5: dict[str, dict[str, Any]] = {}
+    for s in summaries:
+        cs = s.get("counters_summary")
+        if cs is None:
+            cons5[s["unit"]] = {"n": s.get("n"), "within_bounds": None, "nuclear_off": True}
+            continue
+        comb = cs["combined"]
+        bounds = comb["bounds"]
+        viol: dict[str, float] = {c: comb["fractions"][c] for c, b in bounds.items()
+                                  if c != "exact_zero" and comb["fractions"][c] > b}  # fmt: skip
+        viol.update({c: comb["counts"][c] for c in bounds["exact_zero"] if comb["counts"][c] > 0})
+        cons5[s["unit"]] = {"n": s.get("n"), "within_bounds": not viol, "violations": viol,
+                            "report_only": comb.get("report_only", {})}
     return {"hours_without_extra_controls": base_s / 3600.0,
             "hours_with_extra_controls": (base_s + extra_s) / 3600.0, "cap_h": cap_h,
             "within_cap_without": base_s / 3600.0 <= cap_h,
             "within_cap_with": (base_s + extra_s) / 3600.0 <= cap_h,
-            "seconds_per_unit": per_unit, "missing": missing}  # fmt: skip
+            "seconds_per_unit": per_unit, "missing": missing,
+            "cons5": cons5, "cons5_all_within_bounds": all(
+                v["within_bounds"] is not False for v in cons5.values())}  # fmt: skip
 
 
 if __name__ == "__main__":
