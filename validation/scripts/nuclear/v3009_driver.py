@@ -2577,6 +2577,8 @@ def _cons5_check(comb: Any, n: Any) -> tuple[bool, dict[str, float], str | None]
                 not isinstance(v, (int, float)) or isinstance(v, bool) or not math.isfinite(v)
                 or v < 0 for v in fracs.values()):  # fmt: skip
             return False, {}, "fractions are not the frozen finite non-negative set"
+        if not isinstance(n, int) or isinstance(n, bool) or n <= 0:
+            return False, {}, "the summary's n is not a positive integer"
         if not isinstance(nh, int) or isinstance(nh, bool) or nh <= 0 or nh != n:
             return False, {}, "n_histories is not the summary's positive n"
         for k, c in counts.items():
@@ -2615,16 +2617,26 @@ def project(summaries: list[dict[str, Any]], cap_h: float) -> dict[str, Any]:
             base_s += per_unit[u]
     cons5: dict[str, dict[str, Any]] = {}
     planned = {p["unit"]: p["nuclear"] for p in shard_plan() if p["unit"] != "prof1"}
+    planned_n: dict[str, set[int]] = {u: set() for u in planned}
+    for plan in (shard_plan(), rehearsal_plan()):
+        for u in planned:
+            planned_n[u].add(sum(p["n"] for p in plan if p["unit"] == u))
     for s in summaries:
         u = s["unit"]
         if u not in planned:
             cons5[u] = {"within_bounds": False, "error": "unplanned unit"}
             continue
-        cs = s.get("counters_summary")
+        cs, n_s = s.get("counters_summary"), s.get("n")
+        if not isinstance(n_s, int) or isinstance(n_s, bool) or n_s not in planned_n[u]:
+            cons5[u] = {"n": n_s, "within_bounds": False, "error": "the summary's n is not the "
+                        "planned evidence or rehearsal history total of the unit"}  # fmt: skip
+            continue
         if not planned[u]:
-            cons5[u] = {"n": s.get("n"), "within_bounds": None, "nuclear_off": True}
             if cs is not None:
-                cons5[u]["unexpected_counters"] = True
+                cons5[u] = {"n": n_s, "within_bounds": False, "nuclear_off": True,
+                            "error": "unexpected counters_summary for a nuclear-off unit"}  # fmt: skip
+            else:
+                cons5[u] = {"n": n_s, "within_bounds": None, "nuclear_off": True}
             continue
         if cs is None:
             cons5[u] = {"within_bounds": False,
