@@ -223,13 +223,14 @@ def test_a7_freeze_constants_are_pinned_and_bind_at_head() -> None:
     )
     # re-bound on 2026-12-09 (campaign-2 seed rows / blind units): the probe record keeps the
     # original inputs digest; the committed rebinding chain links it to the frozen one
+    # (re-bound round 4 on 2026-12-14, driver round 4; two links)
     assert (
         D.A7_FROZEN_INPUTS_SHA256
-        == "0deec5be6d181961440d2357b63e787cc4932b9706a06c12260a9d6303c62fa5"
+        == "c0ac131bb96851f6454967fbbd852760254668db6124bfb3295f899236ad77de"
     )
     assert (
         D.A7_FROZEN_REBIND_SHA256
-        == "1bde83baa7a1b6dd19f6a565b382cebadb0114c0343c2a3108aca4300fff98e6"
+        == "e4e00be14d5c3d41b2aa51720c59da2a45b91224f74857f9ffe1d11058f1b3d3"
     )
     path = D.ROOT / D.CAPPROBE_SUMMARY_REL
     assert hashlib.sha256(path.read_bytes()).hexdigest() == D.A7_FROZEN_PROBE_SHA256
@@ -242,6 +243,8 @@ def test_a7_freeze_constants_are_pinned_and_bind_at_head() -> None:
     rpath = D.ROOT / D.REBIND_REL
     assert hashlib.sha256(rpath.read_bytes()).hexdigest() == D.A7_FROZEN_REBIND_SHA256
     chain = json.loads(rpath.read_text())["chain"]
+    assert len(chain) == 2
+    assert chain[1]["evidence_units"]["added"] == []
     assert chain[0]["from_inputs_digest"] == doc["inputs_digest"]
     assert chain[-1]["to_inputs_digest"] == D.A7_FROZEN_INPUTS_SHA256
     if "to_physics_digest" not in chain[-1]:

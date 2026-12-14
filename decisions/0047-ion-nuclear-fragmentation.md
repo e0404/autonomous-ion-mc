@@ -1278,7 +1278,12 @@ regenerated once more before any campaign-2 run (the round-2 record, sha256 7469
 inputs digest 696a2d53… → 0deec5be6d181961440d2357b63e787cc4932b9706a06c12260a9d6303c62fa5, physics digests
 0cb3d6f2… → e64d27a5… differing exactly by the 12 canonical blind entries, core physics digest ab74985c… equal on
 both sides); `A7_FROZEN_INPUTS_SHA256` is re-entered as 0deec5be… and `A7_FROZEN_REBIND_SHA256` as 1bde83ba…; the
-round-1 and round-2 constants and records never authorized a run. Not a clinical claim.
+round-1 and round-2 constants and records never authorized a run. Not a clinical claim. RE-BOUND (round 4, 2026-12-14; after the campaign-2 rehearsal, before any evidence run): the driver change of commit
+0834562d (historical-driver loader at a deep temp path with the environment restored, identical-entry rule for a link
+that adds no unit, CONS-5 table in `project`) changed the inputs digest; `capprobe-rebind --from e0255247` at 0834562d
+appended the second link e0255247 -> 0834562d (0deec5be... -> c0ac131bb96851f6454967fbbd852760254668db6124bfb3295f899236ad77de; physics digests equal, e64d27a5dbdd3b2448de2dd8303350d89f6c11463054ba345bb2597607717e53; core
+ab74985cd506c97d6e93ef98537a274a194a5d0fd6e1a1c7d3db169268ba80e5; no unit added, removed or changed); `A7_FROZEN_INPUTS_SHA256` = c0ac131bb96851f6454967fbbd852760254668db6124bfb3295f899236ad77de, `A7_FROZEN_REBIND_SHA256` =
+e4e00be14d5c3d41b2aa51720c59da2a45b91224f74857f9ffe1d11058f1b3d3. The round-3 constants authorized the 67 rehearsal runs of 2026-12-14 only. Not a clinical claim.
 d4aab598687c8e47fe145ac923aca1a71ba8ff7cf3e8b96d4ef72a1273c638a1, generated at 89aa3ef3 by `capprobe-summary`): 19 cases
 (1–13 and the blind cases 16–21) × 4 shards × 2 500 histories at cap 6 (190 000 histories, 22.7 h host time, 76 signed
 host runs RUN-20261208T183848Z-5fe6773b … RUN-20261209T201331Z-103fe983), every record valid with zero hard-counter

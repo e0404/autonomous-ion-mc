@@ -74,6 +74,19 @@ ledger notes say so.
    any evidence sample; all controls run if the projection including them is ≤ 16 h; otherwise the order is ATT, DIST,
    LAT, TD-FULL-N (nuclear off), BUILD-Z, THIN, and a dated amendment is prepared for the remainder; N never changes;
    a budget overrun after the rehearsal is a STOP for decision.
+
+   **[2026-12-14, prospective amendment (campaign-2 evidence order and budget; this section's own fallback rule),
+   before any campaign-2 evidence sample]** The campaign-2 rehearsal (sealed 2026-12-14; Status) projects 15.32 h for
+   the main, held-out and blind units with the ATT, DIST and LAT controls and 17.48 h with the BUILD-Z, TD-FULL-N and
+   THIN controls added (per-unit seconds in the Status entry; the campaign-1 rehearsal over-projected by about 40 %:
+   14.7 h projected, 10.27 h measured). By the rule above the evidence runs in the order cases 1-13, blind cases 16-21,
+   ATT, DIST, LAT, then TD-FULL-N, BUILD-Z, THIN control. The remainder (TD-FULL-N, BUILD-Z, THIN control, in this
+   order) is budgeted on MEASURED host time: a control unit starts only if the cumulative `duration_seconds` of the
+   signed host records so far plus the unit's rehearsal projection is <= 16 h; a unit that does not fit, and every unit
+   after it, is NOT run under this amendment, its seeds stay `planned` in the ledger, its rows are reported NOT RUN
+   (integration then waits), and running it requires a further dated amendment with an explicitly authorized budget
+   (an operator decision requested by intervention). N, B, seeds and the order never change; a measured total above
+   16 h is a STOP (§F). Not a clinical claim.
 7. **REF cap (ENG): 10 h** (V3-009's own; P8:597 is a V3-008 planning value). Cut (D13): `CutForElectron = 1 km` in
    every V3-009 bundle, seven modules byte-identical to V3-008 FULL (DIR:11-18). Justification: P8:581/583 adopted
    1 km for LAT-FULL only; the V3-008 analysis (RT:446-450) identifies only lateral report-only items as lost and
@@ -1707,3 +1720,43 @@ Not a clinical claim.
   AST equality; patch preserved). Not a clinical claim.
 - 2026-12-09 (A-7 frozen; cap probe complete; NO campaign-2 run yet): Probe record `cap-probe.json` (commit f97fcb02, sha256 d4aab598687c8e47fe145ac923aca1a71ba8ff7cf3e8b96d4ef72a1273c638a1, generated at 89aa3ef3 by `capprobe-summary`): 19 cases (1–13 and the blind cases 16–21) × 4 shards × 2 500 histories at cap 6 (190 000 histories, 22.7 h host time, 76 signed host runs RUN-20261208T183848Z-5fe6773b … RUN-20261209T201331Z-103fe983), every record valid with zero hard-counter violations and `generation_cap_overflow` = 0 in every history; the per-history mean 0.0 ≤ 5e-4 at every case → N_cap = 6: the engine cap entered on 2026-12-08 is confirmed, no STOP. (For comparison, campaign 1 at cap 3 had 0.07–2.3 % of histories overflowing.) Sizing projection: p_fail = 0 at every grid N (all-zero histograms; the projection's caveats hold: unseen tails carry no bootstrap mass and the control units were not probed) → the campaign-2 N per unit stays 3 000 (the floor; 1 500 per shard, 50 histories per batch). A-7 is FROZEN by the driver constants `A7_FROZEN_CAP` = 6, `A7_FROZEN_SRC_TREE` = 2bcd4b15918a8fb567dbc4c53e5b6c338983b793, `A7_FROZEN_PROBE_SHA256` = d4aab598687c8e47fe145ac923aca1a71ba8ff7cf3e8b96d4ef72a1273c638a1 and `A7_FROZEN_INPUTS_SHA256` = 696a2d53ff5e5612555fdecd70138daf8daab98d069648455d201b69593fcf41; campaign-2 `shard`/`prof1` are enabled by them and refuse any drift of `src/ionmc`, the driver or the plans; further probe runs are procedurally prohibited (a new probe requires a dated re-binding amendment). The two case-1 shards run at 55769e3e before the lint-only commit are superseded and listed in the record. Next: the campaign-2 rehearsal (plan §S7 pattern) and the evidence campaign under the fail-closed CONS-5 gate. Not a clinical claim.
 - 2026-12-09 (campaign-2 plan rows and the A-7 re-binding transition; NO campaign-2 run yet): The driver's campaign-2 plan used the campaign-1 seed rows and lacked the blind units; corrected to rows 21–32 (mirroring 1–12, same k rules), row 33 (blind 16–18) and row 34 (blind THIN 19–21), k = 10·(i − 1) + shard, all inside the frag9 family and distinct from the campaign-1 rows and the cap-probe row 13; the campaign-2 rehearsal draws fresh non-evidence seeds from 20905100 and includes the blind units. The frozen inputs digest changes accordingly; the dated re-binding transition (`physics_inputs_digest`, `capprobe-rebind`, chain `cap-probe-rebinding.json`, `A7_FROZEN_REBIND_SHA256`; decision 0047 (iii)) binds it by proven physics-input equality. `capprobe` is refused after the freeze. Not a clinical claim.
+- 2026-12-14 (campaign-2 rehearsal sealed; diagnostic, NON-EVIDENCE; CONS-5 gate evaluated): 67 host runs at the clean
+  evidence SHA e0255247 (66 shards of the 33 rehearsal units, 2 shards x 30 histories, THIN cases and blind THIN cases
+  2 x 100, plus PROF-1 with 50 histories), RUN-20261214T102605Z-7dcf0b08 ... RUN-20261214T110124Z-65d0fe32, 3-57 s per
+  shard, PROF-1 166 s, all exit 0 with the canonical argv, empty stderr; all 67 signed records materialized. Because the
+  campaign-1 rehearsal artifacts of 2026-12-06 still live under `validation/generated/` (preserved), `discover` refused
+  the ambiguous names (log `20261214T110439Z-reh2-ledger-bind`); the 67 campaign-2 run directories were copied to the
+  ignored `.ionmc-cache/v3009-reh2-generated/` and passed with `--generated` (binding and signatures unchanged).
+  `ledger-bind --rehearsal` at e0255247 (log `20261214T110509Z-reh2-ledger-bind-2`) verified every artifact, bound the
+  67 seeds (run id, host-record sha256, code sha) and wrote the 33 summaries; ledger commit c01c66ec (T);
+  `manifest --rehearsal` at T (log `20261214T110725Z-reh2-manifest`) sealed: evidence_sha e0255247, seal_sha c01c66ec,
+  plan_blob a3db7e25, decision_blob 9f2daac1, table d882c587, 67 seeds / run ids / host records, 166 digests,
+  ledger sha256 8f017089.... CONS-5 outcome (process rule of 2026-12-08), per unit: `within_bounds` True for all 31
+  nuclear units (cases 1-13, blind 16-21, ATT He/C/O, DIST C/O, LAT O, BUILD-Z He/C/O, THIN control He/C/O; every hard
+  counter `queue_overflow`, `genealogy_overflow`, `generation_cap_overflow`, `fragment_above_domain`,
+  `partition_failure`, `fragment_untabulated` = 0 in every unit); TD-FULL-N C/O are nuclear-off (no counters);
+  report-only `partition_lambda_fallback` counts: att-O 1, buildz-O 3, case10 1, case18 2, case3 1, case6 1, case7 1,
+  case9 2, dist-C 1, all others 0 -> no violation, no STOP. Throughput [hist/s] and projection (log
+  `20261214T111255Z-reh2-project`): att-C 0.83, att-He 1.95, att-O 0.57, buildz-C 0.93, buildz-He 1.92, buildz-O 0.57,
+  case1 3.39, case2 1.97, case3 1.62, case4 0.89, case5 1.46, case6 0.68, case7 0.64, case8 2.42, case9 1.16,
+  case10 0.99, case11 20.6, case12 7.37, case13 6.20, case16 2.49, case17 1.25, case18 1.13, case19 21.4, case20 10.7,
+  case21 5.93, dist-C 2.97, dist-O 3.35, lat-O 0.63, tdfulln-C 1.36, tdfulln-O 1.59, thinctl-C 6.52, thinctl-He 31.2,
+  thinctl-O 8.01; projected LV host time 15.32 h without the BUILD-Z / TD-FULL-N / THIN controls and 17.48 h with them
+  (cap 16 h) -> the §B.6 order rule applies; the dated amendment of 2026-12-14 in §B.6 budgets the remainder on measured
+  time. The `project` step did not yet print the per-unit CONS-5 table the process rule requires (the table above was
+  assembled from the summaries); fixed in the next entry. CI at e0255247 (run 49264709258): pre-commit, docs and test
+  shards 1-2 green, shard 0 FAILED on the four `capprobe-rebind` tests (`IndexError` from `parents[3]`: the historical
+  driver is written to a shallow temp dir on CI, locally TMPDIR is deep) -> fixed in the next entry; no evidence run
+  starts before a green CI. Not a clinical claim.
+- 2026-12-14 (driver round 4 and A-7 re-binding round 4; NO campaign-2 evidence run yet): commit 0834562d: (1) the
+  historical driver of `capprobe-rebind` is loaded by `_load_driver_at` from `<tmp>/w/validation/scripts/nuclear/`
+  (so the import-time bootstrap's `parents[3]` exists at any temp-dir depth) with `os.environ` saved and restored around
+  the import; (2) a re-binding link that adds no evidence unit must keep the evidence and rehearsal entries identical
+  (the deferred minor of REVIEW-3e327c1c: a second link was refused by the canonical-blind check); (3) `project` prints
+  the per-unit CONS-5 table (`cons5`, `cons5_all_within_bounds`) as the process rule of 2026-12-08 requires; regression
+  tests for the three. RE-BOUND (round 4): `capprobe-rebind --from e0255247` at the clean commit 0834562d appended the
+  second link e0255247 -> 0834562d (inputs digest 0deec5be... -> c0ac131bb96851f6454967fbbd852760254668db6124bfb3295f899236ad77de; physics digests e64d27a5... = e64d27a5dbdd3b2448de2dd8303350d89f6c11463054ba345bb2597607717e53
+  unchanged; core physics digest ab74985cd506c97d6e93ef98537a274a194a5d0fd6e1a1c7d3db169268ba80e5; no evidence unit added, removed or changed; the normalized source diff is the
+  round-4 driver change); `A7_FROZEN_INPUTS_SHA256` re-entered as c0ac131bb96851f6454967fbbd852760254668db6124bfb3295f899236ad77de and `A7_FROZEN_REBIND_SHA256` as
+  e4e00be14d5c3d41b2aa51720c59da2a45b91224f74857f9ffe1d11058f1b3d3; the round-3 constants authorized only the rehearsal runs recorded above. Not a
+  clinical claim.

@@ -181,6 +181,30 @@ requires a dated re-binding amendment). The two case-1 shards run at 55769e3e be
 and listed in the record. Next: the campaign-2 rehearsal (plan §S7 pattern) and the evidence campaign under the
 fail-closed CONS-5 gate. Not a clinical claim.
 
+### 7.4 Campaign-2 rehearsal and re-binding round 4 (2026-12-14)
+
+Campaign-2 rehearsal (diagnostic, NON-EVIDENCE): 67 signed host runs at the clean evidence SHA e0255247 (66 shards of
+the 33 rehearsal units plus PROF-1), all exit 0, empty stderr; the 67 seeds were bound by `ledger-bind --rehearsal`
+(ledger commit c01c66ec) and `manifest --rehearsal` sealed (evidence_sha e0255247, seal_sha c01c66ec, plan_blob
+a3db7e25, decision_blob 9f2daac1, table d882c587, 166 digests, ledger sha256 8f017089...). The campaign-1 rehearsal
+artifacts under `validation/generated/` made `discover` refuse ambiguous names, so the 67 run directories were passed
+with `--generated` from the ignored `.ionmc-cache/v3009-reh2-generated/`.
+
+CONS-5 outcome: `within_bounds` True for all 31 nuclear units; every hard counter (`queue_overflow`,
+`genealogy_overflow`, `generation_cap_overflow`, `fragment_above_domain`, `partition_failure`, `fragment_untabulated`)
+is 0 in every unit; TD-FULL-N C/O are nuclear-off; report-only `partition_lambda_fallback` counts are nonzero only for
+att-O 1, buildz-O 3, case10 1, case18 2, case3 1, case6 1, case7 1, case9 2, dist-C 1. No violation, no STOP.
+
+Projection (log `20261214T111255Z-reh2-project`): 15.32 h of LV host time without the BUILD-Z / TD-FULL-N / THIN
+controls and 17.48 h with them (cap 16 h), so the §B.6 order rule applies and the dated amendment of 2026-12-14 in the
+plan budgets the remainder on measured host time (the campaign-1 rehearsal over-projected by about 40 %).
+
+Re-binding round 4: the driver change of commit 0834562d (historical-driver loader at a deep temp path, identical-entry
+rule for a link that adds no unit, per-unit CONS-5 table in `project`) changed the inputs digest; `capprobe-rebind
+--from e0255247` at 0834562d appended the second link e0255247 -> 0834562d (0deec5be... -> c0ac131bb96851f6454967fbbd852760254668db6124bfb3295f899236ad77de; physics digests equal,
+e64d27a5dbdd3b2448de2dd8303350d89f6c11463054ba345bb2597607717e53; core physics digest ab74985cd506c97d6e93ef98537a274a194a5d0fd6e1a1c7d3db169268ba80e5; no evidence unit added, removed or changed).
+`A7_FROZEN_INPUTS_SHA256` = c0ac131bb96851f6454967fbbd852760254668db6124bfb3295f899236ad77de; `A7_FROZEN_REBIND_SHA256` = e4e00be14d5c3d41b2aa51720c59da2a45b91224f74857f9ffe1d11058f1b3d3. Not a clinical claim.
+
 ## 8. S7 evidence samples and S8a TOPAS reference records (2026-12-08)
 
 Aggregates only (REG-4); no bundle, partial or array is stored in Git.
