@@ -181,7 +181,7 @@ requires a dated re-binding amendment). The two case-1 shards run at 55769e3e be
 and listed in the record. Next: the campaign-2 rehearsal (plan §S7 pattern) and the evidence campaign under the
 fail-closed CONS-5 gate. Not a clinical claim.
 
-### 7.4 Campaign-2 rehearsal and re-binding rounds 4 and 5 (2026-12-14)
+### 7.4 Campaign-2 rehearsal and re-binding rounds 4 to 6 (2026-12-14)
 
 Campaign-2 rehearsal (diagnostic, NON-EVIDENCE): 67 signed host runs at the clean evidence SHA e0255247 (66 shards of
 the 33 rehearsal units plus PROF-1), all exit 0, empty stderr; the 67 seeds were bound by `ledger-bind --rehearsal`
@@ -213,6 +213,17 @@ fdb6efd5 appended the third link 9017ad90 -> fdb6efd5 (c0ac131b... -> e3cc31c05e
 physics digests equal; no unit, seed or row changed). `A7_FROZEN_INPUTS_SHA256` =
 e3cc31c05e3422c09d10f6206fc2b7743c0202eb9b915631f51e2d3e37afc57f; `A7_FROZEN_REBIND_SHA256` =
 ab19189430940225ef8bcc163f260ab9994709aa111cb38e2b43137ae637303f. The round-4 constants never authorized a run. Not a clinical claim.
+
+Re-binding round 6: the review of the round-5 commit (REVIEW-f2ba454e) required the complete seed maps pinned, the
+stored links verified and a strict CONS-5 schema; commit 6ff96bfc pins all 58 evidence and 67 rehearsal
+(unit, shard, r, k, seed) entries (`CANONICAL_SEED_MAPS_SHA256` = 0005ab81ba81fe20f47ebe6697fefc1a8d6c45f1a8b60d8b61b1765da6f53fa1),
+enforced at run time and by every link; the chain record is schema 2 with `verified_links` (every stored link's
+to-plan verified against the pinned maps by loading its driver; legacy `added_entries` annotated); `project` validates
+the frozen CONS-5 schema. `capprobe-rebind --from 01677209` at 6ff96bfc appended the fourth link 01677209 -> 6ff96bfc
+(e3cc31c0... -> db91c9eeece85ddb35a01aaa51c93ddcda2f40bb1b78eabab5633b2798f3c692; physics digests equal; no unit, seed or row
+changed). `A7_FROZEN_INPUTS_SHA256` = db91c9eeece85ddb35a01aaa51c93ddcda2f40bb1b78eabab5633b2798f3c692;
+`A7_FROZEN_REBIND_SHA256` = 060843bc60ad05a81bbe73d36466d5d0d9221718b1355b21c90f6305da06fd3f. The round-5 constants never authorized a
+run. Not a clinical claim.
 
 ## 8. S7 evidence samples and S8a TOPAS reference records (2026-12-08)
 

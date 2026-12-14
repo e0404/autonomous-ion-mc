@@ -1778,3 +1778,25 @@ Not a clinical claim.
   ab74985c...; no unit, seed or row changed; added_entries 0); `A7_FROZEN_INPUTS_SHA256` re-entered as
   e3cc31c05e3422c09d10f6206fc2b7743c0202eb9b915631f51e2d3e37afc57f and `A7_FROZEN_REBIND_SHA256` as
   ab19189430940225ef8bcc163f260ab9994709aa111cb38e2b43137ae637303f; the round-4 constants never authorized a run. Not a clinical claim.
+- 2026-12-14 (driver round 6 and A-7 re-binding round 6; NO campaign-2 evidence run yet): the signed review of 01677209
+  (REVIEW-f2ba454e, changes required) found (F1) only the blind seeds pinned, the stored links never re-validated and the
+  rehearsal entries exempt for an adding link; (F2) the CONS-5 table of `project` trusting each summary's own bounds and
+  accepting empty, NaN or boolean-free payloads; (F3) the legacy `added_entries` of links 1-2 unannotated. Commit
+  6ff96bfc: the complete campaign-2 seed maps are pinned (`CANONICAL_SEEDS_EVIDENCE`, all 58 (unit, shard, r, k, seed)
+  entries; `CANONICAL_SEEDS_REHEARSAL`, all 67 including PROF-1; `CANONICAL_SEED_MAPS_SHA256` =
+  0005ab81ba81fe20f47ebe6697fefc1a8d6c45f1a8b60d8b61b1765da6f53fa1); the run-time gate requires both live plans to equal them;
+  `capprobe-rebind` requires the new plans to equal them, loads the from- and to-driver of EVERY stored link (89aa3ef3,
+  03fcc4f2, e0255247, 0834562d, 9017ad90, fdb6efd5, 01677209, 6ff96bfc), refuses unless every link ends at a plan with
+  the pinned seed maps, and writes a schema-2 record with `verified_links` (from/to seed-map digests and
+  `added_entries_recomputed` 12, 0, 0, 0 per link; the legacy links byte-identical); the run-time chain check requires
+  schema 2 and the verified digests; `project` validates the exact frozen CONS-5 schema (`CONS5_FROZEN_BOUNDS` equal to
+  the grader's `FROZEN_BOUNDS` and the engine's `CONS5_BOUNDS`, the counter and fraction key sets, finite non-negative
+  values, `n_histories` equal to the summary's n, fractions consistent with counts, an explicit consistent boolean);
+  regression tests including ten malformed payloads. RE-BOUND (round 6): `capprobe-rebind --from 01677209` at the clean
+  commit 6ff96bfc (log `20261214T133806Z-r6-capprobe-rebind`) appended the fourth link 01677209 -> 6ff96bfc (inputs
+  digest e3cc31c0... -> db91c9eeece85ddb35a01aaa51c93ddcda2f40bb1b78eabab5633b2798f3c692; physics digests e64d27a5... unchanged; core
+  ab74985c...; no unit, seed or row changed; added_entries 0) and verified links 1-4: every to-plan seed-map digest
+  equals the pinned one; link 1's from-plan digest 0d553704... is the R1-row plan replaced by the dated row amendment.
+  `A7_FROZEN_INPUTS_SHA256` re-entered as db91c9eeece85ddb35a01aaa51c93ddcda2f40bb1b78eabab5633b2798f3c692 and
+  `A7_FROZEN_REBIND_SHA256` as 060843bc60ad05a81bbe73d36466d5d0d9221718b1355b21c90f6305da06fd3f; the round-5 constants never
+  authorized a run. Not a clinical claim.

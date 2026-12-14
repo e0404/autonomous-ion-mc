@@ -1295,7 +1295,22 @@ non-evidence). `capprobe-rebind --from 9017ad90` at fdb6efd5 appended the third 
 (c0ac131b... -> e3cc31c05e3422c09d10f6206fc2b7743c0202eb9b915631f51e2d3e37afc57f; physics digests equal; no unit, seed or row changed;
 added_entries 0); `A7_FROZEN_INPUTS_SHA256` = e3cc31c05e3422c09d10f6206fc2b7743c0202eb9b915631f51e2d3e37afc57f, `A7_FROZEN_REBIND_SHA256` =
 ab19189430940225ef8bcc163f260ab9994709aa111cb38e2b43137ae637303f. The round-4 constants (c0ac131b..., e4e00be1...) never authorized a run. Not a
-clinical claim.
+clinical claim. RE-BOUND (round 6, 2026-12-14; still before any evidence run): the review of the round-5 commit (REVIEW-f2ba454e,
+changes required) found that only the blind seeds were pinned, that the stored links were never re-validated and that
+the CONS-5 table of `project` trusted each summary's own bounds and accepted malformed payloads; commit 6ff96bfc pins
+the COMPLETE campaign-2 seed maps (`CANONICAL_SEEDS_EVIDENCE`, 58 entries; `CANONICAL_SEEDS_REHEARSAL`, 67 entries;
+digest `CANONICAL_SEED_MAPS_SHA256` = 0005ab81ba81fe20f47ebe6697fefc1a8d6c45f1a8b60d8b61b1765da6f53fa1), enforced by the run-time gate on
+both live plans and by every re-binding link; `capprobe-rebind` loads the from- and to-driver of every stored link,
+refuses unless each link ends at a plan with the pinned seed maps and records the verification (schema-2 record with
+`verified_links`, the legacy `added_entries` of links 1-2 annotated by `added_entries_recomputed` 12 / 0; the legacy
+links stay byte-identical); the run-time chain check requires schema 2 and the verified digests; `project` validates
+the exact frozen CONS-5 schema (bounds equal to the grader's and the engine's, key sets, finite values, history count,
+consistency, an explicit boolean). `capprobe-rebind --from 01677209` at 6ff96bfc appended the fourth link
+01677209 -> 6ff96bfc (e3cc31c0... -> db91c9eeece85ddb35a01aaa51c93ddcda2f40bb1b78eabab5633b2798f3c692; physics digests equal; no unit, seed
+or row changed) and verified links 1-4 (every to-plan seed map = the pinned digest; link 1's from-plan, the R1 rows,
+differs as the dated row amendment records); `A7_FROZEN_INPUTS_SHA256` = db91c9eeece85ddb35a01aaa51c93ddcda2f40bb1b78eabab5633b2798f3c692,
+`A7_FROZEN_REBIND_SHA256` = 060843bc60ad05a81bbe73d36466d5d0d9221718b1355b21c90f6305da06fd3f. The round-5 constants never authorized a run.
+Not a clinical claim.
 d4aab598687c8e47fe145ac923aca1a71ba8ff7cf3e8b96d4ef72a1273c638a1, generated at 89aa3ef3 by `capprobe-summary`): 19 cases
 (1–13 and the blind cases 16–21) × 4 shards × 2 500 histories at cap 6 (190 000 histories, 22.7 h host time, 76 signed
 host runs RUN-20261208T183848Z-5fe6773b … RUN-20261209T201331Z-103fe983), every record valid with zero hard-counter

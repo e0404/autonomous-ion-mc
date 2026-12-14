@@ -223,14 +223,14 @@ def test_a7_freeze_constants_are_pinned_and_bind_at_head() -> None:
     )
     # re-bound on 2026-12-09 (campaign-2 seed rows / blind units): the probe record keeps the
     # original inputs digest; the committed rebinding chain links it to the frozen one
-    # (re-bound round 4 and round 5 on 2026-12-14, driver rounds 4 and 5; three links)
+    # (re-bound rounds 4, 5 and 6 on 2026-12-14, driver rounds 4-6; four links, schema 2)
     assert (
         D.A7_FROZEN_INPUTS_SHA256
-        == "e3cc31c05e3422c09d10f6206fc2b7743c0202eb9b915631f51e2d3e37afc57f"
+        == "db91c9eeece85ddb35a01aaa51c93ddcda2f40bb1b78eabab5633b2798f3c692"
     )
     assert (
         D.A7_FROZEN_REBIND_SHA256
-        == "ab19189430940225ef8bcc163f260ab9994709aa111cb38e2b43137ae637303f"
+        == "060843bc60ad05a81bbe73d36466d5d0d9221718b1355b21c90f6305da06fd3f"
     )
     path = D.ROOT / D.CAPPROBE_SUMMARY_REL
     assert hashlib.sha256(path.read_bytes()).hexdigest() == D.A7_FROZEN_PROBE_SHA256
@@ -243,9 +243,10 @@ def test_a7_freeze_constants_are_pinned_and_bind_at_head() -> None:
     rpath = D.ROOT / D.REBIND_REL
     assert hashlib.sha256(rpath.read_bytes()).hexdigest() == D.A7_FROZEN_REBIND_SHA256
     chain = json.loads(rpath.read_text())["chain"]
-    assert len(chain) == 3
-    assert chain[1]["evidence_units"]["added"] == [] and chain[2]["evidence_units"]["added"] == []
-    assert chain[2]["evidence_units"]["added_entries"] == 0
+    assert len(chain) == 4
+    assert all(chain[i]["evidence_units"]["added"] == [] for i in (1, 2, 3))
+    assert chain[3]["evidence_units"]["added_entries"] == 0 and chain[3]["schema"] == 2
+    assert chain[3]["to_seed_maps_sha256"] == D.CANONICAL_SEED_MAPS_SHA256
     assert chain[0]["from_inputs_digest"] == doc["inputs_digest"]
     assert chain[-1]["to_inputs_digest"] == D.A7_FROZEN_INPUTS_SHA256
     if "to_physics_digest" not in chain[-1]:
