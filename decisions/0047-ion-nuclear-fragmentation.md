@@ -1283,7 +1283,19 @@ round-1 and round-2 constants and records never authorized a run. Not a clinical
 that adds no unit, CONS-5 table in `project`) changed the inputs digest; `capprobe-rebind --from e0255247` at 0834562d
 appended the second link e0255247 -> 0834562d (0deec5be... -> c0ac131bb96851f6454967fbbd852760254668db6124bfb3295f899236ad77de; physics digests equal, e64d27a5dbdd3b2448de2dd8303350d89f6c11463054ba345bb2597607717e53; core
 ab74985cd506c97d6e93ef98537a274a194a5d0fd6e1a1c7d3db169268ba80e5; no unit added, removed or changed); `A7_FROZEN_INPUTS_SHA256` = c0ac131bb96851f6454967fbbd852760254668db6124bfb3295f899236ad77de, `A7_FROZEN_REBIND_SHA256` =
-e4e00be14d5c3d41b2aa51720c59da2a45b91224f74857f9ffe1d11058f1b3d3. The round-3 constants authorized the 67 rehearsal runs of 2026-12-14 only. Not a clinical claim.
+e4e00be14d5c3d41b2aa51720c59da2a45b91224f74857f9ffe1d11058f1b3d3. The round-3 constants authorized the 67 rehearsal runs of 2026-12-14 only. Not a clinical claim. RE-BOUND (round 5, 2026-12-14; still before any evidence run): the independent review of the round-4 commit
+(REVIEW-7a0d390a, changes required) found that the re-binding comparison omitted rows, k and seeds, so a link could
+have changed pre-registered seed allocations unnoticed, that the CONS-5 table of `project` was not fail-closed, and
+that `added_entries` was mis-counted; commit fdb6efd5 compares the full entries (seeds, rows, k), pins the blind
+units' (row, k, seed) as `CANONICAL_BLIND_SEEDS_*` (also enforced by the run-time gate), makes the CONS-5 table fail
+closed (every planned unit present, counters for every nuclear unit, disagreement is an error) and counts the added
+entries from the multiset difference; for an adding link the non-blind REHEARSAL seeds necessarily shift (consecutive
+allocation), so only the evidence seeds and the pinned blind rehearsal seeds are checked there (the rehearsal is
+non-evidence). `capprobe-rebind --from 9017ad90` at fdb6efd5 appended the third link 9017ad90 -> fdb6efd5
+(c0ac131b... -> e3cc31c05e3422c09d10f6206fc2b7743c0202eb9b915631f51e2d3e37afc57f; physics digests equal; no unit, seed or row changed;
+added_entries 0); `A7_FROZEN_INPUTS_SHA256` = e3cc31c05e3422c09d10f6206fc2b7743c0202eb9b915631f51e2d3e37afc57f, `A7_FROZEN_REBIND_SHA256` =
+ab19189430940225ef8bcc163f260ab9994709aa111cb38e2b43137ae637303f. The round-4 constants (c0ac131b..., e4e00be1...) never authorized a run. Not a
+clinical claim.
 d4aab598687c8e47fe145ac923aca1a71ba8ff7cf3e8b96d4ef72a1273c638a1, generated at 89aa3ef3 by `capprobe-summary`): 19 cases
 (1–13 and the blind cases 16–21) × 4 shards × 2 500 histories at cap 6 (190 000 histories, 22.7 h host time, 76 signed
 host runs RUN-20261208T183848Z-5fe6773b … RUN-20261209T201331Z-103fe983), every record valid with zero hard-counter

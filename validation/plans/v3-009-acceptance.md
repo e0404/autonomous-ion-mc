@@ -1760,3 +1760,21 @@ Not a clinical claim.
   round-4 driver change); `A7_FROZEN_INPUTS_SHA256` re-entered as c0ac131bb96851f6454967fbbd852760254668db6124bfb3295f899236ad77de and `A7_FROZEN_REBIND_SHA256` as
   e4e00be14d5c3d41b2aa51720c59da2a45b91224f74857f9ffe1d11058f1b3d3; the round-3 constants authorized only the rehearsal runs recorded above. Not a
   clinical claim.
+- 2026-12-14 (driver round 5 and A-7 re-binding round 5; NO campaign-2 evidence run yet): the signed review of 9017ad90
+  (REVIEW-7a0d390a, changes required) found (F1) the re-binding comparison omitted r, k and seed, so a link could have
+  changed pre-registered seed allocations while every check passed and the new digest froze them; (F2) the CONS-5 table
+  of `project` treated a missing `counters_summary` as nuclear-off, ignored missing planned units and counted `None` as
+  success; (F3) `added_entries` counted all blind entries, not the added ones. Commit fdb6efd5: the comparison uses the
+  full entries (unit, shard, r, k, seed, physics); the blind units' (row, k, seed) are pinned as
+  `CANONICAL_BLIND_SEEDS_EVIDENCE` / `_REHEARSAL` (rows 33/34, seeds 20903300-20903421; rehearsal 20905122-20905135) and
+  enforced by the run-time gate and by every adding link; a no-unit link must keep both plans identical, seeds included;
+  for an adding link the rehearsal's non-blind seeds necessarily shift (consecutive allocation in unit order), so there
+  only the evidence seeds and the pinned blind rehearsal seeds are checked (the rehearsal is non-evidence; the campaign-2
+  rehearsal of 2026-12-14 ran at e0255247 with the seeds the ledger records); `project` fails closed (every planned unit
+  present, counters for every nuclear unit, a disagreeing `within_bounds` is an error, `cons5_missing` reported);
+  `added_entries` from the multiset difference; regression tests. RE-BOUND (round 5): `capprobe-rebind --from 9017ad90`
+  at the clean commit fdb6efd5 (log `20261214T123149Z-r5-capprobe-rebind`) appended the third link 9017ad90 -> fdb6efd5
+  (inputs digest c0ac131b... -> e3cc31c05e3422c09d10f6206fc2b7743c0202eb9b915631f51e2d3e37afc57f; physics digests e64d27a5... unchanged; core
+  ab74985c...; no unit, seed or row changed; added_entries 0); `A7_FROZEN_INPUTS_SHA256` re-entered as
+  e3cc31c05e3422c09d10f6206fc2b7743c0202eb9b915631f51e2d3e37afc57f and `A7_FROZEN_REBIND_SHA256` as
+  ab19189430940225ef8bcc163f260ab9994709aa111cb38e2b43137ae637303f; the round-4 constants never authorized a run. Not a clinical claim.
