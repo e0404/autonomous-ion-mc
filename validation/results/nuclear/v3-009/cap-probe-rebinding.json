@@ -83,6 +83,27 @@
     "canonical_blind_match": true
    },
    "written_at_utc": "2026-12-14T13:38:07.161552+00:00"
+  },
+  {
+   "from_sha": "76e6835e99e7622de95099ff018e0c5419333366",
+   "to_sha": "4e62d5ed2b4c49908098f159fb7f62c0d793ec88",
+   "from_inputs_digest": "db91c9eeece85ddb35a01aaa51c93ddcda2f40bb1b78eabab5633b2798f3c692",
+   "to_inputs_digest": "12f87f20a1c01c30e4f3e1cc86aca4b1a812d2496de5284416c32d89e20cdbc9",
+   "from_physics_digest": "e64d27a5dbdd3b2448de2dd8303350d89f6c11463054ba345bb2597607717e53",
+   "to_physics_digest": "e64d27a5dbdd3b2448de2dd8303350d89f6c11463054ba345bb2597607717e53",
+   "core_physics_digest": "ab74985cd506c97d6e93ef98537a274a194a5d0fd6e1a1c7d3db169268ba80e5",
+   "from_seed_maps_sha256": "0005ab81ba81fe20f47ebe6697fefc1a8d6c45f1a8b60d8b61b1765da6f53fa1",
+   "to_seed_maps_sha256": "0005ab81ba81fe20f47ebe6697fefc1a8d6c45f1a8b60d8b61b1765da6f53fa1",
+   "schema": 2,
+   "normalized_source_diff": "--- driver@76e6835e99e7622de95099ff018e0c5419333366\n+++ driver@4e62d5ed2b4c49908098f159fb7f62c0d793ec88\n@@ -2577,6 +2577,8 @@\n                 not isinstance(v, (int, float)) or isinstance(v, bool) or not math.isfinite(v)\n                 or v < 0 for v in fracs.values()):  # fmt: skip\n             return False, {}, \"fractions are not the frozen finite non-negative set\"\n+        if not isinstance(n, int) or isinstance(n, bool) or n <= 0:\n+            return False, {}, \"the summary's n is not a positive integer\"\n         if not isinstance(nh, int) or isinstance(nh, bool) or nh <= 0 or nh != n:\n             return False, {}, \"n_histories is not the summary's positive n\"\n         for k, c in counts.items():\n@@ -2615,16 +2617,26 @@\n             base_s += per_unit[u]\n     cons5: dict[str, dict[str, Any]] = {}\n     planned = {p[\"unit\"]: p[\"nuclear\"] for p in shard_plan() if p[\"unit\"] != \"prof1\"}\n+    planned_n: dict[str, set[int]] = {u: set() for u in planned}\n+    for plan in (shard_plan(), rehearsal_plan()):\n+        for u in planned:\n+            planned_n[u].add(sum(p[\"n\"] for p in plan if p[\"unit\"] == u))\n     for s in summaries:\n         u = s[\"unit\"]\n         if u not in planned:\n             cons5[u] = {\"within_bounds\": False, \"error\": \"unplanned unit\"}\n             continue\n-        cs = s.get(\"counters_summary\")\n+        cs, n_s = s.get(\"counters_summary\"), s.get(\"n\")\n+        if not isinstance(n_s, int) or isinstance(n_s, bool) or n_s not in planned_n[u]:\n+            cons5[u] = {\"n\": n_s, \"within_bounds\": False, \"error\": \"the summary's n is not the \"\n+                        \"planned evidence or rehearsal history total of the unit\"}  # fmt: skip\n+            continue\n         if not planned[u]:\n-            cons5[u] = {\"n\": s.get(\"n\"), \"within_bounds\": None, \"nuclear_off\": True}\n             if cs is not None:\n-                cons5[u][\"unexpected_counters\"] = True\n+                cons5[u] = {\"n\": n_s, \"within_bounds\": False, \"nuclear_off\": True,\n+                            \"error\": \"unexpected counters_summary for a nuclear-off unit\"}  # fmt: skip\n+            else:\n+                cons5[u] = {\"n\": n_s, \"within_bounds\": None, \"nuclear_off\": True}\n             continue\n         if cs is None:\n             cons5[u] = {\"within_bounds\": False,\n",
+   "evidence_units": {
+    "added": [],
+    "removed": [],
+    "physics_changed": [],
+    "added_entries": 0,
+    "canonical_blind_match": true
+   },
+   "written_at_utc": "2026-12-14T14:31:55.433684+00:00"
   }
  ],
  "verified_links": [
@@ -93,7 +114,7 @@
    "from_seed_maps_sha256": "0d553704883fd9ddbbabf9d2a66d457fcbf4130dc15086fc1c71019104a04590",
    "to_seed_maps_sha256": "0005ab81ba81fe20f47ebe6697fefc1a8d6c45f1a8b60d8b61b1765da6f53fa1",
    "added_entries_recomputed": 12,
-   "verified_at_utc": "2026-12-14T13:38:07.161552+00:00"
+   "verified_at_utc": "2026-12-14T14:31:55.433684+00:00"
   },
   {
    "index": 1,
@@ -102,7 +123,7 @@
    "from_seed_maps_sha256": "0005ab81ba81fe20f47ebe6697fefc1a8d6c45f1a8b60d8b61b1765da6f53fa1",
    "to_seed_maps_sha256": "0005ab81ba81fe20f47ebe6697fefc1a8d6c45f1a8b60d8b61b1765da6f53fa1",
    "added_entries_recomputed": 0,
-   "verified_at_utc": "2026-12-14T13:38:07.161552+00:00"
+   "verified_at_utc": "2026-12-14T14:31:55.433684+00:00"
   },
   {
    "index": 2,
@@ -111,7 +132,7 @@
    "from_seed_maps_sha256": "0005ab81ba81fe20f47ebe6697fefc1a8d6c45f1a8b60d8b61b1765da6f53fa1",
    "to_seed_maps_sha256": "0005ab81ba81fe20f47ebe6697fefc1a8d6c45f1a8b60d8b61b1765da6f53fa1",
    "added_entries_recomputed": 0,
-   "verified_at_utc": "2026-12-14T13:38:07.161552+00:00"
+   "verified_at_utc": "2026-12-14T14:31:55.433684+00:00"
   },
   {
    "index": 3,
@@ -120,7 +141,16 @@
    "from_seed_maps_sha256": "0005ab81ba81fe20f47ebe6697fefc1a8d6c45f1a8b60d8b61b1765da6f53fa1",
    "to_seed_maps_sha256": "0005ab81ba81fe20f47ebe6697fefc1a8d6c45f1a8b60d8b61b1765da6f53fa1",
    "added_entries_recomputed": 0,
-   "verified_at_utc": "2026-12-14T13:38:07.161552+00:00"
+   "verified_at_utc": "2026-12-14T14:31:55.433684+00:00"
+  },
+  {
+   "index": 4,
+   "from_sha": "76e6835e99e7622de95099ff018e0c5419333366",
+   "to_sha": "4e62d5ed2b4c49908098f159fb7f62c0d793ec88",
+   "from_seed_maps_sha256": "0005ab81ba81fe20f47ebe6697fefc1a8d6c45f1a8b60d8b61b1765da6f53fa1",
+   "to_seed_maps_sha256": "0005ab81ba81fe20f47ebe6697fefc1a8d6c45f1a8b60d8b61b1765da6f53fa1",
+   "added_entries_recomputed": 0,
+   "verified_at_utc": "2026-12-14T14:31:55.433684+00:00"
   }
  ],
  "legacy_added_entries_note": "schema-1 links recorded added_entries as the total number of blind entries of the new plan; added_entries_recomputed in verified_links is the count added by the link"

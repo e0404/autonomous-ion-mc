@@ -181,7 +181,7 @@ requires a dated re-binding amendment). The two case-1 shards run at 55769e3e be
 and listed in the record. Next: the campaign-2 rehearsal (plan §S7 pattern) and the evidence campaign under the
 fail-closed CONS-5 gate. Not a clinical claim.
 
-### 7.4 Campaign-2 rehearsal and re-binding rounds 4 to 6 (2026-12-14)
+### 7.4 Campaign-2 rehearsal and re-binding rounds 4 to 7 (2026-12-14)
 
 Campaign-2 rehearsal (diagnostic, NON-EVIDENCE): 67 signed host runs at the clean evidence SHA e0255247 (66 shards of
 the 33 rehearsal units plus PROF-1), all exit 0, empty stderr; the 67 seeds were bound by `ledger-bind --rehearsal`
@@ -223,6 +223,14 @@ the frozen CONS-5 schema. `capprobe-rebind --from 01677209` at 6ff96bfc appended
 (e3cc31c0... -> db91c9eeece85ddb35a01aaa51c93ddcda2f40bb1b78eabab5633b2798f3c692; physics digests equal; no unit, seed or row
 changed). `A7_FROZEN_INPUTS_SHA256` = db91c9eeece85ddb35a01aaa51c93ddcda2f40bb1b78eabab5633b2798f3c692;
 `A7_FROZEN_REBIND_SHA256` = 060843bc60ad05a81bbe73d36466d5d0d9221718b1355b21c90f6305da06fd3f. The round-5 constants never authorized a
+run. Not a clinical claim.
+
+Re-binding round 7: the review of the round-6 commit (REVIEW-03b14c05) found the CONS-5 table fail-open for a float
+history count and for nuclear-off units carrying counters; commit 4e62d5ed validates the history count against the
+planned totals and treats nuclear-off counters as an error. `capprobe-rebind --from 76e6835e` at 4e62d5ed appended the
+fifth link 76e6835e -> 4e62d5ed (db91c9ee... -> 12f87f20a1c01c30e4f3e1cc86aca4b1a812d2496de5284416c32d89e20cdbc9; physics digests
+equal; no unit, seed or row changed). `A7_FROZEN_INPUTS_SHA256` = 12f87f20a1c01c30e4f3e1cc86aca4b1a812d2496de5284416c32d89e20cdbc9;
+`A7_FROZEN_REBIND_SHA256` = 5beade49fd255748ca811f80b05414f9f777ab62cd8e4732f941f2c7e85fe31f. The round-6 constants never authorized a
 run. Not a clinical claim.
 
 ## 8. S7 evidence samples and S8a TOPAS reference records (2026-12-08)

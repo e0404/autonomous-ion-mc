@@ -1800,3 +1800,16 @@ Not a clinical claim.
   `A7_FROZEN_INPUTS_SHA256` re-entered as db91c9eeece85ddb35a01aaa51c93ddcda2f40bb1b78eabab5633b2798f3c692 and
   `A7_FROZEN_REBIND_SHA256` as 060843bc60ad05a81bbe73d36466d5d0d9221718b1355b21c90f6305da06fd3f; the round-5 constants never
   authorized a run. Not a clinical claim.
+- 2026-12-14 (driver round 7 and A-7 re-binding round 7; NO campaign-2 evidence run yet): the signed review of 76e6835e
+  (REVIEW-03b14c05, changes required) found the CONS-5 table of `project` still fail-open in two cases: `n_histories`
+  was compared with an unvalidated summary `n` (10.0 == 10 passed) and a nuclear-off unit carrying a `counters_summary`
+  stayed `within_bounds` None, which the aggregate counts as success. Commit 4e62d5ed: every summary's `n` must be a
+  non-boolean positive integer equal to the unit's planned rehearsal or evidence history total, and a nuclear-off unit
+  with counters is `within_bounds` False with an error; regression tests (float n, bool n, unplanned n, the accepted
+  evidence total, nuclear-off counters). RE-BOUND (round 7): `capprobe-rebind --from 76e6835e` at the clean commit
+  4e62d5ed (log `20261214T143155Z-r7-capprobe-rebind`) appended the fifth link 76e6835e -> 4e62d5ed (inputs digest
+  db91c9ee... -> 12f87f20a1c01c30e4f3e1cc86aca4b1a812d2496de5284416c32d89e20cdbc9; physics digests e64d27a5... unchanged; core ab74985c...;
+  no unit, seed or row changed; added_entries 0) and verified links 1-5 against the pinned seed maps;
+  `A7_FROZEN_INPUTS_SHA256` re-entered as 12f87f20a1c01c30e4f3e1cc86aca4b1a812d2496de5284416c32d89e20cdbc9 and
+  `A7_FROZEN_REBIND_SHA256` as 5beade49fd255748ca811f80b05414f9f777ab62cd8e4732f941f2c7e85fe31f; the round-6 constants never
+  authorized a run. Not a clinical claim.

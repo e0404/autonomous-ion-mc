@@ -1310,6 +1310,14 @@ consistency, an explicit boolean). `capprobe-rebind --from 01677209` at 6ff96bfc
 or row changed) and verified links 1-4 (every to-plan seed map = the pinned digest; link 1's from-plan, the R1 rows,
 differs as the dated row amendment records); `A7_FROZEN_INPUTS_SHA256` = db91c9eeece85ddb35a01aaa51c93ddcda2f40bb1b78eabab5633b2798f3c692,
 `A7_FROZEN_REBIND_SHA256` = 060843bc60ad05a81bbe73d36466d5d0d9221718b1355b21c90f6305da06fd3f. The round-5 constants never authorized a run.
+Not a clinical claim. RE-BOUND (round 7, 2026-12-14; still before any evidence run): the review of the round-6 commit (REVIEW-03b14c05,
+changes required) found the CONS-5 table still fail-open for a float history count equal to the integer one and for
+a nuclear-off unit carrying counters; commit 4e62d5ed requires every summary's n to be a non-boolean positive
+integer equal to the unit's planned rehearsal or evidence total and reports nuclear-off counters as an error.
+`capprobe-rebind --from 76e6835e` at 4e62d5ed appended the fifth link 76e6835e -> 4e62d5ed (db91c9ee... ->
+12f87f20a1c01c30e4f3e1cc86aca4b1a812d2496de5284416c32d89e20cdbc9; physics digests equal; no unit, seed or row changed; links 1-5
+verified against the pinned seed maps); `A7_FROZEN_INPUTS_SHA256` = 12f87f20a1c01c30e4f3e1cc86aca4b1a812d2496de5284416c32d89e20cdbc9,
+`A7_FROZEN_REBIND_SHA256` = 5beade49fd255748ca811f80b05414f9f777ab62cd8e4732f941f2c7e85fe31f. The round-6 constants never authorized a run.
 Not a clinical claim.
 d4aab598687c8e47fe145ac923aca1a71ba8ff7cf3e8b96d4ef72a1273c638a1, generated at 89aa3ef3 by `capprobe-summary`): 19 cases
 (1–13 and the blind cases 16–21) × 4 shards × 2 500 histories at cap 6 (190 000 histories, 22.7 h host time, 76 signed
