@@ -226,6 +226,34 @@ CANONICAL_BLIND_REHEARSAL: tuple[tuple[Any, ...], ...] = (  # (unit, shard, ion,
     ("case21", 0, "O", 200.0, "none", True, True, 100, 2),
     ("case21", 1, "O", 200.0, "none", True, True, 100, 2),
 )  # fmt: skip
+CANONICAL_BLIND_SEEDS_EVIDENCE: tuple[tuple[Any, ...], ...] = (  # (unit, shard, r, k, seed) of the current shard_plan()
+    ('case16', 0, 33, 0, 20903300),
+    ('case16', 1, 33, 1, 20903301),
+    ('case17', 0, 33, 10, 20903310),
+    ('case17', 1, 33, 11, 20903311),
+    ('case18', 0, 33, 20, 20903320),
+    ('case18', 1, 33, 21, 20903321),
+    ('case19', 0, 34, 0, 20903400),
+    ('case19', 1, 34, 1, 20903401),
+    ('case20', 0, 34, 10, 20903410),
+    ('case20', 1, 34, 11, 20903411),
+    ('case21', 0, 34, 20, 20903420),
+    ('case21', 1, 34, 21, 20903421),
+)  # fmt: skip
+CANONICAL_BLIND_SEEDS_REHEARSAL: tuple[tuple[Any, ...], ...] = (  # (unit, shard, r, k, seed) of the current rehearsal_plan()
+    ('case16', 0, None, None, 20905122),
+    ('case16', 1, None, None, 20905123),
+    ('case17', 0, None, None, 20905124),
+    ('case17', 1, None, None, 20905125),
+    ('case18', 0, None, None, 20905126),
+    ('case18', 1, None, None, 20905127),
+    ('case19', 0, None, None, 20905128),
+    ('case19', 1, None, None, 20905129),
+    ('case20', 0, None, None, 20905132),
+    ('case20', 1, None, None, 20905133),
+    ('case21', 0, None, None, 20905134),
+    ('case21', 1, None, None, 20905135),
+)  # fmt: skip
 
 
 def shard_plan() -> list[dict[str, Any]]:
@@ -1528,6 +1556,20 @@ def _plan_entries(plan: list[dict[str, Any]]) -> list[tuple[Any, ...]]:
                     p["thin"], p["n"], p["batches"]) for p in plan), key=repr)  # fmt: skip
 
 
+def _full_entries(plan: list[dict[str, Any]]) -> list[tuple[Any, ...]]:
+    """Every planned shard as (unit, shard, r, k, seed, ion, e_per_u, control, nuclear, thin, n,
+    batches), sorted; seeds, rows and k included (the seed-complete re-binding comparison)."""
+    return sorted(((p["unit"], p["shard"], p["r"], p["k"], p["seed"], p["ion"], p["e_per_u"],
+                    p["control"], p["nuclear"], p["thin"], p["n"], p["batches"])
+                   for p in plan), key=repr)  # fmt: skip
+
+
+def _blind_seeds(plan: list[dict[str, Any]]) -> list[tuple[Any, ...]]:
+    """The blind units' (unit, shard, r, k, seed) tuples, sorted by repr."""
+    return sorted(((p["unit"], p["shard"], p["r"], p["k"], p["seed"]) for p in plan
+                   if p["unit"] in BLIND_UNITS), key=repr)  # fmt: skip
+
+
 def _blind_entries(plan: list[dict[str, Any]]) -> list[tuple[Any, ...]]:
     """``_plan_entries`` restricted to the blind units."""
     return [e for e in _plan_entries(plan) if e[0] in BLIND_UNITS]
@@ -1541,6 +1583,10 @@ def _require_canonical_blind(what: str, plan: list[dict[str, Any]],
             or _blind_entries(rehearsal) != sorted(CANONICAL_BLIND_REHEARSAL, key=repr):  # fmt: skip
         raise SystemExit(f"{what} refused: the blind units differ from the frozen canonical blind "
                          "plans (units, shard counts, histories, batches)")  # fmt: skip
+    if _blind_seeds(plan) != sorted(CANONICAL_BLIND_SEEDS_EVIDENCE, key=repr) \
+            or _blind_seeds(rehearsal) != sorted(CANONICAL_BLIND_SEEDS_REHEARSAL, key=repr):  # fmt: skip
+        raise SystemExit(f"{what} refused: the blind units' (row, k, seed) differ from the frozen "
+                         "canonical blind seeds")  # fmt: skip
 
 
 def require_a7_probe_binding(what: str, cap: int, summary_path: Path | None = None,
@@ -1695,9 +1741,12 @@ def capprobe_rebind(from_sha: str, out_path: Path | None = None) -> dict[str, An
                                  "from its probed case")  # fmt: skip
     from collections import Counter
 
-    for label, o_pl, n_pl, canon in (("evidence", old_plan, new_plan, CANONICAL_BLIND_EVIDENCE),
-                                     ("rehearsal", old_rehearsal, new_rehearsal,
-                                      CANONICAL_BLIND_REHEARSAL)):  # fmt: skip
+    n_added = 0
+    for label, o_pl, n_pl, canon, canon_seeds in (
+            ("evidence", old_plan, new_plan, CANONICAL_BLIND_EVIDENCE,
+             CANONICAL_BLIND_SEEDS_EVIDENCE),
+            ("rehearsal", old_rehearsal, new_rehearsal, CANONICAL_BLIND_REHEARSAL,
+             CANONICAL_BLIND_SEEDS_REHEARSAL)):  # fmt: skip
         o_c, n_c = Counter(_plan_entries(o_pl)), Counter(_plan_entries(n_pl))
         if any(n_c[e] != c for e, c in o_c.items()):
             raise SystemExit(f"capprobe-rebind refused: a from-SHA {label} entry is missing, "
@@ -1711,7 +1760,27 @@ def capprobe_rebind(from_sha: str, out_path: Path | None = None) -> dict[str, An
             raise SystemExit(f"capprobe-rebind refused: the added {label} entries are not exactly "
                              "the frozen canonical blind plans (all six units, shard counts, "
                              "histories, batches)")  # fmt: skip
-    n_added = sum(1 for e in _plan_entries(new_plan) if e[0] in BLIND_UNITS)
+        o_f, n_f = Counter(_full_entries(o_pl)), Counter(_full_entries(n_pl))
+        # The rehearsal seeds run consecutively in unit order, so inserting the blind units
+        # necessarily shifts the later units' seeds: an ADDING link keeps only the evidence
+        # entries' seeds; the rehearsal is then checked through the pinned blind seeds.
+        shifts = label == "rehearsal" and bool(added)
+        if not shifts and any(n_f[e] != c for e, c in o_f.items()):
+            raise SystemExit(f"capprobe-rebind refused: a from-SHA {label} entry changed its "
+                             "seed / row / k")  # fmt: skip
+        extra_f = n_f - o_f
+        if not added:
+            if n_f != o_f:
+                raise SystemExit("capprobe-rebind refused: a link that adds no evidence unit "
+                                 f"must keep the {label} entries identical (seeds, rows, k "
+                                 "included)")  # fmt: skip
+        elif sorted(((e[0], e[1], e[2], e[3], e[4]) for e in extra_f.elements()
+                     if not shifts or e[0] in BLIND_UNITS),
+                    key=repr) != sorted(canon_seeds, key=repr):  # fmt: skip
+            raise SystemExit(f"capprobe-rebind refused: the added {label} seeds are not the "
+                             "frozen canonical blind seeds")  # fmt: skip
+        if label == "evidence":
+            n_added = sum((n_c - o_c).values())
     new_norm = normalized_driver_source(Path(__file__).read_text(encoding="utf-8"))
     diff = "".join(difflib.unified_diff(
         old.normalized_driver_source(old_text).splitlines(keepends=True),
@@ -2315,25 +2384,43 @@ def project(summaries: list[dict[str, Any]], cap_h: float) -> dict[str, Any]:
         else:
             base_s += per_unit[u]
     cons5: dict[str, dict[str, Any]] = {}
+    planned = {p["unit"]: p["nuclear"] for p in shard_plan() if p["unit"] != "prof1"}
     for s in summaries:
+        u = s["unit"]
+        if u not in planned:
+            cons5[u] = {"within_bounds": False, "error": "unplanned unit"}
+            continue
         cs = s.get("counters_summary")
+        if not planned[u]:
+            cons5[u] = {"n": s.get("n"), "within_bounds": None, "nuclear_off": True}
+            if cs is not None:
+                cons5[u]["unexpected_counters"] = True
+            continue
         if cs is None:
-            cons5[s["unit"]] = {"n": s.get("n"), "within_bounds": None, "nuclear_off": True}
+            cons5[u] = {"within_bounds": False,
+                        "error": "no counters_summary for a nuclear unit"}
             continue
         comb = cs["combined"]
         bounds = comb["bounds"]
         viol: dict[str, float] = {c: comb["fractions"][c] for c, b in bounds.items()
                                   if c != "exact_zero" and comb["fractions"][c] > b}  # fmt: skip
         viol.update({c: comb["counts"][c] for c in bounds["exact_zero"] if comb["counts"][c] > 0})
-        cons5[s["unit"]] = {"n": s.get("n"), "within_bounds": not viol, "violations": viol,
-                            "report_only": comb.get("report_only", {})}
+        cons5[u] = {"n": s.get("n"), "within_bounds": not viol, "violations": viol,
+                    "report_only": comb.get("report_only", {})}
+        if comb.get("within_bounds") is not None and bool(comb["within_bounds"]) != (not viol):
+            cons5[u]["within_bounds"] = False
+            cons5[u]["error"] = "within_bounds disagrees with the counters"
+    cons5_missing = sorted(u for u in planned if u not in cons5)
+    for u in cons5_missing:
+        cons5[u] = {"within_bounds": False, "error": "missing summary"}
     return {"hours_without_extra_controls": base_s / 3600.0,
             "hours_with_extra_controls": (base_s + extra_s) / 3600.0, "cap_h": cap_h,
             "within_cap_without": base_s / 3600.0 <= cap_h,
             "within_cap_with": (base_s + extra_s) / 3600.0 <= cap_h,
             "seconds_per_unit": per_unit, "missing": missing,
-            "cons5": cons5, "cons5_all_within_bounds": all(
-                v["within_bounds"] is not False for v in cons5.values())}  # fmt: skip
+            "cons5": cons5, "cons5_missing": cons5_missing, "cons5_all_within_bounds": (
+                not cons5_missing
+                and all(v["within_bounds"] is not False for v in cons5.values()))}  # fmt: skip
 
 
 if __name__ == "__main__":

@@ -1106,9 +1106,7 @@ class _Rebind:
             old_text
             if old_text is not None
             else (
-                text.replace(
-                    "    if CAMPAIGN == 2:  # blind units", "    if False:  # blind units"
-                ).replace("rows = R1 if CAMPAIGN == 1 else R2", "rows = R1")
+                text.replace("    if CAMPAIGN == 2:  # blind units", "    if False:  # blind units")
             )
         )
         assert self.text != text
@@ -1213,6 +1211,16 @@ def test_rebind_appends_a_second_link_that_adds_no_unit(
         )
         with pytest.raises(SystemExit, match="identical|removed|changed"):
             D.capprobe_rebind("b" * 40, rb.out)
+    with monkeypatch.context() as m:  # same physics entries, one case1 seed shifted
+        _plan_patch(
+            m,
+            "shard_plan",
+            lambda p: {**p, "seed": p["seed"] + 1}
+            if p["unit"] == "case1" and p["shard"] == 0
+            else p,
+        )
+        with pytest.raises(SystemExit, match="identical|changed its seed"):
+            D.capprobe_rebind("b" * 40, rb.out)
 
 
 def test_rebind_refuses(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1285,6 +1293,30 @@ def test_canonical_blind_constants_equal_the_current_plans(
     assert D._blind_entries(D.shard_plan()) == sorted(D.CANONICAL_BLIND_EVIDENCE, key=repr)
     assert D._blind_entries(D.rehearsal_plan()) == sorted(D.CANONICAL_BLIND_REHEARSAL, key=repr)
     D._require_canonical_blind("x", D.shard_plan(), D.rehearsal_plan())
+
+
+def test_canonical_blind_seeds_equal_the_current_plans(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(D, "CAMPAIGN", 2)
+    assert len(D.CANONICAL_BLIND_SEEDS_EVIDENCE) == len(D.CANONICAL_BLIND_SEEDS_REHEARSAL) == 12
+    assert D._blind_seeds(D.shard_plan()) == sorted(D.CANONICAL_BLIND_SEEDS_EVIDENCE, key=repr)
+    assert D._blind_seeds(D.rehearsal_plan()) == sorted(D.CANONICAL_BLIND_SEEDS_REHEARSAL, key=repr)
+
+
+def test_rebind_refuses_shifted_blind_seeds_of_an_adding_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rb = _Rebind(tmp_path, monkeypatch)
+    for which in ("shard_plan", "rehearsal_plan"):
+        with monkeypatch.context() as m:
+            _plan_patch(
+                m,
+                which,
+                lambda p: {**p, "seed": p["seed"] + 1} if p["unit"] == "case17" else p,
+            )
+            with pytest.raises(SystemExit, match="canonical blind seeds"):
+                D.capprobe_rebind("a" * 40, rb.out)
 
 
 def _drop(which: str, pred: object, m: pytest.MonkeyPatch) -> None:
@@ -1381,6 +1413,20 @@ def test_gate_refuses_a_blind_shard_count_other_than_the_canonical(
             probe2, rec2, _ = _chain_world(sub, m)
             with pytest.raises(SystemExit, match="canonical blind plans"):
                 D.require_a7_probe_binding("shard", 3, probe2, rec2)
+
+
+def test_gate_refuses_a_shifted_blind_seed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    probe, rec, _ = _chain_world(tmp_path, monkeypatch)
+    D.require_a7_probe_binding("shard", 3, probe, rec)
+    with monkeypatch.context() as m:
+        _plan_patch(
+            m, "shard_plan", lambda p: {**p, "seed": p["seed"] + 1} if p["unit"] == "case18" else p
+        )
+        sub = tmp_path / "seed"
+        sub.mkdir()
+        probe2, rec2, _ = _chain_world(sub, m)
+        with pytest.raises(SystemExit, match="canonical blind seeds"):
+            D.require_a7_probe_binding("shard", 3, probe2, rec2)
 
 
 def _chain_world(tmp: Path, mp: pytest.MonkeyPatch, links: int = 1) -> tuple[Path, Path, list]:

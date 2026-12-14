@@ -268,7 +268,27 @@ def test_project_reports_the_cons5_table() -> None:
     assert t["case2"]["within_bounds"] is False
     assert t["case2"]["violations"] == {"partition_failure": 2e-4, "queue_overflow": 1}
     assert t["tdfulln-C"] == {"n": 10, "within_bounds": None, "nuclear_off": True}
-    assert pr["cons5_all_within_bounds"] is False
+    assert pr["cons5_all_within_bounds"] is False  # (i) incomplete: the other units are missing
+    planned = {p["unit"]: p["nuclear"] for p in DRV.shard_plan() if p["unit"] != "prof1"}
+    assert pr["cons5_missing"] == sorted(set(planned) - {"case1", "case2", "tdfulln-C"})
+
+    def full(**over: dict) -> list[dict]:
+        out = []
+        for u, nuc in planned.items():
+            out.append(over.get(u) or summ(u, comb() if nuc else None))
+        return out
+
+    ok = DRV.project(full(), 16.0)  # (ii) complete
+    assert ok["cons5_all_within_bounds"] is True and ok["cons5_missing"] == []
+    nuc_unit = next(u for u, nuc in planned.items() if nuc)
+    no_cs = DRV.project(full(**{nuc_unit: summ(nuc_unit, None)}), 16.0)  # (iii)
+    assert no_cs["cons5_all_within_bounds"] is False
+    assert "no counters_summary" in no_cs["cons5"][nuc_unit]["error"]
+    bad = comb(partition_failure=2e-4)
+    bad["within_bounds"] = True  # (iv) the summary's own flag disagrees with the counters
+    dis = DRV.project(full(**{nuc_unit: summ(nuc_unit, bad)}), 16.0)
+    assert dis["cons5_all_within_bounds"] is False
+    assert "disagrees" in dis["cons5"][nuc_unit]["error"]
 
 
 def test_cli_has_no_table_physics_or_run_id_option() -> None:
