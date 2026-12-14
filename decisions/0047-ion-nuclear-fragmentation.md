@@ -1269,7 +1269,11 @@ c129f7a2 (sha256 74694668cd69c4b3acc6ab5236d937baed9ac7f6b052a314be33259314c959a
 inputs digest 696a2d53… → 94c9d1739e3de93d452c9618eb82c4ce3cf7b5c84360fc7cb8c3edf036fe6c1f, physics digests
 0cb3d6f2… → e64d27a5… differing exactly by the six added blind units, core physics digest ab74985c… equal on both
 sides); `A7_FROZEN_INPUTS_SHA256` is re-entered as 94c9d173… and `A7_FROZEN_REBIND_SHA256` as 74694668…; the
-round-1 constants (c4c36ee2…, 7d5e44f6…) and record never authorized a run. Not a clinical claim.
+round-1 constants (c4c36ee2…, 7d5e44f6…) and record never authorized a run. Round 3 (2026-12-14, review REVIEW-08b30a1215424508b44af4d364bba7f2): the first-link validator compares the plans as
+multisets of full per-shard entries and requires the added entries to equal EXACTLY the frozen canonical blind plans
+(all six units, their shard counts, histories and batches, for the evidence and the rehearsal plan); omissions,
+duplicates and deviations are refused, and the run-time gate re-checks the canonical blind plans. The chain record is
+regenerated once more before any campaign-2 run (the round-2 record, sha256 74694668…, never authorized a run). Not a clinical claim.
 d4aab598687c8e47fe145ac923aca1a71ba8ff7cf3e8b96d4ef72a1273c638a1, generated at 89aa3ef3 by `capprobe-summary`): 19 cases
 (1–13 and the blind cases 16–21) × 4 shards × 2 500 histories at cap 6 (190 000 histories, 22.7 h host time, 76 signed
 host runs RUN-20261208T183848Z-5fe6773b … RUN-20261209T201331Z-103fe983), every record valid with zero hard-counter

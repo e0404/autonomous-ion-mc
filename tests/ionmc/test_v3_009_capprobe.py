@@ -1149,7 +1149,8 @@ def test_rebind_accepts_equal_physics_and_records_the_chain(
     assert link["core_physics_digest"] == D.core_physics_digest()
     assert "physics_digest" not in link
     assert link["evidence_units"] == {"added": sorted(D.BLIND_UNITS), "removed": [],
-                                      "physics_changed": []}  # fmt: skip
+                                      "physics_changed": [], "added_entries": 12,
+                                      "canonical_blind_match": True}  # fmt: skip
     assert "if False:  # blind units" in link["normalized_source_diff"]
     assert link["written_at_utc"]
     import json
@@ -1219,6 +1220,112 @@ def test_rebind_refuses_nonstandard_blind_units_and_changed_or_removed_units(
         m.setattr(D, "shard_plan", lambda: [p for p in orig() if p["unit"] != "case2"])
         with pytest.raises(SystemExit, match="removed"):
             D.capprobe_rebind("a" * 40, rb.out)
+
+
+def test_canonical_blind_constants_equal_the_current_plans(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(D, "CAMPAIGN", 2)
+    assert len(D.CANONICAL_BLIND_EVIDENCE) == len(D.CANONICAL_BLIND_REHEARSAL) == 12
+    assert D._blind_entries(D.shard_plan()) == sorted(D.CANONICAL_BLIND_EVIDENCE, key=repr)
+    assert D._blind_entries(D.rehearsal_plan()) == sorted(D.CANONICAL_BLIND_REHEARSAL, key=repr)
+    D._require_canonical_blind("x", D.shard_plan(), D.rehearsal_plan())
+
+
+def _drop(which: str, pred: object, m: pytest.MonkeyPatch) -> None:
+    orig = getattr(D, which)
+    m.setattr(D, which, lambda: [p for p in orig() if not pred(p)])  # type: ignore[operator]
+
+
+def _dup(which: str, pred: object, m: pytest.MonkeyPatch) -> None:
+    orig = getattr(D, which)
+    m.setattr(D, which, lambda: orig() + [p for p in orig() if pred(p)][:1])  # type: ignore[operator]
+
+
+def test_rebind_requires_the_exact_canonical_blind_plans(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rb = _Rebind(tmp_path, monkeypatch)
+    canon = "not exactly the frozen canonical|missing, changed or duplicated"
+    cases: list[tuple[str, object, str]] = [
+        ("shard_plan", lambda m: _drop("shard_plan", lambda p: p["unit"] == "case21", m), canon),
+        (
+            "shard_plan",
+            lambda m: _drop("shard_plan", lambda p: p["unit"] == "case16" and p["shard"] == 1, m),
+            canon,
+        ),
+        (
+            "shard_plan",
+            lambda m: _dup("shard_plan", lambda p: p["unit"] == "case17", m),
+            canon,
+        ),
+        (
+            "shard_plan",
+            lambda m: _plan_patch(
+                m,
+                "shard_plan",
+                lambda p: {**p, "n": 3000, "batches": D.campaign2_batches(3000)}
+                if p["unit"] == "case18" and p["shard"] == 1
+                else p,
+            ),
+            "standard histories",
+        ),
+        (
+            "rehearsal_plan",
+            lambda m: _drop("rehearsal_plan", lambda p: p["unit"] == "case20", m),
+            canon,
+        ),
+        (
+            "rehearsal_plan",
+            lambda m: _plan_patch(
+                m,
+                "rehearsal_plan",
+                lambda p: {**p, "n": 40} if p["unit"] == "case16" and p["shard"] == 0 else p,
+            ),
+            canon,
+        ),
+        (
+            "rehearsal_plan",
+            lambda m: _dup("rehearsal_plan", lambda p: p["unit"] == "case19", m),
+            canon,
+        ),
+    ]
+    for _, setup, match in cases:
+        with monkeypatch.context() as m:
+            setup(m)  # type: ignore[operator]
+            with pytest.raises(SystemExit, match=match):
+                D.capprobe_rebind("a" * 40, rb.out)
+    # n changed but batches kept: also refused (standard histories / batches rule)
+    with monkeypatch.context() as m:
+        _plan_patch(
+            m,
+            "shard_plan",
+            lambda p: {**p, "batches": 31} if p["unit"] == "case20" and p["shard"] == 0 else p,
+        )
+        with pytest.raises(SystemExit, match="standard histories"):
+            D.capprobe_rebind("a" * 40, rb.out)
+    doc = D.capprobe_rebind("a" * 40, rb.out)  # the exact canonical set is accepted
+    assert doc["chain"][0]["evidence_units"]["canonical_blind_match"] is True
+
+
+def test_gate_refuses_a_blind_shard_count_other_than_the_canonical(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    probe, rec, _ = _chain_world(tmp_path, monkeypatch)
+    D.require_a7_probe_binding("shard", 3, probe, rec)
+    cases = (
+        ("shard_plan", _drop, lambda p: p["unit"] == "case16" and p["shard"] == 1),
+        ("rehearsal_plan", _drop, lambda p: p["unit"] == "case16" and p["shard"] == 1),
+        ("shard_plan", _dup, lambda p: p["unit"] == "case21"),
+    )
+    for k, (which, edit, pred) in enumerate(cases):
+        with monkeypatch.context() as m:
+            edit(which, pred, m)
+            sub = tmp_path / f"w{k}"  # a consistent chain for the altered plans: only the
+            sub.mkdir()  # canonical-plan check can refuse
+            probe2, rec2, _ = _chain_world(sub, m)
+            with pytest.raises(SystemExit, match="canonical blind plans"):
+                D.require_a7_probe_binding("shard", 3, probe2, rec2)
 
 
 def _chain_world(tmp: Path, mp: pytest.MonkeyPatch, links: int = 1) -> tuple[Path, Path, list]:

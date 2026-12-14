@@ -194,6 +194,40 @@ def evidence_seed(r: int, k: int) -> int:
     return BASE + 100 * r + k
 
 
+# A-7 re-binding freeze expectation (round 3): the EXACT canonical blind-unit plans, pure literals.
+# Blind cases 16-18 are full depth (2 shards x 1500 histories x 30 batches), 19-21 the THIN slab
+# (2 shards x 5000 x 100); the rehearsal runs the same six units as 2 shards x 2 batches (30 / 100
+# histories).  The first re-binding link must add exactly these entries; the run-time gate re-checks.
+CANONICAL_BLIND_EVIDENCE: tuple[tuple[Any, ...], ...] = (  # (unit, shard, ion, e_per_u, control, nuclear, thin, n, batches)
+    ("case16", 0, "He", 150.0, "none", True, False, 1500, 30),
+    ("case16", 1, "He", 150.0, "none", True, False, 1500, 30),
+    ("case17", 0, "C", 250.0, "none", True, False, 1500, 30),
+    ("case17", 1, "C", 250.0, "none", True, False, 1500, 30),
+    ("case18", 0, "O", 200.0, "none", True, False, 1500, 30),
+    ("case18", 1, "O", 200.0, "none", True, False, 1500, 30),
+    ("case19", 0, "He", 150.0, "none", True, True, 5000, 100),
+    ("case19", 1, "He", 150.0, "none", True, True, 5000, 100),
+    ("case20", 0, "C", 250.0, "none", True, True, 5000, 100),
+    ("case20", 1, "C", 250.0, "none", True, True, 5000, 100),
+    ("case21", 0, "O", 200.0, "none", True, True, 5000, 100),
+    ("case21", 1, "O", 200.0, "none", True, True, 5000, 100),
+)  # fmt: skip
+CANONICAL_BLIND_REHEARSAL: tuple[tuple[Any, ...], ...] = (  # (unit, shard, ion, e_per_u, control, nuclear, thin, n, batches)
+    ("case16", 0, "He", 150.0, "none", True, False, 30, 2),
+    ("case16", 1, "He", 150.0, "none", True, False, 30, 2),
+    ("case17", 0, "C", 250.0, "none", True, False, 30, 2),
+    ("case17", 1, "C", 250.0, "none", True, False, 30, 2),
+    ("case18", 0, "O", 200.0, "none", True, False, 30, 2),
+    ("case18", 1, "O", 200.0, "none", True, False, 30, 2),
+    ("case19", 0, "He", 150.0, "none", True, True, 100, 2),
+    ("case19", 1, "He", 150.0, "none", True, True, 100, 2),
+    ("case20", 0, "C", 250.0, "none", True, True, 100, 2),
+    ("case20", 1, "C", 250.0, "none", True, True, 100, 2),
+    ("case21", 0, "O", 200.0, "none", True, True, 100, 2),
+    ("case21", 1, "O", 200.0, "none", True, True, 100, 2),
+)  # fmt: skip
+
+
 def shard_plan() -> list[dict[str, Any]]:
     """Every planned shard in ledger order: unit, shard, r, k, seed, n, batches, ion, e_per_u,
     control, nuclear, thin."""
@@ -1356,11 +1390,11 @@ HEAD's (any transport-code change after the probe requires a new probe)."""
 A7_FROZEN_PROBE_SHA256: str | None = "d4aab598687c8e47fe145ac923aca1a71ba8ff7cf3e8b96d4ef72a1273c638a1"
 """sha256 of the committed ``cap-probe.json`` (``CAPPROBE_SUMMARY_REL``), entered by the dated A-7
 freeze note; campaign-2 ``shard`` / ``prof1`` refuse unless it is set and matches the file."""
-A7_FROZEN_INPUTS_SHA256: str | None = "94c9d1739e3de93d452c9618eb82c4ce3cf7b5c84360fc7cb8c3edf036fe6c1f"
+A7_FROZEN_INPUTS_SHA256: str | None = "696a2d53ff5e5612555fdecd70138daf8daab98d069648455d201b69593fcf41"
 """``driver_inputs_digest()`` of the probed driver inputs, entered by the dated A-7 freeze note;
 campaign-2 ``shard`` / ``prof1`` refuse unless it is set and equals the digest recomputed now and
 the committed summary's ``inputs_digest``."""
-A7_FROZEN_REBIND_SHA256: str | None = "74694668cd69c4b3acc6ab5236d937baed9ac7f6b052a314be33259314c959aa"
+A7_FROZEN_REBIND_SHA256: str | None = None
 """sha256 of the committed ``cap-probe-rebinding.json`` (``REBIND_REL``): set only when the driver
 inputs digest changed after the probe by a dated re-binding transition (decision 0047 (iii), A-7
 re-binding).  Then ``A7_FROZEN_INPUTS_SHA256`` is the digest ending the chain."""
@@ -1487,6 +1521,28 @@ def physics_inputs_digest(mod: Any = None) -> str:
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 
+def _plan_entries(plan: list[dict[str, Any]]) -> list[tuple[Any, ...]]:
+    """Every planned shard as its full physics entry (unit, shard, ion, e_per_u, control, nuclear,
+    thin, n, batches), sorted; the multiset the re-binding validator compares."""
+    return sorted(((p["unit"], p["shard"], p["ion"], p["e_per_u"], p["control"], p["nuclear"],
+                    p["thin"], p["n"], p["batches"]) for p in plan), key=repr)  # fmt: skip
+
+
+def _blind_entries(plan: list[dict[str, Any]]) -> list[tuple[Any, ...]]:
+    """``_plan_entries`` restricted to the blind units."""
+    return [e for e in _plan_entries(plan) if e[0] in BLIND_UNITS]
+
+
+def _require_canonical_blind(what: str, plan: list[dict[str, Any]],
+                             rehearsal: list[dict[str, Any]]) -> None:  # fmt: skip
+    """The blind units of the evidence and rehearsal plans equal the frozen canonical sets exactly
+    (all six units, shard counts, histories, batches, physics)."""
+    if _blind_entries(plan) != sorted(CANONICAL_BLIND_EVIDENCE, key=repr) \
+            or _blind_entries(rehearsal) != sorted(CANONICAL_BLIND_REHEARSAL, key=repr):  # fmt: skip
+        raise SystemExit(f"{what} refused: the blind units differ from the frozen canonical blind "
+                         "plans (units, shard counts, histories, batches)")  # fmt: skip
+
+
 def require_a7_probe_binding(what: str, cap: int, summary_path: Path | None = None,
                              rebind_path: Path | None = None) -> None:  # fmt: skip
     """Campaign 2 only: the committed ``cap-probe.json`` is the frozen one (sha256), carries the
@@ -1515,6 +1571,7 @@ def require_a7_probe_binding(what: str, cap: int, summary_path: Path | None = No
     if not (doc.get("src_ionmc_tree") == A7_FROZEN_SRC_TREE == git_src_tree()):
         raise SystemExit(f"{what} refused: cap-probe.json src/ionmc tree differs from the frozen "
                          "tree / HEAD")  # fmt: skip
+    _require_canonical_blind(what, shard_plan(), rehearsal_plan())
 
 
 def _require_rebind_chain(what: str, probe_digest: str | None, now: str,
@@ -1619,10 +1676,25 @@ def capprobe_rebind(from_sha: str, out_path: Path | None = None) -> dict[str, An
             if q["n"] != n_std or q["batches"] != campaign2_batches(n_std):
                 raise SystemExit(f"capprobe-rebind refused: added unit {u} is not at the "
                                  "campaign-2 standard histories / batches")  # fmt: skip
-        for r in new_r[u]:
+        for r in new_r.get(u, []):
             if (r[1], r[2], r[5]) != probed[u] or r[3] != "none" or not r[4]:
                 raise SystemExit(f"capprobe-rebind refused: added rehearsal unit {u} differs "
                                  "from its probed case")  # fmt: skip
+    from collections import Counter
+
+    for label, o_pl, n_pl, canon in (("evidence", old_plan, new_plan, CANONICAL_BLIND_EVIDENCE),
+                                     ("rehearsal", old_rehearsal, new_rehearsal,
+                                      CANONICAL_BLIND_REHEARSAL)):  # fmt: skip
+        o_c, n_c = Counter(_plan_entries(o_pl)), Counter(_plan_entries(n_pl))
+        if any(n_c[e] != c for e, c in o_c.items()):
+            raise SystemExit(f"capprobe-rebind refused: a from-SHA {label} entry is missing, "
+                             "changed or duplicated in the new plan")  # fmt: skip
+        extra = n_c - o_c
+        if sorted(extra.elements(), key=repr) != sorted(canon, key=repr):
+            raise SystemExit(f"capprobe-rebind refused: the added {label} entries are not exactly "
+                             "the frozen canonical blind plans (all six units, shard counts, "
+                             "histories, batches)")  # fmt: skip
+    n_added = sum(1 for e in _plan_entries(new_plan) if e[0] in BLIND_UNITS)
     new_norm = normalized_driver_source(Path(__file__).read_text(encoding="utf-8"))
     diff = "".join(difflib.unified_diff(
         old.normalized_driver_source(old_text).splitlines(keepends=True),
@@ -1631,7 +1703,8 @@ def capprobe_rebind(from_sha: str, out_path: Path | None = None) -> dict[str, An
                   "to_inputs_digest": new_inputs, "from_physics_digest": old_phys,
                   "to_physics_digest": new_phys, "core_physics_digest": new_core,
                   "normalized_source_diff": diff,
-                  "evidence_units": {"added": added, "removed": removed, "physics_changed": changed},
+                  "evidence_units": {"added": added, "removed": removed, "physics_changed": changed,
+                                     "added_entries": n_added, "canonical_blind_match": True},
                   "written_at_utc": datetime.datetime.now(datetime.UTC).isoformat()})  # fmt: skip
     return {"schema": 1, "kind": "a7-rebinding-chain", "chain": chain}
 
