@@ -1130,7 +1130,9 @@ class _Rebind:
         mp.setattr(D, "A7_FROZEN_SRC_TREE", "0" * 40)
         mp.setattr(D, "git_src_tree", lambda: "0" * 40)
         mp.setattr(D, "git_state", lambda: ("c" * 40, False))
-        mp.setattr(D, "_driver_source_at", lambda sha: self.text)
+        cur = D.Path(D.__file__).read_text(encoding="utf-8")
+        # the new sha (HEAD) is the current driver; every other sha is the old one
+        mp.setattr(D, "_driver_source_at", lambda sha: {"c" * 40: cur}.get(sha, self.text))
 
 
 def test_rebind_accepts_equal_physics_and_records_the_chain(
@@ -1141,7 +1143,7 @@ def test_rebind_accepts_equal_physics_and_records_the_chain(
     assert D.core_physics_digest(rb.old) == D.core_physics_digest()
     assert D.physics_inputs_digest(rb.old) != D.physics_inputs_digest()  # blind units added
     doc = D.capprobe_rebind("a" * 40, rb.out)
-    assert doc["schema"] == 1 and doc["kind"] == "a7-rebinding-chain" and len(doc["chain"]) == 1
+    assert doc["schema"] == 2 and doc["kind"] == "a7-rebinding-chain" and len(doc["chain"]) == 1
     link = doc["chain"][0]
     assert link["from_sha"] == "a" * 40 and link["to_sha"] == "c" * 40
     assert link["from_inputs_digest"] == rb.digest
@@ -1154,7 +1156,15 @@ def test_rebind_accepts_equal_physics_and_records_the_chain(
                                       "physics_changed": [], "added_entries": 12,
                                       "canonical_blind_match": True}  # fmt: skip
     assert "if False:  # blind units" in link["normalized_source_diff"]
-    assert link["written_at_utc"]
+    assert link["written_at_utc"] and link["schema"] == 2
+    assert link["to_seed_maps_sha256"] == D.CANONICAL_SEED_MAPS_SHA256
+    assert link["from_seed_maps_sha256"] != D.CANONICAL_SEED_MAPS_SHA256  # (old rehearsal seeds)
+    ver = doc["verified_links"]
+    assert len(ver) == 1 and ver[0]["index"] == 0
+    assert (ver[0]["from_sha"], ver[0]["to_sha"]) == ("a" * 40, "c" * 40)
+    assert ver[0]["to_seed_maps_sha256"] == D.CANONICAL_SEED_MAPS_SHA256
+    assert ver[0]["added_entries_recomputed"] == 12 and ver[0]["verified_at_utc"]
+    assert "added by the link" in doc["legacy_added_entries_note"]
     import json
 
     rb.out.write_text(json.dumps(doc))
@@ -1189,11 +1199,16 @@ def test_rebind_appends_a_second_link_that_adds_no_unit(
     doc = D.capprobe_rebind("a" * 40, rb.out)
     rb.out.write_text(json.dumps(doc))
     cur = D.Path(D.__file__).read_text(encoding="utf-8")
-    monkeypatch.setattr(D, "_driver_source_at", lambda sha: cur)
+    monkeypatch.setattr(D, "_driver_source_at", lambda sha: rb.text if sha == "a" * 40 else cur)
     monkeypatch.setattr(D, "A7_FROZEN_INPUTS_SHA256", doc["chain"][0]["to_inputs_digest"])
     doc2 = D.capprobe_rebind("b" * 40, rb.out)
     chain = doc2["chain"]
     assert len(chain) == 2
+    ver2 = doc2["verified_links"]
+    assert [v["index"] for v in ver2] == [0, 1]
+    assert [v["added_entries_recomputed"] for v in ver2] == [12, 0]
+    assert all(v["to_seed_maps_sha256"] == D.CANONICAL_SEED_MAPS_SHA256 for v in ver2)
+    assert chain[0] == doc["chain"][0]  # the legacy link stays byte-identical
     assert chain[1]["from_inputs_digest"] == chain[0]["to_inputs_digest"]
     assert chain[1]["evidence_units"]["added"] == []
     rb.out.write_text(json.dumps(doc2))
@@ -1205,6 +1220,22 @@ def test_rebind_appends_a_second_link_that_adds_no_unit(
         "check", chain[0]["from_inputs_digest"], D.driver_inputs_digest(), rb.out
     )
     rb.out.write_text(json.dumps(doc))  # negative: the new plan differs from the (current) old one
+    monkeypatch.setattr(D, "A7_FROZEN_INPUTS_SHA256", doc["chain"][0]["to_inputs_digest"])
+    orig_load = D._load_driver_at
+
+    def shifted_load(sha: str) -> tuple:
+        mod, txt = orig_load(sha)
+        if sha == "c" * 40:  # the stored link's to-driver has a shifted (case1) seed
+            real = mod.shard_plan
+            mod.shard_plan = lambda: [
+                {**p, "seed": p["seed"] + 1} if p["unit"] == "case1" else p for p in real()
+            ]
+        return mod, txt
+
+    with monkeypatch.context() as m:
+        m.setattr(D, "_load_driver_at", shifted_load)
+        with pytest.raises(SystemExit, match="stored link 0 ends at a plan whose seeds differ"):
+            D.capprobe_rebind("b" * 40, rb.out)
     monkeypatch.setattr(D, "A7_FROZEN_INPUTS_SHA256", doc["chain"][0]["to_inputs_digest"])
     with monkeypatch.context() as m:
         _plan_patch(
@@ -1430,6 +1461,49 @@ def test_gate_refuses_a_shifted_blind_seed(tmp_path: Path, monkeypatch: pytest.M
             D.require_a7_probe_binding("shard", 3, probe2, rec2)
 
 
+def test_gate_refuses_a_shifted_nonblind_seed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    probe, rec, _ = _chain_world(tmp_path, monkeypatch)
+    D.require_a7_probe_binding("shard", 3, probe, rec)
+    with monkeypatch.context() as m:
+        _plan_patch(
+            m, "shard_plan", lambda p: {**p, "seed": p["seed"] + 1} if p["unit"] == "case1" else p
+        )
+        sub = tmp_path / "nonblind"
+        sub.mkdir()
+        probe2, rec2, _ = _chain_world(sub, m)
+        with pytest.raises(SystemExit, match="canonical seed maps"):
+            D.require_a7_probe_binding("shard", 3, probe2, rec2)
+
+
+def test_canonical_seed_maps_equal_the_current_plans(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(D, "CAMPAIGN", 2)
+    assert len(D.CANONICAL_SEEDS_EVIDENCE) == 58 and len(D.CANONICAL_SEEDS_REHEARSAL) == 67
+    assert D._seed_map(D.shard_plan()) == list(D.CANONICAL_SEEDS_EVIDENCE)
+    assert D._seed_map(D.rehearsal_plan()) == list(D.CANONICAL_SEEDS_REHEARSAL)
+    assert D.CANONICAL_BLIND_SEEDS_EVIDENCE == tuple(
+        e for e in D.CANONICAL_SEEDS_EVIDENCE if e[0] in D.BLIND_UNITS
+    )
+    assert D.CANONICAL_BLIND_SEEDS_REHEARSAL == tuple(
+        e for e in D.CANONICAL_SEEDS_REHEARSAL if e[0] in D.BLIND_UNITS
+    )
+    assert len(D.CANONICAL_BLIND_SEEDS_EVIDENCE) == len(D.CANONICAL_BLIND_SEEDS_REHEARSAL) == 12
+    assert D.CANONICAL_SEED_MAPS_SHA256 == D.seed_maps_sha256(
+        D._seed_map(D.shard_plan()), D._seed_map(D.rehearsal_plan())
+    )
+
+
+def _rec_doc(chain: list) -> dict:
+    """A schema-2 re-binding document for ``chain`` (verified_links derived from the links)."""
+    ver = [
+        {"index": i, "from_sha": ln.get("from_sha"), "to_sha": ln.get("to_sha"),
+         "to_seed_maps_sha256": ln.get("to_seed_maps_sha256")}
+        for i, ln in enumerate(chain)
+    ]  # fmt: skip
+    return {"schema": 2, "kind": "a7-rebinding-chain", "chain": chain, "verified_links": ver}
+
+
 def _chain_world(tmp: Path, mp: pytest.MonkeyPatch, links: int = 1) -> tuple[Path, Path, list]:
     import hashlib
     import json
@@ -1444,7 +1518,9 @@ def _chain_world(tmp: Path, mp: pytest.MonkeyPatch, links: int = 1) -> tuple[Pat
     ps = ["p" * 64, *("q" * 64 for _ in range(links - 1)), phys]
     chain = [{"from_inputs_digest": ds[i], "to_inputs_digest": ds[i + 1],
               "from_physics_digest": ps[i], "to_physics_digest": ps[i + 1],
-              "core_physics_digest": core} for i in range(links)]  # fmt: skip
+              "core_physics_digest": core, "from_sha": f"{i:040x}", "to_sha": f"{i + 1:040x}",
+              "to_seed_maps_sha256": D.CANONICAL_SEED_MAPS_SHA256}
+             for i in range(links)]  # fmt: skip
     for i in range(1, links):
         chain[i]["from_inputs_digest"] = chain[i - 1]["to_inputs_digest"]
         chain[i]["from_physics_digest"] = chain[i - 1]["to_physics_digest"]
@@ -1455,7 +1531,7 @@ def _chain_world(tmp: Path, mp: pytest.MonkeyPatch, links: int = 1) -> tuple[Pat
     mp.setattr(D, "A7_FROZEN_PROBE_SHA256", hashlib.sha256(probe.read_bytes()).hexdigest())
     mp.setattr(D, "A7_FROZEN_INPUTS_SHA256", now)
     rec = tmp / "rebinding.json"
-    rec.write_text(json.dumps({"schema": 1, "kind": "a7-rebinding-chain", "chain": chain}))
+    rec.write_text(json.dumps(_rec_doc(chain)))
     mp.setattr(D, "A7_FROZEN_REBIND_SHA256", hashlib.sha256(rec.read_bytes()).hexdigest())
     return probe, rec, chain
 
@@ -1477,7 +1553,7 @@ def test_binding_chain_refusals(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     probe, rec, chain = _chain_world(tmp_path, monkeypatch)
 
     def put(ch: list) -> None:
-        rec.write_text(json.dumps({"chain": ch}))
+        rec.write_text(json.dumps(_rec_doc(ch)))
         monkeypatch.setattr(
             D, "A7_FROZEN_REBIND_SHA256", hashlib.sha256(rec.read_bytes()).hexdigest()
         )
@@ -1535,6 +1611,41 @@ def test_binding_chain_refusals(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(D, "A7_FROZEN_INPUTS_SHA256", D.driver_inputs_digest())
     monkeypatch.setattr(D, "A7_FROZEN_SRC_TREE", "5" * 40)  # src-tree check is unchanged
     with pytest.raises(SystemExit, match="src/ionmc tree"):
+        D.require_a7_probe_binding("shard", 3, probe, rec)
+
+
+def test_binding_refuses_unverified_or_foreign_seed_map_records(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hashlib
+    import json
+
+    probe, rec, chain = _chain_world(tmp_path, monkeypatch)
+
+    def put(doc: dict) -> None:
+        rec.write_text(json.dumps(doc))
+        monkeypatch.setattr(
+            D, "A7_FROZEN_REBIND_SHA256", hashlib.sha256(rec.read_bytes()).hexdigest()
+        )
+
+    good = _rec_doc(chain)
+    put(good)
+    D.require_a7_probe_binding("shard", 3, probe, rec)
+    put({**good, "schema": 1})  # a schema-1 record
+    with pytest.raises(SystemExit, match="not schema 2"):
+        D.require_a7_probe_binding("shard", 3, probe, rec)
+    put({k: v for k, v in good.items() if k != "verified_links"})
+    with pytest.raises(SystemExit, match="verified_links missing"):
+        D.require_a7_probe_binding("shard", 3, probe, rec)
+    foreign = [{**good["verified_links"][0], "to_seed_maps_sha256": "f" * 64}]
+    put({**good, "verified_links": foreign})
+    with pytest.raises(SystemExit, match="differ from the frozen canonical seed maps"):
+        D.require_a7_probe_binding("shard", 3, probe, rec)
+    put({**good, "verified_links": [{**good["verified_links"][0], "to_sha": "9" * 40}]})
+    with pytest.raises(SystemExit, match="verified_links missing"):  # not the link's own shas
+        D.require_a7_probe_binding("shard", 3, probe, rec)
+    put(_rec_doc([{**chain[0], "to_seed_maps_sha256": "f" * 64}]))  # the last link's own sha
+    with pytest.raises(SystemExit, match="canonical seed maps"):
         D.require_a7_probe_binding("shard", 3, probe, rec)
 
 

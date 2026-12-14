@@ -226,7 +226,26 @@ CANONICAL_BLIND_REHEARSAL: tuple[tuple[Any, ...], ...] = (  # (unit, shard, ion,
     ("case21", 0, "O", 200.0, "none", True, True, 100, 2),
     ("case21", 1, "O", 200.0, "none", True, True, 100, 2),
 )  # fmt: skip
-CANONICAL_BLIND_SEEDS_EVIDENCE: tuple[tuple[Any, ...], ...] = (  # (unit, shard, r, k, seed) of the current shard_plan()
+CANONICAL_SEEDS_EVIDENCE: tuple[tuple[Any, ...], ...] = (  # (unit, shard, r, k, seed) of the current shard_plan()
+    ('att-C', 0, 23, 10, 20902310),
+    ('att-C', 1, 23, 11, 20902311),
+    ('att-He', 0, 23, 0, 20902300),
+    ('att-He', 1, 23, 1, 20902301),
+    ('att-O', 0, 23, 20, 20902320),
+    ('att-O', 1, 23, 21, 20902321),
+    ('buildz-C', 0, 30, 10, 20903010),
+    ('buildz-He', 0, 30, 0, 20903000),
+    ('buildz-O', 0, 30, 20, 20903020),
+    ('case1', 0, 21, 0, 20902100),
+    ('case1', 1, 21, 1, 20902101),
+    ('case10', 0, 22, 20, 20902220),
+    ('case10', 1, 22, 21, 20902221),
+    ('case11', 0, 26, 0, 20902600),
+    ('case11', 1, 26, 1, 20902601),
+    ('case12', 0, 26, 10, 20902610),
+    ('case12', 1, 26, 11, 20902611),
+    ('case13', 0, 26, 20, 20902620),
+    ('case13', 1, 26, 21, 20902621),
     ('case16', 0, 33, 0, 20903300),
     ('case16', 1, 33, 1, 20903301),
     ('case17', 0, 33, 10, 20903310),
@@ -235,12 +254,61 @@ CANONICAL_BLIND_SEEDS_EVIDENCE: tuple[tuple[Any, ...], ...] = (  # (unit, shard,
     ('case18', 1, 33, 21, 20903321),
     ('case19', 0, 34, 0, 20903400),
     ('case19', 1, 34, 1, 20903401),
+    ('case2', 0, 21, 10, 20902110),
+    ('case2', 1, 21, 11, 20902111),
     ('case20', 0, 34, 10, 20903410),
     ('case20', 1, 34, 11, 20903411),
     ('case21', 0, 34, 20, 20903420),
     ('case21', 1, 34, 21, 20903421),
+    ('case3', 0, 21, 20, 20902120),
+    ('case3', 1, 21, 21, 20902121),
+    ('case4', 0, 21, 30, 20902130),
+    ('case4', 1, 21, 31, 20902131),
+    ('case5', 0, 21, 40, 20902140),
+    ('case5', 1, 21, 41, 20902141),
+    ('case6', 0, 21, 50, 20902150),
+    ('case6', 1, 21, 51, 20902151),
+    ('case7', 0, 21, 60, 20902160),
+    ('case7', 1, 21, 61, 20902161),
+    ('case8', 0, 22, 0, 20902200),
+    ('case8', 1, 22, 1, 20902201),
+    ('case9', 0, 22, 10, 20902210),
+    ('case9', 1, 22, 11, 20902211),
+    ('dist-C', 0, 24, 0, 20902400),
+    ('dist-O', 0, 24, 10, 20902410),
+    ('lat-O', 0, 25, 0, 20902500),
+    ('prof1', 0, 28, 0, 20902800),
+    ('tdfulln-C', 0, 31, 0, 20903100),
+    ('tdfulln-C', 1, 31, 1, 20903101),
+    ('tdfulln-O', 0, 31, 10, 20903110),
+    ('tdfulln-O', 1, 31, 11, 20903111),
+    ('thinctl-C', 0, 32, 10, 20903210),
+    ('thinctl-He', 0, 32, 0, 20903200),
+    ('thinctl-O', 0, 32, 20, 20903220),
 )  # fmt: skip
-CANONICAL_BLIND_SEEDS_REHEARSAL: tuple[tuple[Any, ...], ...] = (  # (unit, shard, r, k, seed) of the current rehearsal_plan()
+CANONICAL_SEEDS_REHEARSAL: tuple[tuple[Any, ...], ...] = (  # (unit, shard, r, k, seed) of the current rehearsal_plan()
+    ('att-C', 0, None, None, 20905100),
+    ('att-C', 1, None, None, 20905101),
+    ('att-He', 0, None, None, 20905102),
+    ('att-He', 1, None, None, 20905103),
+    ('att-O', 0, None, None, 20905104),
+    ('att-O', 1, None, None, 20905105),
+    ('buildz-C', 0, None, None, 20905106),
+    ('buildz-C', 1, None, None, 20905107),
+    ('buildz-He', 0, None, None, 20905108),
+    ('buildz-He', 1, None, None, 20905109),
+    ('buildz-O', 0, None, None, 20905110),
+    ('buildz-O', 1, None, None, 20905111),
+    ('case1', 0, None, None, 20905112),
+    ('case1', 1, None, None, 20905113),
+    ('case10', 0, None, None, 20905114),
+    ('case10', 1, None, None, 20905115),
+    ('case11', 0, None, None, 20905116),
+    ('case11', 1, None, None, 20905117),
+    ('case12', 0, None, None, 20905118),
+    ('case12', 1, None, None, 20905119),
+    ('case13', 0, None, None, 20905120),
+    ('case13', 1, None, None, 20905121),
     ('case16', 0, None, None, 20905122),
     ('case16', 1, None, None, 20905123),
     ('case17', 0, None, None, 20905124),
@@ -249,11 +317,64 @@ CANONICAL_BLIND_SEEDS_REHEARSAL: tuple[tuple[Any, ...], ...] = (  # (unit, shard
     ('case18', 1, None, None, 20905127),
     ('case19', 0, None, None, 20905128),
     ('case19', 1, None, None, 20905129),
+    ('case2', 0, None, None, 20905130),
+    ('case2', 1, None, None, 20905131),
     ('case20', 0, None, None, 20905132),
     ('case20', 1, None, None, 20905133),
     ('case21', 0, None, None, 20905134),
     ('case21', 1, None, None, 20905135),
+    ('case3', 0, None, None, 20905136),
+    ('case3', 1, None, None, 20905137),
+    ('case4', 0, None, None, 20905138),
+    ('case4', 1, None, None, 20905139),
+    ('case5', 0, None, None, 20905140),
+    ('case5', 1, None, None, 20905141),
+    ('case6', 0, None, None, 20905142),
+    ('case6', 1, None, None, 20905143),
+    ('case7', 0, None, None, 20905144),
+    ('case7', 1, None, None, 20905145),
+    ('case8', 0, None, None, 20905146),
+    ('case8', 1, None, None, 20905147),
+    ('case9', 0, None, None, 20905148),
+    ('case9', 1, None, None, 20905149),
+    ('dist-C', 0, None, None, 20905150),
+    ('dist-C', 1, None, None, 20905151),
+    ('dist-O', 0, None, None, 20905152),
+    ('dist-O', 1, None, None, 20905153),
+    ('lat-O', 0, None, None, 20905154),
+    ('lat-O', 1, None, None, 20905155),
+    ('prof1', 0, None, None, 20905166),
+    ('tdfulln-C', 0, None, None, 20905156),
+    ('tdfulln-C', 1, None, None, 20905157),
+    ('tdfulln-O', 0, None, None, 20905158),
+    ('tdfulln-O', 1, None, None, 20905159),
+    ('thinctl-C', 0, None, None, 20905160),
+    ('thinctl-C', 1, None, None, 20905161),
+    ('thinctl-He', 0, None, None, 20905162),
+    ('thinctl-He', 1, None, None, 20905163),
+    ('thinctl-O', 0, None, None, 20905164),
+    ('thinctl-O', 1, None, None, 20905165),
 )  # fmt: skip
+
+CANONICAL_BLIND_SEEDS_EVIDENCE: tuple[tuple[Any, ...], ...] = tuple(
+    e for e in CANONICAL_SEEDS_EVIDENCE if e[0] in BLIND_UNITS)  # fmt: skip
+CANONICAL_BLIND_SEEDS_REHEARSAL: tuple[tuple[Any, ...], ...] = tuple(
+    e for e in CANONICAL_SEEDS_REHEARSAL if e[0] in BLIND_UNITS)  # fmt: skip
+
+
+def _seed_map(plan: list[dict[str, Any]]) -> list[tuple[Any, ...]]:
+    """The complete (unit, shard, r, k, seed) map of a plan, sorted by (unit, shard)."""
+    return sorted(((p["unit"], p["shard"], p["r"], p["k"], p["seed"]) for p in plan),
+                  key=lambda e: (e[0], e[1]))  # fmt: skip
+
+
+def seed_maps_sha256(evidence: Any, rehearsal: Any) -> str:
+    """sha256 of the evidence and rehearsal (unit, shard, r, k, seed) maps (canonical JSON)."""
+    blob = json.dumps([list(map(list, evidence)), list(map(list, rehearsal))], sort_keys=True)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+CANONICAL_SEED_MAPS_SHA256 = seed_maps_sha256(CANONICAL_SEEDS_EVIDENCE, CANONICAL_SEEDS_REHEARSAL)
 
 
 def shard_plan() -> list[dict[str, Any]]:
@@ -1587,6 +1708,10 @@ def _require_canonical_blind(what: str, plan: list[dict[str, Any]],
             or _blind_seeds(rehearsal) != sorted(CANONICAL_BLIND_SEEDS_REHEARSAL, key=repr):  # fmt: skip
         raise SystemExit(f"{what} refused: the blind units' (row, k, seed) differ from the frozen "
                          "canonical blind seeds")  # fmt: skip
+    if _seed_map(plan) != list(CANONICAL_SEEDS_EVIDENCE) \
+            or _seed_map(rehearsal) != list(CANONICAL_SEEDS_REHEARSAL):  # fmt: skip
+        raise SystemExit(f"{what} refused: the plan seeds differ from the frozen canonical seed "
+                         "maps")  # fmt: skip
 
 
 def require_a7_probe_binding(what: str, cap: int, summary_path: Path | None = None,
@@ -1632,12 +1757,27 @@ def _require_rebind_chain(what: str, probe_digest: str | None, now: str,
     raw = path.read_bytes()
     if hashlib.sha256(raw).hexdigest() != A7_FROZEN_REBIND_SHA256:
         raise SystemExit(f"{bad} (the re-binding record differs from the frozen sha256)")
-    chain = json.loads(raw).get("chain") or []
+    rdoc = json.loads(raw)
+    chain = rdoc.get("chain") or []
+    if rdoc.get("schema") != 2:
+        raise SystemExit(f"{bad} (the re-binding record is not schema 2: its links were not "
+                         "verified against the frozen canonical seed maps)")  # fmt: skip
+    ver = rdoc.get("verified_links")
+    if not isinstance(ver, list) or len(ver) != len(chain) or any(
+            not isinstance(v, dict) or (v.get("index"), v.get("from_sha"), v.get("to_sha"))
+            != (i, link.get("from_sha"), link.get("to_sha"))
+            for i, (v, link) in enumerate(zip(ver, chain, strict=False))):  # fmt: skip
+        raise SystemExit(f"{bad} (verified_links missing or not one per chain link)")
+    if any(v.get("to_seed_maps_sha256") != CANONICAL_SEED_MAPS_SHA256 for v in ver):
+        raise SystemExit(f"{bad} (a verified link ends at a plan whose seeds differ from the "
+                         "frozen canonical seed maps)")  # fmt: skip
     if not chain or chain[0].get("from_inputs_digest") != probe_digest:
         raise SystemExit(f"{bad} (the re-binding chain does not start at the probe digest)")
     for prev, link in zip(chain, chain[1:], strict=False):
         if link.get("from_inputs_digest") != prev.get("to_inputs_digest"):
             raise SystemExit(f"{bad} (the re-binding chain is not continuous)")
+    if chain[-1].get("to_seed_maps_sha256") != CANONICAL_SEED_MAPS_SHA256:
+        raise SystemExit(f"{bad} (the last link does not end at the frozen canonical seed maps)")
     if not (chain[-1].get("to_inputs_digest") == A7_FROZEN_INPUTS_SHA256 == now):
         raise SystemExit(f"{bad} (the chain does not end at the frozen / recomputed digest)")
     for prev, link in zip(chain, chain[1:], strict=False):
@@ -1781,6 +1921,39 @@ def capprobe_rebind(from_sha: str, out_path: Path | None = None) -> dict[str, An
                              "frozen canonical blind seeds")  # fmt: skip
         if label == "evidence":
             n_added = sum((n_c - o_c).values())
+    new_maps = seed_maps_sha256(_seed_map(new_plan), _seed_map(new_rehearsal))
+    if new_maps != CANONICAL_SEED_MAPS_SHA256 or _seed_map(new_plan) != list(
+            CANONICAL_SEEDS_EVIDENCE) or _seed_map(new_rehearsal) != list(
+            CANONICAL_SEEDS_REHEARSAL):  # fmt: skip
+        raise SystemExit("capprobe-rebind refused: the new plans' seeds differ from the frozen "
+                         "canonical seed maps")  # fmt: skip
+    old_maps = seed_maps_sha256(_seed_map(old_plan), _seed_map(old_rehearsal))
+    cache: dict[str, Any] = {}
+
+    def maps_at(sha: str) -> tuple[Any, str]:
+        """(driver module, seed-maps sha256) of the driver committed at ``sha`` (cached)."""
+        if sha not in cache:
+            mod = _load_driver_at(sha)[0]
+            cache[sha] = (mod, seed_maps_sha256(_seed_map(mod.shard_plan()),
+                                                _seed_map(mod.rehearsal_plan())))  # fmt: skip
+        return cache[sha]
+
+    verified: list[dict[str, Any]] = []
+    now_utc = datetime.datetime.now(datetime.UTC).isoformat()
+    for i, link in enumerate(chain):
+        f_mod, f_maps = maps_at(link["from_sha"])
+        t_mod, t_maps = maps_at(link["to_sha"])
+        if t_maps != CANONICAL_SEED_MAPS_SHA256:
+            raise SystemExit(f"capprobe-rebind refused: the stored link {i} ends at a plan whose "
+                             "seeds differ from the frozen canonical seed maps")  # fmt: skip
+        recomputed = sum((Counter(_plan_entries(t_mod.shard_plan()))
+                          - Counter(_plan_entries(f_mod.shard_plan()))).values())  # fmt: skip
+        verified.append({"index": i, "from_sha": link["from_sha"], "to_sha": link["to_sha"],
+                         "from_seed_maps_sha256": f_maps, "to_seed_maps_sha256": t_maps,
+                         "added_entries_recomputed": recomputed, "verified_at_utc": now_utc})  # fmt: skip
+    verified.append({"index": len(chain), "from_sha": from_sha, "to_sha": to_sha,
+                     "from_seed_maps_sha256": old_maps, "to_seed_maps_sha256": new_maps,
+                     "added_entries_recomputed": n_added, "verified_at_utc": now_utc})  # fmt: skip
     new_norm = normalized_driver_source(Path(__file__).read_text(encoding="utf-8"))
     diff = "".join(difflib.unified_diff(
         old.normalized_driver_source(old_text).splitlines(keepends=True),
@@ -1788,11 +1961,16 @@ def capprobe_rebind(from_sha: str, out_path: Path | None = None) -> dict[str, An
     chain.append({"from_sha": from_sha, "to_sha": to_sha, "from_inputs_digest": old_inputs,
                   "to_inputs_digest": new_inputs, "from_physics_digest": old_phys,
                   "to_physics_digest": new_phys, "core_physics_digest": new_core,
-                  "normalized_source_diff": diff,
+                  "from_seed_maps_sha256": old_maps, "to_seed_maps_sha256": new_maps,
+                  "schema": 2, "normalized_source_diff": diff,
                   "evidence_units": {"added": added, "removed": removed, "physics_changed": changed,
                                      "added_entries": n_added, "canonical_blind_match": True},
-                  "written_at_utc": datetime.datetime.now(datetime.UTC).isoformat()})  # fmt: skip
-    return {"schema": 1, "kind": "a7-rebinding-chain", "chain": chain}
+                  "written_at_utc": now_utc})  # fmt: skip
+    return {"schema": 2, "kind": "a7-rebinding-chain", "chain": chain, "verified_links": verified,
+            "legacy_added_entries_note": (
+                "schema-1 links recorded added_entries as the total number of blind entries of "
+                "the new plan; added_entries_recomputed in verified_links is the count added by "
+                "the link")}  # fmt: skip
 
 
 def git_src_tree() -> str:
@@ -2365,6 +2543,58 @@ def main(argv: list[str]) -> int:
     return 0
 
 
+CONS5_FROZEN_BOUNDS: dict[str, float] = {
+    "generation_cap_overflow": 1e-3, "fragment_above_domain": 1e-4, "fragment_untabulated": 1e-4,
+    "partition_failure": 1e-4, "fragment_above_domain_energy_fraction": 1e-4,
+}  # fmt: skip  (= v3009_grade.FROZEN_BOUNDS = ionmc.transport.run.CONS5_BOUNDS; tested)
+CONS5_FROZEN_EXACT_ZERO: tuple[str, ...] = ("queue_overflow", "genealogy_overflow")
+CONS5_COUNT_KEYS = ("queue_overflow", "genealogy_overflow", "generation_cap_overflow",
+                    "fragment_above_domain", "secondary_proton_above_250", "partition_failure",
+                    "fragment_untabulated")  # fmt: skip
+CONS5_FRACTION_KEYS = ("generation_cap_overflow", "fragment_above_domain",
+                       "secondary_proton_above_250", "partition_failure", "fragment_untabulated",
+                       "fragment_above_domain_energy_fraction")  # fmt: skip
+
+
+def _cons5_check(comb: Any, n: Any) -> tuple[bool, dict[str, float], str | None]:
+    """Validate one stored ``counters_summary()["combined"]`` against the exact frozen CONS-5
+    schema and recompute the verdict: ``(within_bounds, violations, error)``.  Any schema
+    deviation (foreign bounds, key sets, non-finite / negative / non-integer values, a history
+    count different from the summary's ``n``, a fraction inconsistent with its count, a missing or
+    non-bool ``within_bounds`` or one disagreeing with the recomputation) is an error and
+    ``within_bounds`` False; the violations are those of the stored values against the frozen
+    bounds."""
+    if not isinstance(comb, dict):
+        return False, {}, "no combined counters"
+    try:
+        if comb.get("bounds") != {**CONS5_FROZEN_BOUNDS, "exact_zero": list(CONS5_FROZEN_EXACT_ZERO)}:
+            return False, {}, "bounds differ from the frozen CONS-5 bounds"
+        counts, fracs, nh = comb.get("counts"), comb.get("fractions"), comb.get("n_histories")
+        if not isinstance(counts, dict) or set(counts) != set(CONS5_COUNT_KEYS) or any(
+                not isinstance(v, int) or isinstance(v, bool) or v < 0 for v in counts.values()):
+            return False, {}, "counts are not the frozen non-negative integer set"
+        if not isinstance(fracs, dict) or set(fracs) != set(CONS5_FRACTION_KEYS) or any(
+                not isinstance(v, (int, float)) or isinstance(v, bool) or not math.isfinite(v)
+                or v < 0 for v in fracs.values()):  # fmt: skip
+            return False, {}, "fractions are not the frozen finite non-negative set"
+        if not isinstance(nh, int) or isinstance(nh, bool) or nh <= 0 or nh != n:
+            return False, {}, "n_histories is not the summary's positive n"
+        for k, c in counts.items():
+            if k in fracs and abs(fracs[k] - c / nh) > 1e-12:
+                return False, {}, f"fraction {k} is inconsistent with its count"
+        viol: dict[str, float] = {k: fracs[k] for k, b in CONS5_FROZEN_BOUNDS.items()
+                                  if fracs[k] > b}  # fmt: skip
+        viol.update({k: counts[k] for k in CONS5_FROZEN_EXACT_ZERO if counts[k] > 0})
+        within = comb.get("within_bounds")
+        if not isinstance(within, bool):
+            return False, viol, "within_bounds is missing or not a bool"
+        if within != (not viol):
+            return False, viol, "within_bounds disagrees with the counters"
+        return not viol, viol, None
+    except (TypeError, ValueError, KeyError) as exc:  # pragma: no cover (defensive)
+        return False, {}, f"malformed counters summary: {exc}"
+
+
 def project(summaries: list[dict[str, Any]], cap_h: float) -> dict[str, Any]:
     """Projected LV host time [h] from the rehearsal throughput (hist/s per unit), with and without
     the extra controls (BUILD-Z, TD-FULL-N, THIN control); a unit without a rehearsal summary is
@@ -2400,16 +2630,14 @@ def project(summaries: list[dict[str, Any]], cap_h: float) -> dict[str, Any]:
             cons5[u] = {"within_bounds": False,
                         "error": "no counters_summary for a nuclear unit"}
             continue
-        comb = cs["combined"]
-        bounds = comb["bounds"]
-        viol: dict[str, float] = {c: comb["fractions"][c] for c, b in bounds.items()
-                                  if c != "exact_zero" and comb["fractions"][c] > b}  # fmt: skip
-        viol.update({c: comb["counts"][c] for c in bounds["exact_zero"] if comb["counts"][c] > 0})
-        cons5[u] = {"n": s.get("n"), "within_bounds": not viol, "violations": viol,
-                    "report_only": comb.get("report_only", {})}
-        if comb.get("within_bounds") is not None and bool(comb["within_bounds"]) != (not viol):
-            cons5[u]["within_bounds"] = False
-            cons5[u]["error"] = "within_bounds disagrees with the counters"
+        within, viol, err = _cons5_check(cs.get("combined") if isinstance(cs, dict) else None,
+                                         s.get("n"))  # fmt: skip
+        comb = cs.get("combined") if isinstance(cs, dict) else None
+        report_only = comb.get("report_only", {}) if isinstance(comb, dict) else {}
+        cons5[u] = {"n": s.get("n"), "within_bounds": within, "violations": viol,
+                    "report_only": report_only}  # fmt: skip
+        if err is not None:
+            cons5[u]["error"] = err
     cons5_missing = sorted(u for u in planned if u not in cons5)
     for u in cons5_missing:
         cons5[u] = {"within_bounds": False, "error": "missing summary"}

@@ -240,19 +240,44 @@ def test_project_and_rehearsal_plan() -> None:
     assert pr["hours_with_extra_controls"] > pr["hours_without_extra_controls"]
 
 
-def test_project_reports_the_cons5_table() -> None:
-    bounds = {"generation_cap_overflow": 0.001, "fragment_above_domain": 1e-4,
-              "fragment_untabulated": 1e-4, "partition_failure": 1e-4,
-              "fragment_above_domain_energy_fraction": 1e-4,
-              "exact_zero": ["queue_overflow", "genealogy_overflow"]}  # fmt: skip
+def _grade_module() -> object:
+    """The grader module, loaded by path."""
+    g_spec = importlib.util.spec_from_file_location(
+        "_v3009_grade_for_cons5", ROOT / "validation/scripts/nuclear/v3009_grade.py"
+    )
+    assert g_spec is not None and g_spec.loader is not None
+    g = importlib.util.module_from_spec(g_spec)
+    g_spec.loader.exec_module(g)
+    return g
 
-    def comb(**over: float) -> dict:
-        fr = {c: 0.0 for c in bounds if c != "exact_zero"}
-        cnt = {"queue_overflow": 0, "genealogy_overflow": 0}
-        for k, v in over.items():
-            (cnt if k in cnt else fr)[k] = v
-        return {"n_histories": 10, "counts": cnt, "fractions": fr, "report_only": {},
-                "bounds": bounds}  # fmt: skip
+
+def test_cons5_frozen_constants_match_the_grader_and_the_engine() -> None:
+    from ionmc.transport import run as R
+
+    g = _grade_module()
+    assert DRV.CONS5_FROZEN_BOUNDS == g.FROZEN_BOUNDS == R.CONS5_BOUNDS
+    assert DRV.CONS5_FROZEN_EXACT_ZERO == g.FROZEN_EXACT_ZERO == R.CONS5_EXACT_ZERO
+    assert {**DRV.CONS5_FROZEN_BOUNDS,
+            "exact_zero": list(DRV.CONS5_FROZEN_EXACT_ZERO)} == g.FROZEN_STORED_BOUNDS  # fmt: skip
+
+
+def _valid_counters_summary(n: int, **counts: int) -> dict:
+    """A ``counters_summary()``-shaped ``{"combined": ...}`` for n histories (full schema)."""
+    cnt = dict.fromkeys(DRV.CONS5_COUNT_KEYS, 0)
+    cnt.update(counts)
+    fr = {k: cnt[k] / n for k in DRV.CONS5_FRACTION_KEYS if k in cnt}
+    fr["fragment_above_domain_energy_fraction"] = 0.0
+    viol = [k for k, b in DRV.CONS5_FROZEN_BOUNDS.items() if fr[k] > b]
+    viol += [k for k in DRV.CONS5_FROZEN_EXACT_ZERO if cnt[k] != 0]
+    return {"combined": {
+        "n_histories": n, "counts": cnt, "fractions": fr, "report_only": {},
+        "bounds": {**DRV.CONS5_FROZEN_BOUNDS, "exact_zero": list(DRV.CONS5_FROZEN_EXACT_ZERO)},
+        "violations": sorted(viol), "within_bounds": not viol}}  # fmt: skip
+
+
+def test_project_reports_the_cons5_table() -> None:
+    def comb(**counts: int) -> dict:
+        return _valid_counters_summary(10, **counts)["combined"]
 
     def summ(unit: str, c: dict | None) -> dict:
         d: dict = {"unit": unit, "n": 10, "throughput_hist_per_s": 1.0}
@@ -261,12 +286,12 @@ def test_project_reports_the_cons5_table() -> None:
         return d
 
     pr = DRV.project([summ("case1", comb()),
-                      summ("case2", comb(partition_failure=2e-4, queue_overflow=1)),
+                      summ("case2", comb(partition_failure=1, queue_overflow=1)),
                       summ("tdfulln-C", None)], 16.0)  # fmt: skip
     t = pr["cons5"]
     assert t["case1"]["within_bounds"] is True and t["case1"]["violations"] == {}
-    assert t["case2"]["within_bounds"] is False
-    assert t["case2"]["violations"] == {"partition_failure": 2e-4, "queue_overflow": 1}
+    assert t["case2"]["within_bounds"] is False and "error" not in t["case2"]
+    assert t["case2"]["violations"] == {"partition_failure": 0.1, "queue_overflow": 1}
     assert t["tdfulln-C"] == {"n": 10, "within_bounds": None, "nuclear_off": True}
     assert pr["cons5_all_within_bounds"] is False  # (i) incomplete: the other units are missing
     planned = {p["unit"]: p["nuclear"] for p in DRV.shard_plan() if p["unit"] != "prof1"}
@@ -284,11 +309,37 @@ def test_project_reports_the_cons5_table() -> None:
     no_cs = DRV.project(full(**{nuc_unit: summ(nuc_unit, None)}), 16.0)  # (iii)
     assert no_cs["cons5_all_within_bounds"] is False
     assert "no counters_summary" in no_cs["cons5"][nuc_unit]["error"]
-    bad = comb(partition_failure=2e-4)
+    bad = comb(partition_failure=1)
     bad["within_bounds"] = True  # (iv) the summary's own flag disagrees with the counters
     dis = DRV.project(full(**{nuc_unit: summ(nuc_unit, bad)}), 16.0)
     assert dis["cons5_all_within_bounds"] is False
     assert "disagrees" in dis["cons5"][nuc_unit]["error"]
+
+    def malformed(edit: object) -> dict:
+        c = comb()
+        edit(c)  # type: ignore[operator]
+        return DRV.project(full(**{nuc_unit: summ(nuc_unit, c)}), 16.0)
+
+    def drop_wb(c: dict) -> None:
+        del c["within_bounds"]
+
+    cases = {
+        "foreign bounds": lambda c: c.update(bounds={"exact_zero": []}),
+        "empty fractions": lambda c: c.update(fractions={}),
+        "empty counts": lambda c: c.update(counts={}),
+        "missing within_bounds": drop_wb,
+        "non-bool within_bounds": lambda c: c.update(within_bounds=1),
+        "nan fraction": lambda c: c["fractions"].update(partition_failure=float("nan")),
+        "wrong n_histories": lambda c: c.update(n_histories=11),
+        "inconsistent fraction": lambda c: c["fractions"].update(partition_failure=0.5),
+        "negative count": lambda c: c["counts"].update(partition_failure=-1),
+        "bool count": lambda c: c["counts"].update(partition_failure=False),
+    }
+    for name, edit in cases.items():
+        res = malformed(edit)
+        assert res["cons5"][nuc_unit]["within_bounds"] is False, name
+        assert res["cons5"][nuc_unit]["error"], name
+        assert res["cons5_all_within_bounds"] is False, name
 
 
 def test_cli_has_no_table_physics_or_run_id_option() -> None:
