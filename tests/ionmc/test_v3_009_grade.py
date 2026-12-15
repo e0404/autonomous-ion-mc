@@ -1326,6 +1326,9 @@ def test_grader_prints_no_blind_topas_value_before_grading(
     text = (out / "report.md").read_text()
     assert str(SENTINEL) not in after.out + after.err + text  # verdicts and counts only
     assert "## blind-c2" in text and "THIN-PV reading" in text and "## main-c2" in text
+    assert (
+        "controls inherited from main-c2.json (digest-bound)" in text and "2 controls" not in text
+    )
     assert str(SENTINEL) in (out / "blind-c2.json").read_text()  # the record itself carries it
 
 

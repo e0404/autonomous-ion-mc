@@ -733,7 +733,7 @@ not evaluable in campaign 1. Campaign 2 follows by prospective amendment (A-7, o
 Not a clinical claim.
 
 [2026-12-15, campaign 2, GRADED ONCE] Evidence: ionmc summaries sealed at 7313726e (seal commit U = 59d46ffe, review
-REVIEW-869174a5, VAL-20261215-044820-7DB69A); 37 TOPAS runs at 58c96901 (records d84e6e25); grading records
+REVIEW-869174a5, VAL-20261215-044820-7DB69A); 37 TOPAS runs (the PA smoke at 314e6981, the 36 blind and report-only runs at 58c96901; records d84e6e25); grading records
 `grading/cons5-c2.json` and `main-c2.json` (e9adb001), `heldout-c2.json` (864eef35), `blind-c2.json` (8e87a764),
 `report.md` (2f8d0671); the blind cases 16-21 were sealed before any TOPAS bundle existed and no TOPAS point value of
 16-21 was displayed before `blind-c2.json`. CONS-5: PASS (0 of 31 units violate; the A-7 fixes hold at the evidence
@@ -749,7 +749,9 @@ too small for C and O (0.44-0.62 x). THIN-PV (the held-out discriminator for the
 cut removes 11-15 % of the TOPAS Z = 1 fluence behind 2 cm for He and < 0.1 % of any Z >= 4 fluence; He reads B (the
 Z = 1 deficit is fast Z = 1 that ionmc does not emit; the slow-proton attribution hypothesis of 2026-12-08 is NOT
 supported; limitation 21); C and O read C as pre-registered, and the C Z = 4 / O Z = 7 excess (ionmc about 2 x TOPAS)
-is the partial cross sections themselves (§2, QUAL-6 FAIL, O uncalibrated), not a velocity-class effect. The
+is a fragment-yield discrepancy, not a velocity-class effect: consistent with the partial-cross-section model (§2,
+QUAL-6 FAIL, O uncalibrated) but not isolated to it (the total reaction rate, multiplicity, re-interaction and transport
+also enter, and ATT disagrees as well). The
 pre-registered consequences apply: the distal fragment field is theory-only at He 220, C 400, O 300, O 400 (S8b
 downgrade); oxygen fragment build-up and distal fragment dose are theory-only (A-2); the ion nuclear capability of
 this decision is NOT validated against TOPAS. Validated against TOPAS (blind): LAT-FRAG-He, TD-FULL-N-He,

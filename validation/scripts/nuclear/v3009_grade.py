@@ -1445,8 +1445,10 @@ def _report_c2(out: Path) -> list[str]:
         if not (out / f"{nm}.json").is_file():
             continue
         rec = load_record(out / f"{nm}.json")
-        lines += [f"## {nm} (digest {rec['digest'][:12]}): {len(rec['cases'])} cases, "
-                  f"{len(rec['controls'])} controls", "",
+        ctl = rec["controls"]
+        ctl_txt = (f"controls inherited from {ctl['see']} (digest-bound)" if "see" in ctl
+                   else f"{len(ctl)} controls")
+        lines += [f"## {nm} (digest {rec['digest'][:12]}): {len(rec['cases'])} cases, {ctl_txt}", "",
                   "| row | ion | verdict | cases | evidence class |", "|---|---|---|---|---|"]  # fmt: skip
         for row, ions in rec["rows"].items():
             for ion, v in ions.items():
