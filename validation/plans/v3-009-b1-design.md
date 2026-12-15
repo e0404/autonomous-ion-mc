@@ -177,4 +177,22 @@ compile time is measured in phase 3/4 and reported.
 
 Decided (not open): the implementation option is B (section 4); proton-primary nuclear transport is not part of B1.
 
+## 9. Dated implementation notes
+
+- **[2026-12-15, phase 3 kernel structure]** The phase 3-4 implementation specification (orchestrator scratchpad,
+  performance-specialist design) replaces the SoA breadth-first particle queue of sections 4 and 7 by a per-history LIFO
+  design: one kernel thread per history pops a per-history device stack (capacity `STACK_CAPACITY` = 32) and transports
+  particles in the reference's depth-first order; it returns at an ACCEPTED candidate (generation below the cap), an empty
+  stack or a mapping error, the host runs the unchanged phase-1 event function and pushes the children onto that history's
+  stack, and the next launch continues. Every per-history float accumulation therefore happens in the reference's order
+  (bitwise rows are expected and reported; the frozen PAR-HIST tolerance of 1e-12 is unchanged), the per-particle to
+  per-history reduction of section 7 phase 4 is not needed, and `queue_overflow` semantics are identical. Rounds per chunk
+  equal 1 + the maximum number of events in a history (about 5-12); on the serial Warp CPU backend the extra launches are
+  negligible against the host event cost. Files: `ion_nuclear_support.py` (species-indexed deposit and channel helpers),
+  `ion_nuclear_kernel.py` (kernel factory), `warp_ion_nuclear.py` (runner, phase 4). Option B, the parity design, the frozen
+  rows and the CAP-B1 mechanism are unchanged; the phase table's file names were indicative. Phase 3A evidence (T3-A,
+  single launch at generation cap 0, tests/ionmc/test_v3_009_ion_nuclear_kernel.py): P1, P2, P3 and C 250 MeV/u with
+  multiple scattering and tallies are bitwise identical to the Python reference in tally rows, trace floats and end
+  states; counters, deposits, channel accumulators and end codes identical. Not a clinical claim.
+
 Not a clinical claim.

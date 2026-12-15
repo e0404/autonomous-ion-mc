@@ -1182,6 +1182,21 @@ ALLOWLIST: dict[Event, tuple[str, int]] = {
         ENV,
         1,
     ),
+    # V3-009 B1 phase 3A (ion nuclear kernel, pencil source only: a beamlet set raises before any
+    # read): the kernel control block reads the pencil parameters as ``_source_parameters`` does,
+    # and the channel extension reads the projectile A (the same for pencil and set)
+    ("transport/ion_nuclear_support.py", "build_ion_ctl", "<bare>"): (PER, 1),
+    ("transport/ion_nuclear_support.py", "build_ion_ctl", "<root>:cfg.source"): (PER, 1),
+    ("transport/ion_nuclear_support.py", "build_ion_ctl", "<alias-passed>"): (PER, 1),
+    ("transport/ion_nuclear_support.py", "build_ion_ctl", "energy_sigma_mev"): (PER, 1),
+    ("transport/ion_nuclear_support.py", "build_ion_ctl", "kinetic_energy_mev"): (PER, 1),
+    ("transport/ion_nuclear_support.py", "build_ion_ctl", "lateral_sigma_mm"): (PER, 1),
+    ("transport/ion_nuclear_support.py", "build_ion_ctl", "position_mm"): (PER, 1),
+    ("transport/ion_nuclear_support.py", "build_ion_chan_ext", "<root>:eff.requested.source"): (
+        ENV,
+        1,
+    ),
+    ("transport/ion_nuclear_support.py", "build_ion_chan_ext", _PROJ): (ENV, 1),
     ("configio.py", "InputManifest.__post_init__", "<bare>"): (NOT, 3),  # 3 occurrences
     ("configio.py", "InputManifest.__post_init__", "<root>:self.source"): (NOT, 3),  # 3 occurrences
     ("configio.py", "InputManifest.to_dict", "<bare>"): (NOT, 1),
@@ -1374,7 +1389,9 @@ def test_beam2_inventory_size_is_pinned() -> None:
     # [2026-12-08, V3-009 A-7(iii): _check_purpose (2 keys) + the 2nd `name` read (+1 occurrence)]
     # [2026-12-15, V3-009 B1 phase 2: _envelope_e_hi (2 keys, +2 occurrences), envelope; the single
     #  reader of the device module, shared by the mapping domain and the identity key]
-    assert got == (251, 401)
+    # [2026-12-15, V3-009 B1 phase 3A: build_ion_ctl (7 keys) + build_ion_chan_ext (2 keys),
+    #  +9 occurrences]
+    assert got == (260, 410)
 
 
 def test_beam2_a_duplicate_occurrence_in_the_repository_fails_naming_the_scope() -> None:
