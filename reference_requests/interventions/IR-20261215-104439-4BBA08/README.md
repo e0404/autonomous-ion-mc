@@ -4,6 +4,14 @@
 **Category:** authorization
 **Status:** resolved 2026-12-15 (operator response in `response.json`: Option B, PR #97 stays unmerged; Warp CPU acceleration of nuclear transport with numerical parity before any further validation campaign; the request text below is kept as filed)
 
+## Nonconformance note (2026-12-15)
+
+Review REVIEW-06bb9b7b found that this request was nonconforming in so far as it asked the operator to choose between
+integration scopes that the failed plan §F gate had already decided (PR #97 unmerged, continue autonomously; repository
+operations are pre-authorized). The filed text below is not edited. The operator's reply is authentic and is recorded as
+an operator directive in `reference_requests/operator-directives/2026-12-15-option-b-warp-cpu-nuclear-first.md`, which
+also carries the full note. Lesson: authorization requests are filed only for an integration with retained FAILs.
+
 ## Summary
 
 V3-009 (PR #97, ion nuclear reaction cross sections and projectile fragmentation, python reference backend only): campaign 2 has been graded once against TOPAS (OpenTOPAS 4.3 / Geant4 11.4.2) with the blind cases 16-21 sealed before any TOPAS bundle existed (head d76e0218, signed review REVIEW-deee36bf, VAL-20261215-104318-A8334B, pushed). CONS-5 PASS (31/31 units); all 17 negative controls FAIL (discriminating). Gating rows (main / held-out / blind): BUILD-Z FAIL for He, C, O in every set; DIST He FAIL / FAIL / PASS, C and O FAIL in every set; LAT-FRAG He PASS in every set, C and O FAIL in every set; TD-FULL-N He PASS and C PASS in every set, O FAIL / PASS / FAIL; THIN He, C, O FAIL; THIN-PA FAIL (bitwise identical to THIN, as pre-registered); THIN-PV (the held-out discriminator for the campaign-1 THIN-He FAIL) FAIL with readings He B (the He Z = 1 deficit is fast projectile-velocity Z = 1 that the model does not emit; decision 0047 limitation 21), C and O C (the Z_P-2 / Z_P-1 excess, about 2 x TOPAS, is a fragment-yield discrepancy consistent with, but not isolated to, the partial-cross-section model; limitation 22). ATT (report-only in campaign 2) is outside its 6 % at every case (8-23 %). Passing blind evidence: LAT-FRAG-He, TD-FULL-N-He, TD-FULL-N-C. Plan §F: the STOP condition "a gating row FAIL without a reviewed prospective amendment" is met and the integration criterion "every gating row PASS" is not met. No tolerance or row was relaxed; every FAIL is preserved; nothing is re-graded. Records: validation/results/nuclear/v3-009/grading/{cons5-c2,main-c2,heldout-c2,blind-c2}.json and report.md; decision 0047 "Later validation outcome" and limitations 21-22; plan Status entries of 2026-12-15; ledger rows V1-MUST-005 / V2-ION / V1-MUST-015. Not a clinical claim.
