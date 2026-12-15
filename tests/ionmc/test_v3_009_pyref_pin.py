@@ -9,6 +9,7 @@ import importlib.util
 import json
 import os
 import sys
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -43,16 +44,42 @@ def world() -> Any:
     return P.world_module().World3b()
 
 
+LV = os.environ.get("IONMC_LV_TIER") == "1"
+
+
+def _host_bound() -> bool:
+    """True if this platform is the one the pin was recorded on; a mismatch is a skip (CI) or a
+    FAIL (LV tier): the pin is host-bound, the snapshot A/B test gates every platform."""
+    rec = json.loads(P.HOST_JSON.read_text())["fingerprint"]
+    return bool(rec == P.fingerprint())
+
+
 def _check(name: str, world: Any) -> None:
     ref = PIN["configs"][name]
+    bound = _host_bound()
+    if not bound and LV:
+        pytest.fail(
+            f"host-bound PY-REF pin: fingerprint mismatch in the LV tier: {P.fingerprint()}"
+        )
     digest, comps, counters = P.compute(name, world)
     if name in EXERCISES:
         assert counters[EXERCISES[name]] > 0, f"{name} no longer exercises {EXERCISES[name]}"
     if digest != ref["digest"]:
-        first = P.first_difference(comps, ref["components"])
+        diff = P.all_differences(comps, ref["components"])
+        if not bound:
+            warnings.warn(
+                f"host-bound PY-REF pin {name} ({ref['describe']}): differing components {diff}; "
+                f"fingerprint {P.fingerprint()}",
+                stacklevel=2,
+            )
+            pytest.skip(
+                "host-bound PY-REF pin: fingerprint mismatch; the snapshot A/B test is the gate "
+                "on this platform"
+            )
         pytest.fail(
             f"PY-REF pin mismatch in {name} ({ref['describe']}): first differing component "
-            f"{first!r}; digest {digest} != pinned {ref['digest']}"
+            f"{diff[0] if diff else '<none>'!r}; all {diff}; digest {digest} != pinned "
+            f"{ref['digest']}"
         )
 
 
@@ -61,14 +88,41 @@ def test_pyref_pin(name: str, world: Any) -> None:
     _check(name, world)
 
 
-@pytest.mark.skipif(
-    os.environ.get("IONMC_LV_TIER") != "1", reason="LV tier: campaign C 250 MeV/u, real table"
-)
+@pytest.mark.skipif(not LV, reason="LV tier: campaign C 250 MeV/u, real table")
 def test_pyref_pin_p9_campaign_main(world: Any) -> None:
     # LV tier: the campaign pin is required evidence (plan A-8 row PY-REF); a missing table
     # FAILS the test instead of skipping it (review REVIEW-729a1c07: no skipped gate evidence).
     try:
         _check("P9", world)
+    except P.TableUnavailable as exc:
+        pytest.fail(f"P9 requires the campaign-2 table in IONMC_CACHE_DIR: {exc}")
+
+
+def _ab(name: str, world: Any) -> None:
+    from ionmc.transport import reference as live
+
+    assert P.snapshot_sha256() == P.SNAPSHOT_SHA256, "the frozen pre-refactor snapshot changed"
+    snap = P.load_snapshot_reference()
+    assert snap is not live._Reference
+    d_live, c_live, _ = P.compute_with(live._Reference, name, world)
+    d_snap, c_snap, _ = P.compute_with(snap, name, world)
+    diff = P.all_differences(c_live, c_snap)
+    assert not diff and d_live == d_snap, (
+        f"refactor differs from the pre-B1 snapshot in {name}: components {diff}"
+    )
+
+
+@pytest.mark.parametrize("name", [f"P{i}" for i in range(1, 9)])
+def test_refactor_matches_pre_b1_snapshot(name: str, world: Any) -> None:
+    """Platform-independent PY-REF gate: the live reference equals the frozen pre-refactor
+    reference (git 27a426e4) on the same machine, bit for bit."""
+    _ab(name, world)
+
+
+@pytest.mark.skipif(not LV, reason="LV tier: campaign C 250 MeV/u, real table")
+def test_refactor_matches_pre_b1_snapshot_p9(world: Any) -> None:
+    try:
+        _ab("P9", world)
     except P.TableUnavailable as exc:
         pytest.fail(f"P9 requires the campaign-2 table in IONMC_CACHE_DIR: {exc}")
 

@@ -689,6 +689,20 @@ transport disabled for the control only); `partial_zpm1_x1p5` preserves σ_eff (
     and THIN fail (limitation 21) while LAT-FRAG and TD-FULL-N pass on every set and DIST passes at the blind case
     only. ATT (report-only) is outside its 6 % everywhere (8-23 %). Every FAIL is preserved; nothing is re-graded;
     the disposition is an operator decision. Not a clinical claim.
+23. Platform dependence of the ion + nuclear Python reference (2026-12-15, B1.0 correction 1): the pin fixture of B1.0
+    (27a426e4) failed on the GitHub runner (Ubuntu 26.04) in the CI run 49585708187: the 4He 220 MeV/u configuration
+    (P1) reproduces the pinned digest there, but every 12C and 16O configuration (P2-P8) differs, first in the per-
+    history tally rows, while the same test on the experiment host reproduces all digests, also in CI-like mode (empty
+    cache, LV env unset). Consequence: PY-REF is enforced by the host-bound pin
+    (`tests/ionmc/data/v3_009_pyref_pin_host.json` fingerprint: platform, libc, machine, numpy, Python, CPU model; the
+    pin file itself is unchanged) in the LV tier on the experiment host, where a fingerprint mismatch FAILS, and by
+    the snapshot A/B comparison on every platform including CI: the live `_Reference` digest must equal the digest of
+    the frozen pre-refactor `reference.py` (git 27a426e4, `tests/ionmc/data/reference_pre_b1_27a426e4.py.txt`, sha256
+    4919d0c0...cb6) on the same machine, bit for bit, naming every differing component; off the recorded host the pin
+    test warns with the differing components and skips. Cross-platform bit-reproducibility of the ion + nuclear Python
+    reference is NOT claimed; it is recorded as decision 0047 limitation 23. The cause is to be isolated in B1
+    (candidates: libm transcendental functions in the A-6 closure; the Warp-built exact-Omega mapping packs). Nothing
+    else changes: no tolerance, row or gate is relaxed.
 
 ## Uncertainty
 

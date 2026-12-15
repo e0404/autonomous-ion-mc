@@ -238,11 +238,69 @@ CONFIGS: dict[str, tuple[str, int, int, Callable[[Any, pytest.MonkeyPatch], Any]
 }
 
 
+SNAPSHOT_PATH = HERE / "data" / "reference_pre_b1_27a426e4.py.txt"
+SNAPSHOT_SHA256 = "4919d0c052323e351c4be378b6f25c31e607f13efcae002ceaf475e3e2fc0cb6"
+HOST_JSON = HERE / "data" / "v3_009_pyref_pin_host.json"
+
+
+def load_snapshot_reference() -> Any:
+    """``_Reference`` of the frozen pre-refactor ``reference.py`` (git 27a426e4; module
+    ``ionmc_reference_pre_b1``), with its own pre-refactor ``_ion_event`` and constants."""
+    name = "ionmc_reference_pre_b1"
+    if name not in sys.modules:
+        import importlib.machinery
+
+        loader = importlib.machinery.SourceFileLoader(name, str(SNAPSHOT_PATH))
+        spec = importlib.util.spec_from_loader(name, loader)
+        assert spec is not None
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[name] = mod
+        loader.exec_module(mod)
+    return sys.modules[name]._Reference
+
+
+def snapshot_sha256() -> str:
+    return hashlib.sha256(SNAPSHOT_PATH.read_bytes()).hexdigest()
+
+
+def fingerprint() -> dict[str, Any]:
+    """Host fingerprint of the platform-bound pin (the ion + nuclear Python reference is not
+    bit-reproducible across platforms, decision 0047 limitation 23)."""
+    import platform
+
+    cpu = ""
+    try:
+        for line in Path("/proc/cpuinfo").read_text().splitlines():
+            if line.startswith("model name"):
+                cpu = line.split(":", 1)[1].strip()
+                break
+    except OSError:
+        pass
+    return {
+        "platform": platform.platform(),
+        "libc": list(platform.libc_ver()),
+        "machine": platform.machine(),
+        "numpy": np.__version__,
+        "python": sys.version.split()[0],
+        "cpu_model": cpu,
+    }
+
+
 def compute(name: str, world: Any) -> tuple[str, dict[str, str], dict[str, int]]:
     """Digest, named components and summed counters of configuration ``name`` (raises
     ``TableUnavailable``)."""
     from ionmc.transport import reference as ref
 
+    return compute_with(ref._Reference, name, world)
+
+
+def compute_with(
+    reference_cls: Any, name: str, world: Any
+) -> tuple[str, dict[str, str], dict[str, int]]:
+    """As ``compute`` with the given ``_Reference`` implementation (live or snapshot)."""
+    from ionmc.transport import reference as live
+
+    ref = sys.modules[reference_cls.__module__]
     _desc, n, _seed, build = CONFIGS[name]
     captured: dict[str, Any] = {}
     real = ref.rows_to_partial
@@ -253,13 +311,19 @@ def compute(name: str, world: Any) -> tuple[str, dict[str, str], dict[str, int]]
         return real(h0, h1, tally_rows, counter_rows, *a, **k)
 
     with pytest.MonkeyPatch.context() as mp:
-        eff = build(world, mp)
+        eff = build(world, mp)  # patches ``ionmc.transport.reference`` (P8: the generation cap)
+        if ref is not live:  # the snapshot reads its own module globals
+            mp.setattr(ref, "ION_GENERATION_CAP", live.ION_GENERATION_CAP)
         mp.setattr(ref, "rows_to_partial", spy)
-        runner = ref._Reference(eff)
+        runner = reference_cls(eff)
         part = runner.run_range(0, n)
         comps = components_of(runner, part, captured["tally_rows"], captured["counter_rows"])
     counters = dict(zip(runner.counter_names, (int(x) for x in part.counter_sums), strict=True))
     return stream_digest(comps), comps, counters
+
+
+def all_differences(a: dict[str, str], b: dict[str, str]) -> list[str]:
+    return [k for k in dict.fromkeys([*a, *b]) if a.get(k) != b.get(k)]
 
 
 def first_difference(a: dict[str, str], b: dict[str, str]) -> str:
@@ -271,6 +335,10 @@ def first_difference(a: dict[str, str], b: dict[str, str]) -> str:
 
 def _versions() -> dict[str, str]:
     return {"numpy": np.__version__, "python": sys.version.split()[0]}
+
+
+def write_host_pin() -> None:
+    HOST_JSON.write_text(json.dumps({"fingerprint": fingerprint()}, indent=1) + "\n")
 
 
 def write_pin() -> None:

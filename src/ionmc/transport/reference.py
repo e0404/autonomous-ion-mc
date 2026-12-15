@@ -77,6 +77,23 @@ from ionmc.transport.channels import (
     MAX_PARTICLES,
 )
 from ionmc.transport.funcs import BIG_LENGTH_MM, make_transport_funcs
+from ionmc.transport.ion_event_host import (
+    ION_EVENT_ATTEMPTS as ION_EVENT_ATTEMPTS,
+)
+from ionmc.transport.ion_event_host import (
+    ION_EVENT_BLOCKS as ION_EVENT_BLOCKS,
+)
+from ionmc.transport.ion_event_host import (
+    ION_EVENT_BLOCKS_PER_ATTEMPT as ION_EVENT_BLOCKS_PER_ATTEMPT,
+)
+from ionmc.transport.ion_event_host import (
+    IonEventContext,
+    IonEventRequest,
+    apply_ion_event_outcome,
+    ion_element_index,
+    ion_event_outcome,
+    partition_failure_resume,
+)
 from ionmc.transport.run import channel_columns, checked_merge_partials
 from ionmc.transport.scoring_ref import ReferenceChannelScorer
 from ionmc.transport.species_raw import SpeciesBeamletRaw
@@ -127,16 +144,6 @@ STACK_CAPACITY = MAX_PARTICLES
 """Capacity of the per-history LIFO particle stack (decision 0041 section 3)."""
 NUC_SPECIES_KEYS = ("n", "p", "d", "a", "g")
 """Light-product keys of the nuclear event diagnostics (``ionmc.nuclear.events.SPECIES``)."""
-ION_EVENT_BLOCKS_PER_ATTEMPT = 17
-"""Philox blocks per redraw attempt and product of an ion event: 17 blocks cover the 16 products
-of the largest event (16O), four uniforms each (decision 0047 sections 4-5, design section 3)."""
-ION_EVENT_ATTEMPTS = 17  # 17 attempts = redraw_max 16 + 1 (``sample_ion_event`` attempts 1..17)
-ION_EVENT_BLOCKS = 1 + ION_EVENT_ATTEMPTS * ION_EVENT_BLOCKS_PER_ATTEMPT
-"""Blocks reserved per ion event (290): the draw block (attempt 0) plus 17 momentum attempts of
-17 blocks each (``redraw_max`` 16 redraws = 17 draws; the stride 17 per attempt keeps the slot
-arithmetic ``nc + 1 + (a - 1) 17 + s // 4`` simple).  ``sample_ion_event`` emits at most 16
-products (64 slots, ``s // 4 <= 15``), so the last block ever touched is ``nc + 288``; the
-reservation pads one block."""
 ION_GENERATION_CAP = 6
 """Z >= 2 fragments interact up to this generation; deeper interaction points are suppressed and
 counted in ``generation_cap_overflow`` (decision 0047 section 6).  Decision 0047 A-7(iii): the
@@ -231,6 +238,36 @@ def run_reference_range(eff: EffectiveConfig, h0: int, h1: int) -> PartialTransp
 def f_short_t(tt: float, r0: float, f_short: object) -> bool:
     """True for a step in the inverse-range branch (not the short linear one, not end of range)."""
     return float(f_short) * r0 <= tt < r0  # type: ignore[arg-type]
+
+
+class _RefSink:
+    """Side-effect sink of the Python reference for ``apply_ion_event_outcome``: counters and
+    tallies of the runner, the deposit of the interacting parent, the live particle stack."""
+
+    __slots__ = ("batch", "ref", "stack")
+
+    def __init__(self, ref: _Reference, batch: int, stack: list[tuple[float, ...]]) -> None:
+        self.ref, self.batch, self.stack = ref, batch, stack
+
+    def count(self, name: str, k: int) -> None:
+        self.ref.counters[name] += k
+
+    def ntally(self, name: str, x: float) -> None:
+        self.ref.ntallies[name] += x
+
+    def tally(self, name: str, x: float) -> None:
+        self.ref.tallies[name] += x
+
+    def deposit_point(
+        self, pos: tuple[float, float, float], e: float, species: int, gen: int
+    ) -> None:
+        self.ref._deposit_point(self.batch, pos, e, species, gen)
+
+    def push(self, entry: tuple[float, ...]) -> bool:
+        if len(self.stack) >= STACK_CAPACITY:
+            return False
+        self.stack.append(entry)
+        return True
 
 
 class _Reference:
@@ -353,6 +390,9 @@ class _Reference:
             self.sp_mass = {i: r(p.mass_mev) for i, p in self.ion_nuc.species.items()}
             self._sp_mapping: dict[int, Any] = {self.primary_id: eff.ion_mapping}
             self._lng: dict[int, NDArray[np.float64]] = {}
+            self._ev_ctx = IonEventContext(
+                self.ion_nuc, self.frag_local, self.K, self.R, self.NU, self.sp_mass, self._lng
+            )
         self.e_table_max = float(self.tab.e_max_mev.min())
         # beamlet set (V3-007): the offsets s_j, the unit directions and the influence accumulators
         src0 = cfg.source
@@ -1033,7 +1073,8 @@ class _Reference:
                 return nc, 0.0, True
             # partition_failure: the parent continues, the optical depth is resampled from the
             # unused slot of the draw block; the event blocks are skipped
-            return nc + ION_EVENT_BLOCKS, -math.log(self._nuc_u(h, gid, nc)[3]), False
+            nc2, lam = partition_failure_resume(nc, lambda b: self._nuc_u(h, gid, b))
+            return nc2, lam, False
         self._event(h, batch, gid, nc, rows, u[2], energy, pos, direction, vox, stack)
         self._end(h, END_NUCLEAR, pos, direction, energy)
         return nc, 0.0, True
@@ -1176,106 +1217,17 @@ class _Reference:
         sections 4-6, 9): element, exclusive event, products (neutrons escape, Z >= 1 products are
         stacked or dropped above the v2 domain, below the cutoff deposited), the residual to
         ``nuclear_local``, Q to ``nuclear_binding``.  Returns False on ``partition_failure``."""
-        from ionmc.nuclear import ion_events as IE
-
-        it, r, nt, ctr = self.ion_nuc, self.R, self.ntallies, self.counters
-        assert it is not None
-        elem = rows.element_order[self._ion_element(rows, t1, u_target)]
-        cache_blk: dict[int, list[float]] = {}
-
-        def uni(attempt: int, slot: int) -> float:
-            if attempt == 0:
-                blk = nc
-            else:
-                blk = nc + 1 + (attempt - 1) * ION_EVENT_BLOCKS_PER_ATTEMPT + slot // 4
-            if blk not in cache_blk:
-                cache_blk[blk] = self._nuc_u(h, gid, blk)
-            return cache_blk[blk][slot % 4]
-
-        ev = IE.sample_ion_event(
-            it.table, self.z_cur, self.a_cur, elem, it.targets[elem], t1, direction, uni, it.kin
-        )
-        if ev.status != "ok":
-            ctr["partition_failure"] += 1
-            return False
-        if ev.lam < 1.0:  # A-7(ii): report-only, no bound
-            ctr["partition_lambda_fallback"] += 1
-        gen = self.generation + 1
-        t_sum = 0.0
-        n_children = 0
-        local_extra = 0.0  # kinetic energy of the products of the fragments_local control
-        for pr in ev.products:
-            tt = float(pr.t_lab_mev)
-            t_sum += tt
-            if pr.species_id == IE.SPECIES_NEUTRON:
-                nt["nuclear_escaped_neutron"] += tt
-                continue
-            if self.frag_local:  # DIAGNOSTIC control fragments_local: not stacked, booked locally
-                t_sum -= tt  # localised: booked through ``local``, not as a transported product
-                local_extra += tt
-                continue
-            sid = int(pr.species_id)
-            assert sid >= 0 and sid in it.species, "unregistered product (loader invariant)"
-            if pr.z == 1:
-                nt["secondary_energy_" + _PDT[pr.a - 1]] += tt
-            if pr.z >= 2 and sid not in it.rows:  # a Z >= 2 species the table does not tabulate
-                ctr["fragment_untabulated"] += 1  # is never silently transported EM-only: dropped
-                nt["fragment_above_domain_energy"] += tt  # like an above-domain fragment
-                continue
-            tab = it.tables[sid]
-            if tt > float(tab.e_max_mev.min()):  # outside the v2 domain: not transported, booked
-                ctr["fragment_above_domain"] += 1
-                nt["fragment_above_domain_energy"] += tt
-                continue
-            if sid == 0 and tt > 250.0:
-                ctr["secondary_proton_above_250"] += 1
-            if tt < it.e_cut_mev[sid]:
-                self.tallies["cutoff"] += tt
-                self._deposit_point(batch, pos, tt, sid, gen)
-                continue
-            n_children += 1
-            try:
-                cid = child_genealogy_id(gid, self.generation, n_children)
-            except CounterOverflowError:
-                ctr["genealogy_overflow"] += 1
-                self.tallies["unaccounted"] += tt
-                continue
-            if len(stack) >= STACK_CAPACITY:
-                ctr["queue_overflow"] += 1
-                self.tallies["unaccounted"] += tt
-                continue
-            d = pr.direction
-            pv = float(self.K.pv_mev(r(tt), self.sp_mass[sid]))
-            stack.append(
-                (pos[0], pos[1], pos[2], float(d[0]), float(d[1]), float(d[2]), tt, float(sid),
-                 float(cid), float(gen), float(vox[0]), float(vox[1]), float(vox[2]), pv)
-            )  # fmt: skip
-        local = ev.t_res_mev + ev.e_star_mev + local_extra
-        nt["nuclear_local"] += local
-        nt["nuclear_binding"] += ev.q_mev
-        self._deposit_point(batch, pos, local, PSEUDO_BASE, gen)
-        miss = t1 - (t_sum + local + ev.q_mev)
-        nt["nuclear_imbalance"] += miss
-        if abs(miss) > 1.0e-9 * t1:
-            ctr["nuclear_conservation"] += 1
-        return True
+        req = IonEventRequest(
+            h, gid, self.generation, self.species_id, -1, nc, u_target, t1, pos, direction, vox,
+            self.z_cur, self.a_cur,
+        )  # fmt: skip
+        out = ion_event_outcome(self._ev_ctx, req, rows, lambda b: self._nuc_u(h, gid, b))
+        return apply_ion_event_outcome(out, _RefSink(self, batch, stack))
 
     def _ion_element(self, rows: Any, t1: float, u_target: float) -> int:
-        """Index of the target element of an interaction at energy ``t1``: probability
-        ``n_i sigma_eff,i / sum_j n_j sigma_eff,j`` (the ratio of the interpolated rates, density
-        independent; decision 0047 section 14)."""
-        r = self.R
-        lg = self._lng.get(id(rows))
-        if lg is None:
-            lg = self._lng[id(rows)] = np.log(rows.grid_e_per_u)
-        le = math.log(max(t1 / self.a_cur, float(rows.grid_e_per_u[0])))
-        tot = float(np.interp(le, lg, rows.sigma_mass_cm2_g))
-        n_el = len(rows.element_order)
-        chosen = -1
-        for k in range(n_el):
-            cum = float(np.interp(le, lg, rows.cum_fraction[k] * rows.sigma_mass_cm2_g)) / tot
-            chosen = int(self.NU.select_target(r(u_target), r(cum), k, chosen, int(k == n_el - 1)))
-        return chosen
+        """Index of the target element of an interaction at energy ``t1`` (see
+        ``ion_element_index``)."""
+        return ion_element_index(self._ev_ctx, rows, t1, self.a_cur, u_target)
 
     def _frag_escape(self, e: float) -> None:
         """Energy ``e`` carried out of the world by a generation >= 1 charged fragment (sub-term of
