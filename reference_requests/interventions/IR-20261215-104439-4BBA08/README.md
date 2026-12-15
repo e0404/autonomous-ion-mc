@@ -2,7 +2,7 @@
 
 **Task:** v3-009
 **Category:** authorization
-**Status:** open
+**Status:** resolved 2026-12-15 (operator response in `response.json`: Option B, PR #97 stays unmerged; Warp CPU acceleration of nuclear transport with numerical parity before any further validation campaign; the request text below is kept as filed)
 
 ## Summary
 
