@@ -50,6 +50,14 @@ PLAN = (
 )
 SEAL_MANIFEST = json.dumps({"seal_sha": SEALING_HEAD}).encode()
 FROZEN = (ROOT / REC.FROZEN_REL).read_bytes()
+FROZEN_C2 = (ROOT / REC.FROZEN_C2_REL).read_bytes()
+SEAL2_COMMIT = "5eb2" * 10  # U of campaign 2
+SEALING_HEAD2 = "5ea2" * 10
+NOTE2 = {k: "x" * 7 for k in REC.SEAL_KEYS} | {
+    "campaign": 2, "seal_manifest_commit": SEAL2_COMMIT, "sealing_head_sha": SEALING_HEAD2,
+}  # fmt: skip
+PLAN2 = PLAN + "campaign 2\n```json\n" + json.dumps(NOTE2) + "\n```\n"
+SEAL_MANIFEST2 = json.dumps({"seal_sha": SEALING_HEAD2}).encode()
 TRUST_FILE = json.dumps(
     {"reference-runner": [{"key_id": KEY.key_id, "public_key": KEY.public_key.hex()}]}
 ).encode()
@@ -58,15 +66,21 @@ TRUST_FILE = json.dumps(
 class FakeGit:
     """Blobs of the synthetic repository: bundles and the frozen manifest from the worktree."""
 
-    def __init__(self) -> None:
+    def __init__(self, c2: bool = False) -> None:
         self.over: dict[tuple[str, str], bytes] = {}
         self.descendants = {CODE}
+        self.seals = {SEAL_COMMIT, SEAL2_COMMIT} if c2 else {SEAL_COMMIT}
+        self.c2 = c2
+        if c2:  # the manifest at U is the campaign-2 seal manifest; the c1 one stays at SEAL_COMMIT
+            self.over[(SEAL2_COMMIT, REC.SEAL_MANIFEST_REL)] = SEAL_MANIFEST2
+            self.over[(CODE, REC.SEAL_MANIFEST_REL)] = SEAL_MANIFEST2
 
     def blob(self, rev: str, path: str) -> bytes:
         if (rev, path) in self.over:
             return self.over[(rev, path)]
         fixed = {
-            REC.PLAN_REL: PLAN.encode(),
+            REC.PLAN_REL: (PLAN2 if self.c2 else PLAN).encode(),
+            REC.FROZEN_C2_REL: FROZEN_C2,
             REC.SEAL_MANIFEST_REL: SEAL_MANIFEST,
             REC.TRUST_REL: TRUST_FILE,
             REC.FROZEN_REL: FROZEN,
@@ -80,7 +94,7 @@ class FakeGit:
         return rev
 
     def is_ancestor(self, a: str, b: str) -> bool:
-        return a == SEAL_COMMIT and b in self.descendants
+        return a in self.seals and b in self.descendants
 
     def git(self) -> Any:
         return REC.Git(self.blob, self.blob_id, self.rev_parse, self.is_ancestor)
@@ -118,8 +132,11 @@ def make_run(
     code: str = CODE,
     stdout: str | None = None,
     stderr: str = "",
+    c2: bool = False,
+    pa: float = 1.0,
+    pv: float = 0.6,
 ) -> str:
-    bundle = ROOT / REC.BUNDLES_REL / f"v3009-{case}-p{part}"
+    bundle = ROOT / REC.BUNDLES_REL / f"{'v3009c2' if c2 else 'v3009'}-{case}-p{part}"
     case_json = json.loads((bundle / "case.json").read_text())
     req = {
         "case": case_json,
@@ -139,6 +156,8 @@ def make_run(
     d = cache / rid
     work = d / "work"
     TIO._write_part(work, case_json, z_p, thin, 1.0 + 0.01 * part, 5000)
+    if c2 and thin:
+        TIO.write_pa_pv(work, z_p, 1.0 + 0.01 * part, pa=pa, pv=pv)
     for f in ("case.json", "input.txt"):
         (work / f).write_bytes((bundle / f).read_bytes())
     raw = json.dumps(req, sort_keys=True).encode()
@@ -334,18 +353,6 @@ def test_campaign1_binds_to_sealed_c1_manifest_after_reseal(tmp_path: Path) -> N
     refuse(runs, tmp_path, "changed between the seal commit and code_sha", fg2)
 
 
-def test_campaign2_not_implemented_refused(tmp_path: Path) -> None:
-    runs = make_case(tmp_path)
-    note2 = json.loads(PLAN.split("```json")[1].split("```")[0]) | {"campaign": 2}
-    fg = FakeGit()
-    plan2 = PLAN + "```json\n" + json.dumps(note2) + "\n```\n"
-    fg.over[("HEAD", REC.PLAN_REL)] = plan2.encode()
-    with pytest.raises(REC.RecordsError, match="campaign 2 records are not implemented yet"):
-        REC.build_records(
-            runs, tmp_path, root=ROOT, git=fg.git(), trust=TRUST, cases=(1,), campaign=2
-        )
-
-
 def test_k_and_duplicates_refused(tmp_path: Path) -> None:
     runs = make_case(tmp_path, parts=(0, 1, 2))
     refuse(runs, tmp_path, "K = 4")
@@ -522,3 +529,182 @@ def test_exactly_cases_1_to_13_and_unique_run_ids_required(tmp_path: Path) -> No
     full[5] = (full[5][0], full[5][1], full[4][2])
     with pytest.raises(REC.RecordsError, match="duplicate run ids"):
         REC.build_records(full, tmp_path, root=ROOT, git=fg.git(), trust=TRUST)
+
+
+# ----------------------------------------------------------------------------- campaign 2
+def c2_runs(cache: Path, **kw: Any) -> list[tuple[int, int, str]]:
+    """Synthetic campaign-2 run set: blind THIN case 19 parts 0-3, report-only case 11 parts 4-7,
+    the PA smoke (11, 13) (He: Z_P = 2, THIN)."""
+    runs = [(19, p, make_run(cache, 19, p, thin=True, c2=True, **kw)) for p in (0, 1, 2, 3)]
+    runs += [(11, p, make_run(cache, 11, p, thin=True, c2=True, **kw)) for p in (4, 5, 6, 7)]
+    runs.append((11, 13, make_run(cache, 11, 13, thin=True, c2=True, **kw)))
+    return runs
+
+
+def build_c2(
+    runs: list[tuple[int, int, str]], cache: Path, fg: FakeGit | None = None
+) -> dict[str, str]:
+    fg = fg or FakeGit(c2=True)
+    return REC.build_records_c2(
+        runs, cache, root=ROOT, git=fg.git(), trust=TRUST, cases=(19,), report_only=(11,)
+    )
+
+
+def test_campaign2_binds_to_note2_and_u_manifest(tmp_path: Path) -> None:
+    runs = c2_runs(tmp_path)
+    r = build_c2(runs, tmp_path)
+    idx = json.loads(r["index.json"])
+    assert idx["schema"] == REC.INDEX_SCHEMA_C2 and idx["campaign"] == 2
+    assert idx["seal"] == {k: NOTE2[k] for k in (*REC.SEAL_KEYS, "campaign")}  # note 2, not note 1
+    assert idx["seal"]["seal_manifest_commit"] == SEAL2_COMMIT
+    assert idx["frozen_bundle_set_digest"] == json.loads(FROZEN_C2)["bundle_set_digest"]
+    assert [x["role"] for x in idx["runs"]].count("evidence") == 4
+    assert [x["role"] for x in idx["runs"]].count("report-only") == 4
+    assert [x["role"] for x in idx["runs"]].count("pa-smoke") == 1
+    assert json.loads(r[f"runs/{runs[0][2]}.json"])["bundle"] == "v3009c2-19-p0"
+    # via the dispatching entry point: the narrowed fixture is not the real set
+    with pytest.raises(REC.RecordsError, match="must be exactly"):
+        REC.build_records(
+            runs, tmp_path, root=ROOT, git=FakeGit(c2=True).git(), trust=TRUST, campaign=2
+        )
+    # U is not an ancestor of code_sha
+    fg = FakeGit(c2=True)
+    fg.seals = {SEAL_COMMIT}
+    with pytest.raises(REC.RecordsError, match="does not descend from the seal commit"):
+        build_c2(runs, tmp_path, fg)
+    # the seal-manifest blob at code_sha differs from the blob at U
+    fg = FakeGit(c2=True)
+    fg.over[(CODE, REC.SEAL_MANIFEST_REL)] = b'{"seal_sha": "other"}'
+    with pytest.raises(REC.RecordsError, match="changed between the seal commit and code_sha"):
+        build_c2(runs, tmp_path, fg)
+    # that manifest's seal_sha is not the note's sealing head
+    fg = FakeGit(c2=True)
+    wrong = json.dumps({"seal_sha": SEALING_HEAD}).encode()  # the campaign-1 sealing head
+    fg.over[(SEAL2_COMMIT, REC.SEAL_MANIFEST_REL)] = wrong
+    fg.over[(CODE, REC.SEAL_MANIFEST_REL)] = wrong
+    with pytest.raises(REC.RecordsError, match="seal_sha != note"):
+        build_c2(runs, tmp_path, fg)
+    # the c2 frozen manifest changed since code_sha
+    fg = FakeGit(c2=True)
+    fg.over[(CODE, REC.FROZEN_C2_REL)] = FROZEN_C2 + b" "
+    with pytest.raises(
+        REC.RecordsError, match="topas-frozen-bundles-c2.json changed since code_sha"
+    ):
+        build_c2(runs, tmp_path, fg)
+    # a campaign-1 bundle is not a campaign-2 bundle (the c2 manifest has no v3009-* entries)
+    assert all(n.startswith("v3009c2-") for n in json.loads(FROZEN_C2)["bundles"])
+    # no c2 note in the plan: refused (note 2 is required)
+    fg = FakeGit()
+    with pytest.raises(REC.RecordsError, match="exactly one seal note for campaign 2"):
+        build_c2(runs, tmp_path, fg)
+
+
+def test_c2_records_content_and_pa_smoke(tmp_path: Path) -> None:
+    runs = c2_runs(tmp_path)
+    r = build_c2(runs, tmp_path)
+    assert sorted(r) == sorted(
+        ["index.json", "summary.json", "case-19.json", "report-only/case-11.json", "pa-smoke.json"]
+        + [f"runs/{rid}.json" for _, _, rid in runs]
+    )
+    c19 = json.loads(r["case-19.json"])
+    assert "report_only" not in c19 and c19["n_total"] == 20000 and c19["thin"] is True
+    for key in (
+        "thin_partial_pa",
+        "thin_partial_pv",
+        "pa_equals_thin_max_rel",
+        "pv_removed_fraction",
+    ):
+        assert key in c19["point"] and key in c19["se_part_to_part"]
+    assert c19["point"]["pv_removed_fraction"]["z1"] == pytest.approx(0.4)
+    assert c19["point"]["pa_equals_thin_max_rel"] == 0.0
+    ro = json.loads(r["report-only/case-11.json"])
+    assert ro["report_only"] is True and len(ro["run_ids"]) == 4 and ro["case"] == 11
+    assert ro["run_ids"] == [rid for c, p, rid in runs if c == 11 and 4 <= p <= 7]
+    sm = json.loads(r["pa-smoke.json"])
+    assert sm["schema"] == REC.PA_SMOKE_SCHEMA and sm["histories"] == 1000
+    assert sm["bitwise_equal"] is True and sm["bundle"] == "v3009c2-11-p13"
+    assert sm["scorers"]["z1"] == {
+        "data_rows_identical": True, "values_identical": True, "bitwise_equal": True,
+        "n_bins_differing": 0,
+    }  # fmt: skip
+    summ = json.loads(r["summary.json"])
+    assert list(summ["cases"]) == ["19"] and list(summ["report_only"]) == ["11"]
+    # an unequal PA scorer is recorded as such (a STOP for the orchestrator), not hidden
+    cache2 = tmp_path / "unequal"
+    runs2 = c2_runs(cache2, pa=1.0001)
+    sm2 = json.loads(build_c2(runs2, cache2)["pa-smoke.json"])
+    assert sm2["bitwise_equal"] is False and sm2["scorers"]["z1"]["n_bins_differing"] > 0
+    assert build_c2(runs, tmp_path) == r  # deterministic
+
+
+def test_c2_exactly_cases_16_to_21_plus_report_only_and_smoke(tmp_path: Path) -> None:
+    runs = c2_runs(tmp_path)
+    fg = FakeGit(c2=True)
+    assert REC.C2_BLIND_CASES == (16, 17, 18, 19, 20, 21)
+    assert REC.C2_REPORT_ONLY_CASES == (11, 12, 13) and REC.C2_REPORT_ONLY_PARTS == (4, 5, 6, 7)
+    assert REC.C2_SMOKE == (11, 13) and REC.C2_SMOKE_HISTORIES == 1000
+    # the smoke missing
+    with pytest.raises(REC.RecordsError, match=r"missing \[\(11, 13\)\]"):
+        build_c2(runs[:-1], tmp_path, fg)
+    # a report-only part missing, a blind part missing
+    with pytest.raises(REC.RecordsError, match=r"missing \[\(11, 7\)\]"):
+        build_c2([r for r in runs if (r[0], r[1]) != (11, 7)], tmp_path, fg)
+    with pytest.raises(REC.RecordsError, match=r"missing \[\(19, 3\)\]"):
+        build_c2([r for r in runs if (r[0], r[1]) != (19, 3)], tmp_path, fg)
+    # an extra campaign-1 evidence part, an extra part of a blind case
+    with pytest.raises(REC.RecordsError, match=r"extra \[\(1, 0\)\]"):
+        build_c2([*runs, (1, 0, "REF-extra")], tmp_path, fg)
+    with pytest.raises(REC.RecordsError, match=r"extra \[\(19, 4\)\]"):
+        build_c2([*runs, (19, 4, "REF-extra")], tmp_path, fg)
+    # duplicates
+    with pytest.raises(REC.RecordsError, match="duplicate run ids"):
+        build_c2([*runs[:-1], (11, 13, runs[0][2])], tmp_path, fg)
+    with pytest.raises(REC.RecordsError, match="duplicate run for a"):
+        build_c2([*runs, (19, 0, "REF-other")], tmp_path, fg)
+    # the real set is 37 runs: 24 + 12 + 1
+    assert len(REC.C2_BLIND_CASES) * 4 + len(REC.C2_REPORT_ONLY_CASES) * 4 + 1 == 37
+
+
+def test_c1_records_byte_identical_with_campaign_flag_default(tmp_path: Path) -> None:
+    runs = make_case(tmp_path)
+    default = build(runs, tmp_path)
+    explicit = REC.build_records(
+        runs, tmp_path, root=ROOT, git=FakeGit().git(), trust=TRUST, cases=(1,), campaign=1
+    )
+    assert default == explicit
+    idx = json.loads(default["index.json"])
+    assert idx["schema"] == REC.INDEX_SCHEMA and "campaign" not in idx
+    assert idx["seal"]["seal_manifest_commit"] == SEAL_COMMIT
+    assert sorted(default) == sorted(
+        ["index.json", "summary.json", "case-1.json"] + [f"runs/{rid}.json" for _, _, rid in runs]
+    )
+    assert REC.OUT_REL.endswith("v3-009/topas") and REC.OUT_C2_REL.endswith("v3-009/topas-c2")
+
+
+def test_c2_build_prints_no_point_values(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache = tmp_path / "cache"
+    runs = c2_runs(cache)
+    fg = FakeGit(c2=True)
+    monkeypatch.setattr(REC, "default_git", lambda *a, **k: fg.git())
+    monkeypatch.setattr(REC, "pinned_trust", lambda git: TRUST)
+    monkeypatch.setattr(REC, "C2_BLIND_CASES", (19,))
+    monkeypatch.setattr(REC, "C2_REPORT_ONLY_CASES", (11,))
+    runs_file = tmp_path / "runs.txt"
+    runs_file.write_text("".join(f"{c} {p} {rid}  # note\n" for c, p, rid in runs))
+    out = tmp_path / "out"
+    base = ["--campaign", "2", "--runs", str(runs_file), "--cache", str(cache), "--out", str(out)]
+    assert REC.main(["build", *base]) == 0
+    printed = capsys.readouterr()
+    assert printed.out.strip() == f"wrote 14 records under {out}" and printed.err == ""
+    case19 = json.loads((out / "case-19.json").read_text())
+    point = case19["point"]["thin_partial"]["z1"]
+    assert repr(point) not in printed.out and f"{point:.6g}"[:6] not in printed.out
+    assert REC.main(["check", *base]) == 0
+    printed = capsys.readouterr()
+    assert printed.out.strip() == "records match a fresh regeneration"
+    (out / "case-19.json").write_text("{}\n")
+    assert REC.main(["check", *base]) == 1
+    printed = capsys.readouterr()
+    assert printed.out.splitlines() == ["differs: case-19.json", "RECORDS DIFFER"]

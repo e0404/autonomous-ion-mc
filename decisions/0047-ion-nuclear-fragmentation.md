@@ -1376,3 +1376,25 @@ later, source-justified decision (A-8) with its own blind cases.
 justification and amendment. If any bound or criterion must change: STOP (frozen-criteria-after-FAIL).
 
 Not a clinical claim.
+
+**[2026-12-15, A-7(iv) (prospective; after the campaign-2 seal U = 59d46ffe, before any blind TOPAS bundle or run): campaign-2
+TOPAS and grading mechanics, and the NEW row THIN-PV.]** The full text is the dated A-7(iv) block of the plan (§D, after the S8b
+campaign-2 order). In brief: (1) blind bundles `v3009c2-*` frozen in the separate manifest `topas-frozen-bundles-c2.json`
+(digest df3a1925349665d28cf22bad1f4952e1de4ee909a1310c2b5bca0b359d08e04f); the campaign-1 manifest and bundles stay byte-identical. (2) Campaign-2 TOPAS records in `topas-c2/`,
+bound to seal note 2 (`campaign` key; one note per campaign). (3) Grading records `cons5-c2.json`, `main-c2.json`,
+`heldout-c2.json`, `blind-c2.json`; an invalid CASE unit -> not evaluable; an invalid CONTROL -> NOT PROVEN (no row passes on
+an invalid control; A-7(iii) rev. 3). (4) THIN-PA is expected to be degenerate with THIN: the TOPAS ancestor filter keeps a
+particle if it OR ANY ancestor carries the name, and every particle of a single-primary event descends from the primary
+(OpenTOPAS source; P-FILT entrance bin); THIN-PA stays frozen and is graded as written, with a non-evidence PA smoke recording
+the expected equality. (5) NEW row THIN-PV (projectile-velocity partial): the TOPAS Z_P-1 / Z_P-2 fluence restricted to
+particles whose initial kinetic energy per nucleon exceeds the mid-rapidity value T_mid(E0) = m_u·(sqrt((1 + γ0)/2) − 1)
+(the velocity half-way between target and projectile on the rapidity scale; no free parameter; derived before any campaign-2
+TOPAS output and not from campaign-1 numbers; Goldhaber-model loss of projectile-like p/d/t below the cut < 0.2 %, slab energy
+loss irrelevant because the filter acts on the vertex energy); ionmc side as THIN (ionmc emits Z < Z_P pieces only in the
+projectile frame); THIN tolerances; graded at the blind THIN cases 19-21, report-only at 11-13 from non-evidence re-runs; the
+pre-registered reading: (A) THIN-PV passes while THIN fails -> the THIN-He gap is slow target-rapidity Z = 1 (definitional);
+(B) THIN-PV fails with TOPAS/ionmc still above 1 + tolerance -> fast Z = 1 that ionmc does not emit (physics gap; a plausible
+outcome, since He + O collisions involve more target than projectile participants); (C) intermediate -> partial attribution.
+The campaign-1 THIN-He FAIL stands whatever THIN-PV shows. Sources: OpenTOPAS filter documentation and source
+(TsFilterByType.cc, TsTrackingAction.cc, TsFilterByInitialKE.cc); Goldhaber, Phys. Lett. B 53 (1974) 306; Greiner et al., Phys.
+Rev. Lett. 35 (1975) 152; Dudouet et al., Phys. Rev. C 88 (2013) 024606. Not a clinical claim.

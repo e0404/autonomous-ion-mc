@@ -258,6 +258,11 @@ the sixth link 7313726e -> 3e3082e6 (12f87f20... -> 773a0554a4543426d79713b460c0
 unit, seed or row changed). `A7_FROZEN_INPUTS_SHA256` = 773a0554a4543426d79713b460c0efff15c770b332d6a630c28b38affe0c02a5; `A7_FROZEN_REBIND_SHA256` =
 dd2cb031570316d716eb653d80ff512726f635489e7a10a62e93831dbf09fe9e. The evidence stays bound to 7313726e. Not a clinical claim.
 
+Campaign-2 TOPAS mechanics (2026-12-15, A-7(iv)): 37 blind / report-only / smoke bundles `v3009c2-*` generated and frozen in
+`topas-frozen-bundles-c2.json` (digest df3a1925349665d28cf22bad1f4952e1de4ee909a1310c2b5bca0b359d08e04f); records go to `topas-c2/`, grading to `grading/*-c2.json`;
+the NEW row THIN-PV (projectile-velocity partial) is pre-registered next to the frozen, expectedly degenerate THIN-PA. No
+campaign-2 TOPAS run yet. Not a clinical claim.
+
 ## 8. Evidence samples and TOPAS reference records (campaign 1: 2026-12-08; campaign 2: 2026-12-15)
 
 Aggregates only (REG-4); no bundle, partial or array is stored in Git.

@@ -268,6 +268,119 @@ def test_thin_partials_helium_has_no_z0_key(tmp_path: Path) -> None:
     json.loads(IO.dumps(res))
 
 
+def _case_c2(case: int, part: int) -> dict:
+    return json.loads(
+        (
+            ROOT / "validation/reference_cases/topas" / f"v3009c2-{case}-p{part}" / "case.json"
+        ).read_text()
+    )
+
+
+def write_pa_pv(d: Path, z_p: int, scale: float, pa: float = 1.0, pv: float = 0.6) -> None:
+    """THIN-PA / THIN-PV files next to the ``_write_part`` ones: PA = ``pa`` x FluZ, PV = ``pv`` x
+    FluZ (for Z = 1 split 50 / 30 / 20 % over p, d, t)."""
+    nz = 10
+    for z in (z for z in (z_p - 1, z_p - 2) if z >= 1):
+        base = (z * 10.0 + np.arange(nz)) * 100.0 * scale
+
+        def put(name: str, factor: float, scorer: str, base: np.ndarray = base) -> None:
+            vals = {i: float(x * factor) for i, x in enumerate(base)}
+            (d / name).write_text(csv_text("Fluence", "/mm2", nz, vals, scorer=scorer))
+
+        put(f"flu_pa_z{z}.csv", pa, f"FluPAZ{z}")
+        if z == 1:
+            for tag, fr in (("p", 0.5), ("d", 0.3), ("t", 0.2)):
+                put(f"flu_pv_z1{tag}.csv", pv * fr, f"FluPV1{tag}")
+        else:
+            put(f"flu_pv_z{z}.csv", pv, f"FluPV{z}")
+
+
+def test_thin_pa_pv_partials_and_diagnostics(tmp_path: Path) -> None:
+    case = _case_c2(12, 4)
+    parts = []
+    for k in range(4):
+        d = tmp_path / f"p{k}"
+        _write_part(d, case, 6, True, 1.0 + 0.01 * k, 5000)
+        write_pa_pv(d, 6, 1.0 + 0.01 * k, pa=1.1, pv=0.6)
+        parts.append(IO.part_curves(d, case, 6, True, pa=True, pv=True))
+    assert sorted(parts[0]["flu_pa"]) == [4, 5] and sorted(parts[0]["flu_pv"]) == [4, 5]
+    res = IO.combine_parts(parts, 6, True)
+    pt = res["point"]
+    for z in ("z5", "z4"):
+        assert pt["thin_partial_pa"][z] == pytest.approx(1.1 * pt["thin_partial"][z])
+        assert pt["thin_partial_pv"][z] == pytest.approx(0.6 * pt["thin_partial"][z])
+        assert pt["pv_removed_fraction"][z] == pytest.approx(0.4)
+    assert pt["pa_equals_thin_max_rel"] == pytest.approx(0.1)
+    assert all("pa_equals_thin_max_rel" in p for p in res["per_part"])
+    assert list(res["se_part_to_part"]["thin_partial_pv"]) == ["z5", "z4"]
+    json.loads(IO.dumps(res))
+    # no PA / PV requested: the campaign-1 observables carry none of the new keys
+    d0 = tmp_path / "plain"
+    _write_part(d0, _case_for(12, 0), 6, True, 1.0, 5000)
+    obs = IO.observables(IO.part_curves(d0, _case_for(12, 0), 6, True), 6, True)
+    assert set(obs) == {"thin_partial", "entrance_fluence_zp"}
+    # THIN is zero in the last plane: the diagnostics are undefined (None), never NaN in a record
+    cur = parts[0]
+    cur["flu"][5] = cur["flu"][5].copy()
+    cur["flu"][5][-1] = 0.0
+    o = IO.observables(cur, 6, True)
+    assert np.isnan(o["pa_equals_thin_max_rel"]) and np.isnan(o["pv_removed_fraction"]["z5"])
+    assert IO.jsonable(o)["pa_equals_thin_max_rel"] is None
+
+
+def test_pv_z1_sums_p_d_t(tmp_path: Path) -> None:
+    case = _case_c2(11, 4)
+    d = tmp_path / "he"
+    _write_part(d, case, 2, True, 1.0, 5000)
+    write_pa_pv(d, 2, 1.0, pa=1.0, pv=0.5)
+    cur = IO.part_curves(d, case, 2, True, pa=True, pv=True)
+    assert list(cur["flu_pa"]) == [1] and list(cur["flu_pv"]) == [1]  # He: no Z = 0
+    ps = [
+        IO.read_fluence_curve(d / f"flu_pv_z1{t}.csv", 10, 5000, f"FluPV1{t}").values for t in "pdt"
+    ]
+    assert np.array_equal(cur["flu_pv"][1], ps[0] + ps[1] + ps[2])
+    assert cur["flu_pv"][1] == pytest.approx(0.5 * cur["flu"][1])
+    obs = IO.observables(cur, 2, True)
+    assert list(obs["thin_partial_pa"]) == ["z1"] and obs["pa_equals_thin_max_rel"] == 0.0
+    assert obs["pv_removed_fraction"]["z1"] == pytest.approx(0.5)
+
+
+def test_pa_pv_scorer_names_validated(tmp_path: Path) -> None:
+    case = _case_c2(11, 4)
+    d = tmp_path / "he"
+    _write_part(d, case, 2, True, 1.0, 5000)
+    write_pa_pv(d, 2, 1.0)
+    # PA read as FluZ1 (the plain scorer under the PA file name)
+    (d / "flu_pa_z1.csv").write_text(csv_text("Fluence", "/mm2", 10, {0: 1.0}, scorer="FluZ1"))
+    with pytest.raises(IO.TopasIoError, match="scorer"):
+        IO.part_curves(d, case, 2, True, pa=True)
+    write_pa_pv(d, 2, 1.0)
+    (d / "flu_pv_z1d.csv").write_text(csv_text("Fluence", "/mm2", 10, {0: 1.0}, scorer="FluPV1p"))
+    with pytest.raises(IO.TopasIoError, match="scorer"):
+        IO.part_curves(d, case, 2, True, pv=True)
+    write_pa_pv(d, 2, 1.0)
+    (d / "flu_pv_z1t.csv").write_text(csv_text("Fluence", "/mm2", 9, {0: 1.0}, scorer="FluPV1t"))
+    with pytest.raises(IO.TopasIoError, match="bins"):  # 9 planes
+        IO.part_curves(d, case, 2, True, pv=True)
+    write_pa_pv(d, 2, 1.0)
+    (d / "flu_pv_z1p.csv").unlink()
+    with pytest.raises(IO.TopasIoError, match="missing"):
+        IO.part_curves(d, case, 2, True, pv=True)
+    # PA / PV exist only on THIN bundles
+    dm = tmp_path / "main"
+    _write_part(dm, _case_for(1, 0), 2, False, 1.0, 5000)
+    with pytest.raises(IO.TopasIoError, match="THIN"):
+        IO.part_curves(dm, _case_for(1, 0), 2, False, pa=True)
+    # the c2 manifest schema is its own
+    man = json.loads(
+        (ROOT / "validation/results/nuclear/v3-009/topas-frozen-bundles-c2.json").read_text()
+    )
+    b = ROOT / "validation/reference_cases/topas/v3009c2-11-p4"
+    assert IO.read_bundle(b, man, IO.MANIFEST_SCHEMA_C2)["histories"] == 5000
+    with pytest.raises(IO.TopasIoError, match="schema"):
+        IO.read_bundle(b, man)
+
+
 def test_part_curves_refuse_missing_output(tmp_path: Path) -> None:
     case = _case_for(1, 0)
     d = tmp_path / "p"

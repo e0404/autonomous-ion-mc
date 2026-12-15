@@ -72,9 +72,9 @@ def violate(s: dict[str, Any], frac: float = 0.0093) -> None:
 
 
 def make_pair(case: int, *, s_val: float = 0.5, n: int = 3000, m: float = 0.01) -> tuple[Any, Any]:
-    ion, _e = G.CASES[case]
+    ion, _e = G.ALL_CASES[case]
     z_p = G.Z_P[ion]
-    thin = case in G.THIN_CASES
+    thin = case in G.THIN_CASES or case in G.BLIND_THIN
     nz = 10 if thin else 200
     y = idd_curve()
     r80, r20, width = O.r80_r20(O.centres(400, 1.0), y)
@@ -86,7 +86,7 @@ def make_pair(case: int, *, s_val: float = 0.5, n: int = 3000, m: float = 0.01) 
             flu[str(z_p - 2)] = [0.1] * (nz - 1) + [0.05]
     s = {
         "unit": f"case{case}", "n": n, "ion": ion, "nuclear": True, "control": "none",
-        "e_per_u": G.CASES[case][1],
+        "e_per_u": G.ALL_CASES[case][1],
         "r80_mm": r80, "r20_mm": r20, "r20_minus_r80_mm": width, "r80_batch_se_mm": 0.01,
         "idd_mev_per_primary_1mm": y.tolist(),
         "tail_fractions_r80_plus_1_to_10cm": O.tail_fractions(O.centres(400, 1.0), y, r80),
@@ -108,6 +108,8 @@ def make_pair(case: int, *, s_val: float = 0.5, n: int = 3000, m: float = 0.01) 
         t["point"] = {"thin_partial": {f"z{z_p - 1}": 0.3 / 1.0, f"z{z_p - 2}": 0.05}}
         if z_p - 2 < 1:
             t["point"]["thin_partial"].pop(f"z{z_p - 2}")
+        t["point"]["thin_partial_pa"] = dict(t["point"]["thin_partial"])
+        t["point"]["thin_partial_pv"] = dict(t["point"]["thin_partial"])
     else:
         t["point"] = {
             "r80_t_mm": r80, "r20_mm": r20, "r20_minus_r80_mm": width,
@@ -142,12 +144,21 @@ def controls_fail(nm: str, s: dict[str, Any]) -> None:
         discriminating(nm, s)
 
 
-def write_tree(root: Path, mutate: Any = None) -> Path:
-    """Synthetic sealed summaries (cases 1-13 + the 14 controls), manifest and TOPAS records."""
+NOTE2: dict[str, Any] = {
+    "evidence_sha": "e2" * 20, "sealing_head_sha": "5e" * 20, "seal_manifest_commit": "a1" * 20,
+    "seal_review_id": "rev-2", "seal_review_head": "b2" * 20, "validation_id": "val-2",
+    "campaign": 2,
+}  # fmt: skip
+
+
+def write_tree(root: Path, mutate: Any = None, c2: bool = False, report_only: bool = True) -> Path:
+    """Synthetic sealed summaries (cases 1-13 + the 14 controls; with ``c2`` also the blind cases
+    16-21, ``topas-c2/`` and the campaign-2 seal fields), manifest and TOPAS records."""
     res = root / "results"
     (res / "topas").mkdir(parents=True)
     digests, index_runs = {}, []
-    names: dict[str, tuple[int, str | None]] = {f"case{c}": (c, None) for c in G.CASES}
+    table = G.ALL_CASES if c2 else G.CASES
+    names: dict[str, tuple[int, str | None]] = {f"case{c}": (c, None) for c in table}
     names |= {k: (v[1], k) for k, v in G.CONTROLS.items()}
     for nm, (case, ctl) in names.items():
         s, _t = make_pair(case)
@@ -165,7 +176,24 @@ def write_tree(root: Path, mutate: Any = None) -> Path:
         (res / f"topas/case-{c}.json").write_text(json.dumps(t))
         index_runs += [{"case": c, "part": p, "run_id": f"REF-{c}-{p}"} for p in range(4)]
     (res / "topas/index.json").write_text(json.dumps({"runs": index_runs}))
-    (res / "seal-manifest.json").write_text(json.dumps({"digests": digests}))
+    man: dict[str, Any] = {"digests": digests}
+    if c2:
+        (res / "topas-c2/report-only").mkdir(parents=True)
+        runs2 = []
+        for c in G.BLIND_CASES:
+            _s, t = make_pair(c)
+            (res / f"topas-c2/case-{c}.json").write_text(json.dumps(t))
+            runs2 += [{"case": c, "part": p, "run_id": f"REF-{c}-{p}"} for p in range(4)]
+        (res / "topas-c2/index.json").write_text(
+            json.dumps({"campaign": 2, "seal": NOTE2, "runs": runs2})
+        )
+        for c in G.THIN_CASES if report_only else ():
+            _s, t = make_pair(c)
+            (res / f"topas-c2/report-only/case-{c}.json").write_text(
+                json.dumps({"case": c, "point": t["point"]})
+            )
+        man |= {"seal_sha": NOTE2["sealing_head_sha"], "evidence_sha": NOTE2["evidence_sha"]}
+    (res / "seal-manifest.json").write_text(json.dumps(man))
     return res
 
 
@@ -811,3 +839,395 @@ def test_cli_exit_codes(tmp_path: Path) -> None:
     assert G.main(["cons5", "--results", str(res), "--out", str(out)]) == 0
     assert G.main(["heldout", "--results", str(res), "--out", str(out)]) == 2
     assert G.main(["report", "--out", str(out)]) == 0 and (out / "report.md").is_file()
+
+
+# ----------------------------------------------------------------------------- campaign 2
+SENTINEL = 0.987654321  # a distinctive blind TOPAS value that must never be printed
+
+
+def _all_c2(tmp_path: Path, mutate: Any = None, **kw: Any) -> tuple[Path, Path]:
+    res = write_tree(
+        tmp_path, lambda nm, s: (controls_fail(nm, s), mutate and mutate(nm, s)), c2=True, **kw
+    )
+    return res, tmp_path / "grading"
+
+
+def test_c2_outputs_are_new_files_and_c1_records_untouched(tmp_path: Path) -> None:
+    res, out = _all_c2(tmp_path)
+    out.mkdir()
+    sentinels = {n: f"frozen {n}\n".encode() for n in ("cons5.json", "thin-he.json", "main.json")}
+    for n, b in sentinels.items():
+        (out / n).write_bytes(b)
+    G.run_cons5(res, out, 2, NOTE2)
+    main = G.run_main(res, out, 2, NOTE2)
+    held = G.run_heldout(res, out, 2, NOTE2)
+    blind = G.run_blind(res, out, NOTE2)
+    for n in ("cons5-c2.json", "main-c2.json", "heldout-c2.json", "blind-c2.json"):
+        rec = json.loads((out / n).read_text())
+        assert rec["schema"] == "ionmc-v3009-grading-c2-1" and rec["campaign"] == 2, n
+        assert rec["seal"] == NOTE2 and "digest" in rec, n
+    assert {n: (out / n).read_bytes() for n in sentinels} == sentinels  # campaign 1 untouched
+    assert sorted(map(int, main["cases"])) == [1, 2, 3, 4, 5, 6, 7, 11, 12, 13]
+    assert sorted(map(int, held["cases"])) == [8, 9, 10]
+    assert sorted(map(int, blind["cases"])) == [16, 17, 18, 19, 20, 21]
+    assert len(main["controls"]) == 17 and sorted(blind["rows"]) == [
+        "build_z",
+        "dist",
+        "lat_frag",
+        "td_full_n",
+        "thin",
+        "thin_pa",
+        "thin_pv",
+    ]  # ATT only where gating (the synthetic S = 0.5 is not)
+    assert blind["main_digest"] == main["digest"] and blind["controls"]["see"] == "main-c2.json"
+    assert json.loads((out / "cons5-c2.json").read_text())["n_units"] == 33
+    G.run_main(res, tmp_path / "again", 2, NOTE2)  # deterministic
+    assert (tmp_path / "again/main-c2.json").read_bytes() == (out / "main-c2.json").read_bytes()
+    worse, _ = _all_c2(
+        tmp_path / "w", lambda nm, s: s.update(r80_mm=s["r80_mm"] + 9) if nm == "case1" else None
+    )
+    with pytest.raises(G.GradeError, match="write-once"):
+        G.run_main(worse, out, 2, NOTE2)
+
+
+def test_campaign1_commands_refuse_after_reseal(tmp_path: Path) -> None:
+    res, out = _all_c2(tmp_path)
+    for fn in (G.run_cons5, G.run_thin_he, G.run_main, G.run_heldout):
+        with pytest.raises(
+            G.GradeError, match="sealed campaign-1 inputs are in history at de0c2a15"
+        ):
+            fn(res, out)
+    assert G.main(["main", "--campaign", "1", "--results", str(res), "--out", str(out)]) == 2
+    assert not out.exists()
+    # the campaign-1 manifest (evidence SHA of campaign 1) or none at all is still graded as before
+    c1 = write_tree(tmp_path / "c1", controls_fail)
+    man = json.loads((c1 / "seal-manifest.json").read_text())
+    man["evidence_sha"] = G.C1_EVIDENCE_SHA
+    (c1 / "seal-manifest.json").write_text(json.dumps(man))
+    assert G.C1_EVIDENCE_SHA == "ecdd6b854b676e7387a37fe163454b32158b0e99"
+    assert G.run_cons5(c1, tmp_path / "g1")["verdict"] == "PASS"
+    assert G.main(["blind", "--results", str(res), "--out", str(out)]) == 2  # campaign 1 default
+
+
+def _plan(path: Path, note: dict[str, Any]) -> Path:
+    c1 = {k: "x" for k in G.SEAL_KEYS}
+    path.write_text(f"# plan\n```json\n{json.dumps(c1)}\n```\n```json\n{json.dumps(note)}\n```\n")
+    return path
+
+
+def test_c2_seal_binding_to_note2(tmp_path: Path) -> None:
+    res, out = _all_c2(tmp_path)
+    assert G.verify_seal_c2(res, NOTE2)["seal_sha"] == NOTE2["sealing_head_sha"]
+    for field, key in (("seal_sha", "sealing_head_sha"), ("evidence_sha", "evidence_sha")):
+        bad = {**NOTE2, key: "00" * 20}
+        with pytest.raises(G.GradeError, match=field):
+            G.verify_summaries(res, ["summary-case1.json"], bad)
+        with pytest.raises(G.GradeError, match=field):
+            G.run_main(res, out, 2, bad)
+    with pytest.raises(G.GradeError, match="needs seal note 2"):
+        G.run_main(res, out, 2, None)
+    with pytest.raises(G.GradeError, match="needs seal note 2"):
+        G.run_cons5(res, out, 2, {k: v for k, v in NOTE2.items() if k != "campaign"})
+    # the note is parsed from the plan (exactly one campaign-2 note, exactly its keys)
+    plan = _plan(tmp_path / "plan.md", NOTE2)
+    assert G.parse_note2(plan.read_text()) == NOTE2
+    with pytest.raises(G.GradeError, match="exactly one seal note"):
+        G.parse_note2("```json\n{}\n```")
+    with pytest.raises(G.GradeError, match="exactly the string keys"):
+        G.parse_note2(_plan(tmp_path / "p2.md", {**NOTE2, "extra": "x"}).read_text())
+    args = ["--campaign", "2", "--plan", str(plan), "--results", str(res), "--out", str(out)]
+    assert G.main(["cons5", *args]) == 0 and (out / "cons5-c2.json").is_file()
+    bad_plan = _plan(tmp_path / "p3.md", {**NOTE2, "evidence_sha": "00" * 20})
+    assert G.main(["main", *args[:2], "--plan", str(bad_plan), *args[4:]]) == 2
+
+
+def test_c2_invalid_control_gives_not_proven_and_computes_no_control_comparison(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def mut(nm: str, s: dict[str, Any]) -> None:
+        if nm in ("buildz-C", "thinctl-He"):
+            violate(s)
+        if nm == "case4":  # a graded BUILD-Z point that fails: FAIL, not NOT PROVEN
+            s["fluence_per_z_2mm"]["1"] = [10.0] * 200
+
+    res, out = _all_c2(tmp_path, mut)
+    called: list[str] = []
+    real_c, real_pv = G.grade_control, G.grade_control_pv
+    monkeypatch.setattr(G, "grade_control", lambda n, *a: called.append(n) or real_c(n, *a))
+    monkeypatch.setattr(G, "grade_control_pv", lambda n, *a: called.append(n) or real_pv(n, *a))
+    main = G.run_main(res, out, 2, NOTE2)
+    assert "buildz-C" not in called and "thinctl-He" not in called and "thinpvctl-He" not in called
+    assert "buildz-He" in called and "thinpvctl-C" in called
+    for n, row in (("buildz-C", "build_z"), ("thinctl-He", "thin"), ("thinpvctl-He", "thin_pv")):
+        v = main["controls"][n]
+        assert (
+            v["invalid"] == "control CONS-5-invalid"
+            and v["failed"] is False
+            and v["result"] is None
+        )
+        assert v["row"] == row and main["row_control_ok"][row] is False
+    assert main["controls_cons5_invalid"] == ["buildz-C", "thinctl-He", "thinpvctl-He"]
+    assert main["rows"]["build_z"]["He"]["verdict"] == G.NOT_PROVEN
+    assert main["rows"]["build_z"]["C"]["verdict"] == "FAIL"
+    assert main["rows"]["thin"]["He"]["verdict"] == G.NOT_PROVEN
+    assert main["rows"]["thin"]["C"]["verdict"] == G.NOT_PROVEN  # the row is not discriminating
+    assert main["rows"]["td_full_n"]["He"]["verdict"] == "PASS"  # other rows are unaffected
+    assert main["cons5"]["verdict"] == "FAIL"
+    # inherited by the held-out and blind records (recomputed, same invalid outcome)
+    assert G.run_blind(res, out, NOTE2)["rows"]["thin"]["He"]["verdict"] == G.NOT_PROVEN
+    assert G.run_heldout(res, out, 2, NOTE2)["rows"]["build_z"]["He"]["verdict"] == G.NOT_PROVEN
+
+
+def test_c2_invalid_case_unit_not_evaluable_without_computing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    res, out = _all_c2(tmp_path, lambda nm, s: violate(s) if nm in ("case4", "case19") else None)
+    seen: list[int] = []
+    real = G.grade_case
+    monkeypatch.setattr(G, "grade_case", lambda c, *a, **k: seen.append(c) or real(c, *a, **k))
+    main = G.run_main(res, out, 2, NOTE2)
+    assert 4 not in seen and 3 in seen
+    g = main["cases"]["4"]
+    assert g["not_evaluable"] == "not evaluable - evidence failed closed (CONS-5)"
+    assert "td_full_n" not in g and g["rows_affected"] == list(G.ROWS) and "sr1" not in g
+    assert main["rows"]["td_full_n"]["C"]["verdict"] == G.NOT_EVALUABLE
+    assert main["rows"]["td_full_n"]["C"]["not_evaluable_cases"] == [4]
+    assert main["rows"]["td_full_n"]["C"]["counts_as_blind_evidence"] is False
+    assert main["rows"]["td_full_n"]["He"]["verdict"] == "PASS"
+    assert main["cons5"]["verdict"] == "FAIL"
+    blind = G.run_blind(res, out, NOTE2)
+    assert blind["cases"]["19"]["rows_affected"] == ["thin", "thin_pa", "thin_pv"]
+    for row in ("thin", "thin_pa", "thin_pv"):
+        assert blind["rows"][row]["He"]["verdict"] == G.NOT_EVALUABLE
+        assert blind["rows"][row]["C"]["verdict"] == "PASS"
+    assert 19 not in seen
+
+
+def test_c2_heldout_needs_main_c2_digest(tmp_path: Path) -> None:
+    res, out = _all_c2(tmp_path)
+    with pytest.raises(G.GradeError, match="needs the committed main-c2.json"):
+        G.run_heldout(res, out, 2, NOTE2)
+    G.run_main(res, out, 2, NOTE2)
+    out.joinpath("main.json").write_text("{}")  # a campaign-1 main.json does not license it
+    held = G.run_heldout(res, out, 2, NOTE2)
+    assert held["main_digest"] == json.loads((out / "main-c2.json").read_text())["digest"]
+    rec = json.loads((out / "main-c2.json").read_text())  # altered after it was written
+    rec["rows"]["td_full_n"]["He"]["verdict"] = "FAIL"
+    (tmp_path / "o2").mkdir()
+    (tmp_path / "o2/main-c2.json").write_text(json.dumps(rec))
+    with pytest.raises(G.GradeError, match="digest does not match"):
+        G.run_heldout(res, tmp_path / "o2", 2, NOTE2)
+    # a control summary changed after main-c2.json (manifest made consistent): stale
+    p = res / "summary-att-C.json"
+    s = json.loads(p.read_text())
+    s["survival_primary_zp"] = [0.5] * 200
+    p.write_text(json.dumps(s))
+    _reseal(res, "summary-att-C.json")
+    with pytest.raises(G.GradeError, match=r"main-c2.json is stale: .*summary-att-C.json"):
+        G.grade_c2(res, "heldout", NOTE2, json.loads((out / "main-c2.json").read_text()))
+    # forged control outcomes with a recomputed self digest: recomputation differs
+    res3, out3 = _all_c2(tmp_path / "c", lambda nm, s: None)
+    m3 = G.run_main(res3, out3, 2, NOTE2)
+    forged = {k: v for k, v in m3.items() if k != "digest"}
+    forged["controls"]["att-He"]["failed"] = not forged["controls"]["att-He"]["failed"]
+    (out3 / "main-c2.json").write_text(G.dumps(G.with_digest(forged)))
+    with pytest.raises(G.GradeError, match="recomputed control outcomes differ"):
+        G.run_heldout(res3, out3, 2, NOTE2)
+
+
+def test_c2_blind_needs_main_c2_and_topas_c2_bound_to_note2(tmp_path: Path) -> None:
+    res, out = _all_c2(tmp_path)
+    with pytest.raises(G.GradeError, match="needs the committed main-c2.json"):
+        G.run_blind(res, out, NOTE2)
+    G.run_main(res, out, 2, NOTE2)
+    idx = json.loads((res / "topas-c2/index.json").read_text())
+    for bad in ({**idx, "seal": {**NOTE2, "validation_id": "other"}}, {**idx, "campaign": 1},
+                {k: v for k, v in idx.items() if k != "seal"}):  # fmt: skip
+        (res / "topas-c2/index.json").write_text(json.dumps(bad))
+        with pytest.raises(G.GradeError, match="topas-c2/index.json is not bound to seal note 2"):
+            G.run_blind(res, out, NOTE2)
+    (res / "topas-c2/index.json").write_text(
+        json.dumps(
+            {**idx, "runs": [r for r in idx["runs"] if not (r["case"] == 17 and r["part"] == 3)]}
+        )
+    )
+    with pytest.raises(G.GradeError, match=r"topas-c2/case-17.json: run ids differ"):
+        G.run_blind(res, out, NOTE2)
+    (res / "topas-c2/index.json").write_text(json.dumps(idx))
+    assert not (out / "blind-c2.json").exists()
+    blind = G.run_blind(res, out, NOTE2)
+    assert (
+        "topas-c2/index.json" in blind["input_digests"]
+        and "topas/index.json" not in blind["input_digests"]
+    )
+    # a campaign-1 record in the blind slot (topas) is never used: the blind cases need topas-c2
+    with pytest.raises(G.GradeError, match="topas-c2/index.json is not bound"):
+        G.verify_topas(res, [16], None)
+    # a main-c2.json of another seal note does not license blind grading
+    other = {**NOTE2, "validation_id": "val-3"}
+    with pytest.raises(G.GradeError, match="not bound to seal note 2"):
+        G.grade_c2(
+            res, "blind", NOTE2, {**json.loads((out / "main-c2.json").read_text()), "seal": other}
+        )
+
+
+def test_c2_seen_flags_8_to_10_only(tmp_path: Path) -> None:
+    res, out = _all_c2(tmp_path)
+    main = G.run_main(res, out, 2, NOTE2)
+    held = G.run_heldout(res, out, 2, NOTE2)
+    blind = G.run_blind(res, out, NOTE2)
+    assert G.SEEN_ROWS == {(r, c) for r in ("TD-FULL-N", "ATT") for c in (8, 9, 10)}
+    for c in ("8", "9", "10"):
+        ec = held["cases"][c]["evidence_class"]
+        assert ec["td_full_n"] == ec["att"] == G.SEEN_CLASS
+        assert {ec[r] for r in ("build_z", "dist", "lat_frag")} == {"blind"}
+    for rec in (main, blind):
+        assert all(
+            k == "blind" for g in rec["cases"].values() for k in g["evidence_class"].values()
+        )
+    assert all(
+        v["counts_as_blind_evidence"] for ions in blind["rows"].values() for v in ions.values()
+    )
+
+
+def test_thin_pa_graded_at_19_21_report_only_at_11_13(tmp_path: Path) -> None:
+    res, out = _all_c2(tmp_path)
+    main = G.run_main(res, out, 2, NOTE2)
+    assert "thin_pa" not in main["rows"] and "thin_pv" not in main["rows"]
+    for c in ("11", "12", "13"):
+        g = main["cases"][c]
+        assert g["thin_pa_report"]["report_only"] is True and g["thin_pv_report"]["available"]
+        assert "pass" not in g["thin_pa_report"] or "thin_pa" not in g["evidence_class"]
+        assert list(g["evidence_class"]) == ["thin"]
+    blind = G.run_blind(res, out, NOTE2)
+    for ion, c in (("He", "19"), ("C", "20"), ("O", "21")):
+        assert blind["rows"]["thin_pa"][ion]["cases"] == {c: True}
+        assert blind["cases"][c]["thin_pa"]["pa_equals_thin_max_rel"] == 0.0
+        assert blind["cases"][c]["evidence_class"] == {
+            r: "blind" for r in ("thin", "thin_pa", "thin_pv")
+        }
+    # report-only references absent: "not available"; the PV controls cannot discriminate
+    res2, out2 = _all_c2(tmp_path / "n", report_only=False)
+    m2 = G.run_main(res2, out2, 2, NOTE2)
+    assert m2["cases"]["11"]["thin_pa_report"] == {"available": False, "note": "not available"}
+    assert m2["controls"]["thinpvctl-He"]["available"] is False
+    assert m2["row_control_ok"]["thin_pv"] is False and "thinpvctl-O" in m2["controls_not_failing"]
+    assert G.run_blind(res2, out2, NOTE2)["rows"]["thin_pv"]["He"]["verdict"] == G.NOT_PROVEN
+    # PA graded with THIN tolerances: TOPAS 1.6 x ionmc (|ionmc / TOPAS - 1| = 0.375) fails for
+    # the calibrated 35 % and passes for the uncalibrated 50 %
+    s, t = make_pair(19)
+    t["point"]["thin_partial_pa"]["z1"] = 0.3 * 1.6
+    assert G.thin_pa(s, t, 2, G.TOL["calibrated"])["pass"] is False
+    assert G.thin_pa(s, t, 2, G.TOL["uncalibrated"])["pass"] is True
+    assert G.thin_pa(s, t, 2, G.TOL["calibrated"])["pa_equals_thin_max_rel"] == pytest.approx(0.6)
+
+
+def test_thin_pv_row_tolerances_reading_and_removed_fraction() -> None:
+    tol = G.TOL["calibrated"]
+
+    def case(thin_v: float, pv_v: float) -> dict[str, Any]:
+        s, t = make_pair(19)  # the ionmc THIN value is 0.3
+        t["point"]["thin_partial"]["z1"] = thin_v
+        t["point"]["thin_partial_pv"]["z1"] = pv_v
+        return G.grade_case(19, s, t)
+
+    a = case(0.5, 0.3)  # THIN fails (67 %), THIN-PV passes
+    assert (
+        a["thin"]["pass"] is False
+        and a["thin_pv"]["pass"] is True
+        and a["thin_pv"]["reading"] == "A"
+    )
+    assert a["thin_pv"]["pv_removed_fraction"] == {"z1": pytest.approx(0.4)}
+    b = case(
+        0.5, 0.48
+    )  # THIN-PV fails (the point rel is ionmc / TOPAS - 1) with TOPAS / ionmc = 1.6
+    assert b["thin_pv"]["pass"] is False and b["thin_pv"]["reading"] == "B"
+    assert b["thin_pv"]["points"][0]["topas_over_ionmc"] == pytest.approx(1.6)
+    assert case(0.3, 0.3)["thin_pv"]["reading"] == "C"  # both pass
+    assert case(0.5, 0.15)["thin_pv"]["reading"] == "C"  # fails, but TOPAS below ionmc
+    assert case(0.5, 0.3 * 1.5)["thin_pv"]["pass"] is True  # |ionmc / TOPAS - 1| = 0.333 <= 0.35
+    assert case(0.5, 0.3 * 1.54)["thin_pv"]["pass"] is False  # 0.351 > 0.35
+    assert a["thin_pv"]["reading_text"] == G.PV_READING["A"] and isinstance(
+        a["thin_pv"]["reading"], str
+    )
+    # tolerance set per ion: O (uncalibrated, 50 %) passes what C (calibrated) fails; strict rule
+    s, t = make_pair(21)
+    t["point"]["thin_partial_pv"]["z7"] = 0.3 * 1.45
+    assert G.thin_pv(s, t, 8, G.TOL["uncalibrated"])["points"][0]["pass"] is True
+    s, t = make_pair(20)
+    t["point"]["thin_partial_pv"]["z4"] = 0.05 * 1.6
+    r = G.thin_pv(s, t, 6, tol)
+    assert [p["pass"] for p in r["points"]] == [True, False] and r["pass"] is False
+    assert set(r["pv_removed_fraction"]) == {"z5", "z4"}
+    s, t = make_pair(19)  # THIN-PV control (thinctl-He vs the PV reference of case 11)
+    s["fluence_per_z_2mm"]["1"][-1] = 0.9
+    assert G.grade_control_pv("thinpvctl-He", s, make_pair(11)[1])["failed"] is True
+
+
+def test_thin_pa_pv_he_has_no_zp_minus_2() -> None:
+    s, t = make_pair(19)
+    for fn in (G.thin_pa, G.thin_pv):
+        assert [p["z"] for p in fn(s, t, 2, G.TOL["calibrated"])["points"]] == [1]
+    s, t = make_pair(20)
+    for fn in (G.thin_pa, G.thin_pv):
+        assert [p["z"] for p in fn(s, t, 6, G.TOL["calibrated"])["points"]] == [5, 4]
+
+
+def test_blind_tolerance_sets_and_att_gating(tmp_path: Path) -> None:
+    res, out = _all_c2(tmp_path)
+    G.run_main(res, out, 2, NOTE2)
+    blind = G.run_blind(res, out, NOTE2)
+    assert [blind["cases"][str(c)]["tolerance_set"] for c in (16, 17, 18)] == [
+        "calibrated",
+        "calibrated",
+        "uncalibrated",
+    ]
+    assert [blind["cases"][str(c)]["ion"] for c in range(16, 22)] == ["He", "C", "O"] * 2
+    assert [blind["cases"][str(c)]["e_per_u"] for c in range(16, 19)] == [150.0, 250.0, 200.0]
+    for ion in ("He", "C", "O"):  # per-ion verdicts are separate rows
+        assert all(ion in blind["rows"][r] for r in ("td_full_n", "build_z", "dist"))
+    assert set(blind["rows"]["thin"]) == {"He", "C", "O"}
+    assert blind["rows"]["dist"]["O"]["verdict"] == "PASS" and blind["cases"]["18"]["sr1"]
+    # a 45 % deviation: uncalibrated O passes where calibrated C fails (the BUILD-Z light-Z set)
+    s, t = make_pair(17)
+    t["point"]["plane_values"]["z1"][0] = 0.1 / 1.3
+    assert G.grade_case(17, s, t)["build_z"]["pass"] is False
+    s, t = make_pair(18)
+    t["point"]["plane_values"]["z1"][0] = 0.1 / 1.3
+    assert G.grade_case(18, s, t)["build_z"]["pass"] is True
+    # ATT gating with the case's own TOPAS S: S = 0.9 (He) is not gating, S = 0.26 (C) is
+    g16 = G.grade_case(16, *make_pair(16, s_val=0.9))
+    g17 = G.grade_case(17, *make_pair(17, s_val=0.26))
+    assert g16["att"]["gating"] is False and g17["att"]["gating"] is True
+    agg = G.aggregate({16: g16, 17: g17}, {r: True for r in (*G.ROWS, "thin")}, [])
+    assert "He" not in agg["rows"]["att"] and agg["rows"]["att"]["C"]["verdict"] == "PASS"
+
+
+def test_grader_prints_no_blind_topas_value_before_grading(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    res, out = _all_c2(tmp_path)
+    for c in range(16, 22):  # distinctive blind TOPAS values in the records
+        f = res / f"topas-c2/case-{c}.json"
+        rec = json.loads(f.read_text())
+        if c <= 18:
+            rec["point"]["plane_values"]["z1"][0] = SENTINEL
+        else:
+            rec["point"]["thin_partial_pv"]["z1"] = SENTINEL
+        f.write_text(json.dumps(rec))
+    plan = _plan(tmp_path / "plan.md", NOTE2)
+    base = ["--campaign", "2", "--plan", str(plan), "--results", str(res), "--out", str(out)]
+    for cmd in ("cons5", "main", "heldout"):
+        assert G.main([cmd, *base]) == 0
+    assert G.main(["report", "--out", str(out)]) == 0
+    before = capsys.readouterr()
+    assert not (out / "blind-c2.json").exists()
+    assert str(SENTINEL) not in before.out + before.err + (out / "report.md").read_text()
+    assert "blind-c2" not in (out / "report.md").read_text()
+    assert G.main(["blind", *base]) == 0
+    assert G.main(["report", "--out", str(out)]) == 0
+    after = capsys.readouterr()
+    text = (out / "report.md").read_text()
+    assert str(SENTINEL) not in after.out + after.err + text  # verdicts and counts only
+    assert "## blind-c2" in text and "THIN-PV reading" in text and "## main-c2" in text
+    assert str(SENTINEL) in (out / "blind-c2.json").read_text()  # the record itself carries it

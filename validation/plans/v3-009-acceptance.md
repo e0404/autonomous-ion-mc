@@ -161,6 +161,16 @@ manifest commit, and `validation_id` is the exact-SHA local validation of that h
 {"evidence_sha": "ecdd6b854b676e7387a37fe163454b32158b0e99", "sealing_head_sha": "144972451bc470278ee158c7237e710f9f9dfec2", "seal_manifest_commit": "de0c2a15151b2cd49b369ca975c6743c128d236f", "seal_review_id": "REVIEW-492ddbc415a84ab2bdc120bb86c765c2", "seal_review_head": "52c712bc7204fa2170024ea9329d23305fcdb385", "validation_id": "VAL-20261207-211157-BA2036"}
 ```
 
+**Seal note, campaign 2 (2026-12-15; required by the sample-seal rule before any blind TOPAS run; A-7(iv) item (3):
+the `campaign` key selects the note; the campaign-1 note above stays byte-identical).** `sealing_head_sha` is the
+ledger commit T whose tree the campaign-2 manifest verified (`seal_sha` of `seal-manifest.json`), `seal_manifest_commit`
+is the seal commit U, `seal_review_head` is the head containing U on which the signed review passed (the seal commit's
+own review REVIEW-360fa12a required the round-8 changes), and `validation_id` is the exact-SHA local validation of that head.
+
+```json
+{"campaign": 2, "evidence_sha": "7313726ea8cea75e37b55d1eebb72907d7729eaf", "sealing_head_sha": "5b07a40f94bfaa3645f6630f7437a3232f144da1", "seal_manifest_commit": "59d46ffe5a6b59842d07849765f7dbfdbf12f6c7", "seal_review_id": "REVIEW-869174a5e5bc4d1c86324375bf7ee2af", "seal_review_head": "e57e92ea0f9e1d7b452e30a80b3b1d8c5c0bb3f2", "validation_id": "VAL-20261215-044820-7DB69A"}
+```
+
 **[2026-12-07, prospective seed pre-registration (S8a), before any TOPAS run]** TOPAS smoke seeds are parts 10–19 of
 the tested case (seed = TOPAS base + 100·part + case): timing smokes are cases 2, 4 and 7 at part 10; the P-XS and
 P-FILT smokes run on case 4 at parts 11 and 12. Evidence parts are 0–3, P-CUT part 0.
@@ -291,6 +301,7 @@ feature disabled or report-only by dated amendment)**
 | LAT-FRAG-{He,C,O} | per-Z (Z = 1, 2) lateral second moment at 0.5 and 0.95 R80_T | 30 % | zero momentum widths (if the control passes at the frozen N the row becomes *report* by this pre-registered rule) **[2026-12-05, implemented (S7a, uncommitted): diagnostic-only `PhysicsOptions.nuclear_control` = `zero_widths` (σ0 = σ_D = 0 after loading), r = 5]** **[2026-12-08, campaign 1]** not evaluable — evidence failed closed (CONS-5; 0047 §6); no comparison computed; deferred to campaign 2 |
 | THIN-{He,C,O} | charge-changing partials Z_P − 1, Z_P − 2 behind 2 cm water **[2026-12-07, prospective pre-registration (S8a), before any TOPAS run]** THIN partial = per-Z fluence in the last 2 mm plane per primary, normalised to the entrance Z_P fluence, for Z_P − 1 and Z_P − 2, computed identically from the sealed ionmc THIN summaries and the TOPAS outputs **[2026-12-08, clarification (definitional; no tolerance or definition change for computable quantities)]** the He THIN case has no Z_P − 2 charged species: Z = 0 is scored by no Z filter on either side, and the sealed ionmc fluence Z-slices start at Z = 1 (`summary-case11.json` `fluence_per_z_2mm` holds keys 1 and 2 only), so THIN-He grades Z_P − 1 only; C and O are unchanged. This surfaced when the TOPAS records builder raised on case 11 AFTER the THIN TOPAS outputs existed but BEFORE any record was written or compared with ionmc | §B.4; lighter Z *report* | Z_P − 1 partial × 1.5 **[2026-12-05, clarification]** option `partial_zpm1_x1p5` on the THIN slab, σ_eff preserved as for BUILD-Z **[2026-12-05, implemented (S7a, uncommitted): diagnostic-only `PhysicsOptions.nuclear_control`, 1 × 1000 per THIN case, r = 12]** **[2026-12-08, campaign 1]** THIN-He to be graded (case 11 and `thinctl-He` within the CONS-5 bounds), by `v3009_grade.py cons5` / `thin-he` at the clean commit that follows the grader review, writing `validation/results/nuclear/v3-009/grading/cons5.json` and `thin-he.json` in a records-only commit; until then this outcome text is the pre-registered consequence of the sealed counters, and the grading records will be cited by commit in the next Status entry; THIN-C/O not evaluable — evidence failed closed (CONS-5; 0047 §6) **[2026-12-08, graded]** THIN-He FAIL: `grading/thin-he.json` at 1922d0fd (record digest c97dec21…): Z_P − 1 partial behind 2 cm per entrance He, ionmc 0.0574 vs TOPAS 0.1357 (−57.7 % vs the 35 % calibrated tolerance); control `thinctl-He` 0.0606 (−55.3 %) also fails, so the row is discriminating; SR-1 M 3.5e-4; a FAIL stays FAIL; attribution HYPOTHESIS (unverified, no re-grading): the TOPAS Z = 1 fluence includes target-fragmentation and secondary-generation protons that ionmc does not transport; tested prospectively by row THIN-PA |
 | THIN-PA-{He,C,O} | **[2026-12-08, prospective row (A-7), before any campaign-2 sample]** projectile-ancestry partial: last-plane projectile-ancestry fluence (TOPAS ancestor filter `OnlyIncludeIfParticleOrAncestorNamed`) of Z_P − 1 and Z_P − 2 (He: Z_P − 1 only) over the entrance Z_P fluence, behind 2 cm water; ionmc side as THIN (ionmc transports projectile fragments only); graded at the blind THIN cases 19–21, report-only at 11–13 in campaign 2; tests the unverified hypothesis of the campaign-1 THIN-He FAIL; the THIN rows keep their frozen definition | THIN tolerances (§B.4) | as THIN (`partial_zpm1_x1p5`) |
+| THIN-PV-{He,C,O} | **[2026-12-15, prospective NEW row (A-7(iv) item (7)), after seal 2 and before any blind TOPAS bundle or run; the held-out discriminator for the campaign-1 THIN-He FAIL under the frozen-criteria-after-FAIL rule]** projectile-velocity partial: as THIN, with the TOPAS side counting only particles whose initial (vertex) kinetic energy per nucleon exceeds the mid-rapidity value T_mid(E0) = m_u·(sqrt((1 + γ0)/2) − 1) (He 150: 36.8, C 250: 60.5, O 200: 48.7, He 220: 53.5, C 400 / O 400: 95.1 MeV/u; Z = 1 as the p + d + t sum at A·T_mid, Z ≥ 3 at A_min(Z)·T_mid); ionmc side as THIN (sealed `fluence_per_z_2mm`); graded at the blind THIN cases 19–21, report-only at 11–13 (re-run parts 4–7, non-evidence); pre-registered reading A/B/C per A-7(iv); THIN-PA (expected degenerate with THIN) and THIN keep their frozen definitions | THIN tolerances (§B.4) | as THIN (`partial_zpm1_x1p5` at 11–13 against the THIN-PV reference) |
 | TD-FULL-N-{He,C,O} | total IDD: (a) \|ΔR80\| ≤ max(min(0.35 % R80_T, 1.0 mm), 0.05 mm); (b) R20 − R80 within 10 % (P8:232); A_frag allowance of P8:233 removed | as stated | nuclear off (must fail (a) or the DIST row) **[2026-12-05, S7a (uncommitted)]** plain `nuclear=False`, C 400 and O 400 at 2 × 1500 (r = 11) **[2026-12-08, campaign 1]** not evaluable — evidence failed closed (CONS-5; 0047 §6); no comparison computed; deferred to campaign 2 |
 | O-RANGE, O-ATT, O-BUILD, O-DIST, O-THIN | the oxygen instances of the rows above at O 150/300/400 (+ held-out 250) | as above | as above **[2026-12-08, campaign 1]** not evaluable — evidence failed closed (CONS-5; 0047 §6); no comparison computed; deferred to campaign 2 |
 | O-LET | LET-1..LET-4 on an oxygen run + LET-5 curve | as LET | as LET |
@@ -350,6 +361,86 @@ rehearsal (with the gate) → evidence → seal 2 → blind TOPAS runs → S8b.
 3. Held-out 8–10 once (SEEN flags; `heldout-c2.json`).
 4. Blind 16–21 once (incl. THIN-PA at 19–21), after their TOPAS runs (`blind-c2.json`).
 5. Ledger rows and the 0047 outcome.
+
+**[2026-12-15, A-7(iv), prospective amendment (campaign-2 TOPAS and grading mechanics, and one NEW held-out
+discriminator row), after seal 2 (U = 59d46ffe), BEFORE any blind TOPAS bundle is generated or run; no tolerance,
+row definition or frozen criterion of an existing row changed; a FAIL stays FAIL]**
+
+(1) **Blind bundles.** The TOPAS bundles of the blind cases 16-21 (and of the report-only parts of item (7)) are
+generated by `gen_v3009_topas_bundles.py --campaign 2` under the prefix `v3009c2-` and frozen in the SEPARATE manifest
+`validation/results/nuclear/v3-009/topas-frozen-bundles-c2.json` (own `bundle_set_digest`, same digest rule); the
+campaign-1 manifest `topas-frozen-bundles.json` (digest e04356e3...) and every `v3009-*` bundle stay byte-identical.
+The c2 bundle-set digest is df3a1925349665d28cf22bad1f4952e1de4ee909a1310c2b5bca0b359d08e04f (37 bundles, 74 files; generated and pinned in `test_v3_009_topas_bundles.py` in the same commit as this amendment, re-checked by `--campaign 2 --check`; it is frozen before the first blind run). Geometry,
+source, physics modules, cuts (0.05 mm electron cut at 16-18; 1 km at 19-21), histories (4 x 5000), scorers and the
+seed rule (20907000 + 100·part + case, parts 0-3) are those of the campaign-1 main / THIN kinds; a test compares the
+driver's `build_config` grids of the blind units with the bundle scorers.
+
+(2) **Campaign-2 TOPAS records.** The records of the campaign-2 runs are written by `v3009_topas_records.py build
+--campaign 2` from `topas-evidence-runs-c2.txt` into `topas-c2/` (`case-16..21.json`, `index.json` with
+`campaign: 2`, `summary.json`, `runs/<REF>.json`, `report-only/case-11..13.json`, `pa-smoke.json`), bound to seal
+note 2 (`seal_manifest_commit` an ancestor of every run's `code_sha`; the `seal-manifest.json` blob at the run's
+code_sha equal to the blob at U). The campaign-1 records `topas/` stay untouched; `check --campaign 1` re-verifies them
+at the campaign-2 grading head against the campaign-1 seal-manifest blob of de0c2a15 (round 8).
+
+(3) **Seal notes.** From campaign 2 on a seal note carries the integer key `campaign`; a note without the key is the
+campaign-1 note; exactly one note per campaign (`parse_seal_note(plan_text, campaign)`, round 8).
+
+(4) **Grading records.** The S8b campaign-2 order of 2026-12-08 is kept: `grading/cons5-c2.json` (CONS-5 of every
+campaign-2 unit, the gate), `main-c2.json` (1-7 + THIN 11-13), `heldout-c2.json` (8-10, SEEN flags for TD-FULL-N and
+ATT), `blind-c2.json` (16-21), all write-once records of `v3009_grade.py --campaign 2`; the campaign-1 records
+`cons5.json` and `thin-he.json` are never read or rewritten and their input digests remain the campaign-1 blobs.
+
+(5) **Validity gate, controls.** A CONS-5-invalid CASE unit makes every row at that case "not evaluable - evidence
+failed closed (CONS-5)" with no comparison (rule (8) of 2026-12-08). A CONS-5-invalid CONTROL unit makes every row it
+controls unable to PASS: no comparison is computed with that control, the row is NOT PROVEN, or FAIL if a graded
+point fails (A-7(iii) revision 3, which refines rule (8) for controls). Recorded for completeness: every campaign-2
+unit is within bounds (Status entry of 2026-12-15), so neither branch applies to campaign 2.
+
+(6) **THIN-PA is degenerate (recorded expectation, before the smoke).** By the OpenTOPAS source
+(`TsFilterByType`, `TsTrackingAction`: a secondary inherits the full ancestor list, which always ends at the primary)
+the filter `OnlyIncludeIfParticleOrAncestorNamed = "<beam particle>"` accepts every particle of a single-primary
+event, so the frozen THIN-PA partial is expected to EQUAL the THIN partial and cannot test the campaign-1 THIN-He
+attribution hypothesis. THIN-PA stays frozen as written (scorers `FluPAZ{z}`: Z filter AND ancestor filter, 2 mm
+planes, added to the THIN bundles of 19-21), is graded at 19-21 and reported at 11-13 exactly as pre-registered, and
+is reported next to THIN with the diagnostic `pa_equals_thin_max_rel` (max |PA/THIN - 1|). A NON-evidence PA smoke
+(`v3009c2-11-p13`: He 220 THIN bundle, 1000 primaries, seed 20908311, part 13 of the smoke window) runs first and
+records whether `FluPAZ1` equals `FluZ1` bitwise (expected) -> `topas-c2/pa-smoke.json`; an inequality is a STOP
+(investigate before any blind run).
+
+(7) **NEW row THIN-PV-{He,C,O} (projectile-velocity partial; the prospective held-out discriminator for the
+campaign-1 THIN-He FAIL under the frozen-criteria-after-FAIL rule).** Definition: as THIN (last 2 mm plane fluence
+of Z_P - 1 and Z_P - 2, He Z_P - 1 only, per entrance Z_P fluence, both sides), with the TOPAS side counting only
+particles whose INITIAL (vertex) kinetic energy per nucleon exceeds the mid-rapidity value
+T_mid(E0) = m_u·(sqrt((1 + gamma0)/2) - 1), gamma0 = 1 + E0/m_u, m_u = 931.494 MeV, E0 the nominal case energy per
+nucleon (particles closer in velocity to the projectile than to the target at rest; no free parameter; derived
+before any campaign-2 TOPAS output exists and not from campaign-1 numbers). TOPAS scorers (`Fluence`, 1x1x10, 2 mm
+planes, filters ANDed, `d:OnlyIncludeParticlesWithInitialKEAbove` in total MeV): Z = 1 as the sum of three scorers
+`FluPV1p/d/t` (`OnlyIncludeParticlesOfAtomicNumber = 1`, `OnlyIncludeParticlesOfAtomicMass = A`, threshold
+A·T_mid); Z >= 3 one scorer `FluPV{Z}` per Z with threshold A_min(Z)·T_mid (A_min: Be 7, B 8, C 9, N 12).
+Thresholds T_mid [MeV/u], written to 0.1 MeV in the bundles: case 19 (He 150) 36.8; 20 (C 250) 60.5; 21 (O 200) 48.7;
+11 (He 220) 53.5; 12 (C 400) 95.1; 13 (O 400) 95.1. The ionmc side is the sealed THIN value (`fluence_per_z_2mm`;
+ionmc emits Z < Z_P pieces only in the projectile frame with Goldhaber widths, so its sub-threshold fraction is below
+about 1 %; limitation, reported). Tolerance: the THIN set (§B.4: 35 % calibrated He/C, 50 % uncalibrated O); strict
+multi-point rule; validity gate as THIN; control `thinctl-*` (`partial_zpm1_x1p5`) at 11-13 against the THIN-PV
+reference of the same (ion, energy); graded at the blind cases 19-21 in `blind-c2.json`, report-only at 11-13 (item
+(8)). Pre-registered reading: (A) THIN-PV passes at 19 while THIN fails -> the THIN-He gap is slow, target-rapidity
+Z = 1 (definitional mismatch; hypothesis supported); (B) THIN-PV fails with TOPAS/ionmc still above 1.35 -> the excess
+is fast Z = 1 that ionmc does not emit (physics gap; hypothesis not supported); (C) intermediate -> partial
+attribution; the TOPAS fraction removed, (THIN - THIN-PV)/THIN, is reported per case. The outcome of THIN-PV changes
+no frozen verdict; the campaign-1 THIN-He FAIL stands.
+
+(8) **Report-only reference at 11-13.** The THIN-PA and THIN-PV scorers at the campaign-1 THIN energies need TOPAS
+outputs that the campaign-1 runs do not have: the 11-13 THIN bundles are re-generated with the added scorers as
+`v3009c2-11..13-p4..p7` (seeds 20907000 + 100·part + case, parts 4-7: inside the frozen TOPAS window, never used) and
+run after the blind cases. They are NON-evidence for THIN (THIN 11-13 keeps its sealed campaign-1 reference) and
+supply (a) the report-only THIN-PA / THIN-PV values at 11-13 and (b) the THIN-PV control reference (`thinctl-*`).
+
+(9) **Blindness.** Between the campaign-2 TOPAS records commit and `blind-c2.json`, no TOPAS point value of cases
+16-21 is displayed; the records builder and the checks print counts and digests only; any display is recorded in the
+Status entry. The ionmc side is sealed, so no tuning is possible either way.
+
+(10) **Inheritance.** `blind-c2.json` inherits the control outcomes recorded in `main-c2.json`, recomputed and
+digest-bound, as `heldout` does. Not a clinical claim.
 
 **[2026-12-08, process rule (prospective)]** The rehearsal summaries (N = 60/200 per unit, `.ionmc-cache/v3009-rehearsal/`) already showed CONS-5 violations in 20
 of 27 units. The rehearsal Status entry ("S7 rehearsal pass 1", plan ≈ lines 1230–1244) is silent on them, and the
@@ -1868,3 +1959,27 @@ Not a clinical claim.
   773a0554a4543426d79713b460c0efff15c770b332d6a630c28b38affe0c02a5 and `A7_FROZEN_REBIND_SHA256` as
   dd2cb031570316d716eb653d80ff512726f635489e7a10a62e93831dbf09fe9e. The campaign-2 evidence is sealed at 7313726e (round-7 constants); no
   campaign-2 `shard`/`prof1` runs after the seal. Not a clinical claim.
+- 2026-12-15 (A-7(iv): campaign-2 TOPAS and grading mechanics, seal note 2, NEW row THIN-PV; NO campaign-2 TOPAS run
+  yet): the planner's read of the campaign-2 pre-registrations found four mechanics the text left open (the
+  frozen-manifest extension, the campaign-2 record and grading-record locations, the second seal note, the invalid-control
+  reading) and one scientific defect: the frozen THIN-PA ancestor filter `OnlyIncludeIfParticleOrAncestorNamed`
+  accepts every particle of a single-primary event (OpenTOPAS `TsFilterByType` / `TsTrackingAction`: every secondary
+  inherits the full ancestor list ending at the primary; consistent with the campaign-1 P-FILT entrance bin, ancestor
+  fluence 1.58e-4 vs charged 1.06e-4), so THIN-PA is expected to equal THIN and cannot test the THIN-He attribution
+  hypothesis. Amendment A-7(iv) (plan §D after the S8b campaign-2 order; mirrored in decision 0047) fixes the mechanics
+  prospectively, keeps THIN-PA frozen (graded as written, with a PA smoke recording the expected bitwise equality) and
+  pre-registers the NEW row THIN-PV (initial kinetic energy per nucleon above the mid-rapidity value T_mid(E0), a
+  parameter-free first-principles cut derived from the beam rapidity, not from any campaign-1 number; research note
+  `scratchpad` thin-pa-research.md summarized in 0047), graded at the blind THIN cases 19-21 and report-only at 11-13
+  from non-evidence re-runs (parts 4-7, seeds inside the frozen TOPAS window, never used). Implemented in this commit
+  (reviewed before any blind run): `gen_v3009_topas_bundles.py --campaign 2` (37 bundles `v3009c2-*`: 16-18 main kind
+  at 0.05 mm electron cut, 19-21 and the 11-13 re-runs THIN kind at 1 km with the PA and PV scorers, the PA smoke
+  `v3009c2-11-p13` with 1000 primaries; separate manifest `topas-frozen-bundles-c2.json`, bundle-set digest
+  df3a1925349665d28cf22bad1f4952e1de4ee909a1310c2b5bca0b359d08e04f; the campaign-1 manifest, digest e04356e3... and every `v3009-*` bundle byte-identical, `--check` green for both
+  campaigns), `v3009_topas_io.py` (PA/PV curves, `thin_partial_pa`, `thin_partial_pv`, `pa_equals_thin_max_rel`,
+  `pv_removed_fraction`), `v3009_topas_records.py --campaign 2` (exactly the 37 runs -> `topas-c2/`, bound to seal note 2
+  and U; counts and digests printed only) and `v3009_grade.py --campaign 2` (`cons5-c2.json`, `main-c2.json`,
+  `heldout-c2.json`, `blind-c2.json`; campaign-1 commands refuse after the re-seal; the invalid-control split; THIN-PA
+  and THIN-PV rows; control inheritance by `main_digest`). Seal note 2 entered in §C (review REVIEW-869174a5 on e57e92ea,
+  VAL-20261215-044820-7DB69A). Tests: s2-modules 303 passed (bundles, io, records, grade, driver, capprobe). Next: the
+  PA smoke, then the blind TOPAS runs 19-21, 16, 18, 17, then the 11-13 re-runs, records, grading. Not a clinical claim.

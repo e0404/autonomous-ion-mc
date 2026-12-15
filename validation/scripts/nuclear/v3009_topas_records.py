@@ -37,12 +37,26 @@ ROOT = HERE.parents[2]
 RESULTS_REL = "validation/results/nuclear/v3-009"
 OUT_REL = f"{RESULTS_REL}/topas"
 SEAL_MANIFEST_REL = f"{RESULTS_REL}/seal-manifest.json"
+OUT_C2_REL = f"{RESULTS_REL}/topas-c2"
 FROZEN_REL = f"{RESULTS_REL}/topas-frozen-bundles.json"
+FROZEN_C2_REL = f"{RESULTS_REL}/topas-frozen-bundles-c2.json"
 PLAN_REL = "validation/plans/v3-009-acceptance.md"
 TRUST_REL = "infrastructure/keys/trusted_attestation_keys.json"
 BUNDLES_REL = "validation/reference_cases/topas"
 INDEX_SCHEMA = "ionmc-v3009-topas-records-index-1"
 CASE_SCHEMA = "ionmc-v3009-topas-case-1"
+INDEX_SCHEMA_C2 = "ionmc-v3009-topas-records-index-c2-1"
+SUMMARY_SCHEMA_C2 = "ionmc-v3009-topas-summary-c2-1"
+PA_SMOKE_SCHEMA = "ionmc-v3009-topas-pa-smoke-1"
+MANIFEST_SCHEMA_C2 = "ionmc-v3009-topas-frozen-bundles-c2-1"
+# campaign 2 (amendment A-7(iv)): blind cases 16-21 parts 0-3, report-only THIN re-runs of 11-13
+# parts 4-7, one non-evidence PA smoke (case 11 part 13, 1000 histories)
+C2_BLIND_CASES = (16, 17, 18, 19, 20, 21)
+C2_BLIND_THIN = (19, 20, 21)
+C2_REPORT_ONLY_CASES = (11, 12, 13)
+C2_REPORT_ONLY_PARTS = (4, 5, 6, 7)
+C2_SMOKE = (11, 13)
+C2_SMOKE_HISTORIES = 1000
 EVIDENCE_PARTS = (0, 1, 2, 3)
 EVIDENCE_HISTORIES = 5000
 THIN_CASES = (11, 12, 13)
@@ -184,11 +198,10 @@ def bind_run(
     campaign: int = 1,
 ) -> dict[str, Any]:
     """All bindings of one run (module docstring); returns the verified facts."""
-    if campaign == 2:
-        raise RecordsError("campaign 2 records are not implemented yet")
     common, rrr, io, _gen = _modules(root)
     run_dir = Path(run_dir)
-    name = f"v3009-{case}-p{part}"
+    name = f"v3009c2-{case}-p{part}" if campaign == 2 else f"v3009-{case}-p{part}"
+    frozen_rel = FROZEN_C2_REL if campaign == 2 else FROZEN_REL
     try:
         raw_rec = (run_dir / "record.json").read_bytes()
         raw_req = (run_dir / "request.json").read_bytes()
@@ -226,7 +239,9 @@ def bind_run(
     # bundle
     bdir = root / BUNDLES_REL / name
     try:
-        case_json = io.read_bundle(bdir, manifest)
+        case_json = io.read_bundle(
+            bdir, manifest, io.MANIFEST_SCHEMA_C2 if campaign == 2 else io.MANIFEST_SCHEMA
+        )
     except ValueError as exc:
         raise RecordsError(f"{run_id} ({name}): {exc}") from exc
     bundle_files = manifest["bundles"][name]
@@ -251,11 +266,11 @@ def bind_run(
         git.blob_id(code_sha, SEAL_MANIFEST_REL) == git.blob_id(sc, SEAL_MANIFEST_REL),
         f"{SEAL_MANIFEST_REL} changed between the seal commit and code_sha",
     )
-    # the frozen-bundle manifest was first committed after the campaign-1 seal commit (S8a), so it
-    # has no blob there; it stays pinned to HEAD (seal 2 did not touch it)
+    # the frozen-bundle manifest was first committed after its seal commit (S8a; campaign 2: the
+    # c2 manifest after U), so it has no blob there; it stays pinned to HEAD
     need(
-        git.blob_id(code_sha, FROZEN_REL) == git.blob_id(head, FROZEN_REL),
-        f"{FROZEN_REL} changed since code_sha",
+        git.blob_id(code_sha, frozen_rel) == git.blob_id(head, frozen_rel),
+        f"{frozen_rel} changed since code_sha",
     )
     sm = json.loads(git.blob(sc, SEAL_MANIFEST_REL))
     need(sm.get("seal_sha") == seal["sealing_head_sha"], "seal-manifest seal_sha != note")
@@ -349,7 +364,7 @@ def _context(
     root: Path, git: Git | None, campaign: int = 1
 ) -> tuple[Git, dict[str, Any], dict[str, Any], Any]:
     git = git or default_git(root)
-    manifest = json.loads(git.blob("HEAD", FROZEN_REL))
+    manifest = json.loads(git.blob("HEAD", FROZEN_C2_REL if campaign == 2 else FROZEN_REL))
     seal = parse_seal_note(git.blob("HEAD", PLAN_REL).decode(), campaign)
     return git, manifest, seal, pinned_trust(git)
 
@@ -368,6 +383,8 @@ def build_records(
 
     The run set must be EXACTLY the evidence set: cases 1-13 (``gen.CASES``), parts 0-3, 52 unique
     run ids (``cases`` narrows the expected set for synthetic tests only; the CLI never passes it)."""
+    if campaign == 2:
+        return build_records_c2(runs, cache, root=root, git=git, trust=trust, cases=cases)
     git, manifest, seal, trust0 = _context(root, git, campaign)
     trust = trust if trust is not None else trust0
     _common, _rrr, io, gen = _modules(root)
@@ -466,6 +483,153 @@ def build_records(
     return out
 
 
+def _pa_smoke_record(io: Any, b: dict[str, Any], rid: str, z_p: int) -> dict[str, Any]:
+    """Bitwise comparison of every FluPAZ{z} scorer of the PA smoke against the FluZ{z} scorer of the
+    same run: the data rows of the two CSV files (the header differs by the scorer name) and the
+    parsed per-primary values.  Equality is the expected outcome (A-7(iv) item 6)."""
+    work = Path(b["work_dir"])
+    n = int(b["case_json"]["histories"])
+    per: dict[str, Any] = {}
+    for z in (z for z in (z_p - 1, z_p - 2) if z >= 1):
+        def rows(name: str) -> bytes:
+            text = (work / name).read_text()
+            return "\n".join(
+                ln for ln in text.splitlines() if ln.strip() and not ln.startswith("#")
+            ).encode()
+
+        pa = io.read_fluence_curve(work / f"flu_pa_z{z}.csv", 10, n, f"FluPAZ{z}")
+        fl = io.read_fluence_curve(work / f"flu_z{z}.csv", 10, n, f"FluZ{z}")
+        rows_eq = rows(f"flu_pa_z{z}.csv") == rows(f"flu_z{z}.csv")
+        vals_eq = bool((pa.values == fl.values).all())
+        per[f"z{z}"] = {
+            "data_rows_identical": rows_eq,
+            "values_identical": vals_eq,
+            "bitwise_equal": rows_eq and vals_eq,
+            "n_bins_differing": int((pa.values != fl.values).sum()),
+        }
+    return {
+        "schema": PA_SMOKE_SCHEMA,
+        "run_id": rid,
+        "code_sha": b["record"]["code_sha"],
+        "work_sha256": b["work_sha256"],
+        "bundle": b["bundle"],
+        "histories": n,
+        "scorers": per,
+        "bitwise_equal": all(v["bitwise_equal"] for v in per.values()),
+    }
+
+
+def build_records_c2(
+    runs: list[tuple[int, int, str]],
+    cache: Path,
+    *,
+    root: Path = ROOT,
+    git: Git | None = None,
+    trust: dict[str, Any] | None = None,
+    cases: tuple[int, ...] | None = None,
+    report_only: tuple[int, ...] | None = None,
+    smoke: bool = True,
+) -> dict[str, str]:
+    """Campaign-2 records ``{relative path under topas-c2/: text}``; raises before any output.
+
+    The run set must be EXACTLY cases 16-21 parts 0-3 (5000 histories), cases 11-13 parts 4-7 (5000,
+    report-only) and the PA smoke (case 11 part 13, 1000 histories): 37 runs.  ``cases``,
+    ``report_only`` and ``smoke`` narrow the expected set for synthetic tests only; the CLI never
+    passes them.  Records hold counts, digests and aggregates only; nothing is printed here."""
+    git, manifest, seal, trust0 = _context(root, git, 2)
+    trust = trust if trust is not None else trust0
+    _c, _r, io, gen = _modules(root)
+    ids = [rid for _c2, _p, rid in runs]
+    if len(set(ids)) != len(ids):
+        raise RecordsError(f"duplicate run ids: {sorted({r for r in ids if ids.count(r) > 1})}")
+    blind = tuple(sorted(cases)) if cases is not None else C2_BLIND_CASES
+    ronly = tuple(sorted(report_only)) if report_only is not None else C2_REPORT_ONLY_CASES
+    expected = {(c, p) for c in blind for p in EVIDENCE_PARTS}
+    expected |= {(c, p) for c in ronly for p in C2_REPORT_ONLY_PARTS}
+    if smoke:
+        expected.add(C2_SMOKE)
+    pairs = [(c, p) for c, p, _ in runs]
+    if len(set(pairs)) != len(pairs):
+        raise RecordsError(f"duplicate run for a (case, part): {sorted(set(x for x in pairs if pairs.count(x) > 1))}")
+    if set(pairs) != expected:
+        raise RecordsError(
+            "the campaign-2 run set must be exactly cases "
+            f"{list(blind)} parts {list(EVIDENCE_PARTS)}, cases {list(ronly)} parts "
+            f"{list(C2_REPORT_ONLY_PARTS)}{' and the PA smoke (11, 13)' if smoke else ''}: "
+            f"missing {sorted(expected - set(pairs))}, extra {sorted(set(pairs) - expected)}"
+        )
+    rid_of = {(c, p): rid for c, p, rid in runs}
+    out: dict[str, str] = {}
+    index_runs: list[dict[str, Any]] = []
+
+    def bind(c: int, p: int, histories: int) -> dict[str, Any]:
+        rid = rid_of[(c, p)]
+        b = bind_run(
+            Path(cache) / rid, rid, c, p, manifest=manifest, seal=seal, git=git, trust=trust,
+            root=root, campaign=2,
+        )  # fmt: skip
+        if b["case_json"]["histories"] != histories:
+            raise RecordsError(f"{rid}: expected {histories} histories")
+        rec = b["record"]
+        out[f"runs/{rid}.json"] = io.dumps(
+            {k: b[k] for k in ("transfer_files", "work_sha256", "bundle", "bundle_files", "log")}
+            | {"record": rec}
+        )
+        index_runs.append(
+            {
+                "case": c, "part": p, "run_id": rid, "code_sha": rec["code_sha"],
+                "configuration_id": rec["configuration_id"], "seconds": rec["seconds"],
+                "started_at": rec["started_at"], "finished_at": rec["finished_at"], "log": b["log"],
+                "role": "pa-smoke" if (c, p) == C2_SMOKE else "report-only" if c in ronly and p >= 4 else "evidence",
+            }
+        )  # fmt: skip
+        return b
+
+    def group(c: int, parts: tuple[int, ...], report: bool) -> dict[str, Any]:
+        ion, e_u = gen.case_ion(c)
+        z_p, _a = gen.registry(ion)
+        thin = c in C2_BLIND_THIN or c in THIN_CASES
+        curves, run_ids, logs = [], [], []
+        for p in parts:
+            b = bind(c, p, EVIDENCE_HISTORIES)
+            logs.append(b["log"])
+            run_ids.append(rid_of[(c, p)])
+            curves.append(
+                io.part_curves(Path(b["work_dir"]), b["case_json"], z_p, thin, pa=thin, pv=thin)
+            )
+        res = io.combine_parts(curves, z_p, thin)
+        rec = {
+            "schema": CASE_SCHEMA, "case": c, "ion": ion, "z_p": z_p, "e_per_u_mev": e_u,
+            "thin": thin, "run_ids": run_ids, "histories_per_part": EVIDENCE_HISTORIES,
+            "n_total": EVIDENCE_HISTORIES * len(run_ids), "cuts": b["case_json"]["cuts"],
+            "log_totals": log_totals(logs), **res,
+        }  # fmt: skip
+        if report:
+            rec["report_only"] = True
+        out[f"report-only/case-{c}.json" if report else f"case-{c}.json"] = io.dumps(rec)
+        return {"point": res["point"], "se_part_to_part": res["se_part_to_part"]}
+
+    summary = {str(c): group(c, EVIDENCE_PARTS, False) for c in blind}
+    summary_ro = {str(c): group(c, C2_REPORT_ONLY_PARTS, True) for c in ronly}
+    if smoke:
+        b = bind(*C2_SMOKE, C2_SMOKE_HISTORIES)
+        z_p, _a = gen.registry(gen.case_ion(C2_SMOKE[0])[0])
+        out["pa-smoke.json"] = io.dumps(_pa_smoke_record(io, b, rid_of[C2_SMOKE], z_p))
+    out["summary.json"] = io.dumps(
+        {"schema": SUMMARY_SCHEMA_C2, "cases": summary, "report_only": summary_ro}
+    )
+    out["index.json"] = io.dumps(
+        {
+            "schema": INDEX_SCHEMA_C2,
+            "campaign": 2,
+            "runs": index_runs,
+            "seal": seal,
+            "frozen_bundle_set_digest": manifest["bundle_set_digest"],
+        }
+    )
+    return out
+
+
 def write_records(records: dict[str, str], out: Path) -> None:
     for rel, text in records.items():
         p = Path(out) / rel
@@ -533,9 +697,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--runs", type=Path)
     ap.add_argument("--run")
     ap.add_argument("--cache", type=Path, default=ROOT / ".ionmc-cache/reference-runs")
-    ap.add_argument("--out", type=Path, default=ROOT / OUT_REL)
+    ap.add_argument("--out", type=Path, default=None)
     ap.add_argument("--campaign", type=int, choices=(1, 2), default=1)
     a = ap.parse_args(argv)
+    if a.out is None:
+        a.out = ROOT / (OUT_C2_REL if a.campaign == 2 else OUT_REL)
     try:
         if a.cmd == "pfilt":
             if not a.run:

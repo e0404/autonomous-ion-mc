@@ -27,6 +27,14 @@ Subcommands: ``cons5`` (every sealed unit's counters as recorded; no TOPAS file 
 ``thin-he`` (case 11 against the TOPAS case 11 only, control ``thinctl-He`` must fail), ``main`` /
 ``heldout`` (the full pre-registered rows; refuse unless every involved unit is valid; ``heldout``
 also needs the committed ``main.json`` with a matching digest), ``report``.  Not a clinical claim.
+
+Campaign 2 (``--campaign 2``, amendment A-8; the campaign-1 commands and records are unchanged and
+refuse once the tree carries the campaign-2 seal): ``cons5`` (-> ``cons5-c2.json``), ``main``
+(cases 1-7 + THIN 11-13 -> ``main-c2.json``), ``heldout`` (8-10 -> ``heldout-c2.json``), ``blind``
+(16-21 -> ``blind-c2.json``).  Every record stores ``campaign`` 2 and the seal note 2 it is bound
+to; the seal manifest must carry the note's ``sealing_head_sha`` (``seal_sha``) and
+``evidence_sha``.  A CONS-5-invalid CASE unit makes its rows "not evaluable"; an invalid CONTROL
+unit makes its row unable to PASS (no comparison is computed with that control).
 """
 
 from __future__ import annotations
@@ -45,12 +53,25 @@ ROOT = HERE.parents[2]
 RESULTS = ROOT / "validation/results/nuclear/v3-009"
 GRADING = RESULTS / "grading"
 SCHEMA = "ionmc-v3009-grading-1"
+SCHEMA_C2 = "ionmc-v3009-grading-c2-1"
+PLAN = ROOT / "validation/plans/v3-009-acceptance.md"
+C1_EVIDENCE_SHA = "ecdd6b854b676e7387a37fe163454b32158b0e99"
+C1_REFUSAL = ("sealed campaign-1 inputs are in history at de0c2a15; "
+              "campaign-1 grading records are frozen")  # fmt: skip
+SEAL_KEYS = ("evidence_sha", "sealing_head_sha", "seal_manifest_commit", "seal_review_id",
+             "seal_review_head", "validation_id")  # fmt: skip
 CASES: dict[int, tuple[str, float]] = {
     1: ("He", 120.0), 2: ("He", 220.0), 3: ("C", 200.0), 4: ("C", 400.0), 5: ("O", 150.0),
     6: ("O", 300.0), 7: ("O", 400.0), 8: ("He", 180.0), 9: ("C", 300.0), 10: ("O", 250.0),
     11: ("He", 220.0), 12: ("C", 400.0), 13: ("O", 400.0),
 }  # fmt: skip
 MAIN_CASES, HELD_CASES, THIN_CASES = (1, 2, 3, 4, 5, 6, 7), (8, 9, 10), (11, 12, 13)
+BLIND_CASES: dict[int, tuple[str, float]] = {
+    16: ("He", 150.0), 17: ("C", 250.0), 18: ("O", 200.0),
+    19: ("He", 150.0), 20: ("C", 250.0), 21: ("O", 200.0),
+}  # fmt: skip
+BLIND_MAIN, BLIND_THIN = (16, 17, 18), (19, 20, 21)
+ALL_CASES: dict[int, tuple[str, float]] = {**CASES, **BLIND_CASES}  # campaign 2 table
 Z_P = {"He": 2, "C": 6, "O": 8}
 TOL_SET = {"He": "calibrated", "C": "calibrated", "O": "uncalibrated"}
 TOL: dict[str, dict[str, float]] = {
@@ -71,9 +92,23 @@ CONTROLS: dict[str, tuple[str, int]] = {
     "tdfulln-C": ("td_full_n", 4), "tdfulln-O": ("td_full_n", 7),
     "thinctl-He": ("thin", 11), "thinctl-C": ("thin", 12), "thinctl-O": ("thin", 13),
 }  # fmt: skip
+# campaign 2: the THIN-PV control = the THIN control unit graded against the report-only THIN-PV
+# reference of the same (ion, energy) at 11-13: name -> (control unit, TOPAS case)
+PV_CONTROLS: dict[str, tuple[str, int]] = {
+    "thinpvctl-He": ("thinctl-He", 11), "thinpvctl-C": ("thinctl-C", 12),
+    "thinpvctl-O": ("thinctl-O", 13),
+}  # fmt: skip
 ROWS = ("td_full_n", "att", "build_z", "dist", "lat_frag")
 ROW_LABEL = {"td_full_n": "TD-FULL-N", "att": "ATT", "build_z": "BUILD-Z", "dist": "DIST",
-             "lat_frag": "LAT-FRAG", "thin": "THIN"}  # fmt: skip
+             "lat_frag": "LAT-FRAG", "thin": "THIN", "thin_pa": "THIN-PA",
+             "thin_pv": "THIN-PV"}  # fmt: skip
+NOT_EVALUABLE = "not evaluable - evidence failed closed (CONS-5)"
+CONTROL_INVALID = "control CONS-5-invalid"
+PV_READING = {
+    "A": "THIN-PV passes while THIN fails: the THIN gap is slow target-rapidity Z = 1",
+    "B": "THIN-PV fails with TOPAS/ionmc above 1 + tol: fast Z = 1 that ionmc does not emit",
+    "C": "intermediate: partial attribution",
+}  # fmt: skip
 SEEN_CLASS = "seen-reference (orchestrator 2026-12-08: TOPAS point values displayed)"
 SEEN_ROWS = frozenset((r, c) for r in ("TD-FULL-N", "ATT") for c in (8, 9, 10))
 NOT_PROVEN = "NOT PROVEN \u2014 control not discriminating"
@@ -131,9 +166,60 @@ def sha(b: bytes) -> str:
     return hashlib.sha256(b).hexdigest()
 
 
-def verify_summaries(results: Path, names: list[str]) -> dict[str, Any]:
+def parse_note2(plan_text: str) -> dict[str, Any]:
+    """The seal note of campaign 2 (the fenced json block with ``seal_manifest_commit`` and
+    ``campaign`` 2; exactly one; exactly ``SEAL_KEYS`` plus ``campaign``)."""
+    found = []
+    for chunk in plan_text.split("```json")[1:]:
+        try:
+            d = json.loads(chunk.split("```", 1)[0])
+        except ValueError:
+            continue
+        if isinstance(d, dict) and "seal_manifest_commit" in d and d.get("campaign", 1) == 2:
+            found.append(d)
+    if len(found) != 1:
+        raise GradeError(f"expected exactly one seal note for campaign 2, found {len(found)}")
+    note = found[0]
+    if set(note) != {*SEAL_KEYS, "campaign"} or any(not isinstance(note[k], str) for k in SEAL_KEYS):
+        raise GradeError("the campaign-2 seal note must carry exactly the string keys "
+                         f"{list(SEAL_KEYS)} and campaign")  # fmt: skip
+    if note["campaign"] != 2 or isinstance(note["campaign"], bool):
+        raise GradeError("the seal note campaign must be 2")
+    out: dict[str, Any] = dict(note)
+    return out
+
+
+def verify_seal_c2(results: Path, note: dict[str, Any]) -> dict[str, Any]:
+    """``seal-manifest.json`` must carry ``seal_sha`` == note2.sealing_head_sha and
+    ``evidence_sha`` == note2.evidence_sha (fail closed)."""
+    man = loads((results / "seal-manifest.json").read_text())
+    if note.get("campaign") != 2:
+        raise GradeError("campaign-2 grading needs seal note 2 (campaign 2)")
+    if man.get("seal_sha") != note["sealing_head_sha"]:
+        raise GradeError("seal-manifest.json seal_sha differs from the sealing head of seal note 2")
+    if man.get("evidence_sha") != note["evidence_sha"]:
+        raise GradeError("seal-manifest.json evidence_sha differs from seal note 2")
+    out: dict[str, Any] = man
+    return out
+
+
+def refuse_if_resealed(results: Path) -> None:
+    """Campaign-1 commands refuse once the tree carries a seal manifest of another evidence SHA
+    (a manifest without ``evidence_sha`` is treated as campaign 1)."""
+    f = results / "seal-manifest.json"
+    if f.is_file():
+        e = loads(f.read_text()).get("evidence_sha")
+        if e is not None and e != C1_EVIDENCE_SHA:
+            raise GradeError(C1_REFUSAL)
+
+
+def verify_summaries(results: Path, names: list[str],
+                     note: dict[str, Any] | None = None) -> dict[str, Any]:  # fmt: skip
     """Digest checks of the sealed summaries against ``seal-manifest.json`` BEFORE any number is
-    read; returns ``{"summaries": {file name: parsed}, "digests": {file name: sha256}}``."""
+    read; returns ``{"summaries": {file name: parsed}, "digests": {file name: sha256}}``.  With
+    ``note`` (campaign 2) the manifest is first bound to seal note 2."""
+    if note is not None:
+        verify_seal_c2(results, note)
     man = loads((results / "seal-manifest.json").read_text())
     out: dict[str, Any] = {"summaries": {}, "digests": {}}
     for nm in names:
@@ -146,20 +232,57 @@ def verify_summaries(results: Path, names: list[str]) -> dict[str, Any]:
     return out
 
 
-def verify_topas(results: Path, cases: list[int]) -> dict[str, Any]:
-    """The TOPAS case records, bound to ``topas/index.json`` (run ids of the four parts)."""
-    index = loads((results / "topas/index.json").read_text())
+def topas_dir(case: int) -> str:
+    return "topas-c2" if case in BLIND_CASES else "topas"
+
+
+def verify_topas(results: Path, cases: list[int],
+                 note: dict[str, Any] | None = None) -> dict[str, Any]:  # fmt: skip
+    """The TOPAS case records, bound to ``topas/index.json`` (run ids of the four parts); the
+    blind cases 16-21 come from ``topas-c2/`` bound to ``topas-c2/index.json``, which must carry
+    ``campaign`` 2 and ``seal`` == seal note 2 (``note`` is then required)."""
     out: dict[str, Any] = {"topas": {}, "digests": {}}
+    indexes: dict[str, Any] = {}
+    for sub in sorted({topas_dir(c) for c in cases}):
+        index = loads((results / sub / "index.json").read_text())
+        if sub == "topas-c2" and (note is None or index.get("campaign") != 2
+                                  or index.get("seal") != note):  # fmt: skip
+            raise GradeError("topas-c2/index.json is not bound to seal note 2")
+        indexes[sub] = index
+        out["digests"][f"{sub}/index.json"] = sha((results / sub / "index.json").read_bytes())
     for c in cases:
-        raw = (results / f"topas/case-{c}.json").read_bytes()
+        sub = topas_dir(c)
+        raw = (results / f"{sub}/case-{c}.json").read_bytes()
         rec = loads(raw.decode())
-        ids = [r["run_id"] for r in sorted(index["runs"], key=lambda r: r["part"]) if r["case"] == c]
+        runs = sorted(indexes[sub]["runs"], key=lambda r: r["part"])
+        ids = [r["run_id"] for r in runs if r["case"] == c]
         if rec.get("case") != c or rec.get("run_ids") != ids or len(ids) != 4:
-            raise GradeError(f"topas/case-{c}.json: run ids differ from topas/index.json")
+            raise GradeError(f"{sub}/case-{c}.json: run ids differ from {sub}/index.json")
         out["topas"][c] = rec
-        out["digests"][f"topas/case-{c}.json"] = sha(raw)
-    out["digests"]["topas/index.json"] = sha((results / "topas/index.json").read_bytes())
+        out["digests"][f"{sub}/case-{c}.json"] = sha(raw)
     return out
+
+
+def load_report_only(results: Path, cases: tuple[int, ...],
+                     note: dict[str, Any]) -> tuple[dict[int, Any], dict[str, str]]:  # fmt: skip
+    """The report-only THIN-PA / THIN-PV references ``topas-c2/report-only/case-<n>.json`` (11-13)
+    that exist; they must name their case; returns ``({case: record}, {path: sha256})``."""
+    recs: dict[int, Any] = {}
+    dig: dict[str, str] = {}
+    for c in cases:
+        f = results / f"topas-c2/report-only/case-{c}.json"
+        if not f.is_file():
+            continue
+        raw = f.read_bytes()
+        rec = loads(raw.decode())
+        if rec.get("case") != c or not isinstance(rec.get("point"), dict):
+            raise GradeError(f"topas-c2/report-only/case-{c}.json: not a record of case {c}")
+        for k in ("campaign", "seal"):  # bound to note 2 whenever the record carries a binding
+            if k in rec and rec[k] != (2 if k == "campaign" else note):
+                raise GradeError(f"topas-c2/report-only/case-{c}.json: {k} differs from seal note 2")
+        recs[c] = rec
+        dig[f"topas-c2/report-only/case-{c}.json"] = sha(raw)
+    return recs, dig
 
 
 def _count(c: dict[str, Any], k: str, what: str) -> int | None:
@@ -375,7 +498,8 @@ def lat_frag(s: dict[str, Any], t: dict[str, Any]) -> dict[str, Any]:
     return {"points": pts, "pass": (all(p["pass"] for p in g) if g else None)}
 
 
-def thin(s: dict[str, Any], t: dict[str, Any], z_p: int, tols: dict[str, float]) -> dict[str, Any]:
+def thin(s: dict[str, Any], t: dict[str, Any], z_p: int, tols: dict[str, float],
+         key: str = "thin_partial") -> dict[str, Any]:  # fmt: skip
     fl = s["fluence_per_z_2mm"]
     ent = sum(fl[str(z_p)][:3]) / 3.0
     pts = []
@@ -383,11 +507,53 @@ def thin(s: dict[str, Any], t: dict[str, Any], z_p: int, tols: dict[str, float])
         if z < 1:  # He: Z_P - 2 = 0 is not scored
             continue
         v_i = fl[str(z)][-1] / ent if ent > 0.0 else None
-        v_t = t["point"]["thin_partial"].get(f"z{z}")
+        v_t = t["point"][key].get(f"z{z}")
         r = rel(v_i, v_t)
         pts.append(_pt(z=z, ionmc=v_i, topas=v_t, rel=r, tol=tols["thin"],
                        **{"pass": r is not None and r <= tols["thin"]}))  # fmt: skip
     return {"points": pts, "pass": all(p["pass"] for p in pts)}
+
+
+def thin_pa(s: dict[str, Any], t: dict[str, Any], z_p: int, tols: dict[str, float]) -> dict[str, Any]:
+    """THIN-PA: the ionmc side as THIN, the TOPAS side ``thin_partial_pa``; THIN tolerances, strict
+    rule.  ``pa_equals_thin_max_rel`` = max |PA / THIN - 1| over the TOPAS partials (diagnostic:
+    the ancestor filter is expected to equal THIN)."""
+    res = thin(s, t, z_p, tols, "thin_partial_pa")
+    th, pa = t["point"].get("thin_partial") or {}, t["point"]["thin_partial_pa"]
+    diffs = [rel(pa.get(k), th.get(k)) for k in sorted(pa)]
+    known = [d for d in diffs if d is not None]
+    res["pa_equals_thin_max_rel"] = max(known) if known else None
+    return res
+
+
+def thin_pv(s: dict[str, Any], t: dict[str, Any], z_p: int, tols: dict[str, float]) -> dict[str, Any]:
+    """THIN-PV: the ionmc side as THIN, the TOPAS side ``thin_partial_pv`` (projectile-velocity
+    particles only); THIN tolerances, strict multi-point rule.  Reports per point TOPAS / ionmc and
+    the TOPAS fraction removed from THIN, ``pv_removed_fraction`` = (THIN - THIN-PV) / THIN."""
+    res = thin(s, t, z_p, tols, "thin_partial_pv")
+    th = t["point"].get("thin_partial") or {}
+    removed: dict[str, Any] = {}
+    for p in res["points"]:
+        p["topas_over_ionmc"] = (p["topas"] / p["ionmc"]
+                                 if p["topas"] is not None and p["ionmc"] not in (None, 0.0)
+                                 else None)  # fmt: skip
+        v, u = th.get(f"z{p['z']}"), p["topas"]
+        removed[f"z{p['z']}"] = (v - u) / v if v and u is not None else None
+    res["pv_removed_fraction"] = removed
+    return res
+
+
+def pv_reading(thin_res: dict[str, Any], pv_res: dict[str, Any], tol: float) -> str:
+    """Pre-registered reading (A-7 item 7): A if THIN-PV passes and THIN fails; B if THIN-PV fails
+    with TOPAS / ionmc above 1 + tol; C otherwise."""
+    if pv_res["pass"] and not thin_res["pass"]:
+        return "A"
+    if not pv_res["pass"] and any(
+        (not p["pass"]) and p["topas_over_ionmc"] is not None and p["topas_over_ionmc"] > 1.0 + tol
+        for p in pv_res["points"]
+    ):
+        return "B"
+    return "C"
 
 
 def sr1(s: dict[str, Any]) -> dict[str, Any]:
@@ -412,14 +578,35 @@ def evidence_class(row: str, case: int) -> str:
     return SEEN_CLASS if (ROW_LABEL[row], case) in SEEN_ROWS else "blind"
 
 
-def grade_case(c: int, s: dict[str, Any], t: dict[str, Any]) -> dict[str, Any]:
-    ion, e = CASES[c]
+def report_only_row(s: dict[str, Any], ro: dict[str, Any] | None, z_p: int,
+                    tols: dict[str, float], key: str) -> dict[str, Any]:  # fmt: skip
+    """THIN-PA / THIN-PV at the campaign-1 THIN cases 11-13: report-only, never a verdict."""
+    if ro is None or key not in ro["point"]:
+        return {"available": False, "note": "not available"}
+    fn = thin_pa if key == "thin_partial_pa" else thin_pv
+    return {"available": True, "report_only": True, **fn(s, ro, z_p, tols)}
+
+
+def grade_case(c: int, s: dict[str, Any], t: dict[str, Any], *, c2: bool = False,
+               ro: dict[str, Any] | None = None) -> dict[str, Any]:  # fmt: skip
+    ion, e = ALL_CASES[c]
     tols = TOL[TOL_SET[ion]]
     out: dict[str, Any] = {"case": c, "ion": ion, "e_per_u": e, "tolerance_set": TOL_SET[ion],
                            "r80_t_mm": t["point"].get("r80_t_mm"), "sr1": sr1(s)}  # fmt: skip
+    if c in BLIND_THIN:
+        out["thin"] = thin(s, t, Z_P[ion], tols)
+        out["thin_pa"] = thin_pa(s, t, Z_P[ion], tols)
+        out["thin_pv"] = thin_pv(s, t, Z_P[ion], tols)
+        out["thin_pv"]["reading"] = pv_reading(out["thin"], out["thin_pv"], tols["thin"])
+        out["thin_pv"]["reading_text"] = PV_READING[out["thin_pv"]["reading"]]
+        out["evidence_class"] = {r: evidence_class(r, c) for r in ("thin", "thin_pa", "thin_pv")}
+        return out
     if c in THIN_CASES:
         out["thin"] = thin(s, t, Z_P[ion], tols)
         out["evidence_class"] = {"thin": evidence_class("thin", c)}
+        if c2:
+            out["thin_pa_report"] = report_only_row(s, ro, Z_P[ion], tols, "thin_partial_pa")
+            out["thin_pv_report"] = report_only_row(s, ro, Z_P[ion], tols, "thin_partial_pv")
         return out
     out["evidence_class"] = {r: evidence_class(r, c) for r in ROWS}
     flag = out["sr1"]["approximation_dominant"]
@@ -434,7 +621,7 @@ def grade_case(c: int, s: dict[str, Any], t: dict[str, Any]) -> dict[str, Any]:
 def grade_control(name: str, s: dict[str, Any], t: dict[str, Any]) -> dict[str, Any]:
     """A control must FAIL its row; ``failed`` False is a flag (ATT: STOP, LAT: row becomes report)."""
     row, c = CONTROLS[name]
-    ion = CASES[c][0]
+    ion = ALL_CASES[c][0]
     tols = TOL[TOL_SET[ion]]
     if row == "td_full_n":
         td, d = td_full_n(s, t), dist(s, t, tols)
@@ -458,6 +645,16 @@ def grade_control(name: str, s: dict[str, Any], t: dict[str, Any]) -> dict[str, 
     return {"control": name, "row": row, "topas_case": c, "failed": bool(failed), "result": res}
 
 
+def grade_control_pv(name: str, s: dict[str, Any], ro: dict[str, Any]) -> dict[str, Any]:
+    """The THIN-PV control: the ``thinctl-*`` unit against the report-only THIN-PV reference of the
+    same (ion, energy); must FAIL at the THIN tolerance."""
+    _unit, c = PV_CONTROLS[name]
+    ion = CASES[c][0]
+    res = thin(s, ro, Z_P[ion], TOL[TOL_SET[ion]], "thin_partial_pv")
+    return {"control": name, "row": "thin_pv", "topas_case": c, "failed": not res["pass"],
+            "result": res}  # fmt: skip
+
+
 def row_control_ok(controls: dict[str, dict[str, Any]]) -> dict[str, bool]:
     """Per row: True iff EVERY negative control of the row failed (the row is discriminating)."""
     ok: dict[str, bool] = {}
@@ -466,8 +663,8 @@ def row_control_ok(controls: dict[str, dict[str, Any]]) -> dict[str, bool]:
     return ok
 
 
-def aggregate(cases: dict[int, dict[str, Any]], ctl_ok: dict[str, bool],
-              nonfail: list[str]) -> dict[str, Any]:  # fmt: skip
+def aggregate(cases: dict[int, dict[str, Any]], ctl_ok: dict[str, bool], nonfail: list[str],
+              *, c2: bool = False, invalid_controls: list[str] | None = None) -> dict[str, Any]:  # fmt: skip
     """Row verdicts per ion over the graded cases.  A gating row never PASSES unless its negative
     control FAILED: ATT -> NOT PROVEN + STOP flag, LAT-FRAG -> report-only, every other row ->
     NOT PROVEN (a FAIL stays FAIL; point differences stay recorded)."""
@@ -475,8 +672,9 @@ def aggregate(cases: dict[int, dict[str, Any]], ctl_ok: dict[str, bool],
              for _ in [0] if ctl_ok.get("att") is False]  # fmt: skip
     lat_report = ctl_ok.get("lat_frag") is False
     rows: dict[str, Any] = {}
-    for row in (*ROWS, "thin"):
-        if row not in ctl_ok and any(row in g for g in cases.values()):
+    for row in (*ROWS, "thin", *(("thin_pa", "thin_pv") if c2 else ())):
+        if row not in ctl_ok and any(row in g or row in g.get("rows_affected", ())
+                                     for g in cases.values()):  # fmt: skip
             raise GradeError(f"no negative-control outcome for row {ROW_LABEL[row]}")
         for ion in ("He", "C", "O"):
             res = {c: g[row]["pass"] for c, g in sorted(cases.items())
@@ -484,19 +682,29 @@ def aggregate(cases: dict[int, dict[str, Any]], ctl_ok: dict[str, bool],
             if row == "att":
                 res = {c: v for c, v in res.items() if cases[c]["att"]["gating"]}
             res = {c: v for c, v in res.items() if v is not None}
-            if not res:
+            ne = [c for c, g in sorted(cases.items())
+                  if g["ion"] == ion and row in g.get("rows_affected", ())]  # fmt: skip
+            if not res and not ne:
                 continue
             v = "PASS" if all(res.values()) else "FAIL"
-            if v == "PASS" and not ctl_ok[row]:
+            if v == "PASS" and ne:
+                v = NOT_EVALUABLE
+            elif v == "PASS" and not ctl_ok[row]:
                 v = "report" if row == "lat_frag" else NOT_PROVEN
             klass = {c: cases[c]["evidence_class"][row] for c in res}
-            rows.setdefault(row, {})[ion] = {"cases": res, "verdict": v, "evidence_class": klass,
-                                             "counts_as_blind_evidence": all(k == "blind" for k in klass.values())}  # fmt: skip
+            entry = {"cases": res, "verdict": v, "evidence_class": klass,
+                     "counts_as_blind_evidence": all(k == "blind" for k in klass.values()) and not ne}  # fmt: skip
+            if ne:
+                entry["not_evaluable_cases"] = ne
+            rows.setdefault(row, {})[ion] = entry
     ledger = sorted({(g["ion"], g["e_per_u"]) for g in cases.values()
-                     if g["sr1"]["approximation_dominant"]})  # fmt: skip
-    return {"rows": rows, "stop_flags": stops, "controls_not_failing": nonfail,
-            "row_control_ok": ctl_ok, "lat_frag_becomes_report": lat_report,
-            "ledger_downgrade_theory_only_distal_fragment_field": [list(x) for x in ledger]}  # fmt: skip
+                     if "sr1" in g and g["sr1"]["approximation_dominant"]})  # fmt: skip
+    agg = {"rows": rows, "stop_flags": stops, "controls_not_failing": nonfail,
+           "row_control_ok": ctl_ok, "lat_frag_becomes_report": lat_report,
+           "ledger_downgrade_theory_only_distal_fragment_field": [list(x) for x in ledger]}  # fmt: skip
+    if invalid_controls is not None:
+        agg["controls_cons5_invalid"] = invalid_controls
+    return agg
 
 
 def with_digest(rec: dict[str, Any]) -> dict[str, Any]:
@@ -528,6 +736,121 @@ def grade(results: Path, which: str, main_rec: dict[str, Any] | None = None) -> 
                            "cases": {str(c): g for c, g in graded.items()}, "controls": ctl,
                            **aggregate(graded, ctl_ok, nonfail), "cons5": cons5(units)}  # fmt: skip
     out: dict[str, Any] = loads(dumps(rec))  # the JSON form (string keys, null for undefined)
+    return out
+
+
+def _need_note(note: dict[str, Any] | None) -> dict[str, Any]:
+    if note is None or note.get("campaign") != 2:
+        raise GradeError("campaign-2 grading needs seal note 2 (campaign 2)")
+    return note
+
+
+def not_evaluable_case(c: int, st: dict[str, Any]) -> dict[str, Any]:
+    """A case whose unit is out of the CONS-5 bounds: every row at it is not evaluable and no
+    comparison is computed (rule (8) of 2026-12-08)."""
+    ion, e = ALL_CASES[c]
+    rows = (("thin", "thin_pa", "thin_pv") if c in BLIND_THIN else
+            ("thin",) if c in THIN_CASES else ROWS)  # fmt: skip
+    return {"case": c, "ion": ion, "e_per_u": e, "tolerance_set": TOL_SET[ion],
+            "not_evaluable": NOT_EVALUABLE, "violations": st["violations"],
+            "rows_affected": list(rows),
+            "evidence_class": {r: evidence_class(r, c) for r in rows}}  # fmt: skip
+
+
+def invalid_control(name: str, row: str, case: int) -> dict[str, Any]:
+    """A CONS-5-invalid control unit: no comparison; the row it controls cannot PASS."""
+    return {"control": name, "row": row, "topas_case": case, "failed": False,
+            "invalid": CONTROL_INVALID, "result": None}  # fmt: skip
+
+
+def controls_c2(results: Path, note: dict[str, Any]) -> tuple[dict[str, Any], dict[str, str],
+                                                              dict[str, Any]]:  # fmt: skip
+    """The campaign-2 control outcomes (the 14 controls and the 3 THIN-PV controls) recomputed from
+    the tree: ``(controls, input digests, control unit summaries)``.  A CONS-5-invalid control
+    unit gives ``invalid`` and no comparison; a missing report-only THIN-PV reference is recorded
+    as not available (the control then cannot discriminate)."""
+    sv = verify_summaries(results, [f"summary-{n}.json" for n in sorted(CONTROLS)], note)
+    units = {n: sv["summaries"][f"summary-{n}.json"] for n in sorted(CONTROLS)}
+    valid = {n: unit_status(s, n)["within_bounds"] is not False for n, s in units.items()}
+    tv = verify_topas(results, sorted({c for _r, c in CONTROLS.values()}), note)
+    ro, rod = load_report_only(results, THIN_CASES, note)
+    ctl: dict[str, Any] = {}
+    for n in sorted(CONTROLS):
+        row, c = CONTROLS[n]
+        ctl[n] = (grade_control(n, units[n], tv["topas"][c]) if valid[n]
+                  else invalid_control(n, row, c))  # fmt: skip
+    for n, (unit, c) in sorted(PV_CONTROLS.items()):
+        if not valid[unit]:
+            ctl[n] = invalid_control(n, "thin_pv", c)
+        elif c not in ro or "thin_partial_pv" not in ro[c]["point"]:
+            ctl[n] = {"control": n, "row": "thin_pv", "topas_case": c, "failed": False,
+                      "available": False, "result": None}  # fmt: skip
+        else:
+            ctl[n] = grade_control_pv(n, units[unit], ro[c])
+    return ctl, {**sv["digests"], **tv["digests"], **rod}, units
+
+
+def bound_main_controls_c2(results: Path, main_rec: dict[str, Any] | None, main_name: str,
+                           note: dict[str, Any]) -> dict[str, Any]:  # fmt: skip
+    """As ``bound_main_controls`` for campaign 2: the committed ``main-c2.json`` must be bound to
+    seal note 2 and record every control with the input digests of the current tree; the outcomes
+    are RECOMPUTED (never copied) and must equal the recorded ones."""
+    recorded = (main_rec or {}).get("controls")
+    want = sorted([*CONTROLS, *PV_CONTROLS])
+    if not isinstance(recorded, dict) or sorted(recorded) != want:
+        raise GradeError(f"grading needs the control outcomes recorded in {main_name}")
+    assert main_rec is not None
+    if main_rec.get("campaign") != 2 or main_rec.get("seal") != note:
+        raise GradeError(f"{main_name} is not bound to seal note 2")
+    fresh, digs, _units = controls_c2(results, note)
+    dig = main_rec.get("input_digests", {})
+    for k, v in digs.items():
+        if dig.get(k) != v:
+            raise GradeError(f"{main_name} is stale: recorded digest of {k} differs from the tree")
+    for k in dig:
+        if k.startswith("topas-c2/report-only/") and k not in digs:
+            raise GradeError(f"{main_name} is stale: recorded {k} is missing from the tree")
+    if loads(dumps(fresh)) != recorded:
+        raise GradeError(f"recomputed control outcomes differ from those recorded in {main_name}")
+    out: dict[str, Any] = loads(dumps(fresh))
+    return out
+
+
+C2_SETS = {"main": (*MAIN_CASES, *THIN_CASES), "heldout": HELD_CASES,
+           "blind": (*BLIND_MAIN, *BLIND_THIN)}  # fmt: skip
+
+
+def grade_c2(results: Path, which: str, note: dict[str, Any],
+             main_rec: dict[str, Any] | None = None) -> dict[str, Any]:  # fmt: skip
+    """Campaign-2 grading of ``main`` / ``heldout`` / ``blind`` (see the module docstring)."""
+    note = _need_note(note)
+    cases = list(C2_SETS[which])
+    sv = verify_summaries(results, [f"summary-case{c}.json" for c in cases], note)
+    sm = {c: sv["summaries"][f"summary-case{c}.json"] for c in cases}
+    st = {c: unit_status(s, f"case{c}") for c, s in sm.items()}  # BEFORE any comparison
+    tv = verify_topas(results, cases, note)
+    ro, rod = load_report_only(results, THIN_CASES, note) if which == "main" else ({}, {})
+    graded = {c: (not_evaluable_case(c, st[c]) if st[c]["within_bounds"] is False else
+                  grade_case(c, sm[c], tv["topas"][c], c2=True, ro=ro.get(c)))
+              for c in cases}  # fmt: skip
+    units = {f"case{c}": s for c, s in sm.items()}
+    digests = {**sv["digests"], **tv["digests"], **rod}
+    if which == "main":
+        ctl, cdig, cunits = controls_c2(results, note)
+        digests.update(cdig)
+        units.update(cunits)
+    else:
+        ctl = bound_main_controls_c2(results, main_rec, "main-c2.json", note)
+    ctl_ok = row_control_ok(ctl)
+    ctl_ok["thin_pa"] = ctl_ok["thin"]  # THIN-PA inherits the THIN control
+    nonfail = sorted(k for k, v in ctl.items() if not v["failed"])
+    invalid = sorted(k for k, v in ctl.items() if v.get("invalid"))
+    rec: dict[str, Any] = {"schema": SCHEMA_C2, "campaign": 2, "seal": note, "set": which,
+                           "input_digests": digests, "cases": {str(c): g for c, g in graded.items()},
+                           "controls": ctl, **aggregate(graded, ctl_ok, nonfail, c2=True,
+                                                        invalid_controls=invalid),
+                           "cons5": cons5(units)}  # fmt: skip
+    out: dict[str, Any] = loads(dumps(rec))
     return out
 
 
@@ -580,13 +903,39 @@ def bound_main_controls(results: Path, main_rec: dict[str, Any] | None) -> dict[
     return out
 
 
-def run_main(results: Path = RESULTS, out: Path = GRADING) -> dict[str, Any]:
+def run_main(results: Path = RESULTS, out: Path = GRADING, campaign: int = 1,
+             note: dict[str, Any] | None = None) -> dict[str, Any]:  # fmt: skip
+    if campaign == 2:
+        rec = with_digest(grade_c2(results, "main", _need_note(note)))
+        write_once(out / "main-c2.json", dumps(rec))
+        return rec
+    refuse_if_resealed(results)
     rec = with_digest(grade(results, "main"))
     write_once(out / "main.json", dumps(rec))
     return rec
 
 
-def run_heldout(results: Path = RESULTS, out: Path = GRADING) -> dict[str, Any]:
+def run_c2_dependent(results: Path, out: Path, which: str,
+                     note: dict[str, Any] | None) -> dict[str, Any]:  # fmt: skip
+    """``heldout`` / ``blind`` of campaign 2: need the committed, digest-verified ``main-c2.json``
+    (bound to seal note 2; its control outcomes are recomputed from the tree)."""
+    note = _need_note(note)
+    if not (out / "main-c2.json").is_file():
+        raise GradeError(f"{which} grading needs the committed main-c2.json first")
+    main = load_record(out / "main-c2.json")
+    rec = grade_c2(results, which, note, main)
+    rec["controls"] = {"see": "main-c2.json", "main_digest": main["digest"]}
+    rec["main_digest"] = main["digest"]
+    rec = with_digest(rec)
+    write_once(out / f"{which}-c2.json", dumps(rec))
+    return rec
+
+
+def run_heldout(results: Path = RESULTS, out: Path = GRADING, campaign: int = 1,
+                note: dict[str, Any] | None = None) -> dict[str, Any]:  # fmt: skip
+    if campaign == 2:
+        return run_c2_dependent(results, out, "heldout", note)
+    refuse_if_resealed(results)
     if not (out / "main.json").is_file():
         raise GradeError("held-out grading needs the committed main.json first")
     main = load_record(out / "main.json")
@@ -598,11 +947,22 @@ def run_heldout(results: Path = RESULTS, out: Path = GRADING) -> dict[str, Any]:
     return rec
 
 
-def run_cons5(results: Path = RESULTS, out: Path = GRADING) -> dict[str, Any]:
+def run_blind(results: Path = RESULTS, out: Path = GRADING,
+              note: dict[str, Any] | None = None) -> dict[str, Any]:  # fmt: skip
+    """Campaign-2 blind cases 16-21 (needs main-c2.json and ``topas-c2/`` bound to seal note 2)."""
+    return run_c2_dependent(results, out, "blind", note)
+
+
+def run_cons5(results: Path = RESULTS, out: Path = GRADING, campaign: int = 1,
+              note: dict[str, Any] | None = None) -> dict[str, Any]:  # fmt: skip
     """CONS-5 of every sealed unit as recorded against its own bounds (reads no TOPAS file)."""
+    if campaign == 1:
+        refuse_if_resealed(results)
+    else:
+        note = _need_note(note)
     man = loads((results / "seal-manifest.json").read_text())
     names = sorted(k[len("summary/"):] for k in man["digests"] if k.startswith("summary/summary-"))
-    sv = verify_summaries(results, names)
+    sv = verify_summaries(results, names, note if campaign == 2 else None)
     units: dict[str, Any] = {}
     nocounters: list[str] = []
     maxima: dict[str, Any] = {}
@@ -629,19 +989,24 @@ def run_cons5(results: Path = RESULTS, out: Path = GRADING) -> dict[str, Any]:
             if v is not None and (k not in maxima or v > maxima[k]["value"]):
                 maxima[k] = {"value": v, "unit": u, "bound": FROZEN_BOUNDS.get(k)}
     bad = sorted(u for u, v in units.items() if v["within_bounds"] is False)
-    rec = with_digest({"schema": SCHEMA, "set": "cons5", "input_digests": sv["digests"],
-                       "frozen_bounds": FROZEN_STORED_BOUNDS, "units": units,
-                       "units_without_counters_nuclear_off": nocounters,
-                       "n_units": len(units) + len(nocounters), "n_units_violating": len(bad),
-                       "units_violating": bad, "max_fraction_by_counter": maxima,
-                       "verdict": "FAIL" if bad else "PASS"})  # fmt: skip
+    body: dict[str, Any] = {
+        "schema": SCHEMA, "set": "cons5", "input_digests": sv["digests"],
+        "frozen_bounds": FROZEN_STORED_BOUNDS, "units": units,
+        "units_without_counters_nuclear_off": nocounters,
+        "n_units": len(units) + len(nocounters), "n_units_violating": len(bad),
+        "units_violating": bad, "max_fraction_by_counter": maxima,
+        "verdict": "FAIL" if bad else "PASS"}  # fmt: skip
+    if campaign == 2:
+        body = {**body, "schema": SCHEMA_C2, "campaign": 2, "seal": note}
+    rec = with_digest(body)
     final: dict[str, Any] = loads(dumps(rec))
-    write_once(out / "cons5.json", dumps(final))
+    write_once(out / ("cons5-c2.json" if campaign == 2 else "cons5.json"), dumps(final))
     return final
 
 
 def run_thin_he(results: Path = RESULTS, out: Path = GRADING) -> dict[str, Any]:
     """THIN-He: case 11 against TOPAS case 11 (z1 only, calibrated 35 %); ``thinctl-He`` must fail."""
+    refuse_if_resealed(results)
     sv = verify_summaries(results, ["summary-case11.json", "summary-thinctl-He.json"])
     s, ctl = sv["summaries"]["summary-case11.json"], sv["summaries"]["summary-thinctl-He.json"]
     gate_units({"case11": s, "thinctl-He": ctl})  # BEFORE any comparison
@@ -717,24 +1082,65 @@ def report(out: Path = GRADING) -> str:
                                  f"{_fmt(p.get('rel', p.get('abs_diff')))} | "
                                  f"{_fmt(p.get('tol', p.get('rel_tol')))} | {p['pass']} |")  # fmt: skip
             lines.append("")
+    lines += _report_c2(out)
     return "\n".join(lines) + "\n"
+
+
+def _report_c2(out: Path) -> list[str]:
+    """Campaign-2 records: counts and verdicts only (no TOPAS point value is ever printed)."""
+    lines: list[str] = []
+    if (out / "cons5-c2.json").is_file():
+        c5 = load_record(out / "cons5-c2.json")
+        lines += [f"## CONS-5 campaign 2 (digest {c5['digest'][:12]}): {c5['verdict']}", "",
+                  f"{c5['n_units_violating']} of {len(c5['units'])} units with counters violate the "
+                  f"bounds; without counters: {c5['units_without_counters_nuclear_off']}", ""]  # fmt: skip
+    for nm in ("main-c2", "heldout-c2", "blind-c2"):
+        if not (out / f"{nm}.json").is_file():
+            continue
+        rec = load_record(out / f"{nm}.json")
+        lines += [f"## {nm} (digest {rec['digest'][:12]}): {len(rec['cases'])} cases, "
+                  f"{len(rec['controls'])} controls", "",
+                  "| row | ion | verdict | cases | evidence class |", "|---|---|---|---|---|"]  # fmt: skip
+        for row, ions in rec["rows"].items():
+            for ion, v in ions.items():
+                klass = "blind" if v["counts_as_blind_evidence"] else "SEEN-REFERENCE (not blind evidence)"
+                lines.append(f"| {row} | {ion} | {v['verdict']} | {v['cases']} | {klass} |")
+        lines += ["", f"CONS-5: {rec['cons5']['verdict']}; stop flags: {rec['stop_flags']}; "
+                  f"invalid controls: {rec.get('controls_cons5_invalid')}", ""]  # fmt: skip
+        for c, g in rec["cases"].items():
+            if "thin_pv" in g:
+                lines.append(f"- case {c} THIN-PV reading {g['thin_pv']['reading']}")
+            if "not_evaluable" in g:
+                lines.append(f"- case {c}: {g['not_evaluable']}")
+        lines.append("")
+    return lines
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("cmd", choices=("cons5", "thin-he", "main", "heldout", "report"))
+    ap.add_argument("cmd", choices=("cons5", "thin-he", "main", "heldout", "blind", "report"))
     ap.add_argument("--results", type=Path, default=RESULTS)
     ap.add_argument("--out", type=Path, default=GRADING)
+    ap.add_argument("--campaign", type=int, choices=(1, 2), default=1)
+    ap.add_argument("--plan", type=Path, default=PLAN, help="plan with the campaign-2 seal note")
     a = ap.parse_args(argv)
     try:
+        c2 = a.campaign == 2 and a.cmd != "report"
+        if a.cmd == "blind" and a.campaign != 2:
+            raise GradeError("blind grading exists only for --campaign 2")
+        if a.cmd == "thin-he" and a.campaign == 2:
+            raise GradeError("thin-he is a campaign-1 command")
+        note = parse_note2(a.plan.read_text()) if c2 else None
         if a.cmd == "cons5":
-            run_cons5(a.results, a.out)
+            run_cons5(a.results, a.out, a.campaign, note)
         elif a.cmd == "thin-he":
             run_thin_he(a.results, a.out)
         elif a.cmd == "main":
-            run_main(a.results, a.out)
+            run_main(a.results, a.out, a.campaign, note)
         elif a.cmd == "heldout":
-            run_heldout(a.results, a.out)
+            run_heldout(a.results, a.out, a.campaign, note)
+        elif a.cmd == "blind":
+            run_blind(a.results, a.out, note)
         else:
             write_text = report(a.out)
             (a.out / "report.md").write_text(write_text)

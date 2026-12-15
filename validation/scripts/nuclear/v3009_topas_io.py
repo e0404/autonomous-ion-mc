@@ -55,6 +55,7 @@ LAT_FRACTIONS = (0.5, 0.95)
 LAT_Z = (1, 2)
 K_PARTS = 4
 MANIFEST_SCHEMA = "ionmc-v3009-topas-frozen-bundles-1"
+MANIFEST_SCHEMA_C2 = "ionmc-v3009-topas-frozen-bundles-c2-1"
 
 
 class TopasIoError(ValueError):
@@ -62,9 +63,12 @@ class TopasIoError(ValueError):
 
 
 # ----------------------------------------------------------------------------- bundle binding
-def read_bundle(bundle_dir: Path, manifest: dict[str, Any] | None = None) -> dict[str, Any]:
-    """The bundle's case.json; with ``manifest`` (the frozen bundle manifest) the sha256 of
-    case.json and input.txt must equal the frozen entry."""
+def read_bundle(
+    bundle_dir: Path, manifest: dict[str, Any] | None = None, schema: str = MANIFEST_SCHEMA
+) -> dict[str, Any]:
+    """The bundle's case.json; with ``manifest`` (the frozen bundle manifest of ``schema``: the
+    campaign-1 or the campaign-2 one) the sha256 of case.json and input.txt must equal the frozen
+    entry."""
     bundle_dir = Path(bundle_dir)
     try:
         raw = (bundle_dir / "case.json").read_bytes()
@@ -72,7 +76,7 @@ def read_bundle(bundle_dir: Path, manifest: dict[str, Any] | None = None) -> dic
     except OSError as exc:
         raise TopasIoError(f"{bundle_dir}: bundle file missing ({exc})") from exc
     if manifest is not None:
-        if manifest.get("schema") != MANIFEST_SCHEMA:
+        if manifest.get("schema") != schema:
             raise TopasIoError("frozen bundle manifest has the wrong schema")
         ent = manifest.get("bundles", {}).get(bundle_dir.name)
         if ent is None:
@@ -188,9 +192,19 @@ def read_lateral(bin_path: Path, nz: int, histories: int, scorer: str) -> Scored
 
 
 # ----------------------------------------------------------------------------- one part
-def part_curves(outputs: Path, case: dict[str, Any], z_p: int, thin: bool) -> dict[str, Any]:
+def part_curves(
+    outputs: Path, case: dict[str, Any], z_p: int, thin: bool, pa: bool = False, pv: bool = False
+) -> dict[str, Any]:
     """Per-primary curves of one part from the TOPAS output directory ``outputs`` (every file of
-    ``case['expected_outputs']`` must exist)."""
+    ``case['expected_outputs']`` must exist).
+
+    Campaign-2 THIN bundles (A-7(iv)): ``pa`` also reads the THIN-PA fluences ``FluPAZ{z}``
+    (``flu_pa_z{z}.csv``, z = Z_P - 1, Z_P - 2 >= 1) into ``cur['flu_pa'][z]``; ``pv`` reads the
+    THIN-PV fluences into ``cur['flu_pv'][z]``: for z = 1 the SUM of ``FluPV1p``, ``FluPV1d``,
+    ``FluPV1t`` (``flu_pv_z1p/d/t.csv``), for z >= 3 ``FluPV{z}`` (``flu_pv_z{z}.csv``).  Scorer
+    name, quantity, unit, component, bins (10 planes) and bin widths are validated like FluZ."""
+    if (pa or pv) and not thin:
+        raise TopasIoError(f"{outputs}: THIN-PA / THIN-PV scorers exist only on THIN bundles")
     outputs = Path(outputs)
     missing = [f for f in case["expected_outputs"] if not (outputs / f).is_file()]
     if missing:
@@ -208,6 +222,28 @@ def part_curves(outputs: Path, case: dict[str, Any], z_p: int, thin: bool) -> di
     widths = {f.widths_mm for f in flu} | {prim.widths_mm}
     if len(widths) != 1 or len({f.widths_mm for f in lat}) != 1:
         raise TopasIoError(f"{outputs}: scorers of one kind disagree on their bin widths")
+    if pa or pv:
+        zs = [z for z in (z_p - 1, z_p - 2) if z >= 1]
+        extra_w: set[tuple[float, float, float]] = set()
+        if pa:
+            out["flu_pa"] = {}
+            for z in zs:
+                f = read_fluence_curve(outputs / f"flu_pa_z{z}.csv", nz_flu, n, f"FluPAZ{z}")
+                out["flu_pa"][z] = f.values
+                extra_w.add(f.widths_mm)
+        if pv:
+            out["flu_pv"] = {}
+            for z in zs:
+                names = (
+                    [(f"FluPV1{t}", f"flu_pv_z1{t}.csv") for t in "pdt"]
+                    if z == 1
+                    else [(f"FluPV{z}", f"flu_pv_z{z}.csv")]
+                )
+                parts = [read_fluence_curve(outputs / fn, nz_flu, n, nm) for nm, fn in names]
+                out["flu_pv"][z] = np.sum([f.values for f in parts], axis=0)
+                extra_w |= {f.widths_mm for f in parts}
+        if extra_w - widths:
+            raise TopasIoError(f"{outputs}: PA/PV scorers disagree with FluZ on their bin widths")
     out["pitch_idd_mm"] = idd.widths_mm[2]
     out["pitch_flu_mm"] = next(iter(widths))[2]
     out["pitch_lat_mm"] = lat[0].widths_mm[0]
@@ -237,6 +273,30 @@ def observables(cur: dict[str, Any], z_p: int, thin: bool) -> dict[str, Any]:
             if z_p - d >= 1
         }
         out["entrance_fluence_zp"] = ent
+
+        def ratio(num: float, den: float) -> float:
+            return num / den if den > 0.0 else float("nan")
+
+        if "flu_pa" in cur:  # THIN-PA: same normalisation; PA == THIN is the recorded expectation
+            pa = cur["flu_pa"]
+            out["thin_partial_pa"] = {
+                f"z{z}": (float(pa[z][-1]) / ent if ent > 0.0 else float("nan")) for z in pa
+            }
+            rel = [abs(ratio(float(pa[z][-1]), float(flu[z][-1])) - 1.0) for z in pa]
+            out["pa_equals_thin_max_rel"] = float(max(rel)) if rel else float("nan")
+        if "flu_pv" in cur:  # THIN-PV: projectile-velocity partial and the fraction it removes
+            pv = cur["flu_pv"]
+            out["thin_partial_pv"] = {
+                f"z{z}": (float(pv[z][-1]) / ent if ent > 0.0 else float("nan")) for z in pv
+            }
+            out["pv_removed_fraction"] = {
+                f"z{z}": (
+                    (float(flu[z][-1]) - float(pv[z][-1])) / float(flu[z][-1])
+                    if float(flu[z][-1]) > 0.0
+                    else float("nan")
+                )
+                for z in pv
+            }
         return out
     z_idd = OBS.centres(cur["idd"].size, cur["pitch_idd_mm"])
     r80, r20, width = OBS.r80_r20(z_idd, cur["idd"])
@@ -303,6 +363,11 @@ def combine_parts(parts: list[dict[str, Any]], z_p: int, thin: bool) -> dict[str
             "lat": {z: np.mean([p["lat"][z] for p in parts], axis=0) for z in LAT_Z},
             **{k: parts[0][k] for k in ("pitch_idd_mm", "pitch_flu_mm", "pitch_lat_mm")},
         }
+        for key in ("flu_pa", "flu_pv"):  # campaign-2 THIN scorers: mean like ``flu``
+            if any((key in p) != (key in parts[0]) for p in parts):
+                raise TopasIoError(f"parts disagree on the presence of {key}")
+            if key in parts[0]:
+                out[key] = {z: np.mean([p[key][z] for p in parts], axis=0) for z in parts[0][key]}
         # pitches are validated per file; the parts must agree
         if any(p[k] != parts[0][k] for p in parts for k in ("pitch_idd_mm", "pitch_flu_mm", "pitch_lat_mm")):
             raise TopasIoError("parts disagree on the validated bin widths")

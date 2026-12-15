@@ -17,6 +17,14 @@ Usage:
     python -I validation/scripts/nuclear/gen_v3009_topas_bundles.py [--out DIR]   # write
     python -I validation/scripts/nuclear/gen_v3009_topas_bundles.py --check       # regenerate, compare
     python -I validation/scripts/nuclear/gen_v3009_topas_bundles.py --manifest    # write manifest
+    ... --campaign 2 [--check | --manifest]   # campaign-2 bundles v3009c2-* (A-7(iv)), separate manifest
+
+Campaign 2 (amendment A-7(iv), after seal 2): blind cases 16-21 (16-18 the main kind, 19-21 the THIN
+kind, same geometry / source / physics / seed rule as campaign 1), the report-only THIN re-runs of
+cases 11-13 (parts 4-7) and one non-evidence PA smoke, all with the THIN-PA (ancestor filter) and
+THIN-PV (initial-velocity filter) scorers on the THIN kind.  They live under the prefix ``v3009c2-``
+and are frozen in ``topas-frozen-bundles-c2.json``; the ``v3009-*`` bundles and the campaign-1
+manifest are untouched.
 """
 
 from __future__ import annotations
@@ -25,6 +33,7 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import math
 import sys
 import tempfile
 from pathlib import Path
@@ -36,6 +45,11 @@ REL_PREFIX = "validation/reference_cases/topas"
 DEFAULT_MANIFEST = REPO_ROOT / "validation" / "results" / "nuclear" / "v3-009" / "topas-frozen-bundles.json"
 MANIFEST_SCHEMA = "ionmc-v3009-topas-frozen-bundles-1"
 PREFIX = "v3009-"
+PREFIX_C2 = "v3009c2-"
+DEFAULT_MANIFEST_C2 = (
+    REPO_ROOT / "validation" / "results" / "nuclear" / "v3-009" / "topas-frozen-bundles-c2.json"
+)
+MANIFEST_SCHEMA_C2 = "ionmc-v3009-topas-frozen-bundles-c2-1"
 SEED_BASE = 20907000
 EVIDENCE_PARTS = (0, 1, 2, 3)
 N_EVIDENCE = 5000
@@ -88,9 +102,31 @@ DRV = _load("_v3009_driver_for_bundles", HERE / "v3009_driver.py")
 FULL_MODULES = R2.FULL_MODULES
 CASES = dict(DRV.CASES)  # 1..13: (ion, MeV/u)
 THIN_CASES = (11, 12, 13)
+BLIND_CASES = dict(DRV.BLIND_CASES)  # campaign 2: 16-18 main type, 19-21 THIN type: (ion, MeV/u)
+BLIND_THIN = (19, 20, 21)
+C2_KINDS = ("main-c2", "thin-c2", "pa-smoke")
+# CutForElectron [mm] per case of the campaign-2 bundles (None: 1 km): 16-18 like cases 1-10, the THIN
+# blind cases 19-21 and the report-only 11-13 re-runs like THIN
+CUT_ELECTRON_MM_C2: dict[int, float | None] = {
+    16: 0.05, 17: 0.05, 18: 0.05, 19: None, 20: None, 21: None, 11: None, 12: None, 13: None,
+}  # fmt: skip
+M_U_MEV = 931.494
+# lightest particle-bound isotope per Z of the THIN-PV fragments of C (Z_P - 1 = 5, Z_P - 2 = 4) and O (7, 6)
+A_MIN = {4: 7, 5: 8, 6: 9, 7: 12}
+PV_Z1 = (("p", 1), ("d", 2), ("t", 3))  # He: Z = 1 as the sum of p, d, t
+
+
+def t_mid_mev_per_u(e0_mev_per_u: float) -> float:
+    """Mid-rapidity kinetic energy per nucleon [MeV/u] of a projectile of E0 [MeV/u] on a target
+    at rest: the velocity at which a particle is equally close (in rapidity) to both,
+    ``T_mid = m_u (sqrt((1 + gamma0) / 2) - 1)``, gamma0 = 1 + E0 / m_u (amendment A-7(iv) item 7)."""
+    gamma0 = 1.0 + e0_mev_per_u / M_U_MEV
+    return M_U_MEV * (math.sqrt((1.0 + gamma0) / 2.0) - 1.0)
 
 
 def case_ion(case: int) -> tuple[str, float]:
+    if case in BLIND_CASES:
+        return BLIND_CASES[case]
     return PCUT_ION if case in PCUT_CASES else CASES[case]
 
 
@@ -116,6 +152,64 @@ def bundle_name(case: int, part: int) -> str:
     return f"{PREFIX}{case}-p{part}"
 
 
+def bundle_name_c2(case: int, part: int) -> str:
+    return f"{PREFIX_C2}{case}-p{part}"
+
+
+def pv_pa_scorers(ion: str, z_p: int, e0: float, nz_flu: int) -> tuple[list[str], list[str], list[str]]:
+    """Input lines, case.json scorer descriptions and expected output names of the THIN-PA
+    (ancestor filter, Z_P - 1 and Z_P - 2) and THIN-PV (initial-velocity filter) scorers.
+
+    PA: ``FluPAZ{z}`` = the FluZ{z} scorer AND ``OnlyIncludeIfParticleOrAncestorNamed`` = the beam
+    particle (the P-FILT form).  PV: ``OnlyIncludeParticlesWithInitialKEAbove`` = A T_mid(E0) [MeV]
+    with A the mass number (He: Z = 1 as three scorers p, d, t; Z >= 3: one scorer per Z with the
+    lightest bound A, ``A_MIN``), written to 0.1 MeV.  Every scorer is a 1x1x(nz_flu) CSV Sum on
+    Water like FluZ."""
+    t_mid = t_mid_mev_per_u(e0)
+    zs = [z for z in (z_p - 1, z_p - 2) if z >= 1]
+    lines: list[str] = [
+        f"# THIN-PA (A-7(iv) item 6): Z = {zs[0]}..{zs[-1]} fluence of particles that are, or descend from, "
+        "the beam particle (filters ANDed).",
+    ]
+    descs: list[str] = []
+    outs: list[str] = []
+    for z in zs:
+        lines += scorer_block(
+            f"FluPAZ{z}", "Fluence", 1, 1, nz_flu, f"flu_pa_z{z}", "csv", atomic=z,
+            extra=[f'sv:Sc/FluPAZ{z}/OnlyIncludeIfParticleOrAncestorNamed = 1 "{TOPAS_PARTICLE[ion]}"'],
+        ) + [""]  # fmt: skip
+        outs.append(f"flu_pa_z{z}.csv")
+        descs.append(
+            f"FluPAZ{z}: Fluence (mm-2, run total), 1x1x{nz_flu} bins (2 mm), atomic number {z} AND "
+            f"OnlyIncludeIfParticleOrAncestorNamed = {TOPAS_PARTICLE[ion]} (THIN-PA); Report Sum"
+        )
+    lines.append(
+        f"# THIN-PV (A-7(iv) item 7): only particles whose INITIAL kinetic energy exceeds A T_mid, "
+        f"T_mid = m_u (sqrt((1 + gamma0) / 2) - 1) = {t_mid:.3f} MeV/u (E0 = {fmt(e0)} MeV/u, gamma0 = 1 + E0/m_u, "
+        f"m_u = {fmt(M_U_MEV)} MeV); threshold written to 0.1 MeV."
+    )
+    for z in zs:
+        variants = [(f"FluPV1{tag}", f"flu_pv_z1{tag}", a) for tag, a in PV_Z1] if z == 1 else [
+            (f"FluPV{z}", f"flu_pv_z{z}", A_MIN[z])
+        ]  # fmt: skip
+        for name, out, a in variants:
+            thr = f"{a * t_mid:.1f}"
+            lines += scorer_block(
+                name, "Fluence", 1, 1, nz_flu, out, "csv", atomic=z,
+                extra=[
+                    f"i:Sc/{name}/OnlyIncludeParticlesOfAtomicMass = {a}",
+                    f"d:Sc/{name}/OnlyIncludeParticlesWithInitialKEAbove = {thr} MeV",
+                ],
+            ) + [""]  # fmt: skip
+            outs.append(f"{out}.csv")
+            descs.append(
+                f"{name}: Fluence (mm-2, run total), 1x1x{nz_flu} bins (2 mm), atomic number {z}, atomic mass {a}, "
+                f"OnlyIncludeParticlesWithInitialKEAbove = {thr} MeV = A x T_mid ({t_mid:.3f} MeV/u; "
+                f"T_mid = m_u (sqrt((1 + gamma0) / 2) - 1), gamma0 = 1 + E0/m_u) (THIN-PV); Report Sum"
+            )
+    return lines, descs, outs
+
+
 def scorer_block(name, quantity, xb, yb, zb, out, outtype, atomic=None, gen=False, extra=()):
     lines = [
         f's:Sc/{name}/Quantity = "{quantity}"',
@@ -139,15 +233,16 @@ def scorer_block(name, quantity, xb, yb, zb, out, outtype, atomic=None, gen=Fals
 
 
 def build(case: int, part: int, kind: str, histories: int) -> tuple[dict, str]:
+    c2 = kind in C2_KINDS
     ion, e_u = case_ion(case)
     z_p, a = registry(ion)
     e_tot = a * e_u
-    thin = case in THIN_CASES
+    thin = case in THIN_CASES or case in BLIND_THIN
     depth = 20 if thin else 400
     nz_idd, nz_flu = depth, depth // 2
-    ecut = cut_electron_mm(case, part)
+    ecut = CUT_ELECTRON_MM_C2[case] if c2 else cut_electron_mm(case, part)
     reverted = case <= 10 and ecut is not None
-    pfilt_1km = (case, part) in PART_CUT_OVERRIDE
+    pfilt_1km = not c2 and (case, part) in PART_CUT_OVERRIDE
     cut_e = "1 km" if ecut is None else f"{fmt(ecut)} mm"
     seed = seed_of(part, case)
     particle = TOPAS_PARTICLE[ion]
@@ -157,6 +252,9 @@ def build(case: int, part: int, kind: str, histories: int) -> tuple[dict, str]:
         "timing": f"V3-009 TIMING SMOKE (execution only), case {case}, part {part}; no evidence.",
         "p-xs": f"V3-009 P-XS SMOKE (execution only), case {case}, part {part}: the log prints the ion inelastic cross-section dataset; no evidence.",
         "p-filt": f"V3-009 P-FILT SMOKE (execution only), case {case}, part {part}: scorer filters accepted; no evidence.",
+        "main-c2": f"V3-009 campaign 2 (A-7(iv)) blind evidence, case {case}, part {part} (seed = 20907000 + 100*part + case).",
+        "thin-c2": f"V3-009 campaign 2 (A-7(iv)) THIN evidence with THIN-PA / THIN-PV scorers, case {case}, part {part} (seed = 20907000 + 100*part + case).",
+        "pa-smoke": f"V3-009 campaign 2 PA SMOKE (execution only), case {case}, part {part}: FluPAZ vs FluZ; no evidence.",
     }[kind]
     inp = [
         f"# Native OpenTOPAS 4.3 input. {hdr} No validation claim.",
@@ -204,6 +302,10 @@ def build(case: int, part: int, kind: str, histories: int) -> tuple[dict, str]:
         "",
         (
             "# Physics: the seven modules of the V3-008 FULL bundles (byte-identical line); "
+            f"CutForAllParticles 0.05 mm; CutForElectron = {cut_e} (campaign 2: "
+            + ("like cases 1-10, P-CUT outcome, plan B.7)." if ecut is not None else "like the THIN kind: delta electrons deposit locally).")
+            if c2
+            else "# Physics: the seven modules of the V3-008 FULL bundles (byte-identical line); "
             "CutForElectron = CutForAllParticles = 0.05 mm (P-CUT outcome: the IDD-type bundles revert "
             "from 1 km to 0.05 mm, plan B.7)."
             if reverted
@@ -257,12 +359,20 @@ def build(case: int, part: int, kind: str, histories: int) -> tuple[dict, str]:
             f"EFluZP: EnergyFluence, atomic number {z_p} (smoke only)",
             f"FluAncestor: Fluence with OnlyIncludeIfParticleOrAncestorNamed = {particle} (smoke only)",
         ]
+    if kind in ("thin-c2", "pa-smoke"):
+        pv_lines, pv_descs, pv_outs = pv_pa_scorers(ion, z_p, e_u, nz_flu)
+        inp += pv_lines
+        outputs += pv_outs
+        scorers += pv_descs
     inp.append("")
     full_list = FULL_MODULES.split("=", 1)[1].split(None, 1)[1].replace('"', "").replace(" ", ", ")
     cuts = (
         f"CutForAllParticles = 0.05 mm; CutForElectron = {cut_e}"
         + (
-            " (P-CUT outcome: IDD-type bundles revert from 1 km to 0.05 mm, plan B.7)"
+            (" (campaign 2: like cases 1-10, P-CUT outcome, plan B.7)" if ecut is not None
+             else " (campaign 2: like the THIN kind, matched electron cut, delta electrons deposit locally)")
+            if c2
+            else " (P-CUT outcome: IDD-type bundles revert from 1 km to 0.05 mm, plan B.7)"
             if reverted
             else " (P-FILT smoke keeps 1 km: the sum-over-Z criterion needs no transported electrons)"
             if pfilt_1km
@@ -278,6 +388,10 @@ def build(case: int, part: int, kind: str, histories: int) -> tuple[dict, str]:
         "timing": "execution-only timing smoke (wall time, killed tracks, module acceptance); not evidence",
         "p-xs": "execution-only P-XS smoke (the log prints the ion inelastic cross-section dataset); not evidence",
         "p-filt": "execution-only P-FILT smoke (scorer filters accepted; Z-filtered fluence summed over Z vs the charged fluence); not evidence",
+        "main-c2": f"campaign-2 blind evidence (A-7(iv)), case {case} ({ion} {fmt(e_u)} MeV/u), part {part} of 4 (N_T = 4 x {histories})",
+        "thin-c2": f"campaign-2 THIN evidence with THIN-PA / THIN-PV scorers (A-7(iv)), case {case} ({ion} {fmt(e_u)} MeV/u), part {part}"
+        + (" (report-only re-run of a campaign-1 THIN case; non-evidence for THIN)" if case in THIN_CASES else " of 4"),
+        "pa-smoke": f"non-evidence PA smoke (A-7(iv) item 6), case {case} ({ion} {fmt(e_u)} MeV/u): FluPAZ vs FluZ bitwise",
     }[kind]
     case_json = {
         "input": "input.txt",
@@ -290,7 +404,12 @@ def build(case: int, part: int, kind: str, histories: int) -> tuple[dict, str]:
         "seeds": [seed],
         "scorers": scorers,
         "units": "CSV: TOPAS run totals; EnergyDeposit in MeV per bin (divide by histories: MeV per primary per bin); Fluence = step length / bin volume in mm-2 (divide by histories: per primary per mm2; no further volume division). Binary lateral files: x-fastest float64, Sum. Bins 0-based, z from the entrance face, x,y centred on the beam axis",
-        "rationale": f"V3-009 plan (validation/plans/v3-009-acceptance.md B.3/B.7/C): {role}; not run before the reviewed seal; outputs not materialized before the ionmc samples are sealed",
+        "rationale": (
+            f"V3-009 campaign 2, amendment A-7(iv) (validation/plans/v3-009-acceptance.md): {role}; not run before seal 2; "
+            "no TOPAS point value of the blind cases is displayed before blind-c2.json"
+            if c2
+            else f"V3-009 plan (validation/plans/v3-009-acceptance.md B.3/B.7/C): {role}; not run before the reviewed seal; outputs not materialized before the ionmc samples are sealed"
+        ),
         "expected_outputs": outputs,
         "arguments": [],
     }
@@ -303,6 +422,16 @@ def plan() -> list[tuple[int, int, str, int]]:
         out += [(c, p, "evidence", N_EVIDENCE) for p in EVIDENCE_PARTS]
     out += [(c, 0, "pcut", N_PCUT) for c in sorted(PCUT_CASES)]
     out += [(c, p, k, n) for c, p, k, n in SMOKES]
+    return out
+
+
+def plan_c2() -> list[tuple[int, int, str, int]]:
+    """Campaign-2 bundles: blind 16-18 (main), 19-21 (THIN), report-only 11-13 parts 4-7, the PA smokes."""
+    out: list[tuple[int, int, str, int]] = []
+    out += [(c, p, "main-c2", N_EVIDENCE) for c in (16, 17, 18) for p in EVIDENCE_PARTS]
+    out += [(c, p, "thin-c2", N_EVIDENCE) for c in BLIND_THIN for p in EVIDENCE_PARTS]
+    out += [(c, p, "thin-c2", N_EVIDENCE) for c in THIN_CASES for p in (4, 5, 6, 7)]
+    out += [(11, 13, "pa-smoke", 1000)]
     return out
 
 
@@ -323,13 +452,32 @@ def generate(out) -> list[tuple[str, int]]:
     return made
 
 
+def generate_c2(out) -> list[tuple[str, int]]:
+    out = Path(out)
+    made = []
+    for c, p, kind, n in plan_c2():
+        case, inp = build(c, p, kind, n)
+        write(out, bundle_name_c2(c, p), case, inp)
+        made.append((bundle_name_c2(c, p), seed_of(p, c)))
+    return made
+
+
+def _dirs_with(out: Path, prefix: str):
+    return sorted(d for d in out.iterdir() if d.is_dir() and d.name.startswith(prefix)) if out.is_dir() else []
+
+
 def _dirs(out: Path):
-    return sorted(d for d in out.iterdir() if d.is_dir() and d.name.startswith(PREFIX)) if out.is_dir() else []
+    """Campaign-1 bundles: ``v3009-*`` (the prefix ``v3009c2-`` does not match)."""
+    return _dirs_with(out, PREFIX)
 
 
-def bundle_set_digest(out) -> tuple[str, int]:
+def _dirs_c2(out: Path):
+    return _dirs_with(out, PREFIX_C2)
+
+
+def _digest_of(dirs) -> tuple[str, int]:
     lines = []
-    for d in _dirs(Path(out)):
+    for d in dirs:
         for f in ("case.json", "input.txt"):
             h = hashlib.sha256((d / f).read_bytes()).hexdigest()
             lines.append((f"{REL_PREFIX}/{d.name}/{f}", f"{h}  {REL_PREFIX}/{d.name}/{f}"))
@@ -337,36 +485,62 @@ def bundle_set_digest(out) -> tuple[str, int]:
     return hashlib.sha256("".join(line + "\n" for _, line in lines).encode()).hexdigest(), len(lines)
 
 
-def manifest_text(out) -> str:
-    out = Path(out)
+def bundle_set_digest(out) -> tuple[str, int]:
+    return _digest_of(_dirs(Path(out)))
+
+
+def bundle_set_digest_c2(out) -> tuple[str, int]:
+    return _digest_of(_dirs_c2(Path(out)))
+
+
+def _manifest_of(dirs, schema: str, generated_from: str, extra: dict) -> str:
     bundles = {
         d.name: {f: hashlib.sha256((d / f).read_bytes()).hexdigest() for f in ("case.json", "input.txt")}
-        for d in _dirs(out)
+        for d in dirs
     }
-    digest, nfiles = bundle_set_digest(out)
+    digest, nfiles = _digest_of(dirs)
     m = {
-        "schema": MANIFEST_SCHEMA,
-        "generated_from": "gen_v3009_topas_bundles.py",
+        "schema": schema,
+        "generated_from": generated_from,
         "bundle_count": len(bundles),
         "file_count": nfiles,
         "bundle_set_digest": digest,
         "bundles": bundles,
+        **extra,
     }
     return json.dumps(m, sort_keys=True, indent=1) + "\n"
 
 
-def write_manifest(out, path) -> Path:
+def manifest_text(out) -> str:
+    return _manifest_of(_dirs(Path(out)), MANIFEST_SCHEMA, "gen_v3009_topas_bundles.py", {})
+
+
+def manifest_text_c2(out) -> str:
+    return _manifest_of(
+        _dirs_c2(Path(out)), MANIFEST_SCHEMA_C2, "gen_v3009_topas_bundles.py --campaign 2", {"campaign": 2}
+    )
+
+
+def _write_manifest(text: str, path) -> Path:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(manifest_text(out))
+    path.write_text(text)
     return path
 
 
-def check(committed, manifest_path=DEFAULT_MANIFEST) -> bool:
+def write_manifest(out, path) -> Path:
+    return _write_manifest(manifest_text(out), path)
+
+
+def write_manifest_c2(out, path) -> Path:
+    return _write_manifest(manifest_text_c2(out), path)
+
+
+def _check(committed, manifest_path, generate_fn, dirs_fn, digest_fn, manifest_fn, label) -> bool:
     committed, manifest_path = Path(committed), Path(manifest_path)
     with tempfile.TemporaryDirectory() as tmp:
-        made = generate(tmp)
-        fresh = manifest_text(tmp)
+        made = generate_fn(tmp)
+        fresh = manifest_fn(tmp)
         bad = [
             f"{nm}/{f}"
             for nm, _ in made
@@ -375,16 +549,26 @@ def check(committed, manifest_path=DEFAULT_MANIFEST) -> bool:
             or (committed / nm / f).read_bytes() != (Path(tmp) / nm / f).read_bytes()
         ]
         names = {nm for nm, _ in made}
-        extra = [d.name for d in _dirs(committed) if d.name not in names]
-        digest, nfiles = bundle_set_digest(tmp)
+        extra = [d.name for d in dirs_fn(committed) if d.name not in names]
+        digest, nfiles = digest_fn(tmp)
     print(f"generated {len(made)} bundles, {nfiles} files; bundle-set digest {digest}")
     for b in bad:
         print("DIFFERS or MISSING:", b)
     for e in extra:
-        print("EXTRA committed v3009 bundle:", e)
+        print(f"EXTRA committed {label} bundle:", e)
     mok = manifest_path.is_file() and manifest_path.read_text() == fresh
     print(f"manifest {manifest_path} " + ("matches a fresh regeneration" if mok else "MISSING or DIFFERS"))
     return not bad and not extra and mok
+
+
+def check(committed, manifest_path=DEFAULT_MANIFEST) -> bool:
+    return _check(committed, manifest_path, generate, _dirs, bundle_set_digest, manifest_text, "v3009")
+
+
+def check_c2(committed, manifest_path=DEFAULT_MANIFEST_C2) -> bool:
+    return _check(
+        committed, manifest_path, generate_c2, _dirs_c2, bundle_set_digest_c2, manifest_text_c2, "v3009c2"
+    )
 
 
 def main(argv=None) -> int:
@@ -392,14 +576,17 @@ def main(argv=None) -> int:
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT)
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--manifest", action="store_true")
-    ap.add_argument("--manifest-path", type=Path, default=DEFAULT_MANIFEST)
+    ap.add_argument("--manifest-path", type=Path, default=None)
+    ap.add_argument("--campaign", type=int, choices=(1, 2), default=1)
     a = ap.parse_args(argv)
+    c2 = a.campaign == 2
+    mpath = a.manifest_path or (DEFAULT_MANIFEST_C2 if c2 else DEFAULT_MANIFEST)
     if a.check:
-        return 0 if check(a.out, a.manifest_path) else 1
+        return 0 if (check_c2 if c2 else check)(a.out, mpath) else 1
     if a.manifest:
-        print("wrote", write_manifest(a.out, a.manifest_path))
+        print("wrote", (write_manifest_c2 if c2 else write_manifest)(a.out, mpath))
         return 0
-    for nm, s in generate(a.out):
+    for nm, s in (generate_c2 if c2 else generate)(a.out):
         print(s, nm)
     return 0
 
