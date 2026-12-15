@@ -15,8 +15,9 @@ engine ``topas``, task ``v3-009``, succeeded, exit 0, not timed out, no missing 
 (``common.digest(common.inventory(work))``); ``work/case.json`` and ``work/input.txt`` equal the
 committed bundle files at HEAD and the frozen-manifest entries; the request names the same case,
 histories, seed (20907000 + 100 part + case), code_sha and is not dirty; ``code_sha`` descends
-from the seal-manifest commit and the seal manifest and frozen-bundle manifest blobs are unchanged
-at it."""
+from the seal-manifest commit; the seal manifest blob at it equals that of the seal commit itself and
+the frozen-bundle manifest blob equals that at HEAD (it post-dates the seal commit). Seal 2 replaced
+the manifest at HEAD on 2026-12-15; campaign-1 runs bind to the sealed blob at their seal commit."""
 
 from __future__ import annotations
 
@@ -129,24 +130,39 @@ def pinned_trust(git: Git) -> dict[str, dict[str, str]]:
     return {s: {e["key_id"]: e["public_key"] for e in ents} for s, ents in data.items()}
 
 
-def parse_seal_note(plan_text: str) -> dict[str, str]:
-    """The fenced ```json block of the plan that holds the key ``seal_manifest_commit``."""
-    found = []
-    parts = plan_text.split("```json")
-    for chunk in parts[1:]:
+def parse_seal_note(plan_text: str, campaign: int = 1) -> dict[str, Any]:
+    """The fenced ```json seal note of the plan for ``campaign`` (1 or 2).
+
+    Candidates are the blocks that parse to a dict with ``seal_manifest_commit``; a candidate's
+    campaign is ``d.get("campaign", 1)``. Campaign 1 carries exactly ``SEAL_KEYS``; campaign 2
+    exactly ``SEAL_KEYS`` plus ``campaign``."""
+    cands = []
+    for chunk in plan_text.split("```json")[1:]:
         body = chunk.split("```", 1)[0]
         try:
             d = json.loads(body)
         except ValueError:
             continue
         if isinstance(d, dict) and "seal_manifest_commit" in d:
-            found.append(d)
+            c = d.get("campaign", 1)
+            if not isinstance(c, int) or isinstance(c, bool) or c not in (1, 2):
+                raise RecordsError(f"the seal note campaign must be 1 or 2, got {c!r}")
+            cands.append((c, d))
+    found = [d for c, d in cands if c == campaign]
     if len(found) != 1:
-        raise RecordsError(f"expected exactly one seal note in the plan, found {len(found)}")
+        raise RecordsError(
+            f"expected exactly one seal note for campaign {campaign}, found {len(found)}"
+        )
     note = found[0]
-    if any(not isinstance(note.get(k), str) for k in SEAL_KEYS):
+    keys = set(SEAL_KEYS) | ({"campaign"} if campaign == 2 else set())
+    if set(note) != keys:
+        raise RecordsError(f"the campaign-{campaign} seal note must carry exactly the keys {sorted(keys)}")
+    if any(not isinstance(note[k], str) for k in SEAL_KEYS):
         raise RecordsError(f"the seal note must carry the string keys {SEAL_KEYS}")
-    return {k: note[k] for k in SEAL_KEYS}
+    out: dict[str, Any] = {k: note[k] for k in SEAL_KEYS}
+    if campaign == 2:
+        out["campaign"] = 2
+    return out
 
 
 def seed_of(part: int, case: int) -> int:
@@ -160,13 +176,16 @@ def bind_run(
     part: int,
     *,
     manifest: dict[str, Any],
-    seal: dict[str, str],
+    seal: dict[str, Any],
     git: Git,
     trust: dict[str, Any],
     root: Path = ROOT,
     head: str = "HEAD",
+    campaign: int = 1,
 ) -> dict[str, Any]:
     """All bindings of one run (module docstring); returns the verified facts."""
+    if campaign == 2:
+        raise RecordsError("campaign 2 records are not implemented yet")
     common, rrr, io, _gen = _modules(root)
     run_dir = Path(run_dir)
     name = f"v3009-{case}-p{part}"
@@ -228,9 +247,17 @@ def bind_run(
     # seal
     sc = git.rev_parse(seal["seal_manifest_commit"])
     need(git.is_ancestor(sc, code_sha), "code_sha does not descend from the seal commit")
-    for rel in (SEAL_MANIFEST_REL, FROZEN_REL):
-        need(git.blob_id(code_sha, rel) == git.blob_id(head, rel), f"{rel} changed since code_sha")
-    sm = json.loads(git.blob(head, SEAL_MANIFEST_REL))
+    need(
+        git.blob_id(code_sha, SEAL_MANIFEST_REL) == git.blob_id(sc, SEAL_MANIFEST_REL),
+        f"{SEAL_MANIFEST_REL} changed between the seal commit and code_sha",
+    )
+    # the frozen-bundle manifest was first committed after the campaign-1 seal commit (S8a), so it
+    # has no blob there; it stays pinned to HEAD (seal 2 did not touch it)
+    need(
+        git.blob_id(code_sha, FROZEN_REL) == git.blob_id(head, FROZEN_REL),
+        f"{FROZEN_REL} changed since code_sha",
+    )
+    sm = json.loads(git.blob(sc, SEAL_MANIFEST_REL))
     need(sm.get("seal_sha") == seal["sealing_head_sha"], "seal-manifest seal_sha != note")
     return {
         "record": rec,
@@ -318,10 +345,12 @@ def parse_runs(text: str) -> list[tuple[int, int, str]]:
     return out
 
 
-def _context(root: Path, git: Git | None) -> tuple[Git, dict[str, Any], dict[str, str], Any]:
+def _context(
+    root: Path, git: Git | None, campaign: int = 1
+) -> tuple[Git, dict[str, Any], dict[str, Any], Any]:
     git = git or default_git(root)
     manifest = json.loads(git.blob("HEAD", FROZEN_REL))
-    seal = parse_seal_note(git.blob("HEAD", PLAN_REL).decode())
+    seal = parse_seal_note(git.blob("HEAD", PLAN_REL).decode(), campaign)
     return git, manifest, seal, pinned_trust(git)
 
 
@@ -333,12 +362,13 @@ def build_records(
     git: Git | None = None,
     trust: dict[str, Any] | None = None,
     cases: tuple[int, ...] | None = None,
+    campaign: int = 1,
 ) -> dict[str, str]:
     """``{relative path under the output dir: text}`` of every record; raises before any output.
 
     The run set must be EXACTLY the evidence set: cases 1-13 (``gen.CASES``), parts 0-3, 52 unique
     run ids (``cases`` narrows the expected set for synthetic tests only; the CLI never passes it)."""
-    git, manifest, seal, trust0 = _context(root, git)
+    git, manifest, seal, trust0 = _context(root, git, campaign)
     trust = trust if trust is not None else trust0
     _common, _rrr, io, gen = _modules(root)
     ids = [rid for _c, _p, rid in runs]
@@ -378,6 +408,7 @@ def build_records(
                 git=git,
                 trust=trust,
                 root=root,
+                campaign=campaign,
             )
             if b["case_json"]["histories"] != EVIDENCE_HISTORIES:
                 raise RecordsError(f"{rid}: evidence parts have {EVIDENCE_HISTORIES} histories")
@@ -503,6 +534,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--run")
     ap.add_argument("--cache", type=Path, default=ROOT / ".ionmc-cache/reference-runs")
     ap.add_argument("--out", type=Path, default=ROOT / OUT_REL)
+    ap.add_argument("--campaign", type=int, choices=(1, 2), default=1)
     a = ap.parse_args(argv)
     try:
         if a.cmd == "pfilt":
@@ -514,7 +546,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if not a.runs:
             raise RecordsError(f"{a.cmd} needs --runs FILE")
-        recs = build_records(parse_runs(a.runs.read_text()), a.cache)
+        recs = build_records(parse_runs(a.runs.read_text()), a.cache, campaign=a.campaign)
         if a.cmd == "build":
             write_records(recs, a.out)
             print(f"wrote {len(recs)} records under {a.out}")

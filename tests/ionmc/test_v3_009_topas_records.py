@@ -306,18 +306,44 @@ def test_code_sha_must_descend_from_seal(tmp_path: Path) -> None:
     refuse(runs, tmp_path, "does not descend from the seal commit", fg)
 
 
-def test_seal_and_frozen_blobs_must_be_unchanged_at_code_sha(tmp_path: Path) -> None:
+def test_seal_blob_equals_seal_commit_and_frozen_blob_equals_head_at_code_sha(
+    tmp_path: Path,
+) -> None:
     runs = make_case(tmp_path)
     fg = FakeGit()
     fg.over[(CODE, REC.SEAL_MANIFEST_REL)] = b'{"seal_sha": "other"}'
-    refuse(runs, tmp_path, "seal-manifest.json changed since code_sha", fg)
+    refuse(runs, tmp_path, "seal-manifest.json changed between the seal commit and code_sha", fg)
     fg2 = FakeGit()
     fg2.over[(CODE, REC.FROZEN_REL)] = FROZEN + b" "
     refuse(runs, tmp_path, "topas-frozen-bundles.json changed since code_sha", fg2)
     fg3 = FakeGit()
-    fg3.over[("HEAD", REC.SEAL_MANIFEST_REL)] = b'{"seal_sha": "other"}'
+    fg3.over[(SEAL_COMMIT, REC.SEAL_MANIFEST_REL)] = b'{"seal_sha": "other"}'
     fg3.over[(CODE, REC.SEAL_MANIFEST_REL)] = b'{"seal_sha": "other"}'
     refuse(runs, tmp_path, "seal_sha != note", fg3)
+
+
+def test_campaign1_binds_to_sealed_c1_manifest_after_reseal(tmp_path: Path) -> None:
+    runs = make_case(tmp_path)
+    fg = FakeGit()
+    # seal 2 replaced the manifest at HEAD; the run's code_sha still carries the sealed blob
+    fg.over[("HEAD", REC.SEAL_MANIFEST_REL)] = b'{"seal_sha": "resealed"}'
+    assert build(runs, tmp_path, fg)
+    fg2 = FakeGit()
+    fg2.over[("HEAD", REC.SEAL_MANIFEST_REL)] = b'{"seal_sha": "resealed"}'
+    fg2.over[(CODE, REC.SEAL_MANIFEST_REL)] = b'{"seal_sha": "resealed"}'  # != the seal commit's
+    refuse(runs, tmp_path, "changed between the seal commit and code_sha", fg2)
+
+
+def test_campaign2_not_implemented_refused(tmp_path: Path) -> None:
+    runs = make_case(tmp_path)
+    note2 = json.loads(PLAN.split("```json")[1].split("```")[0]) | {"campaign": 2}
+    fg = FakeGit()
+    plan2 = PLAN + "```json\n" + json.dumps(note2) + "\n```\n"
+    fg.over[("HEAD", REC.PLAN_REL)] = plan2.encode()
+    with pytest.raises(REC.RecordsError, match="campaign 2 records are not implemented yet"):
+        REC.build_records(
+            runs, tmp_path, root=ROOT, git=fg.git(), trust=TRUST, cases=(1,), campaign=2
+        )
 
 
 def test_k_and_duplicates_refused(tmp_path: Path) -> None:
@@ -339,6 +365,31 @@ def test_seal_note_parsing() -> None:
         REC.parse_seal_note("no note here")
     with pytest.raises(REC.RecordsError):
         REC.parse_seal_note(PLAN + PLAN)
+
+
+def test_seal_note_campaign_selection_and_exact_keys() -> None:
+    base = json.loads(PLAN.split("```json")[1].split("```")[0])
+    note2 = base | {"campaign": 2, "seal_manifest_commit": "2" * 40}
+
+    def plan(*notes: dict) -> str:
+        return "".join(f"```json\n{json.dumps(n)}\n```\n" for n in notes)
+
+    both = plan(base, note2)
+    assert REC.parse_seal_note(both)["seal_manifest_commit"] == SEAL_COMMIT
+    got2 = REC.parse_seal_note(both, campaign=2)
+    assert got2["seal_manifest_commit"] == "2" * 40 and got2["campaign"] == 2
+    with pytest.raises(REC.RecordsError, match="exactly one seal note for campaign 1, found 2"):
+        REC.parse_seal_note(plan(base, base))
+    with pytest.raises(REC.RecordsError, match="campaign 2, found 0"):
+        REC.parse_seal_note(plan(base), campaign=2)
+    with pytest.raises(REC.RecordsError, match="exactly the keys"):
+        REC.parse_seal_note(plan(note2 | {"extra": "x"}), campaign=2)
+    with pytest.raises(REC.RecordsError, match="exactly the keys"):
+        REC.parse_seal_note(plan(base | {"extra": "x"}))
+    with pytest.raises(REC.RecordsError, match="campaign must be 1 or 2"):
+        REC.parse_seal_note(plan(base, note2 | {"campaign": 3}))
+    with pytest.raises(REC.RecordsError, match="exactly the keys"):
+        REC.parse_seal_note(plan({k: v for k, v in note2.items() if k != "validation_id"}), 2)
 
 
 def test_failed_run_fields_refused(tmp_path: Path) -> None:

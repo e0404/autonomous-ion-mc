@@ -345,7 +345,8 @@ def test_project_reports_the_cons5_table() -> None:
         assert res["cons5"][nuc_unit]["error"], name
         assert res["cons5_all_within_bounds"] is False, name
     # (v) the summary's n: a float equal to the integer count, a bool, or a count that is neither
-    # the planned rehearsal nor the planned evidence total is an error (REVIEW-03b14c05)
+    # the planned rehearsal total is an error (REVIEW-03b14c05); the planned EVIDENCE total is
+    # refused as well: project is a rehearsal-only gate (REVIEW-360fa12a)
     for name, n_bad in (("float n", float(reh_n[nuc_unit])), ("bool n", True),
                         ("unplanned n", reh_n[nuc_unit] + 1)):  # fmt: skip
         res = DRV.project(full(**{nuc_unit: summ(nuc_unit, comb(nuc_unit), n=n_bad)}), 16.0)
@@ -353,9 +354,11 @@ def test_project_reports_the_cons5_table() -> None:
         assert "planned" in res["cons5"][nuc_unit]["error"], name
         assert res["cons5_all_within_bounds"] is False, name
     ev_n = sum(p["n"] for p in DRV.shard_plan() if p["unit"] == nuc_unit)
-    ev = _valid_counters_summary(ev_n)["combined"]  # the planned evidence total is accepted
+    ev = _valid_counters_summary(ev_n)["combined"]  # the planned evidence total is rejected
     res = DRV.project(full(**{nuc_unit: summ(nuc_unit, ev, n=ev_n)}), 16.0)
-    assert res["cons5"][nuc_unit]["within_bounds"] is True and res["cons5_all_within_bounds"]
+    assert res["cons5"][nuc_unit]["within_bounds"] is False
+    assert "rehearsal" in res["cons5"][nuc_unit]["error"]
+    assert res["cons5_all_within_bounds"] is False
     # (vi) a nuclear-off unit carrying counters is an error, not a silent None
     off_unit = next(u for u, nuc in planned.items() if not nuc)
     res = DRV.project(full(**{off_unit: summ(off_unit, comb(off_unit))}), 16.0)

@@ -2598,9 +2598,10 @@ def _cons5_check(comb: Any, n: Any) -> tuple[bool, dict[str, float], str | None]
 
 
 def project(summaries: list[dict[str, Any]], cap_h: float) -> dict[str, Any]:
-    """Projected LV host time [h] from the rehearsal throughput (hist/s per unit), with and without
-    the extra controls (BUILD-Z, TD-FULL-N, THIN control); a unit without a rehearsal summary is
-    listed under ``missing``."""
+    """Pre-evidence REHEARSAL gate: projected LV host time [h] from the rehearsal throughput (hist/s
+    per unit), with and without the extra controls (BUILD-Z, TD-FULL-N, THIN control); a unit without
+    a rehearsal summary is listed under ``missing``. Only summaries whose ``n`` equals the unit's
+    planned rehearsal total are accepted; evidence summaries are refused (graded by v3009_grade.py)."""
     rate = {s["unit"]: s["throughput_hist_per_s"] for s in summaries}
     base_s = extra_s = 0.0
     missing: list[str] = []
@@ -2617,19 +2618,18 @@ def project(summaries: list[dict[str, Any]], cap_h: float) -> dict[str, Any]:
             base_s += per_unit[u]
     cons5: dict[str, dict[str, Any]] = {}
     planned = {p["unit"]: p["nuclear"] for p in shard_plan() if p["unit"] != "prof1"}
-    planned_n: dict[str, set[int]] = {u: set() for u in planned}
-    for plan in (shard_plan(), rehearsal_plan()):
-        for u in planned:
-            planned_n[u].add(sum(p["n"] for p in plan if p["unit"] == u))
+    planned_n: dict[str, int] = {
+        u: sum(p["n"] for p in rehearsal_plan() if p["unit"] == u) for u in planned}
     for s in summaries:
         u = s["unit"]
         if u not in planned:
             cons5[u] = {"within_bounds": False, "error": "unplanned unit"}
             continue
         cs, n_s = s.get("counters_summary"), s.get("n")
-        if not isinstance(n_s, int) or isinstance(n_s, bool) or n_s not in planned_n[u]:
+        if not isinstance(n_s, int) or isinstance(n_s, bool) or n_s != planned_n[u]:
             cons5[u] = {"n": n_s, "within_bounds": False, "error": "the summary's n is not the "
-                        "planned evidence or rehearsal history total of the unit"}  # fmt: skip
+                        "planned rehearsal history total of the unit (project is a pre-evidence "
+                        "rehearsal gate; evidence summaries are graded by v3009_grade.py)"}  # fmt: skip
             continue
         if not planned[u]:
             if cs is not None:

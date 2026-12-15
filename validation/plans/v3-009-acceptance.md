@@ -1813,3 +1813,37 @@ Not a clinical claim.
   `A7_FROZEN_INPUTS_SHA256` re-entered as 12f87f20a1c01c30e4f3e1cc86aca4b1a812d2496de5284416c32d89e20cdbc9 and
   `A7_FROZEN_REBIND_SHA256` as 5beade49fd255748ca811f80b05414f9f777ab62cd8e4732f941f2c7e85fe31f; the round-6 constants never
   authorized a run. Not a clinical claim.
+- 2026-12-15 (campaign-2 EVIDENCE sealed; 58 signed host runs; CONS-5 gate evaluated): the 57 planned shards of the
+  33 campaign-2 units and PROF-1 ran one host job at a time at the clean evidence SHA 7313726e (A-7 round-7 constants,
+  CI green), in the §B.6 order of the 2026-12-14 amendment (cases 1-13, blind 16-21, ATT, DIST, LAT, PROF-1, then the
+  budgeted controls TD-FULL-N, BUILD-Z, THIN control, each started only because the measured cumulative time plus its
+  rehearsal projection stayed <= 57600 s): RUN-20261214T154117Z-62e40e76 ... RUN-20261215T035017Z-913f2f8c, all exit 0 with the
+  canonical argv, empty stderr, `dirty_after` false; measured host time per unit [s]: case1 826, case10 1850, case11 309, case12 433, case13 487, case2 1339, case3 1296, case4 2348, case5 1130, case6 2322, case7 3016, case8 1127, case9 1922, case16 982, case17 1533, case18 1432, case19 298, case20 360, case21 388, att-C 3115, att-He 1799, att-O 4233, dist-C 719, dist-O 631, lat-O 1060, prof1 177, tdfulln-C 2211, tdfulln-O 1908, buildz-C 790, buildz-He 444, buildz-O 984, thinctl-C 57, thinctl-He 34, thinctl-O 72;
+  total 41632 s = 11.56 h (cap 16 h; the 2026-12-14 rehearsal projected 17.48 h with the controls, so the
+  rehearsal over-projected again, by about 51 %); the two att-O shards (2105 s and 2128 s) exceeded the MCP client's
+  1800 s silence limit and were verified from their signed host records instead of the client result (no duplicate
+  launch). All 58 records materialized; the run directories were copied to the ignored `.ionmc-cache/v3009-ev2-generated/`
+  (the campaign-1 evidence artifacts stay under `validation/generated/`, so `discover` would refuse the ambiguous
+  names) and passed with `--generated`. `ledger-bind` at 7313726e (log `20261215T035321Z-ev2-ledger-bind`, exit 0)
+  verified every artifact and binding, marked the 58 seeds consumed (run id, host-record sha256, code sha) and wrote
+  the 33 summaries (the 27 campaign-1 summaries are superseded in the tree and stay in history at the campaign-1 seal
+  de0c2a15 / 14497245, bound there by the campaign-1 `seal-manifest.json` and by the input digests of
+  `grading/cons5.json` and `grading/thin-he.json`); ledger commit T = 5b07a40f. `manifest` at T
+  (log `20261215T035711Z-ev2-manifest`, exit 0) sealed: evidence_sha 7313726e, seal_sha 5b07a40f, plan_blob 1d897c8b,
+  decision_blob 512fa064, table d882c587, 58 seeds / run ids / host records, 148 digests, ledger sha256 f0d22197...;
+  seal commit U = 59d46ffe. Disclosure: the A-7 text of 2026-12-08 (§B.6, "campaign 2 writes `seed-ledger-c2.json`")
+  was superseded by the implementation recorded in the 2026-12-09 entry (the campaign-2 rows 21-34 were merged into
+  `seed-ledger.json` by the committed `ledger` subcommand); campaign 2 therefore binds its seeds in `seed-ledger.json`
+  and the campaign-1 entries of that file are unchanged (the campaign-1 ledger bytes stay in history at de0c2a15).
+  CONS-5 outcome (process rule of 2026-12-08; table printed by the driver's `project` at 59d46ffe, log
+  `20261215T040318Z-ev2-project`; `cons5_all_within_bounds` true, `cons5_missing` []): `within_bounds` True for all 31 nuclear
+  units (cases 1-13, blind 16-21, ATT He/C/O, DIST C/O, LAT O, BUILD-Z He/C/O, THIN control He/C/O; every hard counter
+  `queue_overflow`, `genealogy_overflow`, `generation_cap_overflow`, `fragment_above_domain`, `partition_failure`,
+  `fragment_untabulated` = 0 in every unit, histories as planned: 3000 main / 10000 THIN / 4000 ATT / 2000 DIST /
+  1000 LAT, BUILD-Z, THIN control); TD-FULL-N C/O are nuclear-off (no counters); report-only
+  `partition_lambda_fallback` counts: case1 16, case10 43, case16 12, case17 42, case18 53, case2 12, case3 36, case4 20, case5 51, case6 48, case7 33, case8 15, case9 48, att-C 38, att-He 20, att-O 57, buildz-C 7, buildz-He 2, buildz-O 12, dist-C 8, dist-O 8; all others 0 -> no violation; the evidence is VALID under the 0047 §6
+  gate for every unit, so no row is "not evaluable" in campaign 2. The signed review of the seal commit
+  (REVIEW-360fa12a, changes_required) found (1) `project` accepting evidence-sized summaries (the rehearsal gate must
+  refuse them; this entry's table was printed by that permissive version at the sealed head and is quoted as
+  recorded; the grader's CONS-5 record `grading/cons5-c2.json` is the graded form) and (2) the results README still
+  describing `seal-manifest.json` as the campaign-1 seal; both fixed in the round-8 entry below. Not a clinical claim.

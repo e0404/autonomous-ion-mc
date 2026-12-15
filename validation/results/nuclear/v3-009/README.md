@@ -233,21 +233,40 @@ equal; no unit, seed or row changed). `A7_FROZEN_INPUTS_SHA256` = 12f87f20a1c01c
 `A7_FROZEN_REBIND_SHA256` = 5beade49fd255748ca811f80b05414f9f777ab62cd8e4732f941f2c7e85fe31f. The round-6 constants never authorized a
 run. Not a clinical claim.
 
-## 8. S7 evidence samples and S8a TOPAS reference records (2026-12-08)
+### 7.5 Campaign-2 evidence sealed (2026-12-15)
+
+Campaign-2 EVIDENCE: 58 signed host runs at the clean evidence SHA 7313726e (57 shards of the 33 units plus PROF-1;
+RUN-20261214T154117Z-62e40e76 ... RUN-20261215T035017Z-913f2f8c), all exit 0, empty stderr, one host job at a time in
+the §B.6 order of the 2026-12-14 plan amendment; the budgeted controls (TD-FULL-N, BUILD-Z, THIN control) all fit under
+the 16 h cap on MEASURED time; total 41632 s = 11.56 h (the rehearsal projected 17.48 h). `ledger-bind` at 7313726e
+(log `20261215T035321Z-ev2-ledger-bind`) bound the 58 seeds and wrote the 33 summaries (ledger commit 5b07a40f, T);
+`manifest` at T (log `20261215T035711Z-ev2-manifest`) sealed: evidence_sha 7313726e, seal_sha 5b07a40f, plan_blob
+1d897c8b, decision_blob 512fa064, table d882c587, 148 digests, ledger sha256 f0d22197... (seal commit 59d46ffe, U).
+The seal replaced the campaign-1 `seal-manifest.json` and the 27 campaign-1 summaries in the tree; the campaign-1
+records stay in history at de0c2a15 (seal manifest) / 14497245 (summaries) and remain bound by the input digests of
+`grading/cons5.json` and `grading/thin-he.json`; campaign-1 TOPAS records bind to that sealed blob (round 8).
+
+CONS-5 outcome (table printed by `project` at 59d46ffe, log `20261215T040318Z-ev2-project`, see the plan Status
+entry of 2026-12-15): `within_bounds` True for all 31 nuclear units, every hard counter 0, TD-FULL-N C/O nuclear-off;
+report-only `partition_lambda_fallback` counts nonzero in 21 units (largest att-O 57 of 4000, 1.4 %). The campaign-2
+evidence is VALID under the 0047 §6 gate for every unit. Grading follows the S8b campaign-2 order of the plan
+(`grading/cons5-c2.json`, `main-c2.json`, `heldout-c2.json`, `blind-c2.json`). Not a clinical claim.
+
+## 8. Evidence samples and TOPAS reference records (campaign 1: 2026-12-08; campaign 2: 2026-12-15)
 
 Aggregates only (REG-4); no bundle, partial or array is stored in Git.
 
 | Record | Content |
 |---|---|
-| `seed-ledger.json` | consumed seeds with host run ids and record digests (S7) |
-| `seal-manifest.json` | the S7 seal: evidence_sha ecdd6b85, sealing head 14497245, added by de0c2a15 |
-| `summary-case1..13.json`, `summary-<control>-<ion>.json` | sealed ionmc summaries of the main, held-out, THIN and control units |
+| `seed-ledger.json` | consumed seeds with host run ids and record digests: campaign-1 rows 1-12 (S7, 2026-12-07) and campaign-2 rows 21-34 (2026-12-15, 58 seeds consumed at 7313726e) |
+| `seal-manifest.json` | CURRENT: the campaign-2 seal (2026-12-15): evidence_sha 7313726e, sealing head 5b07a40f, added by 59d46ffe, 148 digests. HISTORICAL: the campaign-1 (S7) seal, evidence_sha ecdd6b85, sealing head 14497245, added by de0c2a15, is the blob at de0c2a15 (bound there by the campaign-1 TOPAS records and grading records) |
+| `summary-case1..13.json`, `summary-case16..21.json`, `summary-<control>-<ion>.json` | CURRENT: the 33 campaign-2 sealed ionmc summaries (main, held-out, THIN, blind 16-21, controls; 2026-12-15). HISTORICAL: the 27 campaign-1 summaries are the blobs at 14497245 (CONS-5 FAIL, graded in `grading/cons5.json`) |
 | `topas-frozen-bundles.json` | frozen TOPAS bundle manifest (bundle-set digest) |
 | `topas-evidence-runs.txt` | run list of the 52 TOPAS evidence parts |
 | `topas/index.json`, `topas/runs/<REF>.json` | per-run bindings to the signed reference-runner records, bundles, seal and logs |
 | `topas/case-1..13.json`, `topas/summary.json` | per-case TOPAS point values and part-to-part SEs (K = 4) |
 | `topas/filter-consistency.json` | P-FILT criteria (a)–(e) |
-| `grading/cons5.json` | S8b campaign 1: CONS-5 graded from the sealed counters (FAIL; 23 of 25 units with counters violate) |
+| `grading/cons5.json` | S8b campaign 1: CONS-5 graded from the campaign-1 sealed counters (FAIL; 23 of 25 units with counters violate); input digests = campaign-1 blobs |
 | `grading/thin-he.json` | S8b campaign 1: THIN-He graded (FAIL) |
 
 The topas and summary records are ungraded inputs; the grading records are produced by `validation/scripts/nuclear/v3009_grade.py` (S8b).

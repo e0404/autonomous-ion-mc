@@ -848,9 +848,16 @@ def test_legacy_loader_only_with_the_explicit_keyword_and_digests_reproduce() ->
     assert (
         NuclearIonTable.load(tid, legacy_builders=(cfg.SEALED_CAMPAIGN1_BUILDER,)).table_id == tid
     )
-    # a sealed summary's eff digest and table id reproduce through the verification path
-    root = Path(__file__).resolve().parents[2] / "validation/results/nuclear/v3-009"
-    summ = json.loads((root / "summary-att-He.json").read_text())
+    # the campaign-1 sealed summary's eff digest and table id reproduce through the verification
+    # path; the tree holds the campaign-2 summaries since seal 2 (2026-12-15), so the campaign-1
+    # blob is read at the campaign-1 sealing head 14497245 (plan section C seal note)
+    import subprocess
+
+    repo = Path(__file__).resolve().parents[2]
+    summ = json.loads(subprocess.run(
+        ["git", "-C", str(repo), "show", "144972451bc470278ee158c7237e710f9f9dfec2:"
+         "validation/results/nuclear/v3-009/summary-att-He.json"],
+        check=True, capture_output=True, text=True).stdout)  # fmt: skip
     monkey = pytest.MonkeyPatch()
     try:
         monkey.setattr(D, "CAMPAIGN", 1)
