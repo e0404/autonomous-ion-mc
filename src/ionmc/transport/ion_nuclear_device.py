@@ -151,17 +151,24 @@ def _pad_to(rows: list[NDArray[Any]], width: int, *, last: bool) -> NDArray[np.f
     return out
 
 
+def _envelope_e_hi(eff: Any) -> float:
+    """The source's E/A envelope [MeV/u] (``_source_e_hi``): the single reader of the source
+    section in this module (V3-007 source-field audit), shared by the mapping domain and the
+    validated-input identity."""
+    from ionmc.config import _source_e_hi
+
+    return float(_source_e_hi(eff.requested.source))
+
+
 def species_mapping_e_hi(it: Any, eff: Any, species: int) -> float:
     """Upper energy [MeV] of the exact-Omega mapping domain of ``species``: fragments move at
     about the projectile's velocity, so the domain is the source's E/A band (+10 %) scaled to the
     species, bounded by the species' table (the ``e_hi`` of ``_Reference._load_mapping``, same
     arithmetic)."""
-    from ionmc.config import _source_e_hi
-
     a_p = it.species[it.primary_id].a
     return float(
         min(
-            1.1 * it.species[species].a * _source_e_hi(eff.requested.source) / a_p,
+            1.1 * it.species[species].a * _envelope_e_hi(eff) / a_p,
             float(it.tables[species].e_max_mev.min()),
         )
     )
@@ -461,7 +468,6 @@ def ion_nuclear_identity_sha256(it: Any, eff: Any, device: str, precision: str =
     model ids, cutoffs), the primary and the source E/A envelope with the per-species mapping
     domain ``e_hi`` and, for the primary, the exact-Omega mapping pack (bytes).  Any change of
     one of these changes the digest; the content hash of the built pack stays the second check."""
-    from ionmc.config import _source_e_hi
 
     h = hashlib.sha256()
 
@@ -484,7 +490,7 @@ def ion_nuclear_identity_sha256(it: Any, eff: Any, device: str, precision: str =
     put("materials", tuple(repr(m) for m in mats))
     put("physics", repr(eff.requested.physics))
     put("primary", it.primary_id, repr(it.species[it.primary_id]))
-    put("source_e_hi", float(_source_e_hi(eff.requested.source)))
+    put("source_e_hi", _envelope_e_hi(eff))
     for sid in sorted(it.species):
         t = it.tables[sid]
         put(
