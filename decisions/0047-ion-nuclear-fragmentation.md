@@ -667,6 +667,8 @@ transport disabled for the control only); `partial_zpm1_x1p5` preserves σ_eff (
     fewer α in BUILD-Z (Z = 1/2), THIN, DIST and SR-1 M; more protons above 250/500 MeV. No change in V3-009.
     Campaign 2 grades the model as transcribed. Any correction is a later source-justified decision (A-8) with its
     own blind discriminator, never justified by the TOPAS comparison.
+    [2026-12-15, citation check (planner, record-level web search, no number read): the Toppi et al. PRC 93 (2016) 064601 record
+    describes 12C on a GOLD target at forward angles, not a water-like target; the "order of 1 b" alpha-production figure above stays FROM MEMORY and unverified, is not a water-target value, and is used for no calibration, grading or verdict; a replacement source is left to the follow-up task. Not a clinical claim.]
 21. Fast Z = 1 emission (2026-12-15, campaign 2, THIN-PV reading B at He 150, blind): behind 2 cm of water the TOPAS
     Z = 1 fluence per entrance He that carries an initial kinetic energy above the mid-rapidity value T_mid(E0) is
     1.56 x the ionmc Z = 1 fluence (THIN-PV; the velocity cut removes only 11-15 % of the TOPAS Z = 1 fluence), so the
