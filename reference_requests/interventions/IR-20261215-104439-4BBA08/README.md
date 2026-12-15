@@ -10,7 +10,7 @@ Review REVIEW-06bb9b7b found that this request was nonconforming in so far as it
 integration scopes that the failed plan §F gate had already decided (PR #97 unmerged, continue autonomously; repository
 operations are pre-authorized). The filed text below is not edited. The operator's reply is authentic and is recorded as
 an operator directive in `reference_requests/operator-directives/2026-12-15-option-b-warp-cpu-nuclear-first.md`, which
-also carries the full note. Lesson: authorization requests are filed only for an integration with retained FAILs.
+also carries the full note. The sequencing portion of the reply is recorded as nonconforming steering; the autonomous sequencing decision of 2026-12-15 is in that directive file. Lesson: authorization requests are filed only for an integration with retained FAILs.
 
 ## Summary
 

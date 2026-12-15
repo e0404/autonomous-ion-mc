@@ -1468,9 +1468,10 @@ result is preserved, and work continues on this branch. Warp CPU acceleration of
 another validation campaign. Backend parity is qualified separately from the physics. The Python reference
 remains the correctness baseline. GPU nuclear transport is deferred. Resource and concurrency restrictions,
 scientific requirements, tolerances and integration gates remain in force. The request itself is recorded as
-nonconforming (the §F gate consequence was autonomous); the reply is the operator directive of 2026-12-15
-(`reference_requests/operator-directives/`), and A-8 is grounded in that gate consequence, the directive and the design
-note's technical decision.
+nonconforming (the §F gate consequence was autonomous); the reply is recorded in the directive file of 2026-12-15
+(`reference_requests/operator-directives/`), where its sequencing is recorded as nonconforming steering. A-8 rests on the
+autonomous sequencing decision in that file's note (about 77 h of host time for a TOPAS-matched Python campaign against
+the 16 h LV cap), the autonomous §F gate consequence and the design note's technical decision.
 
 **What changes.** (1) §1 and §14: in addition to the python backend, `warp-cpu` at float64 may run `nuclear=True`
 for this decision's ion model (4He/12C/16O primaries), but only after the plan rows PY-REF, PAR-FN, PAR-HIST,
@@ -1478,7 +1479,7 @@ PAR-STAT, PERF (ratio >= 10 and >= 20 hist/s at He 220, C 400 and O 400) and CAP
 combination stays refused everywhere in the public contract; B1 runs use the internal qualification entry point
 `ionmc.transport.warp_ion_nuclear.run_qualification` (plan CAP-B1), which has no public wiring and persists nothing. `warp-cuda`, warp float32 and the decision-0041 proton-primary
 nuclear model on Warp stay refused. The support matrix, windows, materials, target nuclides and every physics
-section are unchanged. The implementation is the event-boundary hybrid (Warp CPU transports every particle until it
+section are unchanged. B1 is a functional port, not an optimization; its relation to the performance calibration is plan A-8 (h). The implementation is the event-boundary hybrid (Warp CPU transports every particle until it
 ends or reaches an accepted nuclear candidate; the host runs the unchanged Python event code through a result-neutral
 refactor), see `validation/plans/v3-009-b1-design.md`. (2) §10 and Preserved obligations: warp kernels may be
 extended for ion nuclear transport. `MAX_PARTICLES` stays 32, the CAP-STACK bound must hold in the kernel, and the
