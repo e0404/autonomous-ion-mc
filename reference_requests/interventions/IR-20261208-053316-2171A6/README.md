@@ -2,7 +2,7 @@
 
 **Task:** v3-009
 **Category:** authorization
-**Status:** open
+**Status:** resolved 2026-12-08 (operator response in `response.json`; the request text below is kept as filed)
 
 ## Summary
 
