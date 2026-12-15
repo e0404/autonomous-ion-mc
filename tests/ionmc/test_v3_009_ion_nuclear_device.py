@@ -11,6 +11,7 @@ import dataclasses
 import importlib.util
 import os
 import sys
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -328,3 +329,130 @@ def test_species_mapping_data_equals_the_reference_load_mapping(name: str) -> No
             assert (got.table is None) == (want.table is None)
             if want.table is not None:
                 assert np.array_equal(got.table, want.table), (sid, "table")
+
+
+def _identity(it: Any, eff: Any, device: str = "cpu") -> str:
+    return D.ion_nuclear_identity_sha256(it, eff, device)
+
+
+def _edit_cut(it: Any) -> Any:
+    sid = sorted(it.species)[-1]
+    return dataclasses.replace(it, e_cut_mev={**it.e_cut_mev, sid: float(it.e_cut_mev[sid]) * 1.5})
+
+
+def _edit_table_digest(it: Any) -> Any:
+    sid = sorted(it.species)[-1]
+    t = dataclasses.replace(it.tables[sid], sha256="0" * 64)
+    return dataclasses.replace(it, tables={**it.tables, sid: t})
+
+
+def _edit_row(it: Any) -> Any:
+    sid = next(iter(it.rows))
+    rows = list(it.rows[sid])
+    s = np.array(rows[0].sigma_mass_cm2_g)
+    s[0] = np.nextafter(s[0], np.inf)
+    rows[0] = dataclasses.replace(rows[0], sigma_mass_cm2_g=s)
+    return dataclasses.replace(it, rows={**it.rows, sid: tuple(rows)})
+
+
+def _edit_kappa(it: Any) -> Any:
+    return dataclasses.replace(it, kappa_z1=float(it.kappa_z1) * 1.01)
+
+
+@pytest.mark.parametrize("edit", [_edit_cut, _edit_table_digest, _edit_row, _edit_kappa])
+def test_identity_key_changes_with_every_validated_input(eff: Any, edit: Any) -> None:
+    it = eff.ion_nuclear
+    base = _identity(it, eff)
+    assert _identity(it, eff) == base  # deterministic, builds nothing
+    assert _identity(edit(it), eff) != base
+    assert _identity(it, eff, "cuda:0") != base
+    assert D.ion_nuclear_identity_sha256(it, eff, "cpu", "float32") != base
+
+
+def test_identity_key_changes_with_physics_options_and_energy_envelope(eff: Any) -> None:
+    ids = {_identity(eff.ion_nuclear, eff)}
+    for kw in (
+        {"multiple_scattering": True},
+        {"straggling": False},
+        {"e_per_u": 250.0},
+        {"proj": "alpha", "e_per_u": 220.0},
+    ):
+        args = {"proj": "carbon12", "e_per_u": 290.0, "n": 4, "multiple_scattering": False}
+        args.update(kw)
+        with pytest.MonkeyPatch.context() as mp:
+            W.get_world().patch(mp)
+            e2 = cfg.validate(W.make_config(**args))
+        ids.add(_identity(e2.ion_nuclear, e2))
+    assert len(ids) == 5  # no two different validated inputs collide
+
+
+def test_cached_device_hit_builds_nothing(eff: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    D.clear_ion_nuclear_device_cache()
+    it = eff.ion_nuclear
+    first = D.cached_ion_nuclear_device(it, eff, device="cpu")
+    calls: list[int] = []
+    real = D.build_host_pack
+    monkeypatch.setattr(D, "build_host_pack", lambda *a, **k: calls.append(1) or real(*a, **k))
+    assert D.cached_ion_nuclear_device(it, eff, device="cpu") is first and not calls
+    other = D.cached_ion_nuclear_device(_edit_row(it), eff, device="cpu")
+    assert other is not first and len(calls) == 1
+    assert D.cached_ion_nuclear_device(it, eff, device="cpu") is first and len(calls) == 1
+    D.clear_ion_nuclear_device_cache()
+
+
+def _mcs_cache_scenario(mp: pytest.MonkeyPatch, eff_m: Any, *, real: bool) -> tuple[Any, Any, int]:
+    """Counting wrapper on ``ionmc.config._ion_mapping_data`` (delegating when ``real``, else a
+    shape-compatible stand-in); returns the first and second cached device and the count after
+    the first call."""
+    counter: list[int] = []
+    real_fn = cfg._ion_mapping_data
+    stand_in = eff_m.ion_mapping
+
+    def counting(*a: Any, **k: Any) -> Any:
+        counter.append(1)
+        return real_fn(*a, **k) if real else stand_in
+
+    mp.setattr(cfg, "_ion_mapping_data", counting)
+    D.clear_ion_nuclear_device_cache()
+    it = eff_m.ion_nuclear
+    n_frag = sum(1 for s in it.species if it.species[s].z >= 2 and s != it.primary_id)
+    t0 = time.perf_counter()
+    d1 = D.cached_ion_nuclear_device(it, eff_m, device="cpu")
+    t1 = time.perf_counter()
+    n1 = len(counter)
+    d2 = D.cached_ion_nuclear_device(it, eff_m, device="cpu")
+    t2 = time.perf_counter()
+    assert n1 == n_frag > 0
+    assert len(counter) == n1, "second cached get rebuilt a mapping"
+    assert d2 is d1
+    _mcs_cache_scenario.times = (t1 - t0, t2 - t1)  # type: ignore[attr-defined]
+    return d1, d2, n1
+
+
+def test_cached_device_mcs_on_second_get_rebuilds_no_mapping(
+    eff_mcs: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CI tier (12C, mapping builder faked): zero mapping rebuilds on the second get, and the
+    mapping memo holds the 27 fragment species of a supported 16O configuration."""
+    assert D._MAX_CACHED_MAPPINGS >= 27
+    try:
+        _mcs_cache_scenario(monkeypatch, eff_mcs, real=False)
+    finally:
+        D.clear_ion_nuclear_device_cache()
+
+
+@pytest.mark.skipif(os.environ.get("IONMC_LV_TIER") != "1", reason="LV tier (IONMC_LV_TIER=1)")
+def test_lv_16o_mcs_on_second_cached_get_is_instant(monkeypatch: pytest.MonkeyPatch) -> None:
+    pin = _pin_module()
+    with pytest.MonkeyPatch.context() as mp:
+        eff16 = pin._eff(
+            W.get_world(), mp, proj="oxygen16", n=4, e_per_u=300.0, multiple_scattering=True
+        )
+        try:
+            _mcs_cache_scenario(monkeypatch, eff16, real=True)
+        finally:
+            D.clear_ion_nuclear_device_cache()
+    t_first, t_second = _mcs_cache_scenario.times  # type: ignore[attr-defined]
+    msg = f"16O MCS-on cached get: first {t_first:.2f} s, second {t_second:.4f} s"
+    print(msg)
+    assert t_second < 0.5, msg

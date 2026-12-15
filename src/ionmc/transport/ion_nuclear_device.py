@@ -71,8 +71,12 @@ SCALAR_FIELDS = ("n_slots", "n_mat", "n_el_tab", "kappa_z1")
 
 _MAX_CACHED_DEVICES = 4
 _ION_DEVICE_CACHE: dict[tuple[Any, ...], IonNuclearDevicePack] = {}
+_IDENTITY_INDEX: dict[str, tuple[Any, ...]] = {}
 _MAPPING_CACHE: dict[tuple[Any, ...], Any] = {}
-_MAX_CACHED_MAPPINGS = 16
+_MAX_CACHED_MAPPINGS = 64
+"""Fragment mapping memo bound: above the species count of the heaviest supported configuration
+(16O: 27 non-primary Z >= 2 species), so that sequential rebuilding of one configuration never
+evicts an entry before its reuse."""
 
 
 @dataclass(frozen=True)
@@ -178,7 +182,7 @@ def species_mapping_data(it: Any, eff: Any, species: int) -> Any:
 
 def _species_mapping(it: Any, eff: Any, sid: int) -> Any:
     """Mapping data of fragment species ``sid`` through ``species_mapping_data``, memoised in
-    process (at most 16 entries) by the species and its table digest, the geometry materials, the
+    process (at most 64 entries) by the species and its table digest, the geometry materials, the
     physics options, the species, its cutoff and the domain ``e_hi`` (strategy Q5); failures are
     not cached."""
     tab = it.tables[sid]
@@ -204,6 +208,7 @@ def _species_mapping(it: Any, eff: Any, sid: int) -> Any:
 def clear_ion_nuclear_device_cache() -> None:
     """Drop the per-process device cache and the fragment mapping cache."""
     _ION_DEVICE_CACHE.clear()
+    _IDENTITY_INDEX.clear()
     _MAPPING_CACHE.clear()
 
 
@@ -447,20 +452,92 @@ def ion_nuclear_device_key(
     )
 
 
+def ion_nuclear_identity_sha256(it: Any, eff: Any, device: str, precision: str = "float64") -> str:
+    """Identity of the validated inputs of :func:`build_host_pack`, computed WITHOUT building
+    anything (no mapping is evaluated): sha256 over the device and precision, the table id and
+    file digest, the shared grids (bytes), per species the id, (z, a, name, mass), cutoff, table
+    digest, table energy range and bin counts and the ion Sigma rows (bytes), the geometry
+    materials, the Z = 1 element composition and kappa, the physics options (multiple scattering,
+    model ids, cutoffs), the primary and the source E/A envelope with the per-species mapping
+    domain ``e_hi`` and, for the primary, the exact-Omega mapping pack (bytes).  Any change of
+    one of these changes the digest; the content hash of the built pack stays the second check."""
+    from ionmc.config import _source_e_hi
+
+    h = hashlib.sha256()
+
+    def put(*parts: Any) -> None:
+        h.update("|".join(repr(p) for p in parts).encode())
+        h.update(b"\n")
+
+    def put_arr(x: Any) -> None:
+        arr = np.ascontiguousarray(x)
+        h.update(f"{arr.dtype.str}|{arr.shape}".encode())
+        h.update(arr.tobytes())
+
+    table = it.table
+    put("device", str(device), precision, str(table.table_id), table.info.get("npz_sha256"))
+    for name in ("grid_e_per_u", "z1_grid", "z1_sigma_r_mb"):
+        put(name)
+        put_arr(table.arrays[name])
+    put("elements", tuple(table.elements), tuple(it.mat_elements), float(it.kappa_z1))
+    mats = tuple(eff.geometry.materials)
+    put("materials", tuple(repr(m) for m in mats))
+    put("physics", repr(eff.requested.physics))
+    put("primary", it.primary_id, repr(it.species[it.primary_id]))
+    put("source_e_hi", float(_source_e_hi(eff.requested.source)))
+    for sid in sorted(it.species):
+        t = it.tables[sid]
+        put(
+            "species", sid, repr(it.species[sid]), float(it.e_cut_mev[sid]), str(t.sha256),
+            float(t.e_max_mev.min()), t.n_e, t.n_r, float(species_mapping_e_hi(it, eff, sid)),
+            tuple(m.name for m in t.materials),
+        )  # fmt: skip
+        for r in it.rows.get(sid, ()):
+            for x in (r.grid_e_per_u, r.sigma_mass_cm2_g, r.sigma_hat_window, r.sigma_hat_end):
+                put_arr(x)
+    im0 = eff.ion_mapping
+    if im0 is None:
+        put("ion_mapping", None)
+    else:
+        put("ion_mapping", bool(im0.unused), str(im0.evaluation))
+        for attr in ("ion", "proton", "comp", "quad", "table"):
+            x = getattr(im0, attr)
+            if x is not None:
+                put_arr(x)
+    return h.hexdigest()
+
+
 def cached_ion_nuclear_device(
     it: Any, eff: Any, *, device: str, host: IonNuclearHostPack | None = None
 ) -> IonNuclearDevicePack:
     """The :class:`IonNuclearDevicePack` of ``it`` / ``eff`` on ``device``, packed and uploaded
-    once per process and key (:func:`ion_nuclear_device_key`); at most four entries are kept
-    (oldest dropped first).  The arrays are read-only for the kernels."""
-    host = build_host_pack(it, eff) if host is None else host
+    once per process; at most four entries are kept (oldest dropped first).  Without ``host`` the
+    cache is looked up first by the validated-input identity
+    (:func:`ion_nuclear_identity_sha256`, nothing is built) and the pack is built only on a miss;
+    the entry is stored under the content key of the built pack (:func:`ion_nuclear_device_key`,
+    the second check: an equal pack is never uploaded twice) and the identity indexes it.  With
+    an explicit ``host`` only the content key is used.  The arrays are read-only for the
+    kernels."""
+    ident = None
+    if host is None:
+        ident = ion_nuclear_identity_sha256(it, eff, device)
+        ckey = _IDENTITY_INDEX.get(ident)
+        dev = None if ckey is None else _ION_DEVICE_CACHE.get(ckey)
+        if dev is not None:
+            return dev
+        host = build_host_pack(it, eff)
     key = ion_nuclear_device_key(host, device)
     dev = _ION_DEVICE_CACHE.get(key)
     if dev is None:
         dev = upload(host, device)
         while len(_ION_DEVICE_CACHE) >= _MAX_CACHED_DEVICES:
-            _ION_DEVICE_CACHE.pop(next(iter(_ION_DEVICE_CACHE)))
+            old = next(iter(_ION_DEVICE_CACHE))
+            _ION_DEVICE_CACHE.pop(old)
+            for i in [i for i, k in _IDENTITY_INDEX.items() if k == old]:
+                del _IDENTITY_INDEX[i]
         _ION_DEVICE_CACHE[key] = dev
+    if ident is not None:
+        _IDENTITY_INDEX[ident] = key
     return dev
 
 
@@ -475,6 +552,7 @@ __all__ = [
     "device_sha256",
     "host_sha256",
     "ion_nuclear_device_key",
+    "ion_nuclear_identity_sha256",
     "readback",
     "upload",
 ]
