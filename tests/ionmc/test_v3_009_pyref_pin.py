@@ -65,10 +65,12 @@ def test_pyref_pin(name: str, world: Any) -> None:
     os.environ.get("IONMC_LV_TIER") != "1", reason="LV tier: campaign C 250 MeV/u, real table"
 )
 def test_pyref_pin_p9_campaign_main(world: Any) -> None:
+    # LV tier: the campaign pin is required evidence (plan A-8 row PY-REF); a missing table
+    # FAILS the test instead of skipping it (review REVIEW-729a1c07: no skipped gate evidence).
     try:
         _check("P9", world)
     except P.TableUnavailable as exc:
-        pytest.skip(str(exc))
+        pytest.fail(f"P9 requires the campaign-2 table in IONMC_CACHE_DIR: {exc}")
 
 
 def test_pin_file_is_complete_and_annotated() -> None:
