@@ -1,7 +1,10 @@
 """V3-009 S8b grader: sealed ionmc summaries against the TOPAS records (pre-registered rules).
 
-Reads ONLY the sealed summaries (digest-checked against ``seal-manifest.json``), the TOPAS records
-(``topas/case-<n>.json``, bound to ``topas/index.json``) and nothing else; never runs transport.
+Campaign 1 reads ONLY the sealed summaries (digest-checked against ``seal-manifest.json``) and the
+TOPAS records (``topas/case-<n>.json``, bound to ``topas/index.json``); never runs transport.
+Campaign 2 (below) additionally REGENERATES ``topas-c2/`` from the materialized signed reference
+runs in the cache (``--cache``), which reads the committed bundles, the pinned trust file and the
+git history (seal ancestry, blob pins); without the cache every campaign-2 command fails closed.
 Rules (plan B.4/B.5, brief s8b-brief.md, decisions s8b-decisions.md 1-8): tolerance set per
 projectile (He, C calibrated; O uncalibrated); every plane is anchored at the TOPAS R80_T; a
 multi-point row passes at a case only if EVERY graded point passes; point differences only (SEs
@@ -28,13 +31,17 @@ Subcommands: ``cons5`` (every sealed unit's counters as recorded; no TOPAS file 
 ``heldout`` (the full pre-registered rows; refuse unless every involved unit is valid; ``heldout``
 also needs the committed ``main.json`` with a matching digest), ``report``.  Not a clinical claim.
 
-Campaign 2 (``--campaign 2``, amendment A-8; the campaign-1 commands and records are unchanged and
+Campaign 2 (``--campaign 2``, amendment A-7(iv); the campaign-1 commands and records are unchanged and
 refuse once the tree carries the campaign-2 seal): ``cons5`` (-> ``cons5-c2.json``), ``main``
 (cases 1-7 + THIN 11-13 -> ``main-c2.json``), ``heldout`` (8-10 -> ``heldout-c2.json``), ``blind``
 (16-21 -> ``blind-c2.json``).  Every record stores ``campaign`` 2 and the seal note 2 it is bound
 to; the seal manifest must carry the note's ``sealing_head_sha`` (``seal_sha``) and
 ``evidence_sha``.  A CONS-5-invalid CASE unit makes its rows "not evaluable"; an invalid CONTROL
-unit makes its row unable to PASS (no comparison is computed with that control).
+unit makes its row unable to PASS (no comparison is computed with that control).  Before any
+campaign-2 comparison the gate requires the exact 37-entry ``topas-c2/index.json`` map, the verified
+per-run records, the passed PA smoke, and byte identity between the committed ``topas-c2/`` tree and
+its regeneration from the signed runs (``v3009_topas_records.build_records_c2``: every ``bind_run``
+invariant); ``topas_c2_regeneration`` records the file count and digest.
 """
 
 from __future__ import annotations
