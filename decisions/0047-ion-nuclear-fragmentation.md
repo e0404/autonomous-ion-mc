@@ -1319,6 +1319,14 @@ integer equal to the unit's planned rehearsal or evidence total and reports nucl
 verified against the pinned seed maps); `A7_FROZEN_INPUTS_SHA256` = 12f87f20a1c01c30e4f3e1cc86aca4b1a812d2496de5284416c32d89e20cdbc9,
 `A7_FROZEN_REBIND_SHA256` = 5beade49fd255748ca811f80b05414f9f777ab62cd8e4732f941f2c7e85fe31f. The round-6 constants never authorized a run.
 Not a clinical claim.
+Not a clinical claim. RE-BOUND (round 8, 2026-12-15; AFTER the campaign-2 evidence seal, which binds the runs to 7313726e):
+the signed review of the seal commit 59d46ffe (REVIEW-360fa12a, changes required) found `project` accepting evidence-sized
+summaries; commit 3e3082e6 makes it a rehearsal-only gate (an evidence total is an error) and binds the campaign-1 TOPAS
+records to the sealed campaign-1 manifest blob. `capprobe-rebind --from 7313726e` at 3e3082e6 appended the sixth link
+7313726e -> 3e3082e6 (12f87f20... -> 773a0554a4543426d79713b460c0efff15c770b332d6a630c28b38affe0c02a5; physics digests equal; no unit, seed or row changed;
+links 1-6 verified against the pinned seed maps); `A7_FROZEN_INPUTS_SHA256` = 773a0554a4543426d79713b460c0efff15c770b332d6a630c28b38affe0c02a5,
+`A7_FROZEN_REBIND_SHA256` = dd2cb031570316d716eb653d80ff512726f635489e7a10a62e93831dbf09fe9e. No campaign-2 `shard`/`prof1` runs after the seal; the
+evidence stays bound to 7313726e (round-7 constants).
 d4aab598687c8e47fe145ac923aca1a71ba8ff7cf3e8b96d4ef72a1273c638a1, generated at 89aa3ef3 by `capprobe-summary`): 19 cases
 (1–13 and the blind cases 16–21) × 4 shards × 2 500 histories at cap 6 (190 000 histories, 22.7 h host time, 76 signed
 host runs RUN-20261208T183848Z-5fe6773b … RUN-20261209T201331Z-103fe983), every record valid with zero hard-counter

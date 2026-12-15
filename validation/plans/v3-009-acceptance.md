@@ -1847,3 +1847,24 @@ Not a clinical claim.
   refuse them; this entry's table was printed by that permissive version at the sealed head and is quoted as
   recorded; the grader's CONS-5 record `grading/cons5-c2.json` is the graded form) and (2) the results README still
   describing `seal-manifest.json` as the campaign-1 seal; both fixed in the round-8 entry below. Not a clinical claim.
+- 2026-12-15 (driver round 8 and A-7 re-binding round 8; after the campaign-2 seal): the signed review of the seal
+  commit 59d46ffe (REVIEW-360fa12a, changes required) found (1) `project` accepting the planned EVIDENCE history total
+  next to the rehearsal total, which lets evidence summaries pass the pre-evidence gate, and (2) the results README
+  still describing `seal-manifest.json` as the campaign-1 seal. Commit 3e3082e6: `project` accepts only the exact
+  planned rehearsal total (an evidence total is an error: evidence summaries are graded by `v3009_grade.py`;
+  regression flipped); the README index distinguishes the current campaign-2 seal from the historical campaign-1
+  blobs (de0c2a15 / 14497245) and section 7.5 records the campaign-2 evidence; and, as consequences of seal 2 having
+  replaced the campaign-1 artifacts in the tree, `v3009_topas_records.py` binds a campaign-1 run's seal-manifest blob
+  to the blob of the campaign-1 seal commit (equal strength to the former HEAD comparison, which seal 2 broke: the LV
+  test `test_committed_topas_records_regenerate_from_the_cache_lv_tier` failed at 59d46ffe and passes again),
+  `parse_seal_note(plan_text, campaign)` selects the seal note by an explicit `campaign` key (absent = campaign 1;
+  exactly one note per campaign; exact key sets; CLI `--campaign`, default 1, byte-identical campaign-1 records;
+  campaign 2 refused until implemented), and the capprobe loader test reads the campaign-1 `summary-att-He.json`
+  blob at 14497245 (it failed at 59d46ffe against the campaign-2 file in the tree). RE-BOUND (round 8):
+  `capprobe-rebind --from 7313726e` at the clean commit 3e3082e6 (log `20261215T042425Z-r8-capprobe-rebind`) appended
+  the sixth link 7313726e -> 3e3082e6 (inputs digest 12f87f20... -> 773a0554a4543426d79713b460c0efff15c770b332d6a630c28b38affe0c02a5; physics
+  digests e64d27a5... unchanged; core ab74985c...; no unit, seed or row changed; added_entries 0) and verified links
+  1-6 against the pinned seed maps; `A7_FROZEN_INPUTS_SHA256` re-entered as
+  773a0554a4543426d79713b460c0efff15c770b332d6a630c28b38affe0c02a5 and `A7_FROZEN_REBIND_SHA256` as
+  dd2cb031570316d716eb653d80ff512726f635489e7a10a62e93831dbf09fe9e. The campaign-2 evidence is sealed at 7313726e (round-7 constants); no
+  campaign-2 `shard`/`prof1` runs after the seal. Not a clinical claim.

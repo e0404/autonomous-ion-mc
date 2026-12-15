@@ -252,6 +252,12 @@ report-only `partition_lambda_fallback` counts nonzero in 21 units (largest att-
 evidence is VALID under the 0047 §6 gate for every unit. Grading follows the S8b campaign-2 order of the plan
 (`grading/cons5-c2.json`, `main-c2.json`, `heldout-c2.json`, `blind-c2.json`). Not a clinical claim.
 
+Re-binding round 8 (2026-12-15, after the seal): commit 3e3082e6 (rehearsal-only `project`, campaign-1 TOPAS records bound
+to the sealed campaign-1 manifest blob) changed the inputs digest; `capprobe-rebind --from 7313726e` at 3e3082e6 appended
+the sixth link 7313726e -> 3e3082e6 (12f87f20... -> 773a0554a4543426d79713b460c0efff15c770b332d6a630c28b38affe0c02a5; physics digests equal; no
+unit, seed or row changed). `A7_FROZEN_INPUTS_SHA256` = 773a0554a4543426d79713b460c0efff15c770b332d6a630c28b38affe0c02a5; `A7_FROZEN_REBIND_SHA256` =
+dd2cb031570316d716eb653d80ff512726f635489e7a10a62e93831dbf09fe9e. The evidence stays bound to 7313726e. Not a clinical claim.
+
 ## 8. Evidence samples and TOPAS reference records (campaign 1: 2026-12-08; campaign 2: 2026-12-15)
 
 Aggregates only (REG-4); no bundle, partial or array is stored in Git.
