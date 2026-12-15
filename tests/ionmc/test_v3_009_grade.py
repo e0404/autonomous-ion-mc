@@ -17,6 +17,8 @@ import pytest
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+sys.path.insert(0, str(ROOT))
+from infrastructure.experiment_v3 import attest  # noqa: E402
 
 
 def _mod(name: str, path: Path) -> Any:
@@ -151,7 +153,98 @@ NOTE2: dict[str, Any] = {
 }  # fmt: skip
 
 
-def write_tree(root: Path, mutate: Any = None, c2: bool = False, report_only: bool = True) -> Path:
+KEY = attest.generate_keypair()
+TRUST = {"reference-runner": {KEY.key_id: KEY.public_key.hex()}}
+SMOKE_RID = ""
+
+
+@pytest.fixture(autouse=True)
+def _trust(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(G, "c2_trust", lambda: TRUST)
+
+
+def c2_run_id(case: int, part: int) -> str:
+    cfg = G._digest({"case": case, "part": part})
+    return f"REF-{cfg[:20]}-{part:08x}"
+
+
+def c2_log(part: int) -> dict[str, Any]:
+    return {"g4exception_blocks": 2 + part, "g4exception_by_id": {"had012": 2 + part},
+            "killed_or_stuck_lines": 0, "histories_reported": 5000}  # fmt: skip
+
+
+def write_c2_records(res: Path) -> None:
+    """``topas-c2/``: the 37-entry index, 37 signed per-run records bound to a synthetic frozen
+    manifest, the PA smoke record bound to the smoke run, the case and report-only records."""
+    top = res / "topas-c2"
+    (top / "runs").mkdir(parents=True)
+    (top / "report-only").mkdir()
+    bind = {"campaign": 2, "seal": NOTE2}
+    entries: list[dict[str, Any]] = []
+    bundles: dict[str, Any] = {}
+    for (c, p), role in sorted(G.c2_expected_map().items()):
+        rid = c2_run_id(c, p)
+        name = f"v3009c2-{c}-p{p}"
+        bf = {
+            f: hashlib.sha256(f"{name}/{f}".encode()).hexdigest()
+            for f in ("case.json", "input.txt")
+        }
+        bundles[name] = bf
+        work = {f: {"sha256": hashlib.sha256(f.encode()).hexdigest(), "bytes": 10}
+                for f in sorted(G.c2_expected_outputs(c))}  # fmt: skip
+        rec = attest.sign_record({
+            "schema_version": 3, "run_id": rid, "code_sha": "c" * 40,
+            "configuration_id": G._digest({"case": c, "part": p}), "engine": "topas",
+            "task_id": "v3-009", "succeeded": True, "exit_code": 0, "timed_out": False,
+            "missing_outputs": [], "seconds": 12.5, "started_at": "2026-12-07T10:00:00+00:00",
+            "finished_at": "2026-12-07T10:00:12+00:00", "output_files_sha256": G._digest(work),
+            "output_count": len(work),
+        }, KEY, "reference-runner")  # fmt: skip
+        log = c2_log(p)
+        (top / f"runs/{rid}.json").write_text(json.dumps({
+            "transfer_files": {f"work/{k}": v for k, v in work.items()},
+            "work_sha256": G._digest(work), "bundle": name, "bundle_files": bf, "log": log,
+            "record": rec,
+        }))  # fmt: skip
+        entries.append({
+            "case": c, "part": p, "run_id": rid, "role": role, "log": log,
+            **{k: rec[k] for k in G.C2_RUN_FIELDS},
+        })  # fmt: skip
+        if role == "pa-smoke":
+            smoke = {
+                **bind, "schema": "s", "case": c, "part": p, "run_id": rid,
+                "code_sha": rec["code_sha"], "configuration_id": rec["configuration_id"],
+                "work_sha256": G._digest(work), "bundle": name, "histories": 1000,
+                "frozen_bundle_set_digest": "d" * 64, "bitwise_equal": True,
+                "scorers": {"z1": {"bitwise_equal": True}},
+                "verdict": "PASS",
+            }  # fmt: skip
+    (res / G.C2_MANIFEST).write_text(
+        json.dumps({"bundle_set_digest": "d" * 64, "bundles": bundles, "campaign": 2})
+    )
+    (top / "pa-smoke.json").write_text(json.dumps(smoke))
+    (top / "index.json").write_text(json.dumps(
+        {**bind, "runs": entries, "frozen_bundle_set_digest": "d" * 64}
+    ))  # fmt: skip
+
+    def group(c: int, role: str) -> dict[str, Any]:
+        runs = sorted((e for e in entries if e["case"] == c and e["role"] == role),
+                      key=lambda e: e["part"])  # fmt: skip
+        return {"run_ids": [e["run_id"] for e in runs], "histories_per_part": 5000,
+                "n_total": 20000,
+                "log_totals": G.c2_log_totals([e["log"] for e in runs])}  # fmt: skip
+
+    for c in G.BLIND_CASES:
+        _s, t = make_pair(c)
+        (top / f"case-{c}.json").write_text(json.dumps({**t, **bind, **group(c, "evidence")}))
+    for c in G.THIN_CASES:
+        _s, t = make_pair(c)
+        (top / f"report-only/case-{c}.json").write_text(json.dumps(
+            {**bind, "case": c, "point": t["point"], "report_only": True, **group(c, "report-only")}
+        ))  # fmt: skip
+
+
+def write_tree(root: Path, mutate: Any = None, c2: bool = False) -> Path:
     """Synthetic sealed summaries (cases 1-13 + the 14 controls; with ``c2`` also the blind cases
     16-21, ``topas-c2/`` and the campaign-2 seal fields), manifest and TOPAS records."""
     res = root / "results"
@@ -178,33 +271,7 @@ def write_tree(root: Path, mutate: Any = None, c2: bool = False, report_only: bo
     (res / "topas/index.json").write_text(json.dumps({"runs": index_runs}))
     man: dict[str, Any] = {"digests": digests}
     if c2:
-        (res / "topas-c2/report-only").mkdir(parents=True)
-        runs2 = []
-        bind = {"campaign": 2, "seal": NOTE2}
-        for c in G.BLIND_CASES:
-            _s, t = make_pair(c)
-            (res / f"topas-c2/case-{c}.json").write_text(json.dumps({**t, **bind}))
-            runs2 += [
-                {"case": c, "part": p, "role": "evidence", "run_id": f"REF-{c}-{p}"}
-                for p in range(4)
-            ]
-        for c in G.THIN_CASES if report_only else ():
-            _s, t = make_pair(c)
-            ids = [f"RO-{c}-{p}" for p in range(4, 8)]
-            runs2 += [
-                {"case": c, "part": p, "role": "report-only", "run_id": f"RO-{c}-{p}"}
-                for p in range(4, 8)
-            ]
-            (res / f"topas-c2/report-only/case-{c}.json").write_text(
-                json.dumps({**bind, "case": c, "point": t["point"], "report_only": True,
-                            "run_ids": ids})
-            )  # fmt: skip
-        runs2.append({"case": 11, "part": 13, "role": "pa-smoke", "run_id": "SMOKE-11"})
-        (res / "topas-c2/index.json").write_text(json.dumps({**bind, "runs": runs2}))
-        (res / "topas-c2/pa-smoke.json").write_text(json.dumps(
-            {**bind, "case": 11, "part": 13, "run_id": "SMOKE-11", "bitwise_equal": True,
-             "verdict": "PASS"}
-        ))  # fmt: skip
+        write_c2_records(res)
         man |= {"seal_sha": NOTE2["sealing_head_sha"], "evidence_sha": NOTE2["evidence_sha"]}
     (res / "seal-manifest.json").write_text(json.dumps(man))
     return res
@@ -1064,7 +1131,7 @@ def test_c2_blind_needs_main_c2_and_topas_c2_bound_to_note2(tmp_path: Path) -> N
             {**idx, "runs": [r for r in idx["runs"] if not (r["case"] == 17 and r["part"] == 3)]}
         )
     )
-    with pytest.raises(G.GradeError, match=r"topas-c2/case-17.json: run ids differ"):
+    with pytest.raises(G.GradeError, match=r"topas-c2/index.json: runs is not the exact 37-entry"):
         G.run_blind(res, out, NOTE2)
     (res / "topas-c2/index.json").write_text(json.dumps(idx))
     assert not (out / "blind-c2.json").exists()
@@ -1119,13 +1186,11 @@ def test_thin_pa_graded_at_19_21_report_only_at_11_13(tmp_path: Path) -> None:
         assert blind["cases"][c]["evidence_class"] == {
             r: "blind" for r in ("thin", "thin_pa", "thin_pv")
         }
-    # report-only references absent: "not available"; the PV controls cannot discriminate
-    res2, out2 = _all_c2(tmp_path / "n", report_only=False)
-    m2 = G.run_main(res2, out2, 2, NOTE2)
-    assert m2["cases"]["11"]["thin_pa_report"] == {"available": False, "note": "not available"}
-    assert m2["controls"]["thinpvctl-He"]["available"] is False
-    assert m2["row_control_ok"]["thin_pv"] is False and "thinpvctl-O" in m2["controls_not_failing"]
-    assert G.run_blind(res2, out2, NOTE2)["rows"]["thin_pv"]["He"]["verdict"] == G.NOT_PROVEN
+    # the report-only runs are required at grading time (the whole 37-run set)
+    _c2_edit(res, "topas-c2/index.json", lambda d: d.update(
+        runs=[r for r in d["runs"] if r["role"] != "report-only"]))  # fmt: skip
+    with pytest.raises(G.GradeError, match="exact 37-entry"):
+        G.run_main(res, out, 2, NOTE2)
     # PA graded with THIN tolerances: TOPAS 1.6 x ionmc (|ionmc / TOPAS - 1| = 0.375) fails for
     # the calibrated 35 % and passes for the uncalibrated 50 %
     s, t = make_pair(19)
@@ -1317,7 +1382,7 @@ def test_blind_case_records_bound_to_index(tmp_path: Path) -> None:
         "topas-c2/index.json",
         lambda d: [r.update(run_id="X") for r in d["runs"] if r["case"] == 18 and r["part"] == 2],
     )
-    with pytest.raises(G.GradeError, match="case-18.json: run ids differ"):
+    with pytest.raises(G.GradeError, match=r"runs/X.json: missing"):  # no signed record for it
         G.verify_topas(res, [18], NOTE2)
 
 
@@ -1359,5 +1424,190 @@ def test_c2_grading_requires_passed_pa_smoke(tmp_path: Path) -> None:
     # the index must name exactly one pa-smoke run
     keep = lambda d: d.update(runs=[r for r in d["runs"] if r.get("role") != "pa-smoke"])  # noqa: E731
     _c2_edit(res, "topas-c2/index.json", keep)
-    with pytest.raises(G.GradeError, match="PA smoke gate not passed"):
+    with pytest.raises(G.GradeError, match="exact 37-entry"):
         G.run_heldout(res, out, 2, NOTE2)
+
+
+def _run_file(res: Path, case: int, part: int) -> Path:
+    return res / f"topas-c2/runs/{c2_run_id(case, part)}.json"
+
+
+def _edit_json(f: Path, fn: Any) -> None:
+    d = json.loads(f.read_text())
+    fn(d)
+    f.write_text(json.dumps(d))
+
+
+def test_c2_index_exact_map_and_uniqueness(tmp_path: Path) -> None:
+    res, out = _all_c2(tmp_path)
+    idx = res / "topas-c2/index.json"
+    good = idx.read_text()
+    index, dig = G.c2_gate(res, NOTE2)
+    assert len(index["runs"]) == 37 and sum(k.startswith("topas-c2/runs/") for k in dig) == 37
+    muts = {
+        "missing": lambda d: d["runs"].pop(5),
+        "extra": lambda d: d["runs"].append({**d["runs"][0], "case": 16, "part": 9}),
+        "duplicate id": lambda d: d["runs"][1].update(run_id=d["runs"][0]["run_id"]),
+        "wrong role": lambda d: d["runs"][20].update(role="report-only"),
+        "wrong part": lambda d: d["runs"][0].update(part=9),
+        "wrong smoke role": lambda d: [
+            r.update(role="evidence") for r in d["runs"] if r["role"] == "pa-smoke"
+        ],
+        "digest": lambda d: d.update(frozen_bundle_set_digest="e" * 64),
+        "not a list": lambda d: d.update(runs={}),
+    }
+    for fn in muts.values():
+        idx.write_text(good)
+        _edit_json(idx, fn)
+        with pytest.raises(G.GradeError, match=r"topas-c2/index.json: "):
+            G.c2_gate(res, NOTE2)
+        with pytest.raises(G.GradeError, match="topas-c2/index.json"):
+            G.run_main(res, out, 2, NOTE2)
+    idx.write_text(good)
+    G.run_main(res, out, 2, NOTE2)
+
+
+def test_c2_run_records_bound_and_signed(tmp_path: Path) -> None:
+    res, out = _all_c2(tmp_path)
+    f = _run_file(res, 17, 2)
+    good = f.read_text()
+    name = f"topas-c2/runs/{c2_run_id(17, 2)}.json"
+    rec_mut = lambda k, v: (lambda d: d["record"].update({k: v}))  # noqa: E731
+    muts = {
+        "record.run_id": rec_mut("run_id", "REF-x"),
+        "record.code_sha": rec_mut("code_sha", "d" * 40),
+        "record.configuration_id": rec_mut("configuration_id", "0" * 64),
+        "record.seconds": rec_mut("seconds", 99.0),
+        "record.started_at": rec_mut("started_at", "2026-12-08T10:00:00+00:00"),
+        "record.finished_at": rec_mut("finished_at", "2026-12-08T10:00:12+00:00"),
+        "log": lambda d: d["log"].update(histories_reported=4999),
+        "record.succeeded": rec_mut("succeeded", False),
+        "record.succeeded/exit_code": rec_mut("exit_code", 1),
+        "record.succeeded/exit_code/timed_out": rec_mut("timed_out", True),
+        "bundle": lambda d: d.update(bundle="v3009c2-17-p3"),
+        "bundle_files": lambda d: d["bundle_files"].update({"input.txt": "0" * 64}),
+        "record.attestation": rec_mut("output_files_sha256", "0" * 64),  # signed field
+        "record.output_files_sha256": lambda d: d["transfer_files"].pop("work/flu_z1.csv"),
+    }
+    for field, fn in muts.items():
+        f.write_text(good)
+        _edit_json(f, fn)
+        with pytest.raises(G.GradeError, match=rf"{name}: field {field.replace('.', '[.]')}"):
+            G.c2_gate(res, NOTE2)
+        with pytest.raises(G.GradeError, match=name):
+            G.run_main(res, out, 2, NOTE2)
+    f.write_text(good)
+    f.unlink()
+    with pytest.raises(G.GradeError, match=rf"{name}: missing"):
+        G.c2_gate(res, NOTE2)
+    f.write_text(good)
+    # an unsigned record, and one signed by an untrusted key
+    _edit_json(f, lambda d: d["record"].pop("attestation"))
+    with pytest.raises(G.GradeError, match="attestation not verified"):
+        G.c2_gate(res, NOTE2)
+    f.write_text(good)
+    other = attest.generate_keypair()
+    _edit_json(
+        f,
+        lambda d: d.update(
+            record=attest.sign_record(
+                {k: v for k, v in d["record"].items() if k != "attestation"},
+                other,
+                "reference-runner",
+            )
+        ),
+    )
+    with pytest.raises(G.GradeError, match="attestation not verified"):
+        G.c2_gate(res, NOTE2)
+    f.write_text(good)
+    # the digest of every runs file reaches the outputs
+    m = G.run_main(res, out, 2, NOTE2)
+    assert m["input_digests"][name] == hashlib.sha256(good.encode()).hexdigest()
+    assert sum(k.startswith("topas-c2/runs/") for k in m["input_digests"]) == 37
+    # a THIN bundle must have produced its PA / PV scorer files
+    g = _run_file(res, 19, 0)
+
+    def resign(d: dict[str, Any]) -> None:
+        outs = {k[5:]: v for k, v in d["transfer_files"].items() if k != "work/flu_pa_z1.csv"}
+        rec = {k: v for k, v in d["record"].items() if k != "attestation"}
+        d["record"] = attest.sign_record(
+            {**rec, "output_files_sha256": outs}, KEY, "reference-runner"
+        )
+
+    _edit_json(g, resign)
+    with pytest.raises(G.GradeError, match="scorer outputs missing"):
+        G.c2_gate(res, NOTE2)
+
+
+def test_c2_smoke_bound_to_run_record(tmp_path: Path) -> None:
+    res, out = _all_c2(tmp_path)
+    rel = "topas-c2/pa-smoke.json"
+    good = (res / rel).read_text()
+    muts = {
+        "run_id": lambda d: d.update(run_id=c2_run_id(11, 4)),
+        "code_sha": lambda d: d.update(code_sha="d" * 40),
+        "configuration_id": lambda d: d.update(configuration_id="0" * 64),
+        "work_sha256": lambda d: d.update(work_sha256="0" * 64),
+        "bundle": lambda d: d.update(bundle="v3009c2-11-p4"),
+        "frozen_bundle_set_digest": lambda d: d.update(frozen_bundle_set_digest="e" * 64),
+        "histories": lambda d: d.update(histories=5000),
+        "scorers": lambda d: d.update(scorers={}),
+        "scorers ": lambda d: d.update(scorers={"z1": {"bitwise_equal": False}}),
+        "scorers  ": lambda d: d.update(scorers={"z1": {}}),
+        "part": lambda d: d.update(part=4),
+    }
+    for fn in muts.values():
+        (res / rel).write_text(good)
+        _edit_json(res / rel, fn)
+        with pytest.raises(G.GradeError, match=r"PA smoke gate not passed.*pa-smoke.json"):
+            G.c2_gate(res, NOTE2)
+        with pytest.raises(G.GradeError, match="PA smoke gate not passed"):
+            G.run_main(res, out, 2, NOTE2)
+    (res / rel).write_text(good)
+    G.run_main(res, out, 2, NOTE2)
+    # a self-consistent forged smoke + smoke run record is still refused (bad signature)
+    _edit_json(_run_file(res, 11, 13), lambda d: d["record"].update(seconds=1.0))
+    with pytest.raises(G.GradeError, match="runs/.*field record.seconds"):
+        G.c2_gate(res, NOTE2)
+
+
+def test_c2_case_records_bound_to_run_records(tmp_path: Path) -> None:
+    res, out = _all_c2(tmp_path)
+    for rel, case, role in (("topas-c2/case-19.json", 19, "evidence"),
+                            ("topas-c2/report-only/case-12.json", 12, "report-only")):  # fmt: skip
+        f = res / rel
+        good = f.read_text()
+        muts = {
+            "n_total": lambda d: d.update(n_total=19999),
+            "histories_per_part": lambda d: d.update(histories_per_part=4000),
+            "log_totals": lambda d: d["log_totals"].update(g4exception_blocks=0),
+            "log_totals by id": lambda d: d["log_totals"]["g4exception_by_id"].update(x=1),
+            "run_ids": lambda d: d.update(run_ids=d["run_ids"][::-1]),
+        }
+        for fn in muts.values():
+            f.write_text(good)
+            _edit_json(f, fn)
+            with pytest.raises(G.GradeError, match=rel):
+                if role == "evidence":
+                    G.verify_topas(res, [case], NOTE2)
+                else:
+                    G.run_main(res, out, 2, NOTE2)
+        f.write_text(good)
+    # the aggregate keeping the listed run ids while a run's log was changed in the index only
+    idx = res / "topas-c2/index.json"
+    _edit_json(idx, lambda d: [r["log"].update(histories_reported=1) for r in d["runs"]
+                               if r["case"] == 19 and r["part"] == 0])  # fmt: skip
+    with pytest.raises(G.GradeError, match=r"runs/.*: field log"):
+        G.run_main(res, out, 2, NOTE2)
+    assert not (out / "main-c2.json").exists()
+
+
+def test_pv_isotope_table_equals_the_generator_and_reader_tables() -> None:
+    """The grader's expected THIN-PV output names come from its own copy of ``PV_ISOTOPES``; it must
+    equal the generator's (which writes the scorers) and the reader's (which sums them)."""
+    gen = _mod(
+        "_v3009_gen_for_grade_test", ROOT / "validation/scripts/nuclear/gen_v3009_topas_bundles.py"
+    )
+    io = _mod("_v3009_io_for_grade_test", ROOT / "validation/scripts/nuclear/v3009_topas_io.py")
+    assert G.PV_ISOTOPES == gen.PV_ISOTOPES == io.PV_ISOTOPES
+    assert set(G.PV_ISOTOPES) == {4, 5, 6, 7}

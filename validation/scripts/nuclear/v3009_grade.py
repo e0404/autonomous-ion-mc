@@ -236,6 +236,21 @@ def topas_dir(case: int) -> str:
     return "topas-c2" if case in BLIND_CASES else "topas"
 
 
+C2_EVIDENCE_PARTS, C2_REPORT_PARTS, C2_SMOKE = (0, 1, 2, 3), (4, 5, 6, 7), (11, 13)
+C2_MANIFEST = "topas-frozen-bundles-c2.json"  # the frozen c2 bundle manifest next to the records
+TRUST_REL = "infrastructure/keys/trusted_attestation_keys.json"
+C2_RUN_FIELDS = ("code_sha", "configuration_id", "seconds", "started_at", "finished_at")
+LOG_SUM_KEYS = ("g4exception_blocks", "killed_or_stuck_lines", "histories_reported")
+
+
+def c2_expected_map() -> dict[tuple[int, int], str]:
+    """The exact 37-entry campaign-2 run map ``{(case, part): role}``."""
+    m = {(c, p): "evidence" for c in (*BLIND_MAIN, *BLIND_THIN) for p in C2_EVIDENCE_PARTS}
+    m |= {(c, p): "report-only" for c in THIN_CASES for p in C2_REPORT_PARTS}
+    m[C2_SMOKE] = "pa-smoke"
+    return m
+
+
 def c2_index_ids(index: dict[str, Any], case: int, role: str) -> list[str]:
     """Run ids of the ``topas-c2/index.json`` entries of ``case`` with ``role``, ordered by part."""
     runs = sorted((r for r in index["runs"] if r.get("case") == case and r.get("role") == role),
@@ -243,27 +258,197 @@ def c2_index_ids(index: dict[str, Any], case: int, role: str) -> list[str]:
     return [r["run_id"] for r in runs]
 
 
+def c2_log_totals(logs: list[dict[str, Any]]) -> dict[str, Any]:
+    """The sum of per-run logs as ``log_totals`` of the case records (v3009_topas_records)."""
+    ids: dict[str, int] = {}
+    for lg in logs:
+        for k, v in lg["g4exception_by_id"].items():
+            ids[k] = ids.get(k, 0) + v
+    return {"g4exception_by_id": dict(sorted(ids.items())),
+            **{k: sum(lg[k] for lg in logs) for k in LOG_SUM_KEYS}}  # fmt: skip
+
+
+def c2_trust() -> dict[str, dict[str, str]]:
+    """The pinned attestation trust ``{signer: {key_id: public key}}`` of the repository."""
+    data = loads((ROOT / TRUST_REL).read_text())
+    return {s: {e["key_id"]: e["public_key"] for e in ents} for s, ents in data.items()}
+
+
+def _verify_reference_record() -> Any:
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    rrr = importlib.import_module("infrastructure.validation.reference_run_records")
+    return rrr.verify_reference_record
+
+
+def c2_expected_outputs(case: int) -> set[str]:
+    """The scorer files a campaign-2 bundle of ``case`` must have produced (the file names of
+    ``v3009_topas_io.part_curves``): ``flu_z{z}.csv`` for z = 1..Z_P and, for THIN bundles, the
+    PA and PV fluences of z = Z_P - 1, Z_P - 2 (>= 1)."""
+    z_p = Z_P[ALL_CASES[case][0]]
+    names = {f"flu_z{z}.csv" for z in range(1, z_p + 1)}
+    if case in THIN_CASES or case in BLIND_THIN:
+        for z in (z for z in (z_p - 1, z_p - 2) if z >= 1):
+            names.add(f"flu_pa_z{z}.csv")
+            if z == 1:
+                names |= {f"flu_pv_z1{t}.csv" for t in "pdt"}
+            else:
+                names |= {f"flu_pv_z{z}a{a}.csv" for a in PV_ISOTOPES[z]}
+    return names
+
+
+# THIN-PV isotope lists per Z (the frozen bundles' FluPV scorers; v3009_topas_io.PV_ISOTOPES)
+PV_ISOTOPES = {4: (7, 8, 9, 10, 11, 12), 5: (8, 9, 10, 11, 12, 13, 14),
+               6: (9, 10, 11, 12, 13, 14, 15, 16), 7: (12, 13, 14, 15, 16, 17, 18)}  # fmt: skip
+
+
+def _digest(v: Any) -> str:
+    """Canonical-JSON sha256 (``infrastructure.experiment_v3.common.digest``)."""
+    return hashlib.sha256(json.dumps(v, sort_keys=True, separators=(",", ":"),
+                                     allow_nan=False).encode()).hexdigest()  # fmt: skip
+
+
+def c2_bind_runs(results: Path, index: dict[str, Any],
+                 note: dict[str, Any]) -> dict[str, str]:  # fmt: skip
+    """Bind ``topas-c2/index.json`` to the 37 signed per-run records (review REVIEW-ff83b9a4).
+
+    The index must carry seal note 2, the frozen c2 manifest's ``bundle_set_digest`` and EXACTLY the
+    37 entries ``c2_expected_map`` (unique run ids); every entry must match its
+    ``topas-c2/runs/<run_id>.json`` (identity fields, log, bundle name and file digests of the
+    frozen manifest, scorer outputs named in the signed output inventory, a successful run, and a
+    ``verified`` attestation of the pinned trust).  Returns ``{path: sha256}`` of the runs files."""
+    idx = "topas-c2/index.json"
+    man = loads((results / C2_MANIFEST).read_text())
+    if index.get("frozen_bundle_set_digest") != man.get("bundle_set_digest"):
+        raise GradeError(f"{idx}: frozen_bundle_set_digest differs from {C2_MANIFEST}")
+    runs = index.get("runs")
+    if not isinstance(runs, list) or not all(isinstance(r, dict) for r in runs):
+        raise GradeError(f"{idx}: runs is not a list of entries")
+    got = [(r.get("case"), r.get("part"), r.get("role")) for r in runs]
+    want = c2_expected_map()
+    if (len(runs) != len(want) or {(c, p) for c, p, _r in got} != set(want)
+            or any(want.get((c, p)) != role for c, p, role in got)):  # fmt: skip
+        raise GradeError(f"{idx}: runs is not the exact 37-entry (case, part, role) map")
+    ids = [r.get("run_id") for r in runs]
+    if len(set(ids)) != len(ids) or not all(isinstance(i, str) and i for i in ids):
+        raise GradeError(f"{idx}: run_id values are not unique non-empty strings")
+    verify = _verify_reference_record()
+    trust = c2_trust()
+    dig: dict[str, str] = {}
+    for e in runs:
+        rid, c, p = e["run_id"], e["case"], e["part"]
+        name = f"topas-c2/runs/{rid}.json"
+        f = results / name
+        if not f.is_file():
+            raise GradeError(f"{name}: missing (index entry case {c} part {p})")
+        raw = f.read_bytes()
+        run = loads(raw.decode())
+        rec = run.get("record")
+        if not isinstance(rec, dict):
+            raise GradeError(f"{name}: field record is missing")
+
+        def bad(field: str, name: str = name) -> GradeError:
+            return GradeError(f"{name}: field {field} differs from {idx} or is not acceptable")
+
+        if rec.get("run_id") != rid:
+            raise bad("record.run_id")
+        for k in C2_RUN_FIELDS:
+            if rec.get(k) != e.get(k) or rec.get(k) is None:
+                raise bad(f"record.{k}")
+        if run.get("log") != e.get("log"):
+            raise bad("log")
+        if (rec.get("succeeded") is not True or rec.get("exit_code") != 0
+                or rec.get("timed_out") is not False
+                or rec.get("missing_outputs") != []):  # fmt: skip
+            raise bad("record.succeeded/exit_code/timed_out/missing_outputs")
+        bundle = f"v3009c2-{c}-p{p}"
+        if run.get("bundle") != bundle:
+            raise bad("bundle")
+        if run.get("bundle_files") != man["bundles"].get(bundle) or not run.get("bundle_files"):
+            raise bad("bundle_files")
+        status, why = verify(rec, rid, str(rec.get("code_sha")), str(rec.get("configuration_id")),
+                             trust)  # fmt: skip
+        if status != "verified":
+            raise GradeError(f"{name}: field record.attestation not verified: {status}: {why}")
+        # the signed output inventory: digest == work_sha256, with the scorer files present
+        outs = rec.get("output_files_sha256")
+        tf = run.get("transfer_files")
+        if not isinstance(tf, dict):
+            raise bad("transfer_files")
+        work = {k[5:]: v for k, v in tf.items() if k.startswith("work/")}
+        if isinstance(outs, dict):
+            names = set(outs)
+        elif outs == run.get("work_sha256") and _digest(work) == outs:
+            names = set(work)
+        else:
+            raise bad("record.output_files_sha256/work_sha256/transfer_files")
+        if not c2_expected_outputs(c) <= names:
+            raise bad("record.output_files_sha256 (scorer outputs missing)")
+        dig[name] = sha(raw)
+    return dig
+
+
+def c2_check_smoke(results: Path, index: dict[str, Any], note: dict[str, Any],
+                   dig: dict[str, str]) -> bytes:  # fmt: skip
+    """The PA smoke record, authenticated against the per-run record of the index ``pa-smoke``
+    entry and the frozen manifest (A-7(iv) item 6)."""
+    msg = "PA smoke gate not passed (A-7(iv) item 6)"
+    f = results / "topas-c2/pa-smoke.json"
+    if not f.is_file():
+        raise GradeError(f"{msg}: topas-c2/pa-smoke.json is missing")
+    raw = f.read_bytes()
+    smoke = loads(raw.decode())
+    want = [r for r in index["runs"] if r.get("role") == "pa-smoke"]
+    if (smoke.get("campaign") != 2 or smoke.get("seal") != note
+            or smoke.get("bitwise_equal") is not True
+            or len(want) != 1 or smoke.get("run_id") != want[0]["run_id"]):  # fmt: skip
+        raise GradeError(f"{msg}: topas-c2/pa-smoke.json is not bound, bitwise equal and "
+                         "named by the index pa-smoke run")  # fmt: skip
+    run = loads((results / f"topas-c2/runs/{want[0]['run_id']}.json").read_text())
+    scorers = smoke.get("scorers")
+    for k, v in (("code_sha", run["record"]["code_sha"]),
+                 ("configuration_id", run["record"]["configuration_id"]),
+                 ("work_sha256", run["work_sha256"]), ("bundle", run["bundle"]),
+                 ("frozen_bundle_set_digest", index["frozen_bundle_set_digest"]),
+                 ("case", C2_SMOKE[0]), ("part", C2_SMOKE[1]), ("histories", 1000)):  # fmt: skip
+        if smoke.get(k) != v:
+            raise GradeError(f"{msg}: topas-c2/pa-smoke.json field {k} differs from the signed "
+                             "run record")  # fmt: skip
+    if (not isinstance(scorers, dict) or not scorers
+            or not all(isinstance(v, dict) and v.get("bitwise_equal") is True
+                       for v in scorers.values())):  # fmt: skip
+        raise GradeError(f"{msg}: topas-c2/pa-smoke.json field scorers is empty or not bitwise "
+                         "equal")  # fmt: skip
+    return raw
+
+
 def c2_gate(results: Path, note: dict[str, Any] | None) -> tuple[dict[str, Any], dict[str, str]]:
-    """``topas-c2/index.json`` bound to seal note 2 and the PA smoke record (A-7(iv) item 6)
-    that must be bound to it, bitwise equal, and name the index's ``pa-smoke`` run; returns
+    """``topas-c2/index.json`` bound to seal note 2, to the 37 signed per-run records
+    (``c2_bind_runs``) and to the PA smoke record (A-7(iv) item 6); returns
     ``(index, {path: sha256})``."""
     raw = (results / "topas-c2/index.json").read_bytes()
     index = loads(raw.decode())
     if note is None or index.get("campaign") != 2 or index.get("seal") != note:
         raise GradeError("topas-c2/index.json is not bound to seal note 2")
-    msg = "PA smoke gate not passed (A-7(iv) item 6)"
-    f = results / "topas-c2/pa-smoke.json"
-    if not f.is_file():
-        raise GradeError(f"{msg}: topas-c2/pa-smoke.json is missing")
-    sraw = f.read_bytes()
-    smoke = loads(sraw.decode())
-    want = [r["run_id"] for r in index["runs"] if r.get("role") == "pa-smoke"]
-    if (smoke.get("campaign") != 2 or smoke.get("seal") != note
-            or smoke.get("bitwise_equal") is not True
-            or len(want) != 1 or smoke.get("run_id") != want[0]):  # fmt: skip
-        raise GradeError(f"{msg}: topas-c2/pa-smoke.json is not bound, bitwise equal and "
-                         "named by the index pa-smoke run")  # fmt: skip
-    return index, {"topas-c2/index.json": sha(raw), "topas-c2/pa-smoke.json": sha(sraw)}
+    dig = c2_bind_runs(results, index, note)
+    sraw = c2_check_smoke(results, index, note, dig)
+    return index, {"topas-c2/index.json": sha(raw), "topas-c2/pa-smoke.json": sha(sraw), **dig}
+
+
+def c2_check_group(rec: dict[str, Any], index: dict[str, Any], case: int, role: str,
+                   name: str) -> None:  # fmt: skip
+    """A case / report-only record against the per-part runs of the index: run ids, 5000-history
+    parts summing to ``n_total`` and ``log_totals`` == the sum of the per-run logs."""
+    runs = sorted((r for r in index["runs"] if r["case"] == case and r["role"] == role),
+                  key=lambda r: r["part"])  # fmt: skip
+    if rec.get("run_ids") != [r["run_id"] for r in runs] or len(runs) != 4:
+        raise GradeError(f"{name}: run ids differ from topas-c2/index.json")
+    h = rec.get("histories_per_part")
+    if (not isinstance(h, int) or isinstance(h, bool) or h <= 0
+            or rec.get("n_total") != h * len(runs)):  # fmt: skip
+        raise GradeError(f"{name}: field n_total differs from histories_per_part x 4")
+    if rec.get("log_totals") != c2_log_totals([r["log"] for r in runs]):
+        raise GradeError(f"{name}: field log_totals differs from the sum of the per-run logs")
 
 
 def verify_topas(results: Path, cases: list[int],
@@ -289,6 +474,8 @@ def verify_topas(results: Path, cases: list[int],
             ids = c2_index_ids(indexes[sub], c, "evidence")
             if rec.get("campaign") != 2 or rec.get("seal") != note:
                 raise GradeError(f"{sub}/case-{c}.json: not bound to seal note 2")
+            if rec.get("case") == c:
+                c2_check_group(rec, indexes[sub], c, "evidence", f"{sub}/case-{c}.json")
         else:
             runs = sorted(indexes[sub]["runs"], key=lambda r: r["part"])
             ids = [r["run_id"] for r in runs if r["case"] == c]
@@ -325,6 +512,7 @@ def load_report_only(results: Path, cases: tuple[int, ...], note: dict[str, Any]
             raise GradeError(f"{name}: not bound to seal note 2 as a report-only record")
         if len(ids) != 4 or rec.get("run_ids") != ids:
             raise GradeError(f"{name}: run ids differ from topas-c2/index.json")
+        c2_check_group(rec, index, c, "report-only", name)
         recs[c] = rec
         dig[name] = sha(raw)
     return recs, dig
