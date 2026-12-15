@@ -1175,6 +1175,13 @@ ALLOWLIST: dict[Event, tuple[str, int]] = {
     ("config.py", "_ion_nuclear_tables", _PROJ): (ENV, 4),
     ("transport/reference.py", "_Reference._load_mapping", "<bare>"): (ENV, 1),  # _source_e_hi
     ("transport/reference.py", "_Reference._load_mapping", "<root>:self.cfg.source"): (ENV, 1),
+    # V3-009 B1 phase 2: the device pack builds the same fragment mapping domain as
+    # ``_load_mapping`` (one envelope read through ``_source_e_hi``; no per-beamlet value)
+    ("transport/ion_nuclear_device.py", "species_mapping_e_hi", "<bare>"): (ENV, 1),
+    ("transport/ion_nuclear_device.py", "species_mapping_e_hi", "<root>:eff.requested.source"): (
+        ENV,
+        1,
+    ),
     ("configio.py", "InputManifest.__post_init__", "<bare>"): (NOT, 3),  # 3 occurrences
     ("configio.py", "InputManifest.__post_init__", "<root>:self.source"): (NOT, 3),  # 3 occurrences
     ("configio.py", "InputManifest.to_dict", "<bare>"): (NOT, 1),
@@ -1365,7 +1372,8 @@ def test_beam2_inventory_size_is_pinned() -> None:
     # S6b: Simulation.influence_columns (beamlet columns)
     # [2026-12-02, V3-009 S6b-1: 1 new reader (+2 occurrences), all envelope]
     # [2026-12-08, V3-009 A-7(iii): _check_purpose (2 keys) + the 2nd `name` read (+1 occurrence)]
-    assert got == (249, 399)
+    # [2026-12-15, V3-009 B1 phase 2: species_mapping_e_hi (2 keys, +2 occurrences), envelope]
+    assert got == (251, 401)
 
 
 def test_beam2_a_duplicate_occurrence_in_the_repository_fails_naming_the_scope() -> None:
