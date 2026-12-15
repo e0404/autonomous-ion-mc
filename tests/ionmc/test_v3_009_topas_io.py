@@ -292,7 +292,15 @@ def write_pa_pv(d: Path, z_p: int, scale: float, pa: float = 1.0, pv: float = 0.
             for tag, fr in (("p", 0.5), ("d", 0.3), ("t", 0.2)):
                 put(f"flu_pv_z1{tag}.csv", pv * fr, f"FluPV1{tag}")
         else:
-            put(f"flu_pv_z{z}.csv", pv, f"FluPV{z}")
+            isos = IO.PV_ISOTOPES[z]
+            for i, a in enumerate(
+                isos
+            ):  # a dominant isotope plus lighter shares, total ``pv`` x FluZ
+                put(
+                    f"flu_pv_z{z}a{a}.csv",
+                    pv * (0.5 if i == 0 else 0.5 / (len(isos) - 1)),
+                    f"FluPV{z}A{a}",
+                )
 
 
 def test_thin_pa_pv_partials_and_diagnostics(tmp_path: Path) -> None:
@@ -565,3 +573,23 @@ def test_idd_peak_fraction_and_total_flow_through_combination(tmp_path: Path) ->
     assert len(res["per_part"]) == 4 and "idd_peak_fraction" in res["per_part"][0]
     thin = {**parts[0], "idd": np.ones(20), "flu": {1: np.ones(10), 2: np.ones(10)}}
     assert "idd_peak_fraction" not in IO.observables(thin, 2, True)  # THIN records do not carry it
+
+
+def test_pv_z_ge_3_sums_over_isotope_files_and_table_matches_generator(tmp_path: Path) -> None:
+    assert IO.PV_ISOTOPES == GEN.PV_ISOTOPES
+    case = _case_c2(12, 4)
+    d = tmp_path / "p"
+    _write_part(d, case, 6, True, 1.0, 5000)
+    write_pa_pv(d, 6, 1.0, pa=1.0, pv=0.6)
+    cur = IO.part_curves(d, case, 6, True, pa=True, pv=True)
+    for z in (5, 4):
+        parts = [
+            IO.read_fluence_curve(d / f"flu_pv_z{z}a{a}.csv", 10, 5000, f"FluPV{z}A{a}").values
+            for a in IO.PV_ISOTOPES[z]
+        ]
+        assert np.array_equal(cur["flu_pv"][z], np.sum(parts, axis=0))
+        assert cur["flu_pv"][z] == pytest.approx(0.6 * cur["flu"][z])
+    # a missing isotope file is refused
+    (d / "flu_pv_z5a11.csv").unlink()
+    with pytest.raises(IO.TopasIoError, match="missing"):
+        IO.part_curves(d, case, 6, True, pv=True)

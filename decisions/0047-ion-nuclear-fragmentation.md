@@ -1380,7 +1380,7 @@ Not a clinical claim.
 **[2026-12-15, A-7(iv) (prospective; after the campaign-2 seal U = 59d46ffe, before any blind TOPAS bundle or run): campaign-2
 TOPAS and grading mechanics, and the NEW row THIN-PV.]** The full text is the dated A-7(iv) block of the plan (§D, after the S8b
 campaign-2 order). In brief: (1) blind bundles `v3009c2-*` frozen in the separate manifest `topas-frozen-bundles-c2.json`
-(digest df3a1925349665d28cf22bad1f4952e1de4ee909a1310c2b5bca0b359d08e04f); the campaign-1 manifest and bundles stay byte-identical. (2) Campaign-2 TOPAS records in `topas-c2/`,
+(digest df3a1925349665d28cf22bad1f4952e1de4ee909a1310c2b5bca0b359d08e04f; **[2026-12-15 correction 1: regenerated, digest d5757523d8ff5c209b2e99f6b7713f11f3f2d505dc5f968132ecb383eac684a3]**); the campaign-1 manifest and bundles stay byte-identical. (2) Campaign-2 TOPAS records in `topas-c2/`,
 bound to seal note 2 (`campaign` key; one note per campaign). (3) Grading records `cons5-c2.json`, `main-c2.json`,
 `heldout-c2.json`, `blind-c2.json`; an invalid CASE unit -> not evaluable; an invalid CONTROL -> NOT PROVEN (no row passes on
 an invalid control; A-7(iii) rev. 3). (4) THIN-PA is expected to be degenerate with THIN: the TOPAS ancestor filter keeps a
@@ -1398,3 +1398,9 @@ outcome, since He + O collisions involve more target than projectile participant
 The campaign-1 THIN-He FAIL stands whatever THIN-PV shows. Sources: OpenTOPAS filter documentation and source
 (TsFilterByType.cc, TsTrackingAction.cc, TsFilterByInitialKE.cc); Goldhaber, Phys. Lett. B 53 (1974) 306; Greiner et al., Phys.
 Rev. Lett. 35 (1975) 152; Dudouet et al., Phys. Rev. C 88 (2013) 024606. Not a clinical claim.
+
+**[2026-12-15, A-7(iv) correction 1 (prospective; no campaign-2 TOPAS run; review REVIEW-03df2db2 on e93edcdc).]** THIN-PV for
+Z >= 3 is scored per isotope (`FluPV{Z}A{A}`, Z AND A filters, initial kinetic energy above A·T_mid, A over Be 7-12, B 8-14, C 9-16,
+N 12-18) and summed per Z, not by one A_min scorer (which counted a single isotope). The PA smoke is a tooling-enforced STOP
+gate, and every campaign-2 record is bound to seal note 2 and the index run ids. Full text in the plan (A-7(iv) correction 1).
+Not a clinical claim.

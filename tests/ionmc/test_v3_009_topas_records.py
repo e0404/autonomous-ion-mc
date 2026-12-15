@@ -629,11 +629,7 @@ def test_c2_records_content_and_pa_smoke(tmp_path: Path) -> None:
     }  # fmt: skip
     summ = json.loads(r["summary.json"])
     assert list(summ["cases"]) == ["19"] and list(summ["report_only"]) == ["11"]
-    # an unequal PA scorer is recorded as such (a STOP for the orchestrator), not hidden
-    cache2 = tmp_path / "unequal"
-    runs2 = c2_runs(cache2, pa=1.0001)
-    sm2 = json.loads(build_c2(runs2, cache2)["pa-smoke.json"])
-    assert sm2["bitwise_equal"] is False and sm2["scorers"]["z1"]["n_bins_differing"] > 0
+    assert sm["campaign"] == 2 and sm["seal"] == c19["seal"] and sm["verdict"].startswith("PASS")
     assert build_c2(runs, tmp_path) == r  # deterministic
 
 
@@ -695,6 +691,24 @@ def test_c2_build_prints_no_point_values(
     runs_file.write_text("".join(f"{c} {p} {rid}  # note\n" for c, p, rid in runs))
     out = tmp_path / "out"
     base = ["--campaign", "2", "--runs", str(runs_file), "--cache", str(cache), "--out", str(out)]
+    smoke_rid = next(rid for c, p, rid in runs if (c, p) == (11, 13))
+    assert (
+        REC.main(
+            [
+                "smoke",
+                "--campaign",
+                "2",
+                "--run",
+                smoke_rid,
+                "--cache",
+                str(cache),
+                "--out",
+                str(out),
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
     assert REC.main(["build", *base]) == 0
     printed = capsys.readouterr()
     assert printed.out.strip() == f"wrote 14 records under {out}" and printed.err == ""
@@ -708,3 +722,105 @@ def test_c2_build_prints_no_point_values(
     assert REC.main(["check", *base]) == 1
     printed = capsys.readouterr()
     assert printed.out.splitlines() == ["differs: case-19.json", "RECORDS DIFFER"]
+
+
+def test_build_c2_refuses_unequal_smoke(tmp_path: Path) -> None:
+    runs = c2_runs(tmp_path, pa=1.0001)
+    with pytest.raises(
+        REC.RecordsError, match=r"PA smoke not bitwise equal: STOP \(A-7\(iv\) item 6\)"
+    ):
+        build_c2(runs, tmp_path)
+
+
+def test_c2_case_records_carry_campaign_and_seal(tmp_path: Path) -> None:
+    r = build_c2(c2_runs(tmp_path), tmp_path)
+    seal = json.loads(r["index.json"])["seal"]
+    for rel in ("case-19.json", "report-only/case-11.json"):
+        rec = json.loads(r[rel])
+        assert rec["campaign"] == 2 and rec["seal"] == seal
+    assert seal["seal_manifest_commit"]
+
+
+def _smoke_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    fg = FakeGit(c2=True)
+    monkeypatch.setattr(REC, "default_git", lambda *a, **k: fg.git())
+    monkeypatch.setattr(REC, "pinned_trust", lambda git: TRUST)
+
+
+def test_smoke_command_writes_record_and_exit_code(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _smoke_env(monkeypatch)
+    for name, pa, code, equal in (("eq", 1.0, 0, True), ("ne", 1.0001, 2, False)):
+        cache, out = tmp_path / f"cache-{name}", tmp_path / f"out-{name}"
+        rid = make_run(cache, 11, 13, thin=True, c2=True, pa=pa)
+        rc = REC.main(
+            ["smoke", "--campaign", "2", "--run", rid, "--cache", str(cache), "--out", str(out)]
+        )
+        assert rc == code
+        rec = json.loads((out / "pa-smoke.json").read_text())  # written in every case
+        assert rec["bitwise_equal"] is equal and rec["run_id"] == rid
+        assert rec["campaign"] == 2 and rec["case"] == 11 and rec["part"] == 13
+        assert rec["seal"]["seal_manifest_commit"] and rec["configuration_id"]
+        assert rec["frozen_bundle_set_digest"]
+        assert rec["verdict"] == (
+            "PASS (FluPAZ == FluZ bitwise)" if equal else "STOP (A-7(iv) item 6): FluPAZ != FluZ"
+        )
+        if not equal:
+            assert rec["scorers"]["z1"]["n_bins_differing"] > 0
+        printed = capsys.readouterr()
+        assert rec["verdict"] in printed.out and "0.0001" not in printed.out
+    # --campaign 2 and --run are required
+    assert REC.main(["smoke", "--run", rid, "--out", str(out)]) == 2
+
+
+def test_build_c2_refuses_without_passed_smoke_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _smoke_env(monkeypatch)
+    monkeypatch.setattr(REC, "C2_BLIND_CASES", (19,))
+    monkeypatch.setattr(REC, "C2_REPORT_ONLY_CASES", (11,))
+    cache, out = tmp_path / "cache", tmp_path / "out"
+    runs = c2_runs(cache)
+    runs_file = tmp_path / "runs.txt"
+    runs_file.write_text("".join(f"{c} {p} {rid}\n" for c, p, rid in runs))
+    base = [
+        "build",
+        "--campaign",
+        "2",
+        "--runs",
+        str(runs_file),
+        "--cache",
+        str(cache),
+        "--out",
+        str(out),
+    ]
+    smoke_rid = next(rid for c, p, rid in runs if (c, p) == (11, 13))
+    out.mkdir()
+    assert REC.main(base) == 2 and not (out / "case-19.json").exists()  # no pa-smoke.json
+    gate = out / "pa-smoke.json"
+    for rec in (
+        {"bitwise_equal": False, "run_id": smoke_rid},
+        {"bitwise_equal": True, "run_id": "REF-other"},
+    ):
+        gate.write_text(json.dumps(rec))
+        assert REC.main(base) == 2 and not (out / "case-19.json").exists()
+    with pytest.raises(REC.RecordsError, match="PA smoke gate not passed before the blind runs"):
+        REC._require_passed_smoke(out, runs)
+    assert (
+        REC.main(
+            [
+                "smoke",
+                "--campaign",
+                "2",
+                "--run",
+                smoke_rid,
+                "--cache",
+                str(cache),
+                "--out",
+                str(out),
+            ]
+        )
+        == 0
+    )
+    assert REC.main(base) == 0 and (out / "case-19.json").exists()

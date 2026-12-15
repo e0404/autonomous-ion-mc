@@ -130,7 +130,7 @@ s:Sc/FluPAZ1/OutputFile = "flu_pa_z1"
 s:Sc/FluPAZ1/IfOutputFileAlreadyExists = "Overwrite"
 sv:Sc/FluPAZ1/Report = 1 "Sum"
 
-# THIN-PV (A-7(iv) item 7): only particles whose INITIAL kinetic energy exceeds A T_mid, T_mid = m_u (sqrt((1 + gamma0) / 2) - 1) = 53.466 MeV/u (E0 = 220 MeV/u, gamma0 = 1 + E0/m_u, m_u = 931.494 MeV); threshold written to 0.1 MeV.
+# THIN-PV (A-7(iv) item 7): only particles whose INITIAL kinetic energy exceeds A T_mid (one scorer per isotope for Z >= 3, summed by the reader), T_mid = m_u (sqrt((1 + gamma0) / 2) - 1) = 53.466 MeV/u (E0 = 220 MeV/u, gamma0 = 1 + E0/m_u, m_u = 931.494 MeV); threshold written to 0.1 MeV.
 s:Sc/FluPV1p/Quantity = "Fluence"
 s:Sc/FluPV1p/Component = "Water"
 i:Sc/FluPV1p/XBins = 1

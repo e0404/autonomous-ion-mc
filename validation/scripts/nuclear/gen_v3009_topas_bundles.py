@@ -111,8 +111,15 @@ CUT_ELECTRON_MM_C2: dict[int, float | None] = {
     16: 0.05, 17: 0.05, 18: 0.05, 19: None, 20: None, 21: None, 11: None, 12: None, 13: None,
 }  # fmt: skip
 M_U_MEV = 931.494
-# lightest particle-bound isotope per Z of the THIN-PV fragments of C (Z_P - 1 = 5, Z_P - 2 = 4) and O (7, 6)
-A_MIN = {4: 7, 5: 8, 6: 9, 7: 12}
+# every nuclide per Z of the THIN-PV fragments of C (Z_P - 1 = 5, Z_P - 2 = 4) and O (7, 6) from the proton drip
+# line to A ~ 2Z + 4 (heavier isotopes have negligible fragmentation yield; Be-8 and B-9 break up promptly but are
+# included); one scorer per isotope, summed in the reader, each with its own threshold A T_mid
+PV_ISOTOPES = {
+    4: (7, 8, 9, 10, 11, 12),
+    5: (8, 9, 10, 11, 12, 13, 14),
+    6: (9, 10, 11, 12, 13, 14, 15, 16),
+    7: (12, 13, 14, 15, 16, 17, 18),
+}
 PV_Z1 = (("p", 1), ("d", 2), ("t", 3))  # He: Z = 1 as the sum of p, d, t
 
 
@@ -162,8 +169,8 @@ def pv_pa_scorers(ion: str, z_p: int, e0: float, nz_flu: int) -> tuple[list[str]
 
     PA: ``FluPAZ{z}`` = the FluZ{z} scorer AND ``OnlyIncludeIfParticleOrAncestorNamed`` = the beam
     particle (the P-FILT form).  PV: ``OnlyIncludeParticlesWithInitialKEAbove`` = A T_mid(E0) [MeV]
-    with A the mass number (He: Z = 1 as three scorers p, d, t; Z >= 3: one scorer per Z with the
-    lightest bound A, ``A_MIN``), written to 0.1 MeV.  Every scorer is a 1x1x(nz_flu) CSV Sum on
+    with A the mass number (He: Z = 1 as three scorers p, d, t; Z >= 3: one scorer ``FluPV{z}A{a}`` per
+    isotope a in ``PV_ISOTOPES[z]``, summed by the reader), written to 0.1 MeV.  Every scorer is a 1x1x(nz_flu) CSV Sum on
     Water like FluZ."""
     t_mid = t_mid_mev_per_u(e0)
     zs = [z for z in (z_p - 1, z_p - 2) if z >= 1]
@@ -184,13 +191,14 @@ def pv_pa_scorers(ion: str, z_p: int, e0: float, nz_flu: int) -> tuple[list[str]
             f"OnlyIncludeIfParticleOrAncestorNamed = {TOPAS_PARTICLE[ion]} (THIN-PA); Report Sum"
         )
     lines.append(
-        f"# THIN-PV (A-7(iv) item 7): only particles whose INITIAL kinetic energy exceeds A T_mid, "
+        f"# THIN-PV (A-7(iv) item 7): only particles whose INITIAL kinetic energy exceeds A T_mid (one scorer per "
+        f"isotope for Z >= 3, summed by the reader), "
         f"T_mid = m_u (sqrt((1 + gamma0) / 2) - 1) = {t_mid:.3f} MeV/u (E0 = {fmt(e0)} MeV/u, gamma0 = 1 + E0/m_u, "
         f"m_u = {fmt(M_U_MEV)} MeV); threshold written to 0.1 MeV."
     )
     for z in zs:
         variants = [(f"FluPV1{tag}", f"flu_pv_z1{tag}", a) for tag, a in PV_Z1] if z == 1 else [
-            (f"FluPV{z}", f"flu_pv_z{z}", A_MIN[z])
+            (f"FluPV{z}A{a}", f"flu_pv_z{z}a{a}", a) for a in PV_ISOTOPES[z]
         ]  # fmt: skip
         for name, out, a in variants:
             thr = f"{a * t_mid:.1f}"

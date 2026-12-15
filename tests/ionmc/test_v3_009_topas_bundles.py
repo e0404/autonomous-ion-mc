@@ -222,7 +222,7 @@ def test_bundles_are_small() -> None:
 # ----------------------------------------------------------------------------- campaign 2 (A-7(iv))
 MANIFEST_C2 = ROOT / "validation/results/nuclear/v3-009/topas-frozen-bundles-c2.json"
 # the complete campaign-2 bundle set: the set digest of topas-frozen-bundles-c2.json
-BUNDLE_SET_DIGEST_C2 = "df3a1925349665d28cf22bad1f4952e1de4ee909a1310c2b5bca0b359d08e04f"
+BUNDLE_SET_DIGEST_C2 = "d5757523d8ff5c209b2e99f6b7713f11f3f2d505dc5f968132ecb383eac684a3"
 # blind cases (ion, Z_P, A, MeV/u): written out independently of the generator
 BLIND = {
     16: ("alpha", 2, 4, 150.0), 17: ("GenericIon(6,12)", 6, 12, 250.0),
@@ -313,7 +313,6 @@ def test_c2_thresholds_follow_t_mid_formula() -> None:
              12: ("GenericIon(6,12)", 6, 400.0, 4),
              13: ("GenericIon(8,16)", 8, 400.0, 4)}  # fmt: skip
     quoted = {19: 36.8, 20: 60.5, 21: 48.7, 11: 53.5, 12: 95.1, 13: 95.1}  # MeV/u, amendment item 7
-    a_min = {5: 8, 4: 7, 7: 12, 6: 9}
     for c, (particle, z_p, e0, p0) in cases.items():
         t = _t_mid(e0)
         assert round(t, 1) == quoted[c] and GEN.t_mid_mev_per_u(e0) == pytest.approx(t)
@@ -322,7 +321,11 @@ def test_c2_thresholds_follow_t_mid_formula() -> None:
             prm = _params((TOPAS / name / "input.txt").read_text())
             zs = [z for z in (z_p - 1, z_p - 2) if z >= 1]
             scorers = {k.split("/")[1] for k in prm if k.startswith(("Sc/FluPA", "Sc/FluPV"))}
-            expect_pv = ["FluPV1p", "FluPV1d", "FluPV1t"] if z_p == 2 else [f"FluPV{z}" for z in zs]
+            expect_pv = (
+                ["FluPV1p", "FluPV1d", "FluPV1t"]
+                if z_p == 2
+                else [f"FluPV{z}A{a}" for z in zs for a in GEN.PV_ISOTOPES[z]]
+            )  # one scorer per isotope, summed in the reader
             assert scorers == {f"FluPAZ{z}" for z in zs} | set(expect_pv)
             for z in zs:
                 pa = f"Sc/FluPAZ{z}"
@@ -332,13 +335,11 @@ def test_c2_thresholds_follow_t_mid_formula() -> None:
             for nm in expect_pv:
                 s = f"Sc/{nm}"
                 z = int(nm[len("FluPV")])
-                a = {"p": 1, "d": 2, "t": 3}[nm[-1]] if z == 1 else a_min[z]
-                if z == 1:
-                    assert prm[f"{s}/OnlyIncludeParticlesOfAtomicMass"] == str(a)
-                else:
-                    assert prm[f"{s}/OnlyIncludeParticlesOfAtomicMass"] == str(a_min[z])
+                a = {"p": 1, "d": 2, "t": 3}[nm[-1]] if z == 1 else int(nm.split("A")[1])
+                assert prm[f"{s}/OnlyIncludeParticlesOfAtomicMass"] == str(a)
                 assert prm[f"{s}/OnlyIncludeParticlesOfAtomicNumber"] == str(z)
                 thr = float(prm[f"{s}/OnlyIncludeParticlesWithInitialKEAbove"].split()[0])
+                assert f"{thr:.1f}" == f"{a * GEN.t_mid_mev_per_u(e0):.1f}"
                 assert thr == pytest.approx(a * t, abs=0.051) and prm[
                     f"{s}/OnlyIncludeParticlesWithInitialKEAbove"
                 ].endswith(" MeV")
@@ -416,3 +417,25 @@ def test_c2_geometry_matches_driver_build_config() -> None:
         for z in range(1, z_p + 1):  # per-Z fluence scorers Z = 1..Z_P
             assert f"Sc/FluZ{z}/Quantity" in prm
         assert f"Sc/FluZ{z_p + 1}/Quantity" not in prm
+
+
+def test_c2_pv_one_scorer_per_isotope_with_own_threshold() -> None:
+    assert GEN.PV_ISOTOPES == {
+        4: (7, 8, 9, 10, 11, 12), 5: (8, 9, 10, 11, 12, 13, 14),
+        6: (9, 10, 11, 12, 13, 14, 15, 16), 7: (12, 13, 14, 15, 16, 17, 18),
+    }  # fmt: skip
+    for name, e0, sets in (("v3009c2-20-p0", 250.0, (5, 4)), ("v3009c2-21-p0", 200.0, (7, 6))):
+        prm = _params((TOPAS / name / "input.txt").read_text())
+        t_mid = GEN.t_mid_mev_per_u(e0)
+        pv = {k.split("/")[1] for k in prm if k.startswith("Sc/FluPV")}
+        assert pv == {f"FluPV{z}A{a}" for z in sets for a in GEN.PV_ISOTOPES[z]}
+        for z in sets:
+            for a in GEN.PV_ISOTOPES[z]:
+                s = f"Sc/FluPV{z}A{a}"
+                assert prm[f"{s}/OnlyIncludeParticlesOfAtomicNumber"] == str(z)
+                assert prm[f"{s}/OnlyIncludeParticlesOfAtomicMass"] == str(a)
+                assert prm[f"{s}/OnlyIncludeParticlesWithInitialKEAbove"] == f"{a * t_mid:.1f} MeV"
+        case = json.loads((TOPAS / name / "case.json").read_text())
+        for z in sets:
+            for a in GEN.PV_ISOTOPES[z]:
+                assert f"flu_pv_z{z}a{a}.csv" in case["expected_outputs"]

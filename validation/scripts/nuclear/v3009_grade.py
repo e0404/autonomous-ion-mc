@@ -236,26 +236,62 @@ def topas_dir(case: int) -> str:
     return "topas-c2" if case in BLIND_CASES else "topas"
 
 
+def c2_index_ids(index: dict[str, Any], case: int, role: str) -> list[str]:
+    """Run ids of the ``topas-c2/index.json`` entries of ``case`` with ``role``, ordered by part."""
+    runs = sorted((r for r in index["runs"] if r.get("case") == case and r.get("role") == role),
+                  key=lambda r: r["part"])  # fmt: skip
+    return [r["run_id"] for r in runs]
+
+
+def c2_gate(results: Path, note: dict[str, Any] | None) -> tuple[dict[str, Any], dict[str, str]]:
+    """``topas-c2/index.json`` bound to seal note 2 and the PA smoke record (A-7(iv) item 6)
+    that must be bound to it, bitwise equal, and name the index's ``pa-smoke`` run; returns
+    ``(index, {path: sha256})``."""
+    raw = (results / "topas-c2/index.json").read_bytes()
+    index = loads(raw.decode())
+    if note is None or index.get("campaign") != 2 or index.get("seal") != note:
+        raise GradeError("topas-c2/index.json is not bound to seal note 2")
+    msg = "PA smoke gate not passed (A-7(iv) item 6)"
+    f = results / "topas-c2/pa-smoke.json"
+    if not f.is_file():
+        raise GradeError(f"{msg}: topas-c2/pa-smoke.json is missing")
+    sraw = f.read_bytes()
+    smoke = loads(sraw.decode())
+    want = [r["run_id"] for r in index["runs"] if r.get("role") == "pa-smoke"]
+    if (smoke.get("campaign") != 2 or smoke.get("seal") != note
+            or smoke.get("bitwise_equal") is not True
+            or len(want) != 1 or smoke.get("run_id") != want[0]):  # fmt: skip
+        raise GradeError(f"{msg}: topas-c2/pa-smoke.json is not bound, bitwise equal and "
+                         "named by the index pa-smoke run")  # fmt: skip
+    return index, {"topas-c2/index.json": sha(raw), "topas-c2/pa-smoke.json": sha(sraw)}
+
+
 def verify_topas(results: Path, cases: list[int],
                  note: dict[str, Any] | None = None) -> dict[str, Any]:  # fmt: skip
     """The TOPAS case records, bound to ``topas/index.json`` (run ids of the four parts); the
-    blind cases 16-21 come from ``topas-c2/`` bound to ``topas-c2/index.json``, which must carry
-    ``campaign`` 2 and ``seal`` == seal note 2 (``note`` is then required)."""
+    blind cases 16-21 come from ``topas-c2/``: the index (``campaign`` 2, ``seal`` == seal note 2,
+    ``note`` required) and the PA smoke gate, and each record must carry ``campaign`` 2,
+    ``seal`` == note and the run ids of the index ``evidence`` entries (parts 0..3)."""
     out: dict[str, Any] = {"topas": {}, "digests": {}}
     indexes: dict[str, Any] = {}
     for sub in sorted({topas_dir(c) for c in cases}):
-        index = loads((results / sub / "index.json").read_text())
-        if sub == "topas-c2" and (note is None or index.get("campaign") != 2
-                                  or index.get("seal") != note):  # fmt: skip
-            raise GradeError("topas-c2/index.json is not bound to seal note 2")
-        indexes[sub] = index
-        out["digests"][f"{sub}/index.json"] = sha((results / sub / "index.json").read_bytes())
+        if sub == "topas-c2":
+            indexes[sub], dg = c2_gate(results, note)
+            out["digests"].update(dg)
+        else:
+            indexes[sub] = loads((results / sub / "index.json").read_text())
+            out["digests"][f"{sub}/index.json"] = sha((results / sub / "index.json").read_bytes())
     for c in cases:
         sub = topas_dir(c)
         raw = (results / f"{sub}/case-{c}.json").read_bytes()
         rec = loads(raw.decode())
-        runs = sorted(indexes[sub]["runs"], key=lambda r: r["part"])
-        ids = [r["run_id"] for r in runs if r["case"] == c]
+        if sub == "topas-c2":
+            ids = c2_index_ids(indexes[sub], c, "evidence")
+            if rec.get("campaign") != 2 or rec.get("seal") != note:
+                raise GradeError(f"{sub}/case-{c}.json: not bound to seal note 2")
+        else:
+            runs = sorted(indexes[sub]["runs"], key=lambda r: r["part"])
+            ids = [r["run_id"] for r in runs if r["case"] == c]
         if rec.get("case") != c or rec.get("run_ids") != ids or len(ids) != 4:
             raise GradeError(f"{sub}/case-{c}.json: run ids differ from {sub}/index.json")
         out["topas"][c] = rec
@@ -263,25 +299,34 @@ def verify_topas(results: Path, cases: list[int],
     return out
 
 
-def load_report_only(results: Path, cases: tuple[int, ...],
-                     note: dict[str, Any]) -> tuple[dict[int, Any], dict[str, str]]:  # fmt: skip
-    """The report-only THIN-PA / THIN-PV references ``topas-c2/report-only/case-<n>.json`` (11-13)
-    that exist; they must name their case; returns ``({case: record}, {path: sha256})``."""
+def load_report_only(results: Path, cases: tuple[int, ...], note: dict[str, Any],
+                     index: dict[str, Any]) -> tuple[dict[int, Any], dict[str, str]]:  # fmt: skip
+    """The report-only THIN-PA / THIN-PV references ``topas-c2/report-only/case-<n>.json`` (11-13).
+    Each record must carry ``campaign`` 2, ``seal`` == seal note 2, ``report_only`` true, its
+    ``case`` and the run ids of the index ``report-only`` entries of that case (parts 4..7).  A
+    case with neither a record nor index entries is not available; one without the other is an
+    error.  Returns ``({case: record}, {path: sha256})``."""
     recs: dict[int, Any] = {}
     dig: dict[str, str] = {}
     for c in cases:
-        f = results / f"topas-c2/report-only/case-{c}.json"
+        name = f"topas-c2/report-only/case-{c}.json"
+        f = results / name
+        ids = c2_index_ids(index, c, "report-only")
         if not f.is_file():
+            if ids:
+                raise GradeError(f"{name}: missing although topas-c2/index.json lists its runs")
             continue
         raw = f.read_bytes()
         rec = loads(raw.decode())
         if rec.get("case") != c or not isinstance(rec.get("point"), dict):
-            raise GradeError(f"topas-c2/report-only/case-{c}.json: not a record of case {c}")
-        for k in ("campaign", "seal"):  # bound to note 2 whenever the record carries a binding
-            if k in rec and rec[k] != (2 if k == "campaign" else note):
-                raise GradeError(f"topas-c2/report-only/case-{c}.json: {k} differs from seal note 2")
+            raise GradeError(f"{name}: not a record of case {c}")
+        if (rec.get("campaign") != 2 or rec.get("seal") != note
+                or rec.get("report_only") is not True):  # fmt: skip
+            raise GradeError(f"{name}: not bound to seal note 2 as a report-only record")
+        if len(ids) != 4 or rec.get("run_ids") != ids:
+            raise GradeError(f"{name}: run ids differ from topas-c2/index.json")
         recs[c] = rec
-        dig[f"topas-c2/report-only/case-{c}.json"] = sha(raw)
+        dig[name] = sha(raw)
     return recs, dig
 
 
@@ -773,7 +818,8 @@ def controls_c2(results: Path, note: dict[str, Any]) -> tuple[dict[str, Any], di
     units = {n: sv["summaries"][f"summary-{n}.json"] for n in sorted(CONTROLS)}
     valid = {n: unit_status(s, n)["within_bounds"] is not False for n, s in units.items()}
     tv = verify_topas(results, sorted({c for _r, c in CONTROLS.values()}), note)
-    ro, rod = load_report_only(results, THIN_CASES, note)
+    index, gate = c2_gate(results, note)
+    ro, rod = load_report_only(results, THIN_CASES, note, index)
     ctl: dict[str, Any] = {}
     for n in sorted(CONTROLS):
         row, c = CONTROLS[n]
@@ -787,7 +833,7 @@ def controls_c2(results: Path, note: dict[str, Any]) -> tuple[dict[str, Any], di
                       "available": False, "result": None}  # fmt: skip
         else:
             ctl[n] = grade_control_pv(n, units[unit], ro[c])
-    return ctl, {**sv["digests"], **tv["digests"], **rod}, units
+    return ctl, {**sv["digests"], **tv["digests"], **gate, **rod}, units
 
 
 def bound_main_controls_c2(results: Path, main_rec: dict[str, Any] | None, main_name: str,
@@ -829,12 +875,13 @@ def grade_c2(results: Path, which: str, note: dict[str, Any],
     sm = {c: sv["summaries"][f"summary-case{c}.json"] for c in cases}
     st = {c: unit_status(s, f"case{c}") for c, s in sm.items()}  # BEFORE any comparison
     tv = verify_topas(results, cases, note)
-    ro, rod = load_report_only(results, THIN_CASES, note) if which == "main" else ({}, {})
+    index, gate = c2_gate(results, note)
+    ro, rod = load_report_only(results, THIN_CASES, note, index) if which == "main" else ({}, {})
     graded = {c: (not_evaluable_case(c, st[c]) if st[c]["within_bounds"] is False else
                   grade_case(c, sm[c], tv["topas"][c], c2=True, ro=ro.get(c)))
               for c in cases}  # fmt: skip
     units = {f"case{c}": s for c, s in sm.items()}
-    digests = {**sv["digests"], **tv["digests"], **rod}
+    digests = {**sv["digests"], **tv["digests"], **gate, **rod}
     if which == "main":
         ctl, cdig, cunits = controls_c2(results, note)
         digests.update(cdig)

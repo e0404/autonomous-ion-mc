@@ -180,18 +180,31 @@ def write_tree(root: Path, mutate: Any = None, c2: bool = False, report_only: bo
     if c2:
         (res / "topas-c2/report-only").mkdir(parents=True)
         runs2 = []
+        bind = {"campaign": 2, "seal": NOTE2}
         for c in G.BLIND_CASES:
             _s, t = make_pair(c)
-            (res / f"topas-c2/case-{c}.json").write_text(json.dumps(t))
-            runs2 += [{"case": c, "part": p, "run_id": f"REF-{c}-{p}"} for p in range(4)]
-        (res / "topas-c2/index.json").write_text(
-            json.dumps({"campaign": 2, "seal": NOTE2, "runs": runs2})
-        )
+            (res / f"topas-c2/case-{c}.json").write_text(json.dumps({**t, **bind}))
+            runs2 += [
+                {"case": c, "part": p, "role": "evidence", "run_id": f"REF-{c}-{p}"}
+                for p in range(4)
+            ]
         for c in G.THIN_CASES if report_only else ():
             _s, t = make_pair(c)
+            ids = [f"RO-{c}-{p}" for p in range(4, 8)]
+            runs2 += [
+                {"case": c, "part": p, "role": "report-only", "run_id": f"RO-{c}-{p}"}
+                for p in range(4, 8)
+            ]
             (res / f"topas-c2/report-only/case-{c}.json").write_text(
-                json.dumps({"case": c, "point": t["point"]})
-            )
+                json.dumps({**bind, "case": c, "point": t["point"], "report_only": True,
+                            "run_ids": ids})
+            )  # fmt: skip
+        runs2.append({"case": 11, "part": 13, "role": "pa-smoke", "run_id": "SMOKE-11"})
+        (res / "topas-c2/index.json").write_text(json.dumps({**bind, "runs": runs2}))
+        (res / "topas-c2/pa-smoke.json").write_text(json.dumps(
+            {**bind, "case": 11, "part": 13, "run_id": "SMOKE-11", "bitwise_equal": True,
+             "verdict": "PASS"}
+        ))  # fmt: skip
         man |= {"seal_sha": NOTE2["sealing_head_sha"], "evidence_sha": NOTE2["evidence_sha"]}
     (res / "seal-manifest.json").write_text(json.dumps(man))
     return res
@@ -1231,3 +1244,120 @@ def test_grader_prints_no_blind_topas_value_before_grading(
     assert str(SENTINEL) not in after.out + after.err + text  # verdicts and counts only
     assert "## blind-c2" in text and "THIN-PV reading" in text and "## main-c2" in text
     assert str(SENTINEL) in (out / "blind-c2.json").read_text()  # the record itself carries it
+
+
+def _c2_edit(res: Path, rel: str, fn: Any) -> None:
+    f = res / rel
+    d = json.loads(f.read_text())
+    fn(d)
+    f.write_text(json.dumps(d))
+
+
+def test_report_only_requires_seal_and_index_run_ids(tmp_path: Path) -> None:
+    res, out = _all_c2(tmp_path)
+    name = "topas-c2/report-only/case-12.json"
+    good = json.loads((res / name).read_text())
+    idx = json.loads((res / "topas-c2/index.json").read_text())
+    assert sorted(G.load_report_only(res, G.THIN_CASES, NOTE2, idx)[0]) == [11, 12, 13]
+    bad = {
+        "seal": lambda d: d.pop("seal"),
+        "other seal": lambda d: d.update(seal={**NOTE2, "validation_id": "x"}),
+        "campaign": lambda d: d.update(campaign=1),
+        "report_only": lambda d: d.update(report_only=False),
+        "permuted": lambda d: d.update(run_ids=d["run_ids"][::-1]),
+        "foreign": lambda d: d.update(run_ids=["a", "b", "c", "d"]),
+        "short": lambda d: d.update(run_ids=d["run_ids"][:3]),
+        "case": lambda d: d.update(case=11),
+    }
+    for fn in bad.values():
+        d = json.loads(json.dumps(good))
+        fn(d)
+        (res / name).write_text(json.dumps(d))
+        with pytest.raises(G.GradeError, match="case-12.json"):
+            G.load_report_only(res, G.THIN_CASES, NOTE2, idx)
+        with pytest.raises(G.GradeError, match="case-12.json"):
+            G.run_main(res, out, 2, NOTE2)
+    (res / name).write_text(json.dumps(good))
+    # record without index entries, and index entries without record, are errors
+    noidx = {**idx, "runs": [r for r in idx["runs"] if not (r["case"] == 12 and r["part"] > 3)]}
+    with pytest.raises(G.GradeError, match="case-12.json"):
+        G.load_report_only(res, G.THIN_CASES, NOTE2, noidx)
+    (res / name).unlink()
+    with pytest.raises(G.GradeError, match="case-12.json: missing"):
+        G.load_report_only(res, G.THIN_CASES, NOTE2, idx)
+    recs, dig = G.load_report_only(res, G.THIN_CASES, NOTE2, noidx)  # neither: not available
+    assert sorted(recs) == [11, 13] and name not in dig
+    # digests of the report-only files and of the index reach the outputs
+    (res / name).write_text(json.dumps(good))
+    m = G.run_main(res, out, 2, NOTE2)
+    for k in ("topas-c2/index.json", "topas-c2/pa-smoke.json", name):
+        assert k in m["input_digests"]
+    assert "topas-c2/index.json" in G.run_heldout(res, out, 2, NOTE2)["input_digests"]
+
+
+def test_blind_case_records_bound_to_index(tmp_path: Path) -> None:
+    res, _out = _all_c2(tmp_path)
+    rel = "topas-c2/case-18.json"
+    good = json.loads((res / rel).read_text())
+    for fn in (
+        lambda d: d.pop("seal"),
+        lambda d: d.update(campaign=1),
+        lambda d: d.update(run_ids=d["run_ids"][::-1]),
+        lambda d: d.update(run_ids=["a", "b", "c", "d"]),
+    ):
+        d = json.loads(json.dumps(good))
+        fn(d)
+        (res / rel).write_text(json.dumps(d))
+        with pytest.raises(G.GradeError, match="case-18.json"):
+            G.verify_topas(res, [18], NOTE2)
+    (res / rel).write_text(json.dumps(good))
+    # an evidence id replaced by a foreign one in the index only
+    _c2_edit(
+        res,
+        "topas-c2/index.json",
+        lambda d: [r.update(run_id="X") for r in d["runs"] if r["case"] == 18 and r["part"] == 2],
+    )
+    with pytest.raises(G.GradeError, match="case-18.json: run ids differ"):
+        G.verify_topas(res, [18], NOTE2)
+
+
+def test_c2_grading_requires_passed_pa_smoke(tmp_path: Path) -> None:
+    res, out = _all_c2(tmp_path)
+    rel = "topas-c2/pa-smoke.json"
+    good = (res / rel).read_text()
+    cmds = (
+        lambda: G.run_main(res, out, 2, NOTE2),
+        lambda: G.verify_topas(res, [16], NOTE2),
+        lambda: G.controls_c2(res, NOTE2),
+    )
+    muts = (
+        lambda d: d.update(bitwise_equal=False),
+        lambda d: d.update(run_id="OTHER"),
+        lambda d: d.pop("bitwise_equal"),
+        lambda d: d.update(seal={**NOTE2, "validation_id": "x"}),
+        lambda d: d.update(campaign=1),
+    )
+    for fn in cmds:
+        for mut in muts:
+            (res / rel).write_text(good)
+            _c2_edit(res, rel, mut)
+            with pytest.raises(
+                G.GradeError, match=r"PA smoke gate not passed \(A-7\(iv\) item 6\)"
+            ):
+                fn()
+        (res / rel).unlink()
+        with pytest.raises(G.GradeError, match="PA smoke gate not passed"):
+            fn()
+        (res / rel).write_text(good)
+    # heldout / blind need the smoke gate too (main-c2.json written under a passed gate)
+    G.run_main(res, out, 2, NOTE2)
+    _c2_edit(res, rel, lambda d: d.update(bitwise_equal=False))
+    for run in (G.run_heldout, G.run_blind):
+        with pytest.raises(G.GradeError, match="PA smoke gate not passed"):
+            run(res, out, 2, NOTE2) if run is G.run_heldout else run(res, out, NOTE2)
+    (res / rel).write_text(good)
+    # the index must name exactly one pa-smoke run
+    keep = lambda d: d.update(runs=[r for r in d["runs"] if r.get("role") != "pa-smoke"])  # noqa: E731
+    _c2_edit(res, "topas-c2/index.json", keep)
+    with pytest.raises(G.GradeError, match="PA smoke gate not passed"):
+        G.run_heldout(res, out, 2, NOTE2)

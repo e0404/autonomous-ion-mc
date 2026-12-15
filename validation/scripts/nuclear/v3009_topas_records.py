@@ -483,10 +483,19 @@ def build_records(
     return out
 
 
-def _pa_smoke_record(io: Any, b: dict[str, Any], rid: str, z_p: int) -> dict[str, Any]:
+def _pa_smoke_record(
+    io: Any,
+    b: dict[str, Any],
+    rid: str,
+    z_p: int,
+    *,
+    seal: dict[str, Any],
+    manifest: dict[str, Any],
+) -> dict[str, Any]:
     """Bitwise comparison of every FluPAZ{z} scorer of the PA smoke against the FluZ{z} scorer of the
     same run: the data rows of the two CSV files (the header differs by the scorer name) and the
-    parsed per-primary values.  Equality is the expected outcome (A-7(iv) item 6)."""
+    parsed per-primary values.  Equality is the expected outcome (A-7(iv) item 6); inequality is a
+    STOP, recorded with its provenance (campaign, seal note, case, part, configuration, bundle set)."""
     work = Path(b["work_dir"])
     n = int(b["case_json"]["histories"])
     per: dict[str, Any] = {}
@@ -507,16 +516,47 @@ def _pa_smoke_record(io: Any, b: dict[str, Any], rid: str, z_p: int) -> dict[str
             "bitwise_equal": rows_eq and vals_eq,
             "n_bins_differing": int((pa.values != fl.values).sum()),
         }
+    equal = all(v["bitwise_equal"] for v in per.values())
     return {
         "schema": PA_SMOKE_SCHEMA,
+        "campaign": 2,
+        "seal": seal,
+        "case": C2_SMOKE[0],
+        "part": C2_SMOKE[1],
+        "configuration_id": b["record"]["configuration_id"],
+        "frozen_bundle_set_digest": manifest["bundle_set_digest"],
         "run_id": rid,
         "code_sha": b["record"]["code_sha"],
         "work_sha256": b["work_sha256"],
         "bundle": b["bundle"],
         "histories": n,
         "scorers": per,
-        "bitwise_equal": all(v["bitwise_equal"] for v in per.values()),
+        "bitwise_equal": equal,
+        "verdict": "PASS (FluPAZ == FluZ bitwise)" if equal else "STOP (A-7(iv) item 6): FluPAZ != FluZ",
     }
+
+
+def smoke_record_c2(
+    run_id: str,
+    cache: Path,
+    *,
+    root: Path = ROOT,
+    git: Git | None = None,
+    trust: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """The PA smoke record of the single smoke run (case 11 part 13, bundle v3009c2-11-p13, 1000
+    histories), bound like an evidence run.  Never raises on inequality: the caller writes the record
+    in every case and acts on ``bitwise_equal``."""
+    git, manifest, seal, trust0 = _context(root, git, 2)
+    _c, _r, io, gen = _modules(root)
+    b = bind_run(
+        Path(cache) / run_id, run_id, *C2_SMOKE, manifest=manifest, seal=seal, git=git,
+        trust=trust if trust is not None else trust0, root=root, campaign=2,
+    )  # fmt: skip
+    if b["case_json"]["histories"] != C2_SMOKE_HISTORIES:
+        raise RecordsError(f"{run_id}: expected {C2_SMOKE_HISTORIES} histories")
+    z_p, _a = gen.registry(gen.case_ion(C2_SMOKE[0])[0])
+    return _pa_smoke_record(io, b, run_id, z_p, seal=seal, manifest=manifest)
 
 
 def build_records_c2(
@@ -599,8 +639,8 @@ def build_records_c2(
             )
         res = io.combine_parts(curves, z_p, thin)
         rec = {
-            "schema": CASE_SCHEMA, "case": c, "ion": ion, "z_p": z_p, "e_per_u_mev": e_u,
-            "thin": thin, "run_ids": run_ids, "histories_per_part": EVIDENCE_HISTORIES,
+            "schema": CASE_SCHEMA, "campaign": 2, "seal": seal, "case": c, "ion": ion, "z_p": z_p,
+            "e_per_u_mev": e_u, "thin": thin, "run_ids": run_ids, "histories_per_part": EVIDENCE_HISTORIES,
             "n_total": EVIDENCE_HISTORIES * len(run_ids), "cuts": b["case_json"]["cuts"],
             "log_totals": log_totals(logs), **res,
         }  # fmt: skip
@@ -614,7 +654,10 @@ def build_records_c2(
     if smoke:
         b = bind(*C2_SMOKE, C2_SMOKE_HISTORIES)
         z_p, _a = gen.registry(gen.case_ion(C2_SMOKE[0])[0])
-        out["pa-smoke.json"] = io.dumps(_pa_smoke_record(io, b, rid_of[C2_SMOKE], z_p))
+        smoke_rec = _pa_smoke_record(io, b, rid_of[C2_SMOKE], z_p, seal=seal, manifest=manifest)
+        if not smoke_rec["bitwise_equal"]:
+            raise RecordsError("PA smoke not bitwise equal: STOP (A-7(iv) item 6)")
+        out["pa-smoke.json"] = io.dumps(smoke_rec)
     out["summary.json"] = io.dumps(
         {"schema": SUMMARY_SCHEMA_C2, "cases": summary, "report_only": summary_ro}
     )
@@ -691,9 +734,32 @@ def pfilt_record(
     )
 
 
+def _dumps_module(_out: Path) -> Any:
+    """The TOPAS I/O module (its ``dumps`` writes every record)."""
+    return _modules(ROOT)[2]
+
+
+def _require_passed_smoke(out: Path, runs: list[tuple[int, int, str]]) -> None:
+    """Campaign-2 build gate: ``<out>/pa-smoke.json`` written by ``smoke`` BEFORE the blind runs must
+    exist, carry ``bitwise_equal`` true and the run id of the smoke run in ``runs``."""
+    smoke_ids = [rid for c, p, rid in runs if (c, p) == C2_SMOKE]
+    path = Path(out) / "pa-smoke.json"
+    try:
+        rec = json.loads(path.read_text())
+    except (OSError, ValueError) as exc:
+        raise RecordsError("PA smoke gate not passed before the blind runs") from exc
+    if not (
+        isinstance(rec, dict)
+        and rec.get("bitwise_equal") is True
+        and len(smoke_ids) == 1
+        and rec.get("run_id") == smoke_ids[0]
+    ):
+        raise RecordsError("PA smoke gate not passed before the blind runs")
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("cmd", choices=("build", "check", "pfilt"))
+    ap.add_argument("cmd", choices=("build", "check", "pfilt", "smoke"))
     ap.add_argument("--runs", type=Path)
     ap.add_argument("--run")
     ap.add_argument("--cache", type=Path, default=ROOT / ".ionmc-cache/reference-runs")
@@ -710,9 +776,21 @@ def main(argv: list[str] | None = None) -> int:
             a.out.mkdir(parents=True, exist_ok=True)
             (a.out / "filter-consistency.json").write_text(text)
             return 0
+        if a.cmd == "smoke":
+            if a.campaign != 2 or not a.run:
+                raise RecordsError("smoke needs --campaign 2 and --run REF-id of the smoke run")
+            rec = smoke_record_c2(a.run, a.cache)
+            a.out.mkdir(parents=True, exist_ok=True)
+            (a.out / "pa-smoke.json").write_text(_dumps_module(a.out).dumps(rec))
+            n_eq = sum(1 for v in rec["scorers"].values() if v["bitwise_equal"])
+            print(f"PA smoke: {n_eq}/{len(rec['scorers'])} scorers bitwise equal; {rec['verdict']}")
+            return 0 if rec["bitwise_equal"] else 2
         if not a.runs:
             raise RecordsError(f"{a.cmd} needs --runs FILE")
-        recs = build_records(parse_runs(a.runs.read_text()), a.cache, campaign=a.campaign)
+        runs = parse_runs(a.runs.read_text())
+        if a.cmd == "build" and a.campaign == 2:
+            _require_passed_smoke(a.out, runs)
+        recs = build_records(runs, a.cache, campaign=a.campaign)
         if a.cmd == "build":
             write_records(recs, a.out)
             print(f"wrote {len(recs)} records under {a.out}")

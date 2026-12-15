@@ -53,6 +53,13 @@ UNIT_TO_MM = {"mm": 1.0, "cm": 10.0, "m": 1000.0}
 X_STAR_FRACTION = 0.9
 LAT_FRACTIONS = (0.5, 0.95)
 LAT_Z = (1, 2)
+# THIN-PV isotope table per Z >= 3 (identical to gen_v3009_topas_bundles.PV_ISOTOPES; a test asserts equality)
+PV_ISOTOPES = {
+    4: (7, 8, 9, 10, 11, 12),
+    5: (8, 9, 10, 11, 12, 13, 14),
+    6: (9, 10, 11, 12, 13, 14, 15, 16),
+    7: (12, 13, 14, 15, 16, 17, 18),
+}
 K_PARTS = 4
 MANIFEST_SCHEMA = "ionmc-v3009-topas-frozen-bundles-1"
 MANIFEST_SCHEMA_C2 = "ionmc-v3009-topas-frozen-bundles-c2-1"
@@ -201,7 +208,7 @@ def part_curves(
     Campaign-2 THIN bundles (A-7(iv)): ``pa`` also reads the THIN-PA fluences ``FluPAZ{z}``
     (``flu_pa_z{z}.csv``, z = Z_P - 1, Z_P - 2 >= 1) into ``cur['flu_pa'][z]``; ``pv`` reads the
     THIN-PV fluences into ``cur['flu_pv'][z]``: for z = 1 the SUM of ``FluPV1p``, ``FluPV1d``,
-    ``FluPV1t`` (``flu_pv_z1p/d/t.csv``), for z >= 3 ``FluPV{z}`` (``flu_pv_z{z}.csv``).  Scorer
+    ``FluPV1t`` (``flu_pv_z1p/d/t.csv``), for z >= 3 the SUM of ``FluPV{z}A{a}`` (``flu_pv_z{z}a{a}.csv``) over ``PV_ISOTOPES[z]``.  Scorer
     name, quantity, unit, component, bins (10 planes) and bin widths are validated like FluZ."""
     if (pa or pv) and not thin:
         raise TopasIoError(f"{outputs}: THIN-PA / THIN-PV scorers exist only on THIN bundles")
@@ -237,7 +244,7 @@ def part_curves(
                 names = (
                     [(f"FluPV1{t}", f"flu_pv_z1{t}.csv") for t in "pdt"]
                     if z == 1
-                    else [(f"FluPV{z}", f"flu_pv_z{z}.csv")]
+                    else [(f"FluPV{z}A{a}", f"flu_pv_z{z}a{a}.csv") for a in PV_ISOTOPES[z]]
                 )
                 parts = [read_fluence_curve(outputs / fn, nz_flu, n, nm) for nm, fn in names]
                 out["flu_pv"][z] = np.sum([f.values for f in parts], axis=0)
