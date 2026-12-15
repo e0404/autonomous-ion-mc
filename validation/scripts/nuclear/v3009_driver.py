@@ -2048,10 +2048,58 @@ def _same_sha(a: str, b: str) -> bool:
     return len(short) >= 7 and long_.startswith(short)
 
 
+PYREF_PIN_CONFIG_REL = "tests/ionmc/_v3_009_pyref_pin.py"
+_PYREF_RESULT = re.compile(r"^(PASSED|FAILED|SKIPPED|XFAIL|XPASS|ERROR)\b\s*(\S*)", re.MULTILINE)
+
+
+def _pyref_expected_nodes() -> list[str]:
+    """Every node of ``tests/ionmc/test_v3_009_pyref_pin.py`` that must PASS (the LV-tier P9 nodes
+    included), derived from the pin configurations ``CONFIGS`` of the pin fixture module."""
+    spec = importlib.util.spec_from_file_location("_v3009_pyref_cfg", ROOT / PYREF_PIN_CONFIG_REL)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    t = f"{PYREF_PIN_TEST}::"
+    nodes = [f"{t}test_pin_file_is_complete_and_annotated"]
+    for name in mod.CONFIGS:
+        if name == "P9":
+            nodes += [f"{t}test_pyref_pin_p9_campaign_main",
+                      f"{t}test_refactor_matches_pre_b1_snapshot_p9"]  # fmt: skip
+        else:
+            nodes += [f"{t}test_pyref_pin[{name}]", f"{t}test_refactor_matches_pre_b1_snapshot[{name}]"]
+    return sorted(nodes)
+
+
+def _pyref_command_problem(command: str) -> str:
+    """'' when the logged command is an unfiltered ``-rA`` run of exactly the pin test file."""
+    import shlex
+
+    toks = shlex.split(command)
+    if "pytest" not in toks:
+        return "is not a pytest invocation"
+    toks = toks[toks.index("pytest") + 1:]  # (the options of pytest, not of python)
+    if "::" in command:
+        return "names a node-id suffix"
+    for t in toks:
+        short = re.fullmatch(r"-[A-Za-z]+", t)
+        if t in ("-k", "-m", "-x") or t.startswith(("-k", "-m", "--deselect", "--maxfail", "--lf",
+                                                    "--ff", "--last-failed", "--failed-first",
+                                                    "--exitfirst", "--co", "--collect-only")) \
+                or (short and "x" in t[1:] and not t.startswith("-r")):  # fmt: skip
+            return f"uses the selection / stopping option {t}"
+    if not any(re.fullmatch(r"-[A-Za-z]*rA[A-Za-z]*", t) for t in toks):
+        return "lacks -rA (no per-node outcome lines)"
+    paths = [t for t in toks if t.startswith("tests") or t.endswith(".py")]
+    if paths != [PYREF_PIN_TEST]:
+        return f"does not name exactly {PYREF_PIN_TEST} ({paths})"
+    return ""
+
+
 def _pyref_record(pyref_log: Path, head: str) -> dict[str, Any]:
     """The PY-REF evidence of a source transition (fail closed): the telemetry test-log directory
-    ``pyref_log`` is a run of ``tests/ionmc/test_v3_009_pyref_pin.py`` at the clean HEAD that
-    exited 0 with passes and no failures."""
+    ``pyref_log`` is an unfiltered ``-rA`` run of ``tests/ionmc/test_v3_009_pyref_pin.py`` (LV
+    tier) at the clean HEAD that exited 0, and whose per-node outcome lines are exactly the
+    expected nodes, all PASSED (no SKIPPED / FAILED / ERROR / XFAIL / XPASS)."""
     what = "capprobe-source-transition refused: the PY-REF log"
     files = {n: pyref_log / n for n in ("meta.json", "log.txt", "command.txt")}
     if not all(f.is_file() for f in files.values()):
@@ -2063,21 +2111,31 @@ def _pyref_record(pyref_log: Path, head: str) -> dict[str, Any]:
         raise SystemExit(f"{what} was run on a dirty tree")
     if meta.get("exit_code") != 0 or isinstance(meta.get("exit_code"), bool):
         raise SystemExit(f"{what} exit code is not 0 ({meta.get('exit_code')!r})")
+    problem = _pyref_command_problem(files["command.txt"].read_text(encoding="utf-8"))
+    if problem:
+        raise SystemExit(f"{what} command {problem}")
     text = files["log.txt"].read_text(encoding="utf-8", errors="replace")
     if "passed" not in text:
         raise SystemExit(f"{what} reports no passed test")
     if "failed" in re.sub(r"(?<![\d.])0 failed", "", text):
         raise SystemExit(f"{what} reports a failure")
+    results = _PYREF_RESULT.findall(text)
+    bad = sorted({f"{o} {n}".strip() for o, n in results if o != "PASSED"})
+    if bad:
+        raise SystemExit(f"{what} has non-PASSED outcome lines: {bad}")
+    got, want = sorted(n for _o, n in results), _pyref_expected_nodes()
+    if got != want:
+        raise SystemExit(f"{what} PASSED nodes differ from the expected set (missing "
+                         f"{sorted(set(want) - set(got))}, extra {sorted(set(got) - set(want))}, "
+                         f"duplicates {len(got) - len(set(got))})")  # fmt: skip
     summary = [ln.strip() for ln in text.splitlines() if re.search(r"\d+ passed", ln)]
-    if not summary or re.search(r"\d+ error", summary[-1]):
+    if not summary or re.search(r"\d+ (error|skipped|xfailed|xpassed)", summary[-1]):
         raise SystemExit(f"{what} has no clean pytest summary line")
-    if PYREF_PIN_TEST not in files["command.txt"].read_text(encoding="utf-8"):
-        raise SystemExit(f"{what} is not a run of {PYREF_PIN_TEST}")
     sha = {rel: hashlib.sha256((ROOT / rel).read_bytes()).hexdigest()
            for rel in (PYREF_PIN_REL, PYREF_SNAPSHOT_REL)}  # fmt: skip
     return {"log_dir": pyref_log.name, "log_commit": meta["commit"], "exit_code": 0,
-            "summary_line": summary[-1], "pin_file_sha256": sha[PYREF_PIN_REL],
-            "snapshot_sha256": sha[PYREF_SNAPSHOT_REL]}  # fmt: skip
+            "summary_line": summary[-1], "n_passed": len(got), "nodes": got,
+            "pin_file_sha256": sha[PYREF_PIN_REL], "snapshot_sha256": sha[PYREF_SNAPSHOT_REL]}  # fmt: skip
 
 
 def capprobe_source_transition(from_sha: str, pyref_log: Path,

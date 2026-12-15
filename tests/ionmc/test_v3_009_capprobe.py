@@ -266,8 +266,8 @@ def test_a7_freeze_constants_are_pinned_and_bind_at_head() -> None:
         tree = tree.stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         pytest.skip("git HEAD:src/ionmc unavailable")
-    if tree != last_tree:  # (before any digest assert: green at the code commit)
-        pytest.skip(
+    if tree != last_tree:  # (before any digest assert; a pending transition FAILS)
+        pytest.fail(
             "source transition pending: capprobe-source-transition at this clean commit "
             "(A-8 addendum 1)"
         )
@@ -1742,11 +1742,22 @@ class _Transition:
         d = self.tmp / name
         d.mkdir(exist_ok=True)
         (d / "meta.json").write_text(json.dumps(meta))
-        (d / "log.txt").write_text(".....\n19 passed, 2 skipped in 3.2s\n")
-        (d / "command.txt").write_text(
-            "env .venv/bin/python -m pytest " + D.PYREF_PIN_TEST + " -q\n"
-        )
+        (d / "log.txt").write_text(self.log_text())
+        cmd = "env .venv/bin/python -m pytest " + D.PYREF_PIN_TEST + " -q -p no:cacheprovider -rA\n"
+        (d / "command.txt").write_text(cmd)
         return d
+
+    @staticmethod
+    def log_text(drop: str = "", extra: str = "") -> str:
+        nodes = [n for n in D._pyref_expected_nodes() if not (drop and drop in n)]
+        lines = [f"PASSED {n}" for n in nodes]
+        return (
+            ".....\n=== short test summary info ===\n"
+            + "\n".join(lines)
+            + "\n"
+            + extra
+            + f"=== {len(nodes)} passed in 3.2s ===\n"
+        )
 
     def write(self) -> dict:
         doc: dict = D.capprobe_source_transition("a" * 40, self.log, self.rec)
@@ -1776,7 +1787,8 @@ def test_source_transition_link_fields_and_the_chain_validator(
     py = link["pyref"]
     assert py == {
         "log_dir": "20261215T000000Z-pyref", "log_commit": "c" * 40, "exit_code": 0,
-        "summary_line": "19 passed, 2 skipped in 3.2s",
+        "summary_line": "=== 19 passed in 3.2s ===", "n_passed": 19,
+        "nodes": D._pyref_expected_nodes(),
         "pin_file_sha256": hashlib.sha256((D.ROOT / D.PYREF_PIN_REL).read_bytes()).hexdigest(),
         "snapshot_sha256": hashlib.sha256((D.ROOT / D.PYREF_SNAPSHOT_REL).read_bytes()).hexdigest(),
     }  # fmt: skip
@@ -1886,14 +1898,45 @@ def test_source_transition_refuses(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         ("l4", ".....\n", "no passed test"),
         ("l5", "3 failed, 16 passed in 1s\n", "reports a failure"),
         ("l6", "19 passed, 1 failed in 1s\n", "reports a failure"),
-        ("l7", "19 passed, 1 error in 1s\n", "no clean pytest summary"),
+        ("l7", "19 passed, 1 error in 1s\n", "PASSED nodes differ"),
     ):
         d = w.make_log(name)
         (d / "log.txt").write_text(text)
         refused(match, d)
-    d = w.make_log("l8")
-    (d / "command.txt").write_text("env .venv/bin/python -m pytest tests/ionmc -q\n")
-    refused("not a run of", d)
+    base = "env .venv/bin/python -m pytest " + D.PYREF_PIN_TEST
+    for i, (cmd, match) in enumerate((
+        ("env .venv/bin/python -m pytest tests/ionmc -q -rA\n", "does not name exactly"),
+        (base + " tests/ionmc/other.py -rA\n", "does not name exactly"),
+        (base + " -q\n", "lacks -rA"),
+        ("env python " + D.PYREF_PIN_TEST + " -rA\n", "not a pytest invocation"),
+        (base + " -q -rA -k pin_file_is_complete\n", "selection"),
+        (base + " -rA -m lv\n", "selection"),
+        (base + " -rA --deselect x\n", "selection"),
+        (base + " -rA -x\n", "selection"),
+        (base + " -rA --maxfail=1\n", "selection"),
+        (base + " -rA --lf\n", "selection"),
+        (base + " -rA --ff\n", "selection"),
+        ("env .venv/bin/python -m pytest " + D.PYREF_PIN_TEST + "::test_pyref_pin -rA\n",
+         "node-id suffix"),
+    )):  # fmt: skip
+        d = w.make_log(f"c{i}")
+        (d / "command.txt").write_text(cmd)
+        refused(match, d)
+    for name, text, match in (
+        ("n1", _Transition.log_text(extra="SKIPPED [1] x.py:91: LV tier\n"), "non-PASSED"),
+        ("n2", _Transition.log_text(extra="FAILED " + D.PYREF_PIN_TEST + "::x\n"), "non-PASSED"),
+        ("n3", _Transition.log_text(extra="XFAIL " + D.PYREF_PIN_TEST + "::x\n"), "non-PASSED"),
+        ("n4", _Transition.log_text(drop="p9_campaign_main"), "PASSED nodes differ"),
+        ("n5", _Transition.log_text(drop="[P4]"), "PASSED nodes differ"),
+        (
+            "n6",
+            _Transition.log_text(extra="PASSED " + D.PYREF_PIN_TEST + "::extra\n"),
+            "PASSED nodes differ",
+        ),
+    ):
+        d = w.make_log(name)
+        (d / "log.txt").write_text(text)
+        refused(match, d)
     refused("not the chain's current to_sha", from_sha="b" * 40)
     with monkeypatch.context() as m:  # the from-SHA's tree is not the frozen one
         m.setattr(D, "_src_tree_at", lambda sha: "9" * 40)
