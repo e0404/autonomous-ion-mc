@@ -286,6 +286,60 @@
    },
    "normalized_source_diff": "--- driver@cbdc815cb8c8b61bf7e20d5a28c02ef5fc9d24ae\n+++ driver@9512f63027b274771c1633c1e913046827210d3e\n@@ -1857,9 +1857,15 @@\n         return \"the PY-REF nodes are not exactly the expected pin-test nodes\"\n     if py.get(\"n_passed\") != len(want) or isinstance(py.get(\"n_passed\"), bool):\n         return \"the PY-REF n_passed is not the expected node count\"\n-    if \"command\" in py:  # (links written before the command was stored have none)\n+    if \"command\" in py:\n         if not isinstance(py[\"command\"], str) or _pyref_command_problem(py[\"command\"]):\n             return \"the PY-REF command is not an unfiltered -rA run of the pin test\"\n+    elif hashlib.sha256(json.dumps(link, sort_keys=True, separators=(\",\", \":\"))\n+                        .encode()).hexdigest() != A8_LEGACY_TRANSITION_SHA256:  # fmt: skip\n+        return \"the PY-REF command is missing (only the pinned legacy link 7 may lack it)\"\n+    sm = _PYREF_SUMMARY.fullmatch(str(py[\"summary_line\"]))\n+    if not sm or int(sm.group(1)) != len(want):\n+        return \"the PY-REF summary line is not exactly 'N passed in T s' with N = 19\"\n     if not all(isinstance(py.get(k), str) and re.fullmatch(r\"[0-9a-f]{64}\", py[k])\n                for k in (\"pin_file_sha256\", \"snapshot_sha256\")):  # fmt: skip\n         return \"the PY-REF pin / snapshot sha256 is not a 64-hex digest\"\n@@ -2065,6 +2071,11 @@\n \n \n PYREF_PIN_CONFIG_REL = \"tests/ionmc/_v3_009_pyref_pin.py\"\n+_PYREF_SUMMARY = re.compile(r\"(\\d+) passed in [0-9.]+s( \\([0-9:]+\\))?\")\n+A8_LEGACY_TRANSITION_SHA256 = \"8a4aaccdcb93a8d36fa98052d45af1ec4ebe74f5effe3ff55ba9c4ab257eaf56\"\n+\"\"\"sha256 of the canonical JSON (``sort_keys``, compact separators) of source-transition link 7\n+(3e3082e6 to 5ea34fdb): it predates the ``pyref.command`` field and is accepted only byte for byte;\n+every other schema-3 link must carry ``command``.\"\"\"\n _PYREF_RESULT = re.compile(r\"^(PASSED|FAILED|SKIPPED|XFAIL|XPASS|ERROR)\\b\\s*(\\S*)\", re.MULTILINE)\n \n \n@@ -2144,9 +2155,11 @@\n         raise SystemExit(f\"{what} PASSED nodes differ from the expected set (missing \"\n                          f\"{sorted(set(want) - set(got))}, extra {sorted(set(got) - set(want))}, \"\n                          f\"duplicates {len(got) - len(set(got))})\")  # fmt: skip\n-    summary = [ln.strip() for ln in text.splitlines() if re.search(r\"\\d+ passed\", ln)]\n-    if not summary or re.search(r\"\\d+ (error|skipped|xfailed|xpassed)\", summary[-1]):\n-        raise SystemExit(f\"{what} has no clean pytest summary line\")\n+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]\n+    sm = _PYREF_SUMMARY.fullmatch(lines[-1]) if lines else None\n+    if sm is None or int(sm.group(1)) != len(got):\n+        raise SystemExit(f\"{what} has no clean pytest summary line (only 'N passed in T s')\")\n+    summary = [lines[-1]]\n     sha = {rel: hashlib.sha256((ROOT / rel).read_bytes()).hexdigest()\n            for rel in (PYREF_PIN_REL, PYREF_SNAPSHOT_REL)}  # fmt: skip\n     return {\"log_dir\": pyref_log.name, \"log_commit\": meta[\"commit\"], \"exit_code\": 0,\n",
    "written_at_utc": "2026-12-15T18:19:27.242991+00:00"
+  },
+  {
+   "from_sha": "9512f63027b274771c1633c1e913046827210d3e",
+   "to_sha": "3e17cbd81a8a334fe658f9cae964cc6fa9ec2e66",
+   "schema": 3,
+   "kind": "source-transition",
+   "from_src_ionmc_tree": "d2c5b178ba182e02c195e7decd82cc957e206477",
+   "to_src_ionmc_tree": "2d1d9a797b079ef8ee1c145845a14d9f11bf01e9",
+   "from_core_physics_digest": "73183a7f51478451dcf7c2e89734a37f789b038608de54043563237d5b2253fb",
+   "to_core_physics_digest": "8223220ea8a234599c357a170b41a51fa33d4fa34edef1a13499ea61957e389d",
+   "from_physics_digest": "6e7858a8968af69f5485675046b9404b79d33ec703a76a744e59c860311bf974",
+   "to_physics_digest": "081e5901c0550932f34f4841e1878562787b85eda0b90b33b987114c7bba1e61",
+   "from_inputs_digest": "44ceeef187621a885b3d503f77eb7f59e34c41d35de913c33a17813b030d5925",
+   "to_inputs_digest": "d40dc187c62efa218c9fe4c01e271cf7773c3b303d35658176570b26803e3954",
+   "core_physics_digest": "8223220ea8a234599c357a170b41a51fa33d4fa34edef1a13499ea61957e389d",
+   "from_seed_maps_sha256": "0005ab81ba81fe20f47ebe6697fefc1a8d6c45f1a8b60d8b61b1765da6f53fa1",
+   "to_seed_maps_sha256": "0005ab81ba81fe20f47ebe6697fefc1a8d6c45f1a8b60d8b61b1765da6f53fa1",
+   "evidence_units": {
+    "added": [],
+    "added_entries": 0
+   },
+   "pyref": {
+    "log_dir": "20261215T184938Z-b1p2-pyref-pin-rA",
+    "log_commit": "3e17cbd81a8a334fe658f9cae964cc6fa9ec2e66",
+    "exit_code": 0,
+    "summary_line": "19 passed in 48.98s",
+    "n_passed": 19,
+    "nodes": [
+     "tests/ionmc/test_v3_009_pyref_pin.py::test_pin_file_is_complete_and_annotated",
+     "tests/ionmc/test_v3_009_pyref_pin.py::test_pyref_pin[P1]",
+     "tests/ionmc/test_v3_009_pyref_pin.py::test_pyref_pin[P2]",
+     "tests/ionmc/test_v3_009_pyref_pin.py::test_pyref_pin[P3]",
+     "tests/ionmc/test_v3_009_pyref_pin.py::test_pyref_pin[P4]",
+     "tests/ionmc/test_v3_009_pyref_pin.py::test_pyref_pin[P5]",
+     "tests/ionmc/test_v3_009_pyref_pin.py::test_pyref_pin[P6]",
+     "tests/ionmc/test_v3_009_pyref_pin.py::test_pyref_pin[P7]",
+     "tests/ionmc/test_v3_009_pyref_pin.py::test_pyref_pin[P8]",
+     "tests/ionmc/test_v3_009_pyref_pin.py::test_pyref_pin_p9_campaign_main",
+     "tests/ionmc/test_v3_009_pyref_pin.py::test_refactor_matches_pre_b1_snapshot[P1]",
+     "tests/ionmc/test_v3_009_pyref_pin.py::test_refactor_matches_pre_b1_snapshot[P2]",
+     "tests/ionmc/test_v3_009_pyref_pin.py::test_refactor_matches_pre_b1_snapshot[P3]",
+     "tests/ionmc/test_v3_009_pyref_pin.py::test_refactor_matches_pre_b1_snapshot[P4]",
+     "tests/ionmc/test_v3_009_pyref_pin.py::test_refactor_matches_pre_b1_snapshot[P5]",
+     "tests/ionmc/test_v3_009_pyref_pin.py::test_refactor_matches_pre_b1_snapshot[P6]",
+     "tests/ionmc/test_v3_009_pyref_pin.py::test_refactor_matches_pre_b1_snapshot[P7]",
+     "tests/ionmc/test_v3_009_pyref_pin.py::test_refactor_matches_pre_b1_snapshot[P8]",
+     "tests/ionmc/test_v3_009_pyref_pin.py::test_refactor_matches_pre_b1_snapshot_p9"
+    ],
+    "command": "env IONMC_CACHE_DIR=/home/wahln/aiprojects/ion-mc-worktrees/v3-009/.ionmc-cache/ionmc-data .venv/bin/python -m pytest tests/ionmc/test_v3_009_pyref_pin.py -q -p no:cacheprovider -rA",
+    "pin_file_sha256": "86fa2ce5d898a68dc549c1d35d0ae2e86c4e2fcbfa1c7a160b96328dced0db54",
+    "snapshot_sha256": "4919d0c052323e351c4be378b6f25c31e607f13efcae002ceaf475e3e2fc0cb6"
+   },
+   "normalized_source_diff": "",
+   "written_at_utc": "2026-12-15T18:50:51.799780+00:00"
   }
  ],
  "verified_links": [
@@ -369,6 +423,15 @@
    "to_seed_maps_sha256": "0005ab81ba81fe20f47ebe6697fefc1a8d6c45f1a8b60d8b61b1765da6f53fa1",
    "added_entries_recomputed": 0,
    "verified_at_utc": "2026-12-15T18:19:27.242991+00:00"
+  },
+  {
+   "index": 9,
+   "from_sha": "9512f63027b274771c1633c1e913046827210d3e",
+   "to_sha": "3e17cbd81a8a334fe658f9cae964cc6fa9ec2e66",
+   "from_seed_maps_sha256": "0005ab81ba81fe20f47ebe6697fefc1a8d6c45f1a8b60d8b61b1765da6f53fa1",
+   "to_seed_maps_sha256": "0005ab81ba81fe20f47ebe6697fefc1a8d6c45f1a8b60d8b61b1765da6f53fa1",
+   "added_entries_recomputed": 0,
+   "verified_at_utc": "2026-12-15T18:50:51.799780+00:00"
   }
  ],
  "legacy_added_entries_note": "schema-1 links recorded added_entries as the total number of blind entries of the new plan; added_entries_recomputed in verified_links is the count added by the link"
