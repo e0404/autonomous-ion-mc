@@ -1606,20 +1606,21 @@ def _ns(mod: Any) -> dict[str, Any]:
     return vars(mod) if mod is not None else globals()
 
 
-def driver_inputs_digest(mod: Any = None) -> str:
+def driver_inputs_digest(mod: Any = None, tree: str | None = None) -> str:
     """sha256 of the canonical JSON of the complete normalized driver source and the canonical
     campaign plans.  It binds the complete normalized driver source and the canonical campaign
     plans (controls, nuclear/thin modes, history plans, seeds); any driver change after the probe
     other than entering the freeze constants invalidates the freeze and requires a new probe or
     the dated re-binding transition (``physics_inputs_digest``, ``capprobe_rebind``).  ``mod``
-    selects another driver module (its own source and plans); the ``src/ionmc`` tree is HEAD's."""
+    selects another driver module (its own source and plans); the ``src/ionmc`` tree is HEAD's
+    unless ``tree`` names another one (the source-transition verification of a from-SHA)."""
     g = _ns(mod)
     text = Path(g["__file__"]).read_text(encoding="utf-8")
     doc = {"driver_source": g["normalized_driver_source"](text),
            "shard_plan": g["shard_plan"](), "rehearsal_plan": g["rehearsal_plan"](),
            "capprobe_plan": g["capprobe_plan"](), "table": g["EVIDENCE_TABLE_ID"],
            "physics_extra": g["EVIDENCE_PHYSICS_EXTRA"], "stopping": "bethe-ionmc-v3",
-           "src_ionmc_tree": git_src_tree()}  # fmt: skip
+           "src_ionmc_tree": tree or git_src_tree()}  # fmt: skip
     blob = json.dumps(doc, sort_keys=True, default=str)
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
@@ -1641,14 +1642,14 @@ def _units_physics(plan: list[dict[str, Any]]) -> dict[str, list[list[Any]]]:
     return out
 
 
-def core_physics_digest(mod: Any = None) -> str:
+def core_physics_digest(mod: Any = None, tree: str | None = None) -> str:
     """sha256 of the canonical JSON of every non-plan PHYSICS input: the ``src/ionmc`` tree, table
     id, physics options, stopping id, ``build_config`` source, the geometry/case constants and
-    the complete cap-probe plan.  ``mod`` as in ``driver_inputs_digest``."""
+    the complete cap-probe plan.  ``mod`` and ``tree`` as in ``driver_inputs_digest``."""
     g = _ns(mod)
     geometry = {k: g[k] for k in ("ION", "CASES", "CONTROLS", "N_SHARD_MAIN", "N_SHARD_THIN",
                                   "CAMPAIGN2_HISTORIES_PER_BATCH")}  # fmt: skip
-    doc = {"src_ionmc_tree": git_src_tree(), "table": g["EVIDENCE_TABLE_ID"],
+    doc = {"src_ionmc_tree": tree or git_src_tree(), "table": g["EVIDENCE_TABLE_ID"],
            "physics_extra": g["EVIDENCE_PHYSICS_EXTRA"], "stopping": "bethe-ionmc-v3",
            "build_config_source": inspect.getsource(g["build_config"]), "geometry": geometry,
            "capprobe_plan": g["capprobe_plan"]()}  # fmt: skip
@@ -1656,14 +1657,14 @@ def core_physics_digest(mod: Any = None) -> str:
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 
-def physics_inputs_digest(mod: Any = None) -> str:
+def physics_inputs_digest(mod: Any = None, tree: str | None = None) -> str:
     """sha256 of the canonical JSON of every PHYSICS input of the campaign-2 runs and of the cap
     probe: the ``core_physics_digest`` and the per-unit physics tuples (ion, E/u, control,
     nuclear, thin, N, batches) of EVERY unit of the evidence and rehearsal plans, blind units
     included.  Seeds, rows and k are excluded (a seed-row correction is not a physics change).
-    ``mod`` as in ``driver_inputs_digest``."""
+    ``mod`` and ``tree`` as in ``driver_inputs_digest``."""
     g = _ns(mod)
-    doc = {"core": core_physics_digest(mod),
+    doc = {"core": core_physics_digest(mod, tree),
            "evidence_physics": _unit_physics(g["shard_plan"]()),
            "rehearsal_physics": _unit_physics(g["rehearsal_plan"]())}  # fmt: skip
     blob = json.dumps(doc, sort_keys=True, default=str)
@@ -1778,7 +1779,15 @@ def _require_rebind_chain(what: str, probe_digest: str | None, now: str,
             raise SystemExit(f"{bad} (the re-binding chain is not continuous)")
     if chain[-1].get("to_seed_maps_sha256") != CANONICAL_SEED_MAPS_SHA256:
         raise SystemExit(f"{bad} (the last link does not end at the frozen canonical seed maps)")
-    if not (chain[-1].get("to_inputs_digest") == A7_FROZEN_INPUTS_SHA256 == now):
+    flags = [_is_transition(link) for link in chain]
+    first_t = flags.index(True) if any(flags) else len(chain)
+    if first_t == 0 or any(not f for f in flags[first_t:]):
+        raise SystemExit(f"{bad} (a source-transition link starts the chain or a schema 1/2 "
+                         "link follows one)")  # fmt: skip
+    base, trans = chain[:first_t], chain[first_t:]
+    if not (base[-1].get("to_inputs_digest") == A7_FROZEN_INPUTS_SHA256
+            and chain[-1].get("to_inputs_digest") == now
+            and (trans or now == A7_FROZEN_INPUTS_SHA256)):  # fmt: skip
         raise SystemExit(f"{bad} (the chain does not end at the frozen / recomputed digest)")
     for prev, link in zip(chain, chain[1:], strict=False):
         if link.get("from_physics_digest") != prev.get("to_physics_digest"):
@@ -1787,8 +1796,58 @@ def _require_rebind_chain(what: str, probe_digest: str | None, now: str,
         raise SystemExit(f"{bad} (a physics input differs from the last link's: a unit or a "
                          "physics input changed after it)")  # fmt: skip
     core = core_physics_digest()
-    if any(link.get("core_physics_digest") != core for link in chain):
+    if not trans:
+        if any(link.get("core_physics_digest") != core for link in chain):
+            raise SystemExit(f"{bad} (a core physics input differs from the probe's)")
+        return
+    # A-8 addendum 1: the core digest in force before the first source transition is the frozen
+    # one (every schema 1/2 link carries it); each schema-3 link chains from the previous
+    # to-values and the last link ends at the recomputed core digest and HEAD's src/ionmc tree.
+    in_force, tree = base[-1].get("core_physics_digest"), A7_FROZEN_SRC_TREE
+    if any(link.get("core_physics_digest") != in_force for link in base):
         raise SystemExit(f"{bad} (a core physics input differs from the probe's)")
+    for i, link in enumerate(trans):
+        if _transition_shape_problem(link):
+            raise SystemExit(f"{bad} (source-transition link {i}: {_transition_shape_problem(link)})")
+        if link["from_core_physics_digest"] != in_force or link["from_src_ionmc_tree"] != tree:
+            raise SystemExit(f"{bad} (source-transition link {i} does not chain from the "
+                             "core digest / src/ionmc tree in force)")  # fmt: skip
+        in_force, tree = link["to_core_physics_digest"], link["to_src_ionmc_tree"]
+        if link["core_physics_digest"] != in_force:
+            raise SystemExit(f"{bad} (source-transition link {i}: core_physics_digest is not "
+                             "its to-value)")  # fmt: skip
+    if in_force != core or tree != git_src_tree():
+        raise SystemExit(f"{bad} (a core physics input or the src/ionmc tree differs from the "
+                         "last source-transition link's)")  # fmt: skip
+
+
+TRANSITION_FIELDS = ("from_sha", "to_sha", "from_src_ionmc_tree", "to_src_ionmc_tree",
+                     "from_core_physics_digest", "to_core_physics_digest", "from_physics_digest",
+                     "to_physics_digest", "from_inputs_digest", "to_inputs_digest",
+                     "core_physics_digest", "evidence_units", "pyref")  # fmt: skip
+PYREF_PIN_TEST = "tests/ionmc/test_v3_009_pyref_pin.py"
+PYREF_PIN_REL = "tests/ionmc/data/v3_009_pyref_pin.json"
+PYREF_SNAPSHOT_REL = "tests/ionmc/data/reference_pre_b1_27a426e4.py.txt"
+
+
+def _is_transition(link: dict[str, Any]) -> bool:
+    return link.get("kind") == "source-transition" or link.get("schema") == 3
+
+
+def _transition_shape_problem(link: dict[str, Any]) -> str:
+    """'' when ``link`` is a well-formed schema-3 source-transition link, else the problem."""
+    if link.get("kind") != "source-transition" or link.get("schema") != 3:
+        return "kind / schema is not source-transition / 3"
+    if any(not isinstance(link.get(k), (str, dict)) for k in TRANSITION_FIELDS):
+        return "a required field is missing"
+    ev, py = link["evidence_units"], link["pyref"]
+    if ev != {"added": [], "added_entries": 0}:
+        return "the evidence units are not unchanged"
+    if not (isinstance(py, dict) and py.get("exit_code") == 0 and py.get("log_commit") == link["to_sha"]
+            and all(isinstance(py.get(k), str) and py[k] for k in (
+                "log_dir", "summary_line", "pin_file_sha256", "snapshot_sha256"))):  # fmt: skip
+        return "the PY-REF record is incomplete / not an exit-0 run at the link's to_sha"
+    return ""
 
 
 def _driver_source_at(sha: str) -> str:
@@ -1834,6 +1893,9 @@ def capprobe_rebind(from_sha: str, out_path: Path | None = None) -> dict[str, An
     out_path = out_path if out_path is not None else ROOT / REBIND_REL
     doc = json.loads(out_path.read_text()) if out_path.is_file() else None
     chain: list[dict[str, Any]] = list(doc["chain"]) if doc else []
+    if any(_is_transition(link) for link in chain):
+        raise SystemExit("capprobe-rebind refused: the chain holds a source-transition link "
+                         "(schema 3); further links are written by capprobe-source-transition")  # fmt: skip
     probe = json.loads((ROOT / CAPPROBE_SUMMARY_REL).read_text())
     want_from = chain[-1]["to_inputs_digest"] if chain else probe.get("inputs_digest")
     old, old_text = _load_driver_at(from_sha)
@@ -1971,6 +2033,133 @@ def capprobe_rebind(from_sha: str, out_path: Path | None = None) -> dict[str, An
                 "schema-1 links recorded added_entries as the total number of blind entries of "
                 "the new plan; added_entries_recomputed in verified_links is the count added by "
                 "the link")}  # fmt: skip
+
+
+def _src_tree_at(sha: str) -> str:
+    """``git rev-parse <sha>:src/ionmc`` ('' when unreadable)."""
+    r = subprocess.run(["git", "rev-parse", f"{sha}:src/ionmc"], cwd=ROOT, capture_output=True,
+                       text=True, check=False)  # fmt: skip
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def _same_sha(a: str, b: str) -> bool:
+    """Equal commit ids, the shorter possibly abbreviated (at least 7 hex digits)."""
+    short, long_ = sorted((a, b), key=len)
+    return len(short) >= 7 and long_.startswith(short)
+
+
+def _pyref_record(pyref_log: Path, head: str) -> dict[str, Any]:
+    """The PY-REF evidence of a source transition (fail closed): the telemetry test-log directory
+    ``pyref_log`` is a run of ``tests/ionmc/test_v3_009_pyref_pin.py`` at the clean HEAD that
+    exited 0 with passes and no failures."""
+    what = "capprobe-source-transition refused: the PY-REF log"
+    files = {n: pyref_log / n for n in ("meta.json", "log.txt", "command.txt")}
+    if not all(f.is_file() for f in files.values()):
+        raise SystemExit(f"{what} {pyref_log} lacks meta.json / log.txt / command.txt")
+    meta = json.loads(files["meta.json"].read_text(encoding="utf-8"))
+    if meta.get("commit") != head:
+        raise SystemExit(f"{what} was not run at HEAD ({meta.get('commit')} != {head})")
+    if meta.get("git_status"):
+        raise SystemExit(f"{what} was run on a dirty tree")
+    if meta.get("exit_code") != 0 or isinstance(meta.get("exit_code"), bool):
+        raise SystemExit(f"{what} exit code is not 0 ({meta.get('exit_code')!r})")
+    text = files["log.txt"].read_text(encoding="utf-8", errors="replace")
+    if "passed" not in text:
+        raise SystemExit(f"{what} reports no passed test")
+    if "failed" in re.sub(r"(?<![\d.])0 failed", "", text):
+        raise SystemExit(f"{what} reports a failure")
+    summary = [ln.strip() for ln in text.splitlines() if re.search(r"\d+ passed", ln)]
+    if not summary or re.search(r"\d+ error", summary[-1]):
+        raise SystemExit(f"{what} has no clean pytest summary line")
+    if PYREF_PIN_TEST not in files["command.txt"].read_text(encoding="utf-8"):
+        raise SystemExit(f"{what} is not a run of {PYREF_PIN_TEST}")
+    sha = {rel: hashlib.sha256((ROOT / rel).read_bytes()).hexdigest()
+           for rel in (PYREF_PIN_REL, PYREF_SNAPSHOT_REL)}  # fmt: skip
+    return {"log_dir": pyref_log.name, "log_commit": meta["commit"], "exit_code": 0,
+            "summary_line": summary[-1], "pin_file_sha256": sha[PYREF_PIN_REL],
+            "snapshot_sha256": sha[PYREF_SNAPSHOT_REL]}  # fmt: skip
+
+
+def capprobe_source_transition(from_sha: str, pyref_log: Path,
+                               out_path: Path | None = None) -> dict[str, Any]:  # fmt: skip
+    """The prospective A-7 binding across a B1 source transition (plan A-8 addendum 1; records
+    only).  Appends one schema-3 ``source-transition`` link to the chain at ``out_path``: the
+    ``src/ionmc`` tree (hence the core / physics / inputs digests) changed from the chain's current
+    one to HEAD's by a result-neutral refactor, evidenced by the PY-REF pin log ``pyref_log`` of
+    this clean HEAD.  REFUSES unless the tree is clean, the PY-REF log is a clean exit-0 run of the
+    pin test at HEAD, ``from_sha`` is the chain's current ``to_sha`` and its ``src/ionmc`` tree and
+    digests are the chain's current ones (recomputed from the driver committed at ``from_sha``),
+    every core / physics input other than the tree is unchanged (the old digests recomputed at
+    HEAD's tree equal the new ones), and the evidence units and blind seeds are unchanged.  A
+    schema-3 link is not evidence of a physics change: a model change needs a new probe."""
+    to_sha, dirty = git_state()
+    if dirty:
+        raise SystemExit("capprobe-source-transition refused: the tree is dirty")
+    pyref = _pyref_record(pyref_log, to_sha)
+    out_path = out_path if out_path is not None else ROOT / REBIND_REL
+    doc = json.loads(out_path.read_text()) if out_path.is_file() else None
+    if not doc or not doc.get("chain") or doc.get("schema") != 2:
+        raise SystemExit("capprobe-source-transition refused: no schema-2 re-binding chain")
+    chain: list[dict[str, Any]] = list(doc["chain"])
+    last = chain[-1]
+    if not _same_sha(from_sha, last["to_sha"]):
+        raise SystemExit("capprobe-source-transition refused: the from-SHA is not the chain's "
+                         "current to_sha")  # fmt: skip
+    if _is_transition(last):
+        want_tree, want_core = last["to_src_ionmc_tree"], last["to_core_physics_digest"]
+    else:
+        want_tree, want_core = A7_FROZEN_SRC_TREE, last["core_physics_digest"]
+    if _src_tree_at(from_sha) != want_tree:
+        raise SystemExit("capprobe-source-transition refused: the from-SHA's src/ionmc tree is "
+                         "not the chain's last to_src_ionmc_tree (the frozen tree for the first "
+                         "schema-3 link)")  # fmt: skip
+    old, old_text = _load_driver_at(from_sha)
+    to_tree = git_src_tree()
+    old_in = driver_inputs_digest(old, want_tree)
+    old_phys, old_core = physics_inputs_digest(old, want_tree), core_physics_digest(old, want_tree)
+    if (old_in, old_phys, old_core) != (last["to_inputs_digest"], last["to_physics_digest"],
+                                        want_core):  # fmt: skip
+        raise SystemExit("capprobe-source-transition refused: the driver at the from-SHA does not "
+                         "reproduce the chain's last digests")  # fmt: skip
+    new_in, new_phys, new_core = (driver_inputs_digest(), physics_inputs_digest(),
+                                  core_physics_digest())  # fmt: skip
+    if (physics_inputs_digest(old, to_tree), core_physics_digest(old, to_tree)) != (new_phys,
+                                                                                    new_core):
+        raise SystemExit("capprobe-source-transition refused: a core / physics input other than "
+                         "the src/ionmc tree differs from the from-SHA's")  # fmt: skip
+    new_plan, new_rehearsal = shard_plan(), rehearsal_plan()
+    for label, o_pl, n_pl in (("evidence", old.shard_plan(), new_plan),
+                              ("rehearsal", old.rehearsal_plan(), new_rehearsal)):  # fmt: skip
+        if _full_entries(o_pl) != _full_entries(n_pl):
+            raise SystemExit(f"capprobe-source-transition refused: the {label} units / seeds "
+                             "differ from the from-SHA's")  # fmt: skip
+    try:
+        _require_canonical_blind("capprobe-source-transition", new_plan, new_rehearsal)
+    except SystemExit as e:
+        raise SystemExit(f"capprobe-source-transition refused: blind seeds changed ({e})") from e
+    maps = seed_maps_sha256(_seed_map(new_plan), _seed_map(new_rehearsal))
+    if maps != CANONICAL_SEED_MAPS_SHA256:
+        raise SystemExit("capprobe-source-transition refused: the seeds differ from the frozen "
+                         "canonical seed maps")  # fmt: skip
+    now_utc = datetime.datetime.now(datetime.UTC).isoformat()
+    new_norm = normalized_driver_source(Path(__file__).read_text(encoding="utf-8"))
+    diff = "".join(difflib.unified_diff(
+        old.normalized_driver_source(old_text).splitlines(keepends=True),
+        new_norm.splitlines(keepends=True), f"driver@{from_sha}", f"driver@{to_sha}"))
+    chain.append({"from_sha": from_sha, "to_sha": to_sha, "schema": 3,
+                  "kind": "source-transition", "from_src_ionmc_tree": want_tree,
+                  "to_src_ionmc_tree": to_tree, "from_core_physics_digest": want_core,
+                  "to_core_physics_digest": new_core, "from_physics_digest": old_phys,
+                  "to_physics_digest": new_phys, "from_inputs_digest": old_in,
+                  "to_inputs_digest": new_in, "core_physics_digest": new_core,
+                  "from_seed_maps_sha256": maps, "to_seed_maps_sha256": maps,
+                  "evidence_units": {"added": [], "added_entries": 0}, "pyref": pyref,
+                  "normalized_source_diff": diff, "written_at_utc": now_utc})  # fmt: skip
+    verified = [*doc.get("verified_links", []),
+                {"index": len(chain) - 1, "from_sha": from_sha, "to_sha": to_sha,
+                 "from_seed_maps_sha256": maps, "to_seed_maps_sha256": maps,
+                 "added_entries_recomputed": 0, "verified_at_utc": now_utc}]  # fmt: skip
+    return {**doc, "chain": chain, "verified_links": verified}
 
 
 def git_src_tree() -> str:
@@ -2414,6 +2603,11 @@ def main(argv: list[str]) -> int:
     sub.add_parser("capprobe-summary")
     rb = sub.add_parser("capprobe-rebind", help="A-7 re-binding transition (records-only)")
     rb.add_argument("--from", dest="from_sha", required=True)
+    stp = sub.add_parser("capprobe-source-transition",
+                        help="A-7 binding across a B1 source transition (records-only)")
+    stp.add_argument("--from", dest="from_sha", required=True)
+    stp.add_argument("--pyref-log", type=Path, required=True,
+                    help="telemetry test-logs directory of the PY-REF pin run at this commit")
     mf = sub.add_parser("manifest")
     mf.add_argument("--rehearsal", action="store_true")
     mf.add_argument("--campaign", type=int, choices=[1, 2], default=2)
@@ -2470,6 +2664,10 @@ def main(argv: list[str]) -> int:
         print(ROOT / CAPPROBE_LEDGER_REL)
     elif a.cmd == "capprobe-rebind":
         doc = capprobe_rebind(a.from_sha)
+        (ROOT / REBIND_REL).write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
+        print(ROOT / REBIND_REL)
+    elif a.cmd == "capprobe-source-transition":
+        doc = capprobe_source_transition(a.from_sha, a.pyref_log)
         (ROOT / REBIND_REL).write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
         print(ROOT / REBIND_REL)
     elif a.cmd == "capprobe-summary":

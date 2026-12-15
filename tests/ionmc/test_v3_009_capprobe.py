@@ -229,10 +229,6 @@ def test_a7_freeze_constants_are_pinned_and_bind_at_head() -> None:
         D.A7_FROZEN_INPUTS_SHA256
         == "773a0554a4543426d79713b460c0efff15c770b332d6a630c28b38affe0c02a5"
     )
-    assert (
-        D.A7_FROZEN_REBIND_SHA256
-        == "dd2cb031570316d716eb653d80ff512726f635489e7a10a62e93831dbf09fe9e"
-    )
     path = D.ROOT / D.CAPPROBE_SUMMARY_REL
     assert hashlib.sha256(path.read_bytes()).hexdigest() == D.A7_FROZEN_PROBE_SHA256
     doc = json.loads(path.read_text())
@@ -242,32 +238,67 @@ def test_a7_freeze_constants_are_pinned_and_bind_at_head() -> None:
     )
     assert doc["src_ionmc_tree"] == D.A7_FROZEN_SRC_TREE
     rpath = D.ROOT / D.REBIND_REL
+    # the committed record is pinned by the (orchestrator re-entered) driver constant; the six
+    # legacy schema-2 links are additionally pinned byte-for-byte (A-8 addendum 1: later links
+    # are schema-3 source transitions)
     assert hashlib.sha256(rpath.read_bytes()).hexdigest() == D.A7_FROZEN_REBIND_SHA256
     chain = json.loads(rpath.read_text())["chain"]
-    assert len(chain) == 6
-    assert all(chain[i]["evidence_units"]["added"] == [] for i in (1, 2, 3, 4, 5))
-    assert chain[5]["evidence_units"]["added_entries"] == 0 and chain[5]["schema"] == 2
-    assert chain[5]["from_sha"] == "7313726e"  # the sealed campaign-2 evidence SHA
-    assert chain[5]["to_seed_maps_sha256"] == D.CANONICAL_SEED_MAPS_SHA256
-    assert chain[0]["from_inputs_digest"] == doc["inputs_digest"]
-    assert chain[-1]["to_inputs_digest"] == D.A7_FROZEN_INPUTS_SHA256
-    if "to_physics_digest" not in chain[-1]:
-        pytest.skip(
-            "the committed re-binding record predates round 2 (no to_physics_digest): the "
-            "orchestrator regenerates it and re-enters the freeze constants"
-        )
-    assert chain[-1]["to_physics_digest"] == D.physics_inputs_digest()
-    assert all(link["core_physics_digest"] == D.core_physics_digest() for link in chain)
-    assert D.driver_inputs_digest() == D.A7_FROZEN_INPUTS_SHA256
+    legacy = chain[:6]
+    assert (
+        hashlib.sha256(json.dumps(legacy, sort_keys=True).encode()).hexdigest()
+        == "de479d1a51cae825423d3bf891d65b8156df595c7886bc39a8e8fd22c9dfa862"
+    )
+    assert all(ln.get("kind") != "source-transition" for ln in legacy)
+    assert all(ln["schema"] == 3 and ln["kind"] == "source-transition" for ln in chain[6:])
+    assert all(legacy[i]["evidence_units"]["added"] == [] for i in (1, 2, 3, 4, 5))
+    assert legacy[5]["evidence_units"]["added_entries"] == 0 and legacy[5]["schema"] == 2
+    assert legacy[5]["from_sha"] == "7313726e"  # the sealed campaign-2 evidence SHA
+    assert legacy[5]["to_seed_maps_sha256"] == D.CANONICAL_SEED_MAPS_SHA256
+    assert legacy[0]["from_inputs_digest"] == doc["inputs_digest"]
+    assert legacy[-1]["to_inputs_digest"] == D.A7_FROZEN_INPUTS_SHA256
+    frozen_core = "ab74985cd506c97d6e93ef98537a274a194a5d0fd6e1a1c7d3db169268ba80e5"
+    assert all(ln["core_physics_digest"] == frozen_core for ln in legacy)
+    trans = chain[6:]
+    last_tree = trans[-1]["to_src_ionmc_tree"] if trans else D.A7_FROZEN_SRC_TREE
     try:
         cmd = ["git", "rev-parse", "HEAD:src/ionmc"]
         tree = subprocess.run(cmd, cwd=D.ROOT, capture_output=True, text=True, check=True)
         tree = tree.stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         pytest.skip("git HEAD:src/ionmc unavailable")
-    if tree != D.A7_FROZEN_SRC_TREE:
-        pytest.skip("src/ionmc differs from the frozen tree (a new probe is required)")
-    D.require_a7_probe_binding("check", 6)
+    if tree != last_tree:  # (before any digest assert: green at the code commit)
+        pytest.skip(
+            "source transition pending: capprobe-source-transition at this clean commit "
+            "(A-8 addendum 1)"
+        )
+    if "to_physics_digest" not in chain[-1]:
+        pytest.skip(
+            "the committed re-binding record predates round 2 (no to_physics_digest): the "
+            "orchestrator regenerates it and re-enters the freeze constants"
+        )
+    assert chain[-1]["to_physics_digest"] == D.physics_inputs_digest()
+    assert chain[-1]["to_inputs_digest"] == D.driver_inputs_digest()
+    if not trans:
+        assert all(link["core_physics_digest"] == D.core_physics_digest() for link in chain)
+        assert D.driver_inputs_digest() == D.A7_FROZEN_INPUTS_SHA256
+        assert tree == D.A7_FROZEN_SRC_TREE
+        D.require_a7_probe_binding("check", 6)
+        return
+    # the schema-3 continuity walk: from_* == the previous to_*, the core digest in force
+    # before the first transition is the frozen one, the last link ends at HEAD
+    prev = legacy[-1]
+    in_force, in_tree = frozen_core, D.A7_FROZEN_SRC_TREE
+    for link in trans:
+        assert link["from_inputs_digest"] == prev["to_inputs_digest"]
+        assert link["from_physics_digest"] == prev["to_physics_digest"]
+        assert link["from_core_physics_digest"] == in_force
+        assert link["from_src_ionmc_tree"] == in_tree
+        assert link["core_physics_digest"] == link["to_core_physics_digest"]
+        assert link["pyref"]["exit_code"] == 0 and link["pyref"]["log_commit"] == link["to_sha"]
+        prev, in_force, in_tree = link, link["to_core_physics_digest"], link["to_src_ionmc_tree"]
+    assert prev["to_core_physics_digest"] == D.core_physics_digest()
+    assert prev["to_src_ionmc_tree"] == tree
+    D._require_rebind_chain("check", doc["inputs_digest"], D.driver_inputs_digest(), None)
 
 
 @pytest.mark.parametrize("argv", [["capprobe", "--case", "1", "--cap", "6", "--shard", "0"],
@@ -1669,3 +1700,225 @@ def test_capprobe_is_refused_once_a7_is_frozen(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(D, "A7_FROZEN_REBIND_SHA256", "0" * 64)
     with pytest.raises(SystemExit, match="A-7 is already frozen"):
         D.capprobe_summary()
+
+
+# ---- A-8 addendum 1: the schema-3 source-transition link --------------------------------------
+class _Transition:
+    """HEAD = 'c' * 40 with src/ionmc tree 1..1 (the chain's last link ended at 'a' * 40, tree
+    0..0); the old driver (loaded from 'a' * 40) is the current one: nothing but the tree moved."""
+
+    def __init__(self, tmp: Path, mp: pytest.MonkeyPatch) -> None:
+        import json
+
+        self.mp, self.tmp = mp, tmp
+        self.text = D.Path(D.__file__).read_text(encoding="utf-8")
+        mp.setattr(D, "_driver_source_at", lambda sha: self.text)
+        mp.setattr(D, "git_src_tree", lambda: "0" * 40)
+        mp.setattr(D, "A7_FROZEN_SRC_TREE", "0" * 40)
+        self.d0, self.p0, self.c0 = (D.driver_inputs_digest(), D.physics_inputs_digest(),
+                                     D.core_physics_digest())  # fmt: skip
+        mp.setattr(D, "A7_FROZEN_INPUTS_SHA256", self.d0)
+        mp.setattr(D, "git_src_tree", lambda: "1" * 40)
+        mp.setattr(D, "git_state", lambda: ("c" * 40, False))
+        mp.setattr(D, "_src_tree_at", lambda sha: "0" * 40)
+        maps = D.CANONICAL_SEED_MAPS_SHA256
+        link = {"from_sha": "7313726e", "to_sha": "a" * 40, "schema": 2,
+                "from_inputs_digest": "9" * 64, "to_inputs_digest": self.d0,
+                "from_physics_digest": "8" * 64, "to_physics_digest": self.p0,
+                "core_physics_digest": self.c0, "to_seed_maps_sha256": maps,
+                "from_seed_maps_sha256": maps,
+                "evidence_units": {"added": [], "added_entries": 0}}  # fmt: skip
+        self.rec = tmp / "rebinding.json"
+        self.rec.write_text(json.dumps({
+            "schema": 2, "kind": "a7-rebinding-chain", "chain": [link],
+            "verified_links": [{"index": 0, "from_sha": "7313726e", "to_sha": "a" * 40,
+                                "to_seed_maps_sha256": maps}]}))  # fmt: skip
+        self.log = self.make_log()
+
+    def make_log(self, name: str = "20261215T000000Z-pyref", **kw: object) -> Path:
+        import json
+
+        meta = {"commit": "c" * 40, "git_status": "", "exit_code": 0, **kw}
+        d = self.tmp / name
+        d.mkdir(exist_ok=True)
+        (d / "meta.json").write_text(json.dumps(meta))
+        (d / "log.txt").write_text(".....\n19 passed, 2 skipped in 3.2s\n")
+        (d / "command.txt").write_text(
+            "env .venv/bin/python -m pytest " + D.PYREF_PIN_TEST + " -q\n"
+        )
+        return d
+
+    def write(self) -> dict:
+        doc: dict = D.capprobe_source_transition("a" * 40, self.log, self.rec)
+        return doc
+
+
+def test_source_transition_link_fields_and_the_chain_validator(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hashlib
+    import json
+
+    w = _Transition(tmp_path, monkeypatch)
+    doc = w.write()
+    link = doc["chain"][-1]
+    assert (link["schema"], link["kind"]) == (3, "source-transition")
+    assert (link["from_sha"], link["to_sha"]) == ("a" * 40, "c" * 40)
+    assert (link["from_src_ionmc_tree"], link["to_src_ionmc_tree"]) == ("0" * 40, "1" * 40)
+    assert link["from_core_physics_digest"] == w.c0 != link["to_core_physics_digest"]
+    assert link["to_core_physics_digest"] == D.core_physics_digest()
+    assert link["core_physics_digest"] == link["to_core_physics_digest"]
+    assert (link["from_physics_digest"], link["from_inputs_digest"]) == (w.p0, w.d0)
+    assert link["to_physics_digest"] == D.physics_inputs_digest() != w.p0
+    assert link["to_inputs_digest"] == D.driver_inputs_digest() != w.d0
+    assert link["evidence_units"] == {"added": [], "added_entries": 0}
+    assert link["to_seed_maps_sha256"] == D.CANONICAL_SEED_MAPS_SHA256
+    py = link["pyref"]
+    assert py == {
+        "log_dir": "20261215T000000Z-pyref", "log_commit": "c" * 40, "exit_code": 0,
+        "summary_line": "19 passed, 2 skipped in 3.2s",
+        "pin_file_sha256": hashlib.sha256((D.ROOT / D.PYREF_PIN_REL).read_bytes()).hexdigest(),
+        "snapshot_sha256": hashlib.sha256((D.ROOT / D.PYREF_SNAPSHOT_REL).read_bytes()).hexdigest(),
+    }  # fmt: skip
+    assert len(doc["chain"]) == 2 and len(doc["verified_links"]) == 2
+    assert doc["verified_links"][1]["index"] == 1 and doc["chain"][0]["schema"] == 2
+    assert not json.loads(w.rec.read_text())["chain"][1:]  # the function returns, the CLI writes
+    # the chain validator accepts it (and a "0 failed" log)
+    w.rec.write_text(json.dumps(doc))
+    monkeypatch.setattr(
+        D, "A7_FROZEN_REBIND_SHA256", hashlib.sha256(w.rec.read_bytes()).hexdigest()
+    )
+    now = D.driver_inputs_digest()
+    D._require_rebind_chain("check", "9" * 64, now, w.rec)
+    # (the run-time gate keeps refusing a changed src tree)
+    with pytest.raises(SystemExit, match="src/ionmc"):
+        D.require_a7_src_tree("shard")
+
+    def put(mut: object) -> None:
+        d = json.loads(json.dumps(doc))
+        mut(d["chain"])  # type: ignore[operator]
+        d["verified_links"] = _rec_doc(d["chain"])["verified_links"]
+        w.rec.write_text(json.dumps(d))
+        monkeypatch.setattr(
+            D, "A7_FROZEN_REBIND_SHA256", hashlib.sha256(w.rec.read_bytes()).hexdigest()
+        )
+
+    def refuses(mut: object, match: str) -> None:
+        put(mut)
+        with pytest.raises(SystemExit, match=match):
+            D._require_rebind_chain("check", "9" * 64, now, w.rec)
+
+    refuses(lambda c: c[1].update(to_core_physics_digest="z" * 64), "not its to-value")
+    refuses(
+        lambda c: c[1].update(to_core_physics_digest="z" * 64, core_physics_digest="z" * 64),
+        "differs from the last",
+    )
+    refuses(lambda c: c[1].update(core_physics_digest="z" * 64), "not its to-value")
+    refuses(lambda c: c[1].update(from_core_physics_digest="z" * 64), "does not chain")
+    refuses(lambda c: c[1].update(from_src_ionmc_tree="z" * 40), "does not chain")
+    refuses(lambda c: c[1].update(to_src_ionmc_tree="z" * 40), "differs from the last")
+    refuses(lambda c: c[1]["pyref"].update(exit_code=1), "PY-REF record")
+    refuses(lambda c: c[1]["pyref"].update(log_commit="d" * 40), "PY-REF record")
+    refuses(lambda c: c[1].update(evidence_units={"added": ["case1"], "added_entries": 0}),
+            "evidence units are not unchanged")  # fmt: skip
+    refuses(lambda c: c[1].pop("pyref"), "required field is missing")
+    refuses(lambda c: c[1].update(schema=2), "kind / schema")
+    refuses(lambda c: c[1].update(to_physics_digest="z" * 64), "physics input differs")
+    refuses(lambda c: c.append({**c[0], "from_inputs_digest": c[1]["to_inputs_digest"]}),
+            "follows one|not continuous|does not end")  # fmt: skip
+    refuses(lambda c: c.reverse(), "does not start|starts the chain")
+    refuses(lambda c: c[0].update(core_physics_digest="y" * 64), "does not chain")
+    with monkeypatch.context() as m:  # HEAD moved on without a link
+        m.setattr(D, "git_src_tree", lambda: "2" * 40)
+        put(lambda c: None)
+        with pytest.raises(SystemExit, match="differs|does not end"):
+            D._require_rebind_chain("check", "9" * 64, D.driver_inputs_digest(), w.rec)
+    # a schema-2 re-binding is no longer accepted once a transition is recorded
+    w.rec.write_text(json.dumps(doc))
+    with pytest.raises(SystemExit, match="source-transition link"):
+        D.capprobe_rebind("a" * 40, w.rec)
+
+
+def test_source_transition_second_link_chains_from_the_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    w = _Transition(tmp_path, monkeypatch)
+    doc = w.write()
+    w.rec.write_text(json.dumps(doc))
+    first = doc["chain"][1]
+    monkeypatch.setattr(D, "git_state", lambda: ("e" * 40, False))
+    monkeypatch.setattr(D, "git_src_tree", lambda: "2" * 40)
+    monkeypatch.setattr(D, "_src_tree_at", lambda sha: "1" * 40)
+    # the 'old' driver is read at the first link's to-SHA; its digests at tree 1..1 are the link's
+    log2 = w.make_log("20261215T010000Z-pyref2", commit="e" * 40)
+    doc2 = D.capprobe_source_transition("c" * 40, log2, w.rec)
+    second = doc2["chain"][2]
+    assert second["from_src_ionmc_tree"] == "1" * 40 == first["to_src_ionmc_tree"]
+    assert second["to_src_ionmc_tree"] == "2" * 40
+    assert second["from_core_physics_digest"] == first["to_core_physics_digest"]
+    assert second["from_inputs_digest"] == first["to_inputs_digest"]
+    assert second["from_physics_digest"] == first["to_physics_digest"]
+    assert [v["index"] for v in doc2["verified_links"]] == [0, 1, 2]
+    assert doc2["chain"][:2] == doc["chain"]
+
+
+def test_source_transition_refuses(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import json
+
+    w = _Transition(tmp_path, monkeypatch)
+    before = w.rec.read_bytes()
+
+    def refused(match: str, log: Path | None = None, from_sha: str = "a" * 40) -> None:
+        with pytest.raises(SystemExit, match=match):
+            D.capprobe_source_transition(from_sha, log or w.log, w.rec)
+
+    with monkeypatch.context() as m:  # a dirty tree
+        m.setattr(D, "git_state", lambda: ("c" * 40, True))
+        refused("dirty")
+    refused("lacks meta.json", tmp_path / "nonexistent")
+    refused("not run at HEAD", w.make_log("l1", commit="d" * 40))
+    refused("dirty tree", w.make_log("l2", git_status=" M src/x.py\n"))
+    refused("exit code", w.make_log("l3", exit_code=1))
+    refused("exit code", w.make_log("l3b", exit_code=None))
+    for name, text, match in (
+        ("l4", ".....\n", "no passed test"),
+        ("l5", "3 failed, 16 passed in 1s\n", "reports a failure"),
+        ("l6", "19 passed, 1 failed in 1s\n", "reports a failure"),
+        ("l7", "19 passed, 1 error in 1s\n", "no clean pytest summary"),
+    ):
+        d = w.make_log(name)
+        (d / "log.txt").write_text(text)
+        refused(match, d)
+    d = w.make_log("l8")
+    (d / "command.txt").write_text("env .venv/bin/python -m pytest tests/ionmc -q\n")
+    refused("not a run of", d)
+    refused("not the chain's current to_sha", from_sha="b" * 40)
+    with monkeypatch.context() as m:  # the from-SHA's tree is not the frozen one
+        m.setattr(D, "_src_tree_at", lambda sha: "9" * 40)
+        refused("src/ionmc tree is not")
+    with monkeypatch.context() as m:  # the chain's last digests are not the from-SHA's
+        m.setattr(D, "A7_FROZEN_SRC_TREE", "0" * 40)
+        d = json.loads(w.rec.read_text())
+        d["chain"][0]["to_physics_digest"] = "7" * 64
+        w.rec.write_text(json.dumps(d))
+        refused("does not reproduce")
+        w.rec.write_bytes(before)
+    with monkeypatch.context() as m:  # a core input other than the tree changed
+        m.setattr(D, "EVIDENCE_TABLE_ID", "f" * 64)
+        refused("other than the src/ionmc tree")
+    orig = D.shard_plan
+    with monkeypatch.context() as m:  # an evidence unit's seed (hence a blind seed) changed
+        m.setattr(D, "shard_plan", lambda: [
+            {**p, "seed": p["seed"] + 1} if p["unit"] == "case16" and p["shard"] == 0 else p
+            for p in orig()])  # fmt: skip
+        refused("units / seeds differ")
+    with monkeypatch.context() as m:  # an evidence unit's physics changed
+        m.setattr(D, "shard_plan", lambda: [
+            {**p, "n": p["n"] + 50} if p["unit"] == "case1" else p for p in orig()])  # fmt: skip
+        refused("other than the src/ionmc tree")
+    with monkeypatch.context() as m:  # a unit removed
+        m.setattr(D, "shard_plan", lambda: [p for p in orig() if p["unit"] != "case16"])
+        refused("other than the src/ionmc tree")
+    assert w.rec.read_bytes() == before  # nothing is written on a refusal
