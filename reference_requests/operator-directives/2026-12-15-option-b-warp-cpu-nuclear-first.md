@@ -35,8 +35,7 @@ deferred) that lies outside the intervention categories 1-5 and is recorded as N
 permissions (revise sequencing by reviewed amendments; reuse V3-005B architecture; choose the implementation strategy
 autonomously) and retained constraints (resource and concurrency restrictions; all requirements, tolerances and gates). The
 autonomous system does not adopt (ii) because it was said; it adopts the same sequencing by its own documented decision
-(next paragraph). Had the autonomous analysis disagreed with the steering, a category-5 (ambiguous boundary) request would
-have been filed before acting. No experiment-boundary amendment is needed: the reply changes no constraint of EXPERIMENT.md
+(next paragraph). Had the autonomous analysis disagreed with the steering, the steering would have been disregarded and the autonomous decision recorded with its grounds; nonconforming steering is not an experiment constraint, so no intervention category applies to such a disagreement, and only a formal version-controlled amendment of the experiment boundary (EXPERIMENT.md) could change that. No such amendment exists. [round 4, review REVIEW-cbcfd58e] No experiment-boundary amendment is needed: the reply changes no constraint of EXPERIMENT.md
 and relaxes no scientific requirement, tolerance or gate.
 
 **Autonomous sequencing decision (2026-12-15).** The python ion + nuclear reference runs at about 1.0-1.7 hist/s (sandbox
