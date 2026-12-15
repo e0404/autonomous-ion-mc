@@ -41,7 +41,9 @@ unit makes its row unable to PASS (no comparison is computed with that control).
 campaign-2 comparison the gate requires the exact 37-entry ``topas-c2/index.json`` map, the verified
 per-run records, the passed PA smoke, and byte identity between the committed ``topas-c2/`` tree and
 its regeneration from the signed runs (``v3009_topas_records.build_records_c2``: every ``bind_run``
-invariant); ``topas_c2_regeneration`` records the file count and digest.
+invariant); ``topas_c2_regeneration`` records the file count and digest.  The reused campaign-1
+``topas/`` records are authenticated the same way (``c1_regenerate`` from the 52 signed runs of
+``topas-evidence-runs.txt``; ``topas_c1_regeneration``).
 """
 
 from __future__ import annotations
@@ -291,7 +293,12 @@ def _verify_reference_record() -> Any:
 # Regeneration context of the campaign-2 gate: ``cache`` is the reference-run cache holding the
 # materialized signed runs (CLI ``--cache``); ``git`` / ``trust`` None = the records module's defaults
 # (git of the repository, trust pinned at HEAD); tests inject a fake git and a throwaway trust.
-C2_REGEN: dict[str, Any] = {"cache": ROOT / ".ionmc-cache/reference-runs", "git": None, "trust": None}
+# ``git_c1`` is the git of the campaign-1 regeneration (None = ``git``; a test whose campaign-2 fake
+# git rewrites the seal manifest at the code SHA needs a separate one).
+C2_REGEN: dict[str, Any] = {"cache": ROOT / ".ionmc-cache/reference-runs", "git": None,
+                            "git_c1": None, "trust": None}  # fmt: skip
+C1_RUNS_FILE = "topas-evidence-runs.txt"  # the committed list of the 52 signed campaign-1 runs
+C1_EXEMPT = "filter-consistency.json"  # the records module's pfilt record (check_records exempts it)
 
 
 def _records() -> Any:
@@ -337,6 +344,45 @@ def c2_regeneration_info(results: Path) -> dict[str, Any]:
     top = results / "topas-c2"
     pairs = sorted([p.relative_to(top).as_posix(), sha(p.read_bytes())]
                    for p in top.rglob("*") if p.is_file())  # fmt: skip
+    return {"regenerated": True, "n_files": len(pairs), "sha256_of_all": _digest(pairs)}
+
+
+def c1_regenerate(results: Path) -> None:
+    """Authenticate the REUSED campaign-1 ``topas/`` records of a campaign-2 command (review
+    REVIEW-17c6137c) by REGENERATION from the 52 signed runs of the committed
+    ``topas-evidence-runs.txt`` (``v3009_topas_records.build_records``, campaign 1, every
+    ``bind_run`` invariant).  ``topas/index.json`` must list exactly those runs and the committed
+    files must be byte-identical to the regenerated ones, with no extra file (the records module's
+    ``filter-consistency.json`` is the one exemption)."""
+    rec = _records()
+    top = results / "topas"
+    try:
+        runs = rec.parse_runs((results / C1_RUNS_FILE).read_text())
+        index = loads((top / "index.json").read_text())
+        listed = sorted((e["case"], e["part"], e["run_id"]) for e in index["runs"])
+        if listed != sorted(runs):
+            raise GradeError(f"topas/index.json does not list exactly the runs of {C1_RUNS_FILE}")
+        git = C2_REGEN.get("git_c1") or C2_REGEN["git"]
+        records = rec.build_records(runs, Path(C2_REGEN["cache"]), root=ROOT, git=git,
+                                    trust=C2_REGEN["trust"], campaign=1)  # fmt: skip
+        bad = rec.check_records(records, top)
+        have = {p.relative_to(top).as_posix() for p in top.rglob("*") if p.is_file()}
+        bad += [f"extra: {r}" for r in sorted(have - set(records) - {C1_EXEMPT})
+                if f"extra: {r}" not in bad]  # fmt: skip
+    except GradeError:
+        raise
+    except (ValueError, KeyError, TypeError, OSError) as exc:  # RecordsError, TopasIoError, ...
+        raise GradeError(f"topas (campaign 1) does not regenerate from the signed runs: {exc}") from exc
+    if bad:
+        raise GradeError("topas (campaign 1) does not regenerate from the signed runs: "
+                         + "; ".join(bad[:5]))  # fmt: skip
+
+
+def c1_regeneration_info(results: Path) -> dict[str, Any]:
+    """As ``c2_regeneration_info`` for ``topas/`` (after ``c1_regenerate`` passed)."""
+    top = results / "topas"
+    pairs = sorted([p.relative_to(top).as_posix(), sha(p.read_bytes())]
+                   for p in top.rglob("*") if p.is_file() and p.name != C1_EXEMPT)  # fmt: skip
     return {"regenerated": True, "n_files": len(pairs), "sha256_of_all": _digest(pairs)}
 
 
@@ -1063,6 +1109,7 @@ def controls_c2(results: Path, note: dict[str, Any]) -> tuple[dict[str, Any], di
     unit gives ``invalid`` and no comparison; a missing report-only THIN-PV reference is recorded
     as not available (the control then cannot discriminate)."""
     sv = verify_summaries(results, [f"summary-{n}.json" for n in sorted(CONTROLS)], note)
+    c1_regenerate(results)  # the controls read the campaign-1 records of topas/
     units = {n: sv["summaries"][f"summary-{n}.json"] for n in sorted(CONTROLS)}
     valid = {n: unit_status(s, n)["within_bounds"] is not False for n, s in units.items()}
     tv = verify_topas(results, sorted({c for _r, c in CONTROLS.values()}), note)
@@ -1122,6 +1169,7 @@ def grade_c2(results: Path, which: str, note: dict[str, Any],
     sv = verify_summaries(results, [f"summary-case{c}.json" for c in cases], note)
     sm = {c: sv["summaries"][f"summary-case{c}.json"] for c in cases}
     st = {c: unit_status(s, f"case{c}") for c, s in sm.items()}  # BEFORE any comparison
+    c1_regenerate(results)  # every campaign-2 command reads campaign-1 records (cases / controls)
     tv = verify_topas(results, cases, note)
     index, gate = c2_gate(results, note)
     ro, rod = load_report_only(results, THIN_CASES, note, index) if which == "main" else ({}, {})
@@ -1131,6 +1179,7 @@ def grade_c2(results: Path, which: str, note: dict[str, Any],
     units = {f"case{c}": s for c, s in sm.items()}
     digests = {**sv["digests"], **tv["digests"], **gate, **rod}
     regen = c2_regeneration_info(results)
+    regen1 = c1_regeneration_info(results)
     if which == "main":
         ctl, cdig, cunits = controls_c2(results, note)
         digests.update(cdig)
@@ -1143,6 +1192,7 @@ def grade_c2(results: Path, which: str, note: dict[str, Any],
     invalid = sorted(k for k, v in ctl.items() if v.get("invalid"))
     rec: dict[str, Any] = {"schema": SCHEMA_C2, "campaign": 2, "seal": note, "set": which,
                            "input_digests": digests, "topas_c2_regeneration": regen,
+                           "topas_c1_regeneration": regen1,
                            "cases": {str(c): g for c, g in graded.items()},
                            "controls": ctl, **aggregate(graded, ctl_ok, nonfail, c2=True,
                                                         invalid_controls=invalid),

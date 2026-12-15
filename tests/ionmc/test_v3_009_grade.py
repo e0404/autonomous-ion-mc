@@ -8,6 +8,7 @@ import hashlib
 import importlib.util
 import json
 import math
+import shutil
 import sys
 from pathlib import Path
 from typing import Any
@@ -169,6 +170,7 @@ def _trust(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> N
     else:
         monkeypatch.setattr(G, "c2_trust", lambda: TRUST)
         monkeypatch.setattr(G, "c2_regenerate", lambda results, index: None)
+        monkeypatch.setattr(G, "c1_regenerate", lambda results: None)
 
 
 def c2_run_id(case: int, part: int) -> str:
@@ -281,6 +283,9 @@ def write_tree(root: Path, mutate: Any = None, c2: bool = False,
     man: dict[str, Any] = {"digests": digests}
     if c2 and real is not None:  # topas-c2/ is the records module's regeneration of the real cache
         SY.REC.write_records(real[1], res / "topas-c2")
+        shutil.rmtree(res / "topas")  # topas/ is the records module's campaign-1 regeneration
+        shutil.copytree(real[0] / C1_DIR, res / "topas")
+        shutil.copy(real[0] / C1_RUNS, res / G.C1_RUNS_FILE)
         (res / G.C2_MANIFEST).write_bytes(SY.FROZEN_C2)
         man |= {"seal_sha": SY.NOTE2["sealing_head_sha"], "evidence_sha": SY.NOTE2["evidence_sha"]}
     elif c2:
@@ -1637,9 +1642,25 @@ def c2_full_runs(cache: Path) -> list[tuple[int, int, str]]:
     return runs
 
 
+C1_DIR, C1_RUNS = "_c1-topas", "_c1-runs.txt"
+
+
+def c1_full_runs(cache: Path) -> list[tuple[int, int, str]]:
+    """The 52 signed synthetic campaign-1 runs (13 cases x 4 parts; THIN cases 11-13)."""
+    return [
+        (c, p, SY.make_run(cache, c, p, z_p=G.Z_P[G.CASES[c][0]], thin=c in G.THIN_CASES))
+        for c in sorted(G.CASES)
+        for p in range(4)
+    ]
+
+
 @pytest.fixture(scope="module")
 def real_c2(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, dict[str, str]]:
     cache = tmp_path_factory.mktemp("c2cache")
+    runs1 = c1_full_runs(cache)  # the signed campaign-1 runs and their records (topas/)
+    recs1 = SY.REC.build_records(runs1, cache, root=ROOT, git=SY.FakeGit().git(), trust=SY.TRUST)
+    SY.REC.write_records(recs1, cache / C1_DIR)
+    (cache / C1_RUNS).write_text("".join(f"{c} {p} {r}\n" for c, p, r in runs1))
     recs = SY.REC.build_records_c2(c2_full_runs(cache), cache, root=ROOT,
                                    git=SY.FakeGit(c2=True).git(), trust=SY.TRUST)  # fmt: skip
     return cache, recs
@@ -1649,6 +1670,7 @@ def real_c2(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, dict[str, s
 def regen_ctx(monkeypatch: pytest.MonkeyPatch, real_c2: tuple[Path, dict[str, str]]) -> Any:
     monkeypatch.setitem(G.C2_REGEN, "cache", real_c2[0])
     monkeypatch.setitem(G.C2_REGEN, "git", SY.FakeGit(c2=True).git())
+    monkeypatch.setitem(G.C2_REGEN, "git_c1", SY.FakeGit().git())
     monkeypatch.setitem(G.C2_REGEN, "trust", SY.TRUST)
     return real_c2
 
@@ -1691,9 +1713,14 @@ def test_c2_regen_full_chain_records_the_regeneration(
     recs = regen_ctx[1]
     pairs = sorted([p, G.sha(t.encode())] for p, t in recs.items())
     want = {"regenerated": True, "n_files": len(recs), "sha256_of_all": G._digest(pairs)}
+    c1 = regen_ctx[0] / C1_DIR
+    pairs1 = sorted([p.relative_to(c1).as_posix(), G.sha(p.read_bytes())]
+                    for p in c1.rglob("*") if p.is_file())  # fmt: skip
+    want1 = {"regenerated": True, "n_files": 52 + 2 + 13, "sha256_of_all": G._digest(pairs1)}
     assert len(recs) == 37 + 6 + 3 + 3  # runs, case + report-only records, smoke, index, summary
     for rec in (main, held, blind):
         assert rec["topas_c2_regeneration"] == want
+        assert rec["topas_c1_regeneration"] == want1
         assert str(tmp_path) not in json.dumps(rec["topas_c2_regeneration"])
 
 
@@ -1709,6 +1736,60 @@ def test_c2_regen_edited_point_value_is_rejected(
         with pytest.raises(G.GradeError, match=match):
             G.controls_c2(res, SY.NOTE2)
         assert not (out / "main-c2.json").exists()
+
+
+def test_c2_regen_edited_campaign1_point_value_is_rejected(
+    tmp_path: Path, regen_ctx: tuple[Path, dict[str, str]]
+) -> None:
+    for case in (5, 11):
+        rel = f"topas/case-{case}.json"
+        res, out = _regen_tree(tmp_path / str(case), regen_ctx)
+        _redump(res, rel, lambda d: _bump_first_float(d["point"]))  # run ids intact
+        match = r"topas \(campaign 1\) does not regenerate.*differs: " + rel[6:]
+        with pytest.raises(G.GradeError, match=match):
+            G.run_main(res, out, 2, SY.NOTE2)
+        with pytest.raises(G.GradeError, match=match):
+            G.controls_c2(res, SY.NOTE2)
+        with pytest.raises(G.GradeError, match=match):
+            G.grade_c2(res, "blind", SY.NOTE2, {"controls": {}})
+        assert not (out / "main-c2.json").exists()
+
+
+def test_c2_regen_campaign1_index_must_match_runs_file(
+    tmp_path: Path, regen_ctx: tuple[Path, dict[str, str]]
+) -> None:
+    def edit(res: Path, fn: Any) -> None:
+        _redump(res, "topas/index.json", fn)
+
+    def swap(d: dict[str, Any]) -> None:  # a valid run id moved between two parts
+        a, b = d["runs"][0], d["runs"][1]
+        a["run_id"], b["run_id"] = b["run_id"], a["run_id"]
+
+    def drop(d: dict[str, Any]) -> None:
+        del d["runs"][5]
+
+    def foreign(d: dict[str, Any]) -> None:
+        d["runs"][2]["run_id"] = "REF-foreign-00000000"
+
+    for i, fn in enumerate((swap, drop, foreign)):
+        res, out = _regen_tree(tmp_path / str(i), regen_ctx)
+        edit(res, fn)
+        with pytest.raises(G.GradeError, match=r"topas/index.json does not list exactly"):
+            G.c1_regenerate(res)
+        with pytest.raises(G.GradeError, match="does not list exactly"):
+            G.run_main(res, out, 2, SY.NOTE2)
+        assert not (out / "main-c2.json").exists()
+    res, out = _regen_tree(tmp_path / "runs-file", regen_ctx)  # the runs file edited instead
+    f = res / G.C1_RUNS_FILE
+    f.write_text("".join(f.read_text().splitlines(keepends=True)[:-1]))
+    with pytest.raises(G.GradeError, match="does not list exactly"):
+        G.run_main(res, out, 2, SY.NOTE2)
+    res, out = _regen_tree(tmp_path / "extra", regen_ctx)  # extra files; the pfilt record is exempt
+    (res / "topas/filter-consistency.json").write_text("{}\n")
+    G.c1_regenerate(res)
+    (res / "topas/notes.txt").write_text("x")
+    with pytest.raises(G.GradeError, match=r"campaign 1\) does not regenerate.*extra: notes.txt"):
+        G.c1_regenerate(res)
 
 
 def test_c2_regen_edited_smoke_detail_is_rejected(
