@@ -1543,7 +1543,7 @@ A7_FROZEN_INPUTS_SHA256: str | None = "773a0554a4543426d79713b460c0efff15c770b33
 """``driver_inputs_digest()`` of the probed driver inputs, entered by the dated A-7 freeze note;
 campaign-2 ``shard`` / ``prof1`` refuse unless it is set and equals the digest recomputed now and
 the committed summary's ``inputs_digest``."""
-A7_FROZEN_REBIND_SHA256: str | None = "2256365646536f50da2fae1058c008d00309062193d42b65a453cf8ffe8b1008"
+A7_FROZEN_REBIND_SHA256: str | None = "681869316c2b90e72160b61ebbce16db02c82d183c4c32daa336567975cd0b51"
 """sha256 of the committed ``cap-probe-rebinding.json`` (``REBIND_REL``): set only when the driver
 inputs digest changed after the probe by a dated re-binding transition (decision 0047 (iii), A-7
 re-binding).  Then ``A7_FROZEN_INPUTS_SHA256`` is the digest ending the chain."""
