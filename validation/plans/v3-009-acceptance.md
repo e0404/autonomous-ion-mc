@@ -6,7 +6,7 @@
 
 Markers: **FACT** (read at f2e17beb, file:line), **ENG** (engineering choice), **VERIFY** (verification row; no value
 frozen), **[M]** (quoted from `docs/research/nuclear-physics.md` = R, unverified). Tiers: **CI** (GitHub, small,
-single process), **LV** (logged local exact-SHA validation through the controlled host runner, python only), **REF**
+single process), **LV** (logged local exact-SHA validation through the controlled host runner, python only [2026-12-15, A-8: LV also covers warp-cpu float64 B1 runs; the python-only statements are superseded for warp-cpu float64 on this branch once the B1 rows pass]), **REF**
 (TOPAS through `run_reference_calculation`). No HR row: no CUDA path is involved. Single-process directive:
 `cpu_workers = 1`, `IONMC_SINGLE_PROCESS=1`, thread limits 1. Short names: P8 = `validation/plans/v3-008-acceptance.md`,
 RT = `validation/plans/v3-008/r2-topas-target.md`, DIR = `reference_requests/operator-directives/2026-11-07-topas-validation-target.md`.
@@ -128,6 +128,14 @@ graded once with the blind cases 16–18. Cases 16–18 use `CutForElectron` 0.0
   (non-evidence), 21–32 = campaign-2 units mirroring rows 1–12 with the same k rules, 33 = blind cases 16–18, 34 =
   blind THIN cases 19–21 (k = 10·(i − 1) + shard); rows 14–20 and 35–49 stay reserved; the campaign-1 rows 1–12 stay
   consumed; campaign 2 writes a second ledger file.
+  **[2026-12-15, A-8; prospective, before any B1 run]** further rows assigned (NON-evidence engineering rows):
+  14 = PAR-HIST (the same seed on both backends), 15 = PAR-STAT Python samples, 16 = PAR-STAT warp samples (incl. the
+  `sigma_R x 1.10` power control at k = 90 + attempt), 17 = PERF (both backends; repeat r = 1..3 and the warm-up use
+  k = 10·(i − 1) + 3·(attempt − 1) + r, with r = 0 for the warm-up), 18 = PY-REF and PAR-FN recording runs; for rows
+  14, 15, 16 and 18, k = 10·(i − 1) + attempt (attempt 1..3; the 4th failure is a STOP), with i the PC index (He 150
+  = 1, C 250 = 2, O 300 = 3; PAR-STAT rows 15/16 are used only at C 250, i = 2); row 17 uses i: He 220 = 1, C 400 = 2,
+  O 400 = 3. Rows 19–20 and 35–49 stay reserved for B2/B3 (assigned in their amendments). The earlier "rows 14–20
+  ... stay reserved" statements are superseded for rows 14–18 by this note.
 - Rehearsal window 20905000–20906999 (non-evidence).
 - TOPAS seeds: 20907000 + 100·part + case, part ≤ 19, case ≤ 40 → 20907001–20908940.
 - Collision check (m-verification row 15): `git grep -E '\b209[0-1][0-9]{4}\b'` (excluding npz, uv.lock) has no
@@ -328,6 +336,12 @@ rehearsal (with the gate) → evidence → seal 2 → blind TOPAS runs → S8b.
 - row 13 for the attribution probes and the cap probe (non-evidence);
 - rows 14–20 and 35–49 reserved [corrected 2026-12-08, review REVIEW-cc20d00a: row 34 is assigned to the blind THIN
   cases 19–21].
+- **[2026-12-15, A-8; prospective, before any B1 run]** rows 14–18 are assigned (NON-evidence engineering rows) as in
+  the §C A-8 note above (14 = PAR-HIST, 15/16 = PAR-STAT Python/warp samples at C 250 only, 17 = PERF, 18 = PY-REF and
+  PAR-FN recording runs; PC = He 150 = 1, C 250 = 2, O 300 = 3; PERF i: He 220 = 1, C 400 = 2, O 400 = 3); rows 19–20
+  and 35–49 stay reserved. The previous bullet's "rows 14–20 and 35–49 reserved" is kept as history. No guard test
+  encodes rows 14–20 as reserved (checked at the A-8 commit: `test_plan_section_c_matches_constants` and the seed-family
+  tests pass unchanged, log 20261215T151951Z-a8-seed-guard).
 - The guard test and the §C r-map are updated in the A-7 commit. The campaign-1 ledger stays as is; campaign 2 writes
   `seed-ledger-c2.json`.
 
@@ -456,6 +470,187 @@ the report-only records (11-13) and the blind records (16-21) to the run ids and
 bundle-set digest of item (1) is superseded by the regenerated set: d5757523d8ff5c209b2e99f6b7713f11f3f2d505dc5f968132ecb383eac684a3 (37 bundles, 74 files). Campaign-1 bundles,
 manifest and digest unchanged. Not a clinical claim.
 
+**[2026-12-15, A-8, prospective amendment (operator disposition B and the revised sequencing); after the
+campaign-2 grading (`blind-c2.json`, 8e87a764) and before any Phase-B1 code, parity run or performance run; no
+existing row, tolerance, case, seed or verdict changed; a FAIL stays FAIL]**
+
+(a) **Operator decision.** The operator answered IR-20261215-104439-4BBA08 (response recorded at 366cd8a9,
+`reference_requests/interventions/IR-20261215-104439-4BBA08/response.json`) with Option B. PR #97 stays unmerged.
+Development continues on this branch toward scientific qualification. Every validation result is preserved:
+campaign 1 (seal de0c2a15) and campaign 2 (seal 59d46ffe, grading records e9adb001 / 864eef35 / 8e87a764) stay
+recorded as graded. No row of them is re-graded or reopened. The §F STOP of 2026-12-15 stays recorded. The new
+directives are binding for this branch: Warp CPU acceleration of nuclear transport comes before any further
+validation campaign; backend implementation and numerical-parity qualification are decoupled from scientific
+model qualification; the Python reference stays the correctness baseline; V3-005B architecture may be reused
+without integrating PR #82 or reopening its scientific disposition; GPU acceleration of nuclear transport is
+deferred; the resource and concurrency restrictions stay as they are.
+
+(b) **Sequencing (phases on this branch).**
+- **B1 Backend.** Warp CPU nuclear transport for the decision-0047 ion model (4He/12C/16O primaries with their
+  fragments and the Z = 1 secondaries EM-only, exactly as the Python reference and as sealed in campaign 2, A-7
+  constants). Float64 only, `warp-cpu` only. The decision-0041 proton-primary nuclear model on Warp is NOT part of
+  B1 (it is V3-005B territory, PR #82, not integrated and not reopened); a later amendment may add it after B1
+  passes. **Implementation option (decided here): the event-boundary hybrid.** A Warp CPU float64 kernel transports
+  every particle of an ion + nuclear history (primary, fragments, secondaries) until it ends or reaches an ACCEPTED
+  nuclear candidate; the host then runs the UNCHANGED Python event code (element choice and `sample_ion_event`,
+  through a result-neutral refactor that the reference shares) and queues the children for the next launch round.
+  The full in-kernel port of the event sampler (option A) is deferred to the GPU task. Rationale from the profile
+  (design note `validation/plans/v3-009-b1-design.md`): nuclear sampling is < 1 % of the Python time; the cost is the
+  Python EM step loop of the primary and of every fragment and secondary; the existing Warp ion EM kernel is 55x
+  (12C) to 113x (protons) faster; expected 45-65x. The Python reference stays the baseline, and its outputs must not
+  change (row PY-REF). `warp-cuda` and warp float32 keep refusing nuclear transport. Code from the V3-005B branch
+  (generation queue, `make_nuclear` twins, kernel structure, chunking) may be ported. Every port matches THIS
+  branch's Python reference, not the V3-005B/C/D physics (no hadronic elastic, no secondary-proton interactions
+  unless the Python reference gains them by its own amendment). No PR #82 record counts as evidence here. The
+  scientific disposition of V3-005B/C/D is not reopened.
+- **B2 Scientific investigation** of the campaign-2 TOPAS discrepancies, following the follow-up outline
+  (hypotheses H1-H5, diagnostics D1-D5, rules R1-R4; section (g) below). B2 runs on the Python reference, or on
+  warp-cpu only after B1 PASS. Every model change gets its own dated amendment (A-9, A-10, ...), with criteria, fresh
+  blind cases, seeds and controls frozen before any blind sample is produced. The fresh blind cases (He 200, C 350,
+  O 350 MeV/u depth cases, plus the THIN cases chosen in that amendment) are sealed before any TOPAS bundle for them
+  is generated.
+- **B3 Campaign 3** may start only when B1 has PASSED at the model that campaign 3 will use (re-qualified after
+  any B2 change, rule (d)) AND every B2 amendment is frozen and reviewed. Campaign 3 grades only rows defined
+  prospectively in the B2/B3 amendments, once, at the fresh cases. Every campaign-1 and campaign-2 FAIL stays a
+  gating FAIL. If a new row passes, the old FAIL is retained and documented as superseded for the corrected
+  model. If it fails, both stand. In either case the integration decision with retained FAILs goes back to the
+  operator (precedent V3-008 row I3).
+- **Parallelism.** Allowed in parallel: B1 code and CI-tier tests, and B2 literature, source acquisition and
+  table-only diagnostics (D1, D3, D4: seconds, not host jobs). Never in parallel: any two host jobs (one heavy job
+  at a time, `cpu_workers = 1`, `IONMC_SINGLE_PROCESS=1`, native thread limits 1; a Warp CPU launch counts as
+  that one job and runs in the controlling process); any edit while a Codex review is in flight; any TOPAS run
+  before the campaign-3 seal. B3 starts only after B1 and B2 close.
+
+| Phase | Deliverable | Gate | Artifacts | Graded by | Allowed parallelism |
+|---|---|---|---|---|---|
+| A-8 | This amendment, §C rows 14-18, 0047 and ledger notes, design note | Codex review of the A-8 commit | plan, decisions, seed guard, design note | Codex (process) | none (records only) |
+| B1.0 | PY-REF pin commit (the pinned ion + nuclear Python digest, generated at a tree whose `src/ionmc` equals the A-8 commit's); result-neutral refactor of the event code | review before code | `src`, tests, pin file | Codex | B2 literature/acquisition |
+| B1.1 | Warp-cpu f64 ion nuclear kernels and round driver; CI subsets of PAR-FN, PAR-HIST (K = 8), CAP-B1 (pre-PASS cells); cold-cache compile time measured and reported | CI green; CI budget (a row moves to LV when over budget, §D rule) | src, tests | CI + Codex per commit | B2 table-only diagnostics D1/D3/D4 |
+| B1.2 | LV PAR-FN, PAR-HIST, PAR-STAT incl. the power control | rows PASS (rule (d)) | `validation/results/nuclear/v3-009/b1/*.json` (digests and summaries only) | exact-SHA LV records; the orchestrator applies the frozen rule; Codex reviews | no other host job |
+| B1.3 | PERF | ratio >= 10 and >= 20 hist/s at He 220, C 400, O 400 | `b1/perf.json` | as B1.2 | no other host job |
+| B1.4 | CAP-B1 flip commit (supported after PASS) | CI + review | src, tests, docs | Codex | none |
+| B2 | Diagnostics D1-D5, triggers, amendments A-9+ (model changes, fresh cases, N-*/LIT rows, seeds, controls) | each amendment reviewed before its blind samples | plan, 0047, records | Codex + independent reviewer of each amendment | D1/D3/D4 alongside B1; D2/D5 host runs serial |
+| B1-R | Re-qualification after every B2 model change (PY-REF, PAR-*, PERF re-measure) | rows PASS | `b1/*-attemptN.json` | as B1.2 | no other host job |
+| B3 | Campaign 3: rehearsal (CONS-5 STOP gate), evidence on warp-cpu, PAR-HIST at the evidence SHA, seal, blind TOPAS, grade once | §F unchanged; LV 16 h, REF 10 h | campaign-3 records | grader script plus Codex; operator for retained FAILs | strictly serial |
+
+(c) **Phase-B1 rows (engineering rows; frozen now; gating for the use of warp-cpu in qualification; they do not
+grade physics).** Precision: warp-cpu float64 against the Python reference (float64), ion model of decision 0047
+only. Case list `PC` (fixed now; energies already consumed, none of the planned fresh blind energies): He 150, C 250
+and O 300 MeV/u (campaign main geometry: water box 10 x 10 x 40 cm, pencil sigma_lat 3 mm, sigma_E 0.5 %, fragments
+transported, generation cap and A-7 constants as sealed, the campaign tallies and grids).
+
+| Row | Quantity | Criterion | PASS / FAIL rule | Tier |
+|---|---|---|---|---|
+| PY-REF | The Python reference after every B1 commit | REG-1, REG-2, LET-3 and STOP-ID/STOP-ID-3 bitwise; every existing reference digest, the A16/R1 nuclear-off digests and the campaign-2 `eff_digest`s reproduce bit for bit. A pinned ion + nuclear Python digest (counters, tallies, int64 grids; C 250, 20 histories, a fixed CI seed) is generated in the NEXT commit (B1.0) at a tree whose `src/ionmc` equals the A-8 commit's, and is unchanged afterwards. The only Python-reference change allowed in B1 is the result-neutral refactor of the event code (gate: the digests above) | Any difference -> STOP (§F "any REG difference") | CI + LV |
+| PAR-FN | Every nuclear device function of the ion model against its Python twin on recorded inputs: species-indexed row lookup, ion Sigma(E) in ln E/A (the `np.interp` formula replicated), majorant cell, `_m_step` rate, element cumulative rates, thinning accept, and device tables equal to the host arrays element by element. >= 1e4 recorded calls in total, covering every (projectile, target nuclide) pair, every table-node class and every branch reachable by these functions | Decision 0001: discrete outputs identical; continuous outputs `abs(w - p) <= 1e-14 + 1e-12 abs(p)` (0001 float64 transcendental/contraction class; V3-005B P5 used 1e-12 relative). Purely arithmetic functions are bitwise | Every function and every call passes -> PASS; any call outside -> FAIL. A function with no recorded branch coverage -> FAIL | CI (subset) / LV (full) |
+| PAR-HIST | Per-history trajectory parity at the same seed: both backends draw from the same Philox counters `(history, genealogy, block, purpose)`, including the reserved ion-event block layout (`ION_EVENT_BLOCKS` = 290 per event). Every particle's stream depends only on its own genealogy id, so processing order cannot change a trajectory. 200 histories per PC case at LV; CI K = 8 at C 250. Also the forced-path configurations: nuclear-dense (Sigma x 40), generation cap reached, `partition_failure`, lambda fallback, `fragment_above_domain`, `fragment_untabulated`, `fragments_local` control, below-cutoff products, fragment escape (CI, small K) | STRICT form of the T1 rule (`compare_traces`): discrete trace columns, species and genealogy ids, nuclear event records (channel, product Z/A) and counters identical; continuous columns within rtol = atol = 1e-10; deposit grids and channel accumulators bit-identical int64; tallies within 1e-12 relative (T13 secondary bound). No tie clause: any discrete divergence is a FAIL. Feasibility basis: V3-008 T1-ion LV passed at K = 256 (C 290, O 350) python vs warp-cpu f64 with the Warp default ion evaluation | All cases and forced paths pass -> PASS; otherwise FAIL | CI / LV |
+| PAR-STAT | Statistical parity, independent samples (distinct seeds), ONE case: C 250 MeV/u. Python B = 10 x 300 = 3000 histories, warp B = 10 x 3000 = 30 000 histories. Observables: IDD 1 mm; per-Z fluence (Z = 1 ... Z_P) at 0.25/0.5/0.75/0.95 R80; DIST tail fractions R80 + 1 ... 10 cm; per-Z (Z = 1, 2) lateral second moment at 0.5 and 0.95 R80; scalars R80, R20 - R80, primary survival at 0.9 R80, total deposit; CONS-5 counter rates. Why one case: PAR-HIST (same seed, per history) is the primary parity row; PAR-STAT guards the distinct-seed, large-N mode that campaign 3 will use, and one case bounds the Python cost (about 30 min) | The T12 rule of `ionmc.transport.parity`, unchanged: bin selection and grouping, chi-square permutation/bootstrap p > 0.001 AND max-T p > 0.001 per profile family; scalars abs(z) < 3.5 (deterministic total-deposit branch as coded). "Inconclusive" counts as FAIL. CONS-5 counters: both within the frozen CONS-5 bounds, and for every counter non-zero in either sample, abs(z) < 3.5 on the Poisson rates. CONS-2 energy identity exact on every warp history | Every family passes -> PASS. **Power check (fixed now):** the warp sample with the existing diagnostic control `sigma_R x 1.10` at C 250 (B = 10 x 3000) MUST fail PAR-STAT against the Python C 250 sample; if it passes, PAR-STAT is non-discriminating -> STOP and amendment | LV |
+| PERF | hist/s(warp-cpu float64) / hist/s(Python) on the same host, same clean SHA, same configuration, single process. Cases: He 220, C 400, O 400 MeV/u at the campaign main configuration (the campaign's slowest units, campaign 2: case 7 O 400 3016 s per 3000 histories) | BOTH gating at EACH of the three cases (medians of 3 repeats each side): (1) ratio >= **10**; (2) absolute warp-cpu rate >= **20 hist/s**. Reported, not gating: the expected 45-65x from the profile, the nuclear-off and proton ratios, the warp compile time (cold/warm cache), whole-process wall, and the projected campaign-2-equivalent host time | All three cases satisfy both -> PASS. Any case failing either, after the implementation is complete -> FAIL (rule (d)) | LV |
+| CAP-B1 | Capability contract | Before PAR-* and PERF PASS: warp-cpu + ion nuclear is refused (`UnsupportedCombinationError`) unless the diagnostic opt-in named by the design note is set; the capability report says "warp-cpu nuclear: not qualified (A-8 B1 pending)"; the opt-in is refused in the evidence driver. After PASS: one reviewed commit makes `nuclear=True` on warp-cpu float64 supported for the 0047 ion support matrix (0047 §14 windows, materials, CAP-3/CAP-5 fail-closed unchanged). `warp-cuda` + nuclear, warp float32 + nuclear and warp proton-primary nuclear keep raising `UnsupportedCombinationError`. The CAP-1 sweep and the CAP-4 "python only" expectations are updated in that commit, and the old expectations are kept as dated history | Every cell as stated -> PASS | CI |
+
+**PERF measurement protocol (fixed now).** One host job per (backend, case) through `run_host_validation`, logged
+(telemetry), at the same clean SHA, `cpu_workers = 1`, thread limits 1. The Warp thread count is recorded; more
+than one thread FAILS the run. Each job loads tables and kernels, then performs one untimed warm-up of 20
+histories (this includes the kernel compile/cache load, timed separately), then 3 timed repeats with distinct
+seeds: Python N = 300 per repeat, warp N = 3000 per repeat (the campaign per-case N). The warp job also times
+3 x 300 histories (report-only fixed-overhead check). hist/s = N / perf_counter wall time of the transport call
+(`Simulation.run`, after table load and warm-up). The median of the 3 repeats is taken per side. The ratio uses
+medians. The benchmark record carries hardware, Warp/numpy/Python versions, commit, configuration digest, seeds, N
+and precision (REQUIREMENTS.md "Reproducible benchmarking"). Baselines (sandbox profile, one repeat, informative, not
+evidence): python ion + nuclear 12C 290 1.34 hist/s (about 1.7 steady state after the one-time mapping build), 16O
+300 0.82 (about 1.05); python nuclear-off 12C 2.01; warp-cpu f64 nuclear-off 12C 110, 16O 118, p 150 2883; python
+p 150 24.3. Outputs are deleted after the summaries are committed (data-retention rule).
+
+**Why 10x and 20 hist/s are "meaningful" (justification, fixed now).** Campaign 2 used 11.56 h of host time for
+N = 3000 per case. The ATT power arithmetic (§B.5) is limited by the ionmc side: SE_rel(mu) is 2.29 % at N = 3000
+against 0.89 % for TOPAS at 2e4. Matching the TOPAS statistics needs N = 2e4 per case, about 6.7x the campaign-2 N. At
+a ratio >= 10, a campaign-2-sized unit list at N = 2e4 per case fits in about 11.56 h x 6.7 / 10 = 7.7 h, inside the
+unchanged 16 h LV cap. Below about 7x it does not fit. A ratio of 3 (the §B.8 threshold for a Python-step
+optimisation) changes no campaign's feasibility, so it is not "meaningful" for a new backend with its maintenance
+cost. 10 is therefore the smallest round ratio that turns the new backend into TOPAS-matched statistics within
+existing caps. The absolute floor of 20 hist/s makes a 2e4-history case take at most about 17 min, so that the
+campaign-3 N can be frozen from the measured rate by the §B.3 rule. The campaign-3 N is not set here.
+
+**B1 seeds and budget.** frag9 rows 14-18 (§C clarification). B1 host cap 6 h, no TOPAS. Each LV row runs only
+after its CI subset is green at that SHA. CI budget: Warp nuclear-kernel compilation may by itself exceed the CI
+budget; the plan's existing rule then moves rows to LV, and the cold-cache compile time is measured in B1.1 and
+reported.
+
+(d) **STOP and failure rules for B1; engineering vs scientific rows (fixed now).**
+- *Why B1 rows may be re-run:* PY-REF, PAR-FN, PAR-HIST, PAR-STAT, PERF and CAP-B1 compare an implementation with a
+  frozen in-repository reference (the Python reference at its pinned digests, or its own measured rate). No
+  external reference value enters them, nothing is unblinded, and no model parameter can be tuned to pass them,
+  because the target is fixed by code that PY-REF keeps byte-stable. They are verification rows, like CI tests. A
+  failure means a defect in the implementation. Fixing the code and re-executing the SAME frozen row is
+  legitimate.
+- *Why scientific rows may not:* the TOPAS-graded, held-out and blind rows (ATT, BUILD-Z, DIST, LAT-FRAG, THIN*,
+  TD-FULL-N, O-*, and every future N-*/LIT row) compare the MODEL with an external reference. Re-running them after
+  a change would turn the reference into a fitting target. They stay graded once.
+- *Re-run conditions (all required):* (1) a recorded src change with its cause (attempt record committed; earlier
+  attempts never deleted); (2) the row text, thresholds, cases and N unchanged; (3) statistical rows (PAR-STAT,
+  PERF) use fresh seeds (next attempt k, §C). A re-run on an unchanged `src/ionmc` tree is forbidden; (4) at most
+  3 FAILED attempts per row. A 4th failure is a STOP: report the cause and decide by dated amendment, which may
+  change the implementation option but never a threshold.
+- *STOP conditions of B1:* any PY-REF difference; a PAR-STAT power control that passes; a 4th failed attempt of
+  any row; PERF below either threshold at any case with the chosen implementation complete. A PERF FAIL is
+  reported to the operator together with the measured ratios: the acceleration is then not "meaningful" under the
+  directive, warp-cpu is not used for qualification, and continuing with the Python reference under the existing
+  caps, or another option, is decided by intervention. B1 host time above 6 h -> STOP.
+- *Validity at the qualification head:* a B1 PASS is valid only for the `src/ionmc` tree it was measured on, plus
+  descendants whose diff leaves the nuclear Python and Warp paths byte-identical. Any later change to those paths,
+  including a B2 model change, re-runs PY-REF, PAR-FN, PAR-HIST and PAR-STAT on the changed model under the same
+  rows. PERF is re-measured and must still meet both thresholds. The campaign-3 evidence SHA repeats PAR-HIST (CI
+  K = 8 and LV 200 histories per PC case) as a gate.
+- B1 PASS qualifies the backend only. It is no physics evidence and moves no ledger row past "implemented".
+
+(e) **Scope restrictions superseded for this branch (recorded by dated notes, not rewrites).** Superseded for
+V3-009 from A-8 on, and only for warp-cpu float64 and the decision-0047 ion model: 0047 §1 "Python reference backend
+only ... (V3-005B owns warp nuclear)"; 0047 §14 "or on a warp backend fail closed" (kept for warp-cuda, float32 and
+proton-primary nuclear); 0047 header "Warp kernels ... stay unchanged", §10 "(warp untouched)" and "Preserved
+obligations: warp kernels and `MAX_PARTICLES` unchanged" (`MAX_PARTICLES` stays 32; the CAP-STACK bound must hold in
+the kernel); limitation 6 "Python-only ... V3-005B owns warp nuclear"; this plan's title "(python reference
+backend)", the §A D7 Python-only declaration and the Remaining column "warp nuclear (V3-005B)"; the tier text "LV ...
+python only" (LV now also covers warp-cpu float64 B1 runs); §F "python-only stated" and "M2 is not declared by V3-009
+alone (python-only; V3-005B open)". Decision 0041 and the V3-005B task records, its plan v3-005 and PR #82 stay
+untouched. §B.8 (no optimisation of the Python ion step without a >= 3x bit-identical PROF-1 gain) stays in force: B1
+adds a backend and does not optimise the reference. The statement "Any correction is a later source-justified
+decision (A-8)" in 0047 (limitations 20, 21, A-7, Later validation outcome) is read as "A-9 or later": A-8 is this
+sequencing amendment and makes no model change.
+
+(f) **Nothing relaxed.** Every scientific requirement, row, tolerance set (§B.4), CONS-5 bound, cap (LV 16 h,
+REF 10 h per campaign), integration gate (§F) and lifecycle gate stays in force. The campaign-2 §F STOP stands.
+Integration still requires every gating row PASS, or an operator decision on retained FAILs. No FAIL is converted
+to report-only. No GPU path is added. `warp-cuda` and warp float32 with nuclear stay refused.
+
+(g) **What the Phase-B2 investigation must settle before campaign 3.** Each hypothesis comes from the follow-up
+outline. Each test is pre-registered and uses no TOPAS point value (rules R1-R4: no tuning to TOPAS; the
+calibration/validation split is frozen before computing).
+- **H1** (alpha-poor (0,0) disintegration versus alpha-maximising ablation, system-dependent): D1 per-node
+  p/d/t/3He/alpha multiplicities against held-out inclusive yields (Dudouet 2013/14, Haettner 2013, Rovituso 2017).
+  Trigger: alpha/p ratio outside the data band at >= 2 nodes.
+- **H2** (missing fast participant and H-recoil Z = 1, booked locally): D2 counts the locally booked participant
+  nucleons and their energy, and compares the Z = 1 rapidity and angle distribution with held-out angular data.
+  Trigger: Z = 1 above T_mid per reaction, or the angular RMS, below the data value at >= 2 nodes.
+- **H3** (partial sigma(dZ) transcription and uncalibrated 16O): D3 runs a blind second transcription audit plus a
+  QUAL-6 rerun, and compares sigma(dZ) with held-out Zeitlin 2007/2011 using the papers' acceptance. Trigger:
+  deviation beyond data uncertainty plus the §B.4 allowance.
+- **H4** (charge-changing rate and the dZ = 0 share): D4 compares sigma_R, sigma_mc and sigma_cc per node with
+  held-out data (Zeitlin; Horst 2019 sigma_mc only) and checks the ordering sigma_R >= sigma_mc >= sigma_cc.
+  Trigger as H3.
+- **H5** (EM-only secondary protons): D5 runs secondary-proton nuclear on/off (diagnostic option, small LV) and
+  compares against the analytic exp(-integral n sigma_R,p) expectation within the batch SE. H2 and H5 act in
+  opposite directions on Z = 1, so they are judged together.
+
+Rules. (1) A correction is admissible only where its trigger fired, with form and magnitude fixed by a cited source
+or by `calibration`-role data. (2) Every model change gets its own dated amendment (A-9+), frozen and reviewed
+BEFORE any fresh blind sample (He 200, C 350, O 350 MeV/u depth, plus the THIN cases named there) is produced.
+Those samples are sealed before any TOPAS bundle for them is generated. The amendment includes a baseline arm (the
+sealed campaign-2 model at the fresh cases; a row the baseline also passes is non-discriminating there) and a
+negative control per row. (3) A model change lands in the Python reference first. B1-R re-qualifies warp-cpu before
+campaign 3. (4) If no trigger fires, no correction is made; that outcome is recorded and reported (STOP point of
+the outline). (5) The fresh-case TOPAS seed base and the frag9 rows >= 35 are assigned in that amendment. Not a
+clinical claim.
+
 **[2026-12-08, process rule (prospective)]** The rehearsal summaries (N = 60/200 per unit, `.ionmc-cache/v3009-rehearsal/`) already showed CONS-5 violations in 20
 of 27 units. The rehearsal Status entry ("S7 rehearsal pass 1", plan ≈ lines 1230–1244) is silent on them, and the
 gate was never evaluated before sealing.
@@ -482,7 +677,7 @@ gate was never evaluated before sealing.
 - **Integration** requires every gating row PASS at the exact head (CI and logged local run; LV/REF with exact-SHA
   records), ledger rows V1-MUST-005/V2-ION/V1-MUST-015 notes citing rows and SHAs (python-only stated), decision 0047
   "Later validation outcome" filled, the lifecycle gates (Codex review, local validation record, push, PR, CI green,
-  controlled merge, worktree retired). M2 is not declared by V3-009 alone (python-only; V3-005B open).
+  controlled merge, worktree retired). M2 is not declared by V3-009 alone (python-only; V3-005B open). [2026-12-15, A-8: LV also covers warp-cpu float64 B1 runs; the python-only statements are superseded for warp-cpu float64 on this branch once the B1 rows pass]
 
 ## G. Acquisition list
 
@@ -2089,3 +2284,13 @@ Not a clinical claim.
   the README. (3) `v3009_grade.py report` counted the two-key pointer `controls` of heldout-c2 / blind-c2 as "2
   controls"; it now prints "controls inherited from main-c2.json (digest-bound)" and `report.md` is regenerated at the
   clean commit that follows. Not a clinical claim.
+- 2026-12-15 (operator disposition B; amendment A-8; no run, no verdict changed): IR-20261215-104439-4BBA08 was
+  answered with Option B (response recorded at 366cd8a9). PR #97 stays unmerged and every campaign-1/2 record stays
+  as graded. A-8 (§D, after A-7(iv) correction 1) records the decision, re-sequences the remaining work into B1
+  (warp-cpu float64 ion nuclear transport, hybrid option B, with parity and performance rows PY-REF, PAR-FN,
+  PAR-HIST, PAR-STAT, PERF (ratio >= 10 and >= 20 hist/s), CAP-B1, frozen before any B1 code; design note
+  `validation/plans/v3-009-b1-design.md`), B2 (investigation of the TOPAS discrepancies; any model change by its own
+  amendment A-9+ with fresh blind cases He 200 / C 350 / O 350 sealed before TOPAS) and B3 (campaign 3). It
+  supersedes the "Python-only / V3-005B owns warp nuclear" restrictions for warp-cpu float64 ion nuclear transport on
+  this branch by dated notes in 0047, and assigns frag9 rows 14-18. The decision-0041 proton model on Warp is not in
+  B1. No tolerance, row or gate is relaxed. Not a clinical claim.

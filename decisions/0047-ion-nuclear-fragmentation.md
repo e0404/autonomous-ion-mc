@@ -24,6 +24,10 @@
   (participant) system only; the projectile-like fragment keeps its projectile-frame Fermi draw (see Amendments).
 - Amended 2026-12-08 (A-7; prospective, before any campaign-2 sample; it replaces the outline of the same day): campaign 2
   of the evidence after the campaign-1 CONS-5 fail-closed (see Amendments).
+- Amended 2026-12-15 (A-8; prospective, after the campaign-2 grading, before any Phase-B1 code): operator
+  disposition B (IR-20261215-104439-4BBA08); warp-cpu float64 ion nuclear transport with parity and performance
+  qualification before any further campaign; the Python-only and "warp untouched" statements of §1, §10, §14,
+  Preserved obligations and limitation 6 are superseded for warp-cpu float64 on this branch (see Amendments).
 - Task: V3-009. Base: `v3/develop` 7ecce78a (V3-007, decision 0046) plus the housekeeping commits a31f3558 and
   f2e17beb on the task branch.
 - Affects: physics (new ion nuclear model), data (new derived table family), species registry (appends), stopping
@@ -89,7 +93,7 @@ Python reference backend only. Every warp backend with an ion source and `nuclea
 `UnsupportedCombinationError` (the 0041 pattern; V3-005B owns warp nuclear). The supported
 domain is the support matrix of §14 (projectiles × materials × energy windows); everything outside it fails closed. Results are described as
 "agreement with the specified TOPAS configuration", never as TOPAS equivalence; the measured evidence class stays
-open for V3-010.
+open for V3-010. [2026-12-15, A-8: superseded on this branch for `warp-cpu` float64 after the B1 rows of the plan pass; `warp-cuda` and warp float32 stay refused; text kept.]
 
 ### 2. Total reaction cross section σ_R
 
@@ -509,7 +513,7 @@ the plan use water; runs on tissue compositions are accepted and reported with `
 the capability report (0045 contract) and a documented limitation, the 0043 pattern for non-water materials (ENG:
 the field is new). No evidence is claimed for tissue. The matrix is enforced before transport (row CAP-5); the EM-only
 Z = 1 approximation (§6) is declared for every accepted run and never refuses one; its omitted-interaction estimate M is a diagnostic, never a
-support or evidence criterion.
+support or evidence criterion. [2026-12-15, A-8: superseded on this branch for `warp-cpu` float64 after the B1 rows of the plan pass; `warp-cuda` and warp float32 stay refused; text kept.]
 
 **Target nuclides (frozen; used by the cross sections AND the kinematics; row CAP-8).** H → 1H (CODATA proton mass),
 C → 12C, N → 14N, O → 16O, P → 31P, Ca → 40Ca (AME2020 masses for all but 1H): the dominant natural isotope of each
@@ -567,7 +571,7 @@ transport disabled for the control only); `partial_zpm1_x1p5` preserves σ_eff (
    Tissue-element runs carry no evidence: they are accepted and reported as `evidence_class = "theory-only"` (§14).
 4. Target fragments are local (0041 disposition); large-angle Z = 1 production from the target is not transported.
 5. Kinematic and Sihver constants were not verified at primary sources at S0; they are S1 verification rows.
-6. Python-only; LV statistics are limited by 0.7–1.9 hist/s; V3-005B owns warp nuclear.
+6. Python-only; LV statistics are limited by 0.7–1.9 hist/s; V3-005B owns warp nuclear. [2026-12-15, A-8: superseded on this branch for `warp-cpu` float64 after the B1 rows of the plan pass; `warp-cuda` and warp float32 stay refused; text kept.]
 7. The 0041 proton-target α approximation (0041 §7) is unchanged and inconsistent with transported α here; recorded
    for V3-005B.
 8. Partial fragment cross sections: NUCFRG2-type model, transcribed, not reproduced against the source's printed
@@ -666,7 +670,7 @@ transport disabled for the control only); `partial_zpm1_x1p5` preserves σ_eff (
     4He mass-changing exceeds charge-changing (Horst 2019, EXFOR O2441). Expected effects: more free protons and
     fewer α in BUILD-Z (Z = 1/2), THIN, DIST and SR-1 M; more protons above 250/500 MeV. No change in V3-009.
     Campaign 2 grades the model as transcribed. Any correction is a later source-justified decision (A-8) with its
-    own blind discriminator, never justified by the TOPAS comparison.
+    own blind discriminator, never justified by the TOPAS comparison. [2026-12-15: "A-8" here is read as A-9 or later; A-8 is the sequencing amendment and makes no model change.]
     [2026-12-15, citation check (planner, record-level web search, no number read): the Toppi et al. PRC 93 (2016) 064601 record
     describes 12C on a GOLD target at forward angles, not a water-like target; the "order of 1 b" alpha-production figure above stays FROM MEMORY and unverified, is not a water-target value, and is used for no calibration, grading or verdict; a replacement source is left to the follow-up task. Not a clinical claim.]
 21. Fast Z = 1 emission (2026-12-15, campaign 2, THIN-PV reading B at He 150, blind): behind 2 cm of water the TOPAS
@@ -676,7 +680,7 @@ transport disabled for the control only); `partial_zpm1_x1p5` preserves σ_eff (
     not emit, not target-rapidity protons. The BUILD-Z-He Z = 1 deficit at 0.25 R80 (0.63-0.74) and the O Z = 1
     deficit at every plane (0.28-0.58) are consistent with it. Candidate sources are limitation 20 (the (0,0)
     full-disintegration channel with no alpha and the dropped equal-radius region), the one-nucleon-ablation
-    partials and the Goldhaber-only momentum model; none is tested here. Not corrected in V3-009; A-8 territory.
+    partials and the Goldhaber-only momentum model; none is tested here. Not corrected in V3-009; A-8 territory. [2026-12-15: "A-8" here is read as A-9 or later; A-8 is the sequencing amendment and makes no model change.]
 22. Campaign-2 TOPAS grading (2026-12-15): the ion nuclear model of this decision is not TOPAS-validated. For C and O
     the gating rows BUILD-Z, DIST, LAT-FRAG and THIN fail on the main, held-out and blind sets (TD-FULL-N-C passes;
     TD-FULL-N-O fails the R20 - R80 criterion at O 400 and O 200): ionmc overpredicts the Z >= 2 fragment fluences
@@ -711,7 +715,7 @@ simpler light-fragment kinematics than QMD.
 ## Preserved obligations
 
 0041 unchanged; every existing stopping spec unchanged; warp kernels and `MAX_PARTICLES` unchanged; nuclear-off ion
-runs bitwise equal to V3-008; V3-007 influence rows green; no table in Git; no clinical claim.
+runs bitwise equal to V3-008; V3-007 influence rows green; no table in Git; no clinical claim. [2026-12-15, A-8: superseded on this branch for `warp-cpu` float64 after the B1 rows of the plan pass; `warp-cuda` and warp float32 stay refused; text kept.]
 
 ## Later validation outcome
 
@@ -761,7 +765,12 @@ TD-FULL-N-C, and DIST-He at the single blind case 16. Plan §F: the STOP conditi
 prospective amendment) is met; the integration criterion is not met; no tolerance or row is relaxed; the task's
 disposition is requested from the operator by intervention (authorization; precedent IR-20261116-204824-29B867 for
 V3-008). Any model correction is a later source-justified decision (A-8) with its own blind discriminator, never
-justified by these TOPAS comparisons. Not a clinical claim.
+justified by these TOPAS comparisons. Not a clinical claim. [2026-12-15: "A-8" here is read as A-9 or later; A-8 is the sequencing amendment and makes no model change.]
+
+[2026-12-15, operator disposition] IR-20261215-104439-4BBA08: Option B. PR #97 stays unmerged, the campaign-2
+outcome above stands as graded, and the work continues on the branch under A-8 (B1 warp-cpu backend parity and
+performance; B2 investigation; B3 campaign 3 with fresh blind cases). This section is filled again at integration.
+Not a clinical claim.
 
 ## Amendments
 
@@ -1417,7 +1426,7 @@ graded with the THIN tolerances. The original THIN rows keep their frozen defini
 stands.
 
 **Fragmentation model unchanged.** The (0,0) full-disintegration rule is faithful to TP-3533 (missed-region check of 2026-12-08, `validation/plans/v3-009/nucfrg2-missed-region-check.md`), so A-7 makes no change; campaign 2 grades the model as transcribed (limitation 20). Any correction is a
-later, source-justified decision (A-8) with its own blind cases.
+later, source-justified decision (A-8) with its own blind cases. [2026-12-15: "A-8" here is read as A-9 or later; A-8 is the sequencing amendment and makes no model change.]
 
 **Scope rule.** No other model or parameter change is part of A-7. Any further change needs its own source-based
 justification and amendment. If any bound or criterion must change: STOP (frozen-criteria-after-FAIL).
@@ -1450,4 +1459,32 @@ Rev. Lett. 35 (1975) 152; Dudouet et al., Phys. Rev. C 88 (2013) 024606. Not a c
 Z >= 3 is scored per isotope (`FluPV{Z}A{A}`, Z AND A filters, initial kinetic energy above A·T_mid, A over Be 7-12, B 8-14, C 9-16,
 N 12-18) and summed per Z, not by one A_min scorer (which counted a single isotope). The PA smoke is a tooling-enforced STOP
 gate, and every campaign-2 record is bound to seal note 2 and the index run ids. Full text in the plan (A-7(iv) correction 1).
+Not a clinical claim.
+
+### A-8 (2026-12-15, prospective, after the campaign-2 grading and before any Phase-B1 code): operator disposition B and backend sequencing
+
+**Decision record.** The operator answered IR-20261215-104439-4BBA08 with Option B: PR #97 stays unmerged, every
+result is preserved, and work continues on this branch. Warp CPU acceleration of nuclear transport comes before
+another validation campaign. Backend parity is qualified separately from the physics. The Python reference
+remains the correctness baseline. GPU nuclear transport is deferred. Resource and concurrency restrictions,
+scientific requirements, tolerances and integration gates remain in force.
+
+**What changes.** (1) §1 and §14: in addition to the python backend, `warp-cpu` at float64 may run `nuclear=True`
+for this decision's ion model (4He/12C/16O primaries), but only after the plan rows PY-REF, PAR-FN, PAR-HIST,
+PAR-STAT, PERF (ratio >= 10 and >= 20 hist/s at He 220, C 400 and O 400) and CAP-B1 pass (plan A-8). Until then the
+combination stays refused outside a diagnostic opt-in. `warp-cuda`, warp float32 and the decision-0041 proton-primary
+nuclear model on Warp stay refused. The support matrix, windows, materials, target nuclides and every physics
+section are unchanged. The implementation is the event-boundary hybrid (Warp CPU transports every particle until it
+ends or reaches an accepted nuclear candidate; the host runs the unchanged Python event code through a result-neutral
+refactor), see `validation/plans/v3-009-b1-design.md`. (2) §10 and Preserved obligations: warp kernels may be
+extended for ion nuclear transport. `MAX_PARTICLES` stays 32, the CAP-STACK bound must hold in the kernel, and the
+nuclear-off warp outputs stay bitwise unchanged (REG). (3) Limitation 6 is superseded for warp-cpu float64 once B1
+passes. The proton-target alpha approximation of limitation 7 is unchanged. (4) A-8 makes no model change. The
+phrase "a later source-justified decision (A-8)" in limitations 20 and 21, A-7 and the Later validation outcome now
+refers to the next amendment(s), A-9 onward, each with its own blind cases.
+
+**What does not change.** Every verdict of campaigns 1 and 2. Every FAIL (limitations 19-22). The rule that no
+model parameter is chosen from a TOPAS comparison. Decision 0041 and V3-005B/C/D: its architecture may be reused as
+code, but its records, verdicts and disposition are neither imported nor reopened, and PR #82 is not integrated.
+
 Not a clinical claim.
