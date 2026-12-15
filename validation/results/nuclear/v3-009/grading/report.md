@@ -49,7 +49,7 @@ every other TOPAS-graded row: evidence failed closed (CONS-5)
 CONS-5: PASS; stop flags: []; invalid controls: []
 
 
-## heldout-c2 (digest 7ea087b73e89): 3 cases, 2 controls
+## heldout-c2 (digest 7ea087b73e89): 3 cases, controls inherited from main-c2.json (digest-bound)
 
 | row | ion | verdict | cases | evidence class |
 |---|---|---|---|---|
@@ -69,7 +69,7 @@ CONS-5: PASS; stop flags: []; invalid controls: []
 CONS-5: PASS; stop flags: []; invalid controls: []
 
 
-## blind-c2 (digest 4df07e7bbe39): 6 cases, 2 controls
+## blind-c2 (digest 4df07e7bbe39): 6 cases, controls inherited from main-c2.json (digest-bound)
 
 | row | ion | verdict | cases | evidence class |
 |---|---|---|---|---|
