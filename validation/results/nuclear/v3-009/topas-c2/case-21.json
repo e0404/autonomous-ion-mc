@@ -1,0 +1,158 @@
+{
+ "campaign": 2,
+ "case": 21,
+ "cuts": "CutForAllParticles = 0.05 mm; CutForElectron = 1 km (campaign 2: like the THIN kind, matched electron cut, delta electrons deposit locally); EMRangeMax = 10 GeV; Ts/MaxStepNumber = 1e7",
+ "e_per_u_mev": 200.0,
+ "histories_per_part": 5000,
+ "ion": "O",
+ "k_parts": 4,
+ "log_totals": {
+  "g4exception_blocks": 1,
+  "g4exception_by_id": {
+   "had012": 1
+  },
+  "histories_reported": 20000,
+  "killed_or_stuck_lines": 0
+ },
+ "n_total": 20000,
+ "per_part": [
+  {
+   "entrance_fluence_zp": 9.880879521369934e-05,
+   "pa_equals_thin_max_rel": 0.0,
+   "pv_removed_fraction": {
+    "z6": 0.0006103264506826575,
+    "z7": 0.0006898292410031666
+   },
+   "thin_partial": {
+    "z6": 0.018739575393918153,
+    "z7": 0.010790431523646853
+   },
+   "thin_partial_pa": {
+    "z6": 0.018739575393918153,
+    "z7": 0.010790431523646853
+   },
+   "thin_partial_pv": {
+    "z6": 0.01872813813538068,
+    "z7": 0.010782987968458798
+   }
+  },
+  {
+   "entrance_fluence_zp": 9.872245589892069e-05,
+   "pa_equals_thin_max_rel": 0.0,
+   "pv_removed_fraction": {
+    "z6": 0.0006709618796351281,
+    "z7": 0.00013338380125607854
+   },
+   "thin_partial": {
+    "z6": 0.01820809393169332,
+    "z7": 0.012658133419090029
+   },
+   "thin_partial_pa": {
+    "z6": 0.01820809393169332,
+    "z7": 0.012658133419090029
+   },
+   "thin_partial_pv": {
+    "z6": 0.01819587699476434,
+    "z7": 0.012656445029137783
+   }
+  },
+  {
+   "entrance_fluence_zp": 9.86504594484965e-05,
+   "pa_equals_thin_max_rel": 0.0,
+   "pv_removed_fraction": {
+    "z6": 0.0006231699755726574,
+    "z7": 0.00043397417533458106
+   },
+   "thin_partial": {
+    "z6": 0.016970984102642205,
+    "z7": 0.013415630237284393
+   },
+   "thin_partial_pa": {
+    "z6": 0.016970984102642205,
+    "z7": 0.013415630237284393
+   },
+   "thin_partial_pv": {
+    "z6": 0.01696040829489352,
+    "z7": 0.013409808200215574
+   }
+  },
+  {
+   "entrance_fluence_zp": 9.85771894454956e-05,
+   "pa_equals_thin_max_rel": 0.0,
+   "pv_removed_fraction": {
+    "z6": 0.0008656492940743554,
+    "z7": 0.00019230900186436553
+   },
+   "thin_partial": {
+    "z6": 0.01991562849865296,
+    "z7": 0.014567512491150956
+   },
+   "thin_partial_pa": {
+    "z6": 0.01991562849865296,
+    "z7": 0.014567512491150956
+   },
+   "thin_partial_pv": {
+    "z6": 0.019898388548902055,
+    "z7": 0.014564711027364136
+   }
+  }
+ ],
+ "point": {
+  "entrance_fluence_zp": 9.868972500165305e-05,
+  "pa_equals_thin_max_rel": 0.0,
+  "pv_removed_fraction": {
+   "z6": 0.0006970272250058908,
+   "z7": 0.000345333855728714
+  },
+  "thin_partial": {
+   "z6": 0.018458367069112046,
+   "z7": 0.012856743906521891
+  },
+  "thin_partial_pa": {
+   "z6": 0.018458367069112046,
+   "z7": 0.012856743906521891
+  },
+  "thin_partial_pv": {
+   "z6": 0.01844550108473572,
+   "z7": 0.012852304037576536
+  }
+ },
+ "run_ids": [
+  "REF-9ed06a93e62e2f224329-febe6e21",
+  "REF-6db69fedb59a8380bb7b-704da102",
+  "REF-7b8f3369602f456aaa14-1452063b",
+  "REF-c6ac3fafebafe9b6e084-a3ee5ddd"
+ ],
+ "schema": "ionmc-v3009-topas-case-1",
+ "se_part_to_part": {
+  "entrance_fluence_zp": 4.954380393235284e-08,
+  "pa_equals_thin_max_rel": 0.0,
+  "pv_removed_fraction": {
+   "z6": 5.916341089683079e-05,
+   "z7": 0.0001270538385488696
+  },
+  "thin_partial": {
+   "z6": 0.0006108486966725854,
+   "z7": 0.0007931041583626158
+  },
+  "thin_partial_pa": {
+   "z6": 0.0006108486966725854,
+   "z7": 0.0007931041583626158
+  },
+  "thin_partial_pv": {
+   "z6": 0.0006095475305226906,
+   "z7": 0.0007939129217325773
+  }
+ },
+ "seal": {
+  "campaign": 2,
+  "evidence_sha": "7313726ea8cea75e37b55d1eebb72907d7729eaf",
+  "seal_manifest_commit": "59d46ffe5a6b59842d07849765f7dbfdbf12f6c7",
+  "seal_review_head": "e57e92ea0f9e1d7b452e30a80b3b1d8c5c0bb3f2",
+  "seal_review_id": "REVIEW-869174a5e5bc4d1c86324375bf7ee2af",
+  "sealing_head_sha": "5b07a40f94bfaa3645f6630f7437a3232f144da1",
+  "validation_id": "VAL-20261215-044820-7DB69A"
+ },
+ "thin": true,
+ "z_p": 8
+}
