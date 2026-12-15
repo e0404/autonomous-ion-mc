@@ -31,6 +31,7 @@ def _mod(name: str, path: Path) -> Any:
 
 
 G = _mod("_v3009_grade_test", ROOT / "validation/scripts/nuclear/v3009_grade.py")
+SY = _mod("_v3009_synth_for_grade", HERE / "_v3_009_synth.py")  # shared synthetic signed cache
 O = G.O  # noqa: E741
 
 
@@ -159,8 +160,15 @@ SMOKE_RID = ""
 
 
 @pytest.fixture(autouse=True)
-def _trust(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(G, "c2_trust", lambda: TRUST)
+def _trust(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> None:
+    """The synthetic-record tests (hand-written signed run records; they test the grading logic and
+    the cheap pre-checks) skip the regeneration step; every ``test_c2_regen*`` test runs the REAL
+    regeneration (``c2_regenerate``) on a cache built by the records module."""
+    if request.node.name.startswith("test_c2_regen"):
+        monkeypatch.setattr(G, "c2_trust", lambda: SY.TRUST)
+    else:
+        monkeypatch.setattr(G, "c2_trust", lambda: TRUST)
+        monkeypatch.setattr(G, "c2_regenerate", lambda results, index: None)
 
 
 def c2_run_id(case: int, part: int) -> str:
@@ -244,7 +252,8 @@ def write_c2_records(res: Path) -> None:
         ))  # fmt: skip
 
 
-def write_tree(root: Path, mutate: Any = None, c2: bool = False) -> Path:
+def write_tree(root: Path, mutate: Any = None, c2: bool = False,
+               real: tuple[Path, dict[str, str]] | None = None) -> Path:  # fmt: skip
     """Synthetic sealed summaries (cases 1-13 + the 14 controls; with ``c2`` also the blind cases
     16-21, ``topas-c2/`` and the campaign-2 seal fields), manifest and TOPAS records."""
     res = root / "results"
@@ -270,7 +279,11 @@ def write_tree(root: Path, mutate: Any = None, c2: bool = False) -> Path:
         index_runs += [{"case": c, "part": p, "run_id": f"REF-{c}-{p}"} for p in range(4)]
     (res / "topas/index.json").write_text(json.dumps({"runs": index_runs}))
     man: dict[str, Any] = {"digests": digests}
-    if c2:
+    if c2 and real is not None:  # topas-c2/ is the records module's regeneration of the real cache
+        SY.REC.write_records(real[1], res / "topas-c2")
+        (res / G.C2_MANIFEST).write_bytes(SY.FROZEN_C2)
+        man |= {"seal_sha": SY.NOTE2["sealing_head_sha"], "evidence_sha": SY.NOTE2["evidence_sha"]}
+    elif c2:
         write_c2_records(res)
         man |= {"seal_sha": NOTE2["sealing_head_sha"], "evidence_sha": NOTE2["evidence_sha"]}
     (res / "seal-manifest.json").write_text(json.dumps(man))
@@ -1611,3 +1624,141 @@ def test_pv_isotope_table_equals_the_generator_and_reader_tables() -> None:
     io = _mod("_v3009_io_for_grade_test", ROOT / "validation/scripts/nuclear/v3009_topas_io.py")
     assert G.PV_ISOTOPES == gen.PV_ISOTOPES == io.PV_ISOTOPES
     assert set(G.PV_ISOTOPES) == {4, 5, 6, 7}
+
+
+# ------------------------------------------------- campaign-2 REGENERATION (review REVIEW-93f42efa)
+def c2_full_runs(cache: Path) -> list[tuple[int, int, str]]:
+    """The 37 signed synthetic runs of ``G.c2_expected_map`` (He/C/O by case, THIN as designed)."""
+    runs = []
+    for (c, p), _role in sorted(G.c2_expected_map().items()):
+        thin = c in G.THIN_CASES or c in G.BLIND_THIN
+        z_p = G.Z_P[G.ALL_CASES[c][0]]
+        runs.append((c, p, SY.make_run(cache, c, p, z_p=z_p, thin=thin, c2=True)))
+    return runs
+
+
+@pytest.fixture(scope="module")
+def real_c2(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, dict[str, str]]:
+    cache = tmp_path_factory.mktemp("c2cache")
+    recs = SY.REC.build_records_c2(c2_full_runs(cache), cache, root=ROOT,
+                                   git=SY.FakeGit(c2=True).git(), trust=SY.TRUST)  # fmt: skip
+    return cache, recs
+
+
+@pytest.fixture
+def regen_ctx(monkeypatch: pytest.MonkeyPatch, real_c2: tuple[Path, dict[str, str]]) -> Any:
+    monkeypatch.setitem(G.C2_REGEN, "cache", real_c2[0])
+    monkeypatch.setitem(G.C2_REGEN, "git", SY.FakeGit(c2=True).git())
+    monkeypatch.setitem(G.C2_REGEN, "trust", SY.TRUST)
+    return real_c2
+
+
+def _regen_tree(tmp_path: Path, ctx: tuple[Path, dict[str, str]]) -> tuple[Path, Path]:
+    res = write_tree(tmp_path, lambda nm, s: controls_fail(nm, s), c2=True, real=ctx)
+    return res, tmp_path / "grading"
+
+
+def _redump(res: Path, rel: str, fn: Any) -> None:
+    """Edit ``rel`` with the records module's own serialization (only the edited value differs)."""
+    dumps_ = SY.REC._dumps_module(res).dumps
+    p = res / rel
+    d = json.loads(p.read_text())
+    assert dumps_(d) == p.read_text()  # the round trip is exact: the edit is the only change
+    fn(d)
+    p.write_text(dumps_(d))
+
+
+def _bump_first_float(d: Any) -> bool:
+    if isinstance(d, dict):
+        for k, v in d.items():
+            if isinstance(v, float):
+                d[k] = v * 1.5 + 0.001
+                return True
+            if _bump_first_float(v):
+                return True
+    return False
+
+
+def test_c2_regen_full_chain_records_the_regeneration(
+    tmp_path: Path, regen_ctx: tuple[Path, dict[str, str]]
+) -> None:
+    res, out = _regen_tree(tmp_path, regen_ctx)
+    n = SY.NOTE2
+    G.run_cons5(res, out, 2, n)
+    main = G.run_main(res, out, 2, n)
+    held = G.run_heldout(res, out, 2, n)
+    blind = G.run_blind(res, out, n)
+    recs = regen_ctx[1]
+    pairs = sorted([p, G.sha(t.encode())] for p, t in recs.items())
+    want = {"regenerated": True, "n_files": len(recs), "sha256_of_all": G._digest(pairs)}
+    assert len(recs) == 37 + 6 + 3 + 3  # runs, case + report-only records, smoke, index, summary
+    for rec in (main, held, blind):
+        assert rec["topas_c2_regeneration"] == want
+        assert str(tmp_path) not in json.dumps(rec["topas_c2_regeneration"])
+
+
+def test_c2_regen_edited_point_value_is_rejected(
+    tmp_path: Path, regen_ctx: tuple[Path, dict[str, str]]
+) -> None:
+    for rel in ("topas-c2/case-19.json", "topas-c2/report-only/case-12.json"):
+        res, out = _regen_tree(tmp_path / rel.replace("/", "_"), regen_ctx)
+        _redump(res, rel, lambda d: _bump_first_float(d["point"]))
+        match = r"does not regenerate.*differs: " + rel[9:]
+        with pytest.raises(G.GradeError, match=match):
+            G.run_main(res, out, 2, SY.NOTE2)
+        with pytest.raises(G.GradeError, match=match):
+            G.controls_c2(res, SY.NOTE2)
+        assert not (out / "main-c2.json").exists()
+
+
+def test_c2_regen_edited_smoke_detail_is_rejected(
+    tmp_path: Path, regen_ctx: tuple[Path, dict[str, str]]
+) -> None:
+    res, out = _regen_tree(tmp_path, regen_ctx)
+
+    def edit(d: dict[str, Any]) -> None:  # bitwise_equal stays true: the cheap pre-check passes
+        d["scorers"]["z1"]["n_bins_differing"] = 3
+        d["scorers"]["z1"]["values_identical"] = False
+
+    _redump(res, "topas-c2/pa-smoke.json", edit)
+    with pytest.raises(G.GradeError, match=r"does not regenerate.*differs: pa-smoke.json"):
+        G.run_main(res, out, 2, SY.NOTE2)
+
+
+def test_c2_regen_relabelled_signed_run_is_rejected(
+    tmp_path: Path, regen_ctx: tuple[Path, dict[str, str]]
+) -> None:
+    res, out = _regen_tree(tmp_path, regen_ctx)
+    index = json.loads((res / "topas-c2/index.json").read_text())
+    ent = {(e["case"], e["part"]): e for e in index["runs"]}
+    a, b = ent[(16, 0)], ent[(16, 1)]  # valid signed runs of case 16, listed under each other
+    a["run_id"], b["run_id"] = b["run_id"], a["run_id"]
+    with pytest.raises(G.GradeError, match="does not regenerate from the signed runs"):
+        G.c2_regenerate(res, index)
+    other = ent[(17, 0)]  # a valid signed run of another case under case 16 part 0
+    index2 = json.loads((res / "topas-c2/index.json").read_text())
+    next(e for e in index2["runs"] if (e["case"], e["part"]) == (16, 0))["run_id"] = other["run_id"]
+    with pytest.raises(G.GradeError, match="does not regenerate from the signed runs"):
+        G.c2_regenerate(res, index2)
+    (res / "topas-c2/index.json").write_text(json.dumps(index2))
+    with pytest.raises(G.GradeError):
+        G.run_main(res, out, 2, SY.NOTE2)
+
+
+def test_c2_regen_extra_file_in_topas_c2_is_rejected(
+    tmp_path: Path, regen_ctx: tuple[Path, dict[str, str]]
+) -> None:
+    for i, name in enumerate(("extra.json", "report-only/case-99.json", "notes.txt")):
+        res, out = _regen_tree(tmp_path / str(i), regen_ctx)
+        (res / "topas-c2" / name).write_text("{}\n")
+        with pytest.raises(G.GradeError, match=r"does not regenerate.*extra: " + name):
+            G.run_main(res, out, 2, SY.NOTE2)
+
+
+def test_c2_regen_missing_cache_run_is_rejected(
+    tmp_path: Path, regen_ctx: tuple[Path, dict[str, str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    res, out = _regen_tree(tmp_path, regen_ctx)
+    monkeypatch.setitem(G.C2_REGEN, "cache", tmp_path / "empty-cache")
+    with pytest.raises(G.GradeError, match="does not regenerate from the signed runs"):
+        G.run_main(res, out, 2, SY.NOTE2)

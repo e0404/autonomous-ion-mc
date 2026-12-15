@@ -2011,3 +2011,16 @@ Not a clinical claim.
   6 errors, all outside V3-009 (test_ion_em_p1c PSTAR objects absent from the cache under IONMC_REQUIRE_DATA, and
   test_steps_v13 reproduction), none introduced here; the CI-equivalent run (data tier unset) is re-run at this commit.
   Not a clinical claim.
+- 2026-12-15 (rounds 10-11: reviews REVIEW-ff83b9a4 on 8247f8f6 and REVIEW-93f42efa on 417bc690, both changes_required on the
+  campaign-2 provenance binding; tooling only, no plan change, still NO campaign-2 TOPAS run): the grader's campaign-2 gate
+  (shared by main-c2, heldout-c2, blind-c2) now (a) requires the exact 37-entry index map (16-21 x parts 0-3 evidence, 11-13 x
+  parts 4-7 report-only, (11, 13) pa-smoke; unique run ids; manifest digest; seal note 2), the per-run records
+  `topas-c2/runs/<run id>.json` with verified attestations and the signed work inventory, the smoke record and the case /
+  report-only records bound to those runs; and (b) REGENERATES the whole `topas-c2/` tree from the materialized signed runs
+  in the reference-run cache (`--cache`; `v3009_topas_records.build_records_c2`, i.e. every `bind_run` invariant: signature,
+  engine/task, request reconstruction == configuration id, work inputs == frozen manifest == committed bundle == git blob,
+  seed rule, seal ancestry and blob pins) and requires byte identity with the committed files (no missing, differing or
+  extra file), recording `topas_c2_regeneration` (file count and digest). Point values, part-to-part errors and the smoke
+  comparison are therefore recomputed from the signed outputs at every grading run; a grading run without the cache fails
+  closed. Tests prove the rejection of an edited point value, an edited smoke detail, a relabelled signed run, an extra
+  file and a missing cache run. Not a clinical claim.

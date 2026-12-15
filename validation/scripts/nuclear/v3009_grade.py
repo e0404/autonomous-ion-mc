@@ -281,6 +281,58 @@ def _verify_reference_record() -> Any:
     return rrr.verify_reference_record
 
 
+# Regeneration context of the campaign-2 gate: ``cache`` is the reference-run cache holding the
+# materialized signed runs (CLI ``--cache``); ``git`` / ``trust`` None = the records module's defaults
+# (git of the repository, trust pinned at HEAD); tests inject a fake git and a throwaway trust.
+C2_REGEN: dict[str, Any] = {"cache": ROOT / ".ionmc-cache/reference-runs", "git": None, "trust": None}
+
+
+def _records() -> Any:
+    """The records module (loaded as the grader loads its other scripts)."""
+    spec = importlib.util.spec_from_file_location("_v3009_records_grade",
+                                                  HERE / "v3009_topas_records.py")  # fmt: skip
+    assert spec is not None and spec.loader is not None
+    m = importlib.util.module_from_spec(spec)
+    sys.modules["_v3009_records_grade"] = m
+    spec.loader.exec_module(m)
+    return m
+
+
+def c2_regenerate(results: Path, index: dict[str, Any]) -> None:
+    """Authenticate ``topas-c2/`` by REGENERATION (review REVIEW-93f42efa): rebuild the whole tree
+    (case and report-only records, ``pa-smoke.json``, ``runs/*.json``, ``index.json``,
+    ``summary.json``) from the signed runs of the reference-run cache with
+    ``v3009_topas_records.build_records_c2`` (every ``bind_run`` invariant: signature against the
+    pinned trust, engine/task, configuration reconstructed from ``request.json``, ``work/case.json``
+    and ``input.txt`` against the frozen manifest, the committed bundle and the git blob, seed rule,
+    code-SHA ancestry of the seal commit, output inventory) and require the committed files to be
+    byte-identical, with no missing, differing or extra file."""
+    rec = _records()
+    top = results / "topas-c2"
+    try:
+        runs = [(e["case"], e["part"], e["run_id"]) for e in index["runs"]]
+        records = rec.build_records_c2(runs, Path(C2_REGEN["cache"]), root=ROOT,
+                                       git=C2_REGEN["git"], trust=C2_REGEN["trust"])  # fmt: skip
+        bad = rec.check_records(records, top)
+        have = {p.relative_to(top).as_posix() for p in top.rglob("*") if p.is_file()}
+        bad += [f"extra: {r}" for r in sorted(have - set(records))
+                if f"extra: {r}" not in bad]  # fmt: skip
+    except (ValueError, KeyError, TypeError, OSError) as exc:  # RecordsError, TopasIoError, ...
+        raise GradeError(f"topas-c2 does not regenerate from the signed runs: {exc}") from exc
+    if bad:
+        raise GradeError("topas-c2 does not regenerate from the signed runs: "
+                         + "; ".join(bad[:5]))  # fmt: skip
+
+
+def c2_regeneration_info(results: Path) -> dict[str, Any]:
+    """Provenance entry of the grading records (after ``c2_regenerate`` passed: the files equal the
+    regenerated ones): number of files and the sha256 of the sorted ``(path, sha256)`` pairs."""
+    top = results / "topas-c2"
+    pairs = sorted([p.relative_to(top).as_posix(), sha(p.read_bytes())]
+                   for p in top.rglob("*") if p.is_file())  # fmt: skip
+    return {"regenerated": True, "n_files": len(pairs), "sha256_of_all": _digest(pairs)}
+
+
 def c2_expected_outputs(case: int) -> set[str]:
     """The scorer files a campaign-2 bundle of ``case`` must have produced (the file names of
     ``v3009_topas_io.part_curves``): ``flu_z{z}.csv`` for z = 1..Z_P and, for THIN bundles, the
@@ -432,6 +484,7 @@ def c2_gate(results: Path, note: dict[str, Any] | None) -> tuple[dict[str, Any],
         raise GradeError("topas-c2/index.json is not bound to seal note 2")
     dig = c2_bind_runs(results, index, note)
     sraw = c2_check_smoke(results, index, note, dig)
+    c2_regenerate(results, index)
     return index, {"topas-c2/index.json": sha(raw), "topas-c2/pa-smoke.json": sha(sraw), **dig}
 
 
@@ -1070,6 +1123,7 @@ def grade_c2(results: Path, which: str, note: dict[str, Any],
               for c in cases}  # fmt: skip
     units = {f"case{c}": s for c, s in sm.items()}
     digests = {**sv["digests"], **tv["digests"], **gate, **rod}
+    regen = c2_regeneration_info(results)
     if which == "main":
         ctl, cdig, cunits = controls_c2(results, note)
         digests.update(cdig)
@@ -1081,7 +1135,8 @@ def grade_c2(results: Path, which: str, note: dict[str, Any],
     nonfail = sorted(k for k, v in ctl.items() if not v["failed"])
     invalid = sorted(k for k, v in ctl.items() if v.get("invalid"))
     rec: dict[str, Any] = {"schema": SCHEMA_C2, "campaign": 2, "seal": note, "set": which,
-                           "input_digests": digests, "cases": {str(c): g for c, g in graded.items()},
+                           "input_digests": digests, "topas_c2_regeneration": regen,
+                           "cases": {str(c): g for c, g in graded.items()},
                            "controls": ctl, **aggregate(graded, ctl_ok, nonfail, c2=True,
                                                         invalid_controls=invalid),
                            "cons5": cons5(units)}  # fmt: skip
@@ -1358,6 +1413,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", type=Path, default=GRADING)
     ap.add_argument("--campaign", type=int, choices=(1, 2), default=1)
     ap.add_argument("--plan", type=Path, default=PLAN, help="plan with the campaign-2 seal note")
+    ap.add_argument("--cache", type=Path, default=C2_REGEN["cache"],
+                    help="reference-run cache holding the signed campaign-2 TOPAS runs")  # fmt: skip
     a = ap.parse_args(argv)
     try:
         c2 = a.campaign == 2 and a.cmd != "report"
@@ -1366,6 +1423,7 @@ def main(argv: list[str] | None = None) -> int:
         if a.cmd == "thin-he" and a.campaign == 2:
             raise GradeError("thin-he is a campaign-1 command")
         note = parse_note2(a.plan.read_text()) if c2 else None
+        C2_REGEN["cache"] = a.cache
         if a.cmd == "cons5":
             run_cons5(a.results, a.out, a.campaign, note)
         elif a.cmd == "thin-he":
