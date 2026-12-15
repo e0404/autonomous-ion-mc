@@ -328,6 +328,37 @@ def test_a7_freeze_constants_are_pinned_and_bind_at_head() -> None:
     mutated(lambda p: p.update(exit_code=1))
     mutated(lambda p: [p.pop(k) for k in ("nodes", "n_passed")])
 
+    def mutated_link(i: int, mut: object, ok: bool = False) -> None:
+        d = json.loads(json.dumps(rec))
+        mut(d["chain"][i])  # type: ignore[operator]
+        with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as td:
+            f = Path(td) / "r.json"
+            f.write_text(json.dumps(d))
+            vars(D)["A7_FROZEN_REBIND_SHA256"] = hashlib.sha256(f.read_bytes()).hexdigest()
+            try:
+                if ok:
+                    D._require_rebind_chain("c", doc["inputs_digest"], D.driver_inputs_digest(), f)
+                else:
+                    with pytest.raises(SystemExit):
+                        D._require_rebind_chain(
+                            "c", doc["inputs_digest"], D.driver_inputs_digest(), f
+                        )
+            finally:
+                vars(D)["A7_FROZEN_REBIND_SHA256"] = saved
+
+    last = len(rec["chain"]) - 1
+    mutated_link(last, lambda ln: ln["pyref"].update(summary_line="18 passed, 1 skipped in 1.0s"))
+    mutated_link(last, lambda ln: ln["pyref"].update(summary_line="19 passed, 1 warning in 1.0s"))
+    mutated_link(last, lambda ln: ln["pyref"].update(summary_line="19 passed in 1.0s, 1 xfailed"))
+    mutated_link(last, lambda ln: ln["pyref"].update(summary_line="19 passed in 48.90s"), ok=True)
+    mutated_link(last, lambda ln: ln["pyref"].pop("command"))
+    mutated_link(6, lambda ln: ln["pyref"].update(summary_line="19 passed in 49.48s"))
+    mutated_link(6, lambda ln: ln.update(written_at_utc="x"))
+    mutated_link(6, lambda ln: None, ok=True)  # the pinned legacy link 7, byte for byte
+    legacy7 = json.dumps(rec["chain"][6], sort_keys=True, separators=(",", ":"))
+    assert hashlib.sha256(legacy7.encode()).hexdigest() == D.A8_LEGACY_TRANSITION_SHA256
+    assert "command" not in rec["chain"][6]["pyref"]
+
 
 @pytest.mark.parametrize("argv", [["capprobe", "--case", "1", "--cap", "6", "--shard", "0"],
                                   ["env-probe", "capprobe"]])  # fmt: skip
@@ -1784,7 +1815,7 @@ class _Transition:
             + "\n".join(lines)
             + "\n"
             + extra
-            + f"=== {len(nodes)} passed in 3.2s ===\n"
+            + f"{len(nodes)} passed in 3.2s\n"
         )
 
     def write(self) -> dict:
@@ -1815,7 +1846,7 @@ def test_source_transition_link_fields_and_the_chain_validator(
     py = link["pyref"]
     assert py == {
         "log_dir": "20261215T000000Z-pyref", "log_commit": "c" * 40, "exit_code": 0,
-        "summary_line": "=== 19 passed in 3.2s ===", "n_passed": 19,
+        "summary_line": "19 passed in 3.2s", "n_passed": 19,
         "nodes": D.expected_pyref_nodes(),
         "command": "env .venv/bin/python -m pytest " + D.PYREF_PIN_TEST
         + " -q -p no:cacheprovider -rA",
@@ -1964,6 +1995,26 @@ def test_source_transition_refuses(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         (d / "command.txt").write_text(cmd)
         refused(match, d)
     for name, text, match in (
+        (
+            "s1",
+            _Transition.log_text().replace("19 passed in", "19 passed, 1 warning in"),
+            "no clean pytest summary",
+        ),
+        (
+            "s2",
+            _Transition.log_text().replace("19 passed in", "19 passed, 1 skipped in"),
+            "no clean pytest summary",
+        ),
+        (
+            "s3",
+            _Transition.log_text().replace("19 passed in", "18 passed in"),
+            "no clean pytest summary",
+        ),
+        (
+            "s4",
+            _Transition.log_text().replace("19 passed in 3.2s", "19 passed in 3.2s, 1 deselected"),
+            "no clean pytest summary",
+        ),
         ("n1", _Transition.log_text(extra="SKIPPED [1] x.py:91: LV tier\n"), "non-PASSED"),
         ("n2", _Transition.log_text(extra="FAILED " + D.PYREF_PIN_TEST + "::x\n"), "non-PASSED"),
         ("n3", _Transition.log_text(extra="XFAIL " + D.PYREF_PIN_TEST + "::x\n"), "non-PASSED"),

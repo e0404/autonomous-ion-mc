@@ -1857,9 +1857,15 @@ def _transition_shape_problem(link: dict[str, Any]) -> str:
         return "the PY-REF nodes are not exactly the expected pin-test nodes"
     if py.get("n_passed") != len(want) or isinstance(py.get("n_passed"), bool):
         return "the PY-REF n_passed is not the expected node count"
-    if "command" in py:  # (links written before the command was stored have none)
+    if "command" in py:
         if not isinstance(py["command"], str) or _pyref_command_problem(py["command"]):
             return "the PY-REF command is not an unfiltered -rA run of the pin test"
+    elif hashlib.sha256(json.dumps(link, sort_keys=True, separators=(",", ":"))
+                        .encode()).hexdigest() != A8_LEGACY_TRANSITION_SHA256:  # fmt: skip
+        return "the PY-REF command is missing (only the pinned legacy link 7 may lack it)"
+    sm = _PYREF_SUMMARY.fullmatch(str(py["summary_line"]))
+    if not sm or int(sm.group(1)) != len(want):
+        return "the PY-REF summary line is not exactly 'N passed in T s' with N = 19"
     if not all(isinstance(py.get(k), str) and re.fullmatch(r"[0-9a-f]{64}", py[k])
                for k in ("pin_file_sha256", "snapshot_sha256")):  # fmt: skip
         return "the PY-REF pin / snapshot sha256 is not a 64-hex digest"
@@ -2065,6 +2071,11 @@ def _same_sha(a: str, b: str) -> bool:
 
 
 PYREF_PIN_CONFIG_REL = "tests/ionmc/_v3_009_pyref_pin.py"
+_PYREF_SUMMARY = re.compile(r"(\d+) passed in [0-9.]+s( \([0-9:]+\))?")
+A8_LEGACY_TRANSITION_SHA256 = "8a4aaccdcb93a8d36fa98052d45af1ec4ebe74f5effe3ff55ba9c4ab257eaf56"
+"""sha256 of the canonical JSON (``sort_keys``, compact separators) of source-transition link 7
+(3e3082e6 to 5ea34fdb): it predates the ``pyref.command`` field and is accepted only byte for byte;
+every other schema-3 link must carry ``command``."""
 _PYREF_RESULT = re.compile(r"^(PASSED|FAILED|SKIPPED|XFAIL|XPASS|ERROR)\b\s*(\S*)", re.MULTILINE)
 
 
@@ -2144,9 +2155,11 @@ def _pyref_record(pyref_log: Path, head: str) -> dict[str, Any]:
         raise SystemExit(f"{what} PASSED nodes differ from the expected set (missing "
                          f"{sorted(set(want) - set(got))}, extra {sorted(set(got) - set(want))}, "
                          f"duplicates {len(got) - len(set(got))})")  # fmt: skip
-    summary = [ln.strip() for ln in text.splitlines() if re.search(r"\d+ passed", ln)]
-    if not summary or re.search(r"\d+ (error|skipped|xfailed|xpassed)", summary[-1]):
-        raise SystemExit(f"{what} has no clean pytest summary line")
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    sm = _PYREF_SUMMARY.fullmatch(lines[-1]) if lines else None
+    if sm is None or int(sm.group(1)) != len(got):
+        raise SystemExit(f"{what} has no clean pytest summary line (only 'N passed in T s')")
+    summary = [lines[-1]]
     sha = {rel: hashlib.sha256((ROOT / rel).read_bytes()).hexdigest()
            for rel in (PYREF_PIN_REL, PYREF_SNAPSHOT_REL)}  # fmt: skip
     return {"log_dir": pyref_log.name, "log_commit": meta["commit"], "exit_code": 0,
