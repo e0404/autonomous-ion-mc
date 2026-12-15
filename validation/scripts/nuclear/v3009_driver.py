@@ -1819,6 +1819,10 @@ def _require_rebind_chain(what: str, probe_digest: str | None, now: str,
     if in_force != core or tree != git_src_tree():
         raise SystemExit(f"{bad} (a core physics input or the src/ionmc tree differs from the "
                          "last source-transition link's)")  # fmt: skip
+    for key, rel in (("pin_file_sha256", PYREF_PIN_REL), ("snapshot_sha256", PYREF_SNAPSHOT_REL)):
+        if trans[-1]["pyref"][key] != hashlib.sha256((ROOT / rel).read_bytes()).hexdigest():
+            raise SystemExit(f"{bad} ({rel} differs from the last source-transition link's "
+                             f"{key}: it may change only with a new link)")  # fmt: skip
 
 
 TRANSITION_FIELDS = ("from_sha", "to_sha", "from_src_ionmc_tree", "to_src_ionmc_tree",
@@ -1843,10 +1847,22 @@ def _transition_shape_problem(link: dict[str, Any]) -> str:
     ev, py = link["evidence_units"], link["pyref"]
     if ev != {"added": [], "added_entries": 0}:
         return "the evidence units are not unchanged"
-    if not (isinstance(py, dict) and py.get("exit_code") == 0 and py.get("log_commit") == link["to_sha"]
-            and all(isinstance(py.get(k), str) and py[k] for k in (
-                "log_dir", "summary_line", "pin_file_sha256", "snapshot_sha256"))):  # fmt: skip
+    if not (isinstance(py, dict) and py.get("exit_code") == 0 and not isinstance(
+            py.get("exit_code"), bool) and py.get("log_commit") == link["to_sha"]
+            and all(isinstance(py.get(k), str) and py[k] for k in ("log_dir", "summary_line"))):  # fmt: skip
         return "the PY-REF record is incomplete / not an exit-0 run at the link's to_sha"
+    nodes = py.get("nodes")
+    want = expected_pyref_nodes()
+    if not (isinstance(nodes, list) and sorted(nodes) == want and len(set(nodes)) == len(nodes)):
+        return "the PY-REF nodes are not exactly the expected pin-test nodes"
+    if py.get("n_passed") != len(want) or isinstance(py.get("n_passed"), bool):
+        return "the PY-REF n_passed is not the expected node count"
+    if "command" in py:  # (links written before the command was stored have none)
+        if not isinstance(py["command"], str) or _pyref_command_problem(py["command"]):
+            return "the PY-REF command is not an unfiltered -rA run of the pin test"
+    if not all(isinstance(py.get(k), str) and re.fullmatch(r"[0-9a-f]{64}", py[k])
+               for k in ("pin_file_sha256", "snapshot_sha256")):  # fmt: skip
+        return "the PY-REF pin / snapshot sha256 is not a 64-hex digest"
     return ""
 
 
@@ -2052,7 +2068,7 @@ PYREF_PIN_CONFIG_REL = "tests/ionmc/_v3_009_pyref_pin.py"
 _PYREF_RESULT = re.compile(r"^(PASSED|FAILED|SKIPPED|XFAIL|XPASS|ERROR)\b\s*(\S*)", re.MULTILINE)
 
 
-def _pyref_expected_nodes() -> list[str]:
+def expected_pyref_nodes() -> list[str]:
     """Every node of ``tests/ionmc/test_v3_009_pyref_pin.py`` that must PASS (the LV-tier P9 nodes
     included), derived from the pin configurations ``CONFIGS`` of the pin fixture module."""
     spec = importlib.util.spec_from_file_location("_v3009_pyref_cfg", ROOT / PYREF_PIN_CONFIG_REL)
@@ -2123,7 +2139,7 @@ def _pyref_record(pyref_log: Path, head: str) -> dict[str, Any]:
     bad = sorted({f"{o} {n}".strip() for o, n in results if o != "PASSED"})
     if bad:
         raise SystemExit(f"{what} has non-PASSED outcome lines: {bad}")
-    got, want = sorted(n for _o, n in results), _pyref_expected_nodes()
+    got, want = sorted(n for _o, n in results), expected_pyref_nodes()
     if got != want:
         raise SystemExit(f"{what} PASSED nodes differ from the expected set (missing "
                          f"{sorted(set(want) - set(got))}, extra {sorted(set(got) - set(want))}, "
@@ -2135,6 +2151,7 @@ def _pyref_record(pyref_log: Path, head: str) -> dict[str, Any]:
            for rel in (PYREF_PIN_REL, PYREF_SNAPSHOT_REL)}  # fmt: skip
     return {"log_dir": pyref_log.name, "log_commit": meta["commit"], "exit_code": 0,
             "summary_line": summary[-1], "n_passed": len(got), "nodes": got,
+            "command": files["command.txt"].read_text(encoding="utf-8").strip(),
             "pin_file_sha256": sha[PYREF_PIN_REL], "snapshot_sha256": sha[PYREF_SNAPSHOT_REL]}  # fmt: skip
 
 

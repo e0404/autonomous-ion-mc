@@ -209,6 +209,7 @@ def test_a7ii_builder_is_pinned_and_the_cap_is_unset() -> None:
 def test_a7_freeze_constants_are_pinned_and_bind_at_head() -> None:
     import hashlib
     import json
+    import os
     import subprocess
 
     from ionmc.transport import reference
@@ -299,6 +300,33 @@ def test_a7_freeze_constants_are_pinned_and_bind_at_head() -> None:
     assert prev["to_core_physics_digest"] == D.core_physics_digest()
     assert prev["to_src_ionmc_tree"] == tree
     D._require_rebind_chain("check", doc["inputs_digest"], D.driver_inputs_digest(), None)
+    # mutations of a temporary copy of the committed record (re-hashed) are rejected
+    import tempfile
+
+    rec = json.loads(rpath.read_text())
+    saved = D.A7_FROZEN_REBIND_SHA256
+    nodes = D.expected_pyref_nodes()
+    assert prev["pyref"]["nodes"] == nodes and prev["pyref"]["n_passed"] == len(nodes) == 19
+
+    def mutated(mut: object) -> None:
+        d = json.loads(json.dumps(rec))
+        mut(d["chain"][-1]["pyref"])  # type: ignore[operator]
+        with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as td:
+            f = Path(td) / "r.json"
+            f.write_text(json.dumps(d))
+            vars(D)["A7_FROZEN_REBIND_SHA256"] = hashlib.sha256(f.read_bytes()).hexdigest()
+            try:
+                with pytest.raises(SystemExit):
+                    D._require_rebind_chain("c", doc["inputs_digest"], D.driver_inputs_digest(), f)
+            finally:
+                vars(D)["A7_FROZEN_REBIND_SHA256"] = saved
+
+    mutated(lambda p: p.pop("nodes"))
+    mutated(lambda p: p.update(nodes=p["nodes"][:18]))
+    mutated(lambda p: p["nodes"].append("tests/x.py::extra"))
+    mutated(lambda p: p.update(n_passed=18))
+    mutated(lambda p: p.update(exit_code=1))
+    mutated(lambda p: [p.pop(k) for k in ("nodes", "n_passed")])
 
 
 @pytest.mark.parametrize("argv", [["capprobe", "--case", "1", "--cap", "6", "--shard", "0"],
@@ -1749,7 +1777,7 @@ class _Transition:
 
     @staticmethod
     def log_text(drop: str = "", extra: str = "") -> str:
-        nodes = [n for n in D._pyref_expected_nodes() if not (drop and drop in n)]
+        nodes = [n for n in D.expected_pyref_nodes() if not (drop and drop in n)]
         lines = [f"PASSED {n}" for n in nodes]
         return (
             ".....\n=== short test summary info ===\n"
@@ -1788,7 +1816,9 @@ def test_source_transition_link_fields_and_the_chain_validator(
     assert py == {
         "log_dir": "20261215T000000Z-pyref", "log_commit": "c" * 40, "exit_code": 0,
         "summary_line": "=== 19 passed in 3.2s ===", "n_passed": 19,
-        "nodes": D._pyref_expected_nodes(),
+        "nodes": D.expected_pyref_nodes(),
+        "command": "env .venv/bin/python -m pytest " + D.PYREF_PIN_TEST
+        + " -q -p no:cacheprovider -rA",
         "pin_file_sha256": hashlib.sha256((D.ROOT / D.PYREF_PIN_REL).read_bytes()).hexdigest(),
         "snapshot_sha256": hashlib.sha256((D.ROOT / D.PYREF_SNAPSHOT_REL).read_bytes()).hexdigest(),
     }  # fmt: skip
@@ -1831,6 +1861,17 @@ def test_source_transition_link_fields_and_the_chain_validator(
     refuses(lambda c: c[1].update(to_src_ionmc_tree="z" * 40), "differs from the last")
     refuses(lambda c: c[1]["pyref"].update(exit_code=1), "PY-REF record")
     refuses(lambda c: c[1]["pyref"].update(log_commit="d" * 40), "PY-REF record")
+    refuses(lambda c: c[1]["pyref"].pop("nodes"), "PY-REF nodes")
+    refuses(lambda c: c[1]["pyref"].update(nodes=c[1]["pyref"]["nodes"][:-1]), "PY-REF nodes")
+    refuses(lambda c: c[1]["pyref"]["nodes"].append("x::extra"), "PY-REF nodes")
+    refuses(lambda c: c[1]["pyref"].update(n_passed=18), "n_passed")
+    refuses(lambda c: c[1]["pyref"].update(exit_code=2), "PY-REF record")
+    refuses(lambda c: [c[1]["pyref"].pop(k) for k in ("nodes", "n_passed", "command")],
+            "PY-REF nodes")  # fmt: skip
+    refuses(lambda c: c[1]["pyref"].update(command="python -m pytest x.py -rA -k a"), "command")
+    refuses(lambda c: c[1]["pyref"].update(pin_file_sha256="z"), "64-hex")
+    refuses(lambda c: c[1]["pyref"].update(pin_file_sha256="0" * 64), "may change only")
+    refuses(lambda c: c[1]["pyref"].update(snapshot_sha256="0" * 64), "may change only")
     refuses(lambda c: c[1].update(evidence_units={"added": ["case1"], "added_entries": 0}),
             "evidence units are not unchanged")  # fmt: skip
     refuses(lambda c: c[1].pop("pyref"), "required field is missing")
