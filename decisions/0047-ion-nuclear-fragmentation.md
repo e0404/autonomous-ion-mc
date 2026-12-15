@@ -667,6 +667,22 @@ transport disabled for the control only); `partial_zpm1_x1p5` preserves σ_eff (
     fewer α in BUILD-Z (Z = 1/2), THIN, DIST and SR-1 M; more protons above 250/500 MeV. No change in V3-009.
     Campaign 2 grades the model as transcribed. Any correction is a later source-justified decision (A-8) with its
     own blind discriminator, never justified by the TOPAS comparison.
+21. Fast Z = 1 emission (2026-12-15, campaign 2, THIN-PV reading B at He 150, blind): behind 2 cm of water the TOPAS
+    Z = 1 fluence per entrance He that carries an initial kinetic energy above the mid-rapidity value T_mid(E0) is
+    1.56 x the ionmc Z = 1 fluence (THIN-PV; the velocity cut removes only 11-15 % of the TOPAS Z = 1 fluence), so the
+    THIN-He deficit (campaign 1 -55 %, campaign 2 -43 %) is projectile-velocity Z = 1 that the transcribed model does
+    not emit, not target-rapidity protons. The BUILD-Z-He Z = 1 deficit at 0.25 R80 (0.63-0.74) and the O Z = 1
+    deficit at every plane (0.28-0.58) are consistent with it. Candidate sources are limitation 20 (the (0,0)
+    full-disintegration channel with no alpha and the dropped equal-radius region), the one-nucleon-ablation
+    partials and the Goldhaber-only momentum model; none is tested here. Not corrected in V3-009; A-8 territory.
+22. Campaign-2 TOPAS grading (2026-12-15): the ion nuclear model of this decision is not TOPAS-validated. For C and O
+    the gating rows BUILD-Z, DIST, LAT-FRAG and THIN fail on the main, held-out and blind sets (TD-FULL-N-C passes;
+    TD-FULL-N-O fails the R20 - R80 criterion at O 400 and O 200): ionmc overpredicts the Z >= 2 fragment fluences
+    (C Z = 4 1.4-1.9 x; O Z = 2-4 and Z = 7 1.4-3.8 x TOPAS), the distal fragment dose (1.22-1.55 x in the 1-10 cm bins
+    beyond R80) and underpredicts the Z = 1 lateral second moment (0.44-0.62 x). For He the Z = 1 build-up at 0.25 R80
+    and THIN fail (limitation 21) while LAT-FRAG and TD-FULL-N pass on every set and DIST passes at the blind case
+    only. ATT (report-only) is outside its 6 % everywhere (8-23 %). Every FAIL is preserved; nothing is re-graded;
+    the disposition is an operator decision. Not a clinical claim.
 
 ## Uncertainty
 
@@ -715,6 +731,33 @@ THIN-He is to be graded (case 11 and its control within the bounds; grading reco
 `grading/thin-he.json`, cited by commit in the plan once written); every other TOPAS-graded row is
 not evaluable in campaign 1. Campaign 2 follows by prospective amendment (A-7, outline); campaign 1 stays recorded.
 Not a clinical claim.
+
+[2026-12-15, campaign 2, GRADED ONCE] Evidence: ionmc summaries sealed at 7313726e (seal commit U = 59d46ffe, review
+REVIEW-869174a5, VAL-20261215-044820-7DB69A); 37 TOPAS runs at 58c96901 (records d84e6e25); grading records
+`grading/cons5-c2.json` and `main-c2.json` (e9adb001), `heldout-c2.json` (864eef35), `blind-c2.json` (8e87a764),
+`report.md` (2f8d0671); the blind cases 16-21 were sealed before any TOPAS bundle existed and no TOPAS point value of
+16-21 was displayed before `blind-c2.json`. CONS-5: PASS (0 of 31 units violate; the A-7 fixes hold at the evidence
+N). All 17 negative controls FAIL (discriminating). Row verdicts (main / held-out / blind; a FAIL stays FAIL):
+BUILD-Z He, C, O FAIL in every set; DIST He FAIL / FAIL / PASS, C and O FAIL in every set; LAT-FRAG He PASS in every
+set, C and O FAIL in every set; TD-FULL-N He PASS and C PASS in every set (the held-out set is seen-reference), O FAIL
+/ PASS (seen-reference) / FAIL on the R20 - R80 criterion; THIN He, C, O FAIL (main and blind); THIN-PA FAIL (bitwise
+equal to THIN, as expected in A-7(iv) item (6)); THIN-PV FAIL with readings He B, C C, O C; ATT (report-only in
+campaign 2) outside 6 % at every case (8.4-23.2 %). Pattern: ionmc emits too few Z = 1 (He: 0.63-0.74 of TOPAS at
+0.25 R80; O: 0.28-0.58 at every plane) and, for C and O, too many Z >= 2 fragments (C Z = 4 1.4-1.9 x, O Z = 2-4 and
+Z = 7 1.4-3.8 x), deposits 22-55 % too much distal dose (DIST bins), and gives Z = 1 lateral second moments 38-56 %
+too small for C and O (0.44-0.62 x). THIN-PV (the held-out discriminator for the campaign-1 THIN-He FAIL): the projectile-velocity
+cut removes 11-15 % of the TOPAS Z = 1 fluence behind 2 cm for He and < 0.1 % of any Z >= 4 fluence; He reads B (the
+Z = 1 deficit is fast Z = 1 that ionmc does not emit; the slow-proton attribution hypothesis of 2026-12-08 is NOT
+supported; limitation 21); C and O read C as pre-registered, and the C Z = 4 / O Z = 7 excess (ionmc about 2 x TOPAS)
+is the partial cross sections themselves (§2, QUAL-6 FAIL, O uncalibrated), not a velocity-class effect. The
+pre-registered consequences apply: the distal fragment field is theory-only at He 220, C 400, O 300, O 400 (S8b
+downgrade); oxygen fragment build-up and distal fragment dose are theory-only (A-2); the ion nuclear capability of
+this decision is NOT validated against TOPAS. Validated against TOPAS (blind): LAT-FRAG-He, TD-FULL-N-He,
+TD-FULL-N-C, and DIST-He at the single blind case 16. Plan §F: the STOP condition (gating row FAIL without a reviewed
+prospective amendment) is met; the integration criterion is not met; no tolerance or row is relaxed; the task's
+disposition is requested from the operator by intervention (authorization; precedent IR-20261116-204824-29B867 for
+V3-008). Any model correction is a later source-justified decision (A-8) with its own blind discriminator, never
+justified by these TOPAS comparisons. Not a clinical claim.
 
 ## Amendments
 
