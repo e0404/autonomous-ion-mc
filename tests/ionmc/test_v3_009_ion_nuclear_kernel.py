@@ -32,6 +32,8 @@ from ionmc.transport import reference as ref
 from ionmc.transport.channel_device import empty_channel_data, make_channel_data
 from ionmc.transport.ion_nuclear_kernel import (
     COUNTER_COLUMNS,
+    DBG_NF,
+    DBG_NI,
     STACK_DEPTH,
     TALLY_NUCLEAR_COLUMNS,
     make_ion_nuclear_kernel,
@@ -129,12 +131,21 @@ def _reference(eff: Any) -> tuple[Any, np.ndarray, np.ndarray]:
     return part, captured["t"], captured["c"]
 
 
-def launch_once(eff: Any, device: str = "cpu") -> dict[str, Any]:
+def launch_once(
+    eff: Any,
+    device: str = "cpu",
+    *,
+    entries: list[tuple[float, ...]] | None = None,
+    hists: list[int] | None = None,
+    debug_cap: int = 0,
+) -> dict[str, Any]:
     """One launch of the kernel over every history of ``eff`` (all rows fresh); returns the
-    output arrays as numpy."""
+    output arrays as numpy.  With ``entries`` (reference particle entries, 14-tuples of
+    ``_particle_inner``) and ``hists`` (their history indices) every row is instead one recorded
+    particle (fresh = 0, a stack of 1) run by the debug kernel (record buffer ``debug_cap``)."""
     cfgr = eff.requested
     it = eff.ion_nuclear
-    n = cfgr.run.n_histories
+    n = cfgr.run.n_histories if entries is None else len(entries)
     n_b = cfgr.run.n_batches
     n_g = len(cfgr.scoring)
     pack = DV.cached_ion_nuclear_device(it, eff, device=device)
@@ -151,7 +162,7 @@ def launch_once(eff: Any, device: str = "cpu") -> dict[str, Any]:
             SP.S, eff.channels, eff.tables, n_batches=n_b, n_grids=n_g, a_nucleon=a_prim,
             species_id=int(it.primary_id), generation=0, device=device,
         )  # fmt: skip
-    kern = make_ion_nuclear_kernel(True, False, meta.map_eval)
+    kern = make_ion_nuclear_kernel(entries is None, entries is not None, meta.map_eval)
     geo = eff.geometry
     sizes = [g.n_voxels for g in cfgr.scoring]
     offs = np.concatenate(([0], np.cumsum(sizes)[:-1])).astype(np.int64)
@@ -174,8 +185,14 @@ def launch_once(eff: Any, device: str = "cpu") -> dict[str, Any]:
     k_tr = min(TRACE_K, n)
     z = {
         "act": wp.array(np.arange(n, dtype=np.int32), dtype=wp.int32, device=device),
-        "hist_h": wp.array(np.arange(n, dtype=np.uint32), dtype=wp.uint32, device=device),
-        "fresh": wp.array(np.ones(n, dtype=np.int32), dtype=wp.int32, device=device),
+        "hist_h": wp.array(
+            np.arange(n, dtype=np.uint32) if hists is None else np.array(hists, dtype=np.uint32),
+            dtype=wp.uint32,
+            device=device,
+        ),
+        "fresh": wp.array(
+            np.full(n, 1 if entries is None else 0, dtype=np.int32), dtype=wp.int32, device=device
+        ),
         "stk_f": wp.zeros((n, STACK_DEPTH, 8), dtype=wp.float64, device=device),
         "stk_i": wp.zeros((n, STACK_DEPTH, 6), dtype=wp.int32, device=device),
         "stk_n": wp.zeros(n, dtype=wp.int32, device=device),
@@ -200,13 +217,29 @@ def launch_once(eff: Any, device: str = "cpu") -> dict[str, Any]:
             (max(k_tr, 1), eff.max_steps, TRACE_N_CONTINUOUS), dtype=wp.float64, device=device
         ),
         "trace_n": wp.zeros(max(k_tr, 1), dtype=wp.int32, device=device),
+        "dbg_n": wp.zeros(1, dtype=wp.int32, device=device),
+        "dbg_i": wp.zeros((max(debug_cap, 1), DBG_NI), dtype=wp.int32, device=device),
+        "dbg_f": wp.zeros((max(debug_cap, 1), DBG_NF), dtype=wp.float64, device=device),
     }
+    if entries is not None:
+        e = np.array(entries, dtype=np.float64)  # px py pz ux uy uz T sid gid gen ix iy iz p1v1
+        z["stk_f"] = wp.array(
+            np.pad(
+                e[:, [0, 1, 2, 3, 4, 5, 6, 13]][:, None, :], ((0, 0), (0, STACK_DEPTH - 1), (0, 0))
+            ),
+            dtype=wp.float64, device=device,
+        )  # fmt: skip
+        z["stk_i"] = wp.array(
+            np.pad(e[:, 7:13].astype(np.int32)[:, None, :], ((0, 0), (0, STACK_DEPTH - 1), (0, 0))),
+            dtype=wp.int32, device=device,
+        )  # fmt: skip
+        z["stk_n"] = wp.array(np.ones(n, dtype=np.int32), dtype=wp.int32, device=device)
     inputs = [
         ctl, pack.data, chan, cx, mat, dens, g_origin, g_spacing, g_inv, g_shape, g_off,
         z["act"], z["hist_h"], z["fresh"], z["stk_f"], z["stk_i"], z["stk_n"], z["pend_n"],
         z["pend_f"], z["pend_i"], z["slot"], z["ps_f"], z["ps_i"], z["edep"], z["edep_sp"],
         z["tally_rows"], z["counter_rows"], z["hpath"], z["hflag"], z["end_state"],
-        z["end_code"], z["trace_i"], z["trace_f"], z["trace_n"],
+        z["end_code"], z["trace_i"], z["trace_f"], z["trace_n"], z["dbg_n"], z["dbg_i"], z["dbg_f"],
     ]  # fmt: skip
     wp.launch(kern, dim=n, inputs=inputs, device=device)
     wp.synchronize()
@@ -279,4 +312,10 @@ def test_single_launch_parity(name: str, world_patch: None) -> None:
     )
     REPORT.append(line)
     print(line)
-    assert int(c_ref[:, COUNTER_COLUMNS.index("generation_cap_overflow")].sum()) >= 0
+    cap_ref = int(c_ref[:, COUNTER_COLUMNS.index("generation_cap_overflow")].sum())
+    cap_kern = int(out["counter_rows"][:, COUNTER_COLUMNS.index("generation_cap_overflow")].sum())
+    assert cap_kern == cap_ref, f"{name}: cap overflow kernel {cap_kern} != reference {cap_ref}"
+    if name == "P1":  # 4He at 220 MeV/u: no nuclear candidate is accepted within 50 mm
+        assert cap_ref == 0, "P1: no accepted candidate expected"
+    else:  # the fixture must keep exercising the cap branch (an accepted, suppressed candidate)
+        assert cap_ref > 0, f"{name}: the cap-suppression branch is not covered"

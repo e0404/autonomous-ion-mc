@@ -22,8 +22,11 @@ position, 3-5 direction, 6 energy (``t1`` at an event), 7 ``p1v1``, 8 ``n_lam``,
 
 Counter columns (20) = ``COUNTER_NAMES + ION_COUNTER_NAMES + NUCLEAR_COUNTER_NAMES +
 ION_NUCLEAR_COUNTER_NAMES``; tally columns = 6 fixed, ``G`` outside, ``G`` quantization, the
-channel columns, then ``NUCLEAR_TALLY_NAMES + ION_NUCLEAR_TALLY_NAMES``.  ``debug=True`` (the
-recorded-input twin records) is not part of phase 3A.  Not a clinical claim.
+channel columns, then ``NUCLEAR_TALLY_NAMES + ION_NUCLEAR_TALLY_NAMES``.  ``debug=True`` writes the
+recorded-input twin records (STEP, M, CAND, EXIT) into ``dbg_n`` / ``dbg_i`` / ``dbg_f`` (layout at
+``DBG_STEP``; ``dbg_n[0]`` counts every record, so ``dbg_n[0] > capacity`` flags an overflow; the
+three arrays are arguments of every variant and unused when ``debug`` is False; ``ps_i`` column 13
+is the walk ordinal).  Not a clinical claim.
 """
 
 import functools
@@ -75,14 +78,25 @@ COUNTER_COLUMNS = (
 TALLY_NUCLEAR_COLUMNS = NUCLEAR_TALLY_NAMES + ION_NUCLEAR_TALLY_NAMES
 _TWO_PI = 2.0 * math.pi
 
+# debug record layout (``debug=True``); one row of ``dbg_i`` / ``dbg_f`` per record, all in the
+# order of the reference calls of the thread (rows of different histories interleave):
+#   dbg_i columns: 0 kind, 1 history row, 2 genealogy id, 3 walk ordinal (number of STEP records
+#   of this particle written before this one), 4 aux (STEP -; M material; CAND outcome code;
+#   EXIT species id), 5-7 voxel (CAND, EXIT), 8 nuclear block counter (CAND: the counter before
+#   the draw; EXIT: the event base), 9 generation (EXIT).
+#   dbg_f columns: STEP 0-2 p0, 3-5 d0, 6 leg1, 7-9 hinge, 10-12 d1, 13 leg2, 14 deposit, 15 s_act,
+#   16 s_start, 17 s_end;  M 0 rho, 1 s_act, 2 e_mid, 3 m_tau after the step;  CAND 0 s_hat,
+#   1 energy, 2-4 position, 5-7 direction;  EXIT 0 t1, 1-3 position, 4-6 direction, 7 u_target.
+DBG_STEP, DBG_M, DBG_CAND, DBG_EXIT = 1, 2, 3, 4
+DBG_CAND_FICTITIOUS, DBG_CAND_CAP, DBG_CAND_VIOLATION, DBG_CAND_EVENT = 0, 1, 2, 3
+DBG_NI, DBG_NF = 10, 18
+
 
 @functools.cache
 def make_ion_nuclear_kernel(diag: bool, debug: bool, ion_eval: str) -> wp.Kernel:
     """The cached kernel ``ion_nuclear_transport`` (see the module docstring)."""
     if ion_eval not in ("table", "root", "unused"):
         raise ValueError(f"ion_eval must be 'table', 'root' or 'unused', got {ion_eval!r}")
-    if debug:
-        raise NotImplementedError("the debug record variant belongs to phase 3B")
     name = "float64"
     D = wp.float64
     SP = make_ion_support()
@@ -163,6 +177,70 @@ def make_ion_nuclear_kernel(diag: bool, debug: bool, ion_eval: str) -> wp.Kernel
         end_state[row, 10] = D(0.0)
         end_code[row] = code
 
+    @named_func(name)
+    def dbg_open(
+        dbg_n: wp.array(dtype=wp.int32),
+        dbg_i: wp.array2d(dtype=wp.int32),
+        dbg_f: wp.array2d(dtype=D),
+        kind: int,
+        row: int,
+        gid: int,
+        ordinal: int,
+    ) -> int:
+        """Reserve the next debug record (``-1`` once the buffer is full: ``dbg_n[0]`` keeps
+        counting, so ``dbg_n[0] > capacity`` is the overflow flag) and write its header."""
+        di = wp.atomic_add(dbg_n, 0, 1)
+        if di >= dbg_i.shape[0]:
+            return -1
+        dbg_i[di, 0] = kind
+        dbg_i[di, 1] = row
+        dbg_i[di, 2] = gid
+        dbg_i[di, 3] = ordinal
+        for c in range(4, dbg_ni):
+            dbg_i[di, c] = 0
+        for c in range(dbg_nf):
+            dbg_f[di, c] = D(0.0)
+        return di
+
+    @named_func(name)
+    def dbg_cand(
+        dbg_n: wp.array(dtype=wp.int32),
+        dbg_i: wp.array2d(dtype=wp.int32),
+        dbg_f: wp.array2d(dtype=D),
+        row: int,
+        gid: int,
+        ordinal: int,
+        outcome: int,
+        ix: int,
+        iy: int,
+        iz: int,
+        nc_before: int,
+        s_hat: D,
+        energy: D,
+        px: D,
+        py: D,
+        pz: D,
+        ux: D,
+        uy: D,
+        uz: D,
+    ):
+        """CAND record: the thinning decision of one candidate (outcome code ``DBG_CAND_*``)."""
+        dr = dbg_open(dbg_n, dbg_i, dbg_f, rec_cand, row, gid, ordinal)
+        if dr >= 0:
+            dbg_i[dr, 4] = outcome
+            dbg_i[dr, 5] = ix
+            dbg_i[dr, 6] = iy
+            dbg_i[dr, 7] = iz
+            dbg_i[dr, 8] = nc_before
+            dbg_f[dr, 0] = s_hat
+            dbg_f[dr, 1] = energy
+            dbg_f[dr, 2] = px
+            dbg_f[dr, 3] = py
+            dbg_f[dr, 4] = pz
+            dbg_f[dr, 5] = ux
+            dbg_f[dr, 6] = uy
+            dbg_f[dr, 7] = uz
+
     u_zero = wp.constant(wp.uint32(0))
     p_transport = wp.constant(wp.uint32(PURPOSE_TRANSPORT))
     p_source = wp.constant(wp.uint32(PURPOSE_SOURCE))
@@ -177,6 +255,13 @@ def make_ion_nuclear_kernel(diag: bool, debug: bool, ion_eval: str) -> wp.Kernel
     code_missed = wp.constant(END_MISSED_WORLD)
     code_nuclear = wp.constant(END_NUCLEAR)
     with_diag = wp.constant(diag)
+    with_debug = wp.constant(debug)
+    dbg_ni = wp.constant(DBG_NI)
+    dbg_nf = wp.constant(DBG_NF)
+    rec_step = wp.constant(DBG_STEP)
+    rec_m = wp.constant(DBG_M)
+    rec_cand = wp.constant(DBG_CAND)
+    rec_exit = wp.constant(DBG_EXIT)
     slot_event = wp.constant(SLOT_EVENT)
     slot_resume = wp.constant(SLOT_RESUME)
     slot_map_error = wp.constant(SLOT_MAP_ERROR)
@@ -230,6 +315,9 @@ def make_ion_nuclear_kernel(diag: bool, debug: bool, ion_eval: str) -> wp.Kernel
         trace_i: wp.array3d(dtype=wp.int32),
         trace_f: wp.array3d(dtype=wp.float64),
         trace_n: wp.array(dtype=wp.int32),
+        dbg_n: wp.array(dtype=wp.int32),
+        dbg_i: wp.array2d(dtype=wp.int32),
+        dbg_f: wp.array2d(dtype=D),
     ):
         tid = wp.tid()
         row = act[tid]
@@ -269,6 +357,7 @@ def make_ion_nuclear_kernel(diag: bool, debug: bool, ion_eval: str) -> wp.Kernel
         blocks = int(0)
         zero_run = int(0)
         birth = int(1)
+        walk_ord = int(0)  # debug: STEP records written for the current particle
 
         # 1. host point deposits of the previous event, applied first
         for jp in range(pend_n[row]):
@@ -395,6 +484,7 @@ def make_ion_nuclear_kernel(diag: bool, debug: bool, ion_eval: str) -> wp.Kernel
                 blocks = ps_i[row, 9]
                 zero_run = ps_i[row, 10]
                 birth = ps_i[row, 11]
+                walk_ord = ps_i[row, 13]
                 have = int(1)
                 resumed = int(1)
             elif stk_n[row] > 0:
@@ -440,6 +530,7 @@ def make_ion_nuclear_kernel(diag: bool, debug: bool, ion_eval: str) -> wp.Kernel
                 if gen > 0:
                     cur_slice = cur_slice + 1
                 if resumed == 0:
+                    walk_ord = int(0)
                     t_birth = energy
                     m_tau = D(0.0)
                     steps = int(0)
@@ -715,6 +806,28 @@ def make_ion_nuclear_kernel(diag: bool, debug: bool, ion_eval: str) -> wp.Kernel
                                 ss_mid, ss_k, ss_dot = step_state_ion(
                                     chan, cx, k, ss_e, mean, s_act
                                 )
+                            if with_debug:
+                                dr = dbg_open(dbg_n, dbg_i, dbg_f, rec_step, row, gid, walk_ord)
+                                walk_ord = walk_ord + 1
+                                if dr >= 0:
+                                    dbg_f[dr, 0] = px
+                                    dbg_f[dr, 1] = py
+                                    dbg_f[dr, 2] = pz
+                                    dbg_f[dr, 3] = ux
+                                    dbg_f[dr, 4] = uy
+                                    dbg_f[dr, 5] = uz
+                                    dbg_f[dr, 6] = leg1
+                                    dbg_f[dr, 7] = hx
+                                    dbg_f[dr, 8] = hy
+                                    dbg_f[dr, 9] = hz
+                                    dbg_f[dr, 10] = d1x
+                                    dbg_f[dr, 11] = d1y
+                                    dbg_f[dr, 12] = d1z
+                                    dbg_f[dr, 13] = leg2
+                                    dbg_f[dr, 14] = deposit
+                                    dbg_f[dr, 15] = s_act
+                                    dbg_f[dr, 16] = s0
+                                    dbg_f[dr, 17] = s_end_pw
                             ovf_s = deposit_step_sp(
                                 edep, edep_sp, tally_rows, hpath, hflag, row, batch,
                                 v3(px, py, pz), v3(ux, uy, uz), leg1, v3(hx, hy, hz),
@@ -728,6 +841,14 @@ def make_ion_nuclear_kernel(diag: bool, debug: bool, ion_eval: str) -> wp.Kernel
 
                         if m_on == 1 and s_act > zd:
                             m_tau = z1_m_step(d, m_tau, k, m, rho, s_act, energy - D(0.5) * deposit)
+                            if with_debug:
+                                dr = dbg_open(dbg_n, dbg_i, dbg_f, rec_m, row, gid, walk_ord)
+                                if dr >= 0:
+                                    dbg_i[dr, 4] = m
+                                    dbg_f[dr, 0] = rho
+                                    dbg_f[dr, 1] = s_act
+                                    dbg_f[dr, 2] = energy - D(0.5) * deposit
+                                    dbg_f[dr, 3] = m_tau
                         px = D(nxp)
                         py = D(nyp)
                         pz = D(nzp)
@@ -794,6 +915,18 @@ def make_ion_nuclear_kernel(diag: bool, debug: bool, ion_eval: str) -> wp.Kernel
                                     acc_c, viol_c = NU.thinning_accept(
                                         u_c0, ion_sigma(d, k, m, energy), s_hat
                                     )
+                                    if with_debug:
+                                        oc = int(DBG_CAND_EVENT)
+                                        if viol_c == 1:
+                                            oc = int(DBG_CAND_VIOLATION)
+                                        elif acc_c == 0:
+                                            oc = int(DBG_CAND_FICTITIOUS)
+                                        elif gen >= ctl.gen_cap:
+                                            oc = int(DBG_CAND_CAP)
+                                        dbg_cand(
+                                            dbg_n, dbg_i, dbg_f, row, gid, walk_ord, oc, ix, iy, iz,
+                                            nc - 1, s_hat, energy, px, py, pz, ux, uy, uz,
+                                        )  # fmt: skip
                                     if viol_c == 1:
                                         counter_rows[row, c_viol] = counter_rows[row, c_viol] + 1
                                         tally_rows[row, 5] = tally_rows[row, 5] + energy
@@ -832,7 +965,26 @@ def make_ion_nuclear_kernel(diag: bool, debug: bool, ion_eval: str) -> wp.Kernel
                                         ps_i[row, 10] = zero_run
                                         ps_i[row, 11] = birth
                                         ps_i[row, 12] = m
-                                        ps_i[row, 13] = 0
+                                        ps_i[row, 13] = walk_ord
+                                        if with_debug:
+                                            dr = dbg_open(
+                                                dbg_n, dbg_i, dbg_f, rec_exit, row, gid, walk_ord
+                                            )
+                                            if dr >= 0:
+                                                dbg_i[dr, 4] = sid
+                                                dbg_i[dr, 5] = ix
+                                                dbg_i[dr, 6] = iy
+                                                dbg_i[dr, 7] = iz
+                                                dbg_i[dr, 8] = nc
+                                                dbg_i[dr, 9] = gen
+                                                dbg_f[dr, 0] = energy
+                                                dbg_f[dr, 1] = px
+                                                dbg_f[dr, 2] = py
+                                                dbg_f[dr, 3] = pz
+                                                dbg_f[dr, 4] = ux
+                                                dbg_f[dr, 5] = uy
+                                                dbg_f[dr, 6] = uz
+                                                dbg_f[dr, 7] = u_c2
                                         slot[row] = slot_event
                                         ev_exit = int(1)
                                         running = int(0)
