@@ -278,7 +278,7 @@ def run_job(args: argparse.Namespace) -> int:
         return 0
     if out != pc.GEN_ROOT and pc.GEN_ROOT not in out.parents:
         raise SystemExit(f"refused: --out must be under {pc.GEN_ROOT}")
-    rec_path = out / f"J1-attempt-{args.attempt}.json" if args.attempt != 1 else out / "J1.json"
+    rec_path = out / pc.record_name(JOB, args.attempt)
     if rec_path.exists():
         raise SystemExit(f"refused: {rec_path} exists (write-once)")
     if args.cumulative_hours + PROJECTION_H > args.budget_hours:
@@ -295,6 +295,9 @@ def run_job(args: argparse.Namespace) -> int:
         if bad or not ENV_BEFORE_NUMPY:
             raise SystemExit(f"refused: host environment not frozen before numpy: {bad}")
         tree = pc.src_tree()
+    mtree = pc.measurement_tree("HEAD")
+    if not args.smoke:  # A-10 clarification 2 (1): one measurement tree across the step
+        pc.check_prior_trees(pc.RESULTS, mtree)
     D = pc.load_driver()
     cache = os.environ.get("IONMC_CACHE_DIR", str(REPO / _BOOT_ENV["IONMC_CACHE_DIR"]))
     try:
@@ -320,7 +323,8 @@ def run_job(args: argparse.Namespace) -> int:
     ins = [SELF, PERFCAL]
     rec = {"schema": pc.SCHEMA, "step": pc.STEP, "amendment": "A-10", "job": JOB, "attempt": args.attempt,
            "label": LABEL, "report_only": True, "smoke": bool(args.smoke), "status": job_status(points),
-           "code_sha": sha, "dirty": dirty, "src_ionmc_tree": tree, "provenance": "git",
+           "code_sha": sha, "dirty": dirty, "src_ionmc_tree": tree, "scripts_tree_sha256": mtree["scripts_tree_sha256"],
+           "j0_path": None, "provenance": "git",
            "table_id": D.EVIDENCE_TABLE_ID, "proton_table_id": proton_tid, "proton_table_id_note": proton_note,
            "hardware": pc.hardware(), "versions": pc.versions(), "host_env": D.observed_host_env(),
            "host_env_before_numpy": ENV_BEFORE_NUMPY, "thread_probe": points[0].get("thread_probe"),

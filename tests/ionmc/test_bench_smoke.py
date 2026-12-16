@@ -450,6 +450,7 @@ def _prec(job: str, points: list[dict[str, Any]]) -> dict[str, Any]:
         "dirty": False,
         "code_sha": "a" * 40,
         "src_ionmc_tree": "b" * 40,
+        "scripts_tree_sha256": "f" * 64,
         "inputs": [{"sha256": "c" * 64}],
         "points": points,
     }
@@ -613,7 +614,7 @@ def test_propose_null_reasons_and_no_projection() -> None:
 def test_propose_render_and_json_keys(tmp_path: Path) -> None:
     P = _propose()
     ok = _ppt(0, "CF-DL", "python", 1000, [_prun("single", hs=1.37, wall=730.0)])
-    prop = P.propose([_prec("J3", [ok])])
+    prop = P.propose([_prec("J3", [ok])], anchor=[])  # anchored (no anchor reasons)
     md = P.render_markdown(prop)
     assert "Status: PROPOSED — unratified; not a release plan" in md and md.rstrip().endswith(
         "Not a clinical claim."
@@ -648,10 +649,9 @@ def test_propose_render_and_json_keys(tmp_path: Path) -> None:
         "--markdown",
         str(mdp),
     ]
-    assert subprocess.run(argv, capture_output=True, text=True, check=False).returncode == 0
-    assert json.loads(out.read_text())[
-        "schema"
-    ] == "ionmc-perf-proposal-1" and mdp.read_text().endswith("\n")
+    # a lone record without summary.json and host binding is unanchored: refused, no markdown
+    assert subprocess.run(argv, capture_output=True, text=True, check=False).returncode != 0
+    assert json.loads(out.read_text())["status"] == "REFUSED" and not mdp.exists()
     assert (
         subprocess.run(argv, capture_output=True, text=True, check=False).returncode != 0
     )  # write-once
@@ -761,8 +761,13 @@ def test_perfcal_projection_first_cell_rule() -> None:
     assert all(x["origin"] == "host-record" for x in pc.b1_refs())
 
 
-def test_perfcal_j0_coverage_and_not_measured_seedless(tmp_path: Path) -> None:
+def test_perfcal_j0_coverage_and_not_measured_seedless(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     pc = _perfcal()
+    monkeypatch.setattr(
+        pc, "verify_bound", lambda rec, *a: {}
+    )  # binding re-verification: test_perf_calibration_smoke
     cov = {(p.workload, p.n, p.n_batches, p.grid_mm, p.backend) for p in pc.J0_COVERAGE}
     assert cov == {("CF-DL", 1000, 2, 2.0, "warp-cpu"), ("CF-DL", 1000, 10, 2.0, "warp-cpu")}
     assert all(p.runs == () for p in pc.J0_COVERAGE) and 0 not in pc.JOBS
@@ -779,7 +784,7 @@ def test_perfcal_j0_coverage_and_not_measured_seedless(tmp_path: Path) -> None:
         {"status": "RECORDED", "workload": "CF-DL", "backend": "python", "precision": "float64", "variant": "",
          "metrics": {"wall_seconds": 20.0}, "run": {"n": 1000, "n_batches": 20},
          "geometry": {"scoring_grid_mm": 2.0}}]}  # fmt: skip
-    (tmp_path / "J3.json").write_text(json.dumps(rec))
+    (tmp_path / "J3-attempt-1.json").write_text(json.dumps(rec))
     nm = pc.not_measured_entries(tmp_path)
     assert [(e["workload"], e["n"]) for e in nm] == [
         ("CF-DL", 10**5),
@@ -797,68 +802,8 @@ def test_perfcal_j0_coverage_and_not_measured_seedless(tmp_path: Path) -> None:
     assert "never feeds a target" in nm[0]["projection_label"]
 
 
-def _calib_rec(
-    job: str = "J2", attempt: int = 1, sha: str = "a" * 40, **over: Any
-) -> dict[str, Any]:
-    argv = ["benchmarks/transport/perf_calibration.py", "run", "--job", job, "--attempt", str(attempt),
-            "--out", "benchmarks/generated/perf-calibration-1", "--cumulative-hours", "0.00"]  # fmt: skip
-    rec = {"schema": "ionmc-perf-calib-1", "job": job, "attempt": attempt, "status": "RECORDED", "code_sha": sha,
-           "argv": argv, "points": [], "seeds": [], "job_wall_seconds": 99999.0}  # fmt: skip
-    rec.update(over)
-    return rec
-
-
-def _signed(rec: dict[str, Any], **over: Any) -> dict[str, Any]:
-    a = rec["argv"]
-    hr = {"run_id": "RUN-x", "sha": rec["code_sha"], "duration_seconds": 3600.0,
-          "argv": ["/venv/bin/python", a[0], a[1], "--cumulative-hours", "0.00", *a[2:8]]}  # fmt: skip
-    hr.update(over)
-    return hr
-
-
-def test_perfcal_summarize_binds_signed_host_records(tmp_path: Path) -> None:
-    pc = _perfcal()
-    rec = _calib_rec()
-    (tmp_path / "J2.json").write_text(json.dumps(rec))
-    with pytest.raises(SystemExit, match="no signed host-run record"):
-        pc.summarize(tmp_path, {}, None)
-    with pytest.raises(SystemExit, match="no signed host-run record"):
-        pc.summarize(tmp_path, {"J2:2": _signed(rec)}, None)  # keyed by (job, attempt)
-    with pytest.raises(SystemExit, match="head SHA"):
-        pc.summarize(tmp_path, {"J2:1": _signed(rec, sha="b" * 40)}, None)
-    with pytest.raises(SystemExit, match="argv"):
-        pc.summarize(
-            tmp_path,
-            {
-                "J2:1": _signed(
-                    rec, argv=["/venv/bin/python", "x.py", "run", "--job", "J2", "--attempt", "2"]
-                )
-            },
-            None,
-        )
-    with pytest.raises(SystemExit, match="differs from the record's argv"):
-        pc.summarize(
-            tmp_path, {"J2:1": _signed(rec, argv=[*_signed(rec)["argv"], "--j0", "other"])}, None
-        )
-    with pytest.raises(
-        SystemExit, match="duration_seconds"
-    ):  # the self-measured wall is never substituted
-        pc.summarize(
-            tmp_path,
-            {"J2:1": {k: v for k, v in _signed(rec).items() if k != "duration_seconds"}},
-            None,
-        )
-    doc = pc.summarize(tmp_path, {"J2:1": _signed(rec)}, None)
-    assert doc["cumulative_host_h"] == pytest.approx(1.0) and doc["jobs"][0][
-        "host_wall_h"
-    ] == pytest.approx(1.0)
-    assert doc["jobs"][0]["run_id"] == "RUN-x" and len(doc["not_measured"]) == 4
-    (tmp_path / "J2-attempt-2.json").write_text(json.dumps(_calib_rec("J2", 2)))
-    r2 = _calib_rec("J2", 2)
-    doc = pc.summarize(
-        tmp_path, {"J2:1": _signed(rec), "J2:2": _signed(r2, duration_seconds=1800.0)}, None
-    )
-    assert doc["cumulative_host_h"] == pytest.approx(1.5)
+# the signed host-run binding of summarize (A-10 clarification 2 (3)) is tested in
+# tests/ionmc/test_perf_calibration_smoke.py against synthetic signed host-run records
 
 
 def test_perfcal_child_wall_includes_save_for_influence() -> None:

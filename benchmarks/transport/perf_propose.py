@@ -5,7 +5,11 @@
 release plan, never a verdict). Only measured values feed a target: no projection, no extrapolation.
 The module imports nothing from ``ionmc``, numpy or ``validation/``.
 
-CLI: ``propose --records DIR --out proposed-targets.json --markdown performance-targets-proposal-v1.md``.
+CLI: ``propose --records DIR --out proposed-targets.json --markdown performance-targets-proposal-v1.md``. The CLI
+anchors the records first (A-10 clarification 2 (4), ``anchor_reasons``): the ``summary.json`` of ``perf_calibration
+summarize`` is required, each bound record's file digest and host-record binding are re-verified, and every
+declared input digest is checked against the artifact bytes (``git show <code_sha>:<path>``, or the tracked J0
+record). ``render_markdown`` refuses an unanchored proposal.
 
 Not a clinical claim.
 """
@@ -18,6 +22,7 @@ import hashlib
 import json
 import re
 import statistics
+import subprocess
 import sys
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from pathlib import Path
@@ -25,6 +30,12 @@ from typing import Any
 
 sys.dont_write_bytecode = True
 
+REPO = Path(__file__).resolve().parents[2]
+HOST_RECORDS_REL = ".ionmc-cache/host-run-records"
+RESULTS_REL = "benchmarks/results/perf-calibration-1"
+SUMMARY_SCHEMA = "ionmc-perf-calib-summary-1"
+# clarification 2 (1): successive job commits may differ only by evidence commits touching these paths
+EVIDENCE_PATHS = (RESULTS_REL + "/", "validation/plans/v3-009-acceptance.md")
 SCHEMA = "ionmc-perf-proposal-1"
 RECORD_SCHEMA = "ionmc-perf-calib-1"
 STATUS = "PROPOSED — unratified; not a release plan"
@@ -272,6 +283,9 @@ class LineageCheck:
 
 ACCEPTED_STATUS = ("RECORDED", "NOT_RUNNABLE")
 _HEX40 = re.compile(r"[0-9a-f]{40}")
+_HEX64 = re.compile(r"[0-9a-f]{64}")
+_RECORD_FILE = re.compile(r"J\d-attempt-[12]\.json")
+_J0_INPUT = re.compile(re.escape(RESULTS_REL) + r"/J0-attempt-[12]\.json")
 
 
 def _rid(rec: dict[str, Any]) -> str:
@@ -285,14 +299,15 @@ def record_hash(rec: dict[str, Any]) -> str:
 
 
 def validate_records(records: list[dict[str, Any]], file_sha256: dict[str, str] | None = None,
-                     declared_sha256: dict[str, str] | None = None) -> LineageCheck:  # fmt: skip
+                     declared_sha256: dict[str, str] | None = None,
+                     extra_reasons: list[str] | None = None) -> LineageCheck:  # fmt: skip
     """Fail closed: every reason a set of records may not feed a proposal (empty ``reasons`` = accepted).
 
     ``file_sha256`` maps record id (``J3-attempt-1``) to the sha256 of the on-disk bytes; ``declared_sha256`` maps it to
     the digest ``perf_calibration`` wrote for that file (summary.json ``record_sha256`` = sha256 of the file bytes). A
     declared digest that differs from (or has no) file digest refuses.
     """
-    why: list[str] = []
+    why: list[str] = list(extra_reasons or [])
     for rid, dig in (declared_sha256 or {}).items():
         if (file_sha256 or {}).get(rid) != dig:
             why.append(f"{rid}: declared record_sha256 does not match the sha256 of the file bytes")
@@ -324,6 +339,8 @@ def validate_records(records: list[dict[str, Any]], file_sha256: dict[str, str] 
             why.append(f"{rid}: code_sha missing or not 40-hex")
         if not (isinstance(rec.get("src_ionmc_tree"), str) and rec["src_ionmc_tree"]):
             why.append(f"{rid}: src_ionmc_tree missing")
+        if not (isinstance(rec.get("scripts_tree_sha256"), str) and _HEX64.fullmatch(rec["scripts_tree_sha256"])):
+            why.append(f"{rid}: scripts_tree_sha256 missing or not 64-hex")
     # attempts: a later attempt supersedes only a FAILED earlier attempt that is present
     active: list[dict[str, Any]] = []
     for (job, att), rec in sorted(keyed.items()):
@@ -345,7 +362,7 @@ def validate_records(records: list[dict[str, Any]], file_sha256: dict[str, str] 
         if not rec.get("validate_only"):  # a J0 validate-only record is lineage-checked but yields no target cell
             active.append(rec)
         inputs = rec.get("inputs")
-        if not (isinstance(inputs, list) and inputs and all(isinstance(i, dict) and isinstance(i.get("sha256"), str) and i["sha256"] for i in inputs)):
+        if not (isinstance(inputs, list) and inputs and all(isinstance(i, dict) and isinstance(i.get("sha256"), str) and _HEX64.fullmatch(i["sha256"]) for i in inputs)):
             why.append(f"{rid}: input hashes (inputs[].sha256) missing or null")
         if rec.get("status") == "RECORDED":
             for pt in rec.get("points") or []:
@@ -358,21 +375,28 @@ def validate_records(records: list[dict[str, Any]], file_sha256: dict[str, str] 
                     code = r.get("exit_code")
                     if code != 0 or isinstance(code, bool):
                         why.append(f"{rid} p{pt.get('p')} run {r.get('r')}: child exit code {code!r}, not recorded 0")
+    # A-10 clarification 2 (1): "one clean SHA" = one measurement tree (src/ionmc tree + scripts digest); the job
+    # commits may differ only by evidence commits (checked against git by ``anchor_reasons``)
     shas = sorted({str(r.get("code_sha")) for r in keyed.values()})
     trees = sorted({str(r.get("src_ionmc_tree")) for r in keyed.values()})
-    if len(shas) > 1:
-        why.append(f"more than one code SHA across records: {shas}")
+    scripts = sorted({str(r.get("scripts_tree_sha256")) for r in keyed.values()})
     if len(trees) > 1:
         why.append(f"more than one src/ionmc tree across records: {trees}")
+    if len(scripts) > 1:
+        why.append(f"more than one scripts tree across records: {scripts}")
     ok = not why
-    return LineageCheck(ok, why, active if ok else [], shas[0] if ok else None, trees[0] if ok else None,
+    return LineageCheck(ok, why, active if ok else [], shas[0] if ok and len(shas) == 1 else None, trees[0] if ok else None,
                         {_rid(r): (file_sha256 or {}).get(_rid(r)) or record_hash(r) for r in active} if ok else {})  # fmt: skip
 
 
 def propose(records: list[dict[str, Any]], file_sha256: dict[str, str] | None = None,
-            declared_sha256: dict[str, str] | None = None) -> dict[str, Any]:  # fmt: skip
-    """A-10 (5): proposed targets per workload-defining cell from measured records only; fails closed on lineage."""
-    lc = validate_records(records, file_sha256, declared_sha256)
+            declared_sha256: dict[str, str] | None = None,
+            anchor: list[str] | None = None) -> dict[str, Any]:  # fmt: skip
+    """A-10 (5): proposed targets per workload-defining cell from measured records only; fails closed on lineage.
+
+    ``anchor`` is the reason list of ``anchor_reasons`` (empty = anchored); None = not anchored (a pure-rule
+    evaluation that ``render_markdown`` refuses to publish)."""
+    lc = validate_records(records, file_sha256, declared_sha256, anchor)
     if not lc.ok:
         return {"proposal": None, "refused": lc.reasons, "status": "REFUSED"}
     recs = lc.active
@@ -385,7 +409,8 @@ def propose(records: list[dict[str, Any]], file_sha256: dict[str, str] | None = 
             "measurement_sha": lc.measurement_sha, "src_ionmc_tree": lc.src_ionmc_tree,
             "record_hashes": lc.record_hashes,
             "record_file_sha256": {k: v for k, v in (file_sha256 or {}).items() if k in lc.record_hashes},
-            "code_shas": shas, "cells": cells, "footer": FOOTER}  # fmt: skip
+            "code_shas": shas, "record_code_shas": sorted({str(r.get("code_sha")) for r in recs}),
+            "anchored": anchor is not None, "cells": cells, "footer": FOOTER}  # fmt: skip
 
 
 # -- markdown ------------------------------------------------------------------------------------------
@@ -396,7 +421,9 @@ def _fmt(x: Any) -> str:
 
 
 def render_markdown(proposal: dict[str, Any]) -> str:
-    """The text of ``validation/plans/performance-targets-proposal-v1.md``."""
+    """The text of ``validation/plans/performance-targets-proposal-v1.md`` (anchored proposals only)."""
+    if proposal.get("anchored") is not True:
+        raise SystemExit("refused: the proposal is not anchored to summary.json and signed host records")
     L = ["# Performance targets proposal v1", "", f"Status: {proposal['status']}", "",
          "Derived by the pure rule A-10 (5) of `validation/plans/v3-009-acceptance.md` (`benchmarks/transport/perf_propose.py`): "
          "throughput = floor to 2 significant figures of 0.80 x the minimum over >= 3 timed repeats (0.70 x the value for single-run cells); "
@@ -442,6 +469,77 @@ def load_record_files(directory: Path) -> tuple[list[dict[str, Any]], dict[str, 
     return out, digests, declared
 
 
+def _git_blob_sha256(repo: Path, sha: str, path: str) -> str | None:
+    """sha256 of ``git show <sha>:<path>`` (read-only), or None when git cannot produce it."""
+    r = subprocess.run(["git", "-C", str(repo), "show", f"{sha}:{path}"], capture_output=True, check=False)
+    return hashlib.sha256(r.stdout).hexdigest() if r.returncode == 0 else None
+
+
+def _changed_paths(repo: Path, a: str, b: str) -> list[str] | None:
+    r = subprocess.run(["git", "-C", str(repo), "diff", "--name-only", a, b], capture_output=True, text=True, check=False)
+    return r.stdout.splitlines() if r.returncode == 0 else None
+
+
+def anchor_reasons(directory: Path, records: list[dict[str, Any]], host_records: Path, repo: Path = REPO) -> list[str]:
+    """A-10 clarification 2 (4): every reason the records in ``directory`` are not anchored (empty = anchored).
+
+    Requires ``summary.json`` listing exactly the record files; re-verifies each record's host binding (``run_id``,
+    ``host_record_sha256`` equal to the summary's and to the sha256 of the materialized signed host-run record
+    ``<host_records>/<run_id>.json``); checks every declared ``inputs[].sha256`` (64-hex) against the artifact bytes:
+    the tracked J0 record for ``RESULTS_REL/J0-attempt-<n>.json``, else ``git show <code_sha>:<path>``; and requires
+    successive job commits to differ only by evidence commits (``EVIDENCE_PATHS``)."""
+    sj = directory / "summary.json"
+    if not sj.is_file():
+        return [f"summary.json missing in {directory}: run `perf_calibration.py summarize` on the bound records first"]
+    why: list[str] = []
+    summ = json.loads(sj.read_text())
+    if summ.get("schema") != SUMMARY_SCHEMA:
+        why.append(f"summary.json schema is {summ.get('schema')!r}, not {SUMMARY_SCHEMA}")
+    entries = {f"{j.get('job')}-attempt-{j.get('attempt')}": j for j in summ.get("jobs", []) if isinstance(j, dict)}
+    files = sorted(f.name for f in directory.glob("J*.json") if _RECORD_FILE.fullmatch(f.name))
+    if sorted(f"{k}.json" for k in entries) != files:
+        why.append(f"summary.json jobs {sorted(entries)} differ from the record files {files}")
+    for rec in records:
+        rid = _rid(rec)
+        e = entries.get(rid)
+        run_id, hsha = rec.get("run_id"), rec.get("host_record_sha256")
+        if e is None:
+            why.append(f"{rid}: not listed in summary.json")
+        elif not (isinstance(run_id, str) and re.fullmatch(r"RUN-[A-Za-z0-9][A-Za-z0-9._-]{0,127}", run_id)
+                  and isinstance(hsha, str) and _HEX64.fullmatch(hsha)):  # fmt: skip
+            why.append(f"{rid}: no host binding (run_id / host_record_sha256)")
+        elif e.get("run_id") != run_id or e.get("host_record_sha256") != hsha:
+            why.append(f"{rid}: host binding differs from summary.json")
+        else:
+            hf = host_records / f"{run_id}.json"
+            if not hf.is_file():
+                why.append(f"{rid}: signed host-run record {run_id} is not materialized under {host_records}")
+            elif hashlib.sha256(hf.read_bytes()).hexdigest() != hsha:
+                why.append(f"{rid}: host_record_sha256 does not match the materialized host-run record {run_id}")
+        for inp in rec.get("inputs") or []:
+            path, dig = (inp.get("path"), inp.get("sha256")) if isinstance(inp, dict) else (None, None)
+            if not (isinstance(path, str) and isinstance(dig, str) and _HEX64.fullmatch(dig)):
+                why.append(f"{rid}: input {path!r} has no 64-hex sha256; no target from this record")
+                continue
+            if _J0_INPUT.fullmatch(path):
+                f = directory / Path(path).name
+                got = hashlib.sha256(f.read_bytes()).hexdigest() if f.is_file() else None
+            elif _HEX40.fullmatch(str(rec.get("code_sha"))):
+                got = _git_blob_sha256(repo, str(rec["code_sha"]), path)
+            else:
+                got = None
+            if got != dig:
+                why.append(f"{rid}: input {path} is unverifiable or differs from the artifact bytes "
+                           f"({'missing' if got is None else got[:12]} vs declared {dig[:12]}); no target from this record")  # fmt: skip
+    shas = sorted({str(r.get("code_sha")) for r in records if _HEX40.fullmatch(str(r.get("code_sha")))})
+    for other in shas[1:]:
+        ch = _changed_paths(repo, shas[0], other)
+        bad = None if ch is None else [c for c in ch if not c.startswith(EVIDENCE_PATHS)]
+        if ch is None or bad:
+            why.append(f"code SHAs {shas[0][:12]} and {other[:12]} differ by more than evidence commits: {bad}")
+    return why
+
+
 def load_records(directory: Path) -> list[dict[str, Any]]:
     return load_record_files(directory)[0]
 
@@ -460,9 +558,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--records", type=Path, required=True)
     p.add_argument("--out", type=Path, default=None)
     p.add_argument("--markdown", "--md", type=Path, required=True, dest="markdown")
+    p.add_argument("--host-records", type=Path, default=REPO / HOST_RECORDS_REL,
+                   help="materialized signed host-run records (<run_id>.json)")
     a = ap.parse_args(argv)
     recs, digests, declared = load_record_files(a.records)
-    proposal = propose(recs, digests, declared)
+    proposal = propose(recs, digests, declared, anchor_reasons(a.records, recs, a.host_records))
     text = json.dumps(proposal, indent=1, sort_keys=True, allow_nan=False) + "\n"
     if proposal.get("status") == "REFUSED":
         if a.out is not None:

@@ -2,7 +2,9 @@
 """A-10 performance calibration-1 (plan item (h)(3)): measurement, no target, no pass/fail.
 
 Subcommands: ``run`` (one job J0-J9; J1 lives in ``bench_ion_nuclear.py``), ``_child`` (internal: one
-fresh process per (point, repeat)), ``ledger`` (planned seed ledger), ``summarize``. Every record has the
+fresh process per (point, repeat)), ``ledger`` (planned seed ledger), ``bind`` (sandbox: verify the signed
+host-run record of one (job, attempt) and copy its record into the tracked results dir, A-10 clarification 2
+(1)), ``summarize`` (sandbox: bound records only, signed walls only, clarification 2 (3)). Every record has the
 schema ``ionmc-perf-calib-1`` and the label "calibration measurement; no target; no pass/fail"; its status
 words are RECORDED, NOT_RUNNABLE or FAILED. The frozen matrix is the module-level data ``JOBS`` (A-10 (3));
 the runnable rule (4) is the pure function ``runnable``. Nothing here changes ``src/ionmc``. Module level
@@ -16,6 +18,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import hashlib
+import importlib
 import importlib.util
 import json
 import math
@@ -59,6 +62,18 @@ SELF = Path(__file__).resolve()
 GEN_ROOT = REPO / "benchmarks" / "generated"
 DEFAULT_OUT_REL = "benchmarks/generated/perf-calibration-1"
 RESULTS_REL = "benchmarks/results/perf-calibration-1"
+RESULTS = REPO / RESULTS_REL
+LEDGER_NAME = "seed-ledger.json"  # the tracked seed ledger: RESULTS / LEDGER_NAME
+HOST_RECORDS = REPO / ".ionmc-cache" / "host-run-records"  # materialized signed host-run records (B1 flow)
+TASK_ID = "V3-009"
+SCRIPT_RELS = ("benchmarks/transport/perf_calibration.py", "benchmarks/transport/bench_ion_nuclear.py",
+               "benchmarks/transport/perf_propose.py")  # the scripts half of the measurement tree  # fmt: skip
+BENCH_J1_REL = "benchmarks/transport/bench_ion_nuclear.py"
+TRUST_REL = "infrastructure/keys/trusted_attestation_keys.json"
+VERIFIER_RELS = ("infrastructure/experiment_v3/attest.py", "infrastructure/validation/host_run_records.py",
+                 "validation/scripts/ion_em/r2_io.py")  # fmt: skip
+RECORD_RE = re.compile(r"J\d-attempt-[12]\.json")
+RUN_ID_RE = re.compile(r"RUN-[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 B1_REL = "validation/results/nuclear/v3-009/b1"
 INF7_CASES = REPO / "validation" / "scripts" / "influence" / "inf7_cases.py"
 DRIVER = REPO / "validation" / "scripts" / "nuclear" / "v3009_driver.py"
@@ -247,9 +262,16 @@ def bisect_largest(accept: Callable[[int], bool], lo: int, hi: int) -> tuple[int
     return lo, None
 
 
+def record_name(job: str, attempt: int) -> str:
+    """``<job>-attempt-<n>.json``: the one file name of a (job, attempt) record, generated and tracked."""
+    return f"{job}-attempt-{attempt}.json"
+
+
 def expected_argv(job: str, attempt: int, cumulative_hours: float, j0_path: str | None) -> list[str]:
-    """The host invocation (option pairs only; ``v3009_b1.canonical_argv`` semantics)."""
-    a = ["python", "benchmarks/transport/perf_calibration.py", "run", "--job", job, "--attempt", str(attempt),
+    """The exact canonical host invocation (interpreter, script, subcommand and options, in this order). The
+    signed host-run record must carry exactly this list (``bind``/``summarize`` compare it with ``==``)."""
+    script = BENCH_J1_REL if job == "J1" else "benchmarks/transport/perf_calibration.py"
+    a = ["python", script, "run", "--job", job, "--attempt", str(attempt),
          "--out", DEFAULT_OUT_REL, "--cumulative-hours", f"{cumulative_hours:.2f}"]  # fmt: skip
     if job in ("J2", "J6", "J9"):
         if j0_path is None:
@@ -908,11 +930,22 @@ class Ctx:
     refs: list[dict[str, Any]]
 
 
-def load_refs(records_dir: Path) -> list[dict[str, Any]]:
-    """Measured ``(key, n, wall)`` from committed records of benchmarks/results/perf-calibration-1."""
+def load_refs(records_dir: Path, notes: list[str] | None = None, host_records: Path | None = None,
+              trust: dict[str, Any] | None = None) -> list[dict[str, Any]]:  # fmt: skip
+    """Measured ``(key, n, wall)`` from the BOUND records of the tracked results dir only (A-10 clarification 2
+    (2)): a record without ``run_id``/``host_record_sha256``, or one that does not re-verify against its
+    materialized signed host-run record, is never a reference; the reason is appended to ``notes``."""
     refs: list[dict[str, Any]] = []
     for f in sorted(records_dir.glob("J*.json")) if records_dir.is_dir() else []:
+        if not RECORD_RE.fullmatch(f.name):
+            continue
         rec = json.loads(f.read_text())
+        try:
+            verify_bound(rec, host_records, trust)
+        except SystemExit as exc:
+            if notes is not None:
+                notes.append(f"{f.name}: not used as a reference: {exc}")
+            continue
         for pt in rec.get("points", []):
             w = (pt.get("metrics") or {}).get("wall_seconds")
             if pt.get("status") == "RECORDED" and w:
@@ -1081,7 +1114,7 @@ def run_job(args: argparse.Namespace) -> int:
         raise SystemExit(f"refused: thread probe shows {probe.get('threads')} threads (B1 clarification 1 (2))")
     cache = os.environ["IONMC_CACHE_DIR"]
     table_id = proton_table_id(cache)
-    name = args.job if args.attempt == 1 else f"{args.job}-attempt-2"
+    name = record_name(args.job, args.attempt).removesuffix(".json")
     if smoke:
         name += f"-smoke-p{args.point}"
     final = out_dir / (name + (".validate-only" if args.validate_only else "") + ".json")
@@ -1093,16 +1126,27 @@ def run_job(args: argparse.Namespace) -> int:
         return 3
     inputs = [{"path": str(SELF.relative_to(REPO)), "sha256": sha256_file(SELF)},
               {"path": str(INF7_CASES.relative_to(REPO)), "sha256": sha256_file(INF7_CASES)}]  # fmt: skip
+    records_dir = Path(args.records_dir) if os.path.isabs(args.records_dir) else REPO / args.records_dir
+    mtree = measurement_tree("HEAD")
+    if not smoke:  # clarification 2 (1): one measurement tree across the step
+        check_prior_trees(records_dir, mtree)
     j0doc: dict[str, Any] | None = None
     if args.j0:
-        p = Path(args.j0)
-        j0doc = json.loads(p.read_text())
+        p = REPO / args.j0 if not os.path.isabs(args.j0) else Path(args.j0)
+        if not smoke:  # clarification 2 (2): the J0 reference is a BOUND record of the tracked dir
+            j0doc = load_bound_j0(args.j0, records_dir)
+        else:
+            j0doc = json.loads(p.read_text())
         inputs.append({"path": str(args.j0), "sha256": sha256_file(p)})
     derived = (j0doc or {}).get("j0_derived")
     if job in (2, 6) and not derived and not smoke:
         raise SystemExit(f"refused: {args.job} needs --j0 (h*, B_max)")
-    ctx = Ctx(D, cache, out_dir / f"{args.job}-work", table_id, [*b1_refs(), *load_refs(Path(args.records_dir))])
+    refs_refused: list[str] = []
+    ctx = Ctx(D, cache, out_dir / f"{args.job}-work", table_id, [*b1_refs(), *load_refs(records_dir, refs_refused)])
     rec = base_record(args.job, args.attempt, args, D, sha, dirty, tree, table_id, inputs)
+    rec["scripts_tree_sha256"] = mtree["scripts_tree_sha256"]
+    rec["j0_path"] = args.j0
+    rec["refs_refused"] = refs_refused  # tracked records not used as projection references, with the reason
     rec["cap_h"] = JOB_CAP_H_J0 if job == 0 else JOB_CAP_H.get(job)
     rec["projection_h"] = JOB_PROJECTION_H.get(job)
     rec["validate_only"] = bool(args.validate_only)
@@ -1195,40 +1239,214 @@ def planned_ledger() -> dict[str, Any]:
             "footer": FOOTER}  # fmt: skip
 
 
-def _canon_opts(argv: Sequence[str]) -> list[tuple[str, str]]:
-    """Sorted ``--option value`` pairs after interpreter, script and subcommand (argparse order independence)."""
-    a = [str(x) for x in argv][3:]
-    return sorted((a[i], a[i + 1] if i + 1 < len(a) else "") for i in range(0, len(a), 2))
+# -- measurement tree, signed host-run records, bind (A-10 clarification 2) -------------------------------
+def _git(*args: str) -> bytes:
+    """Read-only git in the repository; refuses on a non-zero exit."""
+    r = subprocess.run(["git", *args], cwd=REPO, capture_output=True, check=False)
+    if r.returncode != 0:
+        raise SystemExit(f"refused: git {' '.join(args)} failed: {r.stderr.decode(errors='replace').strip()}")
+    return r.stdout
 
 
-def bind_host_run(rec: dict[str, Any], host_runs: dict[str, Any], name: str) -> dict[str, Any]:
-    """A-10 clarification 1 (4): the one signed host-run record of (job, attempt) = ``host_runs["J2:1"]``.
-
-    Refuses (SystemExit) a missing record, a head SHA, attempt, or argv that differs from the record's, and a
-    missing signed ``duration_seconds`` (the self-measured wall is never substituted)."""
-    key = f"{rec['job']}:{rec['attempt']}"
-    hr = host_runs.get(key)
-    if not isinstance(hr, dict):
-        raise SystemExit(f"refused: no signed host-run record for (job, attempt) = {key} ({name})")
-    if hr.get("sha") != rec.get("code_sha"):
-        raise SystemExit(f"refused: {key}: signed head SHA {hr.get('sha')} != record code_sha {rec.get('code_sha')}")
-    argv = hr.get("argv")
-    if not isinstance(argv, list) or len(argv) < 2:
-        raise SystemExit(f"refused: {key}: the signed host-run record carries no argv")
-    got = dict(_canon_opts(argv))
-    if got.get("--job") != rec["job"] or got.get("--attempt") != str(rec["attempt"]):
-        raise SystemExit(f"refused: {key}: signed argv job/attempt {got.get('--job')}/{got.get('--attempt')} mismatch")
-    if _canon_opts(argv) != _canon_opts(["python", *rec["argv"]]):
-        raise SystemExit(f"refused: {key}: signed argv {argv} differs from the record's argv {rec['argv']}")
-    if not isinstance(hr.get("duration_seconds"), int | float) or isinstance(hr.get("duration_seconds"), bool):
-        raise SystemExit(f"refused: {key}: the signed host-run record has no duration_seconds")
-    return hr
+def measurement_tree(rev: str = "HEAD") -> dict[str, str]:
+    """The measurement-tree digests of commit ``rev`` (clarification 2 (1)): ``src_ionmc_tree`` = the git tree
+    id of ``src/ionmc``; ``scripts_tree_sha256`` = sha256 over the lines ``f"{path}\\0{sha256(blob)}\\n"`` of
+    the committed bytes of ``SCRIPT_RELS`` in sorted path order."""
+    h = hashlib.sha256()
+    for rel in sorted(SCRIPT_RELS):
+        h.update(f"{rel}\0{hashlib.sha256(_git('show', f'{rev}:{rel}')).hexdigest()}\n".encode())
+    return {"src_ionmc_tree": _git("rev-parse", f"{rev}:src/ionmc").decode().strip(),
+            "scripts_tree_sha256": h.hexdigest()}  # fmt: skip
 
 
-def not_measured_entries(records: Path) -> list[dict[str, Any]]:
+def _tree_of(rec: dict[str, Any]) -> dict[str, Any]:
+    return {"src_ionmc_tree": rec.get("src_ionmc_tree"), "scripts_tree_sha256": rec.get("scripts_tree_sha256")}
+
+
+def check_prior_trees(records_dir: Path, current: dict[str, str]) -> None:
+    """Refuse when any bound record of the tracked dir states measurement-tree digests other than ``current``."""
+    for f in sorted(records_dir.glob("J*.json")) if records_dir.is_dir() else []:
+        if not RECORD_RE.fullmatch(f.name):
+            continue
+        rec = json.loads(f.read_text())
+        if rec.get("run_id") and _tree_of(rec) != current:
+            raise SystemExit(f"refused: bound record {f.name} has measurement tree {_tree_of(rec)}, the current "
+                             f"one is {current} (A-10 clarification 2 (1); the step is void)")  # fmt: skip
+
+
+def pinned_trust() -> dict[str, dict[str, str]]:
+    """The committed trust file at HEAD, after checking that the verifier modules on disk equal their HEAD
+    blobs (as ``v3009_driver.pinned_trust`` of the B1 flow)."""
+    for rel in VERIFIER_RELS:
+        if (REPO / rel).read_bytes() != _git("show", f"HEAD:{rel}"):
+            raise SystemExit(f"refused: verifier module {rel} differs from its HEAD blob")
+    data = json.loads(_git("show", f"HEAD:{TRUST_REL}"))
+    return {sg: {e["key_id"]: e["public_key"] for e in ents} for sg, ents in data.items()}
+
+
+def _hrr() -> Any:
+    if str(REPO) not in sys.path:
+        sys.path.insert(0, str(REPO))
+    return importlib.import_module("infrastructure.validation.host_run_records")
+
+
+def _r2_io() -> Any:
+    return _load_path("r2_io", REPO / "validation" / "scripts" / "ion_em" / "r2_io.py")
+
+
+def _is_pos_finite(x: Any) -> bool:
+    return isinstance(x, int | float) and not isinstance(x, bool) and math.isfinite(x) and x > 0
+
+
+def check_host_record(hr: dict[str, Any], run_id: str, code_sha: str, argv: list[str], trust: dict[str, Any],
+                      manifest_sha256: str | None) -> float:  # fmt: skip
+    """Every clarification-2 (1) check of one signed host-run record; returns its signed ``duration_seconds``.
+
+    Attestation against ``trust`` bound to (task, sha, run id[, output manifest]) through
+    ``host_run_records.verify_run_record``; ``argv`` exactly equal (interpreter, script, subcommand included);
+    exit code 0; succeeded; not timed out; clean before and after; committed state unchanged; ``sha`` and
+    ``sha_after`` equal to the job's commit; a positive finite duration. Refuses with SystemExit."""
+    status, why = _hrr().verify_run_record(hr, TASK_ID, code_sha, run_id, trust,
+                                           expected_output_manifest_sha256=manifest_sha256)  # fmt: skip
+    if status != "verified":
+        raise SystemExit(f"refused: host-run record {run_id} is {status}: {why}")
+    if hr.get("argv") != argv:
+        raise SystemExit(f"refused: host run {run_id} argv {hr.get('argv')} is not exactly the canonical {argv}")
+    code = hr.get("exit_code")
+    checks = (("exit_code == 0", code == 0 and not isinstance(code, bool)), ("succeeded", hr.get("succeeded") is True),
+              ("not timed_out", hr.get("timed_out") is False), ("dirty_before false", hr.get("dirty_before") is False),
+              ("dirty_after false", hr.get("dirty_after") is False),
+              ("committed_state_unchanged", hr.get("committed_state_unchanged") is True),
+              ("sha == sha_after == code_sha", hr.get("sha") == code_sha and hr.get("sha_after") == code_sha))  # fmt: skip
+    for what, ok in checks:
+        if not ok:
+            raise SystemExit(f"refused: host run {run_id} fails {what}")
+    dur = hr.get("duration_seconds")
+    if not _is_pos_finite(dur):
+        raise SystemExit(f"refused: host run {run_id} duration_seconds {dur!r} is not positive and finite")
+    return float(dur)  # type: ignore[arg-type]  # _is_pos_finite checked it
+
+
+def canonical_argv_of(rec: dict[str, Any]) -> list[str]:
+    """The canonical invocation a job record implies (job, attempt, cumulative hours in, J0 path)."""
+    try:
+        return expected_argv(str(rec["job"]), int(rec["attempt"]), float(rec["cumulative_hours_in"]), rec.get("j0_path"))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise SystemExit(f"refused: record {rec.get('job')}/{rec.get('attempt')} has no canonical argv: {exc}") from exc
+
+
+def verify_bound(rec: dict[str, Any], host_records: Path | None = None,
+                 trust: dict[str, Any] | None = None) -> dict[str, Any]:  # fmt: skip
+    """Re-verify a tracked bound record against its materialized signed host-run record
+    (``<host_records>/<run_id>.json``; refused when missing): file digest = ``host_record_sha256``, every
+    check of ``check_host_record`` and signed duration = ``signed_duration_seconds``. Returns the host record."""
+    rid, hsha = rec.get("run_id"), rec.get("host_record_sha256")
+    if not (isinstance(rid, str) and RUN_ID_RE.fullmatch(rid) and isinstance(hsha, str)):
+        raise SystemExit("refused: record has no binding (run_id / host_record_sha256)")
+    f = (host_records or HOST_RECORDS) / f"{rid}.json"
+    if not f.is_file():
+        raise SystemExit(f"refused: the signed host-run record of {rid} is not materialized at {f}")
+    if sha256_file(f) != hsha:
+        raise SystemExit(f"refused: {f.name} does not match host_record_sha256 of the binding")
+    hr = json.loads(f.read_text())
+    dur = check_host_record(hr, rid, str(rec.get("code_sha")), canonical_argv_of(rec),
+                            trust if trust is not None else pinned_trust(), None)  # fmt: skip
+    if dur != rec.get("signed_duration_seconds"):
+        raise SystemExit(f"refused: signed_duration_seconds of the binding differs from the signed record of {rid}")
+    return hr  # type: ignore[no-any-return]
+
+
+def load_bound_j0(j0_path: str, records_dir: Path, host_records: Path | None = None,
+                  trust: dict[str, Any] | None = None) -> dict[str, Any]:  # fmt: skip
+    """The J0 reference of J2/J6/J9: ``<RESULTS_REL>/J0-attempt-<n>.json`` in the tracked dir, bound."""
+    name = Path(j0_path).name
+    if j0_path != f"{RESULTS_REL}/{name}" or not re.fullmatch(r"J0-attempt-[12]\.json", name):
+        raise SystemExit(f"refused: --j0 must be {RESULTS_REL}/J0-attempt-<n>.json (got {j0_path})")
+    f = records_dir / name
+    if not f.is_file():
+        raise SystemExit(f"refused: the J0 record {f} is not in the tracked results dir")
+    doc = json.loads(f.read_text())
+    verify_bound(doc, host_records, trust)
+    return doc  # type: ignore[no-any-return]
+
+
+def bind(job: str, attempt: int, run_id: str, results: Path | None = None, host_records: Path | None = None,
+         samples_root: Path | None = None, trust: dict[str, Any] | None = None,
+         current_tree: dict[str, str] | None = None) -> Path:  # fmt: skip
+    """A-10 clarification 2 (1): bind (job, attempt) to the signed host run ``run_id`` and copy its published
+    record ``benchmarks/generated/<run_id>/perf-calibration-1/<job>-attempt-<n>.json`` (bytes equal to the
+    published-manifest entry the signed record attests) to the tracked ``<results>/<job>-attempt-<n>.json``
+    with ``run_id``, ``host_record_sha256``, ``signed_duration_seconds``, ``published_sha256``; write-once; marks
+    the record's seeds consumed in the tracked seed ledger. Nothing is written unless every check passes."""
+    results = results or RESULTS
+    host_records = host_records or HOST_RECORDS
+    root = samples_root or REPO
+    if not RUN_ID_RE.fullmatch(run_id):
+        raise SystemExit(f"refused: invalid run id {run_id!r}")
+    name = record_name(job, attempt)
+    dest = results / name
+    if dest.exists():
+        raise SystemExit(f"refused: {dest} exists (write-once)")
+    ledger_path = results / LEDGER_NAME
+    if not ledger_path.is_file():
+        raise SystemExit(f"refused: no tracked seed ledger {ledger_path} (create it with `ledger --out`)")
+    ledger = json.loads(ledger_path.read_text())
+    for f in sorted(results.glob("J*.json")):
+        if json.loads(f.read_text()).get("run_id") == run_id:
+            raise SystemExit(f"refused: run id {run_id} is already bound ({f.name})")
+    if any(e.get("run_id") == run_id for e in ledger["entries"]):
+        raise SystemExit(f"refused: run id {run_id} is already used in the seed ledger")
+    pub = root / "benchmarks" / "generated" / run_id / STEP / name
+    if not pub.is_file():
+        raise SystemExit(f"refused: the published record {pub} is missing")
+    try:
+        digest, files = _r2_io().published_manifest(root, run_id)
+    except Exception as exc:  # noqa: BLE001  (RecordError of the reproducer)
+        raise SystemExit(f"refused: published outputs of {run_id} unreadable: {exc}") from exc
+    content_sha = sha256_file(pub)
+    if files.get(f"{DEFAULT_OUT_REL}/{name}") != content_sha:
+        raise SystemExit(f"refused: {name} differs from (or is absent in) the published manifest of {run_id}")
+    rec = json.loads(pub.read_text())
+    if (rec.get("schema") != SCHEMA or rec.get("job") != job or rec.get("attempt") != attempt or rec.get("smoke")
+            or rec.get("dirty") is not False or not re.fullmatch(r"[0-9a-f]{40}", str(rec.get("code_sha")))):
+        raise SystemExit(f"refused: {name} is not a clean {SCHEMA} record of {job} attempt {attempt}")  # fmt: skip
+    hr_file = host_records / f"{run_id}.json"
+    if not hr_file.is_file():
+        raise SystemExit(f"refused: the signed host-run record of {run_id} is not materialized at {hr_file}")
+    hr = json.loads(hr_file.read_text())
+    trust = trust if trust is not None else pinned_trust()
+    dur = check_host_record(hr, run_id, rec["code_sha"], canonical_argv_of(rec), trust, digest)
+    tree = _tree_of(rec)
+    if tree != measurement_tree(rec["code_sha"]):
+        raise SystemExit(f"refused: {name} states measurement tree {tree}, its commit has another")
+    if tree != (current_tree if current_tree is not None else measurement_tree("HEAD")):
+        raise SystemExit(f"refused: {name} measurement tree differs from the current commit's")
+    check_prior_trees(results, tree)
+    if rec.get("j0_path") is not None:
+        load_bound_j0(rec["j0_path"], results, host_records, trust)
+        ins = {i.get("path"): i.get("sha256") for i in rec.get("inputs", [])}
+        if ins.get(rec["j0_path"]) != sha256_file(results / Path(rec["j0_path"]).name):
+            raise SystemExit(f"refused: {name} declares a J0 input digest other than the tracked J0 record's")
+    drawn = {(s["p"], s["r"], s["attempt"]): s["seed"] for s in rec.get("seeds", []) if s.get("status") == "consumed"}
+    hits = [e for e in ledger["entries"] if e["job"] == job and (e["p"], e["r"], e["attempt"]) in drawn]
+    if len(hits) != len(drawn) or any(drawn[(e["p"], e["r"], e["attempt"])] != e["seed"] for e in hits):
+        raise SystemExit(f"refused: the seeds of {name} are not the planned ledger seeds")
+    if any(e["status"] != "planned" for e in hits):
+        raise SystemExit(f"refused: a seed of {name} is already consumed in the ledger")
+    out = {**rec, "run_id": run_id, "host_record_sha256": sha256_file(hr_file), "signed_duration_seconds": dur,
+           "published_sha256": content_sha}  # fmt: skip
+    write_once(dest, out)
+    for e in hits:
+        e.update(status="consumed", run_id=run_id, record=name, record_sha256=sha256_file(dest))
+    ledger_path.write_text(dumps(ledger))
+    return dest
+
+
+def not_measured_entries(records: Path, host_records: Path | None = None,
+                         trust: dict[str, Any] | None = None) -> list[dict[str, Any]]:  # fmt: skip
     """Explicit not-measured python points N >= 1e5 (clarification 1 (3)): a labelled projection from the measured
     python rate of the same (workload, backend) only; no target, no seed."""
-    refs = load_refs(records)
+    refs = load_refs(records, None, host_records, trust)
     out = []
     for wl, variant, n in NOT_MEASURED_PY:
         pt = Point(0, wl, "python", variant, "float64", n, 2.0, None, "31|33", ((1, "single"),))
@@ -1242,32 +1460,50 @@ def not_measured_entries(records: Path) -> list[dict[str, Any]]:
     return out
 
 
-def summarize(records: Path, host_runs: dict[str, Any], ledger: dict[str, Any] | None) -> dict[str, Any]:
+def summarize(records: Path, host_records: Path | None = None, trust: dict[str, Any] | None = None,
+              generated: Path | None = None) -> dict[str, Any]:  # fmt: skip
+    """A-10 clarification 2 (3): the step summary from the tracked BOUND records only. Each record is re-verified
+    against its materialized signed host-run record; only the signed ``duration_seconds`` enter the cumulative
+    hours; refuses an unbound record, a run id bound twice, and any job record of the step (generated dir or
+    published host outputs under ``generated``) that has no tracked binding."""
+    trust = trust if trust is not None else pinned_trust()
     jobs, nr, cum = [], [], 0.0
+    rids: dict[str, str] = {}
     for f in sorted(records.glob("J*.json")):
         if f.name.endswith((".partial.json", ".validate-only.json")):
             continue
         rec = json.loads(f.read_text())
         if rec.get("smoke"):
             raise SystemExit(f"refused: {f.name} is a sandbox smoke record, not a calibration record")
-        hr = bind_host_run(rec, host_runs, f.name)
-        h = float(hr["duration_seconds"]) / 3600  # the signed wall only
+        if not RECORD_RE.fullmatch(f.name) or f.name != record_name(str(rec.get("job")), rec.get("attempt", 0)):
+            raise SystemExit(f"refused: {f.name} is not a <job>-attempt-<n>.json record of its own (job, attempt)")
+        if not rec.get("run_id"):
+            raise SystemExit(f"refused: {f.name} has no binding (run `bind` first)")
+        if rec["run_id"] in rids:
+            raise SystemExit(f"refused: run id {rec['run_id']} is bound twice ({rids[rec['run_id']]}, {f.name})")
+        rids[rec["run_id"]] = f.name
+        verify_bound(rec, host_records, trust)
+        h = float(rec["signed_duration_seconds"]) / 3600  # the signed wall only
         cum += h
         pts = rec.get("points", [])
         for pt in pts:
             if pt["status"] == "NOT_RUNNABLE" and pt.get("refusal"):
                 nr.append({"job": rec["job"], "p": pt["p"], **pt["refusal"]})
-        jobs.append({"job": rec["job"], "attempt": rec["attempt"], "run_id": hr.get("run_id"), "host_wall_h": h,
-                     "status": rec["status"], "n_recorded": sum(p["status"] == "RECORDED" for p in pts),
+        jobs.append({"job": rec["job"], "attempt": rec["attempt"], "run_id": rec["run_id"],
+                     "host_record_sha256": rec["host_record_sha256"], "signed_duration_seconds": rec["signed_duration_seconds"],
+                     "host_wall_h": h, "status": rec["status"], "code_sha": rec.get("code_sha"), **_tree_of(rec),
+                     "n_recorded": sum(p["status"] == "RECORDED" for p in pts),
                      "n_not_runnable": sum(p["status"] == "NOT_RUNNABLE" for p in pts),
                      "n_failed": sum(p["status"] == "FAILED" for p in pts), "record_sha256": sha256_file(f)})  # fmt: skip
-        if ledger is not None:
-            drawn = {(s["p"], s["r"], s["attempt"]) for s in rec.get("seeds", [])}
-            for e in ledger["entries"]:
-                if e["job"] == rec["job"] and (e["p"], e["r"], e["attempt"]) in drawn:
-                    e.update(status="consumed", run_id=hr.get("run_id"), record=f.name)
+    gen = generated if generated is not None else GEN_ROOT
+    bound = {f"{j['job']}-attempt-{j['attempt']}.json" for j in jobs}
+    for f in sorted([*gen.glob(f"{STEP}/J*.json"), *gen.glob(f"RUN-*/{STEP}/J*.json")]):
+        if RECORD_RE.fullmatch(f.name) and f.name not in bound and not json.loads(f.read_text()).get("smoke"):
+            raise SystemExit(f"refused: job record {f} has no tracked binding (clarification 2 (3))")
+    if len({json.dumps(_tree_of(j), sort_keys=True) for j in jobs}) > 1:
+        raise SystemExit("refused: the bound records state more than one measurement tree (the step is void)")
     return {"schema": "ionmc-perf-calib-summary-1", "jobs": jobs, "cumulative_host_h": cum, "not_runnable": nr,
-            "not_measured": not_measured_entries(records), "label": LABEL, "footer": FOOTER}  # fmt: skip
+            "not_measured": not_measured_entries(records, host_records, trust), "label": LABEL, "footer": FOOTER}  # fmt: skip
 
 
 # -- CLI ------------------------------------------------------------------------------------------------
@@ -1310,23 +1546,26 @@ def main(argv: Sequence[str] | None = None) -> int:
     c.add_argument("--spec", required=True)
     lg = sub.add_parser("ledger")
     lg.add_argument("--out", required=True)
+    bd = sub.add_parser("bind", help="verify the signed host-run record of one (job, attempt) and copy its record "
+                        "into the tracked results dir (A-10 clarification 2 (1))")
+    bd.add_argument("--job", required=True, choices=[f"J{j}" for j in range(10)])
+    bd.add_argument("--attempt", type=int, choices=(1, 2), required=True)
+    bd.add_argument("--run-id", required=True)
     sm = sub.add_parser("summarize")
-    sm.add_argument("--records", required=True)
-    sm.add_argument("--host-runs", required=True)
-    sm.add_argument("--out", required=True)
-    sm.add_argument("--ledger")
+    sm.add_argument("--records", default=RESULTS_REL)
+    sm.add_argument("--out", default=f"{RESULTS_REL}/summary.json")
     a = ap.parse_args(argv)
     if a.cmd == "_child":
         return child_main(a.spec)
     if a.cmd == "ledger":
         write_once(Path(a.out), planned_ledger())
         return 0
+    if a.cmd == "bind":
+        dest = bind(a.job, a.attempt, a.run_id)
+        print(f"bound {a.job} attempt {a.attempt} to {a.run_id} -> {dest.relative_to(REPO)}  {FOOTER}")
+        return 0
     if a.cmd == "summarize":
-        led = json.loads(Path(a.ledger).read_text()) if a.ledger else None
-        doc = summarize(Path(a.records), json.loads(Path(a.host_runs).read_text()), led)
-        write_once(Path(a.out), doc)
-        if led is not None:
-            Path(a.ledger).write_text(dumps(led))
+        write_once(REPO / a.out, summarize(REPO / a.records))
         return 0
     if a.dry_run:
         print("\n".join(dry_run_lines()))

@@ -1,3 +1,4 @@
+# ruff: noqa: E501
 """CI-safe tests of the perf_calibration.py --smoke option (no transport, no tables, no host)."""
 
 from __future__ import annotations
@@ -52,7 +53,7 @@ def test_perfcal_summarize_refuses_smoke_records(tmp_path: Path) -> None:
         json.dumps({"job": "J2", "smoke": True, "status": "FAILED-SMOKE"})
     )
     with pytest.raises(SystemExit, match="smoke"):
-        pc.summarize(tmp_path, {}, None)
+        pc.summarize(tmp_path, tmp_path, {}, tmp_path)
 
 
 def test_perfcal_frozen_batches_have_no_fallback_in_stubbed_validate() -> None:
@@ -86,3 +87,213 @@ def test_perfcal_j0_coverage_cells_are_seedless_and_expected_to_refuse() -> None
     assert not any(e["job"] == "J0" for e in pc.planned_ledger()["entries"])
     # J0 cell statuses: VALIDATE_OK (accepted) / NOT_RUNNABLE (refused); never RECORDED
     assert "VALIDATE_OK" in pc.STATUS_WORDS
+
+
+# -- A-10 clarification 2: bind / summarize / load_refs against synthetic signed host-run records --------------
+RID = "RUN-test-perfcal-1"
+
+
+def _attest() -> Any:
+    if str(REPO) not in sys.path:
+        sys.path.insert(0, str(REPO))
+    import importlib
+
+    return importlib.import_module("infrastructure.experiment_v3.attest")
+
+
+def _head() -> str:
+    import subprocess
+
+    return subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=REPO, capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+
+def _job_record(pc: Any, job: str = "J3", attempt: int = 1) -> dict[str, Any]:
+    seeds = [
+        {**{k: e[k] for k in ("p", "r", "attempt", "seed")}, "status": "consumed"}
+        for e in pc.all_seeds()
+        if e["job"] == job and e["attempt"] == attempt
+    ]
+    pt = {
+        "p": 0,
+        "status": "RECORDED",
+        "metrics": {"wall_seconds": 10.0},
+        "workload": "CF-DL",
+        "backend": "python",
+        "precision": "float64",
+        "variant": "",
+        "run": {"n": 100, "n_batches": 2},
+        "geometry": {"scoring_grid_mm": 2.0},
+    }
+    return {
+        "schema": pc.SCHEMA,
+        "job": job,
+        "attempt": attempt,
+        "smoke": False,
+        "dirty": False,
+        "status": "RECORDED",
+        "code_sha": _head(),
+        **pc.measurement_tree("HEAD"),
+        "cumulative_hours_in": 0.5,
+        "j0_path": None,
+        "inputs": [],
+        "seeds": seeds,
+        "points": [pt],
+    }
+
+
+def _setup(tmp_path: Path, mutate: dict[str, Any] | None = None, rid: str = RID,
+           job: str = "J3", signed: bool = True) -> dict[str, Any]:  # fmt: skip
+    """A published job record, its synthetic signed host-run record (throwaway key, injected trust) and a
+    tracked results dir holding the planned seed ledger."""
+    pc, at = _pc(), _attest()
+    root, hosts, results = tmp_path / "root", tmp_path / "hosts", tmp_path / "results"
+    rec = _job_record(pc, job)
+    pub = root / "benchmarks/generated" / rid / pc.STEP / pc.record_name(job, 1)
+    pub.parent.mkdir(parents=True, exist_ok=True)
+    pub.write_text(pc.dumps(rec))
+    digest, _ = pc._r2_io().published_manifest(root, rid)
+    hr = {"task_id": "V3-009", "sha": rec["code_sha"], "sha_after": rec["code_sha"], "run_id": rid,
+          "argv": pc.expected_argv(job, 1, 0.5, None), "exit_code": 0, "succeeded": True, "timed_out": False,
+          "dirty_before": False, "dirty_after": False, "committed_state_unchanged": True,
+          "duration_seconds": 123.0, "output_manifest_sha256": digest, **(mutate or {})}  # fmt: skip
+    kp = at.keypair_from_seed(bytes(range(32)))
+    if signed:
+        hr = at.sign_record(hr, kp, "host-runner")
+    hosts.mkdir(exist_ok=True)
+    (hosts / f"{rid}.json").write_text(json.dumps(hr))
+    results.mkdir(exist_ok=True)
+    if not (results / pc.LEDGER_NAME).exists():
+        (results / pc.LEDGER_NAME).write_text(pc.dumps(pc.planned_ledger()))
+    trust = {"host-runner": {kp.key_id: kp.public_key.hex()}}
+    return {"pc": pc, "root": root, "hosts": hosts, "results": results, "trust": trust, "rec": rec}
+
+
+def _bind(s: dict[str, Any], rid: str = RID, job: str = "J3", **kw: Any) -> Path:
+    out: Path = s["pc"].bind(job, 1, rid, results=s["results"], host_records=s["hosts"],
+                              samples_root=s["root"], trust=s["trust"], **kw)  # fmt: skip
+    return out
+
+
+def test_bind_writes_once_and_consumes_seeds(tmp_path: Path) -> None:
+    s = _setup(tmp_path)
+    dest = _bind(s)
+    out = json.loads(dest.read_text())
+    assert dest.name == "J3-attempt-1.json" and out["run_id"] == RID
+    assert out["signed_duration_seconds"] == 123.0 and len(out["host_record_sha256"]) == 64
+    assert out["scripts_tree_sha256"] == s["pc"].measurement_tree("HEAD")["scripts_tree_sha256"]
+    led = json.loads((s["results"] / s["pc"].LEDGER_NAME).read_text())
+    mine = [e for e in led["entries"] if e["job"] == "J3" and e["attempt"] == 1]
+    assert mine and all(e["status"] == "consumed" and e["run_id"] == RID for e in mine)
+    with pytest.raises(SystemExit, match="write-once"):
+        _bind(s)
+    with pytest.raises(SystemExit, match="already bound"):
+        s["pc"].bind("J3", 2, RID, results=s["results"], host_records=s["hosts"],
+                     samples_root=s["root"], trust=s["trust"])  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("mutate", "needle"),
+    [
+        (
+            {"argv": ["/usr/bin/python", *_pc().expected_argv("J3", 1, 0.5, None)[1:]]},
+            "not exactly",
+        ),
+        ({"argv": _pc().expected_argv("J3", 1, 0.25, None)}, "not exactly"),
+        ({"exit_code": 1}, "exit_code"),
+        ({"exit_code": False}, "exit_code"),
+        ({"succeeded": False}, "succeeded"),
+        ({"timed_out": True}, "timed_out"),
+        ({"dirty_before": True}, "dirty_before"),
+        ({"dirty_after": True}, "dirty_after"),
+        ({"committed_state_unchanged": False}, "committed_state_unchanged"),
+        ({"sha_after": "0" * 40}, "sha_after"),
+        ({"sha": "0" * 40}, "identity mismatch"),
+        ({"task_id": "V3-008"}, "identity mismatch"),
+        ({"output_manifest_sha256": "0" * 64}, "identity mismatch"),
+        ({"duration_seconds": 0}, "positive"),
+        ({"duration_seconds": -5.0}, "positive"),
+        ({"duration_seconds": float("nan")}, "positive"),
+        ({"duration_seconds": "123"}, "positive"),
+    ],
+)
+def test_bind_refuses_host_record_defects(
+    tmp_path: Path, mutate: dict[str, Any], needle: str
+) -> None:
+    s = _setup(tmp_path, mutate)
+    with pytest.raises(SystemExit, match=needle):
+        _bind(s)
+    assert not (s["results"] / "J3-attempt-1.json").exists()
+
+
+def test_bind_refuses_unsigned_untrusted_missing_and_tampered(tmp_path: Path) -> None:
+    s = _setup(tmp_path / "a", signed=False)
+    with pytest.raises(SystemExit, match="unverified"):
+        _bind(s)
+    s = _setup(tmp_path / "b")
+    with pytest.raises(SystemExit, match="unverified"):
+        s["pc"].bind("J3", 1, RID, results=s["results"], host_records=s["hosts"],
+                     samples_root=s["root"], trust={"host-runner": {}})  # fmt: skip
+    (s["hosts"] / f"{RID}.json").unlink()
+    with pytest.raises(SystemExit, match="not materialized"):
+        _bind(s)
+    s = _setup(tmp_path / "c")
+    pub = s["root"] / "benchmarks/generated" / RID / s["pc"].STEP / "J3-attempt-1.json"
+    pub.write_text(
+        pub.read_text().replace('"cumulative_hours_in": 0.5', '"cumulative_hours_in": 0.25')
+    )
+    with pytest.raises(
+        SystemExit, match="identity mismatch"
+    ):  # the manifest digest no longer matches
+        _bind(s)
+
+
+def test_bind_and_run_refuse_measurement_tree_mismatch(tmp_path: Path) -> None:
+    s = _setup(tmp_path)
+    other = {"src_ionmc_tree": "x" * 40, "scripts_tree_sha256": "y" * 64}
+    with pytest.raises(SystemExit, match="current commit"):
+        _bind(s, current_tree=other)
+    _bind(s)
+    with pytest.raises(SystemExit, match="measurement tree"):
+        s["pc"].check_prior_trees(s["results"], other)
+    s["pc"].check_prior_trees(s["results"], s["pc"].measurement_tree("HEAD"))
+
+
+def test_load_refs_uses_bound_records_only(tmp_path: Path) -> None:
+    s = _setup(tmp_path)
+    pc = s["pc"]
+    _bind(s)
+    (s["results"] / "J4-attempt-1.json").write_text(pc.dumps(_job_record(pc, "J4")))  # unbound
+    notes: list[str] = []
+    refs = pc.load_refs(s["results"], notes, s["hosts"], s["trust"])
+    assert len(refs) == 1 and refs[0]["wall"] == 10.0
+    assert any(n.startswith("J4-attempt-1.json") and "no binding" in n for n in notes)
+    notes.clear()
+    assert pc.load_refs(s["results"], notes, tmp_path / "empty", s["trust"]) == []
+    assert any("not materialized" in n for n in notes)
+
+
+def test_summarize_bound_only_signed_wall_and_refusals(tmp_path: Path) -> None:
+    s = _setup(tmp_path)
+    pc = s["pc"]
+    _bind(s)
+    gen = tmp_path / "gen"
+    gen.mkdir()
+    doc = pc.summarize(s["results"], s["hosts"], s["trust"], gen)
+    assert [j["run_id"] for j in doc["jobs"]] == [RID]
+    assert doc["cumulative_host_h"] == pytest.approx(123.0 / 3600)
+    with pytest.raises(SystemExit, match="not materialized"):
+        pc.summarize(s["results"], tmp_path / "empty", s["trust"], gen)
+    (gen / pc.STEP).mkdir()
+    (gen / pc.STEP / "J5-attempt-1.json").write_text(pc.dumps(_job_record(pc, "J5")))
+    with pytest.raises(SystemExit, match="no tracked binding"):
+        pc.summarize(s["results"], s["hosts"], s["trust"], gen)
+    (gen / pc.STEP / "J5-attempt-1.json").unlink()
+    bound = json.loads((s["results"] / "J3-attempt-1.json").read_text())
+    (s["results"] / "J4-attempt-1.json").write_text(pc.dumps({**bound, "job": "J4"}))
+    with pytest.raises(SystemExit, match="bound twice"):
+        pc.summarize(s["results"], s["hosts"], s["trust"], gen)
+    (s["results"] / "J4-attempt-1.json").write_text(pc.dumps(_job_record(pc, "J4")))
+    with pytest.raises(SystemExit, match="no binding"):
+        pc.summarize(s["results"], s["hosts"], s["trust"], gen)

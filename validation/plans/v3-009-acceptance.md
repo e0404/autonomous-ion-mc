@@ -719,6 +719,29 @@ recorded child exit codes; any other input yields no proposal. (6) For the influ
 wall_seconds and histories per second include the persisted influence output (as performance.json defines the
 workload); the transport-only time is recorded separately as transport_seconds. Not a clinical claim.
 
+**[2026-12-16, A-10 clarification 2 (orchestrator decision; prospective, before any calibration run or record; from
+Codex review REVIEW-3b039b5f of the scripts at ff4a8562; no change to the matrix, the rules (5)-(9), the seed family,
+the caps or the ceiling)]** (1) Record flow and the single-SHA rule, as in the B1 campaign: a host job writes its
+record under the ignored `benchmarks/generated/perf-calibration-1/`; the signed host-run record (the schema verified
+by `infrastructure/validation/host_run_records.py`) is the only evidence of execution; a sandbox `bind` step verifies
+that record (attestation against the committed trust file, exact argv equality with the canonical invocation
+including executable, script and subcommand, exit code 0, succeeded, not timed out, dirty_before and dirty_after
+false, committed state unchanged, the run's SHA equal to the job's commit, a positive finite duration, a run id used
+by no other binding) and copies the job record into the tracked `benchmarks/results/perf-calibration-1/
+<job>-attempt-<n>.json` with `run_id`, `host_record_sha256` and the signed `duration_seconds`; the binding is
+committed before the next job starts (an evidence commit touching only `benchmarks/results/perf-calibration-1/`, the
+seed ledger and the plan Status). "ONE clean SHA" in (6)(v) and (9) therefore means: every job runs at a clean commit
+whose `src/ionmc` tree and `benchmarks/transport` scripts are byte-identical to the first job's (the measurement
+tree), successive commits differing only by such evidence commits; every record states its commit SHA and the
+measurement-tree digests; any other difference voids the step. (2) A later job reads earlier records only from the
+tracked directory at its own clean commit, after the bind step verified them; a record without a binding is never a
+projection input and never an input to a target. (3) The cumulative-hours accounting uses only the signed
+`duration_seconds` of bound records; `summarize` refuses when any job of the step lacks a binding or when a run id is
+bound twice. (4) The proposer requires the `summary.json` that `summarize` produced from bound records, re-verifies
+each bound record's file digest and host-record binding, and checks every declared input digest (`inputs[].sha256`:
+the scripts and the J0 record a job used) against the artifact bytes at the record's commit (`git show <sha>:<path>`)
+or the tracked record file; a record whose inputs cannot be verified yields no target. Not a clinical claim.
+
 **PERF measurement protocol (fixed now).** One host job per (backend, case) through `run_host_validation`, logged
 (telemetry), at the same clean SHA, `cpu_workers = 1`, thread limits 1. The Warp thread count is recorded; more
 than one thread FAILS the run. Each job loads tables and kernels, then performs one untimed warm-up of 20

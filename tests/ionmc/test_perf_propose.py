@@ -55,7 +55,7 @@ def _rec(job: str = "J3", attempt: int = 1, status: str = "RECORDED", **kw: Any)
         else [_pt(2, "CF-DL", "warp-cpu", 8304, "NOT_RUNNABLE")]
     )
     rec = {"schema": "ionmc-perf-calib-1", "job": job, "attempt": attempt, "status": status, "dirty": False,
-           "code_sha": SHA, "src_ionmc_tree": TREE,
+           "code_sha": SHA, "src_ionmc_tree": TREE, "scripts_tree_sha256": "f" * 64,
            "inputs": [{"path": "x.py", "sha256": "c" * 64}], "points": pts}  # fmt: skip
     rec.update(kw)
     return rec
@@ -82,10 +82,18 @@ def test_propose_not_runnable_cells_have_null_targets() -> None:
     assert "BudgetRefusal" in cell["null_reasons"]["histories_per_second"]
 
 
-def test_propose_refuses_mixed_sha_and_tree() -> None:
-    _refused(
-        [_rec("J3"), _rec("J2", status="NOT_RUNNABLE", code_sha="d" * 40)], "more than one code SHA"
+def test_propose_refuses_mixed_tree_but_not_mixed_evidence_commit_sha() -> None:
+    # A-10 clarification 2 (1): one measurement tree; job commits may differ by evidence commits (git-checked
+    # by anchor_reasons), so the pure rule accepts two SHAs with one tree and states no single measurement SHA
+    out = _mod().propose([_rec("J3"), _rec("J2", status="NOT_RUNNABLE", code_sha="d" * 40)])
+    assert (
+        out["status"] != "REFUSED" and out["measurement_sha"] is None and out["anchored"] is False
     )
+    _refused(
+        [_rec("J3"), _rec("J2", status="NOT_RUNNABLE", scripts_tree_sha256="0" * 64)],
+        "more than one scripts tree",
+    )
+    _refused([_rec("J3", scripts_tree_sha256=None)], "scripts_tree_sha256")
     _refused(
         [_rec("J3"), _rec("J2", status="NOT_RUNNABLE", src_ionmc_tree="e" * 40)],
         "more than one src/ionmc tree",
@@ -110,8 +118,8 @@ def test_propose_failed_needs_superseding_attempt() -> None:
     ok = _mod().propose([_rec("J3", status="FAILED"), _rec("J3", attempt=2)])
     assert ok["measurement_sha"] == SHA and set(ok["record_hashes"]) == {"J3-attempt-2"}
     _refused(
-        [_rec("J3", status="FAILED", code_sha="d" * 40), _rec("J3", attempt=2)],
-        "more than one code SHA",
+        [_rec("J3", status="FAILED", src_ionmc_tree="d" * 40), _rec("J3", attempt=2)],
+        "more than one src/ionmc tree",
     )
 
 
@@ -123,6 +131,7 @@ def test_propose_refuses_missing_exit_code_and_input_hash() -> None:
     rec["points"][0]["runs"][0]["exit_code"] = 1
     _refused([rec], "child exit code")
     _refused([_rec("J3", inputs=[{"path": "x.py", "sha256": None}])], "input hashes")
+    _refused([_rec("J3", inputs=[{"path": "x.py", "sha256": "c" * 63}])], "input hashes")
     rec = _rec("J3")
     del rec["inputs"]
     _refused([rec], "input hashes")
@@ -146,14 +155,99 @@ def test_propose_cli_refusal_exits_nonzero_without_markdown(tmp_path: Path) -> N
     )
 
 
+def _head() -> str:
+    import subprocess
+
+    return subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=REPO, capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+
+def _git_sha256(sha: str, path: str) -> str:
+    import hashlib
+    import subprocess
+
+    blob = subprocess.run(
+        ["git", "show", f"{sha}:{path}"], cwd=REPO, capture_output=True, check=True
+    ).stdout
+    return hashlib.sha256(blob).hexdigest()
+
+
+def _anchored_dir(tmp_path: Path, summary: bool = True, **kw: Any) -> tuple[Path, Path]:
+    """An anchored tracked dir: one bound record at HEAD whose input is a file committed at HEAD, its
+    materialized host record and summary.json."""
+    import hashlib
+
+    head = _head()
+    d, hosts = tmp_path / "recs", tmp_path / "hosts"
+    d.mkdir(parents=True)
+    hosts.mkdir()
+    (hosts / "RUN-p1.json").write_text('{"synthetic": "host record"}\n')
+    hsha = hashlib.sha256((hosts / "RUN-p1.json").read_bytes()).hexdigest()
+    inp = "benchmarks/transport/perf_propose.py"
+    rec = _rec("J3", code_sha=head, run_id="RUN-p1", host_record_sha256=hsha,
+               inputs=[{"path": inp, "sha256": _git_sha256(head, inp)}])  # fmt: skip
+    rec.update(kw)
+    f = d / "J3-attempt-1.json"
+    f.write_text(json.dumps(rec))
+    if summary:
+        job = {"job": "J3", "attempt": 1, "run_id": "RUN-p1", "host_record_sha256": hsha,
+               "record_sha256": hashlib.sha256(f.read_bytes()).hexdigest()}  # fmt: skip
+        (d / "summary.json").write_text(
+            json.dumps({"schema": "ionmc-perf-calib-summary-1", "jobs": [job]})
+        )
+    return d, hosts
+
+
+def _cli(d: Path, hosts: Path, tmp_path: Path) -> tuple[int, Path, Path]:
+    out, md = tmp_path / "t.json", tmp_path / "t.md"
+    rc = _mod().main(["propose", "--records", str(d), "--out", str(out), "--markdown", str(md),
+                      "--host-records", str(hosts)])  # fmt: skip
+    return rc, out, md
+
+
 def test_propose_cli_accepted_writes_markdown(tmp_path: Path) -> None:
-    P = _mod()
+    d, hosts = _anchored_dir(tmp_path)
+    rc, out, md = _cli(d, hosts, tmp_path)
+    assert rc == 0 and _head() in md.read_text()
+    assert json.loads(out.read_text())["anchored"] is True
+
+
+def test_propose_cli_refuses_lone_unanchored_record(tmp_path: Path) -> None:
     d = tmp_path / "recs"
     d.mkdir()
-    (d / "J3.json").write_text(json.dumps(_rec("J3")))
-    out, md = tmp_path / "t.json", tmp_path / "t.md"
-    assert P.main(["propose", "--records", str(d), "--out", str(out), "--markdown", str(md)]) == 0
-    assert SHA in md.read_text()
+    (d / "J3-attempt-1.json").write_text(json.dumps(_rec("J3")))
+    rc, out, md = _cli(d, tmp_path, tmp_path)
+    assert rc != 0 and not md.exists()
+    assert any("summary.json missing" in r for r in json.loads(out.read_text())["refused"])
+
+
+def test_propose_cli_refuses_tampered_input_and_missing_host_record(tmp_path: Path) -> None:
+    d, hosts = _anchored_dir(
+        tmp_path / "a",
+        inputs=[{"path": "benchmarks/transport/perf_propose.py", "sha256": "c" * 64}],
+    )
+    rc, out, md = _cli(d, hosts, tmp_path / "a")
+    assert rc != 0 and not md.exists()
+    assert any(
+        "differs from the artifact bytes" in r for r in json.loads(out.read_text())["refused"]
+    )
+    d, hosts = _anchored_dir(tmp_path / "b")
+    (hosts / "RUN-p1.json").unlink()
+    rc, out, md = _cli(d, hosts, tmp_path / "b")
+    assert rc != 0 and any("not materialized" in r for r in json.loads(out.read_text())["refused"])
+    d, hosts = _anchored_dir(tmp_path / "c", summary=False)
+    rc, out, md = _cli(d, hosts, tmp_path / "c")
+    assert rc != 0 and any(
+        "summary.json missing" in r for r in json.loads(out.read_text())["refused"]
+    )
+
+
+def test_render_markdown_refuses_unanchored_proposal() -> None:
+    import pytest
+
+    with pytest.raises(SystemExit, match="not anchored"):
+        _mod().render_markdown(_mod().propose([_rec("J3")]))
 
 
 def test_propose_file_hash_matches_bytes(tmp_path: Path) -> None:
@@ -198,5 +292,5 @@ def test_propose_j0_validate_only_is_lineage_checked_and_yields_no_target() -> N
     assert all(c["record_id"] is None for c in out["cells"])
     out = _mod().propose([_rec("J3"), j0])
     assert out["record_ids"] == ["J3-attempt-1"]
-    _refused([_rec("J3"), {**j0, "code_sha": "f" * 40}], "more than one code SHA")
+    _refused([_rec("J3"), {**j0, "src_ionmc_tree": "f" * 40}], "more than one src/ionmc tree")
     _refused([_rec("J3"), {**j0, "dirty": True}], "dirty")
