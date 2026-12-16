@@ -816,9 +816,12 @@ def child_main(spec_path: str) -> int:
                               spec["cache"], spec.get("table_id"))  # fmt: skip
     import warp as wp
 
+    if pt.backend != "python":
+        wp.init()  # kernel_cache_dir is None until init; the before/after cache counts need it set
     before = cache_entries(getattr(wp.config, "kernel_cache_dir", None)) if pt.backend != "python" else None
     kernel: dict[str, Any] | None = None
     save_s: float | None = None
+    bundle_bytes: int | None = None
     t0 = time.perf_counter()
     sim = Simulation(cfg)
     if spec["instrument"]:
@@ -834,6 +837,7 @@ def child_main(spec_path: str) -> int:
         s0 = time.perf_counter()
         results.save(res, workdir / "bundle", manifest=loaded.manifest, persist_batches=loaded.output.persist_batches)
         save_s = time.perf_counter() - s0
+        bundle_bytes = sum(f.stat().st_size for f in (workdir / "bundle").rglob("*") if f.is_file())
     wall = t1 - t0
     tim = dict(res.timings)
     compile_s = float(tim.get("compile", 0.0))
@@ -850,7 +854,7 @@ def child_main(spec_path: str) -> int:
            "histories_per_second_runner": spec["n"] / runner if runner > 0 else None, "valid": bool(res.valid),
            "n_histories": spec["n"], "n_batches": spec["n_batches"], "eff_digest": D.eff_digest(eff),
            "accumulator_bytes": tal.get("memory_bytes"), "thread_probe": probe0, "threads_after": _threads(),
-           "kernel": kernel, "save_seconds": save_s, "accuracy": acc,
+           "kernel": kernel, "save_seconds": save_s, "bundle_bytes": bundle_bytes, "accuracy": acc,
            "warp_cache_entries_before": before,
            "warp_cache_entries_after": cache_entries(getattr(wp.config, "kernel_cache_dir", None)) if pt.backend != "python" else None}  # fmt: skip
     print("#PERFCAL " + dumps(out).replace("\n", " "), flush=True)
@@ -968,7 +972,7 @@ def run_point_runs(ctx: Ctx, job: int, pt: Point, res: dict[str, Any], attempt: 
             run.update(wall_seconds=out["wall_seconds"], histories_per_second=n / out["wall_seconds"],
                        histories_per_second_runner=out["histories_per_second_runner"],
                        compilation_seconds=out["compile_seconds"], transport_seconds=out["transport_seconds"],
-                       save_seconds=out["save_seconds"], threads=out["thread_probe"].get("threads"),
+                       save_seconds=out["save_seconds"], bundle_bytes=out.get("bundle_bytes"), threads=out["thread_probe"].get("threads"),
                        threads_after=out["threads_after"], kernel=out["kernel"], accuracy=out["accuracy"],
                        warp_cache_entries_before=before, warp_cache_entries_after=after,
                        warm_cache_compiled=(kind != "cold" and before is not None and after is not None and after > before),
@@ -1019,8 +1023,35 @@ def j0_derive(driver: Any, cache: str, workroot: Path, table_id: str | None) -> 
             "b_max_33": b33, "n_max": nm, "expected_by_A10": {"b_max_33": 48, "b_max_31": 12}, "probes": probes}  # fmt: skip
 
 
+SMOKE_N = 40
+SMOKE_BATCHES = 2
+SMOKE_GRID_MM = 4.0
+SMOKE_BUDGET = "33"
+
+
+def smoke_point(pt: Point) -> Point:
+    """Sandbox smoke variant of a frozen point: histories capped at 40 (the beamlet count if larger), 2 batches, 4 mm
+    grid, budget 2^33, one run per distinct kind. A new object; the frozen JOBS data are never modified."""
+    runs: list[tuple[int, str]] = []
+    for r, k in pt.runs:
+        if k not in {x[1] for x in runs}:
+            runs.append((r, k))
+    n = max(SMOKE_N, pt.nbeamlets)
+    n -= n % max(pt.nbeamlets, 1)
+    return dataclasses.replace(pt, n=n, n_batches=SMOKE_BATCHES, budget=SMOKE_BUDGET, runs=tuple(runs),
+                               grid_mm=None if pt.grid_mm is None else SMOKE_GRID_MM)  # fmt: skip
+
+
 def run_job(args: argparse.Namespace) -> int:
     job = int(args.job[1:])
+    smoke = bool(getattr(args, "smoke", False))
+    if smoke:
+        if job in (0, 1, 9):
+            raise SystemExit("refused: --smoke supports J2..J8 only")
+        if args.point is None or not 0 <= args.point < len(JOBS[job]):
+            raise SystemExit(f"refused: --smoke needs --point P with 0 <= P < {len(JOBS[job])} for {args.job}")
+        if (REPO / RESULTS_REL).resolve() in (Path(args.out).resolve(), *Path(args.out).resolve().parents):
+            raise SystemExit("refused: --smoke into a calibration results directory")
     D = load_driver()
     out_dir = Path(args.out).resolve()
     sha, dirty = git_state()
@@ -1031,6 +1062,8 @@ def run_job(args: argparse.Namespace) -> int:
     cache = os.environ["IONMC_CACHE_DIR"]
     table_id = proton_table_id(cache)
     name = args.job if args.attempt == 1 else f"{args.job}-attempt-2"
+    if smoke:
+        name += f"-smoke-p{args.point}"
     final = out_dir / (name + (".validate-only" if args.validate_only else "") + ".json")
     if final.exists():
         raise SystemExit(f"refused: {final} exists (write-once)")
@@ -1046,13 +1079,16 @@ def run_job(args: argparse.Namespace) -> int:
         j0doc = json.loads(p.read_text())
         inputs.append({"path": str(args.j0), "sha256": sha256_file(p)})
     derived = (j0doc or {}).get("j0_derived")
-    if job in (2, 6) and not derived:
+    if job in (2, 6) and not derived and not smoke:
         raise SystemExit(f"refused: {args.job} needs --j0 (h*, B_max)")
     ctx = Ctx(D, cache, out_dir / f"{args.job}-work", table_id, [*b1_refs(), *load_refs(Path(args.records_dir))])
     rec = base_record(args.job, args.attempt, args, D, sha, dirty, tree, table_id, inputs)
     rec["cap_h"] = JOB_CAP_H_J0 if job == 0 else JOB_CAP_H.get(job)
     rec["projection_h"] = JOB_PROJECTION_H.get(job)
     rec["validate_only"] = bool(args.validate_only)
+    if smoke:
+        rec["smoke"] = True
+        rec["label"] = LABEL + "; SANDBOX SMOKE, NOT A CALIBRATION RECORD"
     t_start = time.perf_counter()
     points: list[dict[str, Any]] = []
     seeds: list[dict[str, Any]] = []
@@ -1065,8 +1101,10 @@ def run_job(args: argparse.Namespace) -> int:
         if job == 1:
             raise SystemExit("J1 runs with benchmarks/transport/bench_ion_nuclear.py")
         cells = [(job, pt) for pt in JOBS[job]]
+        if smoke:
+            cells = [(job, smoke_point(JOBS[job][args.point]))]
     cap_s = (JOB_CAP_H_J0 if job == 0 else (JOB_CAP_H.get(job) or J9_CAP_MAX_H)) * 3600
-    if job == 9:
+    if job == 9:  # unreachable for --smoke (refused above)
         rate = next((r for r in ctx.refs if r["key"] == ["CF-D", "warp-cpu", "float64", ""] and r["n"] == 10**5), None)
         ok, why = j9_allowed(args.cumulative_hours, (rate["n"] / rate["wall"]) if rate else None)
         rec["j9_gate"] = {"allowed": ok, "reason": why}
@@ -1107,7 +1145,7 @@ def run_job(args: argparse.Namespace) -> int:
             points.append(point_record(pres, info, res, runs, status, table_id, D.EVIDENCE_TABLE_ID))
             for r in runs:
                 seeds.append({"p": pt.p, "r": r["r"], "attempt": args.attempt, "seed": r["seed"], "kind": r["kind"],
-                              "status": "consumed"})  # fmt: skip
+                              "status": "smoke-not-consumed" if smoke else "consumed"})  # fmt: skip
             for r in runs:
                 if r.get("wall_seconds"):
                     ctx.refs.append({"key": [pt.workload, pt.backend, pt.precision, pt.variant], "n": res["n"],
@@ -1118,7 +1156,8 @@ def run_job(args: argparse.Namespace) -> int:
     proj = rec["projection_h"]
     rec["ratio_to_projection"] = (rec["job_wall_seconds"] / 3600 / proj) if proj else None
     if "status" not in rec:
-        rec["status"] = "FAILED" if any_failed else "RECORDED"
+        rec["status"] = "FAILED-SMOKE" if smoke else ("FAILED" if any_failed else "RECORDED")  # a smoke is never RECORDED
+        rec["smoke_child_failed"] = any_failed if smoke else None
     write_once(final, rec)
     partial.unlink(missing_ok=True)
     print(f"{args.job}: {rec['status']} in {rec['job_wall_seconds']:.1f} s -> {final}  {FOOTER}")
@@ -1143,6 +1182,8 @@ def summarize(records: Path, host_runs: dict[str, Any], ledger: dict[str, Any] |
         if f.name.endswith((".partial.json", ".validate-only.json")):
             continue
         rec = json.loads(f.read_text())
+        if rec.get("smoke"):
+            raise SystemExit(f"refused: {f.name} is a sandbox smoke record, not a calibration record")
         hr = host_runs.get(rec["job"], {})
         h = float(hr.get("wall_seconds", rec.get("job_wall_seconds") or 0.0)) / 3600
         cum += h
@@ -1190,6 +1231,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     r.add_argument("--cache-dir")
     r.add_argument("--validate-only", action="store_true")
     r.add_argument("--dry-run", action="store_true")
+    r.add_argument("--smoke", action="store_true",
+                   help="sandbox smoke; histories capped at 40, batches 2, grid 4 mm, one repeat per kind; record "
+                   "status FAILED-SMOKE and smoke: true so it can never be mistaken for a calibration record; "
+                   "refused when --out is a calibration results dir")
+    r.add_argument("--point", type=int, help="with --smoke: index p of the frozen point of --job")
     c = sub.add_parser("_child")
     c.add_argument("--spec", required=True)
     lg = sub.add_parser("ledger")
@@ -1226,7 +1272,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     a.out = str(out)
     if a.cache_dir:
         os.environ["IONMC_CACHE_DIR"] = str(Path(a.cache_dir).resolve())
-    if not a.validate_only:
+    if not a.validate_only and not a.smoke:  # a smoke runs in the sandbox on a dirty tree; its record says so
         host_gate()
     return run_job(a)
 

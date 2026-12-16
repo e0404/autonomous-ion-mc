@@ -396,3 +396,309 @@ def test_perfcal_cli_guards_and_dry_run() -> None:
         assert again.returncode != 0  # write-once
     finally:
         (REPO / "benchmarks/generated/nope/x.json").unlink(missing_ok=True)
+
+
+# -- W2: perf_propose (A-10 (5)) and bench_ion_nuclear (J1) ---------------------------------------------
+def _load_script(name: str, rel: str) -> Any:
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(name, REPO / rel)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _propose() -> Any:
+    return _load_script("perf_propose_under_test", "benchmarks/transport/perf_propose.py")
+
+
+def _prun(
+    kind: str, r: int = 1, hs: float = 10.0, wall: float = 100.0, **kw: Any
+) -> dict[str, Any]:
+    return {"r": r, "kind": kind, "exit_code": 0, "histories_per_second": hs, "wall_seconds": wall,
+            "host_peak_mib": 1000.0, **kw}  # fmt: skip
+
+
+def _ppt(p: int, workload: str, backend: str, n: int, runs: list[dict[str, Any]], status: str = "RECORDED",
+         refusal: dict[str, Any] | None = None, rse: float | None = 0.02) -> dict[str, Any]:  # fmt: skip
+    return {"p": p, "workload": workload, "backend": backend, "variant": "", "status": status, "refusal": refusal,
+            "run": {"n": n}, "runs": runs, "accuracy": {"max_voxel_rel_se": rse}}  # fmt: skip
+
+
+def _prec(job: str, points: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        "schema": "ionmc-perf-calib-1",
+        "job": job,
+        "attempt": 1,
+        "code_sha": "a" * 40,
+        "points": points,
+    }
+
+
+def _cell(prop: dict[str, Any], workload: str, backend: str) -> dict[str, Any]:
+    return next(c for c in prop["cells"] if c["workload"] == workload and c["backend"] == backend)
+
+
+def test_propose_rounding_and_rules() -> None:
+    P = _propose()
+    assert P.floor2(0.959) == 0.95 and P.floor2(17.6) == 17.0 and P.floor2(64.0) == 64.0
+    assert (
+        P.ceil2(130.0) == 130.0
+        and P.ceil2(91.5) == 92.0
+        and P.ceil2(0.01845) == 0.019
+        and P.ceil2(10.95) == 11.0
+    )
+    assert P._scaled("1.25", 104.0) == 130.0  # exact decimal: ceil2 stays 130, not 140
+    with pytest.raises(ValueError):
+        P.floor2(0.0)
+    with pytest.raises(ValueError):
+        P.ceil2(-1.0)
+    # case 1: CF python, single run 1.37 hist/s -> 0.70 x 1.37 = 0.959 -> 0.95; no warp floor on python
+    prop = P.propose(
+        [_prec("J3", [_ppt(0, "CF-DL", "python", 1000, [_prun("single", hs=1.37, wall=730.0)])])]
+    )
+    t = _cell(prop, "CF-DL", "python")["targets"]["histories_per_second"]
+    assert (
+        t["value"] == 0.95
+        and t["flags"] == []
+        and t["n_values"] == 1
+        and t["max_voxel_rel_se"] == 0.02
+    )
+    # case 2: P3 warp timed [123.3, 130.0, 128.0] -> floor2(0.80 x 123.3 = 98.64) = 98; CV 0.0271, no flag
+    runs = [_prun("timed", i + 1, hs=h) for i, h in enumerate((123.3, 130.0, 128.0))]
+    prop = P.propose([_prec("J4", [_ppt(1, "P3", "warp-cpu", 100000, runs)])])
+    t = _cell(prop, "P3", "warp-cpu")["targets"]["histories_per_second"]
+    assert (
+        t["value"] == 98.0
+        and t["flags"] == []
+        and t["cv"] == pytest.approx(0.02706, abs=5e-5)
+        and t["n_values"] == 3
+    )
+
+
+def test_propose_cf_floor_noisy_and_max_metrics() -> None:
+    P = _propose()
+    # case 3: CF-DL warp [22, 23, 24] -> rule floor2(17.6) = 17 -> target 20, flagged "below campaign-3 need"
+    runs = [
+        _prun("timed", i + 1, hs=h, wall=w)
+        for i, (h, w) in enumerate(((22.0, 100.0), (23.0, 104.0), (24.0, 101.0)))
+    ]
+    prop = P.propose([_prec("J2", [_ppt(2, "CF-DL", "warp-cpu", 8304, runs)])])
+    tg = _cell(prop, "CF-DL", "warp-cpu")["targets"]
+    assert (
+        tg["histories_per_second"]["rule_value"] == 17.0
+        and tg["histories_per_second"]["value"] == 20.0
+    )
+    assert "below campaign-3 need" in tg["histories_per_second"]["flags"]
+    # case 4: wall [100, 104, 101] -> ceil2(1.25 x 104) = 130 (not 140)
+    assert tg["wall_seconds"]["value"] == 130.0 and tg["wall_seconds"]["n"] == 8304
+    # a CF rule value above 20 is kept (no flag): [30, 31, 32] -> floor2(24.0) = 24
+    runs = [_prun("timed", i + 1, hs=h) for i, h in enumerate((30.0, 31.0, 32.0))]
+    prop = P.propose([_prec("J2", [_ppt(2, "CF-DL", "warp-cpu", 8304, runs)])])
+    t = _cell(prop, "CF-DL", "warp-cpu")["targets"]["histories_per_second"]
+    assert t["value"] == 24.0 and t["flags"] == []
+    # case 4b: single-run wall 61.0 -> ceil2(1.5 x 61) = 92
+    prop = P.propose(
+        [_prec("J5", [_ppt(1, "P3", "python", 10000, [_prun("single", hs=5.0, wall=61.0)])])]
+    )
+    assert _cell(prop, "P3", "python")["targets"]["wall_seconds"]["value"] == 92.0
+    # case 6: hist/s [100, 120, 80] -> CV 0.20 flags "noisy"; target floor2(0.80 x 80) = 64 (unchanged by the flag)
+    runs = [_prun("timed", i + 1, hs=h) for i, h in enumerate((100.0, 120.0, 80.0))]
+    prop = P.propose([_prec("J4", [_ppt(1, "P3", "warp-cpu", 100000, runs)])])
+    t = _cell(prop, "P3", "warp-cpu")["targets"]["histories_per_second"]
+    assert t["value"] == 64.0 and t["flags"] == ["noisy"] and t["cv"] == pytest.approx(0.2)
+
+
+def test_propose_cap_cold_compile_and_host_split() -> None:
+    P = _propose()
+    # case 5: host_peak_mib single 12000 -> 18000 -> capped 16384 "cap binding"; 9000 -> 13500 -> 14000, no flag
+    big = _ppt(
+        0, "CF-DL", "python", 1000, [_prun("single", hs=1.0, wall=10.0, host_peak_mib=12000.0)]
+    )
+    t = _cell(P.propose([_prec("J3", [big])]), "CF-DL", "python")["targets"]["host_peak_mib"]
+    assert t["value"] == 16384.0 and t["rule_value"] == 18000.0 and t["flags"] == ["cap binding"]
+    small = _ppt(
+        0, "CF-DL", "python", 1000, [_prun("single", hs=1.0, wall=10.0, host_peak_mib=9000.0)]
+    )
+    t = _cell(P.propose([_prec("J3", [small])]), "CF-DL", "python")["targets"]["host_peak_mib"]
+    assert t["value"] == 14000.0 and t["flags"] == []
+    # case 7: cold_start single 7.3 -> 11; compilation single 0.0123 -> 0.019; host_seconds = instrumented wall - kernel
+    cold = _prun("cold", 0, wall=9.0, process_wall_seconds=7.3, compilation_seconds=0.0123)
+    inst = _prun("instrumented", 4, wall=20.0, kernel={"cpu_kernel_seconds": 12.0})
+    runs = [_prun("timed", i + 1, hs=h) for i, h in enumerate((30.0, 31.0, 32.0))]
+    rec = _prec(
+        "J2",
+        [
+            _ppt(0, "CF-DL", "warp-cpu", 1000, [cold, *runs, inst]),
+            _ppt(2, "CF-DL", "warp-cpu", 8304, runs),
+        ],
+    )
+    tg = _cell(P.propose([rec]), "CF-DL", "warp-cpu")["targets"]
+    assert tg["cold_start_seconds"]["value"] == 11.0 and tg["cold_start_seconds"]["n"] == 1000
+    assert tg["compilation_seconds"]["value"] == 0.019
+    assert tg["host_seconds"]["value"] == 12.0 and tg["host_seconds"]["rule_value"] == ceil_ref(
+        1.5 * 8.0
+    )
+
+
+def ceil_ref(x: float) -> float:
+    return float(_propose().ceil2(x))
+
+
+def test_propose_null_reasons_and_no_projection() -> None:
+    P = _propose()
+    gpu = "no target proposed: no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)"
+    # case 8: NOT_RUNNABLE cell -> all 8 metrics null with the refusal; GPU metrics of a RECORDED cell -> the exact reason
+    refused = _ppt(
+        2,
+        "CF-DL",
+        "warp-cpu",
+        8304,
+        [],
+        status="NOT_RUNNABLE",
+        refusal={"class": "QuantumFloorError", "message": "m"},
+    )
+    ok = _ppt(0, "CF-DL", "python", 1000, [_prun("single", hs=1.37, wall=730.0)])
+    prop = P.propose([_prec("J2", [refused]), _prec("J3", [ok])])
+    cell = _cell(prop, "CF-DL", "warp-cpu")
+    assert len(cell["targets"]) == 8 and all(t["value"] is None for t in cell["targets"].values())
+    for m, r in cell["null_reasons"].items():
+        assert r == (gpu if m.startswith("gpu_") else "no target proposed: QuantumFloorError: m")
+    rec = _cell(prop, "CF-DL", "python")
+    assert (
+        rec["null_reasons"]["gpu_kernel_seconds"] == gpu
+        and rec["null_reasons"]["gpu_peak_mib"] == gpu
+    )
+    assert rec["targets"]["histories_per_second"]["value"] == 0.95
+    assert (
+        prop["complete"] is False and prop["status"] == "PROPOSED — unratified; not a release plan"
+    )
+    # a cell with no record is "not measured"; INF warp-cpu cites the V3-007 GPU evidence
+    inf = _cell(prop, "INF", "warp-cpu")
+    assert (
+        inf["null_reasons"]["histories_per_second"] == "no target proposed: not measured"
+        and "V3-007 PERF-1/PERF-2" in inf["gpu_evidence_cited"]
+    )
+    # only measured values: a larger projected_s / a projection field never enters a target
+    ok2 = dict(ok, projected_s=1.0)
+    ok2["runs"] = [dict(r, projected_wall=1.0) for r in ok["runs"]]
+    assert P.propose([_prec("J3", [ok2])])["cells"] == P.propose([_prec("J3", [ok])])["cells"]
+    # the largest recorded N is the defining cell (P3 warp-cpu: 1e5 over 1e4; 1e6 refused)
+    cells = [_ppt(0, "P3", "warp-cpu", 10000, [_prun("single", hs=500.0)]), _ppt(1, "P3", "warp-cpu", 100000, [_prun("single", hs=400.0)]),
+             _ppt(2, "P3", "warp-cpu", 1000000, [], status="NOT_RUNNABLE", refusal={"class": "E", "message": "x"})]  # fmt: skip
+    p3 = _cell(P.propose([_prec("J4", cells)]), "P3", "warp-cpu")
+    assert p3["n"] == 100000 and p3["targets"]["histories_per_second"]["value"] == 280.0
+
+
+def test_propose_render_and_json_keys(tmp_path: Path) -> None:
+    P = _propose()
+    ok = _ppt(0, "CF-DL", "python", 1000, [_prun("single", hs=1.37, wall=730.0)])
+    prop = P.propose([_prec("J3", [ok])])
+    md = P.render_markdown(prop)
+    assert "Status: PROPOSED — unratified; not a release plan" in md and md.rstrip().endswith(
+        "Not a clinical claim."
+    )
+    assert "J3-attempt-1" in md and "a" * 40 in md and "no target proposed: not measured" in md
+    import re
+
+    assert re.search(r"\b(PASS|FAIL)\b", md) is None
+
+    def keys(o: Any) -> Iterator[str]:
+        if isinstance(o, dict):
+            for k, v in o.items():
+                yield k
+                yield from keys(v)
+        elif isinstance(o, list):
+            for v in o:
+                yield from keys(v)
+
+    assert "source" not in set(keys(prop)) and json.loads(json.dumps(prop, allow_nan=False)) == prop
+    rd = tmp_path / "rec"
+    rd.mkdir()
+    (rd / "J3.json").write_text(json.dumps(_prec("J3", [ok])))
+    out, mdp = tmp_path / "p.json", tmp_path / "p.md"
+    argv = [
+        sys.executable,
+        str(REPO / "benchmarks/transport/perf_propose.py"),
+        "propose",
+        "--records",
+        str(rd),
+        "--out",
+        str(out),
+        "--markdown",
+        str(mdp),
+    ]
+    assert subprocess.run(argv, capture_output=True, text=True, check=False).returncode == 0
+    assert json.loads(out.read_text())[
+        "schema"
+    ] == "ionmc-perf-proposal-1" and mdp.read_text().endswith("\n")
+    assert (
+        subprocess.run(argv, capture_output=True, text=True, check=False).returncode != 0
+    )  # write-once
+
+
+def test_benchnuc_dry_run_argv_ratio_and_record_label() -> None:
+    bn = _load_script("bench_ion_nuclear_under_test", "benchmarks/transport/bench_ion_nuclear.py")
+    pc = _load_script("perf_calibration", "benchmarks/transport/perf_calibration.py")
+    assert [(p.p, p.backend, p.n, p.n_batches) for p in pc.JOBS[1]] == [
+        (p, b, n, nb) for p, _c, b, n, nb in bn.POINTS
+    ]
+    script = REPO / "benchmarks/transport/bench_ion_nuclear.py"
+    r = subprocess.run(
+        [sys.executable, "-I", str(script), "run", "--dry-run"],
+        capture_output=True,
+        text=True,
+        cwd=REPO,
+        check=False,
+    )
+    assert r.returncode == 0, r.stderr[-1500:]
+    out = r.stdout
+    for p, case, backend, n, _nb in bn.POINTS:
+        assert f"J1 p{p} {case} {backend} N={n}" in out
+        for k in range(4):
+            assert f"r{k}={pc.seed(1, p, k, 1)}" in out
+    assert (
+        "produced after the B1 PERF verdict; report-only; never re-grades PERF" in out
+        and out.strip().endswith("Not a clinical claim.")
+    )
+    argv = bn.host_argv(1, 0.0)
+    assert (
+        argv[:3] == ["python", "benchmarks/transport/bench_ion_nuclear.py", "run"]
+        and len(argv) % 2 == 1
+    )
+    assert all(
+        o.startswith("--") for o in argv[3::2]
+    )  # option pairs only (canonical_argv semantics)
+    ref = pc.expected_argv("J1", 1, 0.0, None)
+    assert argv[:1] + argv[2:] == ref[:1] + ref[2:] and "host argv: " + " ".join(argv) in out
+
+    # ratio: median warp / median python; null with a reason when a side is not RECORDED
+    def pt(h: float, status: str = "RECORDED") -> dict[str, Any]:
+        return {
+            "status": status,
+            "metrics": {"histories_per_second_runner": h, "histories_per_second": h / 2},
+        }
+
+    rb = bn.ratio_block(pt(60.0), pt(1.5))
+    assert (
+        rb["value"] == pytest.approx(40.0)
+        and rb["value_end_to_end"] == pytest.approx(40.0)
+        and rb["reason"] is None
+    )
+    nb = bn.ratio_block(pt(0.0, "NOT_RUNNABLE"), pt(1.5))
+    assert nb["value"] is None and "NOT_RUNNABLE" in nb["reason"]
+    assert bn.job_status([{"status": "NOT_RUNNABLE"}, {"status": "RECORDED"}]) == "RECORDED"
+    assert bn.job_status([{"status": "FAILED"}, {"status": "RECORDED"}]) == "FAILED"
+    assert bn.job_status([{"status": "NOT_RUNNABLE"}]) == "NOT_RUNNABLE"
+    assert bn.LABEL.count("produced after the B1 PERF verdict") == 1 and "no pass/fail" in bn.LABEL
+    # --out outside benchmarks/generated is refused before any import of tables or numpy
+    bad = subprocess.run(
+        [sys.executable, str(script), "run", "--out", "/tmp/x-j1"],
+        capture_output=True,
+        text=True,
+        cwd=REPO,
+        check=False,
+    )
+    assert bad.returncode != 0
