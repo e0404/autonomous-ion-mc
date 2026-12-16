@@ -90,3 +90,38 @@ def test_cons2_and_cons5_helpers() -> None:
     assert P.cons5_z(a, 1000, {"x": 105, "y": 0}, 1000)["pass"]
     z = P.cons5_z(a, 1000, {"x": 200, "y": 0}, 1000)
     assert not z["pass"] and set(z["z"]) == {"x"}
+
+
+def test_par_fn_expected_pairs_cover_every_configured_species(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review finding 4: expected = all species rows of the ion table x all material nuclides, never
+    the pairs the run happened to exercise; dropping a species from the seen set names the pair."""
+    with pytest.MonkeyPatch.context() as mp:
+        eff = c250(mp, n=8, n_batches=4)
+        it = eff.ion_nuclear
+        expected = {(s, m) for s in it.rows for m in range(len(it.mat_elements))}
+        base = P.par_fn_case(eff, 8)
+        assert set(map(tuple, base["pairs_seen"])) == expected and not base["pairs_missing"]
+        assert base["calls_sweep"]["sigma"] > 0
+        assert len(base["pairs_reached_by_transport"]) < len(expected)
+        covb = P.par_fn_coverage([base])
+        assert covb["calls_total"]["sweep"] > 0
+        assert not any("never called" in f or "class never" in f for f in covb["failures"])
+        nosweep = P.par_fn_case(eff, 8, sweep=False)
+        assert len(nosweep["pairs_missing"]) == 15
+        assert any("never called" in f for f in P.par_fn_coverage([nosweep])["failures"])
+        seen = sorted({p[0] for p in base["pairs_reached_by_transport"]})
+        drop = seen[0]
+        orig = P.record_calls
+
+        def filtered(e: Any, n: int) -> Any:
+            rec, extra = orig(e, n)
+            rec.sigma = [x for x in rec.sigma if x[0] != drop]
+            return rec, extra
+
+        mp.setattr(P, "record_calls", filtered)
+        cut = P.par_fn_case(eff, 8, sweep=False)
+    assert (drop, 0) in [tuple(p) for p in cut["pairs_missing"]]
+    cov = P.par_fn_coverage([cut])
+    assert not cov["pass"] and any(f"({drop}, 0)" in f for f in cov["failures"])

@@ -579,10 +579,15 @@ def node_class(e_per_u: float, g: np.ndarray) -> str:
 NODE_CLASSES = ("below_floor", "floor_node", "interior", "exact_node", "last_node", "above_last")
 
 
-def par_fn_case(eff: Any, n_rec: int) -> dict[str, Any]:
+def par_fn_case(eff: Any, n_rec: int, sweep: bool = True) -> dict[str, Any]:
     """Recorded-input twin evaluation of one configuration: sigma / k0 / m_step / stopping on the
     recorded calls, the edge-energy sigma / k0 / majorant and Z = 1 clamp batches, the device-table
-    readback, and the coverage facts.  Returns the per-function record (no asserts)."""
+    readback, and the coverage facts.  Returns the per-function record (no asserts).
+
+    The deterministic SWEEP (edge / interval-midpoint / clamp energies over every (species, nuclide) pair
+    of the table, fed to both twins with the same tolerances) supplements the transport-recorded calls;
+    pair, node-class and Z = 1 class coverage count transport UNION sweep.  ``sweep=False`` drops the
+    sweep batches and their coverage (the transport-only rule)."""
     it = eff.ion_nuclear
     host = D.build_host_pack(it, eff)
     dev = D.upload(host, "cpu")
@@ -618,12 +623,13 @@ def par_fn_case(eff: Any, n_rec: int) -> dict[str, Any]:
     g = np.asarray(it.table.arrays["grid_e_per_u"], dtype=np.float64)
     runner = ref._Reference(eff)
     ks, ms, es, want_s, want_k, classes = [], [], [], [], [], set()
+    pairs_sweep: set[tuple[int, int]] = set()
     for sid in sorted(it.rows):
         sp = it.species[sid]
         runner.a_cur = sp.a
         for m, rows in enumerate(it.rows[sid]):
             for e in edge_energies(g, sp.a):
-                ks.append(slot(sid)); ms.append(m); es.append(float(e))  # noqa: E702
+                ks.append(slot(sid)); ms.append(m); es.append(float(e)); pairs_sweep.add((sid, m))  # noqa: E702
                 want_s.append(runner._sigma_ion(rows, float(e)))
                 want_k.append(runner._ion_k0(rows, float(e)))
                 classes.add(node_class(float(e) / sp.a, g))
@@ -684,8 +690,13 @@ def par_fn_case(eff: Any, n_rec: int) -> dict[str, Any]:
     # coverage facts
     rec_classes = {node_class(x[2] / it.species[x[0]].a, g) for x in rec.sigma}
     pairs_seen = {(x[0], x[1]) for x in rec.sigma}
-    sids_seen = {p[0] for p in pairs_seen}
-    pairs_expected = {(s, m) for s in sids_seen for m in range(len(it.mat_elements))}
+    calls_sweep = {"sigma": n, "k0": n, "majorant": n, "m_step": nz}
+    if not sweep:
+        for name in ("sigma_edges", "k0_edges", "majorant", "z1_clamps"):
+            fn.pop(name, None)
+        pairs_sweep, classes, z1_cls, calls_sweep = set(), set(), set(), {}
+    # expected = EVERY configured species row of the ion table x EVERY material target-nuclide row
+    pairs_expected = {(s, m) for s in it.rows for m in range(len(it.mat_elements))}
     elem_counts: dict[str, int] = {}
     for ev in extra["events"]:
         key = str(ev["d"][1])
@@ -695,10 +706,13 @@ def par_fn_case(eff: Any, n_rec: int) -> dict[str, Any]:
         "table_readback_mismatch": table_bad,
         "calls": {"sigma": len(rec.sigma), "k0": len(rec.k0), "m_step": len(rec.m_step), "stop": len(rec.stop)},
         "majorant_violation": extra["majorant_violation"],
-        "pairs_seen": sorted(pairs_seen), "pairs_missing": sorted(pairs_expected - pairs_seen),
+        "pairs_seen": sorted(pairs_seen | pairs_sweep), "pairs_reached_by_transport": sorted(pairs_seen),
+        "pairs_missing": sorted(pairs_expected - pairs_seen - pairs_sweep),
+        "calls_sweep": calls_sweep, "sweep": sweep,
         "node_classes": sorted(classes | rec_classes), "z1_classes": sorted(z1_cls),
-        "k0_negative_seen": bool(any(k < 0 for k in want_k)), "k0_nonnegative_seen": bool(any(k >= 0 for k in want_k)),
-        "majorant_orders_seen": [bool(np.any(s_rg < s_el)), bool(np.any(s_rg >= s_el))],
+        "k0_negative_seen": bool(sweep and any(k < 0 for k in want_k)),
+        "k0_nonnegative_seen": bool(sweep and any(k >= 0 for k in want_k)),
+        "majorant_orders_seen": [bool(sweep and np.any(s_rg < s_el)), bool(sweep and np.any(s_rg >= s_el))],
         "event_element_counts": elem_counts, "n_elements": len(it.mat_elements),
         "n_events": len(extra["events"]),
         "host_event_functions_shared": bool(ion_event_host.ion_event_outcome is ref.ion_event_outcome),
@@ -735,4 +749,5 @@ def par_fn_coverage(cases: list[dict[str, Any]], n_calls_min: int = 10_000) -> d
         fails.append("majorant: k0 < 0 and k0 >= 0 branches not both covered")
     if not any(c["majorant_orders_seen"][0] for c in cases) or not any(c["majorant_orders_seen"][1] for c in cases):
         fails.append("majorant: both (s_rg, s_el) orders not covered")
+    tot["sweep"] = sum(sum(c.get("calls_sweep", {}).values()) for c in cases)  # reported, separate key
     return {"calls_total": tot, "node_classes": sorted(classes), "z1_classes": sorted(z1), "failures": fails, "pass": not fails}

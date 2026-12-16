@@ -131,6 +131,7 @@ def test_perf_attempt_two_is_not_refused_by_a_warmup_rule(
     (tmp_path / "perf-warp-c400-attempt-1.json").write_text(
         json.dumps({"verdict": "FAIL", "src_ionmc_tree": "tree-old"})
     )
+    (tmp_path / "perf-grade-attempt-1.json").write_text(json.dumps({"verdict": "FAIL"}))
     (tmp_path / "attempt-record-row17-attempt-2.json").write_text(
         json.dumps({"src_change": "x", "cause": "y"})
     )
@@ -149,6 +150,16 @@ def test_ledger_deterministic_and_committed(
     assert (tmp_path / "seed-ledger-b1.json").read_bytes() == first
     committed = ROOT / "validation/results/nuclear/v3-009/b1/seed-ledger-b1.json"
     assert committed.read_bytes() == first and first.endswith(b"}\n")
+
+
+def _add_hist(gen: Path, case: str, k: int, run: str = "RUN-1") -> Path:
+    f = gen / run / "v3009b1" / "14" / f"par-hist-{case}-attempt-1.json"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    rec = {"row": 14, "cmd": "par-hist", "case": case, "side": None, "control": None,
+           "attempt": 1, "code_sha": "a" * 40, "seeds": [20901400 + k],
+           "verdict": "PASS"}  # fmt: skip
+    f.write_text(json.dumps(rec))
+    return f
 
 
 def _published(tmp_path: Path, argv_ok: bool) -> tuple[Path, Path]:
@@ -172,10 +183,16 @@ def test_bind_flips_only_verified_runs(tmp_path: Path, monkeypatch: pytest.Monke
     monkeypatch.setattr(D, "generated_dir", lambda: gen)
     monkeypatch.setattr(D, "host_records_dir", lambda: hr)
     seen: list[list[str]] = []
+    pub = B.sha256_bytes(
+        (gen / "RUN-1" / "v3009b1" / "14" / "par-hist-he150-attempt-1.json").read_bytes()
+    )
 
     def good(rid: str, g: Path, h: Path, sha: str, argv: list[str]) -> tuple[dict[str, str], str]:
         seen.append(argv)
-        return {"v3009b1/14/par-hist-he150-attempt-1.json": "p" * 64}, "h" * 64
+        files = {f"validation/generated/v3009b1/14/{f.name}": B.sha256_bytes(f.read_bytes())
+                 for f in g.glob("RUN-1/v3009b1/14/*.json")}  # fmt: skip
+        assert files["validation/generated/v3009b1/14/par-hist-he150-attempt-1.json"] == pub
+        return files, "h" * 64
 
     def bad(*a: Any) -> Any:
         raise SystemExit("refused: host run did not execute the planned command")
@@ -186,17 +203,122 @@ def test_bind_flips_only_verified_runs(tmp_path: Path, monkeypatch: pytest.Monke
         B.cmd_bind(14, 1)
     assert (b1 / "seed-ledger-b1.json").read_bytes() == before and not list(b1.glob("par-hist-*"))
     monkeypatch.setattr(D, "verify_host_run", good)
+    with pytest.raises(SystemExit, match="missing host artifact"):  # c250 / o300 not produced
+        B.cmd_bind(14, 1)
+    for case, k in (("c250", 2), ("o300", 3)):
+        _add_hist(gen, case, 10 * (k - 1) + 1)
     assert B.cmd_bind(14, 1) == 0
-    assert seen == [[D.HOST_PYTHON, B.SELF_REL, "par-hist", "--case", "he150", "--attempt", "1"]]
+    assert seen[0] == [D.HOST_PYTHON, B.SELF_REL, "par-hist", "--case", "he150", "--attempt", "1"]
     led = json.loads((b1 / "seed-ledger-b1.json").read_text())
     st = {x["seed"]: x["status"] for x in led["entries"]}
-    assert st[20901401] == "consumed" and st[20901411] == "planned"
+    assert st[20901401] == "consumed" and st[20901411] == "consumed"
     out = json.loads((b1 / "par-hist-he150-attempt-1.json").read_text())
     assert (
         out["run_id"] == "RUN-1"
         and out["host_record_sha256"] == "h" * 64
-        and out["published_sha256"] == "p" * 64
+        and out["published_sha256"] == pub == out["content_sha256"]
     )
+
+
+def _bind_world(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, manifest: bool = True
+) -> tuple[Path, Path]:
+    b1 = tmp_path / "b1"
+    b1.mkdir()
+    monkeypatch.setattr(B, "B1_DIR", b1)
+    monkeypatch.setattr(B, "LEDGER_B1", b1 / "seed-ledger-b1.json")
+    B.cmd_ledger()
+    gen, hr = _published(tmp_path, True)
+    for case, k in (("c250", 2), ("o300", 3)):
+        _add_hist(gen, case, 10 * (k - 1) + 1)
+    monkeypatch.setattr(D, "generated_dir", lambda: gen)
+    monkeypatch.setattr(D, "host_records_dir", lambda: hr)
+
+    def verify(rid: str, g: Path, h: Path, sha: str, argv: list[str]) -> tuple[dict[str, str], str]:
+        files = {}
+        if manifest:
+            for f in g.glob(f"{rid}/v3009b1/*/*.json"):
+                files[f"validation/generated/v3009b1/{f.parent.name}/{f.name}"] = B.sha256_bytes(
+                    f.read_bytes()
+                )
+        return files, "h" * 64
+
+    monkeypatch.setattr(D, "verify_host_run", verify)
+    return gen, b1
+
+
+def test_bind_one_to_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    gen, b1 = _bind_world(tmp_path, monkeypatch)
+    dup = _add_hist(gen, "c250", 11, run="RUN-2")
+    with pytest.raises(SystemExit, match="duplicate host runs; operator decision required"):
+        B.cmd_bind(14, 1)
+    assert not list(b1.glob("par-hist-*"))
+    dup.unlink()
+    assert B.cmd_bind(14, 1) == 0
+    assert len(list(b1.glob("par-hist-*"))) == 3
+    # an existing committed record with different content is never overwritten
+    f = gen / "RUN-1" / "v3009b1" / "14" / "par-hist-c250-attempt-1.json"
+    f.write_text(json.dumps({**json.loads(f.read_text()), "verdict": "FAIL"}))
+    with pytest.raises(SystemExit, match="already committed with different content"):
+        B.cmd_bind(14, 1)
+    assert json.loads((b1 / "par-hist-c250-attempt-1.json").read_text())["verdict"] == "PASS"
+
+
+def test_bind_requires_published_hash(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, b1 = _bind_world(tmp_path, monkeypatch, manifest=False)
+    with pytest.raises(SystemExit, match="published manifest"):
+        B.cmd_bind(14, 1)
+    assert not list(b1.glob("par-hist-*"))
+
+
+# -- 3b. attempts 2-3: grade-record unlock, ledger attempt N, planned-seed refusal ---------
+@pytest.mark.parametrize("row,grade", [(15, "par-stat"), (16, "par-stat"), (17, "perf")])
+def test_graded_rows_unlock_via_grade_record(
+    row: int, grade: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(B, "src_tree", lambda rev="HEAD": "tree-new")
+    stem = {15: "par-stat-python", 16: "par-stat-warp", 17: "perf-warp-c400"}[row]
+    (tmp_path / f"{stem}-attempt-1.json").write_text(
+        json.dumps({"row": row, "verdict": "RECORDED", "src_ionmc_tree": "tree-old"})
+    )
+    with pytest.raises(SystemExit, match="needs a committed attempt-1 FAIL"):
+        B.require_attempt(row, 2, tmp_path)
+    (tmp_path / f"{grade}-grade-attempt-1.json").write_text(json.dumps({"verdict": "PASS"}))
+    with pytest.raises(SystemExit, match="needs a committed attempt-1 FAIL"):
+        B.require_attempt(row, 2, tmp_path)
+    (tmp_path / f"{grade}-grade-attempt-1.json").write_text(json.dumps({"verdict": "FAIL"}))
+    with pytest.raises(SystemExit, match="attempt record"):
+        B.require_attempt(row, 2, tmp_path)
+    (tmp_path / f"attempt-record-row{row}-attempt-2.json").write_text(
+        json.dumps({"src_change": "x", "cause": "y"})
+    )
+    B.require_attempt(row, 2, tmp_path)
+
+
+def test_ledger_attempt_two(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(B, "B1_DIR", tmp_path)
+    monkeypatch.setattr(B, "LEDGER_B1", tmp_path / "seed-ledger-b1.json")
+    B.cmd_ledger()
+    with pytest.raises(SystemExit, match="not planned"):
+        B.cmd_ledger(2)
+    (tmp_path / "perf-grade-attempt-1.json").write_text(json.dumps({"verdict": "FAIL"}))
+    B.cmd_ledger(2)
+    first = (tmp_path / "seed-ledger-b1.json").read_bytes()
+    B.cmd_ledger(2)
+    assert (tmp_path / "seed-ledger-b1.json").read_bytes() == first
+    ents = json.loads(first)["entries"]
+    a2 = [e for e in ents if e["attempt"] == 2]
+    assert len(a2) == len(B.planned_entries(2)) == 18
+    p17 = sorted((e["case"], e["k"]) for e in a2 if e["r"] == 17)
+    assert p17 == [("c400", 14), ("c400", 15), ("c400", 16), ("he220", 4), ("he220", 5),
+                   ("he220", 6), ("o400", 24), ("o400", 25), ("o400", 26)]  # fmt: skip
+    warm = [e for e in ents if e["r"] == 17 and e["k"] == 0]
+    assert len(warm) == 1 and warm[0]["attempt"] == 1
+    B.require_planned(17, 2, [20901700, 20901704, 20901705, 20901706])
+    with pytest.raises(SystemExit, match="not a planned ledger entry"):
+        B.require_planned(17, 3, [20901707])
+    with pytest.raises(SystemExit, match="not a planned ledger entry"):
+        B.require_planned(14, 1, [12345])
 
 
 # -- 4. refusals ------------------------------------------------------------------------------
@@ -276,26 +398,47 @@ def _record(seed: int, n: int, scale: float = 1.0, zero_family: bool = False) ->
             "cons2": {"n_violations": 0, "n_histories": n}}  # fmt: skip
 
 
+def _stamp(rec: dict[str, Any], eff: str = "e0", **kw: Any) -> dict[str, Any]:
+    base = {"code_sha": "a" * 40, "src_ionmc_tree": "t" * 40, "table_id": "tab",
+            "hardware": {"cpu_model": "cpu0"}, "eff_digest": eff}  # fmt: skip
+    return {**rec, **base, **kw}
+
+
+def test_par_stat_grade_refuses_mixed_provenance() -> None:
+    py, warp = _stamp(_record(1, 3000)), _stamp(_record(2, 30000))
+    ctl = _stamp(_record(3, 30000, scale=1.10), eff="ctl")
+    g = B.par_stat_grade(py, warp, ctl)
+    assert (
+        g["provenance"]["eff_digest_control"] == "ctl" and g["provenance"]["code_sha"] == "a" * 40
+    )
+    with pytest.raises(SystemExit, match="code_sha"):
+        B.par_stat_grade(py, _stamp(_record(2, 30000), code_sha="b" * 40), ctl)
+    with pytest.raises(SystemExit, match="hardware"):
+        B.par_stat_grade(py, warp, _stamp(ctl, hardware={"cpu_model": "cpu1"}))
+    with pytest.raises(SystemExit, match="eff_digest"):
+        B.par_stat_grade(py, _stamp(_record(2, 30000), eff="other"), ctl)
+
+
 def test_par_stat_grade() -> None:
-    py = _record(1, 3000)
-    warp = _record(2, 30000)
-    ctl = _record(3, 30000, scale=1.10)
+    py = _stamp(_record(1, 3000))
+    warp = _stamp(_record(2, 30000))
+    ctl = _stamp(_record(3, 30000, scale=1.10), eff="ctl")
     g = B.par_stat_grade(py, warp, ctl)
     assert g["verdict"] == "PASS", json.dumps(
         {k: g["main"]["pair"].get(k) for k in ("families", "scalars", "error")}
     )
     assert g["power_control"] == "FAIL-as-required" and "status" not in g
     # a 10 % shifted IDD fails the main pair
-    shifted = B.par_stat_grade(py, _record(2, 30000, scale=1.10), ctl)
+    shifted = B.par_stat_grade(py, _stamp(_record(2, 30000, scale=1.10)), ctl)
     assert (
         shifted["main"]["verdict"] == "FAIL"
         and shifted["main"]["pair"]["families"]["idd"] != "pass"
     )
     # an all-zero family is inconclusive and fails
-    zero = B.par_stat_grade(py, _record(2, 30000, zero_family=True), ctl)
+    zero = B.par_stat_grade(py, _stamp(_record(2, 30000, zero_family=True)), ctl)
     assert zero["main"]["verdict"] == "FAIL"
     # a control pair that passes: STOP
-    stop = B.par_stat_grade(py, warp, _record(4, 30000))
+    stop = B.par_stat_grade(py, warp, _stamp(_record(4, 30000), eff="ctl"))
     assert stop["status"] == "STOP: PAR-STAT non-discriminating" and stop["verdict"] == "FAIL"
     # CONS-2 violation fails; CONS-5 out of bounds fails
     w2 = dict(warp, cons2={"n_violations": 1, "n_histories": 30000})

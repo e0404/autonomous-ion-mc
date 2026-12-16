@@ -155,21 +155,44 @@ def planned_entries(attempt: int) -> list[dict[str, Any]]:
     return out
 
 
-def ledger_doc(existing: dict[str, Any] | None = None) -> dict[str, Any]:
+def ledger_doc(existing: dict[str, Any] | None = None, attempt: int = 1,
+               root: Path | None = None) -> dict[str, Any]:  # fmt: skip
+    """Appends the planned entries of ``attempt`` (idempotent).  Attempt A > 1 only when the committed
+    records show a FAIL of attempt A - 1 for at least one row."""
+    root = B1_DIR if root is None else root
+    if not 1 <= attempt <= MAX_ATTEMPT:
+        raise SystemExit(f"refused: attempt {attempt} is outside 1..{MAX_ATTEMPT}")
+    if attempt > 1 and not any(attempt_failed(r, attempt - 1, root) for r in ROWS):
+        raise SystemExit(f"refused: no committed attempt-{attempt - 1} FAIL record of any row; "
+                         f"attempt {attempt} seeds are not planned")  # fmt: skip
     entries = list(existing["entries"]) if existing else []
     have = {(x["seed"], x["attempt"]) for x in entries}
-    for x in planned_entries(1):
+    for x in planned_entries(attempt):
         if (x["seed"], x["attempt"]) not in have:
             entries.append(x)
     return {"schema": 1, "family": "frag9", "base": BASE, "rows": list(ROWS), "entries": entries}
 
 
-def cmd_ledger() -> int:
+def cmd_ledger(attempt: int = 1) -> int:
     ex = json.loads(LEDGER_B1.read_text()) if LEDGER_B1.is_file() else None
     B1_DIR.mkdir(parents=True, exist_ok=True)
-    LEDGER_B1.write_text(dumps(ledger_doc(ex)))
-    print(f"wrote {B1_REL}/seed-ledger-b1.json")
+    LEDGER_B1.write_text(dumps(ledger_doc(ex, attempt)))
+    print(f"wrote {B1_REL}/seed-ledger-b1.json (attempt {attempt})")
     return 0
+
+
+def require_planned(row: int, attempt: int, seeds: list[int]) -> None:
+    """Every seed a host command is about to use must be a planned entry of the committed ledger (the
+    untimed PERF warm-up seed is shared by all attempts: any attempt's entry counts)."""
+    if not LEDGER_B1.is_file():
+        raise SystemExit("refused: no committed B1 seed ledger")
+    ents = json.loads(LEDGER_B1.read_text())["entries"]
+    for sd in seeds:
+        ok = any(x["seed"] == sd and x["r"] == row and (x["attempt"] == attempt or x.get("repeat") == 0)
+                 for x in ents)  # fmt: skip
+        if not ok:
+            raise SystemExit(f"refused: seed {sd} is not a planned ledger entry of row {row} attempt "
+                             f"{attempt} (run `ledger --attempt {attempt}` after the committed FAIL)")  # fmt: skip
 
 
 # -- argv, attempt gate ------------------------------------------------------------------------
@@ -196,8 +219,22 @@ def src_tree(rev: str = "HEAD") -> str:
 
 
 def _records_of(row: int, attempt: int, root: Path) -> list[dict[str, Any]]:
-    return [json.loads(f.read_text()) for f in sorted(root.glob(f"{ROW_FILES[row]}*attempt-{attempt}.json"))
+    recs = [json.loads(f.read_text()) for f in sorted(root.glob(f"{ROW_FILES[row]}*attempt-{attempt}.json"))
             if not f.name.endswith("grade-attempt-" + str(attempt) + ".json")]  # fmt: skip
+    return [r for r in recs if r.get("row", row) == row]  # rows 15/16 share the par-stat- prefix
+
+
+GRADE_FILES = {15: "par-stat-grade-attempt-{a}.json", 16: "par-stat-grade-attempt-{a}.json",
+               17: "perf-grade-attempt-{a}.json"}  # fmt: skip
+
+
+def attempt_failed(row: int, attempt: int, root: Path) -> bool:
+    """FAIL of ``row`` at ``attempt``: rows 15/16/17 carry verdict RECORDED in the host records, the
+    PASS/FAIL is in the committed grade record; rows 14 and 18 carry it in the host record."""
+    if row in GRADE_FILES:
+        g = root / GRADE_FILES[row].format(a=attempt)
+        return g.is_file() and json.loads(g.read_text()).get("verdict") == "FAIL"
+    return any(r.get("verdict") == "FAIL" for r in _records_of(row, attempt, root))
 
 
 def require_attempt(row: int, attempt: int, root: Path | None = None) -> None:
@@ -214,7 +251,7 @@ def require_attempt(row: int, attempt: int, root: Path | None = None) -> None:
             raise SystemExit(f"refused: row {row} already has an attempt-1 record")
         return
     prev = _records_of(row, attempt - 1, root)
-    if not prev or not any(r.get("verdict") == "FAIL" for r in prev):
+    if not prev or not attempt_failed(row, attempt - 1, root):
         raise SystemExit(f"refused: attempt {attempt} of row {row} needs a committed attempt-{attempt - 1} FAIL record")
     fix = root / f"attempt-record-row{row}-attempt-{attempt}.json"
     if not fix.is_file():
@@ -392,6 +429,7 @@ def par_fn_records(attempt: int, cases: dict[str, Any], n_rec: int) -> dict[str,
 def host_par_fn(attempt: int) -> int:
     sha, tree = host_gate()
     require_attempt(18, attempt)
+    require_planned(18, attempt, [seed_of(18, k_par_fn(i, attempt)) for _, _, i in PC.values()])
     t0 = time.perf_counter()
     for n_rec in (20, 50):
         cases = {c: make_eff(PC[c], n_rec, 10, seed_of(18, k_par_fn(PC[c][2], attempt))) for c in PC}
@@ -409,8 +447,9 @@ def host_par_fn(attempt: int) -> int:
 def host_par_hist(case: str, attempt: int) -> int:
     sha, tree = host_gate()
     require_attempt(14, attempt)
-    t0 = time.perf_counter()
     seed = seed_of(14, k_par_hist(PC[case][2], attempt))
+    require_planned(14, attempt, [seed])
+    t0 = time.perf_counter()
     ed = make_eff(PC[case], PAR_HIST_N, PAR_HIST_B, seed, diag=True, trace=PAR_HIST_N)
     ep = make_eff(PC[case], PAR_HIST_N, PAR_HIST_B, seed)
     body = measure_par_hist(ed, ep, PAR_HIST_N)
@@ -423,13 +462,14 @@ def host_par_hist(case: str, attempt: int) -> int:
 
 def host_par_stat(side: str, attempt: int, control: str | None) -> int:
     sha, tree = host_gate()
-    require_attempt(16 if side == "warp" else 15, attempt)
+    row = 16 if side == "warp" else 15
+    require_attempt(row, attempt)
     if control and side != "warp":
         raise SystemExit("refused: --control is valid only with --side warp")
-    t0 = time.perf_counter()
-    row = 16 if side == "warp" else 15
     k = k_par_stat(side, attempt, bool(control))
     seed = seed_of(row, k)
+    require_planned(row, attempt, [seed])
+    t0 = time.perf_counter()
     n = PAR_STAT_N[side]
     eff = make_eff(PC["c250"], n, PAR_STAT_B, seed, control=control or "none")
     z_p = 6
@@ -470,9 +510,10 @@ def host_cold_compile(case: str, seed: int, cache: str) -> int:
 def host_perf(side: str, case: str, attempt: int) -> int:
     sha, tree = host_gate()
     require_attempt(17, attempt)
-    t0 = time.perf_counter()
     ion, e, i = PERF_CASES[case]
     seeds = {r: seed_of(17, k_perf(i, attempt, r)) for r in range(0, PERF_REPEATS + 1)}
+    require_planned(17, attempt, list(seeds.values()))
+    t0 = time.perf_counter()
     n = PERF_N[side]
     cold = cold_compile_seconds(case, seeds[0]) if side == "warp" else {}
 
@@ -500,7 +541,22 @@ def host_perf(side: str, case: str, attempt: int) -> int:
 
 
 # -- grading (sandbox) -------------------------------------------------------------------------
+PROVENANCE_KEYS = ("code_sha", "src_ionmc_tree", "table_id")
+
+
 def par_stat_grade(py: dict[str, Any], warp: dict[str, Any], ctl: dict[str, Any]) -> dict[str, Any]:
+    """Refuses (no grade) unless the three records share code_sha, src_ionmc_tree, table_id, the hardware
+    fingerprint, and python/warp share ``eff_digest`` (the control's digest differs by the control only;
+    it is recorded)."""
+    recs = {"python": py, "warp": warp, "warp-control": ctl}
+    for key in PROVENANCE_KEYS:
+        vals = {n: r.get(key) for n, r in recs.items()}
+        if len(set(map(str, vals.values()))) != 1 or None in vals.values():
+            raise SystemExit(f"refused: PAR-STAT records disagree on {key}: {vals}")
+    if len({json.dumps(r.get("hardware"), sort_keys=True) for r in recs.values()}) != 1:
+        raise SystemExit("refused: PAR-STAT records come from different hardware fingerprints")
+    if py.get("eff_digest") is None or py.get("eff_digest") != warp.get("eff_digest"):
+        raise SystemExit("refused: PAR-STAT python and warp records have different eff_digest")
     P = load_parity()
     main = P.par_stat_pair(py, warp)
     control = P.par_stat_pair(py, ctl)
@@ -515,6 +571,8 @@ def par_stat_grade(py: dict[str, Any], warp: dict[str, Any], ctl: dict[str, Any]
                  "cons2": {**c2, "pass": c2_pass}},
         "power_control": "FAIL-as-required" if not control["pass"] else "PASS",
         "control_pair": control, "footer": FOOTER,
+        "provenance": {**{k: py[k] for k in PROVENANCE_KEYS}, "eff_digest": py["eff_digest"],
+                       "eff_digest_control": ctl.get("eff_digest")},
     }  # fmt: skip
     if control["pass"]:
         out["status"] = "STOP: PAR-STAT non-discriminating"
@@ -584,38 +642,65 @@ def entry_of(rec: dict[str, Any]) -> dict[str, Any]:
             "side": rec.get("side"), "control": rec.get("control")}  # fmt: skip
 
 
+def planned_record_names(row: int, attempt: int) -> list[str]:
+    a = f"attempt-{attempt}.json"
+    if row == 14:
+        return [f"par-hist-{c}-{a}" for c in PC]
+    if row == 15:
+        return [f"par-stat-python-{a}"]
+    if row == 16:
+        return [f"par-stat-warp-{a}", f"par-stat-warp-control-{a}"]
+    if row == 17:
+        return [f"perf-{s}-{c}-{a}" for c in PERF_CASES for s in ("python", "warp")]
+    if row == 18:
+        return [f"par-fn-{a}"]
+    raise SystemExit(f"refused: row {row} is not a B1 row")
+
+
 def cmd_bind(row: int, attempt: int) -> int:
-    if row not in ROW_FILES:
-        raise SystemExit(f"refused: row {row} is not a B1 row")
+    """One-to-one: every planned record of (row, attempt) must exist exactly once across ``RUN-*``, be
+    verified against its signed host run and equal its published-manifest entry; nothing is overwritten."""
+    names = planned_record_names(row, attempt)
     gen = D.generated_dir()
     host_records = D.host_records_dir()
-    found = sorted(gen.glob("RUN-*/v3009b1/*/*.json"))
-    rows_ok = (15, 16) if row in (15, 16) else (row,)
-    bound = 0
-    ledger = json.loads(LEDGER_B1.read_text())
-    for f in sorted(set(found)):
+    plan: list[tuple[Path, dict[str, Any], str, str, str, str]] = []
+    for name in names:
+        hits = sorted(gen.glob(f"RUN-*/v3009b1/{row}/{name}"))
+        if not hits:
+            raise SystemExit(f"refused: missing host artifact {name} (row {row} attempt {attempt})")
+        if len(hits) > 1:
+            raise SystemExit(f"refused: duplicate host runs; operator decision required: {name} in "
+                             f"{[h.parents[2].name for h in hits]}")  # fmt: skip
+        f = hits[0]
         rec = json.loads(f.read_text())
-        if rec.get("attempt") != attempt or rec.get("row") not in rows_ok or not f.name.startswith(ROW_FILES[row]):
-            continue
+        if rec.get("attempt") != attempt or rec.get("row") != row:
+            raise SystemExit(f"refused: {name} does not carry row {row} attempt {attempt}")
         rid = f.parents[2].name
-        argv = expected_argv_b1(entry_of(rec))
-        files, host_sha = D.verify_host_run(rid, gen, host_records, rec["code_sha"], argv)
+        files, host_sha = D.verify_host_run(rid, gen, host_records, rec["code_sha"],
+                                            expected_argv_b1(entry_of(rec)))  # fmt: skip
         content_sha = sha256_bytes(f.read_bytes())
-        rel = f"v3009b1/{f.parent.name}/{f.name}"
-        pub_sha = files.get(rel) if isinstance(files, dict) else None
-        out = {**rec, "run_id": rid, "host_record_sha256": host_sha, "published_sha256": pub_sha,
-               "content_sha256": content_sha}  # fmt: skip
-        B1_DIR.mkdir(parents=True, exist_ok=True)
-        dest = B1_DIR / f.name
-        dest.write_text(dumps(out))
-        seeds = [s["seed"] if isinstance(s, dict) else s for s in (rec["seeds"].values() if isinstance(rec["seeds"], dict) else rec["seeds"])]
+        pub_sha = files.get(f"validation/generated/v3009b1/{f.parent.name}/{f.name}")
+        if pub_sha is None or pub_sha != content_sha:
+            raise SystemExit(f"refused: {name} differs from (or is absent in) the published manifest of {rid}")
+        dest = B1_DIR / name
+        if dest.exists() and json.loads(dest.read_text()).get("content_sha256") != content_sha:
+            raise SystemExit(f"refused: {dest.name} is already committed with different content")
+        plan.append((dest, rec, rid, host_sha, pub_sha, content_sha))
+    ledger = json.loads(LEDGER_B1.read_text())
+    B1_DIR.mkdir(parents=True, exist_ok=True)
+    for dest, rec, rid, host_sha, pub_sha, content_sha in plan:
+        if not dest.exists():
+            out = {**rec, "run_id": rid, "host_record_sha256": host_sha, "published_sha256": pub_sha,
+                   "content_sha256": content_sha}  # fmt: skip
+            dest.write_text(dumps(out))
+        seeds = [s["seed"] if isinstance(s, dict) else s
+                 for s in (rec["seeds"].values() if isinstance(rec["seeds"], dict) else rec["seeds"])]  # fmt: skip
         for x in ledger["entries"]:
             if x["seed"] in seeds and x["attempt"] == attempt:
                 x["status"], x["run_id"], x["record_sha256"] = "consumed", rid, sha256_bytes(dest.read_bytes())
-        bound += 1
     LEDGER_B1.write_text(dumps(ledger))
-    print(f"bound {bound} record(s) of row {row} attempt {attempt}")
-    return 0 if bound else 1
+    print(f"bound {len(plan)} record(s) of row {row} attempt {attempt}")
+    return 0
 
 
 # -- summary (sandbox) -------------------------------------------------------------------------
@@ -666,7 +751,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--side", choices=("python", "warp"), required=True)
     p.add_argument("--case", choices=sorted(PERF_CASES), required=True)
     p.add_argument("--attempt", **att)
-    sub.add_parser("ledger")
+    p = sub.add_parser("ledger")
+    p.add_argument("--attempt", type=int, default=1)
     p = sub.add_parser("bind")
     p.add_argument("--row", type=int, required=True)
     p.add_argument("--attempt", **att)
@@ -696,7 +782,7 @@ def main(argv: list[str]) -> int:
     if a.cmd == "cold-compile":
         return host_cold_compile(a.case, a.seed, a.cache)
     if a.cmd == "ledger":
-        return cmd_ledger()
+        return cmd_ledger(a.attempt)
     if a.cmd == "bind":
         return cmd_bind(a.row, a.attempt)
     if a.cmd == "par-stat-grade":
