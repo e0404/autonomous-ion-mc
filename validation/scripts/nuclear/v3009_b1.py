@@ -17,6 +17,7 @@ import dataclasses
 import hashlib
 import importlib.util
 import json
+import math
 import os
 import statistics
 import subprocess
@@ -106,8 +107,35 @@ D = load_driver()
 assert D.HOST_ENV == _BOOT_ENV, "the bootstrap environment differs from the driver's HOST_ENV"
 
 
+def _finite_or_none(x: Any) -> Any:
+    """Strict-JSON preparation: every float NaN / +-inf (also numpy floats) becomes ``None``."""
+    if isinstance(x, dict):
+        return {k: _finite_or_none(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [_finite_or_none(v) for v in x]
+    if hasattr(x, "tolist") and not isinstance(x, (str, bytes)):  # numpy arrays and scalars (no numpy import here)
+        return _finite_or_none(x.tolist())
+    if isinstance(x, float) and not math.isfinite(x):
+        return None
+    return x
+
+
 def dumps(obj: Any) -> str:
-    return json.dumps(obj, indent=1, sort_keys=True, default=str) + "\n"
+    """Strict JSON (no bare NaN / Infinity tokens): readers rebuild arrays with ``dtype=float``."""
+    return json.dumps(_finite_or_none(obj), indent=1, sort_keys=True, default=str, allow_nan=False) + "\n"
+
+
+def _strict_token_count(text: str) -> int:
+    """Number of bare ``NaN`` / ``Infinity`` / ``-Infinity`` tokens (0 for strict JSON)."""
+    n = 0
+
+    def hook(_: str) -> Any:
+        nonlocal n
+        n += 1
+        return None
+
+    json.loads(text, parse_constant=hook)
+    return n
 
 
 def sha256_bytes(b: bytes) -> str:
@@ -189,7 +217,7 @@ def ledger_doc(existing: dict[str, Any] | None = None, attempt: int = 1,
     for x in [*planned_entries(attempt), *(planned_entries_b(attempt) if attempt == 1 else [])]:
         if (x["seed"], x["attempt"]) not in have:
             entries.append(x)
-    return {"schema": 1, "family": "frag9", "base": BASE, "rows": list(ROWS), "entries": entries}
+    return {"schema": 1, "family": "frag9", "base": BASE, "rows": [*ROWS, *ROWS_B], "entries": entries}
 
 
 def cmd_ledger(attempt: int = 1) -> int:
@@ -761,7 +789,8 @@ def cmd_bind(row: int, attempt: int) -> int:
 
 # -- summary (sandbox) -------------------------------------------------------------------------
 def render_summary(recs: dict[str, dict[str, Any]], ledger: dict[str, Any],
-                   grades: dict[str, dict[str, Any]] | None = None) -> str:  # fmt: skip
+                   grades: dict[str, dict[str, Any]] | None = None,
+                   nonstd: dict[str, int] | None = None) -> str:  # fmt: skip
     """Deterministic README of the committed B1 JSON only."""
     lines = ["# V3-009 B1 host qualification (committed records)", ""]
     walls = 0.0
@@ -782,6 +811,11 @@ def render_summary(recs: dict[str, dict[str, Any]], ledger: dict[str, Any],
         lines.append("STOP: the 6 h B1 host-time cap is exceeded.")
     lim: list[str] = []
     for name in sorted(recs):
+        n_tok = (nonstd or {}).get(name, 0)
+        if n_tok > 0:
+            lim.append(f"- `{name}`: {n_tok} non-standard JSON tokens (NaN) in observables/lat_m2 - Z = 2 lateral "
+                       "moment at planes without Z = 2 fluence in a super-batch; bound bytes preserved; "
+                       "later records write null")  # fmt: skip
         cov = recs[name].get("coverage") if name.startswith("par-fn-") else None
         if isinstance(cov, dict):
             for x in cov.get("pairs_sweep_only", []):
@@ -806,10 +840,12 @@ def render_summary(recs: dict[str, dict[str, Any]], ledger: dict[str, Any],
 
 
 def cmd_summary() -> int:
-    recs = {f.name: json.loads(f.read_text()) for f in sorted(B1_DIR.glob("*-attempt-*.json"))
-            if f.name.split("-")[0] in ("par", "perf") and "grade" not in f.name}  # fmt: skip
+    files = [f for f in sorted(B1_DIR.glob("*-attempt-*.json"))
+             if f.name.split("-")[0] in ("par", "perf") and "grade" not in f.name]  # fmt: skip
+    recs = {f.name: json.loads(f.read_text()) for f in files}
+    nonstd = {f.name: _strict_token_count(f.read_text()) for f in files}
     grades = {f.name: json.loads(f.read_text()) for f in sorted(B1_DIR.glob("*grade-attempt-*.json"))}
-    (B1_DIR / "README.md").write_text(render_summary(recs, json.loads(LEDGER_B1.read_text()), grades))
+    (B1_DIR / "README.md").write_text(render_summary(recs, json.loads(LEDGER_B1.read_text()), grades, nonstd))
     return 0
 
 

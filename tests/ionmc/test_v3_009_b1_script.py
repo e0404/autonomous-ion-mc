@@ -814,7 +814,7 @@ def test_par_stat_b_table_argv_and_ledger(tmp_path: Path, monkeypatch: pytest.Mo
     monkeypatch.setattr(B, "B1_DIR", tmp_path)
     monkeypatch.setattr(B, "LEDGER_B1", tmp_path / "seed-ledger-b1.json")
     doc = B.ledger_doc()
-    assert doc["rows"] == [14, 15, 16, 17, 18] and len(doc["entries"]) == 24
+    assert doc["rows"] == [14, 15, 16, 17, 18, 19, 20] and len(doc["entries"]) == 24
     assert doc["entries"][:21] == B.planned_entries(1) and doc["entries"][21:] == ents
     assert not any(x["r"] in (19, 20) for x in B.ledger_doc(attempt=1)["entries"][:21])
     B.cmd_ledger()
@@ -982,3 +982,60 @@ def test_par_stat_b_configurations_validate_and_match_rebuild() -> None:
     ctl = B.make_eff(B.PC["c250"], 30000, B.batches_for(30000), 1, control=B.CONTROL,
                      memory_budget=B.PAR_STAT_MEMORY_BUDGET)  # fmt: skip
     assert D.eff_digest(ctl) == B.rebuild_digest(B.CONTROL, 1)
+
+
+# -- 10. fix round 11: strict JSON, README byte equality, ledger header ---------------------------
+def test_dumps_is_strict_json() -> None:
+    def refuse(tok: str) -> Any:
+        raise ValueError(tok)
+
+    obj = {"a": float("nan"), "b": [1.0, float("inf")], "c": {"d": (float("-inf"), 2.0)}}
+    out = B.dumps(obj)
+    assert out.endswith("}\n") and not out.endswith("\n\n")
+    got = json.loads(out, parse_constant=refuse)  # a strict parser accepts it
+    assert got == {"a": None, "b": [1.0, None], "c": {"d": [None, 2.0]}}
+    npobj = {"x": np.array([1.0, np.nan]), "y": np.float64("nan"), "z": np.float32("inf")}
+    assert json.loads(B.dumps(npobj), parse_constant=refuse) == {
+        "x": [1.0, None],
+        "y": None,
+        "z": None,
+    }
+    # readers turn null back into NaN
+    P = B.load_parity()
+    obs = {"idd": [[1.0, 2.0]], "fz_all": [[[1.0, 2.0]]], "lat_m2": [[[None, 1.0]] * 2]}
+    obs |= {"r80_mm": [1.0], "r20_minus_r80_mm": [1.0], "total_deposit_mev": [1.0]}
+    rec = {"observables": obs}
+    t = P.t12_from_record(rec, 1.0, 1)
+    assert t.arrays["idd"].dtype == np.float64
+
+
+def test_strict_token_count_and_summary_limitation() -> None:
+    assert B._strict_token_count('{"a": [NaN, 1.0, Infinity], "b": -Infinity}') == 3
+    assert B._strict_token_count(B.dumps({"a": float("nan")})) == 0
+    text = B.render_summary({"par-stat-python-attempt-1.json": {"cmd": "par-stat"}}, B.ledger_doc(),
+                            None, {"par-stat-python-attempt-1.json": 11})  # fmt: skip
+    assert (
+        "`par-stat-python-attempt-1.json`: 11 non-standard JSON tokens (NaN) in observables/lat_m2"
+        in text
+    )
+    assert "later records write null" in text and "## Limitations" in text
+
+
+def test_committed_readme_is_the_rendered_summary() -> None:
+    b1 = ROOT / "validation/results/nuclear/v3-009/b1"
+    files = [f for f in sorted(b1.glob("*-attempt-*.json"))
+             if f.name.split("-")[0] in ("par", "perf") and "grade" not in f.name]  # fmt: skip
+    recs = {f.name: json.loads(f.read_text()) for f in files}
+    nonstd = {f.name: B._strict_token_count(f.read_text()) for f in files}
+    grades = {f.name: json.loads(f.read_text()) for f in sorted(b1.glob("*grade-attempt-*.json"))}
+    ledger = json.loads((b1 / "seed-ledger-b1.json").read_text())
+    text = B.render_summary(recs, ledger, grades, nonstd)
+    assert text == B.render_summary(recs, ledger, grades, nonstd)
+    assert (b1 / "README.md").read_bytes() == text.encode()
+
+
+def test_committed_ledger_rows_header() -> None:
+    committed = json.loads(
+        (ROOT / "validation/results/nuclear/v3-009/b1/seed-ledger-b1.json").read_text()
+    )
+    assert committed["rows"] == [14, 15, 16, 17, 18, 19, 20] == B.ledger_doc()["rows"]

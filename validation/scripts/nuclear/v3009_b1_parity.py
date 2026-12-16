@@ -348,9 +348,9 @@ def t12_from_record(rec: dict[str, Any], r80_fix: float, hpb: int) -> Any:
     from ionmc.transport import parity
 
     obs = rec["observables"]
-    idd = np.asarray(obs["idd"])
-    fz = np.asarray(obs["fz_all"])  # (B, Z_P, planes)
-    lat = np.asarray(obs["lat_m2"])  # (B, 2, planes)
+    idd = np.asarray(obs["idd"], dtype=np.float64)
+    fz = np.asarray(obs["fz_all"], dtype=np.float64)  # (B, Z_P, planes)
+    lat = np.asarray(obs["lat_m2"], dtype=np.float64)  # (B, 2, planes)
     z_mm = OBS.centres(idd.shape[1], 1.0)
     planes = fz.shape[2]
     pi = {f: OBS.plane_index(r80_fix, f, FLU_PITCH_MM, planes) for f in (0.25, 0.5, 0.75, 0.95)}
