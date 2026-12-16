@@ -53,7 +53,7 @@ def test_perfcal_summarize_refuses_smoke_records(tmp_path: Path) -> None:
         json.dumps({"job": "J2", "smoke": True, "status": "FAILED-SMOKE"})
     )
     with pytest.raises(SystemExit, match="smoke"):
-        pc.summarize(tmp_path, tmp_path, {}, tmp_path, inventory_id="VAL-unused")
+        pc.summarize(tmp_path, tmp_path, {}, tmp_path)
 
 
 def test_perfcal_frozen_batches_have_no_fallback_in_stubbed_validate() -> None:
@@ -90,16 +90,12 @@ def test_perfcal_j0_coverage_cells_are_seedless_and_expected_to_refuse() -> None
 
 
 # -- A-10 clarification 2: bind / summarize / load_refs against synthetic signed host-run records --------------
-RID = "RUN-test-perfcal-1"
-HR_SEED = bytes(range(32))  # throwaway host-runner key
-VM_SEED = bytes(
-    range(32, 64)
-)  # throwaway validation-manager key of the synthetic signed inventories
-
-
-def _vid(rid: str) -> str:
-    """The validation id of the synthetic inventory a run of ``rid`` states in its argv."""
-    return f"VAL-run-{rid}"
+RID = "RUN-20261216T000001Z-0000000a"
+HR_SEED = bytes(range(32))  # throwaway host-runner key (host records and archive inventories)
+VM_SEED = bytes(range(32, 64))  # throwaway key of a wrong signer
+PRE = "RUN-20261215T000000Z-00000001"  # an archived run before the calibration runs
+STRAY = "RUN-20261215T000000Z-00000002"
+GHOST = "RUN-20261214T000000Z-0000000e"  # an incomplete archived run (no record.json)
 
 
 def _attest() -> Any:
@@ -118,32 +114,37 @@ def _head() -> str:
     ).stdout.strip()
 
 
-def _sign_inv(root: Path, hosts: Path, vid: str, rids: list[str] | None = None, *,
-              mutate: dict[str, Any] | None = None, signer: str = "validation-manager",
-              total: int | None = None, seed: bytes = VM_SEED) -> str:  # fmt: skip
-    """A synthetic signed inventory record ``<root>/<vid>.json`` in the local-validation shape, signed by the shared
-    ``attest.sign_record`` (canonical JSON of the record without ``attestation``) with a throwaway key; lists
-    ``rids`` (default: every materialized record) with their file digests ("0" * 64 for an absent file)."""
-    pc, at = _pc(), _attest()
-    rids = sorted(f.stem for f in hosts.glob("*.json")) if rids is None else sorted(rids)
-    pairs = [
-        [r, pc.sha256_file(hosts / f"{r}.json") if (hosts / f"{r}.json").is_file() else "0" * 64]
+def _block(hosts: Path, rids: list[str], incomplete: list[str] | None = None) -> dict[str, Any]:
+    """An ``archive_inventory`` block (V3-INFRA-009 shape, before file_sha256/path) listing ``rids`` with the sha256
+    of their materialized files ("0" * 64 when absent) and ``incomplete`` as null entries."""
+    pc = _pc()
+    hrr = pc._hrr()
+    ents: dict[str, str | None] = {
+        r: pc.sha256_file(hosts / f"{r}.json") if (hosts / f"{r}.json").is_file() else "0" * 64
         for r in rids
-    ]
-    rec = {"schema_version": 1, "validation_id": vid, "task_id": "V3-009",
-           "recorded_at_utc": "2026-12-16T00:00:00+00:00", "suite": pc.INVENTORY_SUITE, "status": "passed",
-           "summary": "perfcal inventory",
-           "details": {"inventory": {"total_runs": len(pairs) if total is None else total, "records": pairs}},
-           "git_branch": "task/x", "git_sha": _head(), "worktree": "/x", **(mutate or {})}  # fmt: skip
-    root.mkdir(parents=True, exist_ok=True)
-    (root / f"{vid}.json").write_text(
-        json.dumps(at.sign_record(rec, at.keypair_from_seed(seed), signer))
-    )
-    return vid
+    }
+    ents.update(dict.fromkeys(incomplete or []))
+    inc = sorted(incomplete or [])
+    return {"schema": hrr.ARCHIVE_INVENTORY_SCHEMA, "total_runs": len(ents), "complete_runs": len(ents) - len(inc),
+            "incomplete_run_ids": inc, "records": [[r, ents[r]] for r in sorted(ents)],
+            "digest": hrr.archive_digest(ents)}  # fmt: skip
 
 
-def _job_record(pc: Any, job: str = "J3", attempt: int = 1, cum: float = 0.0,
-                seen: list[str] | None = None, inv: tuple[str, str] | None = None) -> dict[str, Any]:  # fmt: skip
+def _inv_file(path: Path, run_id: str, block: dict[str, Any], *, signer: str = "host-runner",
+              seed: bytes = HR_SEED, mutate: dict[str, Any] | None = None) -> dict[str, Any]:  # fmt: skip
+    """A host-runner-signed archive inventory file (the host runner's payload rule: ``attest.sign_record``, canonical
+    JSON without ``attestation``); returns the record block with ``file_sha256`` / ``path``."""
+    at = _attest()
+    doc = {"schema": block["schema"], "task_id": "V3-009", "run_id": run_id, "generated_at_utc": "2026-12-16T00:00:00Z",
+           **{k: block[k] for k in ("total_runs", "complete_runs", "incomplete_run_ids", "records", "digest")},
+           **(mutate or {})}  # fmt: skip
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(at.sign_record(doc, at.keypair_from_seed(seed), signer)))
+    return {**block, "file_sha256": _pc().sha256_file(path), "path": str(path)}
+
+
+def _job_record(pc: Any, job: str = "J3", attempt: int = 1, cum: float = 0.0, seen: list[str] | None = None,
+                arch: dict[str, Any] | None = None, rid: str | None = None) -> dict[str, Any]:  # fmt: skip
     seeds = [
         {**{k: e[k] for k in ("p", "r", "attempt", "seed")}, "status": "consumed"}
         for e in pc.all_seeds()
@@ -174,8 +175,10 @@ def _job_record(pc: Any, job: str = "J3", attempt: int = 1, cum: float = 0.0,
         "cumulative_hours_derived": cum,
         "host_runs_total": len(seen or []),
         "host_run_ids_seen": sorted(seen or []),
-        "inventory_id": inv[0] if inv else None,
-        "inventory_sha256": inv[1] if inv else None,
+        "archive_inventory_digest": arch["digest"] if arch else None,
+        "archive_total_runs": arch["total_runs"] if arch else None,
+        "archive_file_sha256": arch["file_sha256"] if arch else None,
+        "archive_run_id": rid if arch else None,
         "j0_path": None,
         "inputs": [],
         "seeds": seeds,
@@ -183,33 +186,35 @@ def _job_record(pc: Any, job: str = "J3", attempt: int = 1, cum: float = 0.0,
     }
 
 
-def _setup(tmp_path: Path, mutate: dict[str, Any] | None = None, rid: str = RID,
-           job: str = "J3", signed: bool = True, cum: float = 0.0, attempt: int = 1,
-           seen: list[str] | None = None, inv_mutate: dict[str, Any] | None = None) -> dict[str, Any]:  # fmt: skip
-    """A published job record, its synthetic signed host-run record (throwaway key, injected trust) and a
-    tracked results dir holding the planned seed ledger. ``seen`` defaults to the host runs already materialized
-    (the run's ``--host-runs-total`` = their number; REVIEW-467ac7ec F1)."""
+def _setup(tmp_path: Path, mutate: dict[str, Any] | None = None, rid: str = RID, job: str = "J3",
+           signed: bool = True, cum: float = 0.0, attempt: int = 1, seen: list[str] | None = None,
+           incomplete: list[str] | None = None, archive: bool = True,
+           rec_mutate: dict[str, Any] | None = None) -> dict[str, Any]:  # fmt: skip
+    """A published job record, its synthetic signed host-run record (throwaway key, injected trust) carrying the
+    ``archive_inventory`` block of its host-runner-signed inventory file (V3-INFRA-009), and a tracked results dir
+    holding the planned seed ledger. ``seen`` defaults to the host runs already materialized (the run's
+    ``--host-runs-total`` = their number plus ``incomplete``)."""
     pc, at = _pc(), _attest()
     root, hosts, results = tmp_path / "root", tmp_path / "hosts", tmp_path / "results"
     if seen is None:
         seen = (
             sorted(f.stem for f in hosts.glob("*.json") if f.stem != rid) if hosts.is_dir() else []
         )
-    inv_root = tmp_path / "inv"
-    vid = _sign_inv(
-        inv_root, hosts, _vid(rid), sorted(set(seen)), total=len(seen), mutate=inv_mutate
-    )
-    rec = _job_record(
-        pc, job, attempt, cum=cum, seen=seen, inv=(vid, pc.sha256_file(inv_root / f"{vid}.json"))
-    )
+    arch = _inv_file(tmp_path / "inv" / f"{rid}.json", rid, _block(hosts, seen, incomplete))
+    listed = sorted({*seen, *(incomplete or [])})
+    rec = {
+        **_job_record(pc, job, attempt, cum=cum, seen=listed, arch=arch, rid=rid),
+        **(rec_mutate or {}),
+    }
     pub = root / "benchmarks/generated" / rid / pc.STEP / pc.record_name(job, attempt)
     pub.parent.mkdir(parents=True, exist_ok=True)
     pub.write_text(pc.dumps(rec))
     digest, _ = pc._r2_io().published_manifest(root, rid)
     hr = {"task_id": "V3-009", "sha": rec["code_sha"], "sha_after": rec["code_sha"], "run_id": rid,
-          "argv": pc.expected_argv(job, attempt, cum, None, len(seen), vid), "exit_code": 0, "succeeded": True, "timed_out": False,
-          "dirty_before": False, "dirty_after": False, "committed_state_unchanged": True,
-          "duration_seconds": 123.0, "output_manifest_sha256": digest, **(mutate or {})}  # fmt: skip
+          "argv": pc.expected_argv(job, attempt, cum, None, len(listed)), "exit_code": 0, "succeeded": True,
+          "timed_out": False, "dirty_before": False, "dirty_after": False, "committed_state_unchanged": True,
+          "duration_seconds": 123.0, "output_manifest_sha256": digest,
+          **({"archive_inventory": arch} if archive else {}), **(mutate or {})}  # fmt: skip
     kp = at.keypair_from_seed(HR_SEED)
     if signed:
         hr = at.sign_record(hr, kp, "host-runner")
@@ -218,65 +223,40 @@ def _setup(tmp_path: Path, mutate: dict[str, Any] | None = None, rid: str = RID,
     results.mkdir(exist_ok=True)
     if not (results / pc.LEDGER_NAME).exists():
         (results / pc.LEDGER_NAME).write_text(pc.dumps(pc.planned_ledger()))
-    vm = at.keypair_from_seed(VM_SEED)
-    trust = {
-        "host-runner": {kp.key_id: kp.public_key.hex()},
-        "validation-manager": {vm.key_id: vm.public_key.hex()},
-    }
-    return {
-        "pc": pc,
-        "root": root,
-        "hosts": hosts,
-        "results": results,
-        "trust": trust,
-        "rec": rec,
-        "inv": inv_root,
-    }
+    trust = {"host-runner": {kp.key_id: kp.public_key.hex()}}
+    return {"pc": pc, "root": root, "hosts": hosts, "results": results, "trust": trust, "rec": rec, "arch": arch,
+            "tmp": tmp_path}  # fmt: skip
 
 
-def _bind(s: dict[str, Any], rid: str = RID, job: str = "J3", attempt: int = 1, vid: str | None = None,
-          **kw: Any) -> Path:  # fmt: skip
-    """``bind`` with a bind inventory recorded after the run (default: every materialized record)."""
-    name = (
-        f"VAL-bind-{rid}-{attempt}"  # reused once recorded (a re-bind attempt must not re-sign it)
-    )
-    vid = vid or (
-        name if (s["inv"] / f"{name}.json").is_file() else _sign_inv(s["inv"], s["hosts"], name)
-    )
+def _bind(s: dict[str, Any], rid: str = RID, job: str = "J3", attempt: int = 1, **kw: Any) -> Path:
     out: Path = s["pc"].bind(job, attempt, rid, results=s["results"], host_records=s["hosts"],
-                              samples_root=s["root"], trust=s["trust"], inventory_id=vid,
-                              inventory_root=s["inv"], **kw)  # fmt: skip
+                              samples_root=s["root"], trust=s["trust"], **kw)  # fmt: skip
     return out
 
 
-def _bf(
-    s: dict[str, Any], job: str = "J3", attempt: int = 1, rid: str = RID, vid: str | None = None
-) -> Path:
-    name = f"VAL-bindf-{rid}-{attempt}"
-    vid = vid or (
-        name if (s["inv"] / f"{name}.json").is_file() else _sign_inv(s["inv"], s["hosts"], name)
-    )
+def _bf(s: dict[str, Any], job: str = "J3", attempt: int = 1, rid: str = RID) -> Path:
     out: Path = s["pc"].bind_failed(job, attempt, rid, results=s["results"], host_records=s["hosts"],
-                                     trust=s["trust"], inventory_id=vid, inventory_root=s["inv"])  # fmt: skip
+                                     trust=s["trust"])  # fmt: skip
     return out
 
 
 def _sum(s: dict[str, Any], gen: Path, hosts: Path | None = None) -> dict[str, Any]:
-    vid = _sign_inv(s["inv"], s["hosts"], "VAL-final")
-    out: dict[str, Any] = s["pc"].summarize(s["results"], hosts or s["hosts"], s["trust"], gen, inventory_id=vid,
-                                            inventory_root=s["inv"])  # fmt: skip
+    out: dict[str, Any] = s["pc"].summarize(s["results"], hosts or s["hosts"], s["trust"], gen)
     return out
 
 
-def _pre(s: dict[str, Any], job: str = "J4", attempt: int = 1, n: Any = "all",
-         vid: str | None = None) -> tuple[list[str], dict[str, Any]]:  # fmt: skip
-    """``host_preflight`` with an inventory recorded now (default: every materialized record; N = its count)."""
-    vid = vid or _sign_inv(s["inv"], s["hosts"], "VAL-pre")
-    if n == "all":
-        n = json.loads((s["inv"] / f"{vid}.json").read_text())["details"]["inventory"]["total_runs"]
-    out: tuple[list[str], dict[str, Any]] = s["pc"].host_preflight(
-        job, attempt, s["results"], s["hosts"], s["trust"], host_runs_total=n, inventory_id=vid,
-        inventory_root=s["inv"])  # fmt: skip
+def _pre(s: dict[str, Any], job: str = "J4", attempt: int = 1, n: Any = "all", rids: list[str] | None = None,
+         incomplete: list[str] | None = None, run_id: str = "RUN-20261216T010000Z-000000ff",
+         **file_kw: Any) -> dict[str, Any]:  # fmt: skip
+    """``host_preflight`` with a host-runner-signed inventory file written now (default: every materialized
+    record; N = its total_runs)."""
+    if rids is None:
+        rids = sorted(f.stem for f in s["hosts"].glob("*.json"))
+    path = s["tmp"] / "pre" / f"{run_id}.json"
+    blk = _inv_file(path, run_id, _block(s["hosts"], rids, incomplete), **file_kw)
+    out: dict[str, Any] = s["pc"].host_preflight(
+        job, attempt, s["results"], s["hosts"], s["trust"],
+        host_runs_total=blk["total_runs"] if n == "all" else n, inventory_path=path)  # fmt: skip
     return out
 
 
@@ -303,13 +283,13 @@ def test_bind_writes_once_and_consumes_seeds(tmp_path: Path) -> None:
             {
                 "argv": [
                     "/usr/bin/python",
-                    *_pc().expected_argv("J3", 1, 0.0, None, 0, _vid(RID))[1:],
+                    *_pc().expected_argv("J3", 1, 0.0, None, 0)[1:],
                 ]
             },
             "not exactly",
         ),
-        ({"argv": _pc().expected_argv("J3", 1, 0.25, None, 0, _vid(RID))}, "not exactly"),
-        ({"argv": _pc().expected_argv("J3", 1, 0.0, None, 1, _vid(RID))}, "not exactly"),
+        ({"argv": _pc().expected_argv("J3", 1, 0.25, None, 0)}, "not exactly"),
+        ({"argv": _pc().expected_argv("J3", 1, 0.0, None, 1)}, "not exactly"),
         ({"exit_code": 1}, "exit_code"),
         ({"exit_code": False}, "exit_code"),
         ({"succeeded": False}, "succeeded"),
@@ -461,15 +441,15 @@ def test_cumulative_hours_are_derived_from_bound_signed_durations(tmp_path: Path
     with pytest.raises(SystemExit, match="differs from the derived"):
         pc.check_cumulative(0.5, s["results"], s["hosts"], s["trust"])
     # J4 run with a supplied 0.00 h while J3 is bound: bind refuses
-    s4 = _setup(tmp_path, rid="RUN-test-perfcal-2", job="J4", cum=0.0)
+    s4 = _setup(tmp_path, rid="RUN-20261216T000002Z-0000000b", job="J4", cum=0.0)
     with pytest.raises(SystemExit, match="differs from the derived"):
-        _bind(s4, rid="RUN-test-perfcal-2", job="J4")
+        _bind(s4, rid="RUN-20261216T000002Z-0000000b", job="J4")
     # a run that states a derived value other than the bound records give: refused
-    s4 = _setup(tmp_path / "b", rid="RUN-test-perfcal-3", job="J3", cum=0.004)
+    s4 = _setup(tmp_path / "b", rid="RUN-20261216T000003Z-0000000c", job="J3", cum=0.004)
     with pytest.raises(SystemExit, match="cumulative_hours_derived"):
-        _bind(s4, rid="RUN-test-perfcal-3")
-    s5 = _setup(tmp_path, rid="RUN-test-perfcal-4", job="J5", cum=h)
-    out = json.loads(_bind(s5, rid="RUN-test-perfcal-4", job="J5").read_text())
+        _bind(s4, rid="RUN-20261216T000003Z-0000000c")
+    s5 = _setup(tmp_path, rid="RUN-20261216T000004Z-0000000d", job="J5", cum=h)
+    out = json.loads(_bind(s5, rid="RUN-20261216T000004Z-0000000d", job="J5").read_text())
     assert out["cumulative_hours_supplied"] == 0.03 and out[
         "cumulative_hours_derived"
     ] == pytest.approx(h)
@@ -548,9 +528,9 @@ def test_bind_failed_counts_signed_time_and_gates_attempt_2(tmp_path: Path) -> N
     with pytest.raises(SystemExit, match="already bound"):
         pc.check_attempt("J3", 1, s["results"], s["hosts"], s["trust"])
     # attempt 2 succeeds after the bound failed attempt 1; the step hours count both
-    s2 = _setup(tmp_path, rid="RUN-test-perfcal-9", cum=h, attempt=2)
+    s2 = _setup(tmp_path, rid="RUN-20261216T000009Z-00000009", cum=h, attempt=2)
     assert s2["root"] == s["root"]
-    out = _bind(s, rid="RUN-test-perfcal-9", attempt=2)
+    out = _bind(s, rid="RUN-20261216T000009Z-00000009", attempt=2)
     assert out.name == "J3-attempt-2.json"
     assert pc.derived_cumulative_hours(s["results"], s["hosts"], s["trust"]) == pytest.approx(2 * h)
     gen = tmp_path / "gen"
@@ -573,9 +553,7 @@ def test_bind_failed_refuses_a_success_and_a_dirty_run(tmp_path: Path) -> None:
     s = _setup(tmp_path / "b", {**FAIL, "dirty_before": True})
     with pytest.raises(SystemExit, match="dirty_before"):
         _bf(s)
-    s = _setup(
-        tmp_path / "c", {**FAIL, "argv": s["pc"].expected_argv("J3", 1, 0.25, None, 0, _vid(RID))}
-    )
+    s = _setup(tmp_path / "c", {**FAIL, "argv": s["pc"].expected_argv("J3", 1, 0.25, None, 0)})
     with pytest.raises(SystemExit, match="not exactly"):
         _bf(s)
     assert not (s["results"] / "J3-attempt-1.failed.json").exists()
@@ -591,174 +569,221 @@ def _other_run(hosts: Path, rid: str, argv: list[str] | None = None) -> None:
     )
 
 
-def test_preflight_verifies_the_signed_inventory_first(tmp_path: Path) -> None:
-    """A-10 clarification 3 (REVIEW-be2a56b9 F1/F2): the signed inventory equals the materialized records, every
-    materialized record verifies, N = total_runs; only then the classification (all calibration runs bound)."""
+def test_preflight_verifies_the_host_runner_archive_inventory(tmp_path: Path) -> None:
+    """A-10 clarification 4 (2): the host-runner-signed inventory file verifies, N = total_runs, the materialized
+    records equal the listed complete entries byte for byte; only then the classification."""
+    _other_run(tmp_path / "hosts", PRE)
     s = _setup(tmp_path)
-    pc, inv, hosts = s["pc"], s["inv"], s["hosts"]
-    with pytest.raises(SystemExit, match="required"):
-        _pre(s, n=None)
-    with pytest.raises(SystemExit, match="differs from total_runs"):
-        _pre(s, n=0)
-    with pytest.raises(SystemExit, match="bound neither"):
-        _pre(s)
+    pc = s["pc"]
     _bind(s)
-    seen, got = _pre(s)
-    assert (
-        seen == [RID]
-        and got["total_runs"] == 1
-        and got["records"] == {RID: pc.sha256_file(hosts / f"{RID}.json")}
-    )
-    assert got["inventory_sha256"] == pc.sha256_file(inv / "VAL-pre.json")
-    # an unsigned (or other-task) host record in the cache refuses the step, listed or not
-    (hosts / "RUN-unsigned.json").write_text(
-        json.dumps({"task_id": "V3-009", "run_id": "RUN-unsigned"})
-    )
-    with pytest.raises(SystemExit, match="RUN-unsigned.json is unverified"):
-        _pre(s)
-    (hosts / "RUN-unsigned.json").unlink()
-    _other_run(hosts, "RUN-elsewhere", ["x"])
-    hr = json.loads((hosts / "RUN-elsewhere.json").read_text())
-    at = _attest()
-    hr = at.sign_record({**hr, "task_id": "V3-008"}, at.keypair_from_seed(HR_SEED), "host-runner")
-    (hosts / "RUN-elsewhere.json").write_text(json.dumps(hr))
-    with pytest.raises(
-        SystemExit, match="RUN-elsewhere.json is invalid: signed identity mismatch: task_id"
-    ):
-        _pre(s)
-    (hosts / "RUN-elsewhere.json").unlink()
-    # a run materialized after the inventory was recorded: stale; a listed run not materialized: incomplete
-    old = _sign_inv(inv, hosts, "VAL-old")
-    _other_run(hosts, "RUN-later")
-    with pytest.raises(SystemExit, match="inventory stale"):
-        _pre(s, n=1, vid=old)
-    with pytest.raises(SystemExit, match="archive not fully materialized"):
-        _pre(s, n=3, vid=_sign_inv(inv, hosts, "VAL-ghost", [RID, "RUN-later", "RUN-ghost"]))
-    # same signed content, other bytes: digest mismatch
-    vid = _sign_inv(inv, hosts, "VAL-dig")
-    (hosts / "RUN-later.json").write_text(
-        json.dumps(json.loads((hosts / "RUN-later.json").read_text()), indent=1)
-    )
-    with pytest.raises(SystemExit, match="digest mismatch"):
-        _pre(s, vid=vid)
-    assert _pre(s)[0] == sorted([RID, "RUN-later"])
-    # the inventory record itself
-    for vid, needle in (
-        (_sign_inv(inv, hosts, "VAL-s1", signer="host-runner", seed=HR_SEED), "is invalid: signer"),
-        (_sign_inv(inv, hosts, "VAL-s2", seed=bytes(range(64, 96))), "is unverified"),
-        (_sign_inv(inv, hosts, "VAL-s3", mutate={"suite": "v3-009-other"}), "suite"),
-        (_sign_inv(inv, hosts, "VAL-s4", mutate={"task_id": "V3-008"}), "task_id"),
-        (_sign_inv(inv, hosts, "VAL-s5", mutate={"status": "failed"}), "status"),
-        (_sign_inv(inv, hosts, "VAL-s6", mutate={"git_sha": "0" * 40}), "recorded at 0000"),
-        (_sign_inv(inv, hosts, "VAL-s7", total=5), "count mismatch"),
-        (_sign_inv(inv, hosts, "VAL-s8", mutate={"validation_id": "VAL-other"}), "validation_id"),
+    got = _pre(s)
+    path = tmp_path / "pre" / "RUN-20261216T010000Z-000000ff.json"
+    assert got["host_run_ids_seen"] == [PRE, RID] and got["archive_total_runs"] == 2
+    assert got["archive_file_sha256"] == pc.sha256_file(path) and got["not_runnable_reason"] is None
+    assert got["archive_run_id"] == "RUN-20261216T010000Z-000000ff"
+    assert got["archive_inventory_digest"] == json.loads(path.read_text())["digest"]
+    for kw, needle in (
+        (
+            {"signer": "validation-manager", "seed": VM_SEED},
+            r"archive inventory .* is (unverified|invalid)",
+        ),
+        ({"seed": VM_SEED}, r"archive inventory .* is (unverified|invalid)"),
+        ({"mutate": {"schema": "ionmc-other-1"}}, "archive inventory schema"),
+        ({"mutate": {"task_id": "V3-008"}}, "task_id"),
+        ({"run_id": "RUN-test-1"}, "not a host-runner run id"),
+        ({"n": 3}, "differs from total_runs"),
+        ({"mutate": {"digest": "0" * 64}}, "inconsistent"),
+        ({"mutate": {"total_runs": 3}}, "inconsistent"),
+        ({"rids": [PRE, RID, STRAY]}, f"not fully materialized: {STRAY}"),
+        ({"rids": [RID]}, f"materialized {PRE}.json is not listed"),
     ):
         with pytest.raises(SystemExit, match=needle):
-            _pre(s, n=2, vid=vid)
-    raw = json.loads((inv / "VAL-pre.json").read_text())
-    raw["details"]["inventory"]["records"].reverse()  # tampered after signing: the signature breaks
-    (inv / "VAL-t.json").write_text(json.dumps({**raw, "validation_id": "VAL-t"}))
-    with pytest.raises(SystemExit, match="is invalid"):
-        _pre(s, n=2, vid="VAL-t")
-    with pytest.raises(SystemExit, match="not at"):
-        _pre(s, n=2, vid="VAL-absent")
+            _pre(s, **kw)
+    with pytest.raises(SystemExit, match="IONMC_HOST_ARCHIVE_INVENTORY is not set"):
+        pc.host_preflight(
+            "J4", 1, s["results"], s["hosts"], s["trust"], host_runs_total=2, inventory_path=None
+        )
+    # a materialized file that differs from the listed digest (another validly signed record of PRE)
+    blk_path = tmp_path / "pre2" / "RUN-20261216T010001Z-000000fe.json"
+    blk = _inv_file(blk_path, "RUN-20261216T010001Z-000000fe", _block(s["hosts"], [PRE, RID]))
+    _other_run(s["hosts"], PRE, ["y"])
+    with pytest.raises(SystemExit, match=f"materialized {PRE}.json digest differs"):
+        pc.host_preflight("J4", 1, s["results"], s["hosts"], s["trust"], host_runs_total=blk["total_runs"],
+                          inventory_path=blk_path)  # fmt: skip
 
 
-def test_bind_requires_a_later_monotone_inventory_listing_the_run(tmp_path: Path) -> None:
-    s = _setup(tmp_path / "a", seen=[RID])
-    with pytest.raises(SystemExit, match="among the host runs its own job saw"):
-        _bind(s)
-    s = _setup(
-        tmp_path / "b", seen=["RUN-missing"]
-    )  # the run's inventory lists a run absent from the bind one
-    with pytest.raises(SystemExit, match="not a superset"):
-        _bind(s)
-    s = _setup(tmp_path / "c", seen=["RUN-a", "RUN-a"])
-    with pytest.raises(SystemExit, match="count mismatch"):
-        _bind(s)
-    assert not (s["results"] / "J3-attempt-1.json").exists()
-    # the bind inventory must list the bound run (recorded after it) and verify at HEAD
-    s = _setup(tmp_path / "d")
-    with pytest.raises(SystemExit, match="not listed in inventory"):
-        _bind(s, vid=_sign_inv(s["inv"], s["hosts"], "VAL-before", []))
-    with pytest.raises(SystemExit, match="recorded at"):
-        _bind(s, vid=_sign_inv(s["inv"], s["hosts"], "VAL-oldsha", mutate={"git_sha": "1" * 40}))
-    dest = _bind(s)
-    out = json.loads(dest.read_text())
-    assert out["inventory_id"] == _vid(RID) and out["bind_inventory_id"] == f"VAL-bind-{RID}-1"
-    assert out["bind_inventory_sha256"] == s["pc"].sha256_file(s["inv"] / f"VAL-bind-{RID}-1.json")
-    # non-monotone: a run listed by an earlier inventory has vanished from the later one
-    _other_run(tmp_path / "e" / "hosts", "RUN-pre")
-    s = _setup(tmp_path / "e")
+def test_preflight_incomplete_archived_run_is_not_runnable(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    """Clarification 4 (2): an incomplete archived run makes the job NOT_RUNNABLE; the record is written."""
+    s = _setup(tmp_path)
+    pc = s["pc"]
     _bind(s)
-    (s["hosts"] / "RUN-pre.json").unlink()
-    s4 = _setup(tmp_path / "e", rid="RUN-test-perfcal-2", job="J4", cum=123.0 / 3600, seen=[RID])
-    with pytest.raises(SystemExit, match="not a superset of the earlier inventory"):
-        _bind(s4, rid="RUN-test-perfcal-2", job="J4")
-    # a failed run whose signed N disagrees with its inventory
-    s = _setup(
-        tmp_path / "f", {**FAIL, "argv": _pc().expected_argv("J3", 1, 0.0, None, 1, _vid(RID))}
+    got = _pre(s, incomplete=[GHOST])
+    assert got["not_runnable_reason"] == f"archive has an incomplete run: {GHOST}"
+    assert got["host_run_ids_seen"] == sorted([GHOST, RID]) and got[
+        "archive_incomplete_run_ids"
+    ] == [GHOST]
+
+    class _D:
+        EVIDENCE_TABLE_ID = "t"
+
+        @staticmethod
+        def thread_probe() -> dict[str, Any]:
+            return {"threads": 1}
+
+        @staticmethod
+        def observed_host_env() -> dict[str, str]:
+            return {}
+
+    for name, val in (("load_driver", lambda: _D), ("proton_table_id", lambda c: None), ("versions", dict),
+                      ("hardware", dict), ("b1_refs", list)):  # fmt: skip
+        monkeypatch.setattr(pc, name, val)
+    monkeypatch.setenv("IONMC_CACHE_DIR", str(tmp_path / "cache"))
+    out = tmp_path / "gen-out"
+    import argparse
+    import shutil
+
+    args = argparse.Namespace(job="J4", attempt=1, smoke=False, validate_only=False, out=str(out), point=None,
+                              cumulative_hours=0.03, budget_hours=8.0, records_dir=str(s["results"]), j0=None,
+                              cumulative_hours_derived=123.0 / 3600, host_runs_total=2, archive=got,
+                              host_run_ids_seen=got["host_run_ids_seen"])  # fmt: skip
+    try:
+        assert pc.run_job(args) == 0
+        rec = json.loads((out / "J4-attempt-1.json").read_text())
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+    assert rec["status"] == "NOT_RUNNABLE" and rec["points"] == [] and rec["seeds"] == []
+    assert rec["not_runnable_reason"] == got["not_runnable_reason"]
+    assert {k: rec[k] for k in pc.ARCHIVE_RESULT_KEYS} == {
+        k: got[k] for k in pc.ARCHIVE_RESULT_KEYS
+    }
+
+
+def test_dry_run_without_the_archive_inventory_notes_not_a_host_run(
+    monkeypatch: Any, capsys: Any
+) -> None:
+    pc = _pc()
+    monkeypatch.delenv("IONMC_HOST_ARCHIVE_INVENTORY", raising=False)
+    assert pc.main(["run", "--dry-run"]) == 0
+    assert "archive inventory: not a host run" in capsys.readouterr().out
+    assert (
+        pc.archive_result_fields(None)["archive_inventory_note"]
+        == "archive inventory: not a host run"
     )
-    with pytest.raises(SystemExit, match="differs from total_runs"):
-        _bf(s)
 
 
-def test_bind_and_bind_failed_refuse_a_run_inventory_of_another_commit(tmp_path: Path) -> None:
-    """REVIEW-8da50aff: the run's own (pre-job) inventory must be recorded at the run's exact clean commit (the
-    signed host record's ``sha``), for a successful (``bind``) and a failed (``bind-failed``) run alike."""
-    other = {"git_sha": "1" * 40}
-    s = _setup(tmp_path / "a", inv_mutate=other)
-    with pytest.raises(
-        SystemExit, match=f"was recorded at {'1' * 40}, not at the run's commit {_head()}"
-    ):
-        _bind(s)
-    assert not (s["results"] / "J3-attempt-1.json").exists()
-    s = _setup(tmp_path / "b", FAIL, inv_mutate=other)
-    with pytest.raises(
-        SystemExit, match=f"was recorded at {'1' * 40}, not at the run's commit {_head()}"
-    ):
-        _bf(s)
-    assert not (s["results"] / "J3-attempt-1.failed.json").exists()
-    # unchanged positive cases: the run inventory at the run's commit binds
-    assert _bind(_setup(tmp_path / "c")).name == "J3-attempt-1.json"
-    assert _bf(_setup(tmp_path / "d", FAIL)).name == "J3-attempt-1.failed.json"
+def test_bind_checks_the_signed_archive_membership(tmp_path: Path) -> None:
+    """Clarification 4 (3): bind recomputes the entries from the materialized records, the pinned
+    check_archive_inventory passes, the result states the record's digest and run id, monotone, stored copy."""
+    _other_run(tmp_path / "hosts", PRE)
+    s = _setup(tmp_path)
+    out = json.loads(_bind(s).read_text())
+    assert out["archive_inventory"] == {"run_id": RID, "digest": s["arch"]["digest"], "total_runs": 1,
+                                        "complete_runs": 1, "file_sha256": s["arch"]["file_sha256"]}  # fmt: skip
+    assert (
+        "archive_inventory" in s["pc"].BIND_FIELDS
+        and s["pc"].body_sha256(out) == out["published_sha256"]
+    )
+    bad = {**out, "archive_inventory": {**out["archive_inventory"], "total_runs": 2}}
+    with pytest.raises(SystemExit, match="archive_inventory of the binding differs"):
+        s["pc"].verify_bound(bad, s["hosts"], s["trust"])
+    # a listed run not materialized
+    s2 = _setup(tmp_path / "a", seen=[STRAY])
+    with pytest.raises(SystemExit, match=f"archive run {STRAY} listed by .* is not materialized"):
+        _bind(s2)
+    # a listed materialized record whose bytes differ from the listed digest
+    _other_run(tmp_path / "b" / "hosts", PRE)
+    s3 = _setup(tmp_path / "b")
+    _other_run(s3["hosts"], PRE, ["y"])
+    with pytest.raises(SystemExit, match=f"materialized {PRE}.json digest differs"):
+        _bind(s3)
+    # the job result's digest / run id differ from the signed record's
+    s4 = _setup(tmp_path / "c", rec_mutate={"archive_inventory_digest": "0" * 64})
+    with pytest.raises(SystemExit, match="archive_inventory_digest"):
+        _bind(s4)
+    s5 = _setup(tmp_path / "d", rec_mutate={"archive_run_id": "RUN-20261216T000005Z-00000005"})
+    with pytest.raises(SystemExit, match="archive_run_id"):
+        _bind(s5)
+    # an older host runner: no archive_inventory block
+    s6 = _setup(tmp_path / "e", archive=False)
+    with pytest.raises(SystemExit, match="carries no valid archive_inventory"):
+        _bind(s6)
+    # an earlier bound run absent from the later run's membership (not monotone)
+    rid2 = "RUN-20261216T000002Z-0000000b"
+    s7 = _setup(tmp_path, rid=rid2, job="J4", cum=123.0 / 3600, seen=[PRE])
+    with pytest.raises(SystemExit, match=f"earlier bound runs absent .*{RID}"):
+        _bind(s7, rid=rid2, job="J4")
+    assert not (s["results"] / "J4-attempt-1.json").exists()
 
 
-def test_bind_failed_stores_inventories_and_refuses_a_tampered_signed_argv(tmp_path: Path) -> None:
-    s = _setup(tmp_path / "a", FAIL)
+def test_bind_failed_checks_the_signed_archive_membership(tmp_path: Path) -> None:
+    s = _setup(tmp_path, FAIL)
     rec = json.loads(_bf(s).read_text())
-    assert rec["inventory_id"] == _vid(RID) and rec["bind_inventory_id"] == f"VAL-bindf-{RID}-1"
-    assert len(rec["inventory_sha256"]) == 64 and len(rec["bind_inventory_sha256"]) == 64
-    s["pc"].verify_failed_bound(rec, s["hosts"], s["trust"])
-    s = _setup(tmp_path / "b", FAIL)
-    f = s["hosts"] / f"{RID}.json"
-    hr = json.loads(f.read_text())
-    hr["argv"][hr["argv"].index("--inventory") + 1] = "VAL-other"  # not re-signed
-    f.write_text(json.dumps(hr))
-    _sign_inv(s["inv"], s["hosts"], "VAL-other", [])
-    with pytest.raises(SystemExit, match="is invalid: payload hash mismatch"):
-        _bf(s)
-    assert not (s["results"] / "J3-attempt-1.failed.json").exists()
+    assert (
+        rec["archive_inventory"]["run_id"] == RID
+        and rec["archive_inventory"]["digest"] == s["arch"]["digest"]
+    )
+    assert "inventory_id" not in rec and "bind_inventory_id" not in rec
+    f = s["results"] / "J3-attempt-1.failed.json"
+    f.write_text(f.read_text().replace(s["arch"]["digest"], "0" * 64))
+    with pytest.raises(SystemExit, match="archive_inventory of the failed binding differs"):
+        s["pc"].verify_failed_bound(json.loads(f.read_text()), s["hosts"], s["trust"])
+    s2 = _setup(tmp_path / "a", FAIL, seen=[STRAY])
+    with pytest.raises(SystemExit, match="is not materialized"):
+        _bf(s2)
+    _other_run(tmp_path / "b" / "hosts", PRE)
+    s3 = _setup(tmp_path / "b", FAIL)
+    _other_run(s3["hosts"], PRE, ["y"])
+    with pytest.raises(SystemExit, match="digest differs"):
+        _bf(s3)
+    s4 = _setup(tmp_path / "c", FAIL, archive=False)
+    with pytest.raises(SystemExit, match="carries no valid archive_inventory"):
+        _bf(s4)
+    s5 = _setup(tmp_path / "d")
+    _bind(s5)
+    rid2 = "RUN-20261216T000002Z-0000000b"
+    _setup(tmp_path / "d", FAIL, rid=rid2, job="J4", cum=123.0 / 3600, seen=[])
+    with pytest.raises(SystemExit, match="earlier bound runs absent"):
+        _bf(s5, "J4", rid=rid2)
 
 
-def test_summarize_checks_inventory_monotone_and_coverage(tmp_path: Path) -> None:
-    _other_run(tmp_path / "hosts", "RUN-pre")
-    s = _setup(tmp_path)  # J3 started after RUN-pre: N = 1
+def test_summarize_final_coverage_and_archive_incomplete(tmp_path: Path) -> None:
+    _other_run(tmp_path / "hosts", PRE)
+    s = _setup(tmp_path)  # J3 started after PRE: N = 1
     _bind(s)
     gen = tmp_path / "gen"
     gen.mkdir()
     doc = _sum(s, gen)
     assert doc["host_runs_total_final"] == 2 and doc["jobs"][0]["host_runs_total"] == 1
+    assert doc["inventory_final"] == {"run_id": RID, "digest": s["arch"]["digest"], "total_runs": 1}
+    assert doc["archive_incomplete"] is False and "inventory_final_id" not in doc
     # a materialized calibration run neither seen nor bound
-    _other_run(s["hosts"], "RUN-stray", _pc().expected_argv("J5", 1, 0.0, None, 0, "VAL-x"))
+    _other_run(s["hosts"], STRAY, _pc().expected_argv("J5", 1, 0.0, None, 0))
     with pytest.raises(SystemExit, match="neither seen by a bound job nor bound"):
         _sum(s, gen)
-    (s["hosts"] / "RUN-stray.json").unlink()
-    # a later job (more cumulative hours) states a smaller N: inventory stale
-    s4 = _setup(tmp_path, rid="RUN-test-perfcal-2", job="J4", cum=123.0 / 3600, seen=[])
-    _bind(s4, rid="RUN-test-perfcal-2", job="J4")
-    with pytest.raises(SystemExit, match="decreases in start order"):
-        _sum(s, gen)
+    (s["hosts"] / f"{STRAY}.json").unlink()
+    # final coverage: the last bound run by run id must list every other bound run
+    t = tmp_path / "f"
+    rid2 = "RUN-20261216T000002Z-0000000b"
+    s2 = _setup(t, rid=rid2, job="J4")
+    _bind(s2, rid=rid2, job="J4")
+    s1 = _setup(t, rid=RID, cum=123.0 / 3600)  # lists rid2; but RID sorts first
+    _bind(s1)
+    with pytest.raises(SystemExit, match="final archive inventory .* does not list the bound runs"):
+        _sum(s1, tmp_path / "gen")
+    # archive_incomplete: a NOT_RUNNABLE record citing an incomplete run; every later job is NOT_RUNNABLE
+    t = tmp_path / "g"
+    reason = f"archive has an incomplete run: {GHOST}"
+    nr = {"status": "NOT_RUNNABLE", "not_runnable_reason": reason, "points": [], "seeds": []}
+    s1 = _setup(t, incomplete=[GHOST], rec_mutate=nr)
+    _bind(s1)
+    s2 = _setup(t, rid=rid2, job="J4", cum=123.0 / 3600, incomplete=[GHOST])
+    _bind(s2, rid=rid2, job="J4")
+    doc = _sum(s1, tmp_path / "gen")
+    assert doc["archive_incomplete"] is True and doc["archive_incomplete_run_ids"] == [GHOST]
+    assert [(j["job"], j["status"], j["not_runnable_reason"]) for j in doc["jobs"]] == [
+        ("J3", "NOT_RUNNABLE", reason), ("J4", "NOT_RUNNABLE", reason)]  # fmt: skip
 
 
 def test_bind_failed_j0_is_seedless_and_unlocks_attempt_2(tmp_path: Path) -> None:
@@ -773,7 +798,7 @@ def test_bind_failed_j0_is_seedless_and_unlocks_attempt_2(tmp_path: Path) -> Non
         123.0 / 3600
     )
     pc.check_attempt("J0", 2, s["results"], s["hosts"], s["trust"])  # attempt 2 of J0 is permitted
-    assert _pre(s, "J0", 2)[0] == [RID]
+    assert _pre(s, "J0", 2)["host_run_ids_seen"] == [RID]
     # J1-J9 keep the seed requirement
     s3 = _setup(tmp_path / "j3", FAIL)
     (s3["results"] / pc.LEDGER_NAME).write_text(pc.dumps({**pc.planned_ledger(), "entries": []}))

@@ -34,7 +34,6 @@ sys.dont_write_bytecode = True
 
 REPO = Path(__file__).resolve().parents[2]
 HOST_RECORDS_REL = ".ionmc-cache/host-run-records"
-INVENTORY_REL = ".ionmc-cache/perfcal-inventory"  # the signed inventory records (A-10 clarification 3)
 RESULTS_REL = "benchmarks/results/perf-calibration-1"
 SUMMARY_SCHEMA = "ionmc-perf-calib-summary-1"
 # clarification 2 (1): successive job commits may differ only by evidence commits touching these paths
@@ -547,8 +546,7 @@ def _perfcal() -> Any:
 
 
 def anchor_reasons(directory: Path, records: list[dict[str, Any]], host_records: Path, repo: Path = REPO,
-                   trust: dict[str, Any] | None = None, samples_root: Path | None = None,
-                   inventory_root: Path | None = None) -> list[str]:  # fmt: skip
+                   trust: dict[str, Any] | None = None, samples_root: Path | None = None) -> list[str]:  # fmt: skip
     """A-10 clarification 2 (4): every reason the records in ``directory`` are not anchored (empty = anchored).
 
     Requires ``summary.json`` listing exactly the record files, each with a 64-hex ``record_sha256``; re-verifies
@@ -558,11 +556,11 @@ def anchor_reasons(directory: Path, records: list[dict[str, Any]], host_records:
     duration; the ``published_sha256`` / output-manifest seal of the record body), with ``run_id`` and
     ``host_record_sha256`` equal to the summary's; checks every declared ``inputs[].sha256`` (64-hex) against the artifact bytes:
     the tracked J0 record for ``RESULTS_REL/J0-attempt-<n>.json``, else ``git show <code_sha>:<path>``; and requires
-    successive job commits to differ only by evidence commits (``EVIDENCE_PATHS``). Clarification 3: re-verifies
-    the summary's final signed inventory (``perf_calibration.load_inventory`` under ``inventory_root``, default
-    ``INVENTORY_REL``; digest = ``inventory_final_sha256``; ``check_inventory`` at its own commit against the
-    materialized records, every one verified), its coverage of every bound run and that it is a superset of every
-    inventory the records reference."""
+    successive job commits to differ only by evidence commits (``EVIDENCE_PATHS``). Clarification 4 (3): from the
+    bound records and the materialized cache ``host_records`` (every record verified, ``host_inventory``), each
+    bound run's signed host record carries an ``archive_inventory`` listing every earlier bound run, the stored
+    ``archive_inventory`` copies equal the signed blocks, and the last one covers every other bound run
+    (``perf_calibration.archive_coverage``); its result must equal the summary's ``inventory_final``."""
     sj = directory / "summary.json"
     if not sj.is_file():
         return [f"summary.json missing in {directory}: run `perf_calibration.py summarize` on the bound records first"]
@@ -578,22 +576,25 @@ def anchor_reasons(directory: Path, records: list[dict[str, Any]], host_records:
     except SystemExit as exc:
         return [*why, f"pinned trust unavailable: {exc}"]
     sd: dict[str, Any] = summ if isinstance(summ, dict) else {}
-    inv_root = inventory_root if inventory_root is not None else repo / INVENTORY_REL
     n_mat: int | None = None
-    final_inv: dict[str, Any] | None = None
-    try:  # REVIEW-467ac7ec F1, clarification 3: the summary's final signed inventory is the materialized archive
-        final_id = sd.get("inventory_final_id")
-        final_inv = pc.load_inventory(final_id, inv_root, tr)
-        if final_inv["inventory_sha256"] != sd.get("inventory_final_sha256"):
-            raise SystemExit(f"inventory_final_sha256 differs from the signed inventory {final_id}")
-        n_mat = len(pc.check_inventory(final_inv, host_records, final_inv["git_sha"], tr))
-        for older in pc.referenced_inventories(directory, inv_root, tr):
-            pc.check_superset(final_inv, older)
-        unlisted = sorted({r.get("run_id") for r in records} - set(final_inv["records"]), key=str)
-        if unlisted:
-            raise SystemExit(f"bound runs not listed in the final inventory {final_id}: {unlisted}")
+    try:  # REVIEW-467ac7ec F1, clarification 4 (3): the host-runner archive membership covers every bound run
+        mat = pc.host_inventory(host_records, tr)
+        n_mat = len(mat)
+        bound: dict[str, dict[str, Any]] = {}
+        stored: dict[str, Any] = {}
+        for rec in records:
+            rid = rec.get("run_id")
+            if not (isinstance(rid, str) and rid in mat):
+                raise SystemExit(f"the signed host record of bound run {rid!r} is not materialized")
+            if pc.sha256_file(host_records / f"{rid}.json") != rec.get("host_record_sha256"):
+                raise SystemExit(f"{rid}.json does not match host_record_sha256 of its binding")
+            bound[rid], stored[rid] = mat[rid], rec.get("archive_inventory")
+        cover = pc.archive_coverage(bound, stored)
+        if cover != sd.get("inventory_final"):
+            raise SystemExit(f"summary.json inventory_final {sd.get('inventory_final')!r} differs from the "
+                             f"re-verified final archive inventory {cover!r}")  # fmt: skip
     except SystemExit as exc:
-        why.append(f"final signed inventory does not re-verify: {exc}")
+        why.append(f"archive inventory coverage does not re-verify: {exc}")
     final = summ.get("host_runs_total_final") if isinstance(summ, dict) else None
     if n_mat is not None and (not isinstance(final, int) or isinstance(final, bool) or final != n_mat):
         why.append(f"summary.json host_runs_total_final {final!r} differs from the {n_mat} materialized V3-009 "
@@ -666,12 +667,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--markdown", "--md", type=Path, required=True, dest="markdown")
     p.add_argument("--host-records", type=Path, default=REPO / HOST_RECORDS_REL,
                    help="materialized signed host-run records (<run_id>.json)")
-    p.add_argument("--inventory-root", type=Path, default=REPO / INVENTORY_REL,
-                   help="signed inventory records (<validation_id>.json; A-10 clarification 3)")
     a = ap.parse_args(argv)
     recs, digests, declared = load_record_files(a.records)
-    proposal = propose(recs, digests, declared, anchor_reasons(a.records, recs, a.host_records,
-                                                                  inventory_root=a.inventory_root))
+    proposal = propose(recs, digests, declared, anchor_reasons(a.records, recs, a.host_records))
     text = json.dumps(proposal, indent=1, sort_keys=True, allow_nan=False) + "\n"
     if proposal.get("status") == "REFUSED":
         if a.out is not None:

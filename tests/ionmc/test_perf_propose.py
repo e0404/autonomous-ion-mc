@@ -173,46 +173,40 @@ def _git_sha256(sha: str, path: str) -> str:
     return hashlib.sha256(blob).hexdigest()
 
 
-VM_SEED = bytes(range(32, 64))  # throwaway validation-manager key of the synthetic inventories
+P0 = "RUN-20261216T000001Z-0000000a"  # the failed attempt 1 (earlier)
+P1 = "RUN-20261216T000002Z-0000000b"  # the bound success
 
 
-def _signed_inventory(root: Path, vid: str, hosts: Path, rids: list[str] | None = None) -> str:
-    """A synthetic signed inventory record (the local-validation shape, signed with a throwaway validation-manager
-    key by the shared ``attest.sign_record``: canonical JSON of the record without ``attestation``) listing
-    ``rids`` (default: every materialized record) with their file digests; returns its sha256."""
+def _archive(hosts: Path, rids: list[str]) -> dict[str, Any]:
+    """A signed host record's ``archive_inventory`` block (V3-INFRA-009) listing ``rids`` with the sha256 of their
+    materialized files."""
     import hashlib
-    import importlib
 
-    at = importlib.import_module("infrastructure.experiment_v3.attest")
-    rids = sorted(f.stem for f in hosts.glob("*.json")) if rids is None else sorted(rids)
-    pairs = [[r, hashlib.sha256((hosts / f"{r}.json").read_bytes()).hexdigest()] for r in rids]
-    rec = {"schema_version": 1, "validation_id": vid, "task_id": "V3-009",
-           "recorded_at_utc": "2026-12-16T00:00:00+00:00", "suite": "v3-009-perfcal-inventory", "status": "passed",
-           "summary": "perfcal inventory", "details": {"inventory": {"total_runs": len(pairs), "records": pairs}},
-           "git_branch": "task/x", "git_sha": _head(), "worktree": "/x"}  # fmt: skip
-    root.mkdir(parents=True, exist_ok=True)
-    f = root / f"{vid}.json"
-    f.write_text(
-        json.dumps(at.sign_record(rec, at.keypair_from_seed(VM_SEED), "validation-manager"))
-    )
-    return hashlib.sha256(f.read_bytes()).hexdigest()
+    hrr = _mod()._perfcal()._hrr()
+    ents: dict[str, str | None] = {
+        r: hashlib.sha256((hosts / f"{r}.json").read_bytes()).hexdigest() for r in rids
+    }
+    return {"schema": hrr.ARCHIVE_INVENTORY_SCHEMA, "total_runs": len(ents), "complete_runs": len(ents),
+            "incomplete_run_ids": [], "records": [[r, ents[r]] for r in sorted(ents)],
+            "digest": hrr.archive_digest(ents), "file_sha256": "a" * 64, "path": "/x/archive-inventory.json"}  # fmt: skip
+
+
+def _copy(rid: str, blk: dict[str, Any]) -> dict[str, Any]:
+    return {"run_id": rid, "digest": blk["digest"], "total_runs": blk["total_runs"],
+            "complete_runs": blk["complete_runs"], "file_sha256": blk["file_sha256"]}  # fmt: skip
 
 
 def _trust(at: Any, kp: Any) -> dict[str, Any]:
-    vm = at.keypair_from_seed(VM_SEED)
-    return {
-        "host-runner": {kp.key_id: kp.public_key.hex()},
-        "validation-manager": {vm.key_id: vm.public_key.hex()},
-    }
+    return {"host-runner": {kp.key_id: kp.public_key.hex()}}
 
 
-def _anchored_dir(
-    tmp_path: Path, monkeypatch: Any, summary: bool = True, attempt: int = 1, **kw: Any
-) -> tuple[Path, Path]:
+def _anchored_dir(tmp_path: Path, monkeypatch: Any, summary: bool = True, attempt: int = 1,
+                  failed_first: bool = False, listed: list[str] | None = None, **kw: Any) -> tuple[Path, Path]:  # fmt: skip
     """An anchored tracked dir: one record at HEAD whose input is a file committed at HEAD, bound as ``bind`` does
-    (``published_sha256`` / ``output_manifest_sha256`` seal) to a synthetic host-run record SIGNED with a throwaway
-    ed25519 key whose trust map is injected into the shared verifier (``perf_calibration.pinned_trust``), and
-    summary.json."""
+    (``published_sha256`` / ``output_manifest_sha256`` seal, ``archive_inventory`` copy) to a synthetic host-run
+    record SIGNED with a throwaway ed25519 key whose trust map is injected into the shared verifier
+    (``perf_calibration.pinned_trust``) and carrying an ``archive_inventory`` block (default: every record
+    materialized before it; ``failed_first`` binds a FAILED attempt 1 first), and summary.json."""
     import hashlib
     import importlib
 
@@ -224,12 +218,15 @@ def _anchored_dir(
     d, hosts = tmp_path / "recs", tmp_path / "hosts"
     d.mkdir(parents=True)
     hosts.mkdir()
+    if failed_first:
+        _failed_attempt_1(d, hosts, monkeypatch)
+    listed = sorted(f.stem for f in hosts.glob("*.json")) if listed is None else listed
+    blk = _archive(hosts, listed)
     inp = "benchmarks/transport/perf_propose.py"
     rec = _rec("J3", code_sha=head, cumulative_hours_in=0.0, j0_path=None, attempt=attempt,
                inputs=[{"path": inp, "sha256": _git_sha256(head, inp)}])  # fmt: skip
-    inv_root = tmp_path / "inv"
-    rec.update(host_runs_total=0, host_run_ids_seen=[], inventory_id="VAL-run-p1",
-               inventory_sha256=_signed_inventory(inv_root, "VAL-run-p1", hosts, []))  # fmt: skip
+    rec.update(host_runs_total=len(listed), host_run_ids_seen=listed, archive_inventory_digest=blk["digest"],
+               archive_total_runs=blk["total_runs"], archive_file_sha256=blk["file_sha256"], archive_run_id=P1)  # fmt: skip
     rec.update(kw)
     psha = hashlib.sha256(pc.dumps(rec).encode()).hexdigest()
     # the published outputs are not reachable here: the retained manifest map is the seal
@@ -239,18 +236,17 @@ def _anchored_dir(
     }
     manifest = pc.manifest_digest(pm)
     kp = at.keypair_from_seed(bytes(range(32)))
-    hr = at.sign_record({"task_id": "V3-009", "sha": head, "sha_after": head, "run_id": "RUN-p1",
-                         "argv": pc.expected_argv("J3", attempt, 0.0, None, 0, "VAL-run-p1"), "exit_code": 0, "succeeded": True,
+    hr = at.sign_record({"task_id": "V3-009", "sha": head, "sha_after": head, "run_id": P1,
+                         "argv": pc.expected_argv("J3", attempt, 0.0, None, len(listed)), "exit_code": 0, "succeeded": True,
                          "timed_out": False, "dirty_before": False, "dirty_after": False,
                          "committed_state_unchanged": True, "duration_seconds": 60.0,
-                         "output_manifest_sha256": manifest}, kp, "host-runner")  # fmt: skip
-    (hosts / "RUN-p1.json").write_text(json.dumps(hr))
+                         "output_manifest_sha256": manifest, "archive_inventory": blk}, kp, "host-runner")  # fmt: skip
+    (hosts / f"{P1}.json").write_text(json.dumps(hr))
     monkeypatch.setattr(pc, "pinned_trust", lambda: _trust(at, kp))
-    hsha = hashlib.sha256((hosts / "RUN-p1.json").read_bytes()).hexdigest()
-    bsha = _signed_inventory(inv_root, "VAL-bind-p1", hosts, ["RUN-p1"])
-    bound = {**rec, "run_id": "RUN-p1", "host_record_sha256": hsha, "signed_duration_seconds": 60.0,
+    hsha = hashlib.sha256((hosts / f"{P1}.json").read_bytes()).hexdigest()
+    bound = {**rec, "run_id": P1, "host_record_sha256": hsha, "signed_duration_seconds": 60.0,
              "published_sha256": psha, "output_manifest_sha256": manifest, "published_manifest": pm,
-             "bind_inventory_id": "VAL-bind-p1", "bind_inventory_sha256": bsha}  # fmt: skip
+             "archive_inventory": _copy(P1, blk)}  # fmt: skip
     f = d / f"J3-attempt-{attempt}.json"
     f.write_text(pc.dumps(bound))
     if summary:
@@ -263,12 +259,16 @@ def _write_summary(d: Path) -> None:
 
     jobs: list[dict[str, Any]] = []
     failed: list[dict[str, Any]] = []
+    final: dict[str, Any] | None = None
     for f in sorted(d.glob("J*.json")):
         r = json.loads(f.read_text())
         (failed if f.name.endswith(".failed.json") else jobs).append(
             {"job": r["job"], "attempt": r["attempt"], "run_id": r["run_id"],
              "host_record_sha256": r["host_record_sha256"],
              "record_sha256": hashlib.sha256(f.read_bytes()).hexdigest()})  # fmt: skip
+        a = r["archive_inventory"]
+        if final is None or a["run_id"] > final["run_id"]:
+            final = {"run_id": a["run_id"], "digest": a["digest"], "total_runs": a["total_runs"]}
     (d / "summary.json").write_text(
         json.dumps(
             {
@@ -276,10 +276,9 @@ def _write_summary(d: Path) -> None:
                 "jobs": jobs,
                 "failed_attempts": failed,
                 "host_runs_total_final": len(list((d.parent / "hosts").glob("*.json"))),
-                "inventory_final_id": "VAL-final",
-                "inventory_final_sha256": _signed_inventory(
-                    d.parent / "inv", "VAL-final", d.parent / "hosts"
-                ),
+                "inventory_final": final,
+                "archive_incomplete": False,
+                "archive_incomplete_run_ids": [],
             }
         )
     )
@@ -288,7 +287,7 @@ def _write_summary(d: Path) -> None:
 def _cli(d: Path, hosts: Path, tmp_path: Path) -> tuple[int, Path, Path]:
     out, md = tmp_path / "t.json", tmp_path / "t.md"
     rc = _mod().main(["propose", "--records", str(d), "--out", str(out), "--markdown", str(md),
-                      "--host-records", str(hosts), "--inventory-root", str(hosts.parent / "inv")])  # fmt: skip
+                      "--host-records", str(hosts)])  # fmt: skip
     return rc, out, md
 
 
@@ -322,7 +321,7 @@ def test_propose_cli_refuses_tampered_input_and_missing_host_record(
         "differs from the artifact bytes" in r for r in json.loads(out.read_text())["refused"]
     )
     d, hosts = _anchored_dir(tmp_path / "b", monkeypatch)
-    (hosts / "RUN-p1.json").unlink()
+    (hosts / f"{P1}.json").unlink()
     rc, out, md = _cli(d, hosts, tmp_path / "b")
     assert rc != 0 and any("not materialized" in r for r in json.loads(out.read_text())["refused"])
     d, hosts = _anchored_dir(tmp_path / "c", monkeypatch, summary=False)
@@ -443,18 +442,16 @@ def _failed_attempt_1(d: Path, hosts: Path, monkeypatch: Any) -> None:
     at = importlib.import_module("infrastructure.experiment_v3.attest")
     kp = at.keypair_from_seed(bytes(range(32)))
     head = _head()
-    inv_root = d.parent / "inv"
-    run_sha = _signed_inventory(inv_root, "VAL-run-p0", hosts, [])
-    hr = at.sign_record({"task_id": "V3-009", "sha": head, "run_id": "RUN-p0", "stderr": "boom",
-                         "argv": pc.expected_argv("J3", 1, 0.0, None, 0, "VAL-run-p0"), "exit_code": 1, "succeeded": False,
-                         "timed_out": False, "dirty_before": False, "duration_seconds": 30.0}, kp, "host-runner")  # fmt: skip
-    (hosts / "RUN-p0.json").write_text(json.dumps(hr))
-    bind_sha = _signed_inventory(inv_root, "VAL-bind-p0", hosts, ["RUN-p0"])
+    blk = _archive(hosts, [])
+    hr = at.sign_record({"task_id": "V3-009", "sha": head, "run_id": P0, "stderr": "boom",
+                         "argv": pc.expected_argv("J3", 1, 0.0, None, 0), "exit_code": 1, "succeeded": False,
+                         "timed_out": False, "dirty_before": False, "duration_seconds": 30.0,
+                         "archive_inventory": blk}, kp, "host-runner")  # fmt: skip
+    (hosts / f"{P0}.json").write_text(json.dumps(hr))
     rec = {"schema": _mod().FAILED_RECORD_SCHEMA, "job": "J3", "attempt": 1, "status": "FAILED", "dirty": False,
            "smoke": False, "code_sha": head, "src_ionmc_tree": TREE, "scripts_tree_sha256": "f" * 64,
-           "cumulative_hours_in": 0.0, "host_runs_total": 0, "inventory_id": "VAL-run-p0", "inventory_sha256": run_sha,
-           "bind_inventory_id": "VAL-bind-p0", "bind_inventory_sha256": bind_sha, "j0_path": None, "run_id": "RUN-p0",
-           "host_record_sha256": hashlib.sha256((hosts / "RUN-p0.json").read_bytes()).hexdigest(),
+           "cumulative_hours_in": 0.0, "host_runs_total": 0, "archive_inventory": _copy(P0, blk), "j0_path": None,
+           "run_id": P0, "host_record_sha256": hashlib.sha256((hosts / f"{P0}.json").read_bytes()).hexdigest(),
            "signed_duration_seconds": 30.0, "exit_code": 1, "timed_out": False, "succeeded": False,
            "stderr_tail": "boom"}  # fmt: skip
     (d / "J3-attempt-1.failed.json").write_text(pc.dumps(rec))
@@ -463,9 +460,7 @@ def _failed_attempt_1(d: Path, hosts: Path, monkeypatch: Any) -> None:
 def test_propose_failed_attempt_supersedes_and_is_never_a_target_input(
     tmp_path: Path, monkeypatch: Any
 ) -> None:
-    d, hosts = _anchored_dir(tmp_path / "a", monkeypatch, summary=False, attempt=2)
-    _failed_attempt_1(d, hosts, monkeypatch)
-    _write_summary(d)
+    d, hosts = _anchored_dir(tmp_path / "a", monkeypatch, attempt=2, failed_first=True)
     rc, out, md = _cli(d, hosts, tmp_path / "a")
     assert rc == 0, json.loads(out.read_text()).get("refused")
     doc = json.loads(out.read_text())
@@ -477,8 +472,9 @@ def test_propose_failed_attempt_supersedes_and_is_never_a_target_input(
         "without a present attempt 1" in r for r in json.loads(out.read_text())["refused"]
     )
     # a tampered failed binding: refused by the shared verifier
-    d, hosts = _anchored_dir(tmp_path / "c", monkeypatch, summary=False, attempt=2)
-    _failed_attempt_1(d, hosts, monkeypatch)
+    d, hosts = _anchored_dir(
+        tmp_path / "c", monkeypatch, summary=False, attempt=2, failed_first=True
+    )
     f = d / "J3-attempt-1.failed.json"
     f.write_text(
         f.read_text().replace('"signed_duration_seconds": 30.0', '"signed_duration_seconds": 3.0')
@@ -493,8 +489,8 @@ def test_propose_failed_attempt_supersedes_and_is_never_a_target_input(
 def test_propose_cli_refuses_summary_with_stale_host_runs_total_final(
     tmp_path: Path, monkeypatch: Any
 ) -> None:
-    """REVIEW-467ac7ec F1, clarification 3: the summary's final signed inventory must equal the materialized
-    records (each verified); an unsigned materialized record refuses (REVIEW-be2a56b9 F2)."""
+    """REVIEW-467ac7ec F1: host_runs_total_final must equal the materialized records (each verified); an
+    unsigned materialized record refuses (clarification 3 (3), kept by clarification 4)."""
     import importlib
 
     at = importlib.import_module("infrastructure.experiment_v3.attest")
@@ -510,7 +506,38 @@ def test_propose_cli_refuses_summary_with_stale_host_runs_total_final(
     (hosts / "RUN-other.json").write_text(json.dumps(at.sign_record(hr, kp, "host-runner")))
     rc, out, md = _cli(d, hosts, tmp_path / "a2")
     refused = json.loads(out.read_text())["refused"]
-    assert rc != 0 and any("inventory stale" in r for r in refused), refused
+    assert rc != 0 and any("host_runs_total_final" in r for r in refused), refused
     (hosts / "RUN-other.json").unlink()
     rc, out, md = _cli(d, hosts, tmp_path / "b")
     assert rc == 0, json.loads(out.read_text()).get("refused")
+
+
+def test_propose_reverifies_the_archive_coverage(tmp_path: Path, monkeypatch: Any) -> None:
+    """A-10 clarification 4 (3): the last bound run's signed membership lists every earlier bound run (here the
+    failed attempt 1), the stored copies equal the signed blocks, and summary.json inventory_final matches."""
+    d, hosts = _anchored_dir(tmp_path / "a", monkeypatch, attempt=2, failed_first=True)
+    rc, out, md = _cli(d, hosts, tmp_path / "a")
+    assert rc == 0, json.loads(out.read_text()).get("refused")
+    # the success's signed membership omits the bound failed attempt 1
+    d, hosts = _anchored_dir(tmp_path / "b", monkeypatch, attempt=2, failed_first=True, listed=[])
+    rc, out, md = _cli(d, hosts, tmp_path / "b")
+    refused = json.loads(out.read_text())["refused"]
+    assert rc != 0 and any("does not list the bound runs" in r for r in refused), refused
+    # summary.json states another final inventory
+    d, hosts = _anchored_dir(tmp_path / "c", monkeypatch)
+    sj = json.loads((d / "summary.json").read_text())
+    sj["inventory_final"]["total_runs"] = 7
+    (d / "summary.json").write_text(json.dumps(sj))
+    rc, out, md = _cli(d, hosts, tmp_path / "c")
+    refused = json.loads(out.read_text())["refused"]
+    assert rc != 0 and any("inventory_final" in r for r in refused), refused
+    # a stored archive_inventory copy differing from the signed block
+    d, hosts = _anchored_dir(tmp_path / "e", monkeypatch, summary=False)
+    f = d / "J3-attempt-1.json"
+    rec = json.loads(f.read_text())
+    rec["archive_inventory"]["complete_runs"] = 3
+    f.write_text(_mod()._perfcal().dumps(rec))
+    _write_summary(d)
+    rc, out, md = _cli(d, hosts, tmp_path / "e")
+    refused = json.loads(out.read_text())["refused"]
+    assert rc != 0 and any("stored archive_inventory" in r for r in refused), refused

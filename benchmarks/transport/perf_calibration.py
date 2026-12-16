@@ -10,29 +10,28 @@ words are RECORDED, NOT_RUNNABLE or FAILED. The frozen matrix is the module-leve
 the runnable rule (4) is the pure function ``runnable``. Nothing here changes ``src/ionmc``. Module level
 imports nothing from ionmc, numpy or ``validation/`` (heavy imports are inside functions).
 
-Signed host-run inventory (A-10 clarification 3; REVIEW-be2a56b9 F1/F2). The authoritative host-run archive is
-readable only by the orchestrator (``list_host_run_records``), never by these scripts, so its completeness is carried
-by a SIGNED INVENTORY. Immediately before EACH host job, ``bind``, ``bind-failed`` and ``summarize`` the
-orchestrator, at the clean commit of that step: (1) lists ALL pages of the V3-009 host runs with
-``list_host_run_records``; (2) materializes ALL of them into ``.ionmc-cache/host-run-records/<run_id>.json``
-(``materialize_host_run_records``); (3) records a local validation (``record_local_validation``; signer
-validation-manager) with suite ``v3-009-perfcal-inventory``, status passed and
-``details = {"inventory": {"total_runs": N, "records": [[run_id, record_sha256], ...]}}`` (the listing verbatim,
-sorted by run_id; ``record_sha256`` = the listing's byte digest of the signed record); (4) copies that signed record
-verbatim to ``.ionmc-cache/perfcal-inventory/<validation_id>.json``; (5) passes ``--host-runs-total N --inventory
-<validation_id>`` to a job (canonical argv: immediately after ``--cumulative-hours``) and ``--inventory
-<validation_id>`` to ``bind`` / ``bind-failed`` / ``summarize``. ``load_inventory`` verifies the record's attestation
-against the committed trust (``attest.classify_record``, the shared rule: canonical JSON of the record without
-``attestation``), signer, suite, task id, status and commit; ``check_inventory`` requires its commit = HEAD (the
-step's commit), N = ``total_runs`` = the listed pairs = the materialized records, the materialized set = the listed
-set and every file's sha256 = its listed digest. Every materialized host record is verified first
-(``host_inventory``: pinned ``verify_run_record``, task V3-009, run id = file stem, no duplicates); one unverifiable
-record refuses the step. ``bind`` / ``bind-failed`` require an inventory that lists the bound run (recorded after
-it) and is a superset of every inventory referenced by the bound records (monotone; stored as
-``bind_inventory_id`` / ``bind_inventory_sha256``; the run's own inventory is ``inventory_id`` /
-``inventory_sha256``); ``summarize`` requires a final inventory that is a superset of all of them and lists every
-bound run (``inventory_final_id``); the proposer re-verifies it. An omitted archived run is a false statement in a
-signed orchestrator record, auditable against the archive and contradicted by any later inventory.
+Host-runner archive inventory (A-10 clarification 4; V3-INFRA-009; supersedes the signed local-validation
+inventory of clarification 3 (1)-(2), keeps its (3)). Completeness of the hours and attempt accounting is attested
+by the HOST RUNNER: every controlled run gets a host-runner-signed pre-launch inventory of the task's archive (schema
+``ionmc-host-archive-inventory-1``: every other archived run id with the sha256 of its ``record.json``, or null for
+an incomplete run) at the path in ``IONMC_HOST_ARCHIVE_INVENTORY``, and its signed run record carries the same
+membership as ``archive_inventory``. Orchestrator procedure, at the clean commit of the step: (1) list ALL pages of
+the V3-009 host runs (``list_host_run_records``); (2) materialize ALL of them into
+``.ionmc-cache/host-run-records/<run_id>.json`` (``materialize_host_run_records``); (3) N = their total; (4) run the
+job with the canonical argv (``expected_argv``: ``--host-runs-total N`` last, then ``--j0`` for J2/J6/J9). After the
+run: (5) materialize the run's own signed record; (6) ``bind`` (or ``bind-failed``); (7) the evidence commit. No
+local-validation inventory is recorded. Inside the job ``host_preflight`` verifies the inventory file
+(``load_archive_inventory``: attestation against the committed trust, signer host-runner, schema, task id, run-id
+pattern, pairs / counts / digest through the pinned ``host_run_records.inventory_entries``), requires N =
+``total_runs``, makes the job NOT_RUNNABLE ("archive has an incomplete run: <ids>") when an archived run is
+incomplete, requires the materialized records (every one verified, ``host_inventory``) to equal the listed complete
+entries byte for byte (``check_materialized_archive``), and only then classifies runs; the record stores
+``archive_inventory_digest``, ``archive_total_runs``, ``archive_file_sha256`` and ``archive_run_id``. ``bind`` /
+``bind-failed`` (``check_bind_archive``) recompute the entries from the materialized records, require the pinned
+``check_archive_inventory`` to pass, the result's digest and run id to equal the signed record's, and every earlier
+bound run to be listed (monotone); the binding stores ``archive_inventory`` copied from the signed record.
+``summarize`` (``archive_coverage``) requires the last bound record (by run id) to list every other bound run and
+failed attempt and stores ``inventory_final``; the proposer re-verifies it.
 
 Not a clinical claim.
 """
@@ -90,10 +89,10 @@ RESULTS = REPO / RESULTS_REL
 LEDGER_NAME = "seed-ledger.json"  # the tracked seed ledger: RESULTS / LEDGER_NAME
 HOST_RECORDS = REPO / ".ionmc-cache" / "host-run-records"  # materialized signed host-run records (B1 flow)
 TASK_ID = "V3-009"
-INVENTORY_DIR = REPO / ".ionmc-cache" / "perfcal-inventory"  # signed inventory records <validation_id>.json
-INVENTORY_SUITE = "v3-009-perfcal-inventory"
-INVENTORY_SIGNER = "validation-manager"
-VAL_ID_RE = re.compile(r"VAL-[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+ARCHIVE_ENV = "IONMC_HOST_ARCHIVE_INVENTORY"  # the host-runner-signed pre-launch archive inventory (V3-INFRA-009)
+ARCHIVE_INCOMPLETE = "archive has an incomplete run"  # the NOT_RUNNABLE reason prefix (A-10 clarification 4 (2))
+NOT_HOST_NOTE = "archive inventory: not a host run"
+ARCHIVE_RESULT_KEYS = ("archive_inventory_digest", "archive_total_runs", "archive_file_sha256", "archive_run_id")
 SCRIPT_RELS = ("benchmarks/transport/perf_calibration.py", "benchmarks/transport/bench_ion_nuclear.py",
                "benchmarks/transport/perf_propose.py")  # the scripts half of the measurement tree  # fmt: skip
 BENCH_J1_REL = "benchmarks/transport/bench_ion_nuclear.py"
@@ -300,19 +299,17 @@ def record_name(job: str, attempt: int) -> str:
 
 
 def expected_argv(job: str, attempt: int, cumulative_hours: float, j0_path: str | None,
-                  host_runs_total: int, inventory_id: str) -> list[str]:  # fmt: skip
+                  host_runs_total: int) -> list[str]:  # fmt: skip
     """The exact canonical host invocation (interpreter, script, subcommand and options, in this order). The
     signed host-run record must carry exactly this list (``bind``/``summarize`` compare it with ``==``).
-    ``host_runs_total`` = the authoritative V3-009 host-run count before the job (REVIEW-467ac7ec F1);
-    ``inventory_id`` = the validation id of the signed inventory recorded before the job (clarification 3 (2))."""
+    ``host_runs_total`` = the authoritative V3-009 host-run count before the job (REVIEW-467ac7ec F1), equal to
+    ``total_runs`` of the host-runner archive inventory (A-10 clarification 4)."""
     if not (isinstance(host_runs_total, int) and not isinstance(host_runs_total, bool) and host_runs_total >= 0):
         raise ValueError(f"host_runs_total must be a non-negative int, got {host_runs_total!r}")
-    if not (isinstance(inventory_id, str) and VAL_ID_RE.fullmatch(inventory_id)):
-        raise ValueError(f"inventory_id must be a VAL-... validation id, got {inventory_id!r}")
     script = BENCH_J1_REL if job == "J1" else "benchmarks/transport/perf_calibration.py"
     a = ["python", script, "run", "--job", job, "--attempt", str(attempt),
          "--out", DEFAULT_OUT_REL, "--cumulative-hours", f"{cumulative_hours:.2f}",
-         "--host-runs-total", str(host_runs_total), "--inventory", inventory_id]  # fmt: skip
+         "--host-runs-total", str(host_runs_total)]  # fmt: skip
     if job in ("J2", "J6", "J9"):
         if j0_path is None:
             raise ValueError(f"{job} needs the J0 record path")
@@ -1095,8 +1092,7 @@ def base_record(job: str, attempt: int, args: argparse.Namespace, D: Any, sha: s
             "cumulative_hours_supplied": args.cumulative_hours,
             "cumulative_hours_derived": getattr(args, "cumulative_hours_derived", None),
             "host_runs_total": getattr(args, "host_runs_total", None),
-            "inventory_id": getattr(args, "inventory", None),
-            "inventory_sha256": getattr(args, "inventory_sha256", None),
+            **archive_result_fields(getattr(args, "archive", None)),
             "host_run_ids_seen": getattr(args, "host_run_ids_seen", None), "footer": FOOTER}  # fmt: skip
 
 
@@ -1170,7 +1166,11 @@ def run_job(args: argparse.Namespace) -> int:
     # signed durations of the bound tracked records (``main`` checked the supplied argv value against it)
     derived_h = getattr(args, "cumulative_hours_derived", None)
     cum_h = float(derived_h) if derived_h is not None else float(args.cumulative_hours)
-    if job != 0 and cum_h + JOB_PROJECTION_H.get(job, 0.0) > args.budget_hours:
+    pre = getattr(args, "archive", None)
+    nr_reason = pre.get("not_runnable_reason") if isinstance(pre, dict) else None  # clarification 4 (2)
+    if job == 1:
+        raise SystemExit("J1 runs with benchmarks/transport/bench_ion_nuclear.py")
+    if job != 0 and not nr_reason and cum_h + JOB_PROJECTION_H.get(job, 0.0) > args.budget_hours:
         print("refused: cumulative + projection exceeds the step budget (stop rule (i))", file=sys.stderr)
         return 3
     inputs = [{"path": str(SELF.relative_to(REPO)), "sha256": sha256_file(SELF)},
@@ -1206,18 +1206,20 @@ def run_job(args: argparse.Namespace) -> int:
     points: list[dict[str, Any]] = []
     seeds: list[dict[str, Any]] = []
     rec["points"], rec["seeds"] = points, seeds
-    if job == 0:
+    if nr_reason:  # an incomplete archived run: nothing is measured (A-10 clarification 4 (2))
+        cells = []
+        rec["status"] = "NOT_RUNNABLE"
+        rec["not_runnable_reason"] = nr_reason
+    elif job == 0:
         derived = j0_derive(D, cache, ctx.workroot, table_id)
         rec["j0_derived"] = derived
         cells = [(j, pt) for j in J0_JOBS for pt in JOBS[j]] + [(2, pt) for pt in J0_COVERAGE]
     else:
-        if job == 1:
-            raise SystemExit("J1 runs with benchmarks/transport/bench_ion_nuclear.py")
         cells = [(job, pt) for pt in JOBS[job]]
         if smoke:
             cells = [(job, smoke_point(JOBS[job][args.point]))]
     cap_s = (JOB_CAP_H_J0 if job == 0 else (JOB_CAP_H.get(job) or J9_CAP_MAX_H)) * 3600
-    if job == 9:  # unreachable for --smoke (refused above)
+    if job == 9 and not nr_reason:  # unreachable for --smoke (refused above)
         rate = next((r for r in ctx.refs if r["key"] == ["CF-D", "warp-cpu", "float64", ""] and r["n"] == 10**5), None)
         ok, why = j9_allowed(cum_h, (rate["n"] / rate["wall"]) if rate else None)
         rec["j9_gate"] = {"allowed": ok, "reason": why}
@@ -1327,7 +1329,7 @@ def check_prior_trees(records_dir: Path, current: dict[str, str]) -> None:
 # Every field ``bind`` adds to the published record; the tracked record without them is byte-identical (``dumps``)
 # to the published record whose digest the signed output manifest attests (REVIEW-6ca2893f F3).
 BIND_FIELDS = ("run_id", "host_record_sha256", "signed_duration_seconds", "published_sha256", "output_manifest_sha256",
-               "published_manifest", "bind_inventory_id", "bind_inventory_sha256")  # fmt: skip
+               "published_manifest", "archive_inventory")  # fmt: skip
 CUM_TOL_H = 0.005 + 1e-9  # the %.2f rounding of --cumulative-hours in the canonical argv
 
 
@@ -1447,7 +1449,7 @@ def canonical_argv_of(rec: dict[str, Any]) -> list[str]:
     """The canonical invocation a job record implies (job, attempt, cumulative hours in, J0 path)."""
     try:
         return expected_argv(str(rec["job"]), int(rec["attempt"]), float(rec["cumulative_hours_in"]), rec.get("j0_path"),
-                             rec["host_runs_total"], rec["inventory_id"])  # fmt: skip
+                             rec["host_runs_total"])  # fmt: skip
     except (KeyError, TypeError, ValueError) as exc:
         raise SystemExit(f"refused: record {rec.get('job')}/{rec.get('attempt')} has no canonical argv: {exc}") from exc
 
@@ -1492,6 +1494,8 @@ def verify_bound(rec: dict[str, Any], host_records: Path | None = None, trust: d
                             trust if trust is not None else pinned_trust(), msha)  # fmt: skip
     if dur != rec.get("signed_duration_seconds"):
         raise SystemExit(f"refused: signed_duration_seconds of the binding differs from the signed record of {rid}")
+    if rec.get("archive_inventory") != archive_copy(hr):
+        raise SystemExit(f"refused: archive_inventory of the binding differs from the signed record of {rid}")
     root = samples_root or REPO
     if any((root / r / rid).exists() or (root / r / rid).is_symlink()
            for r in ("validation/generated", "benchmarks/generated")):  # fmt: skip
@@ -1586,6 +1590,8 @@ def verify_failed_bound(rec: dict[str, Any], host_records: Path | None = None,
             raise SystemExit(f"refused: {k} of the failed binding differs from the signed record of {rid}")
     if rec.get("stderr_tail") != _stderr_tail(hr):
         raise SystemExit(f"refused: stderr_tail of the failed binding differs from the signed record of {rid}")
+    if rec.get("archive_inventory") != archive_copy(hr):
+        raise SystemExit(f"refused: archive_inventory of the failed binding differs from the signed record of {rid}")
     return {"host_record": hr, "signed_duration_seconds": dur}
 
 
@@ -1666,158 +1672,161 @@ def argv_host_runs_total(argv: Any) -> int | None:
     return int(v) if isinstance(v, str) and re.fullmatch(r"0|[1-9][0-9]*", v) else None
 
 
-def argv_inventory_id(argv: Any) -> str | None:
-    """The ``--inventory`` validation id of a signed argv (None when absent or malformed)."""
-    if not isinstance(argv, list) or "--inventory" not in argv:
-        return None
-    i = argv.index("--inventory")
-    v = argv[i + 1] if i + 1 < len(argv) else None
-    return v if isinstance(v, str) and VAL_ID_RE.fullmatch(v) else None
-
-
 def _head_sha() -> str:
     return _git("rev-parse", "HEAD").decode().strip()
 
 
-def load_inventory(validation_id: str, root: Path | None = None, trust: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Load and verify the signed inventory ``<root>/<validation_id>.json`` (default root ``INVENTORY_DIR``;
-    clarification 3 (1)): attestation by signer validation-manager against ``trust`` (default: the committed trust)
-    through the shared ``attest.classify_record``; ``validation_id``, ``task_id`` V3-009, suite
-    ``v3-009-perfcal-inventory``, status passed, a 40-hex ``git_sha``; ``details.inventory`` = ``total_runs`` (int
-    >= 0) and ``records`` = ``[[run_id, record_sha256], ...]`` strictly sorted by run id, ``total_runs`` = their
-    number. Returns ``{"validation_id", "inventory_sha256" (file bytes), "git_sha", "recorded_at_utc",
-    "total_runs", "records" ({run_id: record_sha256})}``. Refuses with SystemExit."""
-    if not (isinstance(validation_id, str) and VAL_ID_RE.fullmatch(validation_id)):
-        raise SystemExit(f"refused: --inventory {validation_id!r} is not a VAL-... validation id")
-    f = (root or INVENTORY_DIR) / f"{validation_id}.json"
-    if not f.is_file():
-        raise SystemExit(f"refused: the signed inventory {validation_id} is not at {f} (copy the record there)")
-    raw = f.read_bytes()
+def archive_result_fields(pre: dict[str, Any] | None) -> dict[str, Any]:
+    """The archive fields of a job result: ``ARCHIVE_RESULT_KEYS`` from ``host_preflight`` (A-10 clarification 4
+    (2)), or nulls with ``NOT_HOST_NOTE`` outside a controlled host run (dry run, validate-only, smoke)."""
+    if pre is None:
+        return {**dict.fromkeys(ARCHIVE_RESULT_KEYS), "archive_inventory_note": NOT_HOST_NOTE}
+    return {k: pre[k] for k in ARCHIVE_RESULT_KEYS}
+
+
+def load_archive_inventory(path: str | Path, trust: dict[str, Any]) -> dict[str, Any]:
+    """Load and verify the host-runner-signed archive inventory file (V3-INFRA-009; clarification 4 (2)): the
+    attestation against ``trust`` with signer host-runner (``attest.classify_record``, the shared payload rule),
+    schema ``ionmc-host-archive-inventory-1``, task id V3-009, a host-runner run id, and the pairs / counts /
+    digest through the pinned ``host_run_records.inventory_entries`` (adapter: the six block fields). Returns
+    ``{"run_id", "digest", "total_runs", "complete_runs", "incomplete_run_ids", "file_sha256", "entries"}``."""
+    f = Path(path)
     try:
-        rec = json.loads(raw)
-    except ValueError as exc:
-        raise SystemExit(f"refused: inventory {validation_id} is unreadable: {exc}") from exc
-    if not isinstance(rec, dict):
-        raise SystemExit(f"refused: inventory {validation_id} is not a record object")
-    status, why = _attest_mod().classify_record(rec, trust if trust is not None else pinned_trust(), INVENTORY_SIGNER)
+        raw = f.read_bytes()
+        doc = json.loads(raw)
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"refused: the archive inventory {f} is unreadable: {exc}") from exc
+    if not isinstance(doc, dict):
+        raise SystemExit(f"refused: the archive inventory {f} is not a record object")
+    hrr = _hrr()
+    status, why = _attest_mod().classify_record(doc, trust, hrr.SIGNER)
     if status != "verified":
-        raise SystemExit(f"refused: inventory {validation_id} is {status}: {why}")
-    for field, want in (("validation_id", validation_id), ("task_id", TASK_ID), ("suite", INVENTORY_SUITE),
-                        ("status", "passed")):  # fmt: skip
-        if rec.get(field) != want:
-            raise SystemExit(f"refused: inventory {validation_id} {field} is {rec.get(field)!r}, expected {want!r}")
-    sha = rec.get("git_sha")
-    if not (isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha)):
-        raise SystemExit(f"refused: inventory {validation_id} git_sha {sha!r} is not a 40-hex commit")
-    det = rec.get("details")
-    inv = det.get("inventory") if isinstance(det, dict) else None
-    total = inv.get("total_runs") if isinstance(inv, dict) else None
-    pairs = inv.get("records") if isinstance(inv, dict) else None
-    if not (isinstance(total, int) and not isinstance(total, bool) and total >= 0 and isinstance(pairs, list)):
-        raise SystemExit(f"refused: inventory {validation_id} details.inventory has no total_runs / records")
-    ok = all(isinstance(p, list) and len(p) == 2 and isinstance(p[0], str) and RUN_ID_RE.fullmatch(p[0])
-             and isinstance(p[1], str) and re.fullmatch(r"[0-9a-f]{64}", p[1]) for p in pairs)  # fmt: skip
-    if not ok or any(a[0] >= b[0] for a, b in zip(pairs, pairs[1:], strict=False)):
-        raise SystemExit(f"refused: inventory {validation_id} records are not strictly sorted [run_id, sha256] pairs")
-    if total != len(pairs):
-        raise SystemExit(f"refused: inventory {validation_id} count mismatch: total_runs {total}, {len(pairs)} listed")
-    return {"validation_id": validation_id, "inventory_sha256": hashlib.sha256(raw).hexdigest(), "git_sha": sha,
-            "recorded_at_utc": rec.get("recorded_at_utc"), "total_runs": total, "records": {p[0]: p[1] for p in pairs}}  # fmt: skip
+        raise SystemExit(f"refused: the archive inventory {f} is {status}: {why}")
+    if doc.get("schema") != hrr.ARCHIVE_INVENTORY_SCHEMA:
+        raise SystemExit(f"refused: the archive inventory schema is {doc.get('schema')!r}")
+    if doc.get("task_id") != TASK_ID:
+        raise SystemExit(f"refused: the archive inventory task_id is {doc.get('task_id')!r}, expected {TASK_ID}")
+    rid = doc.get("run_id")
+    if not (isinstance(rid, str) and hrr.ARCHIVED_RUN_PATTERN.fullmatch(rid)):
+        raise SystemExit(f"refused: the archive inventory run_id {rid!r} is not a host-runner run id")
+    block = {k: doc.get(k) for k in ("schema", "total_runs", "complete_runs", "incomplete_run_ids", "records",
+                                     "digest")}  # fmt: skip
+    try:
+        entries = hrr.inventory_entries({"archive_inventory": block})
+    except hrr.ArchiveInventoryError as exc:
+        raise SystemExit(f"refused: the archive inventory {f} is inconsistent: {exc}") from exc
+    return {"run_id": rid, "digest": block["digest"], "total_runs": block["total_runs"],
+            "complete_runs": block["complete_runs"], "incomplete_run_ids": block["incomplete_run_ids"],
+            "file_sha256": hashlib.sha256(raw).hexdigest(), "entries": entries}  # fmt: skip
 
 
-def check_inventory(inv: dict[str, Any], host_records: Path | None, expected_sha: str,
-                    trust: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:  # fmt: skip
-    """Clarification 3 (2): the inventory was recorded at ``expected_sha`` (HEAD of the step / the run's
-    ``code_sha``); ``total_runs`` = the listed pairs = the materialized records (each verified by ``host_inventory``);
-    the materialized set = the listed set; every materialized file's sha256(bytes) = its listed digest. Returns the
-    verified materialized records."""
-    vid = inv["validation_id"]
-    if inv["git_sha"] != expected_sha:
-        raise SystemExit(f"refused: inventory {vid} was recorded at {inv['git_sha']}, the step's commit is {expected_sha}")
+def check_materialized_archive(entries: dict[str, str | None], host_records: Path | None,
+                               trust: dict[str, Any]) -> dict[str, dict[str, Any]]:  # fmt: skip
+    """Clarification 4 (2): the materialized records (every one verified, ``host_inventory``) are exactly the
+    listed complete entries and each file's sha256 is its listed digest; refuses naming the first mismatch."""
     hosts = host_records or HOST_RECORDS
     mat = host_inventory(hosts, trust)
-    listed = inv["records"]
-    missing, extra = sorted(set(listed) - set(mat)), sorted(set(mat) - set(listed))
+    complete = {r: d for r, d in entries.items() if d is not None}
+    missing = sorted(set(complete) - set(mat))
     if missing:
-        raise SystemExit(f"refused: archive not fully materialized: inventory {vid} lists {missing}, not materialized")
+        raise SystemExit(f"refused: archive not fully materialized: {missing[0]} is listed by the archive "
+                         f"inventory, not materialized ({len(missing)} missing)")  # fmt: skip
+    extra = sorted(set(mat) - set(complete))
     if extra:
-        raise SystemExit(f"refused: inventory stale: materialized {extra} not listed in inventory {vid}")
-    if not inv["total_runs"] == len(listed) == len(mat):
-        raise SystemExit(f"refused: inventory {vid} count mismatch: total_runs {inv['total_runs']}, "
-                         f"{len(listed)} listed, {len(mat)} materialized")  # fmt: skip
-    for rid, want in listed.items():
-        if sha256_file(hosts / f"{rid}.json") != want:
-            raise SystemExit(f"refused: materialized {rid}.json digest mismatch with inventory {vid}")
+        raise SystemExit(f"refused: materialized {extra[0]}.json is not listed by the archive inventory "
+                         f"({len(extra)} extra)")  # fmt: skip
+    for rid in sorted(complete):
+        if sha256_file(hosts / f"{rid}.json") != complete[rid]:
+            raise SystemExit(f"refused: materialized {rid}.json digest differs from the archive inventory")
     return mat
 
 
-def check_superset(newer: dict[str, Any], older: dict[str, Any]) -> None:
-    """Monotone inventories (clarification 3 (2)): every (run_id, record_sha256) of ``older`` is in ``newer``."""
-    lost = sorted(r for r, d in older["records"].items() if newer["records"].get(r) != d)
-    if lost:
-        raise SystemExit(f"refused: inventory {newer['validation_id']} is not a superset of the earlier inventory "
-                         f"{older['validation_id']} (missing or changed: {lost})")  # fmt: skip
+def archive_copy(hr: dict[str, Any]) -> dict[str, Any] | None:
+    """The ``archive_inventory`` copy a binding stores: run id, digest, total_runs, complete_runs, file_sha256 of
+    the signed host record's block (None when the record has none)."""
+    blk = hr.get("archive_inventory")
+    if not isinstance(blk, dict):
+        return None
+    return {"run_id": hr.get("run_id"), "digest": blk.get("digest"), "total_runs": blk.get("total_runs"),
+            "complete_runs": blk.get("complete_runs"), "file_sha256": blk.get("file_sha256")}  # fmt: skip
 
 
-def referenced_inventories(records_dir: Path, root: Path | None = None,
-                           trust: dict[str, Any] | None = None) -> list[dict[str, Any]]:  # fmt: skip
-    """Every inventory referenced by a bound record of ``records_dir`` (``inventory_id`` of the run,
-    ``bind_inventory_id`` of the binding), loaded and verified; each stored digest must equal the file's."""
-    out: dict[str, dict[str, Any]] = {}
-    for f in sorted(records_dir.glob("J*.json")) if records_dir.is_dir() else []:
-        if f.name.endswith((".partial.json", ".validate-only.json")):
+def check_bind_archive(hr: dict[str, Any], results: Path, host_records: Path, trust: dict[str, Any], *,
+                       n_total: Any, result: dict[str, Any] | None = None) -> dict[str, Any]:  # fmt: skip
+    """``bind`` / ``bind-failed`` (clarification 4 (3)) after the signed host record ``hr`` verified: its entries
+    (pinned ``inventory_entries``); for every listed complete id a materialized record (every one verified) whose
+    sha256 equals the listed digest; the pinned ``check_archive_inventory`` against the entries built from the
+    files; ``n_total`` = ``total_runs``; the job ``result`` (success) states the record's digest, run id, total,
+    file digest and the listed ids as ``host_run_ids_seen``; every previously bound run is listed (monotone).
+    Returns the ``archive_inventory`` copy to store."""
+    hrr, rid = _hrr(), hr.get("run_id")
+    try:
+        entries = hrr.inventory_entries(hr)
+    except hrr.ArchiveInventoryError as exc:
+        raise SystemExit(f"refused: the signed host record of {rid} carries no valid archive_inventory (a host "
+                         f"runner before V3-INFRA-009?): {exc}") from exc  # fmt: skip
+    mat = host_inventory(host_records, trust)
+    consumer: dict[str, str | None] = {}
+    for r, d in sorted(entries.items()):
+        if d is None:
+            consumer[r] = None
             continue
-        rec = json.loads(f.read_text())
-        if not rec.get("run_id"):
-            continue  # unbound: refused by every consumer of bound records
-        for idk, shak in (("inventory_id", "inventory_sha256"), ("bind_inventory_id", "bind_inventory_sha256")):
-            vid = rec.get(idk)
-            inv = out.get(vid) if isinstance(vid, str) else None
-            inv = inv or load_inventory(str(vid), root, trust)
-            if inv["inventory_sha256"] != rec.get(shak):
-                raise SystemExit(f"refused: {f.name} {shak} differs from the signed inventory {vid}")
-            out[inv["validation_id"]] = inv
-    return list(out.values())
+        if r not in mat:
+            raise SystemExit(f"refused: archive run {r} listed by {rid} is not materialized")
+        consumer[r] = sha256_file(host_records / f"{r}.json")
+        if consumer[r] != d:
+            raise SystemExit(f"refused: materialized {r}.json digest differs from the archive inventory of {rid}")
+    ok, why = hrr.check_archive_inventory(hr, consumer)
+    if not ok:
+        raise SystemExit(f"refused: archive inventory of {rid} does not match the materialized records: {why}")
+    blk = hr["archive_inventory"]
+    if n_total != blk["total_runs"]:
+        raise SystemExit(f"refused: --host-runs-total {n_total!r} of {rid} differs from its archive total_runs "
+                         f"{blk['total_runs']}")  # fmt: skip
+    if result is not None:
+        for k, want in (("archive_inventory_digest", blk["digest"]), ("archive_run_id", rid),
+                        ("archive_total_runs", blk["total_runs"]), ("archive_file_sha256", blk.get("file_sha256")),
+                        ("host_run_ids_seen", sorted(entries))):  # fmt: skip
+            if result.get(k) != want:
+                raise SystemExit(f"refused: the job result {k} {result.get(k)!r} differs from the signed host "
+                                 f"record of {rid} ({want!r})")  # fmt: skip
+    absent = sorted(_bound_run_ids(results) - set(entries))
+    if absent:
+        raise SystemExit(f"refused: earlier bound runs absent from the archive inventory of {rid}: {absent} "
+                         "(not monotone)")  # fmt: skip
+    copy = archive_copy(hr)
+    assert copy is not None  # inventory_entries required the block
+    return copy
 
 
-def check_bind_inventory(run_id: str, host_runs_total: Any, seen: Any, run_inventory_id: Any, run_inventory_sha: Any,
-                         bind_inventory_id: str, results: Path, host_records: Path | None, trust: dict[str, Any],
-                         inventory_root: Path | None, head: str,
-                         run_sha: str) -> tuple[dict[str, Any], dict[str, Any]]:  # fmt: skip
-    """``bind``/``bind-failed`` (clarification 3 (2)): the run's own inventory verifies, was recorded at the run's
-    exact clean commit ``run_sha`` (the signed host record's ``sha``), states N =
-    ``host_runs_total``, does not list the run and (success) lists exactly ``seen``; the bind inventory verifies at
-    ``head`` against the materialized records, lists the run (recorded after it) and is a superset of the run's and
-    of every inventory referenced by the bound records. Returns (run inventory, bind inventory)."""
-    if not (isinstance(host_runs_total, int) and not isinstance(host_runs_total, bool) and host_runs_total >= 0):
-        raise SystemExit(f"refused: the run of {run_id} states no host_runs_total ({host_runs_total!r})")
-    run_inv = load_inventory(run_inventory_id, inventory_root, trust)
-    if run_inventory_sha is not None and run_inv["inventory_sha256"] != run_inventory_sha:
-        raise SystemExit(f"refused: inventory_sha256 of {run_id} differs from the signed inventory {run_inventory_id}")
-    if run_inv["git_sha"] != run_sha:
-        raise SystemExit(f"refused: inventory {run_inventory_id} of {run_id} was recorded at {run_inv['git_sha']}, "
-                         f"not at the run's commit {run_sha}")  # fmt: skip
-    if run_inv["total_runs"] != host_runs_total:
-        raise SystemExit(f"refused: host_runs_total {host_runs_total} of {run_id} differs from total_runs of its "
-                         f"inventory {run_inventory_id}")  # fmt: skip
-    if run_id in run_inv["records"]:
-        raise SystemExit(f"refused: run {run_id} is among the host runs its own job saw before it started")
-    if seen is not None:
-        if not (isinstance(seen, list) and all(isinstance(x, str) for x in seen) and seen == sorted(set(seen))
-                and len(seen) == host_runs_total):  # fmt: skip
-            raise SystemExit(f"refused: host_run_ids_seen of {run_id} is not {host_runs_total} sorted distinct ids")
-        if run_id in seen:
-            raise SystemExit(f"refused: run {run_id} is among the host runs its own job saw before it started")
-        if seen != sorted(run_inv["records"]):
-            raise SystemExit(f"refused: host_run_ids_seen of {run_id} differs from its inventory {run_inventory_id}")
-    bind_inv = load_inventory(bind_inventory_id, inventory_root, trust)
-    if run_id not in bind_inv["records"]:
-        raise SystemExit(f"refused: run {run_id} is not listed in inventory {bind_inventory_id} (record the inventory "
-                         "after the run)")  # fmt: skip
-    check_inventory(bind_inv, host_records, head, trust)
-    for older in (run_inv, *referenced_inventories(results, inventory_root, trust)):
-        check_superset(bind_inv, older)
-    return run_inv, bind_inv
+def archive_coverage(bound: dict[str, dict[str, Any]], stored: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """Clarification 4 (3): ``bound`` = run id -> verified signed host record of every bound record (success and
+    failed). Ordered by run id, the LAST record's archive membership lists every other bound run (final coverage)
+    and every record lists every earlier one (monotone); ``stored`` (run id -> the binding's ``archive_inventory``)
+    must equal the host records' blocks. Returns ``{"run_id", "digest", "total_runs"}`` of the last (None: no
+    bound record)."""
+    hrr = _hrr()
+    order = sorted(bound)
+    if not order:
+        return None
+    ents: dict[str, dict[str, str | None]] = {}
+    for rid in order:
+        try:
+            ents[rid] = hrr.inventory_entries(bound[rid])
+        except hrr.ArchiveInventoryError as exc:
+            raise SystemExit(f"refused: the signed host record of {rid} carries no valid archive_inventory: {exc}") from exc
+        if stored is not None and stored.get(rid) != archive_copy(bound[rid]):
+            raise SystemExit(f"refused: the stored archive_inventory of {rid} differs from its signed host record")
+    last = order[-1]
+    unlisted = [r for r in order[:-1] if r not in ents[last]]
+    if unlisted:
+        raise SystemExit(f"refused: the final archive inventory ({last}) does not list the bound runs {unlisted}")
+    for i, rid in enumerate(order):
+        missing = [r for r in order[:i] if r not in ents[rid]]
+        if missing:
+            raise SystemExit(f"refused: the archive inventory of {rid} omits earlier bound runs {missing} (not monotone)")
+    blk = bound[last]["archive_inventory"]
+    return {"run_id": last, "digest": blk["digest"], "total_runs": blk["total_runs"]}
 
 
 def unbound_calibration_runs(host_records: Path | None = None, records_dir: Path | None = None,
@@ -1831,40 +1840,50 @@ def unbound_calibration_runs(host_records: Path | None = None, records_dir: Path
 
 
 def host_preflight(job: str, attempt: int, records_dir: Path, host_records: Path | None = None,
-                   trust: dict[str, Any] | None = None, *, host_runs_total: Any, inventory_id: Any,
-                   inventory_root: Path | None = None, head: str | None = None) -> tuple[list[str], dict[str, Any]]:  # fmt: skip
-    """Before a host calibration job starts (clarification 3 (2)): the signed inventory FIRST (``load_inventory``),
-    ``--host-runs-total`` N = its ``total_runs``, ``check_inventory`` at HEAD (every materialized record verified,
-    sets and digests equal), monotone over every inventory of the bound records; then the attempt rule and no
-    unaccounted signed calibration time. Returns (the sorted run ids seen, the inventory)."""
+                   trust: dict[str, Any] | None = None, *, host_runs_total: Any,
+                   inventory_path: str | Path | None) -> dict[str, Any]:  # fmt: skip
+    """Before a host calibration job starts (A-10 clarification 4 (2)): the host-runner-signed archive inventory
+    FIRST (``load_archive_inventory`` of ``inventory_path`` = ``$IONMC_HOST_ARCHIVE_INVENTORY``; required),
+    ``--host-runs-total`` N = its ``total_runs``; an incomplete archived run makes the job NOT_RUNNABLE
+    (``not_runnable_reason``; the attempt rule still applies); else ``check_materialized_archive`` (every
+    materialized record verified, sets and digests equal), then the attempt rule and no unaccounted signed
+    calibration time. Returns ``{"host_run_ids_seen", *ARCHIVE_RESULT_KEYS, "archive_incomplete_run_ids",
+    "not_runnable_reason"}``."""
     if not (isinstance(host_runs_total, int) and not isinstance(host_runs_total, bool) and host_runs_total >= 0):
         raise SystemExit(f"refused: --host-runs-total {host_runs_total!r} is required (the authoritative V3-009 "
                          "host-run count from list_host_run_records)")  # fmt: skip
+    if not inventory_path:
+        raise SystemExit(f"refused: {ARCHIVE_ENV} is not set: not a controlled host run (V3-INFRA-009)")
     trust = trust if trust is not None else pinned_trust()
-    inv = load_inventory(inventory_id, inventory_root, trust)
+    inv = load_archive_inventory(inventory_path, trust)
     if host_runs_total != inv["total_runs"]:
         raise SystemExit(f"refused: --host-runs-total {host_runs_total} differs from total_runs {inv['total_runs']} "
-                         f"of inventory {inventory_id}")  # fmt: skip
-    mat = check_inventory(inv, host_records, head or _head_sha(), trust)
-    for older in referenced_inventories(records_dir, inventory_root, trust):
-        check_superset(inv, older)
+                         "of the archive inventory")  # fmt: skip
+    out = {"host_run_ids_seen": sorted(inv["entries"]), "archive_inventory_digest": inv["digest"],
+           "archive_total_runs": inv["total_runs"], "archive_file_sha256": inv["file_sha256"],
+           "archive_run_id": inv["run_id"], "archive_incomplete_run_ids": inv["incomplete_run_ids"],
+           "not_runnable_reason": None}  # fmt: skip
+    if inv["incomplete_run_ids"]:
+        check_attempt(job, attempt, records_dir, host_records, trust)
+        out["not_runnable_reason"] = f"{ARCHIVE_INCOMPLETE}: {', '.join(inv['incomplete_run_ids'])}"
+        return out
+    check_materialized_archive(inv["entries"], host_records, trust)
     check_attempt(job, attempt, records_dir, host_records, trust)
     bad = unbound_calibration_runs(host_records, records_dir, trust)
     if bad:
         raise SystemExit(f"refused: signed calibration host runs bound neither as success nor as failure: {bad} "
                          "(`bind` or `bind-failed` them first; A-10 (6))")  # fmt: skip
-    return sorted(mat), inv
+    return out
 
 
 def bind_failed(job: str, attempt: int, run_id: str, results: Path | None = None, host_records: Path | None = None,
-                trust: dict[str, Any] | None = None, head: str | None = None, *, inventory_id: str,
-                inventory_root: Path | None = None) -> Path:  # fmt: skip
+                trust: dict[str, Any] | None = None, head: str | None = None) -> Path:  # fmt: skip
     """Bind the signed host-run record of a FAILED attempt into the tracked ``<job>-attempt-<n>.failed.json`` (status
     FAILED, run id, host record digest, signed duration, exit code / timed out / succeeded, stderr tail; no metrics)
     and mark the attempt's planned seeds consumed. The run's SHA must be HEAD (the measurement commit) and its argv
     exactly the canonical invocation at the derived cumulative hours and its signed ``--host-runs-total`` N (the
-    bound J0 record for J2/J6/J9) with its signed ``--inventory``; ``inventory_id`` is the bind inventory
-    (``check_bind_inventory``; clarification 3). J0 draws no seeds: its failed binding needs no ledger entry and
+    bound J0 record for J2/J6/J9); its signed ``archive_inventory`` passes ``check_bind_archive`` and is stored
+    (clarification 4 (3)). J0 draws no seeds: its failed binding needs no ledger entry and
     states ``seeds: []``, ``seedless: true`` (REVIEW-467ac7ec F2)."""
     results = results or RESULTS
     host_records = host_records or HOST_RECORDS
@@ -1889,13 +1908,12 @@ def bind_failed(job: str, attempt: int, run_id: str, results: Path | None = None
     j0s: list[str | None] = [None]
     if job in ("J2", "J6", "J9"):
         j0s = [f"{RESULTS_REL}/J0-attempt-{n}.json" for n in (1, 2) if (results / f"J0-attempt-{n}.json").is_file()]
-    n_total, run_inv_id = argv_host_runs_total(hr.get("argv")), argv_inventory_id(hr.get("argv"))
-    if n_total is None or run_inv_id is None:
-        raise SystemExit(f"refused: host run {run_id} argv carries no canonical --host-runs-total / --inventory")
-    argvs = [expected_argv(job, attempt, derived, j0, n_total, run_inv_id) for j0 in j0s]
+    n_total = argv_host_runs_total(hr.get("argv"))
+    if n_total is None:
+        raise SystemExit(f"refused: host run {run_id} argv carries no canonical --host-runs-total")
+    argvs = [expected_argv(job, attempt, derived, j0, n_total) for j0 in j0s]
     dur = check_failed_host_record(hr, run_id, head, argvs, trust)
-    run_inv, bind_inv = check_bind_inventory(run_id, n_total, None, run_inv_id, None, inventory_id, results,
-                                             host_records, trust, inventory_root, head, hr["sha"])  # fmt: skip
+    arch = check_bind_archive(hr, results, host_records, trust, n_total=n_total)
     j0 = j0s[argvs.index(hr["argv"])]
     if j0 is not None:
         load_bound_j0(j0, results, host_records, trust)
@@ -1909,9 +1927,8 @@ def bind_failed(job: str, attempt: int, run_id: str, results: Path | None = None
         raise SystemExit(f"refused: the planned seeds of {job} attempt {attempt} are absent or already consumed")
     out = {"schema": FAILED_SCHEMA, "step": STEP, "job": job, "attempt": attempt, "status": "FAILED", "smoke": False,
            "dirty": False, "code_sha": head, **tree, "cumulative_hours_in": float(f"{derived:.2f}"),
-           "cumulative_hours_derived": derived, "host_runs_total": n_total, "inventory_id": run_inv_id,
-           "inventory_sha256": run_inv["inventory_sha256"], "bind_inventory_id": inventory_id,
-           "bind_inventory_sha256": bind_inv["inventory_sha256"], "j0_path": j0, "run_id": run_id,
+           "cumulative_hours_derived": derived, "host_runs_total": n_total, "archive_inventory": arch,
+           "j0_path": j0, "run_id": run_id,
            "seeds": [{k: e[k] for k in ("p", "r", "attempt", "seed")} for e in hits], "seedless": seedless,
            "host_record_sha256": sha256_file(hr_file), "signed_duration_seconds": dur,
            "exit_code": hr.get("exit_code"), "timed_out": hr.get("timed_out"), "succeeded": hr.get("succeeded"),
@@ -1926,15 +1943,15 @@ def bind_failed(job: str, attempt: int, run_id: str, results: Path | None = None
 
 def bind(job: str, attempt: int, run_id: str, results: Path | None = None, host_records: Path | None = None,
          samples_root: Path | None = None, trust: dict[str, Any] | None = None,
-         current_tree: dict[str, str] | None = None, *, inventory_id: str, inventory_root: Path | None = None,
-         head: str | None = None) -> Path:  # fmt: skip
+         current_tree: dict[str, str] | None = None) -> Path:  # fmt: skip
     """A-10 clarification 2 (1): bind (job, attempt) to the signed host run ``run_id`` and copy its published
     record ``benchmarks/generated/<run_id>/perf-calibration-1/<job>-attempt-<n>.json`` (bytes equal to the
     published-manifest entry the signed record attests) to the tracked ``<results>/<job>-attempt-<n>.json``
     with ``run_id``, ``host_record_sha256``, ``signed_duration_seconds``, ``published_sha256``; write-once; marks
-    the record's seeds consumed in the tracked seed ledger. ``inventory_id`` = the signed inventory recorded at HEAD
-    after the run (``check_bind_inventory``; stored as ``bind_inventory_id`` / ``bind_inventory_sha256``;
-    clarification 3). Nothing is written unless every check passes."""
+    the record's seeds consumed in the tracked seed ledger. The signed record's ``archive_inventory`` passes
+    ``check_bind_archive`` against the materialized records and the job result, and is stored as
+    ``archive_inventory`` (a bind field: the published body stays byte-identical; ``verify_bound`` re-checks the
+    copy against the signed record; clarification 4 (3)). Nothing is written unless every check passes."""
     results = results or RESULTS
     host_records = host_records or HOST_RECORDS
     root = samples_root or REPO
@@ -1976,10 +1993,7 @@ def bind(job: str, attempt: int, run_id: str, results: Path | None = None, host_
         raise SystemExit(f"refused: the signed host-run record of {run_id} is not materialized at {hr_file}")
     hr = json.loads(hr_file.read_text())
     dur = check_host_record(hr, run_id, rec["code_sha"], canonical_argv_of(rec), trust, digest)
-    _, bind_inv = check_bind_inventory(run_id, rec.get("host_runs_total"), rec.get("host_run_ids_seen"),
-                                       rec.get("inventory_id"), rec.get("inventory_sha256"), inventory_id, results,
-                                       host_records, trust, inventory_root, head or _head_sha(),
-                                       hr["sha"])  # fmt: skip
+    arch = check_bind_archive(hr, results, host_records, trust, n_total=rec.get("host_runs_total"), result=rec)
     derived = check_cumulative(rec.get("cumulative_hours_in"), results, host_records, trust)
     rd = rec.get("cumulative_hours_derived")
     if not (isinstance(rd, int | float) and not isinstance(rd, bool) and abs(rd - derived) <= 1e-9):
@@ -2003,7 +2017,7 @@ def bind(job: str, attempt: int, run_id: str, results: Path | None = None, host_
         raise SystemExit(f"refused: a seed of {name} is already consumed in the ledger")
     out = {**rec, "run_id": run_id, "host_record_sha256": sha256_file(hr_file), "signed_duration_seconds": dur,
            "published_sha256": content_sha, "output_manifest_sha256": digest, "published_manifest": dict(files),
-           "bind_inventory_id": inventory_id, "bind_inventory_sha256": bind_inv["inventory_sha256"]}  # fmt: skip
+           "archive_inventory": arch}  # fmt: skip
     if set(out) - set(rec) != set(BIND_FIELDS) or body_sha256(out) != content_sha:
         raise SystemExit(f"refused: {name} already carries binding fields or does not reserialize to its bytes")
     write_once(dest, out)
@@ -2032,23 +2046,24 @@ def not_measured_entries(records: Path, host_records: Path | None = None,
 
 
 def summarize(records: Path, host_records: Path | None = None, trust: dict[str, Any] | None = None,
-              generated: Path | None = None, *, inventory_id: str, inventory_root: Path | None = None,
-              head: str | None = None) -> dict[str, Any]:  # fmt: skip
+              generated: Path | None = None) -> dict[str, Any]:  # fmt: skip
     """A-10 clarification 2 (3): the step summary from the tracked BOUND records only. Each record is re-verified
     against its materialized signed host-run record; only the signed ``duration_seconds`` enter the cumulative
     hours; refuses an unbound record, a run id bound twice, and any job record of the step (generated dir or
     published host outputs under ``generated``) that has no tracked binding. REVIEW-467ac7ec F1: the bound
     records' ``host_runs_total`` are non-decreasing in start order (increasing derived cumulative hours) and every
     materialized calibration run is seen by a bound job or bound itself; stores ``host_runs_total_final``.
-    Clarification 3 (2): the final signed inventory ``inventory_id`` verifies at HEAD against the materialized
-    records, is a superset of every inventory the bound records reference and lists every bound run; stores
-    ``inventory_final_id`` / ``inventory_final_sha256``."""
+    Clarification 4 (3): ``archive_coverage`` over the bound and failed records ordered by run id (the last
+    one's signed archive membership lists every other bound run and failed attempt); stores ``inventory_final``
+    and ``archive_incomplete`` (true, with ``archive_incomplete_run_ids``, when a NOT_RUNNABLE record cites an
+    incomplete archived run; every job after it, by run id, is NOT_RUNNABLE in the summary)."""
     trust = trust if trust is not None else pinned_trust()
     jobs, nr, cum = [], [], 0.0
     failed: list[dict[str, Any]] = []
     rids: dict[str, str] = {}
     order: list[tuple[float, int, str]] = []  # (cumulative_hours_derived, host_runs_total, file) per bound record
     seen_ids: set[str] = set()
+    hrs: dict[str, dict[str, Any]] = {}  # run id -> verified signed host record of every bound record
     for f in sorted(records.glob("J*.json")):
         if f.name.endswith((".partial.json", ".validate-only.json")):
             continue
@@ -2058,7 +2073,8 @@ def summarize(records: Path, host_records: Path | None = None, trust: dict[str, 
                 raise SystemExit(f"refused: {f.name} is not the failed-attempt binding of its own (job, attempt)")
             if rec.get("run_id") in rids:
                 raise SystemExit(f"refused: run id {rec.get('run_id')} is bound twice ({rids[rec['run_id']]}, {f.name})")
-            dur = verify_failed_bound(rec, host_records, trust)["signed_duration_seconds"]
+            vf = verify_failed_bound(rec, host_records, trust)
+            dur, hrs[rec["run_id"]] = vf["signed_duration_seconds"], vf["host_record"]
             rids[rec["run_id"]] = f.name
             order.append((float(rec.get("cumulative_hours_derived", -1.0)), rec["host_runs_total"], f.name))
             cum += dur / 3600
@@ -2078,7 +2094,7 @@ def summarize(records: Path, host_records: Path | None = None, trust: dict[str, 
         if rec["run_id"] in rids:
             raise SystemExit(f"refused: run id {rec['run_id']} is bound twice ({rids[rec['run_id']]}, {f.name})")
         rids[rec["run_id"]] = f.name
-        verify_bound(rec, host_records, trust)
+        hrs[rec["run_id"]] = verify_bound(rec, host_records, trust)["host_record"]
         seen = rec.get("host_run_ids_seen")
         if not (isinstance(seen, list) and all(isinstance(x, str) for x in seen)):
             raise SystemExit(f"refused: {f.name} states no host_run_ids_seen (REVIEW-467ac7ec F1)")
@@ -2095,7 +2111,7 @@ def summarize(records: Path, host_records: Path | None = None, trust: dict[str, 
         jobs.append({"job": rec["job"], "attempt": rec["attempt"], "run_id": rec["run_id"],
                      "host_record_sha256": rec["host_record_sha256"], "signed_duration_seconds": rec["signed_duration_seconds"],
                      "host_wall_h": h, "status": rec["status"], "code_sha": rec.get("code_sha"), **_tree_of(rec),
-                     "host_runs_total": rec["host_runs_total"],
+                     "host_runs_total": rec["host_runs_total"], "not_runnable_reason": rec.get("not_runnable_reason"),
                      "n_recorded": sum(p["status"] == "RECORDED" for p in pts),
                      "n_not_runnable": sum(p["status"] == "NOT_RUNNABLE" for p in pts),
                      "n_failed": sum(p["status"] == "FAILED" for p in pts), "record_sha256": sha256_file(f)})  # fmt: skip
@@ -2111,19 +2127,24 @@ def summarize(records: Path, host_records: Path | None = None, trust: dict[str, 
         if n1 < n0:
             raise SystemExit(f"refused: host_runs_total decreases in start order ({f0}: {n0}, {f1}: {n1}); "
                              "inventory stale")  # fmt: skip
-    final = load_inventory(inventory_id, inventory_root, trust)
-    inv = check_inventory(final, host_records, head or _head_sha(), trust)
-    for older in referenced_inventories(records, inventory_root, trust):
-        check_superset(final, older)
-    unlisted = sorted(set(rids) - set(final["records"]))
-    if unlisted:
-        raise SystemExit(f"refused: bound runs not listed in the final inventory {inventory_id}: {unlisted}")
+    final = archive_coverage(hrs)
+    inv = host_inventory(host_records, trust)
     missing = sorted(r for r, hr in inv.items() if _is_calibration_argv(hr.get("argv")) and r not in seen_ids | set(rids))
     if missing:
         raise SystemExit(f"refused: materialized calibration host runs neither seen by a bound job nor bound: {missing}")
+    incomplete: list[str] | None = None
+    for j in sorted(jobs, key=lambda e: str(e["run_id"])):
+        if incomplete is not None:
+            j["status"] = "NOT_RUNNABLE"
+            j["not_runnable_reason"] = f"{ARCHIVE_INCOMPLETE}: {', '.join(incomplete)}"
+        elif j["status"] == "NOT_RUNNABLE" and str(j.get("not_runnable_reason") or "").startswith(ARCHIVE_INCOMPLETE):
+            incomplete = list(hrs[j["run_id"]]["archive_inventory"]["incomplete_run_ids"])
+            if not incomplete:
+                raise SystemExit(f"refused: {j['job']} cites an incomplete archived run its signed record does not list")
     return {"schema": "ionmc-perf-calib-summary-1", "jobs": jobs, "failed_attempts": failed,
-            "cumulative_host_h": cum, "host_runs_total_final": len(inv), "inventory_final_id": inventory_id,
-            "inventory_final_sha256": final["inventory_sha256"], "not_runnable": nr,
+            "cumulative_host_h": cum, "host_runs_total_final": len(inv), "inventory_final": final,
+            "archive_incomplete": incomplete is not None, "archive_incomplete_run_ids": incomplete or [],
+            "not_runnable": nr,
             "not_measured": not_measured_entries(records, host_records, trust), "label": LABEL, "footer": FOOTER}  # fmt: skip
 
 
@@ -2155,9 +2176,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     r.add_argument("--host-runs-total", type=int, default=None,
                    help="required on the host: the authoritative V3-009 host-run count before this job "
                    "(list_host_run_records), all of them materialized (REVIEW-467ac7ec F1)")
-    r.add_argument("--inventory", default=None,
-                   help="required on the host: validation id of the signed inventory recorded before this job "
-                   "(.ionmc-cache/perfcal-inventory/<id>.json; A-10 clarification 3)")
     r.add_argument("--budget-hours", type=float, default=STEP_BUDGET_H)
     r.add_argument("--j0")
     r.add_argument("--records-dir", default=RESULTS_REL)
@@ -2178,20 +2196,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     bd.add_argument("--job", required=True, choices=[f"J{j}" for j in range(10)])
     bd.add_argument("--attempt", type=int, choices=(1, 2), required=True)
     bd.add_argument("--run-id", required=True)
-    bd.add_argument("--inventory", required=True, help="signed inventory recorded after the run (clarification 3)")
     bf = sub.add_parser("bind-failed", help="verify the signed host-run record of a FAILED attempt and bind its "
                         "signed time into the tracked <job>-attempt-<n>.failed.json (A-10 (6)(ii))")
     bf.add_argument("--job", required=True, choices=[f"J{j}" for j in range(10)])
     bf.add_argument("--attempt", type=int, choices=(1, 2), required=True)
     bf.add_argument("--run-id", required=True)
-    bf.add_argument("--inventory", required=True, help="signed inventory recorded after the run (clarification 3)")
     cu = sub.add_parser("cumulative", help="print the derived signed cumulative hours of the bound records (the "
                         "--cumulative-hours value of the next job's canonical argv)")
     cu.add_argument("--records", default=RESULTS_REL)
     sm = sub.add_parser("summarize")
     sm.add_argument("--records", default=RESULTS_REL)
     sm.add_argument("--out", default=f"{RESULTS_REL}/summary.json")
-    sm.add_argument("--inventory", required=True, help="the final signed inventory (clarification 3)")
     a = ap.parse_args(argv)
     if a.cmd == "_child":
         return child_main(a.spec)
@@ -2199,11 +2214,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         write_once(Path(a.out), planned_ledger())
         return 0
     if a.cmd == "bind":
-        dest = bind(a.job, a.attempt, a.run_id, inventory_id=a.inventory)
+        dest = bind(a.job, a.attempt, a.run_id)
         print(f"bound {a.job} attempt {a.attempt} to {a.run_id} -> {dest.relative_to(REPO)}  {FOOTER}")
         return 0
     if a.cmd == "bind-failed":
-        dest = bind_failed(a.job, a.attempt, a.run_id, inventory_id=a.inventory)
+        dest = bind_failed(a.job, a.attempt, a.run_id)
         print(f"bound FAILED {a.job} attempt {a.attempt} to {a.run_id} -> {dest.relative_to(REPO)}  {FOOTER}")
         return 0
     if a.cmd == "cumulative":
@@ -2211,10 +2226,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(json.dumps({"cumulative_hours_derived": h, "argv_value": f"{h:.2f}"}))
         return 0
     if a.cmd == "summarize":
-        write_once(REPO / a.out, summarize(REPO / a.records, inventory_id=a.inventory))
+        write_once(REPO / a.out, summarize(REPO / a.records))
         return 0
     if a.dry_run:
         print("\n".join(dry_run_lines()))
+        if not os.environ.get(ARCHIVE_ENV):
+            print(f"{NOT_HOST_NOTE} ({ARCHIVE_ENV} unset; archive checks skipped)")
         print(FOOTER)
         return 0
     if a.job is None:
@@ -2227,13 +2244,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     a.out = str(out)
     if a.cache_dir:
         os.environ["IONMC_CACHE_DIR"] = str(Path(a.cache_dir).resolve())
-    a.cumulative_hours_derived, a.host_run_ids_seen, a.inventory_sha256 = None, None, None
+    a.cumulative_hours_derived, a.host_run_ids_seen, a.archive = None, None, None
     if not a.validate_only and not a.smoke:  # a smoke runs in the sandbox on a dirty tree; its record says so
         host_gate()
         rd = Path(a.records_dir) if os.path.isabs(a.records_dir) else REPO / a.records_dir
-        a.host_run_ids_seen, inv = host_preflight(a.job, a.attempt, rd, host_runs_total=a.host_runs_total,
-                                                  inventory_id=a.inventory)  # fmt: skip
-        a.inventory_sha256 = inv["inventory_sha256"]
+        a.archive = host_preflight(a.job, a.attempt, rd, host_runs_total=a.host_runs_total,
+                                   inventory_path=os.environ.get(ARCHIVE_ENV))  # fmt: skip
+        a.host_run_ids_seen = a.archive["host_run_ids_seen"]
         a.cumulative_hours_derived = check_cumulative(a.cumulative_hours, rd)
     return run_job(a)
 

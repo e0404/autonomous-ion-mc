@@ -87,11 +87,11 @@ def _load_perfcal() -> Any:
     return mod
 
 
-def host_argv(attempt: int, cumulative_hours: float, host_runs_total: int, inventory_id: str) -> list[str]:
+def host_argv(attempt: int, cumulative_hours: float, host_runs_total: int) -> list[str]:
     """The host invocation: ``perf_calibration.expected_argv("J1", ...)`` with this script (option pairs only);
-    ``host_runs_total`` = the authoritative V3-009 host-run count before the job (REVIEW-467ac7ec F1),
-    ``inventory_id`` = the signed inventory recorded before the job (A-10 clarification 3)."""
-    a: list[str] = list(_load_perfcal().expected_argv(JOB, attempt, cumulative_hours, None, host_runs_total, inventory_id))
+    ``host_runs_total`` = the authoritative V3-009 host-run count before the job (REVIEW-467ac7ec F1) =
+    ``total_runs`` of the host-runner archive inventory (A-10 clarification 4)."""
+    a: list[str] = list(_load_perfcal().expected_argv(JOB, attempt, cumulative_hours, None, host_runs_total))
     a[1] = SCRIPT_REL
     return a
 
@@ -257,20 +257,19 @@ def point_record(plan: dict[str, Any], child: dict[str, Any] | None, m: dict[str
     return pt
 
 
-def dry_run_lines(attempt: int, cumulative_hours: float, smoke: bool, host_runs_total: int | None = None,
-                  inventory_id: str | None = None) -> list[str]:  # fmt: skip
+def dry_run_lines(attempt: int, cumulative_hours: float, smoke: bool,
+                  host_runs_total: int | None = None) -> list[str]:  # fmt: skip
     lines = [f"J1 bench_ion_nuclear: nuclear OFF both sides; warm-up N = {WARM_N} + {REPEATS} timed repeats per point",
              f"label: {LABEL}"]  # fmt: skip
     for pl in point_plan(attempt, smoke):
         seeds = " ".join(f"r{r}={s}" for r, s in pl["seeds"].items())
         lines.append(f"J1 p{pl['p']} {pl['case']} {pl['backend']} N={pl['n']} n_batches={pl['n_batches']} seeds: {seeds}")
-    argv = host_argv(attempt, cumulative_hours, host_runs_total if host_runs_total is not None else 0,
-                     inventory_id if inventory_id is not None else "VAL-placeholder")  # fmt: skip
+    argv = host_argv(attempt, cumulative_hours, host_runs_total if host_runs_total is not None else 0)
     if host_runs_total is None:  # the orchestrator supplies N from list_host_run_records
         argv[argv.index("--host-runs-total") + 1] = "<N>"
-    if inventory_id is None:  # ... and the validation id of the signed inventory (clarification 3)
-        argv[argv.index("--inventory") + 1] = "<VAL-id>"
     lines.append("host argv: " + " ".join(argv))
+    if not os.environ.get(_load_perfcal().ARCHIVE_ENV):
+        lines.append(f"{_load_perfcal().NOT_HOST_NOTE} ({_load_perfcal().ARCHIVE_ENV} unset; archive checks skipped)")
     lines.append(FOOTER)
     return lines
 
@@ -283,8 +282,7 @@ def run_job(args: argparse.Namespace) -> int:
     if args.budget_hours > BUDGET_H:
         raise SystemExit(f"refused: --budget-hours above {BUDGET_H}")
     if args.dry_run:
-        print("\n".join(dry_run_lines(args.attempt, args.cumulative_hours, args.smoke, args.host_runs_total,
-                                        args.inventory)))
+        print("\n".join(dry_run_lines(args.attempt, args.cumulative_hours, args.smoke, args.host_runs_total)))
         return 0
     if out != pc.GEN_ROOT and pc.GEN_ROOT not in out.parents:
         raise SystemExit(f"refused: --out must be under {pc.GEN_ROOT}")
@@ -296,7 +294,7 @@ def run_job(args: argparse.Namespace) -> int:
         return 3
     derived_h: float | None = None
     seen: list[str] | None = None
-    inv_sha: str | None = None
+    pre: dict[str, Any] | None = None
     if args.smoke:
         sha, dirty = pc.git_state()
         tree = pc.src_tree()
@@ -310,12 +308,12 @@ def run_job(args: argparse.Namespace) -> int:
         tree = pc.src_tree()
         # REVIEW-6ca2893f F2: the cumulative hours are derived from the signed durations of the bound records
         # REVIEW-b9828aea F2: attempt rule, no unbound signed time; REVIEW-467ac7ec F1: exact materialized inventory
-        # A-10 clarification 3: the signed inventory first (verified, = the materialized records), then classification
-        seen, inv = pc.host_preflight(JOB, args.attempt, pc.RESULTS, host_runs_total=args.host_runs_total,
-                                      inventory_id=args.inventory)  # fmt: skip
-        inv_sha = inv["inventory_sha256"]
+        # A-10 clarification 4: the host-runner-signed archive inventory first (= the materialized records)
+        pre = pc.host_preflight(JOB, args.attempt, pc.RESULTS, host_runs_total=args.host_runs_total,
+                                inventory_path=os.environ.get(pc.ARCHIVE_ENV))  # fmt: skip
+        seen = pre["host_run_ids_seen"]
         derived_h = pc.check_cumulative(args.cumulative_hours, pc.RESULTS)
-        if derived_h + PROJECTION_H > args.budget_hours:
+        if not pre["not_runnable_reason"] and derived_h + PROJECTION_H > args.budget_hours:
             print("refused: the derived cumulative step budget cannot take J1", file=sys.stderr)
             return 3
     mtree = pc.measurement_tree("HEAD")
@@ -331,7 +329,8 @@ def run_job(args: argparse.Namespace) -> int:
     work = out / "J1-work"
     t_job = time.perf_counter()
     points = []
-    plan = point_plan(args.attempt, args.smoke)
+    nr_reason = pre["not_runnable_reason"] if pre else None  # an incomplete archived run: nothing is measured
+    plan = [] if nr_reason else point_plan(args.attempt, args.smoke)
     for pl in plan:
         sd = work / f"p{pl['p']}"
         sd.mkdir(parents=True, exist_ok=True)
@@ -345,22 +344,22 @@ def run_job(args: argparse.Namespace) -> int:
     byp = {p["p"]: p for p in points}
     ins = [SELF, PERFCAL]
     rec = {"schema": pc.SCHEMA, "step": pc.STEP, "amendment": "A-10", "job": JOB, "attempt": args.attempt,
-           "label": LABEL, "report_only": True, "smoke": bool(args.smoke), "status": job_status(points),
+           "label": LABEL, "report_only": True, "smoke": bool(args.smoke), "status": "NOT_RUNNABLE" if nr_reason else job_status(points),
            "code_sha": sha, "dirty": dirty, "src_ionmc_tree": tree, "scripts_tree_sha256": mtree["scripts_tree_sha256"],
            "j0_path": None, "provenance": "git",
            "table_id": D.EVIDENCE_TABLE_ID, "proton_table_id": proton_tid, "proton_table_id_note": proton_note,
            "hardware": pc.hardware(), "versions": pc.versions(), "host_env": D.observed_host_env(),
-           "host_env_before_numpy": ENV_BEFORE_NUMPY, "thread_probe": points[0].get("thread_probe"),
+           "host_env_before_numpy": ENV_BEFORE_NUMPY, "thread_probe": points[0].get("thread_probe") if points else None,
            "cpu_workers": 1, "device": "cpu", "argv": list(sys.argv),
            "inputs": [{"path": str(p.relative_to(REPO)), "sha256": pc.sha256_file(p)} for p in ins],
            "cumulative_hours_in": args.cumulative_hours, "budget_hours": args.budget_hours, "job_cap_h": JOB_CAP_H,
            "cumulative_hours_supplied": args.cumulative_hours, "cumulative_hours_derived": derived_h,
            "host_runs_total": args.host_runs_total, "host_run_ids_seen": seen,
-           "inventory_id": args.inventory, "inventory_sha256": inv_sha,
+           **pc.archive_result_fields(pre), "not_runnable_reason": nr_reason,
            "projection_h": PROJECTION_H, "job_wall_seconds": time.perf_counter() - t_job,
            "seeds": [{"p": pl["p"], "r": int(r), "attempt": args.attempt, "seed": s, "status": "consumed"} for pl in plan for r, s in pl["seeds"].items()],
-           "points": points, "nuclear_off_ratio_c400": ratio_block(byp[1], byp[0]),
-           "proton_ratio_p150": ratio_block(byp[3], byp[2]), "footer": FOOTER}  # fmt: skip
+           "points": points, "nuclear_off_ratio_c400": ratio_block(byp[1], byp[0]) if byp else None,
+           "proton_ratio_p150": ratio_block(byp[3], byp[2]) if byp else None, "footer": FOOTER}  # fmt: skip
     pc.write_once(rec_path, rec)
     pc.write_partial(out / "J1.partial.json", {"job": JOB, "status": "final record written", "record": rec_path.name})
     print(f"{rec_path}: {rec['status']}")
@@ -377,9 +376,6 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--cumulative-hours", type=float, default=0.0)
     r.add_argument("--host-runs-total", type=int, default=None,
                    help="required on the host: the authoritative V3-009 host-run count before this job (REVIEW-467ac7ec F1)")
-    r.add_argument("--inventory", default=None,
-                   help="required on the host: validation id of the signed inventory recorded before this job "
-                   "(A-10 clarification 3)")
     r.add_argument("--budget-hours", type=float, default=BUDGET_H)
     r.add_argument("--dry-run", action="store_true")
     r.add_argument("--smoke", action="store_true", help="sandbox smoke only: python 10 / warp-cpu 20 histories, not a measurement")
