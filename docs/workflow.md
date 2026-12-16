@@ -208,8 +208,8 @@ context of the `Simulation`, so a second call does not rebuild the kernel, table
 `ionmc capabilities` declares what the engine supports; the declaration is derived from the rules the
 validation enforces, so a configuration outside it is refused before transport with
 `UnsupportedCombinationError` (exit 4) or `BackendUnavailableError` (exit 5), never run with a changed
-backend, precision or model. Examples are nuclear interactions with an ion source on a Warp backend (an ion + nuclear run
-is python-backend only, and pencil edep, dose, fluence, LET (`let_t`, `let_d`, `let_d_eps`) and lookup tallies are accepted (V3-009 S6a/S6b), the fluence spectrum is refused, rule `ion-nuclear-spectrum-unsupported`), nuclear interactions on a Warp backend, an energy outside the domain of the selected stopping model and a species the model does not
+backend, precision or model. Examples are nuclear interactions with an ion source on `warp-cuda`, on `warp-cpu` float32, with `cpu_workers > 1` or with beamlets (an ion + nuclear run
+is supported on the python backend and on `warp-cpu` float64 with a pencil source and one worker, and pencil edep, dose, fluence, LET (`let_t`, `let_d`, `let_d_eps`) and lookup tallies are accepted (V3-009 S6a/S6b), the fluence spectrum is refused, rule `ion-nuclear-spectrum-unsupported`), nuclear interactions of a proton source on a Warp backend (V3-005B pending), an energy outside the domain of the selected stopping model and a species the model does not
 cover. A requested feature that would leave no trace in the result is an error, not a thinner bundle.
 
 Not a clinical claim.

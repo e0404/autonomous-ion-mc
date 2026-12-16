@@ -98,7 +98,7 @@ densities in g/cm3, doses in Gy per primary). All grids use `origin_mm` = corner
 * `PhysicsOptions(nuclear, stopping, straggling=True, multiple_scattering=True,
   e_cut_mev=2.0, max_step_mm=1.0, max_energy_loss_fraction=0.02, range_alpha=0.2,
   range_rho_f_mm=0.1, short_step_fraction=1e-2, truncated_hinge_diagnostic=False, ...)`: `nuclear` and `stopping` have no default
-  (`nuclear=True` for a proton source is accepted on the python backend only, with a built nuclear table, a proton Bethe-source water or tissue geometry and E0 + 6 sigma_E <= 250 MeV; see "Nuclear interactions"). Model names are
+  (`nuclear=True` for a proton source (decision 0041 model) is accepted on the python backend only (rule `nuclear-python-only`, V3-005B pending; an ion source is covered in "Nuclear interactions"), with a built nuclear table, a proton Bethe-source water or tissue geometry and E0 + 6 sigma_E <= 250 MeV; see "Nuclear interactions"). Model names are
   `straggling_model="bohr_gamma_v1"` (the older `"bohr_gauss_clamped_gamma_v1"` is selectable), `mcs_model="differential_moliere"`, `delta_electrons="local"`;
   any other string is rejected.
 * `RunOptions(backend, precision, seed, n_histories, n_batches=20, cpu_workers=1,
@@ -264,7 +264,7 @@ Each rule raises before any transport and nothing is clamped or substituted (tes
   triton and He-3 fail closed); an ion source with `nuclear=True` outside the ion + nuclear model (python backend, or `warp-cpu` float64 pencil sources only; registered model `bethe-ionmc-v3` (decision 0047, A-7; an explicit `bethe-ionmc-v2` is refused); pencil edep, dose, fluence, LET (`let_t`, `let_d`, `let_d_eps`) and lookup tallies are accepted (S6a/S6b); the fluence spectrum stays refused, rule `ion-nuclear-spectrum-unsupported`), with `e_cut_mev` other than its
   default, or with an energy outside its domain (see "Ion sources"); a stopping source that returns a table for another projectile or
   material than requested (the complete `Material` definition must be identical: composition,
-  density, I and density-effect parameters); `nuclear=True` on a Warp backend; unknown model names;
+  density, I and density-effect parameters); `nuclear=True` for a proton source on a Warp backend (rule `nuclear-python-only`) and an ion source with `nuclear=True` on `warp-cuda` (rule `ion-nuclear-warp-cpu-only`), on `warp-cpu` float32 (`ion-nuclear-float64-only`), with `cpu_workers > 1` (`ion-nuclear-warp-single-process`), with beamlets or influence matrices (`ion-nuclear-warp-pencil-only`) or with `truncated_hinge_diagnostic`; unknown model names;
 * `backend="python"` with `float32`; `warp-cuda` without a usable CUDA device (`BackendUnavailableError`, no
   fallback); `cpu_workers > 1` on `warp-cuda`, more workers than histories or more than 256;
   accumulators (one private copy per worker process) above `memory_budget_bytes`;
@@ -476,9 +476,8 @@ enforce it). The ion stopping models are electromagnetic; nuclear interactions o
   at least twice the table floor; `e_cut_mev` must stay at its default for an ion. Below the cutoff
   the remaining energy is deposited along the residual range (`continuous_residual_v1`, the ion
   default; see "End of range"), or locally with `end_of_range_model="point_v1"`.
-* **Nuclear interactions.** Supported on the python backend only: a proton source (decision 0041) and, since
-  V3-009, an ion source with `nuclear=True` (ion + nuclear run: fragmentation and transported secondaries, registered
-  model `bethe-ionmc-v3`, decision 0047, schema 1.2). Of the tallies of an ion + nuclear run,
+* **Nuclear interactions.** A proton source (decision 0041 model) is supported on the python backend only (V3-005B pending). An ion source with `nuclear=True` (ion + nuclear run: fragmentation and transported secondaries, registered
+  model `bethe-ionmc-v3`, decision 0047, schema 1.2) is supported on the python backend and on `warp-cpu` float64 with a pencil source and `cpu_workers = 1` (CAP-B1 flip; the qualification is plan v3-009 A-8 B1 rows at evidence commit 0fe30eb8145ef931e2ab8ae6c0db0e5273204c54; `warp-cuda` is refused before transport, never reported unavailable; the capability report's `nuclear.warp_backends` string names the evidence and the in-memory `transport_report` partials carry `backend_qualification`; nothing new is persisted). Diagnostic nuclear controls are accepted on python and on the qualified `warp-cpu` ion path. Not a clinical claim. Of the tallies of an ion + nuclear run (the same on both backends),
   pencil edep, dose, fluence, LET and lookup are accepted (S6a/S6b: LET over every transported charged species, each step at the species' own water row; the LS/LS2/ES envelopes cover all species; the per-history python rows over N are counted in the memory check); the fluence spectrum stays refused (rule
   `ion-nuclear-spectrum-unsupported`). Secondary protons and heavier Z = 1 secondaries are
   transported with electromagnetic physics only.
@@ -531,7 +530,7 @@ enforce it). The ion stopping models are electromagnetic; nuclear interactions o
 tissue, 1-250 MeV) on top of the unchanged electromagnetic step. The EM random streams do not depend
 on `nuclear` (purpose 2 is separate, decision 0041 section 4), so on/off pairs with one seed share
 their EM history. Warp backends with `nuclear=True` raise `UnsupportedCombinationError` until V3-005B for proton sources. Ion sources (alpha, carbon12, oxygen16) with `nuclear=True` run on `warp-cpu` float64 with pencil sources and `cpu_workers = 1` (decision 0047, CAP-B1 flip, dated 2026-12-16): `ionmc.transport.run.run_range` routes them to `ionmc.transport.warp_ion_nuclear.run_public_range`, the event-boundary hybrid of the plan B1 design (transport code byte-identical to the qualified tree 8a9570d1); `warp-cuda`, float32, beamlets and influence matrices stay refused before transport. Not a clinical claim.
-Nuclear interactions apply to primary protons only (decision 0041, approximation 6).
+In the proton model, nuclear interactions apply to primary protons only (decision 0041, approximation 6); the ion model of decision 0047 is described under "Nuclear interactions" in the capability list above.
 
 * **Thinning.** A primary draws `n_lambda = -ln u` at birth. `select_step_nuclear` adds the limit
   `n_lambda / (rho Sigma_hat(E0))` as step-limit reason 4 (geometry wins ties); after the EM step

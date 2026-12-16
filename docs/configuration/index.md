@@ -404,6 +404,6 @@ capability matrix; what a configuration outside it does is described in the [wor
 
 ### Diagnostic nuclear controls (V3-009 S7a)
 
-`physics.nuclear_control` (default `none`) names one diagnostic-only perturbation of the ion + nuclear model for the negative-control rows of the V3-009 validation plan: `sigma_r_x1p10`, `fragments_local`, `zero_widths` or `partial_zpm1_x1p5` (rules in `ionmc.nuclear_controls`). It is never a default, is refused unless the run is an ion (Z >= 2) + nuclear run on the python backend, and is recorded in `effective.nuclear.nuclear_control`.
+`physics.nuclear_control` (default `none`) names one diagnostic-only perturbation of the ion + nuclear model for the negative-control rows of the V3-009 validation plan: `sigma_r_x1p10`, `fragments_local`, `zero_widths` or `partial_zpm1_x1p5` (rules in `ionmc.nuclear_controls`). It is never a default, is refused unless the run is an ion (Z >= 2) + nuclear run on the python backend or the qualified `warp-cpu` float64 ion path, and is recorded in `effective.nuclear.nuclear_control`.
 
 Not a clinical claim.
