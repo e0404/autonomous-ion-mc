@@ -3,9 +3,11 @@
 ``PhysicsOptions.nuclear_control`` names ONE diagnostic perturbation of the frozen model, used by
 the negative-control rows of the V3-009 validation plan (a control must FAIL the row it targets, or
 the row is not discriminating).  The default is ``"none"``; a control is refused unless it is named
-and unless the run is an ion (Z >= 2) + nuclear run on the python backend.  The controls are
+and unless the run is an ion (Z >= 2) + nuclear run on the python backend or the qualified
+warp-cpu float64 ion path (CAP-B1 flip; both backends apply the same controls).  The controls are
 applied at setup time to the loaded table / kinematics (this module) or in the product loop
-(``fragments_local``, ``ionmc.transport.reference``); ``ionmc.nuclear.*`` is untouched.
+(``fragments_local``: ``ionmc.transport.ion_event_host``, the event code shared by the python
+reference and the Warp runner); ``ionmc.nuclear.*`` is untouched.
 
 ========================  =====================================================================
 ``none``                  the frozen model (default)

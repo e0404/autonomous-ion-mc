@@ -329,3 +329,26 @@ def test_cap_b1_run_range_routes_to_public_entry() -> None:
     assert WN.run_qualification is not WN.run_public_range
     with pytest.raises(UnsupportedCombinationError, match="warp-cpu"):
         WN.run_public_range(type("E", (), {"backend": "python"})(), 0, 1)
+
+
+# -- fix 3 (REVIEW-2b4dc329): the public API docstrings state the backend contract -----------------
+def test_cap_b1_api_docstrings_name_the_ion_nuclear_backends() -> None:
+    """``help(PhysicsOptions)`` and the controls module agree with the contract: an ion + nuclear
+    run is accepted on python and warp-cpu (derived), a proton + nuclear run on python only."""
+    import ionmc.nuclear_controls as NC
+    from ionmc import contract
+    from ionmc.config import ION_PROJECTILES, PROTON, PhysicsOptions
+
+    ion_ok = [b for b in ("python", "warp-cpu", "warp-cuda")
+              if contract.run_combination_status(b, "float64", True, False, False, 1,
+                                                 ION_PROJECTILES[0])[0] == contract.OK]  # fmt: skip
+    proton_ok = [b for b in ("python", "warp-cpu", "warp-cuda")
+                 if contract.run_combination_status(b, "float64", True, False, False, 1,
+                                                    PROTON)[0] == contract.OK]  # fmt: skip
+    assert ion_ok == ["python", "warp-cpu"] and proton_ok == ["python"]
+    doc = PhysicsOptions.__doc__ or ""
+    assert "warp-cpu float64" in doc and "proton" in doc and "python backend only" in doc
+    assert "python backend or the qualified warp-cpu" in doc  # nuclear_control
+    mdoc = NC.__doc__ or ""
+    assert "python backend or the qualified" in mdoc and "warp-cpu float64 ion path" in mdoc
+    assert "ion_event_host" in mdoc  # fragments_local lives in the shared event code

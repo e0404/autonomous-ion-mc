@@ -169,8 +169,10 @@ U01_MAPPING = {
 class PhysicsOptions:
     """Physics switches and numerical parameters.
 
-    ``nuclear`` has no default (the caller must state it). ``True`` (decision 0041; python
-    backend, proton source only) additionally needs ``nuclear_table_id`` (the derived nuclear
+    ``nuclear`` has no default (the caller must state it). ``True`` (decision 0041 for a proton
+    source: python backend only; decision 0047 for an ion source: python or, since the CAP-B1
+    flip, warp-cpu float64 with a pencil source and one process) additionally needs
+    ``nuclear_table_id`` (the derived nuclear
     table, loaded and verified by ``validate()``) and uses ``e_cut_deuteron_mev`` (the deuteron
     cutoff, an engineering default of 4 MeV = twice the 2 MeV total-energy Bethe table floor).
     For an ion source (z >= 2) the cutoff is ``e_cut_ion_mev_per_u`` x A (default 2 MeV/u,
@@ -188,7 +190,8 @@ class PhysicsOptions:
     ``nuclear_control`` (default ``"none"``; V3-009 S7a) names one DIAGNOSTIC-ONLY perturbation of
     the
     ion + nuclear model for the negative-control rows (``ionmc.nuclear_controls``); refused unless
-    the run is an ion (Z >= 2) + nuclear run on the python backend, recorded in
+    the run is an ion (Z >= 2) + nuclear run on the python backend or the qualified warp-cpu
+    float64 ion path (the Warp runner applies the same controls), recorded in
     ``effective.nuclear.nuclear_control`` and never a default.
     ``truncated_hinge_diagnostic`` (default off, a diagnostic for the T14 negative control, not a
     physics model) is "truncate-first": the planned step ends at the first
