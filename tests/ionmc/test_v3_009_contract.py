@@ -86,11 +86,23 @@ def test_cap4_stopping_model_v2_required_and_python_only() -> None:
         )
         with pytest.raises((UnsupportedCombinationError, ValueError)):
             cfg.validate(bad)
+    # [2026-12-16, CAP-B1 flip] history: warp-cpu float32 was refused with a message naming the
+    # python backend (match="python"); now the rule is ion-nuclear-float64-only, warp-cuda is
+    # refused with ion-nuclear-warp-cpu-only and warp-cpu float64 passes validate
     warp = dataclasses.replace(
         base, run=dataclasses.replace(base.run, backend="warp-cpu", precision="float32")
     )
-    with pytest.raises(UnsupportedCombinationError, match="python"):
+    with pytest.raises(UnsupportedCombinationError, match="ion-nuclear-float64-only"):
         cfg.validate(warp)
+    cuda = dataclasses.replace(
+        base, run=dataclasses.replace(base.run, backend="warp-cuda", precision="float64")
+    )
+    with pytest.raises(UnsupportedCombinationError, match="ion-nuclear-warp-cpu-only"):
+        cfg.validate(cuda)
+    wcpu = dataclasses.replace(
+        base, run=dataclasses.replace(base.run, backend="warp-cpu", precision="float64")
+    )
+    assert cfg.validate(wcpu).backend == "warp-cpu"
 
 
 def test_cap5_materials() -> None:
@@ -166,9 +178,16 @@ def test_cap1_full_matrix_declared_equals_enforced() -> None:
     # modes stay refused ("ion-nuclear-let-lookup-pending")
     # [2026-12-02, V3-009 S6b] pencil let and let-lookup cells are OK on python; "full" (it
     # contains fluence_spectrum) stays refused ("ion-nuclear-spectrum-unsupported")
+    # [2026-12-16, CAP-B1 flip] history: until the flip every OK ion + nuclear cell was python
+    # (`o.backend == "python"`); now a warp-cpu float64 PENCIL cell without influence is OK as
+    # well (tests/ionmc/data/cap_b1_history/pre-flip-2026-12-16.json keeps the old sweep)
     assert ok and all(
-        o.backend == "python" and o.tallies in ("none", "dose", "let", "let-lookup") for o in ok
+        o.backend in ("python", "warp-cpu") and o.tallies in ("none", "dose", "let", "let-lookup")
+        for o in ok
     )
+    wc = [o for o in ok if o.backend == "warp-cpu"]
+    assert wc and all(o.precision == "float64" and o.source == "pencil" and not o.influence
+                      for o in wc)  # fmt: skip
     # [2026-12-02, V3-009 S6b] the expectation is derived: a LET/lookup pencil cell is OK or hits
     # the LS/LS2/FE quantum floor (rule "let-quantum-floor", the function validate uses)
     ll = [o for o in nuc if o.source == "pencil" and o.tallies in ("let", "let-lookup")
@@ -189,7 +208,15 @@ def test_cap1_full_matrix_declared_equals_enforced() -> None:
     assert {o.backend for o in nuc} == set(cfg.BACKENDS) and "warp-cuda" in cfg.BACKENDS
     assert {o.trace for o in nuc} == {False, True}
     assert {o.model for o in nuc} >= {"bethe-ionmc-v1+ls-eff", "bethe-ionmc-v1+ls-bare_mixed"}
-    assert all(o.declared == contract.UNSUPPORTED for o in nuc if o.backend != "python")
+    # [2026-12-16, CAP-B1 flip] history: `o.backend != "python"` cells were all UNSUPPORTED;
+    # now only warp-cuda, warp-cpu float32, beamlets on warp and workers > 1 stay refused
+    assert all(o.declared == contract.UNSUPPORTED for o in nuc if o.backend == "warp-cuda")
+    not_qualified = [o for o in nuc if o.backend == "warp-cpu"
+                     and (o.precision != "float64" or o.source != "pencil")]  # fmt: skip
+    assert not_qualified and all(o.declared == contract.UNSUPPORTED for o in not_qualified)
+    cuda_rules = {o.rule for o in nuc if o.backend == "warp-cuda" and o.model not in W_LS
+                  and o.domain_class in ("inside", "upper-edge")}  # fmt: skip
+    assert "ion-nuclear-warp-cpu-only" in cuda_rules
     assert all(
         o.declared == contract.UNSUPPORTED for o in nuc if o.model in W_LS
     )  # both LS variants

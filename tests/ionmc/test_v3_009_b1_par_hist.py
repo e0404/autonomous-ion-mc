@@ -349,6 +349,7 @@ def test_run_qualification_never_persists(tmp_path: Path, monkeypatch: pytest.Mo
         part = WN.run_qualification(eff, 0, 4)
         part_ref = ref._Reference(eff).run_range(0, 4)
     assert part.meta["backend_qualification"] == "b1-unqualified"
+    assert WN.run_qualification is not WN.run_public_range
     # CAP-B1 (ii): the same runner result structure as ``_Reference.run_range``. The ion model of
     # decision 0047 runs with ``eff.nuclear`` None, so the reference attaches NO
     # ``nuclear_diagnostics`` block for ion + nuclear runs (reference.py: only ``if self.nuc is not
@@ -377,23 +378,54 @@ def test_runner_refusals() -> None:
             WN.IonNuclearWarpRunner(dataclasses.replace(eff, ion_nuclear=None))
 
 
-def test_cap_b1_public_contract_unchanged() -> None:
+PRE_FLIP_WARP_BACKENDS_2026_12_16 = "not before V3-005B (rejected before transport)"
+POST_FLIP_WARP_BACKENDS = (
+    "warp-cpu float64 only, ion model of decision 0047, qualified by the plan A-8 B1 rows at "
+    "0fe30eb8145ef931e2ab8ae6c0db0e5273204c54; warp-cuda rejected before transport"
+)
+
+
+def test_cap_b1_pre_flip_contract_history() -> None:
+    """The pre-flip contract (2026-12-16, commit 0fe30eb) lives in the dated history fixture; the
+    live contract now accepts warp-cpu float64 ion + nuclear and refuses the other three cells."""
+    import json
+
     import ionmc
 
+    hist = Path(__file__).resolve().parent / "data" / "cap_b1_history" / "pre-flip-2026-12-16.json"
+    h = json.loads(hist.read_text())
+    assert h["nuclear_section"]["warp_backends"] == PRE_FLIP_WARP_BACKENDS_2026_12_16
+    assert ionmc.capabilities(nuclear=True)["nuclear"]["warp_backends"] != (
+        PRE_FLIP_WARP_BACKENDS_2026_12_16
+    )
     world = W.get_world()
     with pytest.MonkeyPatch.context() as mp:
         eff = _p2(world, mp)
         base = eff.requested
-        for backend, precision in (
-            ("warp-cpu", "float64"),
-            ("warp-cpu", "float32"),
-            ("warp-cuda", "float64"),
-            ("warp-cuda", "float32"),
+        for backend, precision, accepted in (
+            ("warp-cpu", "float64", True),
+            ("warp-cpu", "float32", False),
+            ("warp-cuda", "float64", False),
+            ("warp-cuda", "float32", False),
         ):
             run = dataclasses.replace(base.run, backend=backend, precision=precision)
-            with pytest.raises(UnsupportedCombinationError):
-                cfg.validate(dataclasses.replace(base, run=run))
-    assert (
-        ionmc.capabilities(nuclear=True)["nuclear"]["warp_backends"]
-        == "not before V3-005B (rejected before transport)"
-    )
+            c = dataclasses.replace(base, run=run)
+            if accepted:
+                cfg.validate(c)
+            else:
+                with pytest.raises(UnsupportedCombinationError):
+                    cfg.validate(c)
+
+
+def test_cap_b1_post_flip_contract() -> None:
+    import ionmc
+
+    nuc = ionmc.capabilities(nuclear=True)["nuclear"]
+    assert nuc["warp_backends"] == POST_FLIP_WARP_BACKENDS
+    assert WN.QUALIFICATION_EVIDENCE_SHA in nuc["warp_backends"]
+    assert len(WN.QUALIFICATION_EVIDENCE_SHA) == 40
+    assert nuc["backends"] == ["python", "warp-cpu"]
+    assert nuc["backends_by_source"]["proton"] == ["python"]
+    ions = [k for k in nuc["backends_by_source"] if k != "proton"]
+    assert ions and all(nuc["backends_by_source"][k] == ["python", "warp-cpu"] for k in ions)
+    assert nuc["ion"]["backend_qualification"] == WN.BACKEND_QUALIFICATION

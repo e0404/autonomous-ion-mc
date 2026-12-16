@@ -1299,18 +1299,41 @@ def _ion_nuclear_setup_checks(
     config: SimulationConfig, geometry: VoxelGeometry, purpose: str = "run"
 ) -> Any:
     """Fail-closed support matrix of an ion + nuclear run (decision 0047 section 14): backend
-    python, stopping model ``bethe-ionmc-v3`` (default id or explicit; an explicit v2 is refused),
+    python, or warp-cpu float64 pencil single-process (CAP-B1), stopping model
+    ``bethe-ionmc-v3`` (default id or explicit; an explicit v2 is refused),
     a tabulated projectile, every material element in the table, no scoring channels and no
     influence yet (S4).  The energy windows are the unchanged V3-008 windows (``validate``).
     Returns the loaded table."""
     from ionmc.nuclear.ion_tables import NuclearIonTable
 
     src, ph, run = config.source, config.physics, config.run
-    if run.backend != "python":
+    name = src.projectile.name
+    if run.backend == "warp-cuda":  # [2026-12-16, CAP-B1 flip]
         raise fail(
-            f"nuclear=True for the ion source {src.projectile.name!r} requires backend 'python' "
-            f"(got {run.backend!r}): the Warp ion nuclear kernels are not implemented"
+            f"nuclear=True for the ion source {name!r} requires backend 'python' or 'warp-cpu' "
+            "(rule ion-nuclear-warp-cpu-only): warp-cuda is rejected before transport (CAP-B1)"
         )
+    if run.backend == "warp-cpu":  # the qualified B1 configuration only, mirrored from the runner
+        if run.precision != "float64":
+            raise fail(
+                f"nuclear=True for the ion source {name!r} on warp-cpu requires precision "
+                f"'float64' (got {run.precision!r}; rule ion-nuclear-float64-only)"
+            )
+        if run.cpu_workers > 1:
+            raise fail(
+                f"nuclear=True for the ion source {name!r} on warp-cpu runs single-process "
+                f"(cpu_workers={run.cpu_workers}; rule ion-nuclear-warp-single-process)"
+            )
+        if isinstance(src, BeamletSet):
+            raise fail(
+                f"nuclear=True for the ion source {name!r} on warp-cpu supports a pencil source "
+                "only, not a BeamletSet (rule ion-nuclear-warp-pencil-only)"
+            )
+        if ph.truncated_hinge_diagnostic:  # the runner refuses it; the python backend accepts it
+            raise fail(
+                f"truncated_hinge_diagnostic is not supported for the ion source {name!r} + "
+                "nuclear on warp-cpu (CAP-B1 qualified configuration; backend 'python' only)"
+            )
     sealed = purpose == "verify-sealed"  # the frozen campaign-1 pair only (checked in validate)
     if ph.selection.requested_id != (BETHE_V2_ID if sealed else BETHE_V3_ID):
         why = (
@@ -1923,7 +1946,7 @@ def validate(config: SimulationConfig, *, purpose: str = "run") -> EffectiveConf
     if ph.nuclear_control != "none" and not (ph.nuclear and is_ion):
         raise fail(
             f"nuclear_control={ph.nuclear_control!r} is a diagnostic of an ion (Z >= 2) + nuclear "
-            "run (nuclear=True, python backend); it is refused otherwise"
+            "run (nuclear=True, python or warp-cpu); it is refused otherwise"
         )
     if ph.nuclear and is_ion:  # ion + nuclear (V3-009, decision 0047 section 14)
         ion_table = _ion_nuclear_setup_checks(config, geometry, purpose)

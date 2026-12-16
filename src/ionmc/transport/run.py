@@ -79,6 +79,10 @@ def run_range(
         from ionmc.transport.reference import run_reference_range
 
         return run_reference_range(eff, h0, h1)
+    if eff.ion_nuclear is not None:  # [CAP-B1 flip] warp-cpu float64 ion + nuclear (decision 0047)
+        from ionmc.transport.warp_ion_nuclear import run_public_range
+
+        return run_public_range(eff, h0, h1, cache)
     from ionmc.transport.warp_driver import device_for_backend, run_warp_range
 
     return run_warp_range(eff, h0, h1, device_for_backend(eff.backend), cache)

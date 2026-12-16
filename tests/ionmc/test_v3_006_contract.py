@@ -259,7 +259,10 @@ def test_cap1a_nuclear_cells_on_the_synthetic_boundary(monkeypatch: pytest.Monke
     assert _bad(out) == []
     assert not [o for o in out if o.verdict == "not-evaluated"]
     ok = [o for o in out if o.declared == contract.OK]
-    assert ok and all(o.actual == contract.OK and o.backend == "python" for o in ok)
+    # python for every species; warp-cpu float64 for an ion only [2026-12-16, CAP-B1 flip]
+    assert ok and all(o.actual == contract.OK for o in ok)
+    assert all(o.backend == "python" or (o.species != "proton" and o.backend == "warp-cpu"
+                                         and o.precision == "float64") for o in ok)  # fmt: skip
     refused = {(o.species == "proton", o.backend) for o in out if o.actual == contract.UNSUPPORTED}
     assert (True, "warp-cpu") in refused and (False, "python") in refused  # ion + backend rules
 

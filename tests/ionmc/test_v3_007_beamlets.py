@@ -1163,6 +1163,10 @@ ALLOWLIST: dict[Event, tuple[str, int]] = {
     ("config.py", "validate", "<root>:config.source"): (ENV, 2),  # V3-009 S3b: +1 projectile read
     # V3-009 S3b (ion + nuclear setup): the projectile species only (common to every beamlet; the
     # source energy enters through the envelope helper ``_source_e_hi``, never read per beamlet)
+    ("config.py", "_ion_nuclear_setup_checks", "<alias-passed>"): (
+        S1,
+        1,
+    ),  # [CAP-B1 flip] isinstance refusal
     ("config.py", "_ion_nuclear_setup_checks", "<bare>"): (ENV, 1),
     ("config.py", "_ion_nuclear_setup_checks", "<root>:config.source"): (ENV, 1),
     ("config.py", "_ion_nuclear_setup_checks", _PROJ): (ENV, 5),
@@ -1391,7 +1395,8 @@ def test_beam2_inventory_size_is_pinned() -> None:
     #  reader of the device module, shared by the mapping domain and the identity key]
     # [2026-12-15, V3-009 B1 phase 3A: build_ion_ctl (7 keys) + build_ion_chan_ext (2 keys),
     #  +9 occurrences]
-    assert got == (260, 410)
+    # [2026-12-16, CAP-B1 flip: _ion_nuclear_setup_checks isinstance refusal, +1 key, +1 occ.]
+    assert got == (261, 411)
 
 
 def test_beam2_a_duplicate_occurrence_in_the_repository_fails_naming_the_scope() -> None:

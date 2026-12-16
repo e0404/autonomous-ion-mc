@@ -238,7 +238,7 @@ engine's stepped `T_dM` up to 1 mm; the worst U5 deviation is 1.5e-3.
   constants and widths, the interpolation estimate and the table coverage (overall and per
   material).
 * **Not included in this electromagnetic model.** Nuclear interactions, fragmentation and secondary ions are the
-  separate ion + nuclear model of V3-009 (python backend, `nuclear=True`, decision 0047), which this page does not
+  separate ion + nuclear model of V3-009 (python backend or `warp-cpu` float64, `nuclear=True`, decision 0047), which this page does not
   describe. No validation statement is made here beyond the CI rows of the test suite
   (`tests/ionmc/test_v3_008_rows_ci.py`).
 

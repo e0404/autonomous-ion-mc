@@ -203,7 +203,7 @@ before any transport (`ionmc check` shows it without a run). The refusals are th
 `[[lookups]]` (`tallies and lookups are not supported with influence (beamlet channels)`), influence with a
 diagnostic, `influence.group_size` outside `[1, J]`, a pencil source with `[influence]`
 (`influence requires a BeamletSet source ...`), influence with `cpu_workers > 1`, a beamlet
-set with `nuclear = true` on a Warp backend (until V3-005B), more than 4 096 beamlets and an allocation that does not
+set with `nuclear = true` on a Warp backend (until V3-005B; the exception is an ion pencil source on `warp-cpu` float64, decision 0047), more than 4 096 beamlets and an allocation that does not
 fit `run.memory_budget_bytes` even at G = 1. A backend that is not available is exit 5 as before.
 
 Not a clinical claim.

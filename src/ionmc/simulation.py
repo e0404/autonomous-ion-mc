@@ -524,9 +524,12 @@ def _ion_nuclear_capabilities() -> dict[str, Any]:
     from ionmc.physics.stopping_models import BETHE_V3_ID
     from ionmc.transport.ion_path_terms import PATH_TERMS_RULE, generation_cap
     from ionmc.transport.run import CONS5_BOUNDS, CONS5_EXACT_ZERO
+    from ionmc.transport.warp_ion_nuclear import BACKEND_QUALIFICATION
 
     return {
         "sources": [p.name for p in ION_PROJECTILES],
+        "backends": _nuclear_backends(ION_PROJECTILES[0]),
+        "backend_qualification": BACKEND_QUALIFICATION,
         "table_family": "nuclear-ion",
         "table": "derived nuclear-ion table by id (NuclearIonTable: loaded, re-hashed, "
         "source pins and qualification checked)",
@@ -551,6 +554,17 @@ def _ion_nuclear_capabilities() -> dict[str, Any]:
     }
 
 
+def _nuclear_backends(species: Any) -> list[str]:
+    """The backends the contract accepts for ``species`` with nuclear=True (float64, pencil
+    source, one process, no tallies or trace), derived from ``contract.run_combination_status``."""
+    return [
+        b
+        for b in _cfg_module.BACKENDS
+        if contract.run_combination_status(b, "float64", True, False, False, 1, species)[0]
+        == contract.OK
+    ]
+
+
 def _nuclear_capabilities() -> dict[str, Any]:
     """The ``nuclear`` section of the capability report (only with ``nuclear=True``)."""
     pairs = sorted(producible(PROTON, nuclear=True))
@@ -558,12 +572,19 @@ def _nuclear_capabilities() -> dict[str, Any]:
         proj.name: sorted(n for n, g in producible(proj, nuclear=True) if g == "secondary")
         for proj in (PROTON, *ION_PROJECTILES)
     }  # [2026-12-01, V3-009 S6a fix 2] source-aware: the fragments of an ion source included
+    from ionmc.transport.warp_ion_nuclear import QUALIFICATION_EVIDENCE_SHA
+
+    by_src = {p.name: _nuclear_backends(p) for p in (PROTON, *ION_PROJECTILES)}
     return {
-        "backends": ["python"],
-        "warp_backends": "not before V3-005B (rejected before transport)",
+        "backends": [b for b in _cfg_module.BACKENDS if any(b in v for v in by_src.values())],
+        "warp_backends": "warp-cpu float64 only, ion model of decision 0047, qualified by the "
+        "plan A-8 B1 rows at "
+        + QUALIFICATION_EVIDENCE_SHA
+        + "; warp-cuda rejected before transport",
+        "backends_by_source": by_src,
         "source": "proton (E0 + 6 sigma_E <= 250 MeV) and, for ions, the ion + nuclear model "
-        "(python, bethe-ionmc-v3, decision 0047); 'producible' and 'secondaries' are the proton "
-        "scope, 'secondaries_by_source' the matrix of every source",
+        "(python or warp-cpu float64, bethe-ionmc-v3, decision 0047); 'producible' and "
+        "'secondaries' are the proton scope, 'secondaries_by_source' the matrix of every source",
         "stopping": "analytic Bethe (deuteron table needed); 'nist-star' is rejected",
         "table": "derived nuclear-proton table by id (loaded, re-hashed, source pins checked)",
         "elements": "every element of every material needs an evaluated or surrogate entry",
@@ -574,7 +595,9 @@ def _nuclear_capabilities() -> dict[str, Any]:
         "deuteron_cutoff_mev_default": E_CUT_DEUTERON_DEFAULT_MEV,
         "max_particles_per_history": MAX_PARTICLES,
         "capacity": "B_L and the E bound follow decision 0041 section 5 (amended 2026-10-08)",
-        "scope_of_the_fields_above": "proton source only (decision 0041); ion sources: see 'ion'",
+        "scope_of_the_fields_above": "proton source only (decision 0041), except 'backends', "
+        "'warp_backends' and 'backends_by_source', which cover every source; ion sources: see "
+        "'ion'",
         "ion": _ion_nuclear_capabilities(),
     }
 

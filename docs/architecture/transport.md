@@ -98,7 +98,7 @@ densities in g/cm3, doses in Gy per primary). All grids use `origin_mm` = corner
 * `PhysicsOptions(nuclear, stopping, straggling=True, multiple_scattering=True,
   e_cut_mev=2.0, max_step_mm=1.0, max_energy_loss_fraction=0.02, range_alpha=0.2,
   range_rho_f_mm=0.1, short_step_fraction=1e-2, truncated_hinge_diagnostic=False, ...)`: `nuclear` and `stopping` have no default
-  (`nuclear=True` is accepted on the python backend only, with a built nuclear table, a proton Bethe-source water or tissue geometry and E0 + 6 sigma_E <= 250 MeV; see "Nuclear interactions"). Model names are
+  (`nuclear=True` for a proton source is accepted on the python backend only, with a built nuclear table, a proton Bethe-source water or tissue geometry and E0 + 6 sigma_E <= 250 MeV; see "Nuclear interactions"). Model names are
   `straggling_model="bohr_gamma_v1"` (the older `"bohr_gauss_clamped_gamma_v1"` is selectable), `mcs_model="differential_moliere"`, `delta_electrons="local"`;
   any other string is rejected.
 * `RunOptions(backend, precision, seed, n_histories, n_batches=20, cpu_workers=1,
@@ -261,7 +261,7 @@ Each rule raises before any transport and nothing is clamped or substituted (tes
 
 * the projectile is neither exactly the canonical proton nor one of the ions alpha, carbon12,
   oxygen16 (all fields; projectile fields are validated when a `Projectile` is built; deuteron,
-  triton and He-3 fail closed); an ion source with `nuclear=True` outside the ion + nuclear model (python backend, registered model `bethe-ionmc-v3` (decision 0047, A-7; an explicit `bethe-ionmc-v2` is refused); pencil edep, dose, fluence, LET (`let_t`, `let_d`, `let_d_eps`) and lookup tallies are accepted (S6a/S6b); the fluence spectrum stays refused, rule `ion-nuclear-spectrum-unsupported`), with `e_cut_mev` other than its
+  triton and He-3 fail closed); an ion source with `nuclear=True` outside the ion + nuclear model (python backend, or `warp-cpu` float64 pencil sources only; registered model `bethe-ionmc-v3` (decision 0047, A-7; an explicit `bethe-ionmc-v2` is refused); pencil edep, dose, fluence, LET (`let_t`, `let_d`, `let_d_eps`) and lookup tallies are accepted (S6a/S6b); the fluence spectrum stays refused, rule `ion-nuclear-spectrum-unsupported`), with `e_cut_mev` other than its
   default, or with an energy outside its domain (see "Ion sources"); a stopping source that returns a table for another projectile or
   material than requested (the complete `Material` definition must be identical: composition,
   density, I and density-effect parameters); `nuclear=True` on a Warp backend; unknown model names;
@@ -530,7 +530,7 @@ enforce it). The ion stopping models are electromagnetic; nuclear interactions o
 `PhysicsOptions(nuclear=True, nuclear_table_id=ID)` adds proton non-elastic interactions (water, soft
 tissue, 1-250 MeV) on top of the unchanged electromagnetic step. The EM random streams do not depend
 on `nuclear` (purpose 2 is separate, decision 0041 section 4), so on/off pairs with one seed share
-their EM history. Warp backends with `nuclear=True` raise `UnsupportedCombinationError` until V3-005B.
+their EM history. Warp backends with `nuclear=True` raise `UnsupportedCombinationError` until V3-005B for proton sources. Ion sources (alpha, carbon12, oxygen16) with `nuclear=True` run on `warp-cpu` float64 with pencil sources and `cpu_workers = 1` (decision 0047, CAP-B1 flip, dated 2026-12-16): `ionmc.transport.run.run_range` routes them to `ionmc.transport.warp_ion_nuclear.run_public_range`, the event-boundary hybrid of the plan B1 design (transport code byte-identical to the qualified tree 8a9570d1); `warp-cuda`, float32, beamlets and influence matrices stay refused before transport. Not a clinical claim.
 Nuclear interactions apply to primary protons only (decision 0041, approximation 6).
 
 * **Thinning.** A primary draws `n_lambda = -ln u` at birth. `select_step_nuclear` adds the limit

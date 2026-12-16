@@ -12,7 +12,7 @@ Python reference backend and the Warp CPU and CUDA backends. `ionmc.capabilities
 supported species with their energy domains, cutoff rule, nuclear support, multiple-scattering
 mapping, Lindhard-Sorensen option default and producible tallies. Protons are the default
 example below; ion sources (z >= 2) use the same API (`PencilBeamSource(ALPHA, ...)`), electromagnetic
-interactions by default; `nuclear=True` for an ion source is the python-backend ion + nuclear model (fragments and
+interactions by default; `nuclear=True` for an ion source is the ion + nuclear model on the python backend or on `warp-cpu` float64 for pencil sources (CAP-B1 flip; fragments and
 secondary ions, schema 1.2).
 
 ## Installation
@@ -108,7 +108,7 @@ likewise report-only. In the LV tier `counters_summary()` (row CONS-5) bounds th
 `secondary_proton_above_250` is counted and reported with no frozen bound, and `mcs_table_bracket_miss` is outside
 CONS-5. `nuclear` has
 no default; `nuclear=True` is supported on the python backend for protons (decision 0041) and for ions
-(V3-009, decision 0047) and is refused on a Warp backend. See [transport engine](../architecture/transport.md) and
+(V3-009, decision 0047) and is refused on a Warp backend except for ion pencil sources on `warp-cpu` float64 (decision 0047, CAP-B1 flip; `warp-cuda`, float32 and proton nuclear on Warp stay refused). See [transport engine](../architecture/transport.md) and
 [EM transport](../physics/em-transport.md).
 
 ## Configuration files, results and the workflow

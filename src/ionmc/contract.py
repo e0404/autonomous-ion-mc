@@ -981,13 +981,22 @@ def run_combination_status(
 ) -> tuple[str, str]:  # fmt: skip
     """(status, rule) of a run combination at an in-domain energy: the predicates of ``validate``
     over backend x precision x {nuclear, tallies, trace, workers}; ``spectrum``: the tallies
-    include the fluence spectrum (refused for ion + nuclear, V3-009 S6b)."""
+    include the fluence spectrum (refused for ion + nuclear, V3-009 S6b).  Nuclear on a Warp
+    backend is supported only for an ion (Z >= 2) on warp-cpu, float64, single process
+    [2026-12-16, CAP-B1 flip]; a proton + nuclear run stays python only (decision 0041)."""
     if backend not in _cfg.BACKENDS or precision not in _cfg.PRECISIONS:
         return UNSUPPORTED, "unknown-backend-or-precision"
     if nuclear and species.z >= 2 and tallies and spectrum:  # [2026-12-02, V3-009 S6b]
         return UNSUPPORTED, "ion-nuclear-spectrum-unsupported"
-    if nuclear and backend != "python":
-        return UNSUPPORTED, "nuclear-python-only"
+    if nuclear and backend != "python":  # [2026-12-16, CAP-B1 flip]
+        if species.z < 2:  # decision 0041 proton-primary model: no Warp nuclear (V3-005B)
+            return UNSUPPORTED, "nuclear-python-only"
+        if backend != "warp-cpu":  # warp-cuda + ion nuclear: refused, never UNAVAILABLE
+            return UNSUPPORTED, "ion-nuclear-warp-cpu-only"
+        if precision != "float64":
+            return UNSUPPORTED, "ion-nuclear-float64-only"
+        if workers > 1:  # the qualified B1 configuration is single-process
+            return UNSUPPORTED, "ion-nuclear-warp-single-process"
     if backend == "python" and precision == "float32":
         return UNSUPPORTED, "python-float64-only"
     if backend == "warp-cuda" and workers > 1:
@@ -1009,7 +1018,8 @@ def beamlet_combination_status(
 ) -> tuple[str, str]:  # fmt: skip
     """(status, rule) of a ``BeamletSet`` run combination at an in-domain energy: the beamlet
     predicates of ``validate`` (plan section B.7) in front of those of a pencil run, which hold
-    unchanged for every beamlet (nuclear: python only, V3-005B for the Warp backends)."""
+    unchanged for every beamlet (nuclear: python only for a proton, V3-005B; for an ion the Warp
+    backends refuse a beamlet set, only pencil sources were qualified, CAP-B1)."""
     if workers > _cfg.BEAMLET_MAX_CPU_WORKERS:
         return UNSUPPORTED, "beamlet-single-process"
     if tallies:
@@ -1018,6 +1028,8 @@ def beamlet_combination_status(
         return UNSUPPORTED, "influence-diagnostics"
     if backend not in _cfg.BEAMLET_TRANSPORT_BACKENDS:  # TODO(V3-007 S3): remove with the switch
         return UNSUPPORTED, "beamlet-transport-not-available"
+    if nuclear and backend != "python" and species.z >= 2:  # [2026-12-16, CAP-B1 flip]
+        return UNSUPPORTED, "ion-nuclear-warp-pencil-only"
     return run_combination_status(backend, precision, nuclear, tallies, trace, workers, species)
 
 
@@ -1065,6 +1077,14 @@ def declared_capabilities() -> dict[str, Any]:
         status, rule = run_combination_status(b, p, n, t, tr, wk)
         combos.append({"backend": b, "precision": p, "nuclear": n, "tallies": t, "trace": tr,
                        "workers_above_one": wk > 1, "status": status, "rule": rule})  # fmt: skip
+    ion_combos = []  # [2026-12-16, CAP-B1 flip]: ion + nuclear (one predicate for every ion)
+    for b, p, t, tr, wk in itertools.product(
+        _cfg.BACKENDS, _cfg.PRECISIONS, (False, True), (False, True), (1, 2)
+    ):
+        status, rule = run_combination_status(b, p, True, t, tr, wk, _cfg.ION_PROJECTILES[0])
+        ion_combos.append({"backend": b, "precision": p, "nuclear": True, "tallies": t,
+                           "trace": tr, "workers_above_one": wk > 1, "status": status,
+                           "rule": rule})  # fmt: skip
     return {
         "species": [s.name for s in SPECIES],
         "source_window_by_model": models,
@@ -1077,6 +1097,7 @@ def declared_capabilities() -> dict[str, Any]:
             "e_cut_ion_mev_per_u_default": _cfg.E_CUT_ION_DEFAULT_MEV_PER_U,
         },
         "run_combinations": combos,
+        "ion_nuclear_run_combinations": ion_combos,
         "limits": {
             "max_cpu_workers": _cfg.MAX_CPU_WORKERS,
             "min_chunk_histories": _cfg.MIN_CHUNK_HISTORIES,

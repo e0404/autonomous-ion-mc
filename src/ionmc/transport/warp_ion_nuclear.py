@@ -4,6 +4,11 @@ CAP-B1: this module is an INTERNAL qualification entry only.  The public contrac
 ``warp-cpu`` + ion nuclear (``config.validate``); ``run_qualification`` is the only way in, it
 persists nothing and marks the partial ``backend_qualification = "b1-unqualified"``.
 
+[2026-12-16, CAP-B1 flip] The two sentences above describe ``run_qualification``, which stays the
+internal qualification entry.  The public contract now accepts ``warp-cpu`` float64 pencil-source
+ion + nuclear (``config.validate``); ``run_public_range`` is the public entry, called only by
+``transport.run.run_range``, and marks every partial with ``BACKEND_QUALIFICATION``.
+
 One round = one launch of ``ion_nuclear_transport`` over the active history rows (one thread per
 history, a per-history LIFO particle stack on the device).  The kernel returns at an accepted
 candidate (an EVENT exit), at a mapping error, or when the history is done.  The host then runs
@@ -451,4 +456,33 @@ def run_qualification(eff: Any, h0: int, n: int, *, device: str = "cpu") -> Part
     persistence wiring; nothing is written to disk."""
     part = IonNuclearWarpRunner(eff, device=device).run_range(h0, h0 + n)
     part.meta["backend_qualification"] = "b1-unqualified"
+    return part
+
+
+QUALIFICATION_EVIDENCE_SHA = "0fe30eb8145ef931e2ab8ae6c0db0e5273204c54"
+BACKEND_QUALIFICATION = (
+    "qualified: plan v3-009 A-8 B1 rows (PY-REF, PAR-FN, PAR-HIST, PERF at 8a9570d1; "
+    "PAR-STAT-B per A-9 at 36b0d632), evidence " + QUALIFICATION_EVIDENCE_SHA
+)
+_RUNNER_CACHE_KEY = "ion_nuclear_warp_runner"
+
+
+def run_public_range(
+    eff: Any, h0: int, h1: int, cache: dict[str, Any] | None = None
+) -> PartialTransport:
+    """The public warp-cpu float64 ion + nuclear entry (CAP-B1 flip): transport histories
+    ``[h0, h1)`` of ``eff`` and mark the partial with ``BACKEND_QUALIFICATION``.  Called by
+    ``transport.run.run_range`` only; the runner is reused across calls of one ``Simulation`` via
+    ``cache``."""
+    if eff.backend != "warp-cpu":
+        raise UnsupportedCombinationError(
+            f"run_public_range serves backend 'warp-cpu' only, not {eff.backend!r}"
+        )
+    runner = None if cache is None else cache.get(_RUNNER_CACHE_KEY)
+    if runner is None or runner.eff is not eff:
+        runner = IonNuclearWarpRunner(eff, device="cpu")
+        if cache is not None:
+            cache[_RUNNER_CACHE_KEY] = runner
+    part = runner.run_range(h0, h1)
+    part.meta["backend_qualification"] = BACKEND_QUALIFICATION
     return part

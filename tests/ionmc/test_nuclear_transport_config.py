@@ -373,7 +373,11 @@ def test_nuclear_effective_config_and_capabilities(make_config: MakeConfig, tid:
     assert "nuclear" not in off and "e_cut_deuteron_mev" not in off["physics"]
     # capability report: nuclear section only on request; the default report is the pre-V3-005A one
     cap = ionmc.capabilities(nuclear=True)
-    assert cap["nuclear"]["backends"] == ["python"] and "nuclear" not in ionmc.capabilities()
+    # [2026-12-16, CAP-B1 flip] history: `["python"]` until the flip; warp-cpu float64 ion +
+    # nuclear is supported now (the proton model stays python only: backends_by_source)
+    assert cap["nuclear"]["backends"] == ["python", "warp-cpu"]
+    assert cap["nuclear"]["backends_by_source"]["proton"] == ["python"]
+    assert "nuclear" not in ionmc.capabilities()
     assert cap["nuclear"]["deuteron_cutoff_mev_default"] == cfg.physics.e_cut_deuteron_mev
     assert cap["nuclear"]["max_particles_per_history"] == MAX_PARTICLES
     base = ionmc.capabilities()
@@ -448,7 +452,10 @@ def test_nuclear_effective_config_and_capabilities(make_config: MakeConfig, tid:
 # the old pin was already stale relative to d4d68a7 (digest 145dbd5f): this test only runs with
 # the cache and was not in the LV reruns since S3b]
 # [2026-12-08, V3-009 A-7(i): the ion + nuclear block names bethe-ionmc-v3; d3f1e447 -> d4e4b0c8]
-CAPABILITIES_SHA256 = "d4e4b0c8a90e5fbb103681f43a3af02f510bba3936991ddc1e7f9e710931ed72"
+# [2026-12-16, CAP-B1 flip: d4e4b0c8 -> 1cfdb2be; the only change of the nuclear=False report is
+# the new derived declared["ion_nuclear_run_combinations"] (verified: the digest without that
+# key is the old one d4e4b0c8a90e5fbb103681f43a3af02f510bba3936991ddc1e7f9e710931ed72)]
+CAPABILITIES_SHA256 = "1cfdb2be289305a70ae2be58ec60eb048fd032ab675c4f8e2f2204ca52d2c4d3"
 
 
 def test_capacity_bounds_follow_decision_0041_section_5(
