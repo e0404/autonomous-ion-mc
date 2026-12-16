@@ -12,6 +12,7 @@ Whether "unverified" is tolerated (bootstrap) is the caller's decision; see
 infrastructure/validation/local_validation.py.
 """
 
+import hashlib
 import json
 import re
 import sys
@@ -102,3 +103,55 @@ def verify_run_record(
                 f"expected {want!r}"
             )
     return status, reason
+
+
+ARCHIVE_INVENTORY_SCHEMA = "ionmc-host-archive-inventory-1"
+
+
+def archive_digest(entries: dict[str, str | None]) -> str:
+    """Digest of a task's host-run archive inventory (V3-INFRA-009).
+
+    ``entries`` maps run id -> sha256 hex of its record.json bytes, or None for
+    an incomplete run (no record.json). The digest is the sha256 hex of the UTF-8
+    concatenation, in sorted run-id order, of ``f"{run_id}\\x00{sha256 or ''}\\n"``
+    (identical to infrastructure/host_runner/host_runner.archive_digest).
+    """
+    lines = [f"{run_id}\x00{entries[run_id] or ''}\n" for run_id in sorted(entries)]
+    return hashlib.sha256("".join(lines).encode("utf-8")).hexdigest()
+
+
+def check_archive_inventory(
+    record: dict, entries: dict[str, str | None]
+) -> tuple[bool, str]:
+    """Check a signed run record's ``archive_inventory`` block against ``entries``.
+
+    ``entries`` is built by the consumer: run id -> sha256 of the materialized
+    record bytes for every listed complete run, plus each of the block's
+    ``incomplete_run_ids`` mapped to None. Returns (True, "ok") or
+    (False, reason naming the first mismatch). The record's attestation must be
+    verified separately (verify_run_record); the block is covered by it.
+    """
+    block = record.get("archive_inventory")
+    if not isinstance(block, dict):
+        return False, "record has no archive_inventory block"
+    if block.get("schema") != ARCHIVE_INVENTORY_SCHEMA:
+        return False, f"archive_inventory schema is {block.get('schema')!r}"
+    if block.get("total_runs") != len(entries):
+        return False, (
+            f"total_runs is {block.get('total_runs')!r}, expected {len(entries)}"
+        )
+    complete = sum(1 for digest in entries.values() if digest is not None)
+    if block.get("complete_runs") != complete:
+        return False, (
+            f"complete_runs is {block.get('complete_runs')!r}, expected {complete}"
+        )
+    incomplete = sorted(r for r, digest in entries.items() if digest is None)
+    if block.get("incomplete_run_ids") != incomplete:
+        return False, (
+            f"incomplete_run_ids is {block.get('incomplete_run_ids')!r}, "
+            f"expected {incomplete!r}"
+        )
+    digest = archive_digest(entries)
+    if block.get("digest") != digest:
+        return False, f"digest is {block.get('digest')!r}, expected {digest!r}"
+    return True, "ok"

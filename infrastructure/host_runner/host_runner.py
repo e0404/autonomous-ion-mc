@@ -34,6 +34,16 @@ SANDBOX_VENV = str(HOST_VENV)
 MAX_TIMEOUT_SECONDS = 14400  # 7200 until V3-INFRA-008 (IR-20261118-201459-7CFC95): one 1e6-history sample
 MAX_INLINE_OUTPUT_CHARS = 65536
 
+# V3-INFRA-009: same run-id shape as infrastructure/experiment_v3/host_records.py
+# RUN_PATTERN (duplicated so this script needs no package import at load time;
+# a unit test pins the two patterns equal).
+RUN_PATTERN = re.compile(r"RUN-\d{8}T\d{6}Z-[0-9a-f]{8}")
+ARCHIVE_INVENTORY_SCHEMA = "ionmc-host-archive-inventory-1"
+ARCHIVE_INVENTORY_NAME = "archive-inventory.json"
+SANDBOX_INVENTORY_DIR = "/tmp/host"
+SANDBOX_INVENTORY_PATH = f"{SANDBOX_INVENTORY_DIR}/{ARCHIVE_INVENTORY_NAME}"
+INVENTORY_ENV = "IONMC_HOST_ARCHIVE_INVENTORY"
+
 SAFE_ENV = {
     "HOME": "/tmp/home",
     "XDG_CACHE_HOME": "/cache",
@@ -131,7 +141,84 @@ def add_optional_ro_bind(args: list[str], path: str) -> None:
         args.extend(["--ro-bind", path, path])
 
 
-def build_bwrap_command(worktree: Path, argv: list[str], output_root: Path) -> list[str]:
+def archive_digest(entries: dict[str, str | None]) -> str:
+    """sha256 hex of sorted lines f"{run_id}\\x00{sha256 or ''}\\n", concatenated.
+
+    The same formula as infrastructure/validation/host_run_records.archive_digest.
+    """
+    lines = [f"{run_id}\x00{entries[run_id] or ''}\n" for run_id in sorted(entries)]
+    return hashlib.sha256("".join(lines).encode("utf-8")).hexdigest()
+
+
+def archive_inventory(
+    task_id: str, own_run_id: str, *, run_root: Path | None = None
+) -> dict:
+    """Enumerate the task's archived host runs, excluding ``own_run_id``.
+
+    Every directory ``<run_root>/<normalized task>/<RUN-id>`` whose name matches
+    RUN_PATTERN is listed: with ``record.json`` present its entry is the sha256 of
+    the record's bytes; without it the run is incomplete (entry None; its duration
+    is unknown). A missing task directory yields an empty inventory. Any OSError
+    propagates (fail closed: the caller must not launch the run).
+
+    ``digest`` = sha256 hex over the UTF-8 concatenation, in run-id order, of
+    ``f"{run_id}\\x00{sha256 or ''}\\n"`` per listed run (see archive_digest).
+    """
+    root = RUN_ROOT if run_root is None else run_root
+    task = normalize_task_id(task_id)
+    task_dir = root / task
+    entries: dict[str, str | None] = {}
+    try:
+        names = os.listdir(task_dir)
+    except FileNotFoundError:
+        names = []
+    for name in names:
+        if name == own_run_id or not RUN_PATTERN.fullmatch(name):
+            continue
+        run_path = task_dir / name
+        if not stat.S_ISDIR(os.lstat(run_path).st_mode):
+            continue
+        record = run_path / "record.json"
+        try:
+            mode = os.lstat(record).st_mode
+        except FileNotFoundError:
+            entries[name] = None
+            continue
+        if not stat.S_ISREG(mode):
+            raise OSError(f"archived record is not a regular file: {record}")
+        entries[name] = file_sha256(record)
+    incomplete = sorted(r for r, digest in entries.items() if digest is None)
+    return {
+        "schema": ARCHIVE_INVENTORY_SCHEMA,
+        "task_id": task,
+        "run_id": own_run_id,
+        "generated_at_utc": utc_now(),
+        "total_runs": len(entries),
+        "complete_runs": len(entries) - len(incomplete),
+        "incomplete_run_ids": incomplete,
+        "records": [[r, entries[r]] for r in sorted(entries)],
+        "digest": archive_digest(entries),
+    }
+
+
+def inventory_mount_args(inventory_path: Path) -> list[str]:
+    """bwrap args exposing the signed inventory read-only inside the sandbox.
+
+    Must follow ``--tmpfs /tmp``; bwrap creates the mount point in that tmpfs.
+    """
+    return [
+        "--dir", SANDBOX_INVENTORY_DIR,
+        "--ro-bind", str(inventory_path), SANDBOX_INVENTORY_PATH,
+        "--setenv", INVENTORY_ENV, SANDBOX_INVENTORY_PATH,
+    ]
+
+
+def build_bwrap_command(
+    worktree: Path,
+    argv: list[str],
+    output_root: Path,
+    inventory_path: Path | None = None,
+) -> list[str]:
     if not argv:
         raise ValueError("argv must contain at least one argument")
 
@@ -182,7 +269,10 @@ def build_bwrap_command(worktree: Path, argv: list[str], output_root: Path) -> l
 
         "--tmpfs", "/tmp",
         "--dir", "/tmp/home",
-
+    ])
+    if inventory_path is not None:
+        args.extend(inventory_mount_args(inventory_path))
+    args.extend([
         "--chdir", "/workspace",
 
         "--clearenv",
@@ -341,6 +431,24 @@ def run_validation(
     guard.require()
     run_id, run_dir = create_run_dir(task_id)
 
+    # V3-INFRA-009: signed inventory of the task's other archived runs, taken
+    # before launch (fail closed on any OSError) and covered by the record.
+    sys.path.insert(0, str(REPO))
+    from infrastructure.experiment_v3.attest import sign_with_service_key
+
+    inventory = archive_inventory(task_id, run_id)
+    inventory_path = run_dir / ARCHIVE_INVENTORY_NAME
+    write_json(inventory_path, sign_with_service_key(inventory, "host-runner"))
+    archive_block = {
+        "schema": inventory["schema"],
+        "total_runs": inventory["total_runs"],
+        "complete_runs": inventory["complete_runs"],
+        "incomplete_run_ids": inventory["incomplete_run_ids"],
+        "digest": inventory["digest"],
+        "file_sha256": file_sha256(inventory_path),
+        "path": str(inventory_path),
+    }
+
     request = {
         "schema_version": 1,
         "run_id": run_id,
@@ -362,7 +470,10 @@ def run_validation(
     input_manifest = run_dir / "input-manifest.json"
     input_manifest_hash = file_sha256(input_manifest)
     guard.require()
-    bwrap_command = build_bwrap_command(snapshot, argv, run_dir / "outputs")
+    # Positional on purpose: existing test stubs of build_bwrap_command take *a.
+    bwrap_command = build_bwrap_command(
+        snapshot, argv, run_dir / "outputs", inventory_path
+    )
 
     started_wall = utc_now()
     started_mono = time.monotonic()
@@ -454,11 +565,9 @@ def run_validation(
     result["stdout_sha256"] = hashlib.sha256(stdout.encode("utf-8")).hexdigest()
     result["stderr_sha256"] = hashlib.sha256(stderr.encode("utf-8")).hexdigest()
     result["output_manifest_sha256"] = output_manifest_sha256(run_dir / "outputs")
+    result["archive_inventory"] = archive_block
 
     # V3-INFRA-002: Ed25519 attestation by the service-held key (additive field).
-    sys.path.insert(0, str(REPO))
-    from infrastructure.experiment_v3.attest import sign_with_service_key
-
     result = sign_with_service_key(result, "host-runner")
 
     write_json(run_dir / "result.json", result)

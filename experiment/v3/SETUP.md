@@ -478,3 +478,48 @@ files, snapshots or arbitrary archive paths are exposed by these operations.
 After integrating this change, reconnect **host-runner** from Claude's `/mcp` menu
 (or restart the launcher/session). Confirm both tools appear. Previously archived
 records are immediately available; no regeneration or new key publication is needed.
+
+## Signed archive inventory (V3-INFRA-009)
+
+Bounded calibrations count cumulative host hours and attempts per task. Completeness
+of a task's run inventory is therefore attested by the host runner, not asserted by
+the orchestrator (REVIEW-8da50aff on V3-009).
+
+Right after creating its run directory and before snapshotting or launching anything,
+`run_validation` enumerates `<host-runs>/<TASK>/` (`archive_inventory` in
+`infrastructure/host_runner/host_runner.py`). Every directory matching
+`RUN-YYYYMMDDTHHMMSSZ-xxxxxxxx` except the starting run is listed: with a
+`record.json` its entry is the SHA-256 of the record bytes; without one it is an
+incomplete run (entry `null`). A missing task directory gives an empty inventory;
+any read error aborts the run before launch. The inventory (schema
+`ionmc-host-archive-inventory-1`: `task_id`, `run_id`, `generated_at_utc`,
+`total_runs`, `complete_runs`, `incomplete_run_ids`, `records` as sorted
+`[run_id, sha256-or-null]` pairs, `digest`) is signed with the `host-runner` key and
+written to `<host-runs>/<TASK>/<RUN-id>/archive-inventory.json`.
+
+    digest = sha256( concat over run_id in sorted order of
+                     f"{run_id}\x00{sha256 or ''}\n" ).hexdigest()
+
+Inside the sandbox the file is bind-mounted read-only at
+`/tmp/host/archive-inventory.json` and `IONMC_HOST_ARCHIVE_INVENTORY` points to it.
+The signed run record gains, before signing (so the attestation covers it):
+
+    "archive_inventory": {"schema", "total_runs", "complete_runs",
+                          "incomplete_run_ids", "digest",
+                          "file_sha256": <sha256 of archive-inventory.json bytes>,
+                          "path": "<run dir>/archive-inventory.json"}
+
+To verify a claimed inventory, a consumer verifies the run record
+(`verify_run_record`), lists the task with `list_host_run_records`, materializes
+every listed run with `record.json` via `materialize_host_run_records`, builds
+`entries` = {run id: SHA-256 of the materialized bytes} for those runs listed before
+the record's own run, adds each of the block's `incomplete_run_ids` mapped to
+`None`, and calls `check_archive_inventory(record, entries)` from
+`infrastructure/validation/host_run_records.py` (`archive_digest` gives the digest
+alone). The inventory is a snapshot at run start: runs started later are absent,
+and a run in progress at that moment appears as incomplete. An incomplete run has no
+record, so its duration is unknown; consumers must count it as a failed attempt of
+unknown length or refuse.
+
+`host_runner.py` is part of the V3-013 frozen manifest; V3-013 re-seals after this
+change merges, as after V3-INFRA-008.
