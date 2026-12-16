@@ -791,6 +791,35 @@ bound run and every failed attempt, stores its digest and `total_runs` as `inven
 re-verifies this from the bound records alone. The orchestrator-signed local-validation inventory of
 clarification 3 is not required; `--inventory` is removed from the canonical argv. Not a clinical claim.
 
+**[2026-12-16, A-10 clarification 5 (orchestrator decision; prospective, before any further calibration run; from
+the bound FAILED attempt `J0-attempt-1.failed.json` at 49db7809, evidence commit 3c9884e3; no change to the matrix,
+the rules (5)-(9), the seed family, the caps or the ceiling)]** (1) Finding. J0 attempt 1
+(RUN-20261216T223030Z-cbb82a13 at 49db7809; `--host-runs-total 328`, archive inventory 328 complete, none
+incomplete) FAILED 5.16 s after launch, before preflight, before any job record, seed draw or measurement: the
+controlled host runs the checkout without an installed `ionmc`, and the calibration scripts, unlike
+`validation/scripts/nuclear/v3009_b1.py`, did not put `<checkout>/src` first on `sys.path`, so the first lazy ionmc
+import (`validation/scripts/influence/inf7_cases.py`, `nuclear_table_id`) raised `ModuleNotFoundError`; the sandbox
+dry runs and the CI tests execute in the task virtual environment, where `ionmc` is installed, and could not expose
+the condition. The attempt is bound (A-10 (6)(ii)), preserved, its signed time counts toward the 8.0 h ceiling, it is
+seedless (J0 draws no seed) and never a projection or target input. (2) Fix, scripts only (no `src/ionmc` change; no
+A-7 link): `benchmarks/transport/perf_calibration.py` and `benchmarks/transport/bench_ion_nuclear.py` put
+`<checkout>/src` first on `sys.path` at the start of `main`, before any ionmc import, exactly as `v3009_b1.py`; a CI
+test reproduces the host condition (a subprocess in which `ionmc` is importable only through `<checkout>/src` on
+`sys.path`) and requires each script to reach its first ionmc import successfully. The fixed scripts are reviewed
+(Codex) and CI is green at the new measurement SHA before J0 attempt 2 (rule (9) unchanged). (3) Measurement tree
+and pre-measurement failures. The measurement tree of the step (clarification 2 (1)) is the tree of the first bound
+JOB record (status RECORDED or NOT_RUNNABLE, written by a job that passed preflight). A bound FAILED attempt whose
+tree digests differ from the measurement tree, when NO bound job record exists at its own tree, is a
+pre-measurement failure: it carries no measurement, so there is nothing it could void; it stays in the tracked
+directory with its tree digests, its signed time counts, its attempt counts toward (6)(ii) for its job (J0 attempt 2
+is the last J0 attempt; a second failure makes the J0 cells FAILED and J2, J6 and J9, which read the J0 record,
+NOT_RUNNABLE), and `check_prior_trees`, `summarize` and the proposer exclude it from the single-tree comparison
+ONLY under this condition. A FAILED attempt at the measurement tree, and every RECORDED or NOT_RUNNABLE record,
+stay in the single-tree comparison; any tree difference among them voids the step as before. (4) Nothing else
+changes: the cumulative hours (`--cumulative-hours`, from the signed durations of every bound record, failed
+attempts included), the attempt rule, the archive rules of clarification 4 and the canonical argv are as frozen.
+Not a clinical claim.
+
 **PERF measurement protocol (fixed now).** One host job per (backend, case) through `run_host_validation`, logged
 (telemetry), at the same clean SHA, `cpu_workers = 1`, thread limits 1. The Warp thread count is recorded; more
 than one thread FAILS the run. Each job loads tables and kernels, then performs one untimed warm-up of 20

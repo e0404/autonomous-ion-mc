@@ -117,8 +117,14 @@ def test_propose_failed_needs_superseding_attempt() -> None:
     _refused([_rec("J3"), _rec("J3")], "more than one record")
     ok = _mod().propose([_rec("J3", status="FAILED"), _rec("J3", attempt=2)])
     assert ok["measurement_sha"] == SHA and set(ok["record_hashes"]) == {"J3-attempt-2"}
+    # a superseded FAILED attempt at another tree is tolerated only when no job record has that tree (clarification 5 (3))
+    other = {"src_ionmc_tree": "d" * 40}
     _refused(
-        [_rec("J3", status="FAILED", src_ionmc_tree="d" * 40), _rec("J3", attempt=2)],
+        [
+            _rec("J3", status="FAILED", **other),
+            _rec("J3", attempt=2),
+            _rec("J2", status="NOT_RUNNABLE", **other),
+        ],
         "more than one src/ionmc tree",
     )
 
@@ -586,3 +592,17 @@ def test_propose_refuses_an_incomplete_archive_and_a_disagreeing_summary(
     rc, out, md = _cli(d, hosts, tmp_path / "b")
     refused = json.loads(out.read_text())["refused"]
     assert rc != 0 and any("summary.json archive_incomplete" in r for r in refused), refused
+
+
+def test_propose_tolerates_only_a_pre_measurement_failed_attempt_at_a_foreign_tree() -> None:
+    """A-10 clarification 5 (3): a superseded FAILED attempt at a tree no job record has is a pre-measurement
+    failure; when a job record shares that tree the single-tree rule still refuses."""
+    foreign = {"scripts_tree_sha256": "0" * 64}
+    failed = _rec("J3", status="FAILED", schema="ionmc-perf-calib-failed-1", **foreign)
+    ok = _mod().propose([failed, _rec("J3", attempt=2)])
+    assert ok["status"] != "REFUSED" and set(ok["record_hashes"]) == {"J3-attempt-2"}, ok["refused"]
+    _refused(
+        [failed, _rec("J3", attempt=2), _rec("J2", status="NOT_RUNNABLE", **foreign)],
+        "more than one scripts tree",
+    )
+    _refused([_rec("J3", status="FAILED", **foreign)], "FAILED with no superseding attempt")

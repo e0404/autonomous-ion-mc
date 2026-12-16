@@ -367,6 +367,12 @@ def run_job(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # The host runs this from the checkout snapshot without an installed ``ionmc``: ``src`` first on sys.path
+    # (as ``perf_calibration.bootstrap_src``, v3009_b1.main; A-10 clarification 5).
+    src = str(REPO / "src")
+    if src in sys.path:
+        sys.path.remove(src)
+    sys.path.insert(0, src)
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else "")
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run")

@@ -855,3 +855,52 @@ def test_bind_failed_j0_is_seedless_and_unlocks_attempt_2(tmp_path: Path) -> Non
     (s3["results"] / pc.LEDGER_NAME).write_text(pc.dumps({**pc.planned_ledger(), "entries": []}))
     with pytest.raises(SystemExit, match="planned seeds of J3 attempt 1 are absent"):
         _bf(s3)
+
+
+def _tree_rec(
+    pc: Any, name: str, tree: dict[str, str], failed: bool = False, run_id: str | None = "RUN-x"
+) -> dict[str, Any]:
+    return {"schema": pc.FAILED_SCHEMA if failed else "ionmc-perf-calib-1", "status": "FAILED" if failed else "RECORDED",
+            "run_id": run_id, **tree}  # fmt: skip
+
+
+def test_check_prior_trees_tolerates_only_a_pre_measurement_failed_attempt(tmp_path: Path) -> None:
+    """A-10 clarification 5 (3): a bound FAILED attempt at a foreign tree is excluded only when no job record has
+    that tree; a job record at a foreign tree, or a FAILED attempt sharing its tree with a job record, refuses."""
+    pc = _pc()
+    cur = {"src_ionmc_tree": "a" * 40, "scripts_tree_sha256": "b" * 64}
+    old = {"src_ionmc_tree": "a" * 40, "scripts_tree_sha256": "c" * 64}
+
+    def put(d: Path, name: str, rec: dict[str, Any]) -> None:
+        d.mkdir(exist_ok=True)
+        (d / name).write_text(json.dumps(rec))
+
+    d1 = tmp_path / "failed-only"
+    put(d1, "J0-attempt-1.failed.json", _tree_rec(pc, "f", old, failed=True))
+    pc.check_prior_trees(d1, cur)  # pre-measurement failure: tolerated
+    put(d1, "J3-attempt-1.json", _tree_rec(pc, "j", cur))
+    pc.check_prior_trees(
+        d1, cur
+    )  # a job record at the CURRENT tree does not share the failed attempt's tree
+    d2 = tmp_path / "shared"
+    put(d2, "J0-attempt-1.failed.json", _tree_rec(pc, "f", old, failed=True))
+    put(
+        d2, "J3-attempt-1.json", _tree_rec(pc, "j", old)
+    )  # a job record measured at the failed attempt's tree
+    with pytest.raises(SystemExit, match="measurement tree"):
+        pc.check_prior_trees(d2, cur)
+    d3 = tmp_path / "job-foreign"
+    put(d3, "J3-attempt-1.json", _tree_rec(pc, "j", old))
+    with pytest.raises(SystemExit, match="measurement tree"):
+        pc.check_prior_trees(d3, cur)
+    d4 = tmp_path / "failed-wrong-status"  # only a genuine FAILED record is tolerated
+    put(
+        d4,
+        "J0-attempt-1.failed.json",
+        {**_tree_rec(pc, "f", old, failed=True), "status": "RECORDED"},
+    )
+    with pytest.raises(SystemExit, match="measurement tree"):
+        pc.check_prior_trees(d4, cur)
+    d5 = tmp_path / "failed-same-tree"
+    put(d5, "J0-attempt-1.failed.json", _tree_rec(pc, "f", cur, failed=True))
+    pc.check_prior_trees(d5, cur)

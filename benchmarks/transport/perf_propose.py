@@ -386,8 +386,16 @@ def validate_records(records: list[dict[str, Any]], file_sha256: dict[str, str] 
     # A-10 clarification 2 (1): "one clean SHA" = one measurement tree (src/ionmc tree + scripts digest); the job
     # commits may differ only by evidence commits (checked against git by ``anchor_reasons``)
     shas = sorted({str(r.get("code_sha")) for r in keyed.values()})
-    trees = sorted({str(r.get("src_ionmc_tree")) for r in keyed.values()})
-    scripts = sorted({str(r.get("scripts_tree_sha256")) for r in keyed.values()})
+    # A-10 clarification 5 (3): a superseded FAILED attempt at a tree no job record (RECORDED / NOT_RUNNABLE) has is
+    # a pre-measurement failure and does not enter the single-tree check
+    def _tree(r: dict[str, Any]) -> tuple[Any, Any]:
+        return (r.get("src_ionmc_tree"), r.get("scripts_tree_sha256"))
+
+    job_trees = {_tree(r) for r in keyed.values() if r.get("status") != "FAILED"}
+    measured = [r for (job, att), r in keyed.items()
+                if not (r.get("status") == "FAILED" and att == 1 and (job, 2) in keyed and _tree(r) not in job_trees)]  # fmt: skip
+    trees = sorted({str(r.get("src_ionmc_tree")) for r in measured})
+    scripts = sorted({str(r.get("scripts_tree_sha256")) for r in measured})
     if len(trees) > 1:
         why.append(f"more than one src/ionmc tree across records: {trees}")
     if len(scripts) > 1:

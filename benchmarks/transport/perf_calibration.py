@@ -1316,14 +1316,26 @@ def _tree_of(rec: dict[str, Any]) -> dict[str, Any]:
 
 def check_prior_trees(records_dir: Path, current: dict[str, str]) -> None:
     """Refuse when any bound record (success or FAILED attempt) of the tracked dir states measurement-tree digests
-    other than ``current``."""
+    other than ``current``. One exception (A-10 clarification 5 (3)): a bound FAILED attempt whose tree differs is a
+    pre-measurement failure and is excluded when NO bound job record (``RECORD_RE``: RECORDED or NOT_RUNNABLE) of
+    the directory has that same tree; a job record at a different tree, and a FAILED attempt whose tree some job
+    record shares, still refuse."""
+    bound: list[tuple[str, dict[str, Any], bool]] = []
     for f in sorted(records_dir.glob("J*.json")) if records_dir.is_dir() else []:
         if not (RECORD_RE.fullmatch(f.name) or FAILED_RE.fullmatch(f.name)):
             continue
         rec = json.loads(f.read_text())
-        if rec.get("run_id") and _tree_of(rec) != current:
-            raise SystemExit(f"refused: bound record {f.name} has measurement tree {_tree_of(rec)}, the current "
-                             f"one is {current} (A-10 clarification 2 (1); the step is void)")  # fmt: skip
+        if rec.get("run_id"):
+            bound.append((f.name, rec, bool(FAILED_RE.fullmatch(f.name))))
+    job_trees = [_tree_of(rec) for _, rec, failed in bound if not failed]
+    for name, rec, failed in bound:
+        if _tree_of(rec) == current:
+            continue
+        if failed and rec.get("schema") == FAILED_SCHEMA and rec.get("status") == "FAILED" \
+                and _tree_of(rec) not in job_trees:
+            continue  # a pre-measurement failure: no job record was measured at its tree
+        raise SystemExit(f"refused: bound record {name} has measurement tree {_tree_of(rec)}, the current "
+                         f"one is {current} (A-10 clarification 2 (1); the step is void)")  # fmt: skip
 
 
 # Every field ``bind`` adds to the published record; the tracked record without them is byte-identical (``dumps``)
@@ -2205,7 +2217,18 @@ def dry_run_lines() -> Iterator[str]:
                    f"grid={pt.grid_mm} B={pt.n_batches} budget={pt.budget} gated={pt.j0_gated} runs=[{runs}]")  # fmt: skip
 
 
+def bootstrap_src() -> None:
+    """Put ``<checkout>/src`` first on ``sys.path`` (removed first if present). The host runs this script from the
+    checkout snapshot with an interpreter that has no installed ``ionmc``; the lazy ionmc imports need it
+    (``validation/scripts/nuclear/v3009_b1.py`` ``main``; A-10 clarification 5)."""
+    src = str(REPO / "src")
+    if src in sys.path:
+        sys.path.remove(src)
+    sys.path.insert(0, src)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
+    bootstrap_src()
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run")

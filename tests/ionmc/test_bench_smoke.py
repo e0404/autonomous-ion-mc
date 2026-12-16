@@ -860,3 +860,105 @@ def test_benchnuc_every_point_is_em_only() -> None:
         pt = bn.point_record(pl, child, {"code": 0, "host_peak_mib": 1.0}, "tid")
         assert pt["physics"]["nuclear"] is False and pt["physics"]["em_only"] is True
         assert pt["runs"][0]["transport_seconds"] == pt["runs"][0]["wall_seconds"]
+
+
+# -- A-10 clarification 5 (1): the host runs the scripts from the checkout without an installed ionmc --------
+_NO_IONMC_HARNESS = """
+import importlib.abc, importlib.util, runpy, sys
+from pathlib import Path
+SRC = {src!r}
+sys.path[:] = [p for p in sys.path if p != SRC]
+
+
+class _NoIonmc(importlib.abc.MetaPathFinder):
+    def find_spec(self, name, path, target=None):
+        if name.split('.')[0] == 'ionmc' and (not sys.path or sys.path[0] != SRC):
+            raise ImportError("No module named 'ionmc'")
+        return None
+
+
+sys.meta_path.insert(0, _NoIonmc())
+script = {script!r}
+sys.argv = [script] + {argv!r}
+{prelude}
+try:
+    runpy.run_path(script, run_name='__main__')
+except BaseException as exc:  # the run stops later (no cache); only the import matters here
+    print('STOPPED', type(exc).__name__, exc)
+import ionmc
+print('IONMC_FILE', ionmc.__file__)
+"""
+
+_BENCH_PRELUDE = """
+# bench_ion_nuclear loads perf_calibration by path and reuses sys.modules['perf_calibration']; stop right after
+# the real driver load (the first ionmc import) instead of running the 45 s J1 smoke
+_s = importlib.util.spec_from_file_location('perf_calibration', {pc!r})
+_pc = importlib.util.module_from_spec(_s)
+sys.modules['perf_calibration'] = _pc
+_s.loader.exec_module(_pc)
+_real = _pc.load_driver
+
+
+def _stop():
+    _real()
+    print('DRIVER_LOADED')
+    raise SystemExit(0)
+
+
+_pc.load_driver = _stop
+"""
+
+
+def _host_run(
+    rel: str, argv: list[str], prelude: str = "", tmp: Path | None = None
+) -> subprocess.CompletedProcess[str]:
+    code = _NO_IONMC_HARNESS.format(
+        src=str(REPO / "src"), script=str(REPO / rel), argv=argv, prelude=prelude
+    )
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    env["IONMC_CACHE_DIR"] = str(
+        (tmp or REPO) / "no-cache"
+    )  # absent: the run stops at the cache check, after the import
+    return subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, cwd=REPO, env=env, check=False
+    )
+
+
+def test_host_condition_finder_reproduces_missing_ionmc(tmp_path: Path) -> None:
+    """Control: without the bootstrap the finder raises exactly the host's ModuleNotFoundError-class failure."""
+    code = (
+        "import importlib.abc, sys\n"
+        f"SRC = {str(REPO / 'src')!r}\n"
+        "sys.path[:] = [p for p in sys.path if p != SRC]\n"
+        "class F(importlib.abc.MetaPathFinder):\n"
+        "    def find_spec(self, name, path, target=None):\n"
+        "        if name.split('.')[0] == 'ionmc' and (not sys.path or sys.path[0] != SRC):\n"
+        "            raise ImportError(\"No module named 'ionmc'\")\n"
+        "        return None\n"
+        "sys.meta_path.insert(0, F())\n"
+        "try:\n    import ionmc\nexcept ImportError as e:\n    print('RAISED', e)\n"
+        "sys.path.insert(0, SRC)\nimport ionmc\nprint('OK', ionmc.__file__)\n"
+    )
+    r = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, cwd=REPO, check=False
+    )
+    assert r.returncode == 0, r.stderr[-1500:]
+    assert "RAISED No module named 'ionmc'" in r.stdout and f"OK {REPO / 'src'}" in r.stdout
+
+
+def test_perfcal_bootstraps_src_without_installed_ionmc(tmp_path: Path) -> None:
+    r = _host_run("benchmarks/transport/perf_calibration.py",
+                  ["run", "--job", "J0", "--validate-only", "--out", "benchmarks/generated/clar5-bootstrap-test"],
+                  tmp=tmp_path)  # fmt: skip
+    assert r.returncode == 0 and "ModuleNotFoundError" not in r.stderr, r.stderr[-1500:]
+    assert "No module named 'ionmc'" not in r.stderr
+    assert f"IONMC_FILE {REPO / 'src'}" in r.stdout, r.stdout
+    assert not (REPO / "benchmarks/generated/clar5-bootstrap-test").exists()
+
+
+def test_bench_ion_nuclear_bootstraps_src_without_installed_ionmc(tmp_path: Path) -> None:
+    pre = _BENCH_PRELUDE.format(pc=str(REPO / "benchmarks/transport/perf_calibration.py"))
+    r = _host_run("benchmarks/transport/bench_ion_nuclear.py",
+                  ["run", "--smoke", "--out", "benchmarks/generated/clar5-bootstrap-test"], prelude=pre, tmp=tmp_path)  # fmt: skip
+    assert r.returncode == 0 and "No module named 'ionmc'" not in r.stderr, r.stderr[-1500:]
+    assert "DRIVER_LOADED" in r.stdout and f"IONMC_FILE {REPO / 'src'}" in r.stdout, r.stdout
