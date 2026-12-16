@@ -766,6 +766,31 @@ plan records it as such. (3) Every materialized host record consulted for invent
 accounting is verified first (attestation against the committed trust, `task_id` V3-009, `run_id` equal to its file
 name, no duplicate run ids); an unverifiable record refuses the step. Not a clinical claim.
 
+**[2026-12-16, A-10 clarification 4 (orchestrator decision; prospective, before any calibration run or record; from
+Codex review REVIEW-8da50aff of the scripts at 20995268; supersedes the signed-inventory mechanism (1)-(2) of
+clarification 3, keeps its (3); no change to the matrix, the rules (5)-(9), the seed family, the caps or the
+ceiling)]** (1) Completeness of the hours and attempt accounting is attested by the host runner itself
+(V3-INFRA-009, v3/develop aed43eff5d4fbbb0a0a04d8ff38c2f98f417da54, PR #98; live-verified by the
+non-calibration smoke run RUN-20261216T211351Z-a1b1058b at 19924a17: 327 archived runs, none incomplete): every controlled run writes a host-runner-signed pre-launch inventory of its
+task's archive (schema `ionmc-host-archive-inventory-1`: every archived run id other than the run itself with the
+sha256 of its `record.json`, or null for an incomplete run) into its run directory, exposes it to the job at the
+path in `IONMC_HOST_ARCHIVE_INVENTORY`, and the signed run record carries `archive_inventory` (`total_runs`,
+`complete_runs`, `incomplete_run_ids`, the `records` pairs as the authoritative membership, `digest`, `file_sha256`). (2) Preflight inside the job verifies the
+signed file (signer host-runner, committed trust at HEAD, `task_id` V3-009), requires `--host-runs-total N` ==
+`total_runs`, requires the materialized records under `.ionmc-cache/host-run-records/` (every one verified per
+clarification 3 (3)) to equal the listed complete entries byte for byte (sha256 of the materialized file ==
+listed digest; no missing, no extra), and only then classifies runs; the job stores the inventory `digest` and
+`total_runs` in its result. An incomplete archived run (no `record.json`) is an attempt of unknown duration: the
+job is NOT_RUNNABLE ("archive has an incomplete run"), every remaining job is NOT_RUNNABLE for the same reason,
+and the summary records it; no orchestrator statement can clear it. (3) bind and bind-failed verify the signed
+host record, recompute the entries from the materialized records (every listed id except the bound run itself)
+and require `check_archive_inventory` (V3-INFRA-009 verifier) to pass and the result's stored digest to equal the
+record's; every later calibration run's inventory must list every earlier bound run (success or failure) with
+its materialized digest (monotone); summarize requires the last bound record's inventory to list every other
+bound run and every failed attempt, stores its digest and `total_runs` as `inventory_final`, and the proposer
+re-verifies this from the bound records alone. The orchestrator-signed local-validation inventory of
+clarification 3 is not required; `--inventory` is removed from the canonical argv. Not a clinical claim.
+
 **PERF measurement protocol (fixed now).** One host job per (backend, case) through `run_host_validation`, logged
 (telemetry), at the same clean SHA, `cpu_workers = 1`, thread limits 1. The Warp thread count is recorded; more
 than one thread FAILS the run. Each job loads tables and kernels, then performs one untimed warm-up of 20
