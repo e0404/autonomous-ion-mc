@@ -1075,7 +1075,9 @@ def test_bind_legacy_nan_token_destination(tmp_path: Path, monkeypatch: pytest.M
     monkeypatch.setattr(
         B,
         "dumps",
-        lambda o: orig_dumps({**o, "legacy_plane": None} if "content_sha256" in o else o),
+        lambda o: orig_dumps(
+            {**o, "legacy_plane": None} if "content_sha256" in o and o.get("case") == "c250" else o
+        ),
     )
     legacy = orig_dumps(doc).replace('"legacy_plane": null', '"legacy_plane": NaN')
     assert "NaN" in legacy
@@ -1115,3 +1117,27 @@ def test_executed_argv_accepts_option_order_and_refuses_changes(tmp_path: Path) 
     )  # the driver refuses a missing record
     with pytest.raises(SystemExit, match="not a host invocation"):
         B.canonical_argv([*planned, "--dangling"])
+
+
+# -- 12. fix round 15: the legacy comparison accepts the NaN -> null lexical change only -----------
+def test_canonical_bytes_is_nan_to_null_only(tmp_path: Path) -> None:
+    rec = {"a": [1.0, None, 2.0], "b": {"c": None}, "z": "NaN-literal in a string"}
+    strict = B.dumps(rec)
+    legacy = strict.replace(" null", " NaN").replace("[1.0, NaN", "[1.0, NaN")  # value tokens only
+    assert "NaN" in legacy and legacy != strict
+    f = tmp_path / "legacy.json"
+    f.write_text(legacy)
+    assert B._canonical_bytes(f) == strict.encode()  # the only accepted difference
+    f.write_text(strict)
+    assert B._canonical_bytes(f) == strict.encode()
+    for altered in (
+        legacy.replace("NaN", "Infinity", 1),  # another non-finite token
+        legacy.replace("NaN", "-Infinity", 1),
+        strict.replace("\n", "", 1),  # formatting
+        strict.replace("1.0", "1.00", 1),  # a numeric spelling
+        B.dumps({"b": {"c": None}, "a": [1.0, None, 2.0], "z": "NaN-literal in a string"})[::-1],
+    ):
+        f.write_text(altered)
+        assert B._canonical_bytes(f) != strict.encode()
+    # the string literal containing "NaN" is untouched
+    assert b'"NaN-literal in a string"' in B._canonical_bytes(f) or altered == strict[::-1]

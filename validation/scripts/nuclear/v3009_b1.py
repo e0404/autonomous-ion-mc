@@ -17,6 +17,7 @@ import dataclasses
 import hashlib
 import importlib.util
 import json
+import re
 import math
 import os
 import statistics
@@ -740,13 +741,15 @@ def planned_record_names(row: int, attempt: int) -> list[str]:
     raise SystemExit(f"refused: row {row} is not a B1 row")
 
 
+_NAN_TOKEN = re.compile(r"(?<=[\[,:\s])NaN(?=[\],\s])")
+
+
 def _canonical_bytes(dest: Path) -> bytes:
-    """The strict re-serialisation of a committed record: a legacy record with bare ``NaN`` tokens (bound
-    evidence bytes, never rewritten) compares equal to its null-writing reconstruction."""
-    try:
-        return dumps(json.loads(dest.read_text())).encode()
-    except ValueError:
-        return dest.read_bytes()
+    """The bytes of a committed record with every bare ``NaN`` value token (the legacy records written
+    before the strict writer; bound evidence bytes, never rewritten) replaced by ``null`` and nothing
+    else changed: formatting, key order, ``Infinity`` tokens or any other byte difference still make
+    the committed file differ from its null-writing reconstruction."""
+    return _NAN_TOKEN.sub("null", dest.read_text()).encode()
 
 
 def canonical_argv(argv: list[str]) -> tuple[str, ...]:
