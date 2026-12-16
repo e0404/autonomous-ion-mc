@@ -1,0 +1,56 @@
+# V3-009 B1 host qualification (committed records)
+
+- `par-fn-attempt-1.json`: row 18, case , side , attempt 1, seeds {"c250": 20901811, "he150": 20901801, "o300": 20901821}, N 500, verdict PASS
+- `par-hist-c250-attempt-1.json`: row 14, case c250, side , attempt 1, seeds [20901411], N 200, verdict PASS
+- `par-hist-he150-attempt-1.json`: row 14, case he150, side , attempt 1, seeds [20901401], N 200, verdict PASS
+- `par-hist-o300-attempt-1.json`: row 14, case o300, side , attempt 1, seeds [20901421], N 200, verdict PASS
+- `par-stat-python-attempt-1.json`: row 15, case c250, side python, attempt 1, seeds [20901511], N 3000, verdict RECORDED
+- `par-stat-warp-attempt-1.json`: row 16, case c250, side warp, attempt 1, seeds [20901611], N 30000, verdict RECORDED
+- `par-stat-warp-control-attempt-1.json`: row 16, case c250, side warp, attempt 1, seeds [20901691], N 30000, verdict RECORDED
+- `perf-python-c400-attempt-1.json`: row 17, case c400, side python, attempt 1, seeds [{"k": 10, "r": 0, "seed": 20901710}, {"k": 11, "r": 1, "seed": 20901711}, {"k": 12, "r": 2, "seed": 20901712}, {"k": 13, "r": 3, "seed": 20901713}], N 300, verdict RECORDED
+- `perf-python-he220-attempt-1.json`: row 17, case he220, side python, attempt 1, seeds [{"k": 0, "r": 0, "seed": 20901700}, {"k": 1, "r": 1, "seed": 20901701}, {"k": 2, "r": 2, "seed": 20901702}, {"k": 3, "r": 3, "seed": 20901703}], N 300, verdict RECORDED
+- `perf-python-o400-attempt-1.json`: row 17, case o400, side python, attempt 1, seeds [{"k": 20, "r": 0, "seed": 20901720}, {"k": 21, "r": 1, "seed": 20901721}, {"k": 22, "r": 2, "seed": 20901722}, {"k": 23, "r": 3, "seed": 20901723}], N 300, verdict RECORDED
+- `perf-warp-c400-attempt-1.json`: row 17, case c400, side warp, attempt 1, seeds [{"k": 10, "r": 0, "seed": 20901710}, {"k": 11, "r": 1, "seed": 20901711}, {"k": 12, "r": 2, "seed": 20901712}, {"k": 13, "r": 3, "seed": 20901713}], N 3000, verdict RECORDED
+- `perf-warp-he220-attempt-1.json`: row 17, case he220, side warp, attempt 1, seeds [{"k": 0, "r": 0, "seed": 20901700}, {"k": 1, "r": 1, "seed": 20901701}, {"k": 2, "r": 2, "seed": 20901702}, {"k": 3, "r": 3, "seed": 20901703}], N 3000, verdict RECORDED
+- `perf-warp-o400-attempt-1.json`: row 17, case o400, side warp, attempt 1, seeds [{"k": 20, "r": 0, "seed": 20901720}, {"k": 21, "r": 1, "seed": 20901721}, {"k": 22, "r": 2, "seed": 20901722}, {"k": 23, "r": 3, "seed": 20901723}], N 3000, verdict RECORDED
+
+Seeds: 21 planned, 21 consumed.
+Cumulative B1 host wall of the bound records: 2.082 h of the 6 h cap.
+
+## Limitations
+
+- `par-fn-attempt-1.json`: species 3-8 (lithium8) in water: device-row pair covered by the sweep only, never reached by transport
+- `par-fn-attempt-1.json`: species 3-9 (lithium9) in water: device-row pair covered by the sweep only, never reached by transport
+- `par-fn-attempt-1.json`: species 4-12 (beryllium12) in water: device-row pair covered by the sweep only, never reached by transport
+- `par-fn-attempt-1.json`: species 5-13 (boron13) in water: device-row pair covered by the sweep only, never reached by transport
+- `par-fn-attempt-1.json`: species 6-10 (carbon10) in water: device-row pair covered by the sweep only, never reached by transport
+- `par-fn-attempt-1.json`: species 7-12 (nitrogen12) in water: device-row pair covered by the sweep only, never reached by transport
+- `par-fn-attempt-1.json`: species 8-13 (oxygen13) in water: device-row pair covered by the sweep only, never reached by transport
+- `par-fn-attempt-1.json`: species 8-14 (oxygen14) in water: device-row pair covered by the sweep only, never reached by transport
+- `par-fn-attempt-1.json`: (species, element) 3-8:H: rate inputs covered by the sweep only
+- `par-fn-attempt-1.json`: (species, element) 3-8:O: rate inputs covered by the sweep only
+- `par-fn-attempt-1.json`: (species, element) 3-9:H: rate inputs covered by the sweep only
+- `par-fn-attempt-1.json`: (species, element) 3-9:O: rate inputs covered by the sweep only
+- `par-fn-attempt-1.json`: (species, element) 4-10:H: rate inputs covered by the sweep only
+- `par-fn-attempt-1.json`: (species, element) 4-11:H: rate inputs covered by the sweep only
+- `par-fn-attempt-1.json`: (species, element) 4-11:O: rate inputs covered by the sweep only
+- `par-fn-attempt-1.json`: (species, element) 4-12:H: rate inputs covered by the sweep only
+- `par-fn-attempt-1.json`: (species, element) 4-12:O: rate inputs covered by the sweep only
+- `par-fn-attempt-1.json`: (species, element) 4-9:H: rate inputs covered by the sweep only
+- `par-fn-attempt-1.json`: (species, element) 5-13:H: rate inputs covered by the sweep only
+- `par-fn-attempt-1.json`: (species, element) 5-13:O: rate inputs covered by the sweep only
+- `par-fn-attempt-1.json`: (species, element) 6-10:H: rate inputs covered by the sweep only
+- `par-fn-attempt-1.json`: (species, element) 6-10:O: rate inputs covered by the sweep only
+- `par-fn-attempt-1.json`: (species, element) 6-14:H: rate inputs covered by the sweep only
+- `par-fn-attempt-1.json`: (species, element) 7-12:H: rate inputs covered by the sweep only
+- `par-fn-attempt-1.json`: (species, element) 7-12:O: rate inputs covered by the sweep only
+- `par-fn-attempt-1.json`: (species, element) 7-13:H: rate inputs covered by the sweep only
+- `par-fn-attempt-1.json`: (species, element) 7-13:O: rate inputs covered by the sweep only
+- `par-fn-attempt-1.json`: (species, element) 8-13:H: rate inputs covered by the sweep only
+- `par-fn-attempt-1.json`: (species, element) 8-13:O: rate inputs covered by the sweep only
+- `par-fn-attempt-1.json`: (species, element) 8-14:H: rate inputs covered by the sweep only
+- `par-fn-attempt-1.json`: (species, element) 8-14:O: rate inputs covered by the sweep only
+- `par-fn-attempt-1.json`: (species, element) 8-15:O: rate inputs covered by the sweep only
+- `par-fn-attempt-1.json`: N_rec ladder [20, 50, 100, 200, 500]; the element cumulative rates have no device twin (host-only, identity-asserted)
+
+Not a clinical claim.
