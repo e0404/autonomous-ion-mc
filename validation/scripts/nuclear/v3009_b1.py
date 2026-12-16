@@ -64,6 +64,7 @@ CONTROL = "sigma_r_x1p10"
 ROW_FILES = {14: "par-hist-", 15: "par-stat-", 16: "par-stat-", 17: "perf-", 18: "par-fn-"}
 PAR_HIST_N, PAR_HIST_B = 200, 10
 PAR_STAT_N = {"python": 3000, "warp": 30000}
+PAR_STAT_MEMORY_BUDGET = 2**33  # B1 clarification 3 addendum: PAR-STAT configurations only
 PAR_STAT_B = 10  # super-batches of the T12 rule (internal batches: ``batches_for``)
 PERF_N = {"python": 300, "warp": 3000}
 PERF_WARM_N = 20
@@ -323,13 +324,14 @@ def write_record(row: int, stem: str, rec: dict[str, Any]) -> Path:
 
 def batches_for(n: int) -> int:
     """B1 clarification 3: PERF / PAR-STAT runs use the campaign-2 convention ``N / 50`` (LS2 quantum floor);
-    only the untimed PERF warm-up (N = 20, below the floor) uses a single batch.  PAR-HIST (200 / 10) and
+    only the N = 20 configurations (warm-up, cold compile, grader digest rebuild; validate needs >= 2
+    batches) use 2 batches of 10.  PAR-HIST (200 / 10) and
     PAR-FN (<= 50 per batch, 10 batches) keep their own counts."""
-    return 1 if n == PERF_WARM_N else int(D.campaign2_batches(n))
+    return 2 if n == PERF_WARM_N else int(D.campaign2_batches(n))
 
 
 def make_eff(case: tuple[str, float, int], n: int, n_batches: int, seed: int, *, control: str = "none",
-             diag: bool = False, trace: int = 0) -> Any:  # fmt: skip
+             diag: bool = False, trace: int = 0, memory_budget: int | None = None) -> Any:  # fmt: skip
     """``validate(build_config(...))`` of the campaign main geometry (backend python); diagnostics
     on request."""
     from ionmc import config as cfg
@@ -337,6 +339,8 @@ def make_eff(case: tuple[str, float, int], n: int, n_batches: int, seed: int, *,
     c = D.build_config({"ion": case[0], "e_per_u": case[1], "thin": False, "nuclear": True,
                         "control": control}, n, n_batches, seed, D.EVIDENCE_TABLE_ID,
                        D.EVIDENCE_PHYSICS_EXTRA)  # fmt: skip
+    if memory_budget is not None:  # PAR-STAT only: the per-batch accumulators of the super-batches
+        c = dataclasses.replace(c, run=dataclasses.replace(c.run, memory_budget_bytes=memory_budget))
     if diag:
         c = dataclasses.replace(c, diagnostics=cfg.DiagnosticsOptions(
             track_end_positions=True, escape_records=True, trace_histories=trace))  # fmt: skip
@@ -370,7 +374,8 @@ def measure_par_stat(eff: Any, side: str, z_p: int, n: int, n_batches: int) -> d
     acct = D._accounting(res)
     assert acct is not None
     return {
-        "n": n, "n_batches": n_batches, "seconds": cap["seconds"],
+        "n": n, "n_batches": n_batches, "super_batch_size": n // load_parity().N_SUPER,
+        "memory_budget_bytes": int(eff.run.memory_budget_bytes), "seconds": cap["seconds"],
         "observables": P.par_stat_observables(res, z_p, n, n_batches),
         "cons5": acct["cons5"], "cons2": P.cons2_per_history(cap["tally_rows"], cap["col_nt"]),
         "counters": cap["counters"], "n_events": len(cap["events"]),
@@ -473,7 +478,7 @@ def host_par_stat(side: str, attempt: int, control: str | None) -> int:
     t0 = time.perf_counter()
     n = PAR_STAT_N[side]
     nb = batches_for(n)
-    eff = make_eff(PC["c250"], n, nb, seed, control=control or "none")
+    eff = make_eff(PC["c250"], n, nb, seed, control=control or "none", memory_budget=PAR_STAT_MEMORY_BUDGET)
     z_p = 6
     body = measure_par_stat(eff, side, z_p, n, nb)
     stem = f"par-stat-{side}{'-control' if control else ''}-attempt-{attempt}"
@@ -551,7 +556,8 @@ def rebuild_digest(control: str, seed: int) -> str:
     seed, n_histories and n_batches).  Needs the LV cache."""
     if not os.environ.get("IONMC_CACHE_DIR"):
         raise SystemExit("refused: IONMC_CACHE_DIR is unset; the grader rebuilds the effective configuration")
-    return str(D.eff_digest(make_eff(PC["c250"], 20, batches_for(20), seed, control=control)))
+    return str(D.eff_digest(make_eff(PC["c250"], 20, batches_for(20), seed, control=control,
+                                 memory_budget=PAR_STAT_MEMORY_BUDGET)))
 
 
 def par_stat_grade(py: dict[str, Any], warp: dict[str, Any], ctl: dict[str, Any],

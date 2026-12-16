@@ -278,7 +278,8 @@ def par_stat_observables(result: Any, z_p: int, n: int, n_batches: int) -> dict[
     """Per-SUPER-batch observables of one PAR-STAT sample (B1 clarification 3: the run has ``n_batches``
     internal batches, a multiple of 10; super-batch k = the union of the internal batches b with
     b mod 10 = k, i.e. N / 10 histories each; numerator sums are added over the group and normalised per
-    primary of the group).  Lists, JSON-ready (B = 10 below): ``idd`` (B, nz), per-Z
+    primary of the group; the per-batch IDD rows are already per primary, so they are AVERAGED over the
+    group).  Lists, JSON-ready (B = 10 below): ``idd`` (B, nz), per-Z
     fluence at every plane ``fz_all`` (B, Z_P, 200), lateral second moments of Z = 1, 2 at every plane
     ``lat_m2`` (B, 2, 200), ``total_deposit_mev`` (B,), ``r80_mm`` and ``r20_minus_r80_mm`` (B,),
     ``r80_fix_own`` (R80 of the sample's own mean IDD).  Per-batch fluence = per-batch numerator
@@ -290,15 +291,22 @@ def par_stat_observables(result: Any, z_p: int, n: int, n_batches: int) -> dict[
     qb = _quantity_batches(result)
     hpb = n / N_SUPER  # histories of one super-batch
 
-    def group(a: Any) -> np.ndarray:
-        """Sum of the internal batches b with b mod 10 = k (axis 0 is the internal batch index)."""
+    def group(a: Any, mean: bool = False) -> np.ndarray:
+        """Sum (raw accumulator sums) or mean (rows already normalised per primary) of the internal batches
+        b with b mod 10 = k (axis 0 is the internal batch index)."""
         a = np.asarray(a, dtype=np.float64)
-        return np.asarray(a.reshape(n_batches // N_SUPER, N_SUPER, *a.shape[1:]).sum(axis=0))
+        g = a.reshape(n_batches // N_SUPER, N_SUPER, *a.shape[1:])
+        return np.asarray(g.mean(axis=0) if mean else g.sum(axis=0))
 
     grid = {g.name: g for g in result.grids}
     sg = {g.name: g for g in result.effective_config.requested.scoring}
     bidd = np.asarray(grid[IDD_GRID].batch_energy_mev, dtype=np.float64)  # (internal B, 1, 1, nz)
-    idd = group(bidd.reshape(bidd.shape[0], -1))
+    idd = group(bidd.reshape(bidd.shape[0], -1), mean=True)  # batch_energy_mev = E_b / (N / B) per primary
+    e_ref = np.asarray(grid[IDD_GRID].energy_mev, dtype=np.float64).reshape(-1)
+    err_idd = float(np.max(np.abs(idd.mean(axis=0) - e_ref) / np.maximum(np.abs(e_ref), 1e-300)
+                           * (np.abs(e_ref) > 0)))  # fmt: skip
+    if err_idd > 1e-12:
+        raise SystemExit(f"fail closed: super-batch IDD mean differs from GridResult.energy_mev ({err_idd:.3e})")
     z_mm = OBS.centres(idd.shape[1], 1.0)
 
     def fluence(gname: str, qname: str) -> np.ndarray:
@@ -374,8 +382,8 @@ def par_stat_pair(py: dict[str, Any], other: dict[str, Any]) -> dict[str, Any]:
     r80 = float(py["observables"]["r80_fix_own"])
     if not math.isfinite(r80):
         return {"pass": False, "error": "the python R80 of the mean IDD is not finite", "r80_fix_mm": r80}
-    a = t12_from_record(py, r80, int(py["n"] // py["n_batches"]))
-    b = t12_from_record(other, r80, int(other["n"] // other["n_batches"]))
+    a = t12_from_record(py, r80, int(py.get("super_batch_size", py["n"] // N_SUPER)))
+    b = t12_from_record(other, r80, int(other.get("super_batch_size", other["n"] // N_SUPER)))
     try:
         v = parity.t12_compare(a, b)
     except ValueError as exc:

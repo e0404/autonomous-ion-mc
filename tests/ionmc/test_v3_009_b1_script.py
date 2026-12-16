@@ -11,6 +11,7 @@ import re
 import statistics
 import subprocess
 import sys
+import types
 from pathlib import Path
 from typing import Any
 
@@ -586,12 +587,17 @@ def test_summary_and_sources() -> None:
 
 # -- 7b. B1 clarification 3: batch realisation ------------------------------------------------
 def test_batch_table_per_command(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert [B.batches_for(n) for n in (20, 300, 3000, 30000)] == [1, 6, 60, 600]
+    assert [B.batches_for(n) for n in (20, 300, 3000, 30000)] == [2, 6, 60, 600]
     got: list[tuple[str, int, int]] = []
+
+    budgets: list[Any] = []
 
     def fake_make(case: Any, n: int, nb: int, seed: int, **k: Any) -> Any:
         got.append((case[0], n, nb))
-        return object()
+        budgets.append(k.get("memory_budget"))
+        return types.SimpleNamespace(
+            run=types.SimpleNamespace(memory_budget_bytes=k.get("memory_budget"))
+        )
 
     monkeypatch.setattr(B, "make_eff", fake_make)
     monkeypatch.setattr(B, "host_gate", lambda: ("a" * 40, "t" * 40))
@@ -606,7 +612,11 @@ def test_batch_table_per_command(monkeypatch: pytest.MonkeyPatch) -> None:
     for side, n in (("python", 3000), ("warp", 30000)):
         got.clear()
         B.host_par_stat(side, 1, None)
-        assert got == [("C", n, n // 50)]
+        assert got == [("C", n, n // 50)] and budgets[-1] == 2**33
+    B.host_par_stat("warp", 1, B.CONTROL)
+    assert budgets[-1] == 2**33  # the same on the control side
+    assert B.rebuild_digest("none", 1) == "d" and budgets[-1] == 2**33 and got[-1] == ("C", 20, 2)
+    budgets.clear()
     monkeypatch.setattr(B, "cold_compile_seconds", lambda *a: {})
 
     def fake_perf(side: str, make: Any, seeds: Any, n: int, warm: int, sim_run: Any = None) -> Any:
@@ -618,8 +628,38 @@ def test_batch_table_per_command(monkeypatch: pytest.MonkeyPatch) -> None:
     for side, n in (("python", 300), ("warp", 3000)):
         got.clear()
         B.host_perf(side, "c400", 1)
-        assert [(x[1], x[2]) for x in got[:-1]] == [(20, 1), (n, n // 50), (300, 6)]
+        assert [(x[1], x[2]) for x in got[:-1]] == [(20, 2), (n, n // 50), (300, 6)]
         assert got[-1][2] == n // 50  # the record's own eff
+        assert set(budgets) == {None}  # PERF keeps the default memory budget
+
+
+def test_t12_uses_super_batch_size_and_unequal_calibration() -> None:
+    py = {**_stamp(_record(1, 3000)), "n_batches": 60, "super_batch_size": 300}
+    wp_ = {**_stamp(_record(2, 30000)), "n_batches": 600, "super_batch_size": 3000}
+    P = B.load_parity()
+    seen: list[int] = []
+    orig = P.t12_from_record
+
+    def spy(rec: Any, r80: Any, hpb: int) -> Any:
+        seen.append(hpb)
+        return orig(rec, r80, hpb)
+
+    P.t12_from_record = spy
+    try:
+        out = P.par_stat_pair(py, wp_)
+    finally:
+        P.t12_from_record = orig
+    assert seen == [300, 3000]  # not n // n_batches (= 50 for both)
+
+    def calibrations(x: Any) -> set[str]:
+        if isinstance(x, dict):
+            own = {x["calibration"]} if isinstance(x.get("calibration"), str) else set()
+            return own.union(*(calibrations(v) for v in x.values()))
+        return set()
+
+    assert calibrations(out["t12"]) == {"studentized_bootstrap_t"}
+    other = {**_stamp(_record(3, 3000)), "n_batches": 60, "super_batch_size": 300}
+    assert calibrations(P.par_stat_pair(py, other)["t12"]) == {"studentized_permutation"}
 
 
 def test_par_stat_super_batches() -> None:
@@ -637,8 +677,17 @@ def test_par_stat_super_batches() -> None:
         idd = np.asarray(obs["idd"])
         assert idd.shape[0] == 10 and len(obs["fz_all"]) == 10 and len(obs["lat_m2"]) == 10
         for k in range(10):
-            assert np.array_equal(idd[k], bidd[k] + bidd[k + 10])  # b mod 10 = k
-        assert np.isclose(idd.sum(), bidd.sum(), rtol=1e-14)
+            assert np.array_equal(
+                idd[k], (bidd[k] + bidd[k + 10]) / 2
+            )  # b mod 10 = k; rows per primary
+        e_ref = np.asarray(grid[P.IDD_GRID].energy_mev, dtype=np.float64).reshape(-1)
+        assert np.allclose(idd.mean(axis=0), e_ref, rtol=1e-12, atol=0.0)
+        # planted: the former sum (twice the mean) fails the energy_mev self-check
+        real = grid[P.IDD_GRID]
+        half = bidd.mean(axis=0) / 2.0
+        mp.setattr(type(real), "energy_mev", property(lambda self: half), raising=False)
+        with pytest.raises(SystemExit, match="IDD mean differs from GridResult.energy_mev"):
+            P.par_stat_observables(res, 6, 100, 20)
         with pytest.raises(SystemExit, match="multiples of 10"):
             P.par_stat_observables(res, 6, 100, 15)
         t12 = P.t12_from_record({"observables": obs}, 20.0, 10)
