@@ -1007,6 +1007,9 @@ def test_dumps_is_strict_json() -> None:
     rec = {"observables": obs}
     t = P.t12_from_record(rec, 1.0, 1)
     assert t.arrays["idd"].dtype == np.float64
+    lat = t.scalars["lat_m2_z1_0p5"]  # built from the null-bearing lat_m2 plane
+    assert lat.dtype == np.float64 and np.isnan(lat).all()
+    assert all(t.scalars[k].dtype == np.float64 for k in t.scalars if k.startswith("lat_m2_"))
 
 
 def test_strict_token_count_and_summary_limitation() -> None:
