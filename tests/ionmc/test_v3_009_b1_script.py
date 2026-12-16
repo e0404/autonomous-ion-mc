@@ -586,7 +586,10 @@ def test_summary_and_sources() -> None:
 
 
 # -- 7b. B1 clarification 3: batch realisation ------------------------------------------------
-def test_batch_table_per_command(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_batch_table_per_command(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv(
+        "IONMC_CACHE_DIR", str(tmp_path)
+    )  # rebuild_digest refuses an unset cache (CI has none)
     assert [B.batches_for(n) for n in (20, 300, 3000, 30000)] == [2, 6, 60, 600]
     got: list[tuple[str, int, int]] = []
 
