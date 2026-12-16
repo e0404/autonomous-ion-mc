@@ -177,7 +177,7 @@ P0 = "RUN-20261216T000001Z-0000000a"  # the failed attempt 1 (earlier)
 P1 = "RUN-20261216T000002Z-0000000b"  # the bound success
 
 
-def _archive(hosts: Path, rids: list[str]) -> dict[str, Any]:
+def _archive(hosts: Path, rids: list[str], incomplete: list[str] | None = None) -> dict[str, Any]:
     """A signed host record's ``archive_inventory`` block (V3-INFRA-009) listing ``rids`` with the sha256 of their
     materialized files."""
     import hashlib
@@ -186,8 +186,9 @@ def _archive(hosts: Path, rids: list[str]) -> dict[str, Any]:
     ents: dict[str, str | None] = {
         r: hashlib.sha256((hosts / f"{r}.json").read_bytes()).hexdigest() for r in rids
     }
-    return {"schema": hrr.ARCHIVE_INVENTORY_SCHEMA, "total_runs": len(ents), "complete_runs": len(ents),
-            "incomplete_run_ids": [], "records": [[r, ents[r]] for r in sorted(ents)],
+    ents.update(dict.fromkeys(incomplete or []))
+    return {"schema": hrr.ARCHIVE_INVENTORY_SCHEMA, "total_runs": len(ents),
+            "complete_runs": len(ents) - len(incomplete or []), "incomplete_run_ids": sorted(incomplete or []), "records": [[r, ents[r]] for r in sorted(ents)],
             "digest": hrr.archive_digest(ents), "file_sha256": "a" * 64, "path": "/x/archive-inventory.json"}  # fmt: skip
 
 
@@ -201,7 +202,8 @@ def _trust(at: Any, kp: Any) -> dict[str, Any]:
 
 
 def _anchored_dir(tmp_path: Path, monkeypatch: Any, summary: bool = True, attempt: int = 1,
-                  failed_first: bool = False, listed: list[str] | None = None, **kw: Any) -> tuple[Path, Path]:  # fmt: skip
+                  failed_first: bool = False, listed: list[str] | None = None, incomplete: list[str] | None = None,
+                  **kw: Any) -> tuple[Path, Path]:  # fmt: skip
     """An anchored tracked dir: one record at HEAD whose input is a file committed at HEAD, bound as ``bind`` does
     (``published_sha256`` / ``output_manifest_sha256`` seal, ``archive_inventory`` copy) to a synthetic host-run
     record SIGNED with a throwaway ed25519 key whose trust map is injected into the shared verifier
@@ -221,7 +223,7 @@ def _anchored_dir(tmp_path: Path, monkeypatch: Any, summary: bool = True, attemp
     if failed_first:
         _failed_attempt_1(d, hosts, monkeypatch)
     listed = sorted(f.stem for f in hosts.glob("*.json")) if listed is None else listed
-    blk = _archive(hosts, listed)
+    blk = _archive(hosts, listed, incomplete)
     inp = "benchmarks/transport/perf_propose.py"
     rec = _rec("J3", code_sha=head, cumulative_hours_in=0.0, j0_path=None, attempt=attempt,
                inputs=[{"path": inp, "sha256": _git_sha256(head, inp)}])  # fmt: skip
@@ -260,13 +262,19 @@ def _write_summary(d: Path) -> None:
     jobs: list[dict[str, Any]] = []
     failed: list[dict[str, Any]] = []
     final: dict[str, Any] | None = None
-    for f in sorted(d.glob("J*.json")):
+    inc: set[str] = set()
+    reported_by: str | None = None
+    for f in sorted(d.glob("J*.json"), key=lambda p: json.loads(p.read_text())["run_id"]):
         r = json.loads(f.read_text())
         (failed if f.name.endswith(".failed.json") else jobs).append(
             {"job": r["job"], "attempt": r["attempt"], "run_id": r["run_id"],
              "host_record_sha256": r["host_record_sha256"],
              "record_sha256": hashlib.sha256(f.read_bytes()).hexdigest()})  # fmt: skip
         a = r["archive_inventory"]
+        hr = json.loads((d.parent / "hosts" / f"{r['run_id']}.json").read_text())
+        if hr["archive_inventory"]["incomplete_run_ids"]:
+            inc.update(hr["archive_inventory"]["incomplete_run_ids"])
+            reported_by = reported_by or r["run_id"]
         if final is None or a["run_id"] > final["run_id"]:
             final = {"run_id": a["run_id"], "digest": a["digest"], "total_runs": a["total_runs"]}
     (d / "summary.json").write_text(
@@ -277,8 +285,9 @@ def _write_summary(d: Path) -> None:
                 "failed_attempts": failed,
                 "host_runs_total_final": len(list((d.parent / "hosts").glob("*.json"))),
                 "inventory_final": final,
-                "archive_incomplete": False,
-                "archive_incomplete_run_ids": [],
+                "archive_incomplete": bool(inc),
+                "archive_incomplete_run_ids": sorted(inc),
+                "archive_incomplete_reported_by": reported_by,
             }
         )
     )
@@ -541,3 +550,39 @@ def test_propose_reverifies_the_archive_coverage(tmp_path: Path, monkeypatch: An
     rc, out, md = _cli(d, hosts, tmp_path / "e")
     refused = json.loads(out.read_text())["refused"]
     assert rc != 0 and any("stored archive_inventory" in r for r in refused), refused
+
+
+def test_propose_refuses_an_incomplete_archive_and_a_disagreeing_summary(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    """REVIEW-f86fa411: the proposer recomputes archive_incomplete from the verified host records."""
+    ghost = "RUN-20261214T000000Z-0000000e"
+    d, hosts = _anchored_dir(tmp_path / "a", monkeypatch, incomplete=[ghost])
+    assert json.loads((d / "summary.json").read_text())["archive_incomplete_reported_by"] == P1
+    rc, out, md = _cli(d, hosts, tmp_path / "a")
+    refused = json.loads(out.read_text())["refused"]
+    assert rc != 0 and not md.exists()
+    assert any(
+        f"archive has an incomplete run: {ghost} (reported by {P1})" in r for r in refused
+    ), refused
+    # the summary hides it: disagreement with the signed host records
+    sj = json.loads((d / "summary.json").read_text())
+    sj.update(
+        archive_incomplete=False, archive_incomplete_run_ids=[], archive_incomplete_reported_by=None
+    )
+    (d / "summary.json").write_text(json.dumps(sj))
+    rc, out, md = _cli(d, hosts, tmp_path / "a2")
+    refused = json.loads(out.read_text())["refused"]
+    assert rc != 0 and any("summary.json archive_incomplete" in r for r in refused), refused
+    # a complete archive with a summary claiming an incomplete run: disagreement too
+    d, hosts = _anchored_dir(tmp_path / "b", monkeypatch)
+    sj = json.loads((d / "summary.json").read_text())
+    sj.update(
+        archive_incomplete=True,
+        archive_incomplete_run_ids=[ghost],
+        archive_incomplete_reported_by=P1,
+    )
+    (d / "summary.json").write_text(json.dumps(sj))
+    rc, out, md = _cli(d, hosts, tmp_path / "b")
+    refused = json.loads(out.read_text())["refused"]
+    assert rc != 0 and any("summary.json archive_incomplete" in r for r in refused), refused

@@ -1790,13 +1790,48 @@ def check_bind_archive(hr: dict[str, Any], results: Path, host_records: Path, tr
             if result.get(k) != want:
                 raise SystemExit(f"refused: the job result {k} {result.get(k)!r} differs from the signed host "
                                  f"record of {rid} ({want!r})")  # fmt: skip
-    absent = sorted(_bound_run_ids(results) - set(entries))
+        own = blk["incomplete_run_ids"]  # REVIEW-f86fa411: the result and the signed record must agree
+        want_reason = f"{ARCHIVE_INCOMPLETE}: {', '.join(own)}" if own else None
+        cites = result.get("status") == "NOT_RUNNABLE" and str(result.get("not_runnable_reason") or "").startswith(
+            ARCHIVE_INCOMPLETE)  # fmt: skip
+        if cites != bool(own) or (own and result.get("not_runnable_reason") != want_reason):
+            raise SystemExit(f"refused: the job result of {rid} (status {result.get('status')!r}, reason "
+                             f"{result.get('not_runnable_reason')!r}) disagrees with its signed archive inventory "
+                             f"(incomplete {own}): a job that ran despite an incomplete archive is not bound")  # fmt: skip
+    bound_ids = _bound_run_ids(results)
+    absent = sorted(bound_ids - set(entries))
     if absent:
         raise SystemExit(f"refused: earlier bound runs absent from the archive inventory of {rid}: {absent} "
                          "(not monotone)")  # fmt: skip
+    unmat = sorted(r for r in bound_ids if r not in mat)
+    if unmat:
+        raise SystemExit(f"refused: the signed host records of bound runs {unmat} are not materialized")
+    state = archive_incomplete_state({r: mat[r] for r in bound_ids if r < str(rid)})
+    if state is not None and any(entries.get(g, "absent") is not None for g in state["ids"]):
+        raise SystemExit(f"refused: {ARCHIVE_INCOMPLETE}: {', '.join(state['ids'])} (reported by "
+                         f"{state['reported_by']}); the archive inventory of {rid} does not still list them as "
+                         "incomplete (clarification 4 (2): no later statement clears an incomplete run)")  # fmt: skip
     copy = archive_copy(hr)
     assert copy is not None  # inventory_entries required the block
     return copy
+
+
+def archive_incomplete_state(bound: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
+    """REVIEW-f86fa411 / clarification 4 (2): incompleteness from EVERY verified signed host record consulted
+    (``bound`` = run id -> record; successes and failed attempts alike). Returns ``{"ids": the union of the
+    ``archive_inventory.incomplete_run_ids``, "reported_by": the earliest run id (run-id order) reporting any}``,
+    or None when no record reports an incomplete run."""
+    ids: set[str] = set()
+    first: str | None = None
+    for rid in sorted(bound):
+        blk = bound[rid].get("archive_inventory")
+        inc = blk.get("incomplete_run_ids") if isinstance(blk, dict) else None
+        if not (isinstance(inc, list) and all(isinstance(x, str) for x in inc)):
+            raise SystemExit(f"refused: the signed host record of {rid} states no archive incomplete_run_ids")
+        if inc:
+            ids.update(inc)
+            first = first or rid
+    return None if first is None else {"ids": sorted(ids), "reported_by": first}
 
 
 def archive_coverage(bound: dict[str, dict[str, Any]], stored: dict[str, Any] | None = None) -> dict[str, Any] | None:
@@ -2055,8 +2090,10 @@ def summarize(records: Path, host_records: Path | None = None, trust: dict[str, 
     materialized calibration run is seen by a bound job or bound itself; stores ``host_runs_total_final``.
     Clarification 4 (3): ``archive_coverage`` over the bound and failed records ordered by run id (the last
     one's signed archive membership lists every other bound run and failed attempt); stores ``inventory_final``
-    and ``archive_incomplete`` (true, with ``archive_incomplete_run_ids``, when a NOT_RUNNABLE record cites an
-    incomplete archived run; every job after it, by run id, is NOT_RUNNABLE in the summary)."""
+    and ``archive_incomplete`` (``archive_incomplete_state`` over EVERY bound record's signed host record, failed
+    attempts included; REVIEW-f86fa411): true with ``archive_incomplete_run_ids`` and
+    ``archive_incomplete_reported_by``; every job from the earliest reporting run on, by run id, is NOT_RUNNABLE in
+    the summary. A NOT_RUNNABLE result citing an incomplete run and its signed record must agree."""
     trust = trust if trust is not None else pinned_trust()
     jobs, nr, cum = [], [], 0.0
     failed: list[dict[str, Any]] = []
@@ -2132,18 +2169,21 @@ def summarize(records: Path, host_records: Path | None = None, trust: dict[str, 
     missing = sorted(r for r, hr in inv.items() if _is_calibration_argv(hr.get("argv")) and r not in seen_ids | set(rids))
     if missing:
         raise SystemExit(f"refused: materialized calibration host runs neither seen by a bound job nor bound: {missing}")
-    incomplete: list[str] | None = None
-    for j in sorted(jobs, key=lambda e: str(e["run_id"])):
-        if incomplete is not None:
-            j["status"] = "NOT_RUNNABLE"
-            j["not_runnable_reason"] = f"{ARCHIVE_INCOMPLETE}: {', '.join(incomplete)}"
-        elif j["status"] == "NOT_RUNNABLE" and str(j.get("not_runnable_reason") or "").startswith(ARCHIVE_INCOMPLETE):
-            incomplete = list(hrs[j["run_id"]]["archive_inventory"]["incomplete_run_ids"])
-            if not incomplete:
-                raise SystemExit(f"refused: {j['job']} cites an incomplete archived run its signed record does not list")
+    for j in jobs:  # both sources must agree: the result record and its signed archive inventory
+        cites = j["status"] == "NOT_RUNNABLE" and str(j.get("not_runnable_reason") or "").startswith(ARCHIVE_INCOMPLETE)
+        if cites != bool(hrs[j["run_id"]]["archive_inventory"]["incomplete_run_ids"]):
+            raise SystemExit(f"refused: {j['job']} attempt {j['attempt']} ({j['run_id']}) disagrees with its signed "
+                             "archive inventory about an incomplete archived run")  # fmt: skip
+    state = archive_incomplete_state(hrs)  # REVIEW-f86fa411: every bound record, failed attempts included
+    if state is not None:
+        reason = f"{ARCHIVE_INCOMPLETE}: {', '.join(state['ids'])} (reported by {state['reported_by']})"
+        for j in jobs:
+            if str(j["run_id"]) >= state["reported_by"]:
+                j["status"], j["not_runnable_reason"] = "NOT_RUNNABLE", reason
     return {"schema": "ionmc-perf-calib-summary-1", "jobs": jobs, "failed_attempts": failed,
             "cumulative_host_h": cum, "host_runs_total_final": len(inv), "inventory_final": final,
-            "archive_incomplete": incomplete is not None, "archive_incomplete_run_ids": incomplete or [],
+            "archive_incomplete": state is not None, "archive_incomplete_run_ids": state["ids"] if state else [],
+            "archive_incomplete_reported_by": state["reported_by"] if state else None,
             "not_runnable": nr,
             "not_measured": not_measured_entries(records, host_records, trust), "label": LABEL, "footer": FOOTER}  # fmt: skip
 

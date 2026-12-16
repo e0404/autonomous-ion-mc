@@ -778,12 +778,63 @@ def test_summarize_final_coverage_and_archive_incomplete(tmp_path: Path) -> None
     nr = {"status": "NOT_RUNNABLE", "not_runnable_reason": reason, "points": [], "seeds": []}
     s1 = _setup(t, incomplete=[GHOST], rec_mutate=nr)
     _bind(s1)
-    s2 = _setup(t, rid=rid2, job="J4", cum=123.0 / 3600, incomplete=[GHOST])
+    # a later run claiming a complete archive is refused at bind (no later statement clears it)
+    s2 = _setup(t, rid=rid2, job="J4", cum=123.0 / 3600)
+    with pytest.raises(
+        SystemExit, match=f"archive has an incomplete run: {GHOST} \\(reported by {RID}\\)"
+    ):
+        _bind(s2, rid=rid2, job="J4")
+    s2 = _setup(t, rid=rid2, job="J4", cum=123.0 / 3600, incomplete=[GHOST], rec_mutate=nr)
     _bind(s2, rid=rid2, job="J4")
     doc = _sum(s1, tmp_path / "gen")
     assert doc["archive_incomplete"] is True and doc["archive_incomplete_run_ids"] == [GHOST]
+    assert doc["archive_incomplete_reported_by"] == RID
+    full = f"{reason} (reported by {RID})"
     assert [(j["job"], j["status"], j["not_runnable_reason"]) for j in doc["jobs"]] == [
-        ("J3", "NOT_RUNNABLE", reason), ("J4", "NOT_RUNNABLE", reason)]  # fmt: skip
+        ("J3", "NOT_RUNNABLE", full), ("J4", "NOT_RUNNABLE", full)]  # fmt: skip
+
+
+def test_incomplete_reported_by_a_failed_attempt_is_never_cleared(tmp_path: Path) -> None:
+    """REVIEW-f86fa411: incompleteness comes from EVERY bound record's signed host record, failed attempts included;
+    a later run claiming completeness is refused at bind; a job that ran despite an incomplete archive is refused."""
+    s = _setup(
+        tmp_path, FAIL, incomplete=[GHOST]
+    )  # failed before its NOT_RUNNABLE result was written
+    _bf(s)
+    rid9 = "RUN-20261216T000009Z-00000009"
+    h = 123.0 / 3600
+    s9 = _setup(tmp_path, rid=rid9, attempt=2, cum=h)  # claims a complete archive
+    with pytest.raises(
+        SystemExit, match=f"archive has an incomplete run: {GHOST} \\(reported by {RID}\\)"
+    ):
+        _bind(s9, rid=rid9, attempt=2)
+    s9 = _setup(
+        tmp_path, rid=rid9, attempt=2, cum=h, incomplete=[GHOST]
+    )  # ran despite it (RECORDED)
+    with pytest.raises(SystemExit, match="disagrees with its signed archive inventory"):
+        _bind(s9, rid=rid9, attempt=2)
+    reason = f"archive has an incomplete run: {GHOST}"
+    nr = {"status": "NOT_RUNNABLE", "not_runnable_reason": reason, "points": [], "seeds": []}
+    s9 = _setup(tmp_path, rid=rid9, attempt=2, cum=h, incomplete=[GHOST], rec_mutate=nr)
+    _bind(s9, rid=rid9, attempt=2)
+    doc = _sum(s, tmp_path / "gen")
+    assert doc["archive_incomplete"] is True and doc["archive_incomplete_run_ids"] == [GHOST]
+    assert (
+        doc["archive_incomplete_reported_by"] == RID and doc["failed_attempts"][0]["run_id"] == RID
+    )
+    assert [(j["run_id"], j["status"]) for j in doc["jobs"]] == [(rid9, "NOT_RUNNABLE")]
+    assert doc["jobs"][0]["not_runnable_reason"] == f"{reason} (reported by {RID})"
+    # a success record whose signed inventory has an incomplete entry: both sources must agree in summarize too
+    t = tmp_path / "s"
+    s1 = _setup(t, incomplete=[GHOST], rec_mutate=nr)
+    _bind(s1)
+    f = s1["results"] / "J3-attempt-1.json"
+    rec = json.loads(f.read_text())
+    rec["status"] = "RECORDED"
+    rec["published_sha256"] = s1["pc"].body_sha256(rec)
+    f.write_text(s1["pc"].dumps(rec))
+    with pytest.raises(SystemExit):  # the tampered result no longer re-verifies against its seal
+        _sum(s1, tmp_path / "gen")
 
 
 def test_bind_failed_j0_is_seedless_and_unlocks_attempt_2(tmp_path: Path) -> None:

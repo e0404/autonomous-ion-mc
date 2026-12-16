@@ -560,7 +560,9 @@ def anchor_reasons(directory: Path, records: list[dict[str, Any]], host_records:
     bound records and the materialized cache ``host_records`` (every record verified, ``host_inventory``), each
     bound run's signed host record carries an ``archive_inventory`` listing every earlier bound run, the stored
     ``archive_inventory`` copies equal the signed blocks, and the last one covers every other bound run
-    (``perf_calibration.archive_coverage``); its result must equal the summary's ``inventory_final``."""
+    (``perf_calibration.archive_coverage``); its result must equal the summary's ``inventory_final``. An
+    incomplete archived run reported by ANY of those host records (``archive_incomplete_state``) refuses, and so does
+    a summary whose ``archive_incomplete`` fields disagree with that recomputation (REVIEW-f86fa411)."""
     sj = directory / "summary.json"
     if not sj.is_file():
         return [f"summary.json missing in {directory}: run `perf_calibration.py summarize` on the bound records first"]
@@ -593,6 +595,15 @@ def anchor_reasons(directory: Path, records: list[dict[str, Any]], host_records:
         if cover != sd.get("inventory_final"):
             raise SystemExit(f"summary.json inventory_final {sd.get('inventory_final')!r} differs from the "
                              f"re-verified final archive inventory {cover!r}")  # fmt: skip
+        st = pc.archive_incomplete_state(bound)  # REVIEW-f86fa411: recomputed from the verified host records
+        want = (st is not None, st["ids"] if st else [], st["reported_by"] if st else None)
+        stated = (sd.get("archive_incomplete"), sd.get("archive_incomplete_run_ids"),
+               sd.get("archive_incomplete_reported_by"))  # fmt: skip
+        if stated != want:
+            raise SystemExit(f"summary.json archive_incomplete {stated!r} differs from the signed host records {want!r}")
+        if st is not None:
+            raise SystemExit(f"{pc.ARCHIVE_INCOMPLETE}: {', '.join(st['ids'])} (reported by {st['reported_by']}); "
+                             "no later statement clears it (clarification 4 (2)): no proposal")  # fmt: skip
     except SystemExit as exc:
         why.append(f"archive inventory coverage does not re-verify: {exc}")
     final = summ.get("host_runs_total_final") if isinstance(summ, dict) else None
