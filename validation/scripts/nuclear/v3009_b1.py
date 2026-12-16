@@ -64,7 +64,7 @@ CONTROL = "sigma_r_x1p10"
 ROW_FILES = {14: "par-hist-", 15: "par-stat-", 16: "par-stat-", 17: "perf-", 18: "par-fn-"}
 PAR_HIST_N, PAR_HIST_B = 200, 10
 PAR_STAT_N = {"python": 3000, "warp": 30000}
-PAR_STAT_B = 10
+PAR_STAT_B = 10  # super-batches of the T12 rule (internal batches: ``batches_for``)
 PERF_N = {"python": 300, "warp": 3000}
 PERF_WARM_N = 20
 PERF_REPEATS = 3
@@ -321,6 +321,13 @@ def write_record(row: int, stem: str, rec: dict[str, Any]) -> Path:
     return out
 
 
+def batches_for(n: int) -> int:
+    """B1 clarification 3: PERF / PAR-STAT runs use the campaign-2 convention ``N / 50`` (LS2 quantum floor);
+    only the untimed PERF warm-up (N = 20, below the floor) uses a single batch.  PAR-HIST (200 / 10) and
+    PAR-FN (<= 50 per batch, 10 batches) keep their own counts."""
+    return 1 if n == PERF_WARM_N else int(D.campaign2_batches(n))
+
+
 def make_eff(case: tuple[str, float, int], n: int, n_batches: int, seed: int, *, control: str = "none",
              diag: bool = False, trace: int = 0) -> Any:  # fmt: skip
     """``validate(build_config(...))`` of the campaign main geometry (backend python); diagnostics
@@ -465,9 +472,10 @@ def host_par_stat(side: str, attempt: int, control: str | None) -> int:
     require_planned(row, attempt, [seed])
     t0 = time.perf_counter()
     n = PAR_STAT_N[side]
-    eff = make_eff(PC["c250"], n, PAR_STAT_B, seed, control=control or "none")
+    nb = batches_for(n)
+    eff = make_eff(PC["c250"], n, nb, seed, control=control or "none")
     z_p = 6
-    body = measure_par_stat(eff, side, z_p, n, PAR_STAT_B)
+    body = measure_par_stat(eff, side, z_p, n, nb)
     stem = f"par-stat-{side}{'-control' if control else ''}-attempt-{attempt}"
     rec = common("par-stat", row, sha, tree, attempt, case="c250", side=side, control=control, seeds=[seed],
                  eff_digest=D.eff_digest(eff), wall_s=time.perf_counter() - t0, verdict="RECORDED",
@@ -496,7 +504,7 @@ def host_cold_compile(case: str, seed: int, cache: str) -> int:
     wp.config.kernel_cache_dir = cache
     from ionmc.transport import warp_ion_nuclear as WN
 
-    eff = make_eff(PERF_CASES[case], PERF_WARM_N, 10, seed)
+    eff = make_eff(PERF_CASES[case], PERF_WARM_N, batches_for(PERF_WARM_N), seed)
     print(json.dumps({"compile_s": WN.IonNuclearWarpRunner(eff).compile_s}))
     return 0
 
@@ -512,13 +520,13 @@ def host_perf(side: str, case: str, attempt: int) -> int:
     cold = cold_compile_seconds(case, seeds[0]) if side == "warp" else {}
 
     def make(nn: int, seed: int) -> Any:
-        return make_eff(PERF_CASES[case], nn, 10, seed)
+        return make_eff(PERF_CASES[case], nn, batches_for(nn), seed)
 
     def sim_run() -> float:
         from ionmc.simulation import Simulation
 
         cfg = D.build_config({"ion": ion, "e_per_u": e, "thin": False, "nuclear": True, "control": "none"},
-                             300, 10, seeds[1], D.EVIDENCE_TABLE_ID, D.EVIDENCE_PHYSICS_EXTRA)  # fmt: skip
+                             300, batches_for(300), seeds[1], D.EVIDENCE_TABLE_ID, D.EVIDENCE_PHYSICS_EXTRA)  # fmt: skip
         t = time.perf_counter()
         Simulation(cfg).run()
         return time.perf_counter() - t
@@ -526,7 +534,7 @@ def host_perf(side: str, case: str, attempt: int) -> int:
     body = measure_perf(side, make, seeds, n, PERF_WARM_N, sim_run if side == "python" else None)
     body.update(cold)
     eff = make(n, seeds[1])
-    rec = common("perf", 17, sha, tree, attempt, case=case, side=side, n=n, n_batches=10,
+    rec = common("perf", 17, sha, tree, attempt, case=case, side=side, n=n, n_batches=batches_for(n),
                  seeds=[{"r": r, "k": k_perf(i, attempt, r), "seed": s} for r, s in seeds.items()],
                  eff_digest=D.eff_digest(eff), wall_s=time.perf_counter() - t0, verdict="RECORDED",
                  gating_threads={"device": "cpu", "cpu_workers": 1, "single_process": True}, **body)  # fmt: skip
@@ -543,7 +551,7 @@ def rebuild_digest(control: str, seed: int) -> str:
     seed, n_histories and n_batches).  Needs the LV cache."""
     if not os.environ.get("IONMC_CACHE_DIR"):
         raise SystemExit("refused: IONMC_CACHE_DIR is unset; the grader rebuilds the effective configuration")
-    return str(D.eff_digest(make_eff(PC["c250"], 20, PAR_STAT_B, seed, control=control)))
+    return str(D.eff_digest(make_eff(PC["c250"], 20, batches_for(20), seed, control=control)))
 
 
 def par_stat_grade(py: dict[str, Any], warp: dict[str, Any], ctl: dict[str, Any],

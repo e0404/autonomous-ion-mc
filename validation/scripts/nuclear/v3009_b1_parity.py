@@ -271,27 +271,41 @@ IDD_GRID, FLU_GRID, LAT_GRID = "idd", "flu", "lat"
 FLU_PITCH_MM = 2.0  # the 'flu' grid spacing of the campaign geometry
 
 
+N_SUPER = 10  # PAR-STAT super-batches (B1 clarification 3)
+
+
 def par_stat_observables(result: Any, z_p: int, n: int, n_batches: int) -> dict[str, Any]:
-    """Per-batch observables of one PAR-STAT sample (lists, JSON-ready): ``idd`` (B, nz), per-Z
+    """Per-SUPER-batch observables of one PAR-STAT sample (B1 clarification 3: the run has ``n_batches``
+    internal batches, a multiple of 10; super-batch k = the union of the internal batches b with
+    b mod 10 = k, i.e. N / 10 histories each; numerator sums are added over the group and normalised per
+    primary of the group).  Lists, JSON-ready (B = 10 below): ``idd`` (B, nz), per-Z
     fluence at every plane ``fz_all`` (B, Z_P, 200), lateral second moments of Z = 1, 2 at every plane
     ``lat_m2`` (B, 2, 200), ``total_deposit_mev`` (B,), ``r80_mm`` and ``r20_minus_r80_mm`` (B,),
     ``r80_fix_own`` (R80 of the sample's own mean IDD).  Per-batch fluence = per-batch numerator
     sums / ((N / B) voxel volume) [1/mm^2 per primary]; the batch mean must equal ``QuantityResult.mean`` to 1e-12 relative."""
     from ionmc.results import _quantity_batches
 
+    if n_batches % N_SUPER or n % N_SUPER:
+        raise SystemExit(f"fail closed: n = {n}, n_batches = {n_batches} are not multiples of {N_SUPER}")
     qb = _quantity_batches(result)
-    hpb = n / n_batches
+    hpb = n / N_SUPER  # histories of one super-batch
+
+    def group(a: Any) -> np.ndarray:
+        """Sum of the internal batches b with b mod 10 = k (axis 0 is the internal batch index)."""
+        a = np.asarray(a, dtype=np.float64)
+        return np.asarray(a.reshape(n_batches // N_SUPER, N_SUPER, *a.shape[1:]).sum(axis=0))
+
     grid = {g.name: g for g in result.grids}
     sg = {g.name: g for g in result.effective_config.requested.scoring}
-    bidd = np.asarray(grid[IDD_GRID].batch_energy_mev, dtype=np.float64)  # (B, 1, 1, nz)
-    idd = bidd.reshape(bidd.shape[0], -1)
+    bidd = np.asarray(grid[IDD_GRID].batch_energy_mev, dtype=np.float64)  # (internal B, 1, 1, nz)
+    idd = group(bidd.reshape(bidd.shape[0], -1))
     z_mm = OBS.centres(idd.shape[1], 1.0)
 
     def fluence(gname: str, qname: str) -> np.ndarray:
         num, den = qb[(gname, qname)]
         assert den is None, f"{qname}: unexpected denominator"
         vol = float(np.prod(sg[gname].spacing_mm))  # voxel volume [mm^3]; fluence [1/mm^2] per primary
-        per_batch = np.asarray(num, dtype=np.float64) / (hpb * vol)
+        per_batch = group(num) / (hpb * vol)
         mean = np.asarray(grid[gname].quantities[qname].mean, dtype=np.float64)
         err = float(np.max(np.abs(per_batch.mean(axis=0) - mean) / np.maximum(np.abs(mean), 1e-300)
                            * (np.abs(mean) > 0)))  # fmt: skip
@@ -299,16 +313,16 @@ def par_stat_observables(result: Any, z_p: int, n: int, n_batches: int) -> dict[
             raise SystemExit(f"fail closed: per-batch {qname} mean differs from QuantityResult.mean ({err:.3e})")
         return per_batch
 
-    fz = np.stack([fluence(FLU_GRID, f"fz{z}").reshape(n_batches, -1) for z in range(1, z_p + 1)], axis=1)
+    fz = np.stack([fluence(FLU_GRID, f"fz{z}").reshape(N_SUPER, -1) for z in range(1, z_p + 1)], axis=1)
     lz = {z: fluence(LAT_GRID, f"lz{z}") for z in (1, 2)}
     lg = next(g for g in result.effective_config.requested.scoring if g.name == LAT_GRID)
     x = lg.origin_mm[0] + (np.arange(lg.shape[0]) + 0.5) * lg.spacing_mm[0]
     y = lg.origin_mm[1] + (np.arange(lg.shape[1]) + 0.5) * lg.spacing_mm[1]
     lat = np.stack([
-        [OBS.lateral_second_moment(lz[z][b], x, y) for z in (1, 2)] for b in range(n_batches)
+        [OBS.lateral_second_moment(lz[z][b], x, y) for z in (1, 2)] for b in range(N_SUPER)
     ])  # fmt: skip
     r80s, r20m80 = [], []
-    for b in range(n_batches):
+    for b in range(N_SUPER):
         r80, _r20, d = OBS.r80_r20(z_mm, idd[b])
         r80s.append(r80)
         r20m80.append(d)

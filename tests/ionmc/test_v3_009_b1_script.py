@@ -584,6 +584,67 @@ def test_summary_and_sources() -> None:
     assert r.returncode == 0  # the driver is untouched (read-only import)
 
 
+# -- 7b. B1 clarification 3: batch realisation ------------------------------------------------
+def test_batch_table_per_command(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert [B.batches_for(n) for n in (20, 300, 3000, 30000)] == [1, 6, 60, 600]
+    got: list[tuple[str, int, int]] = []
+
+    def fake_make(case: Any, n: int, nb: int, seed: int, **k: Any) -> Any:
+        got.append((case[0], n, nb))
+        return object()
+
+    monkeypatch.setattr(B, "make_eff", fake_make)
+    monkeypatch.setattr(B, "host_gate", lambda: ("a" * 40, "t" * 40))
+    monkeypatch.setattr(B, "require_attempt", lambda *a, **k: None)
+    monkeypatch.setattr(B, "require_planned", lambda *a, **k: None)
+    monkeypatch.setattr(B, "common", lambda *a, **k: {})
+    monkeypatch.setattr(B, "write_record", lambda *a, **k: "x")
+    monkeypatch.setattr(D, "eff_digest", lambda e: "d")
+    monkeypatch.setattr(
+        B, "measure_par_stat", lambda eff, side, z, n, nb: {"n": n, "n_batches": nb}
+    )
+    for side, n in (("python", 3000), ("warp", 30000)):
+        got.clear()
+        B.host_par_stat(side, 1, None)
+        assert got == [("C", n, n // 50)]
+    monkeypatch.setattr(B, "cold_compile_seconds", lambda *a: {})
+
+    def fake_perf(side: str, make: Any, seeds: Any, n: int, warm: int, sim_run: Any = None) -> Any:
+        for nn in (warm, n, 300):
+            make(nn, 1)
+        return {}
+
+    monkeypatch.setattr(B, "measure_perf", fake_perf)
+    for side, n in (("python", 300), ("warp", 3000)):
+        got.clear()
+        B.host_perf(side, "c400", 1)
+        assert [(x[1], x[2]) for x in got[:-1]] == [(20, 1), (n, n // 50), (300, 6)]
+        assert got[-1][2] == n // 50  # the record's own eff
+
+
+def test_par_stat_super_batches() -> None:
+    """10 super-batches (batch b -> b mod 10), N / 10 histories each; the sums equal the run totals;
+    the 1e-12 self-check against QuantityResult.mean passes; T12 grading input has 10 rows."""
+    P = B.load_parity()
+    with pytest.MonkeyPatch.context() as mp:
+        eff = H.c250(mp, n=100, n_batches=20, diag=False)
+        cap = P.capture(eff, 100, backend="python")
+        res = D._finish(eff, [cap["part"]])
+        obs = P.par_stat_observables(res, 6, 100, 20)
+        grid = {g.name: g for g in res.grids}
+        bidd = np.asarray(grid[P.IDD_GRID].batch_energy_mev, dtype=np.float64)
+        bidd = bidd.reshape(20, -1)
+        idd = np.asarray(obs["idd"])
+        assert idd.shape[0] == 10 and len(obs["fz_all"]) == 10 and len(obs["lat_m2"]) == 10
+        for k in range(10):
+            assert np.array_equal(idd[k], bidd[k] + bidd[k + 10])  # b mod 10 = k
+        assert np.isclose(idd.sum(), bidd.sum(), rtol=1e-14)
+        with pytest.raises(SystemExit, match="multiples of 10"):
+            P.par_stat_observables(res, 6, 100, 15)
+        t12 = P.t12_from_record({"observables": obs}, 20.0, 10)
+        assert "idd" in t12.arrays
+
+
 # -- 8. the measurement kernels on the synthetic world (N = 4 / 8) --------------------------------
 def test_measure_kernels_synthetic() -> None:
     with pytest.MonkeyPatch.context() as mp:
@@ -592,8 +653,9 @@ def test_measure_kernels_synthetic() -> None:
         hist = B.measure_par_hist(ed, ep, 8)
         assert hist["pass"], hist["python_vs_warp_diag_off"]
         assert hist["warp_diag_on_vs_off_bitwise"] == {"edep": True, "counter_rows": True}
-        st = B.measure_par_stat(ep, "python", 6, 8, 4)
-        assert st["cons2"]["n_violations"] == 0 and len(st["observables"]["idd"]) == 4
+        ep100 = H.c250(mp, n=100, n_batches=20, diag=False)
+        st = B.measure_par_stat(ep100, "python", 6, 100, 20)
+        assert st["cons2"]["n_violations"] == 0 and len(st["observables"]["idd"]) == 10
         P = B.load_parity()
         t12 = P.t12_from_record({"observables": st["observables"]}, 20.0, 2)
         assert (
