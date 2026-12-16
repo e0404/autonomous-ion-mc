@@ -191,8 +191,13 @@ Decided (not open): the implementation option is B (section 4); proton-primary n
   negligible against the host event cost. Files: `ion_nuclear_support.py` (species-indexed deposit and channel helpers),
   `ion_nuclear_kernel.py` (kernel factory), `warp_ion_nuclear.py` (runner, phase 4). Option B, the parity design, the frozen
   rows and the CAP-B1 mechanism are unchanged; the phase table's file names were indicative. Phase 3A evidence (T3-A,
-  single launch at generation cap 0, tests/ionmc/test_v3_009_ion_nuclear_kernel.py): P1, P2, P3 and C 250 MeV/u with
-  multiple scattering and tallies are bitwise identical to the Python reference in tally rows, trace floats and end
-  states; counters, deposits, channel accumulators and end codes identical. Not a clinical claim.
+  single launch at generation cap 0, tests/ionmc/test_v3_009_ion_nuclear_kernel.py): the ENFORCED gate is the plan
+  tolerance (tally rows 1e-12 relative, trace floats and end states rtol = atol = 1e-10; counters, deposits, channel
+  accumulators and end codes identical); the test additionally reports the bitwise status, and on the experiment host
+  (logged runs b1p3a-t3a-all2 and b1p3a-t3a-final2 at fb72c307, host fingerprint of
+  `tests/ionmc/data/v3_009_pyref_pin_host.json`) P1, P2, P3 and C 250 MeV/u were OBSERVED bitwise identical (max |w - p|
+  = 0 in tally rows, trace floats and end states). Bitwise agreement is not claimed for other platforms (decision 0047
+  limitation 23); the exact-SHA evidence of the bitwise status at LV scale is the per-case flag of the PAR-HIST summary
+  records written by phase 6. Not a clinical claim.
 
 Not a clinical claim.

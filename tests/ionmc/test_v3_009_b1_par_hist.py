@@ -347,8 +347,18 @@ def test_run_qualification_never_persists(tmp_path: Path, monkeypatch: pytest.Mo
     with pytest.MonkeyPatch.context() as mp:
         eff = _p2(world, mp)
         part = WN.run_qualification(eff, 0, 4)
+        part_ref = ref._Reference(eff).run_range(0, 4)
     assert part.meta["backend_qualification"] == "b1-unqualified"
-    assert "nuclear_diagnostics" not in part.meta
+    # CAP-B1 (ii): the same runner result structure as ``_Reference.run_range``. The ion model of
+    # decision 0047 runs with ``eff.nuclear`` None, so the reference attaches NO
+    # ``nuclear_diagnostics`` block for ion + nuclear runs (reference.py: only ``if self.nuc is not
+    # None``, the proton model of decision 0041); the qualification result mirrors the reference
+    # key set exactly, plus its own qualification/timing keys only.
+    assert "nuclear_diagnostics" not in part_ref.meta
+    qual_keys = {"backend_qualification", "device", "compile_s", "rounds", "total_s"}
+    assert set(part.meta) - qual_keys == set(part_ref.meta)
+    assert part.tally_components is not None and part_ref.tally_components is not None
+    assert type(part) is type(part_ref)
     assert os.listdir(tmp_path) == []  # nothing written to the working directory
 
 
