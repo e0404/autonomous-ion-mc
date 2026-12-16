@@ -1324,12 +1324,15 @@ def pre_measurement_failures(records: Sequence[dict[str, Any]]) -> set[int]:
             if r.get("status") == "FAILED" and r.get("schema") == FAILED_SCHEMA and _tree_of(r) not in job_trees}  # fmt: skip
 
 
-def check_prior_trees(records_dir: Path, current: dict[str, str]) -> None:
+def check_prior_trees(records_dir: Path, current: dict[str, str], host_records: Path | None = None,
+                      trust: dict[str, Any] | None = None) -> None:  # fmt: skip
     """Refuse when any bound record (success or FAILED attempt) of the tracked dir states measurement-tree digests
     other than ``current``. One exception (A-10 clarification 5 (3)): a bound FAILED attempt whose tree differs is a
     pre-measurement failure (``pre_measurement_failures``) and is excluded when NO bound job record (``RECORD_RE``:
     RECORDED or NOT_RUNNABLE) of the directory has that same tree; a job record at a different tree, and a FAILED
-    attempt whose tree some job record shares, still refuse."""
+    attempt whose tree some job record shares, still refuse. A tolerated FAILED attempt is first re-verified by
+    ``verify_failed_bound`` (signed record, and its tree digests against ``measurement_tree(code_sha)``): the
+    exception never rests on unverified digests (``host_records`` / ``trust`` default as there)."""
     bound: list[tuple[str, dict[str, Any]]] = []
     for f in sorted(records_dir.glob("J*.json")) if records_dir.is_dir() else []:
         if not (RECORD_RE.fullmatch(f.name) or FAILED_RE.fullmatch(f.name)):
@@ -1339,9 +1342,12 @@ def check_prior_trees(records_dir: Path, current: dict[str, str]) -> None:
             bound.append((f.name, rec))
     pre = pre_measurement_failures([r for _, r in bound])
     for i, (name, rec) in enumerate(bound):
-        if _tree_of(rec) != current and i not in pre:
+        if _tree_of(rec) == current:
+            continue
+        if i not in pre:
             raise SystemExit(f"refused: bound record {name} has measurement tree {_tree_of(rec)}, the current "
                              f"one is {current} (A-10 clarification 2 (1); the step is void)")  # fmt: skip
+        verify_failed_bound(rec, host_records, trust)  # the exception needs a verified binding
 
 
 # Every field ``bind`` adds to the published record; the tracked record without them is byte-identical (``dumps``)
@@ -1587,7 +1593,10 @@ def verify_failed_bound(rec: dict[str, Any], host_records: Path | None = None,
     """Re-verify a tracked FAILED-attempt binding (``verify_bound`` minus the success and manifest checks): schema,
     status FAILED, no metrics, file digest = ``host_record_sha256``, ``check_failed_host_record`` against the
     canonical argv the record implies, and the copied signed fields (duration, exit code, timed out, succeeded,
-    stderr tail) equal to the signed record's. Returns ``{"host_record", "signed_duration_seconds"}``."""
+    stderr tail) equal to the signed record's, and the stated tree digests (``_tree_of``) equal to
+    ``measurement_tree(code_sha)`` of the host-signed commit (as ``verify_bound``; a commit git cannot resolve
+    refuses), so ``pre_measurement_failures`` never classifies on unverified digests. Returns
+    ``{"host_record", "signed_duration_seconds"}``."""
     rid, hsha = rec.get("run_id"), rec.get("host_record_sha256")
     if not (isinstance(rid, str) and RUN_ID_RE.fullmatch(rid) and isinstance(hsha, str)):
         raise SystemExit("refused: failed-attempt record has no binding (run_id / host_record_sha256)")
@@ -1610,6 +1619,14 @@ def verify_failed_bound(rec: dict[str, Any], host_records: Path | None = None,
         raise SystemExit(f"refused: stderr_tail of the failed binding differs from the signed record of {rid}")
     if rec.get("archive_inventory") != archive_copy(hr):
         raise SystemExit(f"refused: archive_inventory of the failed binding differs from the signed record of {rid}")
+    code_sha = str(rec.get("code_sha"))
+    try:
+        mt = measurement_tree(code_sha)
+    except (subprocess.CalledProcessError, OSError) as exc:
+        raise SystemExit(f"refused: the commit {code_sha[:12]} of the failed binding of {rid} does not resolve: {exc}") from exc
+    if _tree_of(rec) != mt:
+        raise SystemExit(f"refused: the tree digests of the failed binding of {rid} differ from "
+                         f"measurement_tree({code_sha[:12]})")  # fmt: skip
     return {"host_record": hr, "signed_duration_seconds": dur}
 
 
@@ -1971,7 +1988,7 @@ def bind_failed(job: str, attempt: int, run_id: str, results: Path | None = None
     if j0 is not None:
         load_bound_j0(j0, results, host_records, trust)
     tree = measurement_tree(head)
-    check_prior_trees(results, tree)
+    check_prior_trees(results, tree, host_records, trust)
     hits = [e for e in ledger["entries"] if e["job"] == job and e["attempt"] == attempt]
     seedless = job == "J0"  # J0 draws no seed (A-10 (3)): no ledger entry exists or is required
     if seedless and hits:
@@ -2056,7 +2073,7 @@ def bind(job: str, attempt: int, run_id: str, results: Path | None = None, host_
         raise SystemExit(f"refused: {name} states measurement tree {tree}, its commit has another")
     if tree != (current_tree if current_tree is not None else measurement_tree("HEAD")):
         raise SystemExit(f"refused: {name} measurement tree differs from the current commit's")
-    check_prior_trees(results, tree)
+    check_prior_trees(results, tree, host_records, trust)
     if rec.get("j0_path") is not None:
         load_bound_j0(rec["j0_path"], results, host_records, trust)
         ins = {i.get("path"): i.get("sha256") for i in rec.get("inputs", [])}

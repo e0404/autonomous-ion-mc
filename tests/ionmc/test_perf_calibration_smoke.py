@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -864,9 +865,9 @@ def _tree_rec(
             "run_id": run_id, **tree}  # fmt: skip
 
 
-def test_check_prior_trees_tolerates_only_a_pre_measurement_failed_attempt(tmp_path: Path) -> None:
-    """A-10 clarification 5 (3): a bound FAILED attempt at a foreign tree is excluded only when no job record has
-    that tree; a job record at a foreign tree, or a FAILED attempt sharing its tree with a job record, refuses."""
+def test_check_prior_trees_refuses_a_measured_or_foreign_job_tree(tmp_path: Path) -> None:
+    """A-10 clarification 5 (3): a job record at a foreign tree, or a FAILED attempt sharing its tree with a job
+    record, refuses (the tolerated case needs a verified binding: see the summarize test below)."""
     pc = _pc()
     cur = {"src_ionmc_tree": "a" * 40, "scripts_tree_sha256": "b" * 64}
     old = {"src_ionmc_tree": "a" * 40, "scripts_tree_sha256": "c" * 64}
@@ -875,13 +876,6 @@ def test_check_prior_trees_tolerates_only_a_pre_measurement_failed_attempt(tmp_p
         d.mkdir(exist_ok=True)
         (d / name).write_text(json.dumps(rec))
 
-    d1 = tmp_path / "failed-only"
-    put(d1, "J0-attempt-1.failed.json", _tree_rec(pc, "f", old, failed=True))
-    pc.check_prior_trees(d1, cur)  # pre-measurement failure: tolerated
-    put(d1, "J3-attempt-1.json", _tree_rec(pc, "j", cur))
-    pc.check_prior_trees(
-        d1, cur
-    )  # a job record at the CURRENT tree does not share the failed attempt's tree
     d2 = tmp_path / "shared"
     put(d2, "J0-attempt-1.failed.json", _tree_rec(pc, "f", old, failed=True))
     put(
@@ -906,24 +900,51 @@ def test_check_prior_trees_tolerates_only_a_pre_measurement_failed_attempt(tmp_p
     pc.check_prior_trees(d5, cur)
 
 
+def _earlier_commit(pc: Any) -> str:
+    """A real earlier commit that touched the calibration script (its measurement tree differs from HEAD's)."""
+    old = subprocess.run(["git", "log", "-n1", "--skip=1", "--format=%H", "--", "benchmarks/transport/perf_calibration.py"],
+                         capture_output=True, text=True, cwd=REPO, check=False).stdout.strip()  # fmt: skip
+    if len(old) != 40 or pc.measurement_tree(old) == pc.measurement_tree("HEAD"):
+        pytest.skip("history lacks an earlier commit with another measurement tree")
+    return old
+
+
 def test_summarize_tolerates_a_pre_measurement_failed_attempt_only(tmp_path: Path) -> None:
-    """A-10 clarification 5 (3), end to end: a bound FAILED attempt 1 at a foreign tree with no job record there
-    summarizes next to a RECORDED attempt 2 at the current tree (its hours still counted, marked
-    ``pre_measurement``); a second job record at the foreign tree makes the same directory refuse."""
-    s = _setup(tmp_path, FAIL)
+    """A-10 clarification 5 (3), end to end: a bound FAILED attempt 1 at the REAL tree of an earlier commit with no
+    job record there summarizes next to a RECORDED attempt 2 at the current tree (its hours still counted, marked
+    ``pre_measurement``); a failed binding whose tree digest was edited after binding is refused by
+    ``verify_failed_bound`` (so by ``summarize`` and ``check_prior_trees``)."""
+    pc0 = _pc()
+    old = _earlier_commit(pc0)
+    s = _setup(tmp_path, {**FAIL, "sha": old})
     pc = s["pc"]
     h = 123.0 / 3600
-    dest = _bf(s)
+    dest = pc.bind_failed(
+        "J3", 1, RID, results=s["results"], host_records=s["hosts"], trust=s["trust"], head=old
+    )
+    assert (
+        json.loads(dest.read_text())["scripts_tree_sha256"]
+        == pc.measurement_tree(old)["scripts_tree_sha256"]
+    )
     rid2 = "RUN-20261216T000009Z-00000009"
     _setup(tmp_path, rid=rid2, cum=h, attempt=2)
     _bind(s, rid=rid2, attempt=2)
-    foreign = pc.dumps({**json.loads(dest.read_text()), "scripts_tree_sha256": "0" * 64})
-    dest.write_text(foreign)
+    cur = pc.measurement_tree("HEAD")
+    pc.check_prior_trees(
+        s["results"], cur, s["hosts"], s["trust"]
+    )  # tolerated: verified, no job record at its tree
     gen = tmp_path / "gen"
     gen.mkdir()
     doc = _sum(s, gen)
     assert [e["pre_measurement"] for e in doc["failed_attempts"]] == [True]
     assert doc["cumulative_host_h"] == pytest.approx(2 * h) and len(doc["jobs"]) == 1
+    good = dest.read_text()
+    dest.write_text(pc.dumps({**json.loads(good), "scripts_tree_sha256": "0" * 64}))
+    with pytest.raises(SystemExit, match="differ from measurement_tree"):
+        pc.check_prior_trees(s["results"], cur, s["hosts"], s["trust"])
+    with pytest.raises(SystemExit, match="differ from measurement_tree"):
+        _sum(s, gen)
+    dest.write_text(good)
     # bind refuses a job record at a tree its commit does not have, so the shared predicate is checked directly:
     # a job record at the failed attempt's tree makes it a measured failure (summarize then keeps it in the tree set)
     fa = {

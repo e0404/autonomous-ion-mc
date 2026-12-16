@@ -448,8 +448,7 @@ def test_propose_cli_refuses_duplicate_and_malformed_summary_entries(
         assert rc != 0 and not md.exists() and any(needle in r for r in refused), (sub, refused)
 
 
-def _failed_attempt_1(d: Path, hosts: Path, monkeypatch: Any, code_sha: str | None = None,
-                      scripts: str = "f" * 64) -> None:  # fmt: skip
+def _failed_attempt_1(d: Path, hosts: Path, monkeypatch: Any, code_sha: str | None = None) -> None:
     """A bound FAILED attempt 1 of J3 (as ``perf_calibration.bind_failed`` writes it) with its signed host record."""
     import hashlib
     import importlib
@@ -465,7 +464,7 @@ def _failed_attempt_1(d: Path, hosts: Path, monkeypatch: Any, code_sha: str | No
                          "archive_inventory": blk}, kp, "host-runner")  # fmt: skip
     (hosts / f"{P0}.json").write_text(json.dumps(hr))
     rec = {"schema": _mod().FAILED_RECORD_SCHEMA, "job": "J3", "attempt": 1, "status": "FAILED", "dirty": False,
-           "smoke": False, "code_sha": head, "src_ionmc_tree": TREE, "scripts_tree_sha256": scripts,
+           "smoke": False, "code_sha": head, **pc.measurement_tree(head),  # verify_failed_bound: the real digests of the signed commit
            "cumulative_hours_in": 0.0, "host_runs_total": 0, "archive_inventory": _copy(P0, blk), "j0_path": None,
            "run_id": P0, "host_record_sha256": hashlib.sha256((hosts / f"{P0}.json").read_bytes()).hexdigest(),
            "signed_duration_seconds": 30.0, "exit_code": 1, "timed_out": False, "succeeded": False,
@@ -628,13 +627,24 @@ def test_propose_anchor_excludes_a_pre_measurement_failure_sha(
         for c in _mod()._changed_paths(REPO, old, _head()) or []
     )
     d, hosts = _anchored_dir(tmp_path / "a", monkeypatch, attempt=2, failed_first=True,
-                             failed_kw={"code_sha": old, "scripts": "0" * 64})  # fmt: skip
+                             failed_kw={"code_sha": old})  # fmt: skip
     rc, out, md = _cli(d, hosts, tmp_path / "a")
     assert rc == 0, json.loads(out.read_text()).get("refused")
-    d, hosts = _anchored_dir(
-        tmp_path / "b", monkeypatch, attempt=2, failed_first=True, failed_kw={"code_sha": old}
-    )  # the failed attempt shares the job record's tree
+    # a job record measured at the failed attempt's (real) tree: no pre-measurement failure, its SHA counts
+    d, hosts = _anchored_dir(tmp_path / "b", monkeypatch, attempt=2, failed_first=True, failed_kw={"code_sha": old},
+                             **_mod()._perfcal().measurement_tree(old))  # fmt: skip
     rc, out, md = _cli(d, hosts, tmp_path / "b")
     assert rc != 0 and any(
         "differ by more than evidence commits" in r for r in json.loads(out.read_text())["refused"]
+    )
+    # a failed binding whose tree digest was edited after binding is refused by the shared verifier
+    d, hosts = _anchored_dir(tmp_path / "c", monkeypatch, summary=False, attempt=2, failed_first=True,
+                             failed_kw={"code_sha": old})  # fmt: skip
+    f = d / "J3-attempt-1.failed.json"
+    rec = json.loads(f.read_text())
+    f.write_text(_mod()._perfcal().dumps({**rec, "scripts_tree_sha256": "0" * 64}))
+    _write_summary(d)
+    rc, out, md = _cli(d, hosts, tmp_path / "c")
+    assert rc != 0 and any(
+        "differ from measurement_tree" in r for r in json.loads(out.read_text())["refused"]
     )
