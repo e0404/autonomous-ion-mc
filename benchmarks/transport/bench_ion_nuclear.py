@@ -168,9 +168,9 @@ def child_main(spec_path: str) -> int:
         wall = time.perf_counter() - t0
         tim = dict(res.timings)
         comp = float(tim.get("compile", 0.0))
-        transport = float(tim.get("transport", wall))
+        transport = float(tim.get("transport", wall))  # timings["transport"]: runner-level rate only
         out["repeats"].append({"r": r, "seed": seeds[r], "wall_seconds": wall, "compilation_seconds": comp,
-                               "transport_seconds": transport, "valid": bool(res.valid),
+                               "transport_seconds": wall, "timings_transport_seconds": transport, "valid": bool(res.valid),
                                "histories_per_second": n / wall,
                                "histories_per_second_runner": n / (transport - comp) if transport > comp else None})  # fmt: skip
     try:
@@ -210,7 +210,7 @@ def point_record(plan: dict[str, Any], child: dict[str, Any] | None, m: dict[str
         "p": plan["p"], "workload": f"J1-{plan['case']}", "variant": "nuclear-off", "backend": backend,
         "precision": "float64", "label": "B1 report-only ratios; nuclear off", "status": "RECORDED", "refusal": None,
         "physics": {"nuclear": False, "stopping_model": "bethe-ionmc-v1" if proton else "bethe-ionmc-v2",
-                    "nuclear_table_id": None, "nuclear_control": "none", "em_only": False,
+                    "nuclear_table_id": None, "nuclear_control": "none", "em_only": True,
                     "proton_table_id_resolved": proton_tid if proton else None},
         "beam": {"species": "proton" if proton else "carbon12", "energy_per_u_mev": 150.0 if proton else 400.0,
                  "sigma_lat_mm": 3.0, "sigma_e_rel": 0.005},
@@ -238,7 +238,7 @@ def point_record(plan: dict[str, Any], child: dict[str, Any] | None, m: dict[str
              "process_wall_seconds": None, "wall_seconds": x["wall_seconds"],
              "histories_per_second": x["histories_per_second"],
              "histories_per_second_runner": x["histories_per_second_runner"],
-             "compilation_seconds": x["compilation_seconds"], "transport_seconds": x["transport_seconds"],
+             "compilation_seconds": x["compilation_seconds"], "transport_seconds": x["transport_seconds"],  # = wall (no save at J1)
              "valid": x["valid"], "host_peak_mib": m["host_peak_mib"], "threads": child.get("threads_after"),
              "kernel": None} for x in child["repeats"]]  # fmt: skip
     pt["runs"] = runs

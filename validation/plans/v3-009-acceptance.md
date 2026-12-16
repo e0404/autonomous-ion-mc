@@ -696,6 +696,29 @@ Host runner only; one job at a time, no other host job and no sandbox pytest whi
 `cpu_workers = 1`, verified per B1 clarification 1 (2); the next job starts only after the previous record is
 recovered. Not a clinical claim.
 
+**[2026-12-16, A-10 clarification 1 (orchestrator decision; prospective, before any calibration run and before any
+calibration record exists; from Codex review REVIEW-4b12af4e of the scripts at d66bef05; no change to the matrix, the
+rules (5)-(9), the seed family, the caps or the ceiling)]** (1) Rule (4)(c) is literal: where item (3) states n_batches
+(or fixes it by reference, as the INF r = 9 configuration does) that value is the only one tried and a refusal at it is
+NOT_RUNNABLE; the fallback list {40, 20, 10, 2} applies only to cells for which (3) states no value. (2) Rule (4)(e)
+applies whenever a measured rate of the same (workload, backend) exists in this step; for the first cell of a
+(workload, backend) the projection comes from the committed host records of the same backend where one exists (CF: the
+B1 PERF rates; INF warp-cpu: the V3-007 PERF-1/PERF-2 warp-cpu rates where recorded), and where none exists the first
+cell is the job's cold point at the smallest N, bounded by the job cap and the host timeout alone, with the record
+stating "no projection: first cell"; every later cell of that (workload, backend) is projected from the nearest
+measured rate. (3) The NOT_RUNNABLE and not-measured coverage promised in item (3) is realised by explicit
+validate-only cells in J0 (CF-DL 2 mm, N = 1000, n_batches 2 and 10; the expected refusals recorded with their class
+and message) and by explicit not-measured entries in summary.json for the python points at N >= 1e5 (CF-DL python
+1e5 and 1e6, P3 python 1e5 and 1e6) that carry only a labelled projection from the measured python rate and never a
+target; none of these draws a seed. (4) Each (job, attempt) is bound to exactly one signed host-run record;
+summary.json refuses a job whose record is missing or whose head SHA, attempt or argv does not match the signed
+record, and never substitutes a self-measured wall for the signed wall in the cumulative-hours accounting. (5) The
+target proposer fails closed: it derives a target only from records of schema ionmc-perf-calib-1 with status
+RECORDED, dirty false, one code SHA and one src/ionmc tree across every record it reads, consistent attempts and
+recorded child exit codes; any other input yields no proposal. (6) For the influence workload the application-level
+wall_seconds and histories per second include the persisted influence output (as performance.json defines the
+workload); the transport-only time is recorded separately as transport_seconds. Not a clinical claim.
+
 **PERF measurement protocol (fixed now).** One host job per (backend, case) through `run_host_validation`, logged
 (telemetry), at the same clean SHA, `cpu_workers = 1`, thread limits 1. The Warp thread count is recorded; more
 than one thread FAILS the run. Each job loads tables and kernels, then performs one untimed warm-up of 20

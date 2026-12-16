@@ -148,12 +148,24 @@ def test_perfcal_runnable_rule() -> None:
 
     r = run(rec, _pt(pc, n=1020, n_batches=None))
     assert seen[0] == 20 and r["n_batches"] == 20
-    # frozen B refused by memory -> fallback list (decision R1)
+    # A-10 clarification 1 (1): a frozen n_batches is the only value tried; a refusal is NOT_RUNNABLE
+    tried: list[int] = []
+
+    def frozen_vf(n: int, b: int, bud: int | None) -> dict[str, Any]:
+        tried.append(b)
+        return _acc(10, bud) if b == 10 else _ref(nbytes=big)
+
+    r = run(frozen_vf, _pt(pc, n=1000, n_batches=20))
+    assert not r["runnable"] and r["refusal"]["rule"] == "b" and set(tried) == {20}
+    assert r["n_batches"] is None and r["batches_fallback"] is None
     r = run(
         lambda n, b, bud: _acc(10, bud) if b == 10 else _ref(nbytes=big),
-        _pt(pc, n=1000, n_batches=20),
-    )
+        _pt(pc, n=1000, n_batches=None),
+    )  # no stated value: the fallback list applies and is labelled as such
     assert r["n_batches"] == 10 and r["batches_fallback"] == 10
+    assert "frozen" not in r["batches_rule"] and r["batches_rule"] == "n_batches by rule (4)(c)"
+    r = run(lambda n, b, bud: _acc(10, bud), _pt(pc, n=1000, n_batches=20))
+    assert r["batches_rule"] == "frozen by A-10 (3)" and r["batches_fallback"] is None
     r = run(lambda n, b, bud: _acc(10, bud), _pt(pc, n=7, n_batches=None))
     assert r["refusal"]["rule"] == "c"
     r = run(lambda n, b, bud: _acc(15 * 2**30, bud), _pt(pc))
@@ -383,7 +395,9 @@ def test_perfcal_cli_guards_and_dry_run() -> None:
     for j, pts in pc.JOBS.items():
         for p in pts:
             assert f"J{j} p{p.p} " in out
-    assert out.count("J0 validate J") == sum(len(pc.JOBS[j]) for j in pc.J0_JOBS)
+    assert out.count("J0 validate J") == sum(len(pc.JOBS[j]) for j in pc.J0_JOBS) + len(
+        pc.J0_COVERAGE
+    )
     assert "bisections" in out and out.strip().endswith("Not a clinical claim.")
     led = subprocess.run([sys.executable, script, "ledger", "--out", str(REPO / "benchmarks/generated/nope/x.json")],
                          capture_output=True, text=True, cwd=REPO, env=env, check=False)  # fmt: skip
@@ -432,7 +446,11 @@ def _prec(job: str, points: list[dict[str, Any]]) -> dict[str, Any]:
         "schema": "ionmc-perf-calib-1",
         "job": job,
         "attempt": 1,
+        "status": "RECORDED",
+        "dirty": False,
         "code_sha": "a" * 40,
+        "src_ionmc_tree": "b" * 40,
+        "inputs": [{"sha256": "c" * 64}],
         "points": points,
     }
 
@@ -702,3 +720,185 @@ def test_benchnuc_dry_run_argv_ratio_and_record_label() -> None:
         check=False,
     )
     assert bad.returncode != 0
+
+
+# -- A-10 clarification 1 (F1, F2, F4, F5, F6) ---------------------------------------------------------------
+def test_perfcal_projection_first_cell_rule() -> None:
+    pc = _perfcal()
+    pt = _pt(pc, n=1000)
+    key = ["CF-DL", "warp-cpu", "float64", ""]
+    host = {
+        "key": key,
+        "n": 1,
+        "wall": 0.1,
+        "grid_mm": None,
+        "n_batches": None,
+        "origin": "host-record",
+    }
+    meas = {
+        "key": key,
+        "n": 500,
+        "wall": 10.0,
+        "grid_mm": 2.0,
+        "n_batches": 20,
+        "origin": "measured",
+    }
+    assert pc.projected_wall(pt, []) is None
+    assert pc.projected_wall(pt, [host]) == pytest.approx(
+        100.0
+    )  # committed host record, first cell
+    assert pc.projected_wall(pt, [host, meas]) == pytest.approx(20.0)  # a measured rate wins
+    other = {**meas, "key": ["CF-DL", "python", "float64", ""]}
+    assert pc.projected_wall(pt, [other]) is None  # a different backend is no reference
+    # runnable(): no projection at all -> runs, bounded by cap and timeout alone, with the labelled note
+    r = pc.runnable(pt, lambda n, b, bud: _acc(10, bud), lambda q: None, 1.0, 1.0)
+    assert r["runnable"] and r["projected_s"] is None
+    assert r["projection_note"] == "no projection: first cell"
+    r = pc.runnable(pt, lambda n, b, bud: _acc(10, bud), lambda q: 5.0, 100.0, 100.0)
+    assert r["runnable"] and r["projection_note"] is None
+    assert not (REPO / "benchmarks/transport/perf_calibration.py").read_text().count("decision R")
+    # the committed refs: B1 host records are origin host-record, never "measured"
+    assert all(x["origin"] == "host-record" for x in pc.b1_refs())
+
+
+def test_perfcal_j0_coverage_and_not_measured_seedless(tmp_path: Path) -> None:
+    pc = _perfcal()
+    cov = {(p.workload, p.n, p.n_batches, p.grid_mm, p.backend) for p in pc.J0_COVERAGE}
+    assert cov == {("CF-DL", 1000, 2, 2.0, "warp-cpu"), ("CF-DL", 1000, 10, 2.0, "warp-cpu")}
+    assert all(p.runs == () for p in pc.J0_COVERAGE) and 0 not in pc.JOBS
+    lines = "\n".join(pc.dry_run_lines())
+    assert (
+        "coverage; validate-only, outcome recorded; no seed" in lines
+        and lines.count("summary not-measured") == 4
+    )
+    # none of them draws a seed: no runs, not in JOBS, so the ledger never lists them
+    assert all(e["job"] != "J0" for e in pc.all_seeds())
+    assert len({e["seed"] for e in pc.all_seeds()}) == len(pc.all_seeds())
+    # not-measured entries: labelled projection from the measured python rate only; never a target
+    rec = {"job": "J3", "points": [
+        {"status": "RECORDED", "workload": "CF-DL", "backend": "python", "precision": "float64", "variant": "",
+         "metrics": {"wall_seconds": 20.0}, "run": {"n": 1000, "n_batches": 20},
+         "geometry": {"scoring_grid_mm": 2.0}}]}  # fmt: skip
+    (tmp_path / "J3.json").write_text(json.dumps(rec))
+    nm = pc.not_measured_entries(tmp_path)
+    assert [(e["workload"], e["n"]) for e in nm] == [
+        ("CF-DL", 10**5),
+        ("CF-DL", 10**6),
+        ("P3", 10**5),
+        ("P3", 10**6),
+    ]
+    assert nm[0]["projected_wall_seconds"] == pytest.approx(2000.0) and nm[1][
+        "projected_wall_seconds"
+    ] == pytest.approx(20000.0)
+    assert all(
+        e["status"] == "NOT_MEASURED" and e["target"] is None and "seed" not in e for e in nm
+    )
+    assert nm[2]["projected_wall_seconds"] is None and "no projection" in nm[2]["projection_label"]
+    assert "never feeds a target" in nm[0]["projection_label"]
+
+
+def _calib_rec(
+    job: str = "J2", attempt: int = 1, sha: str = "a" * 40, **over: Any
+) -> dict[str, Any]:
+    argv = ["benchmarks/transport/perf_calibration.py", "run", "--job", job, "--attempt", str(attempt),
+            "--out", "benchmarks/generated/perf-calibration-1", "--cumulative-hours", "0.00"]  # fmt: skip
+    rec = {"schema": "ionmc-perf-calib-1", "job": job, "attempt": attempt, "status": "RECORDED", "code_sha": sha,
+           "argv": argv, "points": [], "seeds": [], "job_wall_seconds": 99999.0}  # fmt: skip
+    rec.update(over)
+    return rec
+
+
+def _signed(rec: dict[str, Any], **over: Any) -> dict[str, Any]:
+    a = rec["argv"]
+    hr = {"run_id": "RUN-x", "sha": rec["code_sha"], "duration_seconds": 3600.0,
+          "argv": ["/venv/bin/python", a[0], a[1], "--cumulative-hours", "0.00", *a[2:8]]}  # fmt: skip
+    hr.update(over)
+    return hr
+
+
+def test_perfcal_summarize_binds_signed_host_records(tmp_path: Path) -> None:
+    pc = _perfcal()
+    rec = _calib_rec()
+    (tmp_path / "J2.json").write_text(json.dumps(rec))
+    with pytest.raises(SystemExit, match="no signed host-run record"):
+        pc.summarize(tmp_path, {}, None)
+    with pytest.raises(SystemExit, match="no signed host-run record"):
+        pc.summarize(tmp_path, {"J2:2": _signed(rec)}, None)  # keyed by (job, attempt)
+    with pytest.raises(SystemExit, match="head SHA"):
+        pc.summarize(tmp_path, {"J2:1": _signed(rec, sha="b" * 40)}, None)
+    with pytest.raises(SystemExit, match="argv"):
+        pc.summarize(
+            tmp_path,
+            {
+                "J2:1": _signed(
+                    rec, argv=["/venv/bin/python", "x.py", "run", "--job", "J2", "--attempt", "2"]
+                )
+            },
+            None,
+        )
+    with pytest.raises(SystemExit, match="differs from the record's argv"):
+        pc.summarize(
+            tmp_path, {"J2:1": _signed(rec, argv=[*_signed(rec)["argv"], "--j0", "other"])}, None
+        )
+    with pytest.raises(
+        SystemExit, match="duration_seconds"
+    ):  # the self-measured wall is never substituted
+        pc.summarize(
+            tmp_path,
+            {"J2:1": {k: v for k, v in _signed(rec).items() if k != "duration_seconds"}},
+            None,
+        )
+    doc = pc.summarize(tmp_path, {"J2:1": _signed(rec)}, None)
+    assert doc["cumulative_host_h"] == pytest.approx(1.0) and doc["jobs"][0][
+        "host_wall_h"
+    ] == pytest.approx(1.0)
+    assert doc["jobs"][0]["run_id"] == "RUN-x" and len(doc["not_measured"]) == 4
+    (tmp_path / "J2-attempt-2.json").write_text(json.dumps(_calib_rec("J2", 2)))
+    r2 = _calib_rec("J2", 2)
+    doc = pc.summarize(
+        tmp_path, {"J2:1": _signed(rec), "J2:2": _signed(r2, duration_seconds=1800.0)}, None
+    )
+    assert doc["cumulative_host_h"] == pytest.approx(1.5)
+
+
+def test_perfcal_child_wall_includes_save_for_influence() -> None:
+    pc = _perfcal()
+    # synthetic child result: wall 2.5 = transport 2.0 + save 0.5; the point-level metrics follow wall_seconds
+    out = {"wall_seconds": 2.5, "transport_seconds": 2.0, "save_seconds": 0.5}
+    assert out["wall_seconds"] >= out["transport_seconds"] + out["save_seconds"]
+    runs = [{"r": 1, "seed": 1, "kind": "single", "exit_code": 0, "wall_seconds": 2.5, "transport_seconds": 2.0,
+             "save_seconds": 0.5, "histories_per_second": 1e4 / 2.5, "histories_per_second_runner": 6000.0,
+             "compilation_seconds": 0.0, "host_peak_mib": 1.0}]  # fmt: skip
+    m = pc.point_metrics(runs, "python")
+    assert (
+        m["wall_seconds"] == 2.5
+        and m["transport_seconds"] == 2.0
+        and m["histories_per_second"] == 4000.0
+    )
+    assert (
+        "results.save" in m["definitions"]["wall_seconds"]
+        and "non-INF" in m["definitions"]["transport_seconds"]
+    )
+    src = (REPO / "benchmarks/transport/perf_calibration.py").read_text()
+    assert "wall = transport_wall + (save_s or 0.0)" in src
+
+
+def test_perfcal_git_state_is_whole_tree() -> None:
+    pc = _perfcal()
+    assert not hasattr(pc, "DIRTY_PATHS")
+    src = (REPO / "benchmarks/transport/perf_calibration.py").read_text()
+    assert '["git", "status", "--porcelain"]' in src
+
+
+def test_benchnuc_every_point_is_em_only() -> None:
+    bn = _load_script("bench_ion_nuclear_under_test", "benchmarks/transport/bench_ion_nuclear.py")
+    for pl in bn.point_plan(1, True):
+        child = {"eff_digest": "d", "thread_probe": {"threads": 1}, "threads_after": 1,
+                 "warmup": {"seed": 1, "n": 20, "wall_seconds": 1.0, "compile_seconds": 0.5},
+                 "repeats": [{"r": r, "seed": r, "wall_seconds": 1.0, "compilation_seconds": 0.0,
+                              "transport_seconds": 1.0, "valid": True, "histories_per_second": 20.0,
+                              "histories_per_second_runner": 21.0} for r in (1, 2, 3)],
+                 "accuracy": {}}  # fmt: skip
+        pt = bn.point_record(pl, child, {"code": 0, "host_peak_mib": 1.0}, "tid")
+        assert pt["physics"]["nuclear"] is False and pt["physics"]["em_only"] is True
+        assert pt["runs"][0]["transport_seconds"] == pt["runs"][0]["wall_seconds"]

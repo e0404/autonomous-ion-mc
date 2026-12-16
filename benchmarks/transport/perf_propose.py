@@ -13,7 +13,10 @@ Not a clinical claim.
 from __future__ import annotations
 
 import argparse
+import dataclasses
+import hashlib
 import json
+import re
 import statistics
 import sys
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
@@ -255,17 +258,134 @@ def _cell(spec: dict[str, Any], records: list[dict[str, Any]], idx: dict[tuple[s
     return cell
 
 
-def propose(records: list[dict[str, Any]]) -> dict[str, Any]:
-    """A-10 (5): proposed targets per workload-defining cell from measured records only."""
-    recs = [r for r in records if r.get("schema", RECORD_SCHEMA) == RECORD_SCHEMA]
+@dataclasses.dataclass
+class LineageCheck:
+    """Result of the fail-closed evidence-lineage check of A-10 clarification 1 (5)."""
+
+    ok: bool
+    reasons: list[str]
+    active: list[dict[str, Any]]  # the records a proposal may read (superseded FAILED attempts removed)
+    measurement_sha: str | None
+    src_ionmc_tree: str | None
+    record_hashes: dict[str, str]
+
+
+ACCEPTED_STATUS = ("RECORDED", "NOT_RUNNABLE")
+_HEX40 = re.compile(r"[0-9a-f]{40}")
+
+
+def _rid(rec: dict[str, Any]) -> str:
+    return f"{rec.get('job')}-attempt-{rec.get('attempt')}"
+
+
+def record_hash(rec: dict[str, Any]) -> str:
+    """sha256 of the canonical (sorted-key) JSON of one in-memory record. Used only for synthetic records that have
+    no file; records read from disk are identified by the sha256 of their file bytes (``load_record_files``)."""
+    return hashlib.sha256(json.dumps(rec, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+
+
+def validate_records(records: list[dict[str, Any]], file_sha256: dict[str, str] | None = None,
+                     declared_sha256: dict[str, str] | None = None) -> LineageCheck:  # fmt: skip
+    """Fail closed: every reason a set of records may not feed a proposal (empty ``reasons`` = accepted).
+
+    ``file_sha256`` maps record id (``J3-attempt-1``) to the sha256 of the on-disk bytes; ``declared_sha256`` maps it to
+    the digest ``perf_calibration`` wrote for that file (summary.json ``record_sha256`` = sha256 of the file bytes). A
+    declared digest that differs from (or has no) file digest refuses.
+    """
+    why: list[str] = []
+    for rid, dig in (declared_sha256 or {}).items():
+        if (file_sha256 or {}).get(rid) != dig:
+            why.append(f"{rid}: declared record_sha256 does not match the sha256 of the file bytes")
+    if not records:
+        why.append("no records")
+    keyed: dict[tuple[str, int], dict[str, Any]] = {}
+    for rec in records:
+        rid = _rid(rec)
+        if rec.get("schema") != RECORD_SCHEMA:
+            why.append(f"{rid}: schema is {rec.get('schema')!r}, not {RECORD_SCHEMA}")
+        att = rec.get("attempt")
+        if not isinstance(att, int) or isinstance(att, bool) or att not in (1, 2) or not isinstance(rec.get("job"), str):
+            why.append(f"{rid}: job/attempt missing or invalid (attempt must be 1 or 2)")
+            continue
+        if rec.get("smoke"):
+            why.append(f"{rid}: smoke record (smoke: true)")
+        key = (str(rec["job"]), att)
+        if key in keyed:
+            why.append(f"{rid}: more than one record for (job, attempt)")
+        keyed[key] = rec
+    for rec in keyed.values():
+        rid = _rid(rec)
+        st = rec.get("status")
+        if str(st).startswith("FAILED-SMOKE"):
+            why.append(f"{rid}: smoke record (status {st})")
+        if rec.get("dirty") is not False:
+            why.append(f"{rid}: dirty is {rec.get('dirty')!r}, not false")
+        if not (isinstance(rec.get("code_sha"), str) and _HEX40.fullmatch(rec["code_sha"])):
+            why.append(f"{rid}: code_sha missing or not 40-hex")
+        if not (isinstance(rec.get("src_ionmc_tree"), str) and rec["src_ionmc_tree"]):
+            why.append(f"{rid}: src_ionmc_tree missing")
+    # attempts: a later attempt supersedes only a FAILED earlier attempt that is present
+    active: list[dict[str, Any]] = []
+    for (job, att), rec in sorted(keyed.items()):
+        rid = _rid(rec)
+        first = keyed.get((job, 1))
+        if att == 2:
+            if first is None:
+                why.append(f"{rid}: attempt 2 without a present attempt 1")
+            elif first.get("status") != "FAILED":
+                why.append(f"{rid}: attempt 2 does not supersede attempt 1 (status {first.get('status')!r}, not FAILED)")
+        if rec.get("status") == "FAILED":
+            if (job, 2) in keyed and att == 1:
+                continue  # superseded; only its SHA/tree/dirty fields are checked
+            why.append(f"{rid}: status FAILED with no superseding attempt")
+            continue
+        if rec.get("status") not in ACCEPTED_STATUS:
+            why.append(f"{rid}: status {rec.get('status')!r} not in {ACCEPTED_STATUS}")
+            continue
+        if not rec.get("validate_only"):  # a J0 validate-only record is lineage-checked but yields no target cell
+            active.append(rec)
+        inputs = rec.get("inputs")
+        if not (isinstance(inputs, list) and inputs and all(isinstance(i, dict) and isinstance(i.get("sha256"), str) and i["sha256"] for i in inputs)):
+            why.append(f"{rid}: input hashes (inputs[].sha256) missing or null")
+        if rec.get("status") == "RECORDED":
+            for pt in rec.get("points") or []:
+                if pt.get("status") != "RECORDED":
+                    continue
+                runs = pt.get("runs") or []
+                if not runs:
+                    why.append(f"{rid} p{pt.get('p')}: RECORDED point carries no runs")
+                for r in runs:
+                    code = r.get("exit_code")
+                    if code != 0 or isinstance(code, bool):
+                        why.append(f"{rid} p{pt.get('p')} run {r.get('r')}: child exit code {code!r}, not recorded 0")
+    shas = sorted({str(r.get("code_sha")) for r in keyed.values()})
+    trees = sorted({str(r.get("src_ionmc_tree")) for r in keyed.values()})
+    if len(shas) > 1:
+        why.append(f"more than one code SHA across records: {shas}")
+    if len(trees) > 1:
+        why.append(f"more than one src/ionmc tree across records: {trees}")
+    ok = not why
+    return LineageCheck(ok, why, active if ok else [], shas[0] if ok else None, trees[0] if ok else None,
+                        {_rid(r): (file_sha256 or {}).get(_rid(r)) or record_hash(r) for r in active} if ok else {})  # fmt: skip
+
+
+def propose(records: list[dict[str, Any]], file_sha256: dict[str, str] | None = None,
+            declared_sha256: dict[str, str] | None = None) -> dict[str, Any]:  # fmt: skip
+    """A-10 (5): proposed targets per workload-defining cell from measured records only; fails closed on lineage."""
+    lc = validate_records(records, file_sha256, declared_sha256)
+    if not lc.ok:
+        return {"proposal": None, "refused": lc.reasons, "status": "REFUSED"}
+    recs = lc.active
     idx = _index(recs)
     cells = [_cell(spec, recs, idx) for spec in CELLS]
     used = sorted({str(c["record_id"]) for c in cells if c["record_id"]})
     shas = sorted({str(c["code_sha"]) for c in cells if c["code_sha"]})
     return {"schema": SCHEMA, "status": STATUS, "complete": False, "incomplete_reason": INCOMPLETE_REASON,
             "rule": "A-10 (5) of validation/plans/v3-009-acceptance.md", "record_ids": used,
-            "measurement_sha": shas[0] if len(shas) == 1 else None, "code_shas": shas, "cells": cells,
-            "footer": FOOTER}  # fmt: skip
+            "measurement_sha": lc.measurement_sha, "src_ionmc_tree": lc.src_ionmc_tree,
+            "record_hashes": lc.record_hashes,
+            "record_file_sha256": {k: v for k, v in (file_sha256 or {}).items() if k in lc.record_hashes},
+            "code_shas": shas, "cells": cells, "footer": FOOTER}  # fmt: skip
 
 
 # -- markdown ------------------------------------------------------------------------------------------
@@ -301,15 +421,29 @@ def render_markdown(proposal: dict[str, Any]) -> str:
 
 
 # -- CLI -----------------------------------------------------------------------------------------------
-def load_records(directory: Path) -> list[dict[str, Any]]:
-    out = []
+def load_record_files(directory: Path) -> tuple[list[dict[str, Any]], dict[str, str], dict[str, str]]:
+    """Records, sha256 of each file's bytes (keyed ``J3-attempt-1``) and the digests declared by summary.json."""
+    out: list[dict[str, Any]] = []
+    digests: dict[str, str] = {}
     for f in sorted(directory.glob("J*.json")):
         if f.name.endswith((".partial.json", ".validate-only.json")):
             continue
-        doc = json.loads(f.read_text())
-        if isinstance(doc, dict) and doc.get("schema") == RECORD_SCHEMA:
+        raw = f.read_bytes()
+        doc = json.loads(raw)
+        if isinstance(doc, dict):  # a wrong-schema document is kept so that validate_records refuses it
             out.append(doc)
-    return out
+            digests[_rid(doc)] = hashlib.sha256(raw).hexdigest()
+    declared: dict[str, str] = {}
+    sj = directory / "summary.json"
+    if sj.exists():
+        for j in json.loads(sj.read_text()).get("jobs", []):
+            if j.get("record_sha256"):
+                declared[f"{j.get('job')}-attempt-{j.get('attempt')}"] = j["record_sha256"]
+    return out, digests, declared
+
+
+def load_records(directory: Path) -> list[dict[str, Any]]:
+    return load_record_files(directory)[0]
 
 
 def _write_once(path: Path, text: str) -> None:
@@ -324,11 +458,19 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("propose")
     p.add_argument("--records", type=Path, required=True)
-    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--out", type=Path, default=None)
     p.add_argument("--markdown", "--md", type=Path, required=True, dest="markdown")
     a = ap.parse_args(argv)
-    proposal = propose(load_records(a.records))
-    _write_once(a.out, json.dumps(proposal, indent=1, sort_keys=True, allow_nan=False) + "\n")
+    recs, digests, declared = load_record_files(a.records)
+    proposal = propose(recs, digests, declared)
+    text = json.dumps(proposal, indent=1, sort_keys=True, allow_nan=False) + "\n"
+    if proposal.get("status") == "REFUSED":
+        if a.out is not None:
+            _write_once(a.out, text)
+        print("REFUSED (no markdown written):\n  " + "\n  ".join(proposal["refused"]), file=sys.stderr)
+        return 2
+    if a.out is not None:
+        _write_once(a.out, text)
     _write_once(a.markdown, render_markdown(proposal))
     print(f"wrote {a.out} and {a.markdown}")
     return 0

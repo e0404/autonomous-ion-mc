@@ -67,7 +67,7 @@ SCHEMA = "ionmc-perf-calib-1"
 STEP = "perf-calibration-1"
 LABEL = "calibration measurement; no target; no pass/fail"
 FOOTER = "Not a clinical claim."
-STATUS_WORDS = ("RECORDED", "NOT_RUNNABLE", "FAILED")
+STATUS_WORDS = ("RECORDED", "NOT_RUNNABLE", "FAILED", "VALIDATE_OK")  # VALIDATE_OK: a J0 validate-only cell that validate accepted (no measurement)
 KINDS = ("cold", "warm", "timed", "instrumented", "single")
 SEED_BASE = 21_000_000
 STEP_BUDGET_H = 8.0
@@ -187,6 +187,21 @@ def _build_jobs() -> dict[int, tuple[Point, ...]]:
 
 
 JOBS: dict[int, tuple[Point, ...]] = _build_jobs()
+LABEL_COVERAGE = "J0 coverage cell (A-10 clarification 1 (3)); validate-only; no seed drawn"
+# A-10 clarification 1 (3): explicit validate-only J0 cells, CF-DL 2 mm N = 1000 at the two batch counts the
+# floor refuses; each is recorded RECORDED (accepted) or NOT_RUNNABLE with the refusal class and message.
+J0_COVERAGE: tuple[Point, ...] = (
+    Point(90, "CF-DL", "warp-cpu", "", "float64", 1000, 2.0, 2, "33", (), LABEL_COVERAGE),
+    Point(91, "CF-DL", "warp-cpu", "", "float64", 1000, 2.0, 10, "33", (), LABEL_COVERAGE),
+)
+# A-10 (3) / clarification 1 (3): python points at N >= 1e5 are not measured; summary.json carries them as
+# explicit "not measured" entries with a labelled projection only (never a target, never a seed).
+NOT_MEASURED_PY: tuple[tuple[str, str, int], ...] = (
+    ("CF-DL", "", 10**5),
+    ("CF-DL", "", 10**6),
+    ("P3", "WAT", 10**5),
+    ("P3", "WAT", 10**6),
+)
 JOB_TIMEOUT_S = {0: 900, 1: 1800, 2: 2880, 3: 2160, 4: 3240, 5: 3240, 6: 5040, 7: 2700, 8: 1080}
 J0_JOBS = (2, 3, 4, 5, 6, 7, 8, 9)
 
@@ -300,14 +315,16 @@ RateFn = Callable[[Point], "float | None"]
 
 def runnable(point: Point, validate_fn: ValidateFn, rate_fn: RateFn | None, remaining_job_s: float,
              remaining_step_s: float) -> dict[str, Any]:  # fmt: skip
-    """Rule (4) for one resolved point (``n`` an int, ``n_batches`` an int or None).
+    """Rule (4) for one resolved point (``n`` an int, ``n_batches`` an int or None), A-10 clarification 1.
 
     ``validate_fn(n, n_batches, budget)`` returns ``{"accepted": True, "budget", "accumulator_bytes",
     "histories_per_batch", "eff_digest"}`` or ``{"accepted": False, "class", "message",
-    "accumulator_bytes"}``. (a)+(b) smallest accepting budget (2^31 then 2^33 unless frozen); (c) the frozen
-    batch count, else the largest of BATCH_FALLBACK dividing N that validate accepts; a memory refusal at a
-    frozen count also tries that fallback list (decision R1), a floor or contract refusal never does;
-    (d) accumulator bytes + 2 GiB <= 16 GiB; (e) projected wall <= the remaining job and step budgets."""
+    "accumulator_bytes"}``. (a)+(b) smallest accepting budget (2^31 then 2^33 unless frozen); (c) literal,
+    clarification 1 (1): a frozen ``n_batches`` is the ONLY value tried and a refusal at it is NOT_RUNNABLE;
+    the fallback list BATCH_FALLBACK (largest accepted, N divisible) applies only when (3) states no value;
+    (d) accumulator bytes + 2 GiB <= 16 GiB; (e) projected wall <= the remaining job and step budgets;
+    ``rate_fn`` returning None means no projection exists (clarification 1 (2)): the cell runs bounded by the
+    job cap and the host timeout alone and the result carries ``projection_note`` "no projection: first cell"."""
     n = point.n
     assert isinstance(n, int)
     frozen = point.n_batches if isinstance(point.n_batches, int) else None
@@ -315,7 +332,7 @@ def runnable(point: Point, validate_fn: ValidateFn, rate_fn: RateFn | None, rema
     out: dict[str, Any] = {"runnable": False, "n": n, "n_batches": None, "budget": None,
                            "accumulator_bytes": None, "histories_per_batch": None, "eff_digest": None,
                            "batches_fallback": None, "batches_rule": None, "refusal": None,
-                           "projected_s": None, "tried": []}  # fmt: skip
+                           "projected_s": None, "projection_note": None, "tried": []}  # fmt: skip
 
     def refuse(rule: str, cls: str, msg: str) -> dict[str, Any]:
         out["refusal"] = {"rule": rule, "class": cls, "message": msg}
@@ -337,20 +354,10 @@ def runnable(point: Point, validate_fn: ValidateFn, rate_fn: RateFn | None, rema
         return refuse("c", "NoDivisibleBatchCount", f"no n_batches in {BATCH_FALLBACK} divides N = {n}")
     chosen: tuple[int, dict[str, Any]] | None = None
     last: dict[str, Any] = {}
-    extended = False
-    i = 0
-    while i < len(order):
-        b = order[i]
-        i += 1
+    for b in order:
         v, last = try_batches(b)
         if v is not None:
             chosen = (b, v)
-            break
-        memory = last.get("accumulator_bytes") is not None
-        if frozen is not None and not extended and memory:
-            order += [x for x in fallback_batches(n) if x != frozen]
-            extended = True
-        elif frozen is not None and not extended:
             break
     if chosen is None:
         memory = last.get("accumulator_bytes") is not None
@@ -359,13 +366,15 @@ def runnable(point: Point, validate_fn: ValidateFn, rate_fn: RateFn | None, rema
     b, v = chosen
     out.update(n_batches=b, budget=v.get("budget"), accumulator_bytes=v.get("accumulator_bytes"),
                histories_per_batch=v.get("histories_per_batch"), eff_digest=v.get("eff_digest"),
-               batches_fallback=(b if frozen is not None and b != frozen else None),
+               batches_fallback=(b if frozen is None else None),
                batches_rule=("n_batches by rule (4)(c)" if frozen is None else "frozen by A-10 (3)"))  # fmt: skip
     acc = v.get("accumulator_bytes")
     if acc is not None and acc + MEM_HEADROOM > MEM_CEIL:
         return refuse("d", "AccumulatorExceedsHost", f"accumulator {acc} bytes + 2 GiB > 16 GiB")
     proj = rate_fn(dataclasses.replace(point, n_batches=b)) if rate_fn is not None else None
     out["projected_s"] = proj
+    if proj is None and rate_fn is not None:
+        out["projection_note"] = "no projection: first cell"
     if proj is not None and proj > min(remaining_job_s, remaining_step_s):
         return refuse("e", "ProjectionExceedsBudget",
                       f"projected {proj:.0f} s > remaining {min(remaining_job_s, remaining_step_s):.0f} s")  # fmt: skip
@@ -394,9 +403,13 @@ def rate_key(pt: Point) -> tuple[str, str, str, str]:
 def projected_wall(pt: Point, refs: Sequence[dict[str, Any]]) -> float | None:
     """wall_ref * n / n_ref (nearest |log n - log n_ref|, same grid and batches preferred) times the runs.
 
-    ``refs``: ``{"key", "n", "wall", "grid_mm", "n_batches"}``; None without a reference (decision R4)."""
+    ``refs``: ``{"key", "n", "wall", "grid_mm", "n_batches", "origin"}``. A-10 clarification 1 (2): a measured
+    rate (origin "measured", this step) of the same key is used when one exists; otherwise the committed host
+    records (origin "host-record"); None when neither exists (the caller records "no projection: first cell")."""
     assert isinstance(pt.n, int)
     cand = [r for r in refs if tuple(r["key"]) == rate_key(pt) and r["n"] > 0 and r["wall"] > 0]
+    measured = [r for r in cand if r.get("origin", "measured") == "measured"]
+    cand = measured or cand
     if not cand:
         return None
     same = [r for r in cand if r.get("grid_mm") == pt.grid_mm and r.get("n_batches") == pt.n_batches]
@@ -438,6 +451,8 @@ def point_metrics(runs: list[dict[str, Any]], backend: str) -> dict[str, Any]:
                          "histories_per_second": _med([r["histories_per_second"] for r in timed]),
                          "histories_per_second_runner": _med([r["histories_per_second_runner"] for r in timed
                                                               if r.get("histories_per_second_runner")]),
+                         "transport_seconds": _med([r["transport_seconds"] for r in timed
+                                                    if r.get("transport_seconds") is not None]),
                          "basis": basis}  # fmt: skip
     for k in ("wall_seconds", "histories_per_second"):
         if m[k] is None:
@@ -467,7 +482,10 @@ def point_metrics(runs: list[dict[str, Any]], backend: str) -> dict[str, Any]:
     if not peaks:
         nr["host_peak_mib"] = "no run"
     m["null_reasons"] = nr
-    m["definitions"] = {"wall_seconds": "child-internal Simulation(cfg) + run(), median of timed/single runs",
+    m["definitions"] = {"wall_seconds": "child-internal Simulation(cfg) + run(), plus results.save for the influence "
+                        "workload (A-10 clarification 1 (6)); median of timed/single runs",
+                        "transport_seconds": "child-internal Simulation(cfg) + run() only; equals wall_seconds at every "
+                        "non-INF point (no save)",
                         "histories_per_second": "N / wall_seconds, median",
                         "histories_per_second_runner": "N / (timings.transport - timings.compile)",
                         "cold_start_seconds": "external process wall of the cold run (empty Warp cache)",
@@ -678,7 +696,7 @@ def build_inf(nbeamlets: int, nj: int, backend: str, precision: str, seed_: int,
 
 
 def proton_table_id(cache: str) -> str:
-    """The V3-007 resolver (decision R6)."""
+    """The V3-007 resolver."""
     return str(load_inf7().nuclear_table_id(cache))
 
 
@@ -742,13 +760,11 @@ def make_validate_fn(driver: Any, pt: Point, seed_: int, workdir: Path, cache: s
 
 
 # -- git, hardware, versions ---------------------------------------------------------------------
-DIRTY_PATHS = ("src", "validation/scripts", "infrastructure", "tests/ionmc", "benchmarks/transport")
-
 
 def git_state() -> tuple[str, bool]:
     sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO, capture_output=True, text=True, check=False).stdout.strip()
-    st = subprocess.run(["git", "status", "--porcelain", "--", *DIRTY_PATHS], cwd=REPO, capture_output=True,
-                        text=True, check=False).stdout  # fmt: skip
+    st = subprocess.run(["git", "status", "--porcelain"], cwd=REPO, capture_output=True,
+                        text=True, check=False).stdout  # whole worktree, not path-scoped  # fmt: skip
     return sha, bool(st.strip())
 
 
@@ -780,7 +796,7 @@ def versions() -> dict[str, str]:
 
 
 def host_gate() -> tuple[str, str]:
-    """Clean tree, 40-hex HEAD, single-process env and bootstrap-before-numpy (host runs only)."""
+    """Whole-tree clean, 40-hex HEAD, single-process env and bootstrap-before-numpy (host runs only)."""
     sha, dirty = git_state()
     if dirty or len(sha) != 40 or any(c not in "0123456789abcdef" for c in sha):
         raise SystemExit("refused: the working tree is dirty or HEAD is not a 40-hex commit")
@@ -838,11 +854,12 @@ def child_main(spec_path: str) -> int:
         results.save(res, workdir / "bundle", manifest=loaded.manifest, persist_batches=loaded.output.persist_batches)
         save_s = time.perf_counter() - s0
         bundle_bytes = sum(f.stat().st_size for f in (workdir / "bundle").rglob("*") if f.is_file())
-    wall = t1 - t0
+    transport_wall = t1 - t0  # Simulation(cfg) + run(); equals wall_seconds for every non-INF point
+    wall = transport_wall + (save_s or 0.0)  # A-10 clarification 1 (6): the influence workload includes results.save
     tim = dict(res.timings)
     compile_s = float(tim.get("compile", 0.0))
-    transport = float(tim.get("transport", wall))
-    runner = transport - compile_s
+    timings_transport = float(tim.get("transport", transport_wall))
+    runner = timings_transport - compile_s
     if res.grids and pt.workload != "INF":
         g = res.grids[0]
         acc = accuracy(g.dose_gy, g.dose_std_gy, g.defined_mask, spec["n"])
@@ -850,7 +867,8 @@ def child_main(spec_path: str) -> int:
         acc = {"reason": "influence output; no dose grid"}
     eff = res.effective_config
     tal = eff.summary().get("tallies") or {}
-    out = {"wall_seconds": wall, "timings": tim, "compile_seconds": compile_s, "transport_seconds": transport,
+    out = {"wall_seconds": wall, "timings": tim, "compile_seconds": compile_s, "transport_seconds": transport_wall,
+           "timings_transport_seconds": timings_transport,
            "histories_per_second_runner": spec["n"] / runner if runner > 0 else None, "valid": bool(res.valid),
            "n_histories": spec["n"], "n_batches": spec["n_batches"], "eff_digest": D.eff_digest(eff),
            "accumulator_bytes": tal.get("memory_bytes"), "thread_probe": probe0, "threads_after": _threads(),
@@ -900,12 +918,14 @@ def load_refs(records_dir: Path) -> list[dict[str, Any]]:
             if pt.get("status") == "RECORDED" and w:
                 refs.append({"key": [pt["workload"], pt["backend"], pt["precision"], pt["variant"]],
                              "n": pt["run"]["n"], "wall": w, "grid_mm": pt["geometry"]["scoring_grid_mm"],
-                             "n_batches": pt["run"]["n_batches"]})  # fmt: skip
+                             "n_batches": pt["run"]["n_batches"], "origin": "measured"})  # fmt: skip
     return refs
 
 
 def b1_refs() -> list[dict[str, Any]]:
-    """B1 PERF rates (CF nuclear-on C400) as projection references for the first CF cell."""
+    """Committed host-record rates as projection references for the first cell of a (workload, backend)
+    (A-10 clarification 1 (2)): the B1 PERF rates (CF nuclear-on C400, python and warp-cpu). For INF warp-cpu no
+    committed record exists (the V3-007 PERF-1/PERF-2 records are warp-cuda), so that first cell has none."""
     out = []
     for kind, backend in (("python", "python"), ("warp", "warp-cpu")):
         f = REPO / B1_REL / f"perf-{kind}-c400-attempt-1.json"
@@ -915,7 +935,7 @@ def b1_refs() -> list[dict[str, Any]]:
             continue
         for wl in ("CF-DL", "CF-D"):
             out.append({"key": [wl, backend, "float64", ""], "n": 1, "wall": 1.0 / rate, "grid_mm": None,
-                        "n_batches": None, "origin": "B1 median_hist_s"})  # fmt: skip
+                        "n_batches": None, "origin": "host-record"})  # fmt: skip
     return out
 
 
@@ -1096,7 +1116,7 @@ def run_job(args: argparse.Namespace) -> int:
     if job == 0:
         derived = j0_derive(D, cache, ctx.workroot, table_id)
         rec["j0_derived"] = derived
-        cells = [(j, pt) for j in J0_JOBS for pt in JOBS[j]]
+        cells = [(j, pt) for j in J0_JOBS for pt in JOBS[j]] + [(2, pt) for pt in J0_COVERAGE]
     else:
         if job == 1:
             raise SystemExit("J1 runs with benchmarks/transport/bench_ion_nuclear.py")
@@ -1115,7 +1135,7 @@ def run_job(args: argparse.Namespace) -> int:
     any_failed = False
     for j, pt0 in cells:
         pt = resolve_point(pt0, derived)
-        info = {"job": f"J{j}"} if job == 0 else {}
+        info = {"job": f"J{j}", **({"coverage": True} if pt.label == LABEL_COVERAGE else {})} if job == 0 else {}
         if not isinstance(pt.n, int) or (pt.n_batches == "BMAX"):
             res: dict[str, Any] = {"n": pt.n, "n_batches": None, "budget": None, "accumulator_bytes": None, "batches_fallback": None,
                    "batches_rule": None, "eff_digest": None, "projected_s": None,
@@ -1123,7 +1143,7 @@ def run_job(args: argparse.Namespace) -> int:
             points.append(point_record(pt, info, res, [], "NOT_RUNNABLE", table_id, D.EVIDENCE_TABLE_ID))
             continue
         wd = ctx.workroot / f"j{j}p{pt.p}"
-        vf = make_validate_fn(D, pt, seed(j, pt.p, pt.runs[0][0]), wd, cache, table_id)
+        vf = make_validate_fn(D, pt, seed(j, pt.p, pt.runs[0][0] if pt.runs else 0), wd, cache, table_id)
         refs = list(ctx.refs)
 
         def rate_fn(q: Point, refs: list[dict[str, Any]] = refs) -> float | None:
@@ -1132,12 +1152,10 @@ def run_job(args: argparse.Namespace) -> int:
         res = runnable(pt, vf, rate_fn if job != 0 else None,
                        max(deadline - time.perf_counter(), 0.0),
                        (args.budget_hours - args.cumulative_hours) * 3600 - (time.perf_counter() - t_start))  # fmt: skip
-        if res["refusal"] is None and res["projected_s"] is None and job != 0:
-            res["projection_note"] = "no projection: first cell"
         if not res["runnable"]:
             points.append(point_record(pt, info, res, [], "NOT_RUNNABLE", table_id, D.EVIDENCE_TABLE_ID))
         elif job == 0:
-            points.append(point_record(pt, info, res, [], "RECORDED", table_id, D.EVIDENCE_TABLE_ID))
+            points.append(point_record(pt, info, res, [], "VALIDATE_OK", table_id, D.EVIDENCE_TABLE_ID))
         else:
             pres = dataclasses.replace(pt, n_batches=res["n_batches"])
             runs, status = run_point_runs(ctx, job, pres, res, args.attempt, wd, deadline)
@@ -1149,7 +1167,8 @@ def run_job(args: argparse.Namespace) -> int:
             for r in runs:
                 if r.get("wall_seconds"):
                     ctx.refs.append({"key": [pt.workload, pt.backend, pt.precision, pt.variant], "n": res["n"],
-                                     "wall": r["wall_seconds"], "grid_mm": pt.grid_mm, "n_batches": res["n_batches"]})  # fmt: skip
+                                     "wall": r["wall_seconds"], "grid_mm": pt.grid_mm, "n_batches": res["n_batches"],
+                                     "origin": "measured"})  # fmt: skip
         out_dir.mkdir(parents=True, exist_ok=True)
         write_partial(partial, {**rec, "partial": True})
     rec["job_wall_seconds"] = time.perf_counter() - t_start
@@ -1176,6 +1195,53 @@ def planned_ledger() -> dict[str, Any]:
             "footer": FOOTER}  # fmt: skip
 
 
+def _canon_opts(argv: Sequence[str]) -> list[tuple[str, str]]:
+    """Sorted ``--option value`` pairs after interpreter, script and subcommand (argparse order independence)."""
+    a = [str(x) for x in argv][3:]
+    return sorted((a[i], a[i + 1] if i + 1 < len(a) else "") for i in range(0, len(a), 2))
+
+
+def bind_host_run(rec: dict[str, Any], host_runs: dict[str, Any], name: str) -> dict[str, Any]:
+    """A-10 clarification 1 (4): the one signed host-run record of (job, attempt) = ``host_runs["J2:1"]``.
+
+    Refuses (SystemExit) a missing record, a head SHA, attempt, or argv that differs from the record's, and a
+    missing signed ``duration_seconds`` (the self-measured wall is never substituted)."""
+    key = f"{rec['job']}:{rec['attempt']}"
+    hr = host_runs.get(key)
+    if not isinstance(hr, dict):
+        raise SystemExit(f"refused: no signed host-run record for (job, attempt) = {key} ({name})")
+    if hr.get("sha") != rec.get("code_sha"):
+        raise SystemExit(f"refused: {key}: signed head SHA {hr.get('sha')} != record code_sha {rec.get('code_sha')}")
+    argv = hr.get("argv")
+    if not isinstance(argv, list) or len(argv) < 2:
+        raise SystemExit(f"refused: {key}: the signed host-run record carries no argv")
+    got = dict(_canon_opts(argv))
+    if got.get("--job") != rec["job"] or got.get("--attempt") != str(rec["attempt"]):
+        raise SystemExit(f"refused: {key}: signed argv job/attempt {got.get('--job')}/{got.get('--attempt')} mismatch")
+    if _canon_opts(argv) != _canon_opts(["python", *rec["argv"]]):
+        raise SystemExit(f"refused: {key}: signed argv {argv} differs from the record's argv {rec['argv']}")
+    if not isinstance(hr.get("duration_seconds"), int | float) or isinstance(hr.get("duration_seconds"), bool):
+        raise SystemExit(f"refused: {key}: the signed host-run record has no duration_seconds")
+    return hr
+
+
+def not_measured_entries(records: Path) -> list[dict[str, Any]]:
+    """Explicit not-measured python points N >= 1e5 (clarification 1 (3)): a labelled projection from the measured
+    python rate of the same (workload, backend) only; no target, no seed."""
+    refs = load_refs(records)
+    out = []
+    for wl, variant, n in NOT_MEASURED_PY:
+        pt = Point(0, wl, "python", variant, "float64", n, 2.0, None, "31|33", ((1, "single"),))
+        proj = projected_wall(pt, refs)
+        out.append({"workload": wl, "backend": "python", "variant": variant, "n": n, "status": "NOT_MEASURED",
+                    "target": None, "projected_wall_seconds": proj,
+                    "projection_label": ("projection from the measured python rate of this step; not measured; "
+                                         "never feeds a target" if proj is not None else
+                                         "no measured python rate of this workload in this step; no projection"),
+                    "reason": "python points at N >= 1e5 are not measured (A-10 (3))"})  # fmt: skip
+    return out
+
+
 def summarize(records: Path, host_runs: dict[str, Any], ledger: dict[str, Any] | None) -> dict[str, Any]:
     jobs, nr, cum = [], [], 0.0
     for f in sorted(records.glob("J*.json")):
@@ -1184,8 +1250,8 @@ def summarize(records: Path, host_runs: dict[str, Any], ledger: dict[str, Any] |
         rec = json.loads(f.read_text())
         if rec.get("smoke"):
             raise SystemExit(f"refused: {f.name} is a sandbox smoke record, not a calibration record")
-        hr = host_runs.get(rec["job"], {})
-        h = float(hr.get("wall_seconds", rec.get("job_wall_seconds") or 0.0)) / 3600
+        hr = bind_host_run(rec, host_runs, f.name)
+        h = float(hr["duration_seconds"]) / 3600  # the signed wall only
         cum += h
         pts = rec.get("points", [])
         for pt in pts:
@@ -1201,7 +1267,7 @@ def summarize(records: Path, host_runs: dict[str, Any], ledger: dict[str, Any] |
                 if e["job"] == rec["job"] and (e["p"], e["r"], e["attempt"]) in drawn:
                     e.update(status="consumed", run_id=hr.get("run_id"), record=f.name)
     return {"schema": "ionmc-perf-calib-summary-1", "jobs": jobs, "cumulative_host_h": cum, "not_runnable": nr,
-            "label": LABEL, "footer": FOOTER}  # fmt: skip
+            "not_measured": not_measured_entries(records), "label": LABEL, "footer": FOOTER}  # fmt: skip
 
 
 # -- CLI ------------------------------------------------------------------------------------------------
@@ -1210,6 +1276,10 @@ def dry_run_lines() -> Iterator[str]:
     for j in J0_JOBS:
         for pt in JOBS[j]:
             yield f"J0 validate J{j}p{pt.p} {pt.workload} {pt.backend} {pt.variant or '-'} n={pt.n} B={pt.n_batches}"
+    for pt in J0_COVERAGE:
+        yield f"J0 validate J2p{pt.p} {pt.workload} {pt.backend} n={pt.n} B={pt.n_batches} (coverage; validate-only, outcome recorded; no seed)"
+    for wl, var, n in NOT_MEASURED_PY:
+        yield f"summary not-measured: {wl} python {var or '-'} n={n} (projection only; no target; no seed)"
     for j, pts in JOBS.items():
         for pt in pts:
             runs = " ".join(f"r{r}:{k}:{seed(j, pt.p, r)}" for r, k in pt.runs)
