@@ -73,6 +73,10 @@ TRUST_REL = "infrastructure/keys/trusted_attestation_keys.json"
 VERIFIER_RELS = ("infrastructure/experiment_v3/attest.py", "infrastructure/validation/host_run_records.py",
                  "validation/scripts/ion_em/r2_io.py")  # fmt: skip
 RECORD_RE = re.compile(r"J\d-attempt-[12]\.json")
+FAILED_RE = re.compile(r"J\d-attempt-[12]\.failed\.json")  # a bound FAILED attempt (REVIEW-b9828aea F2)
+FAILED_SCHEMA = "ionmc-perf-calib-failed-1"
+STDERR_TAIL_CHARS = 2000
+CAL_SCRIPT_RELS = ("benchmarks/transport/perf_calibration.py", "benchmarks/transport/bench_ion_nuclear.py")
 RUN_ID_RE = re.compile(r"RUN-[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 B1_REL = "validation/results/nuclear/v3-009/b1"
 INF7_CASES = REPO / "validation" / "scripts" / "influence" / "inf7_cases.py"
@@ -1270,9 +1274,10 @@ def _tree_of(rec: dict[str, Any]) -> dict[str, Any]:
 
 
 def check_prior_trees(records_dir: Path, current: dict[str, str]) -> None:
-    """Refuse when any bound record of the tracked dir states measurement-tree digests other than ``current``."""
+    """Refuse when any bound record (success or FAILED attempt) of the tracked dir states measurement-tree digests
+    other than ``current``."""
     for f in sorted(records_dir.glob("J*.json")) if records_dir.is_dir() else []:
-        if not RECORD_RE.fullmatch(f.name):
+        if not (RECORD_RE.fullmatch(f.name) or FAILED_RE.fullmatch(f.name)):
             continue
         rec = json.loads(f.read_text())
         if rec.get("run_id") and _tree_of(rec) != current:
@@ -1282,7 +1287,8 @@ def check_prior_trees(records_dir: Path, current: dict[str, str]) -> None:
 
 # Every field ``bind`` adds to the published record; the tracked record without them is byte-identical (``dumps``)
 # to the published record whose digest the signed output manifest attests (REVIEW-6ca2893f F3).
-BIND_FIELDS = ("run_id", "host_record_sha256", "signed_duration_seconds", "published_sha256", "output_manifest_sha256")
+BIND_FIELDS = ("run_id", "host_record_sha256", "signed_duration_seconds", "published_sha256", "output_manifest_sha256",
+               "published_manifest")  # fmt: skip
 CUM_TOL_H = 0.005 + 1e-9  # the %.2f rounding of --cumulative-hours in the canonical argv
 
 
@@ -1290,6 +1296,20 @@ def body_sha256(rec: dict[str, Any]) -> str:
     """sha256 of ``dumps`` of ``rec`` with ``BIND_FIELDS`` removed: the bytes of the published record it was
     bound from (``dumps`` is the serialization that wrote it)."""
     return hashlib.sha256(dumps({k: v for k, v in rec.items() if k not in BIND_FIELDS}).encode()).hexdigest()
+
+
+def manifest_digest(entries: dict[str, str]) -> str:
+    """The host runner's ``output_manifest_sha256`` reproduced from a published-manifest entry map alone
+    (``{"<root>/<path in the run dir>": file sha256}``, as ``r2_io.published_manifest`` returns it): sha256 over the
+    sorted lines ``"<path>\\0<sha256>\\n"`` (``host_runner.output_manifest_sha256``; the published path is the
+    ``outputs/`` path under its publish root). ``bind`` cross-checks it against ``r2_io.published_manifest``."""
+    lines = "".join(f"{rel}\0{entries[rel]}\n" for rel in sorted(entries))
+    return hashlib.sha256(lines.encode("utf-8")).hexdigest()
+
+
+def _manifest_map_ok(pm: Any) -> bool:
+    return (isinstance(pm, dict) and bool(pm) and all(isinstance(k, str) and isinstance(v, str)
+            and re.fullmatch(r"[0-9a-f]{64}", v) for k, v in pm.items()))  # fmt: skip
 
 
 def pinned_trust() -> dict[str, dict[str, str]]:
@@ -1348,14 +1368,21 @@ def check_host_record(hr: dict[str, Any], run_id: str, code_sha: str, argv: list
 def derived_cumulative_hours(records_dir: Path, host_records: Path | None = None,
                              trust: dict[str, Any] | None = None) -> float:  # fmt: skip
     """The step's cumulative signed host hours: the sum of ``signed_duration_seconds`` of every bound tracked
-    record of ``records_dir`` (each re-verified by ``verify_bound``) / 3600. Refuses an unbound or misnamed
-    record and a run id bound twice (A-10 clarification 2 (3); REVIEW-6ca2893f F2)."""
+    record of ``records_dir``, FAILED attempts included (each re-verified by ``verify_bound`` /
+    ``verify_failed_bound``) / 3600. Refuses an unbound or misnamed record and a run id bound twice (A-10 (6),
+    clarification 2 (3); REVIEW-6ca2893f F2, REVIEW-b9828aea F2)."""
     trust = trust if trust is not None else pinned_trust()
     total, rids = 0.0, set()
     for f in sorted(records_dir.glob("J*.json")) if records_dir.is_dir() else []:
         if f.name.endswith((".partial.json", ".validate-only.json")):
             continue
         rec = json.loads(f.read_text())
+        if FAILED_RE.fullmatch(f.name):
+            if f.name != failed_name(str(rec.get("job")), rec.get("attempt", 0)) or rec.get("run_id") in rids:
+                raise SystemExit(f"refused: {f.name} is misnamed or its run id is bound twice")
+            total += verify_failed_bound(rec, host_records, trust)["signed_duration_seconds"]
+            rids.add(rec["run_id"])
+            continue
         if not RECORD_RE.fullmatch(f.name) or f.name != record_name(str(rec.get("job")), rec.get("attempt", 0)):
             raise SystemExit(f"refused: {f.name} is not a <job>-attempt-<n>.json record of its own (job, attempt)")
         if rec.get("run_id") in rids:
@@ -1390,12 +1417,12 @@ def verify_bound(rec: dict[str, Any], host_records: Path | None = None, trust: d
     """Re-verify a tracked bound record against its materialized signed host-run record
     (``<host_records>/<run_id>.json``; refused when missing): file digest = ``host_record_sha256``, every check
     of ``check_host_record`` (with the stored ``output_manifest_sha256`` as the signed manifest identity) and
-    signed duration = ``signed_duration_seconds``. The seal (REVIEW-6ca2893f F3): (a) ``body_sha256(rec)`` =
-    ``published_sha256``; (b) the signed record's ``output_manifest_sha256`` = the stored one; (c) when the
+    signed duration = ``signed_duration_seconds``. The seal (REVIEW-6ca2893f F3, REVIEW-b9828aea F1): (a)
+    ``body_sha256(rec)`` = ``published_sha256``; (b) the retained ``published_manifest`` entry of the record path =
+    ``published_sha256`` and ``manifest_digest(published_manifest)`` = ``output_manifest_sha256`` = the signed
+    record's ``output_manifest_sha256`` (so the seal needs no generated RUN directory); (c) in addition, when the
     published outputs of the run are reachable under ``samples_root`` (default the repository), their manifest
-    digest = ``output_manifest_sha256`` and its entry for the record path = ``published_sha256``; otherwise
-    (a)+(b) are the seal and ``manifest_seal`` says so. Returns ``{"host_record", "signed_duration_seconds",
-    "manifest_seal"}``."""
+    equals the retained one. Returns ``{"host_record", "signed_duration_seconds", "manifest_seal"}``."""
     rid, hsha = rec.get("run_id"), rec.get("host_record_sha256")
     if not (isinstance(rid, str) and RUN_ID_RE.fullmatch(rid) and isinstance(hsha, str)):
         raise SystemExit("refused: record has no binding (run_id / host_record_sha256)")
@@ -1405,6 +1432,16 @@ def verify_bound(rec: dict[str, Any], host_records: Path | None = None, trust: d
     if body_sha256(rec) != psha:
         raise SystemExit(f"refused: the tracked record bound to {rid} differs from its published record "
                          "(published_sha256 seal)")  # fmt: skip
+    pm: Any = rec.get("published_manifest")
+    name = record_name(str(rec.get("job")), rec.get("attempt", 0))
+    if not _manifest_map_ok(pm):
+        raise SystemExit(f"refused: binding of {rid} retains no published_manifest entry map")
+    if pm.get(f"{DEFAULT_OUT_REL}/{name}") != psha:
+        raise SystemExit(f"refused: the retained published_manifest entry of {name} differs from published_sha256 "
+                         f"(manifest entry mismatch, {rid})")  # fmt: skip
+    if manifest_digest(pm) != msha:
+        raise SystemExit(f"refused: the retained published_manifest of {rid} does not reproduce "
+                         "output_manifest_sha256 (manifest digest mismatch)")  # fmt: skip
     f = (host_records or HOST_RECORDS) / f"{rid}.json"
     if not f.is_file():
         raise SystemExit(f"refused: the signed host-run record of {rid} is not materialized at {f}")
@@ -1422,13 +1459,12 @@ def verify_bound(rec: dict[str, Any], host_records: Path | None = None, trust: d
             digest, files = _r2_io().published_manifest(root, rid)
         except Exception as exc:  # noqa: BLE001  (RecordError of the reproducer)
             raise SystemExit(f"refused: published outputs of {rid} unreadable: {exc}") from exc
-        name = record_name(str(rec.get("job")), rec.get("attempt", 0))
-        if digest != msha or files.get(f"{DEFAULT_OUT_REL}/{name}") != psha:
+        if digest != msha or files != pm:
             raise SystemExit(f"refused: the published outputs of {rid} do not match the binding's manifest seal")
-        seal = "published manifest reachable; entry equals published_sha256"
+        seal = "retained manifest reproduces the signed digest; published outputs reachable and equal"
     else:
-        seal = (f"published manifest of {rid} not reachable under {root}; sealed by published_sha256 and the signed "
-                "output_manifest_sha256 only")  # fmt: skip
+        seal = (f"retained manifest reproduces the signed digest; published outputs of {rid} not reachable under "
+                f"{root}")  # fmt: skip
     return {"host_record": hr, "signed_duration_seconds": dur, "manifest_seal": seal}
 
 
@@ -1444,6 +1480,184 @@ def load_bound_j0(j0_path: str, records_dir: Path, host_records: Path | None = N
     doc = json.loads(f.read_text())
     verify_bound(doc, host_records, trust)
     return doc  # type: ignore[no-any-return]
+
+
+# -- FAILED attempts (A-10 (6)(ii), clarification 2 (3); REVIEW-b9828aea F2) --------------------------------------
+def failed_name(job: str, attempt: int) -> str:
+    """``<job>-attempt-<n>.failed.json``: the tracked binding of a FAILED attempt (no metrics; signed time only)."""
+    return f"{job}-attempt-{attempt}.failed.json"
+
+
+def check_failed_host_record(hr: dict[str, Any], run_id: str, code_sha: str, argvs: list[list[str]],
+                             trust: dict[str, Any]) -> float:  # fmt: skip
+    """The checks of a signed host-run record of a FAILED attempt; returns its signed ``duration_seconds``.
+
+    Attestation bound to (task, sha, run id) as ``check_host_record`` (no output manifest: a failed run may publish
+    none); ``argv`` exactly equal to one of the canonical ``argvs``; a failure (exit code nonzero, timed out, or not
+    succeeded); clean before; ``sha`` = ``code_sha``; a positive finite duration. Refuses with SystemExit."""
+    status, why = _hrr().verify_run_record(hr, TASK_ID, code_sha, run_id, trust)
+    if status != "verified":
+        raise SystemExit(f"refused: host-run record {run_id} is {status}: {why}")
+    if hr.get("argv") not in argvs:
+        raise SystemExit(f"refused: host run {run_id} argv {hr.get('argv')} is not exactly a canonical {argvs}")
+    code = hr.get("exit_code")
+    failed = ((isinstance(code, int) and not isinstance(code, bool) and code != 0) or hr.get("timed_out") is True
+              or hr.get("succeeded") is False)  # fmt: skip
+    if not failed:
+        raise SystemExit(f"refused: host run {run_id} is not a failure (exit 0, succeeded, not timed out): use `bind`")
+    if hr.get("dirty_before") is not False:
+        raise SystemExit(f"refused: host run {run_id} fails dirty_before false")
+    if hr.get("sha") != code_sha:
+        raise SystemExit(f"refused: host run {run_id} sha {hr.get('sha')} is not the measurement commit {code_sha}")
+    dur = hr.get("duration_seconds")
+    if not _is_pos_finite(dur):
+        raise SystemExit(f"refused: host run {run_id} duration_seconds {dur!r} is not positive and finite")
+    return float(dur)  # type: ignore[arg-type]  # _is_pos_finite checked it
+
+
+def _stderr_tail(hr: dict[str, Any]) -> str:
+    s = hr.get("stderr")
+    return s[-STDERR_TAIL_CHARS:] if isinstance(s, str) else ""
+
+
+def verify_failed_bound(rec: dict[str, Any], host_records: Path | None = None,
+                        trust: dict[str, Any] | None = None) -> dict[str, Any]:  # fmt: skip
+    """Re-verify a tracked FAILED-attempt binding (``verify_bound`` minus the success and manifest checks): schema,
+    status FAILED, no metrics, file digest = ``host_record_sha256``, ``check_failed_host_record`` against the
+    canonical argv the record implies, and the copied signed fields (duration, exit code, timed out, succeeded,
+    stderr tail) equal to the signed record's. Returns ``{"host_record", "signed_duration_seconds"}``."""
+    rid, hsha = rec.get("run_id"), rec.get("host_record_sha256")
+    if not (isinstance(rid, str) and RUN_ID_RE.fullmatch(rid) and isinstance(hsha, str)):
+        raise SystemExit("refused: failed-attempt record has no binding (run_id / host_record_sha256)")
+    if rec.get("schema") != FAILED_SCHEMA or rec.get("status") != "FAILED" or "points" in rec or "metrics" in rec:
+        raise SystemExit(f"refused: the failed-attempt binding of {rid} is not a {FAILED_SCHEMA} FAILED record")
+    f = (host_records or HOST_RECORDS) / f"{rid}.json"
+    if not f.is_file():
+        raise SystemExit(f"refused: the signed host-run record of {rid} is not materialized at {f}")
+    if sha256_file(f) != hsha:
+        raise SystemExit(f"refused: {f.name} does not match host_record_sha256 of the failed-attempt binding")
+    hr = json.loads(f.read_text())
+    dur = check_failed_host_record(hr, rid, str(rec.get("code_sha")), [canonical_argv_of(rec)],
+                                   trust if trust is not None else pinned_trust())  # fmt: skip
+    if dur != rec.get("signed_duration_seconds"):
+        raise SystemExit(f"refused: signed_duration_seconds of the failed binding differs from the signed record of {rid}")
+    for k in ("exit_code", "timed_out", "succeeded"):
+        if rec.get(k) != hr.get(k):
+            raise SystemExit(f"refused: {k} of the failed binding differs from the signed record of {rid}")
+    if rec.get("stderr_tail") != _stderr_tail(hr):
+        raise SystemExit(f"refused: stderr_tail of the failed binding differs from the signed record of {rid}")
+    return {"host_record": hr, "signed_duration_seconds": dur}
+
+
+def check_attempt(job: str, attempt: int, records_dir: Path, host_records: Path | None = None,
+                  trust: dict[str, Any] | None = None) -> None:  # fmt: skip
+    """A-10 (6)(ii): at most two attempts per job; attempt 2 only after a BOUND failed attempt 1 (re-verified);
+    an attempt already bound (success or failure) is never run or bound again."""
+    if attempt not in (1, 2) or isinstance(attempt, bool):
+        raise SystemExit(f"refused: {job} attempt {attempt}: at most two attempts per job (A-10 (6)(ii))")
+    for nm in (record_name(job, attempt), failed_name(job, attempt)):
+        if (records_dir / nm).exists():
+            raise SystemExit(f"refused: {job} attempt {attempt} is already bound ({nm})")
+    if attempt == 2:
+        f1 = records_dir / failed_name(job, 1)
+        if not f1.is_file():
+            raise SystemExit(f"refused: {job} attempt 2 needs a bound failed attempt 1 ({f1.name}; A-10 (6)(ii))")
+        verify_failed_bound(json.loads(f1.read_text()), host_records, trust)
+
+
+def _bound_run_ids(records_dir: Path) -> set[str]:
+    out = set()
+    for f in sorted(records_dir.glob("J*.json")) if records_dir.is_dir() else []:
+        rid = json.loads(f.read_text()).get("run_id")
+        if isinstance(rid, str):
+            out.add(rid)
+    return out
+
+
+def unbound_calibration_runs(host_records: Path | None = None, records_dir: Path | None = None) -> list[str]:
+    """Run ids of the materialized signed host-run records of this task whose argv runs a calibration script of
+    this step (``run`` of ``CAL_SCRIPT_RELS``) but that are bound neither as success nor as failure in
+    ``records_dir``: signed time the 8.0 h ceiling would not count (A-10 (6), clarification 2 (3))."""
+    hosts = host_records or HOST_RECORDS
+    bound = _bound_run_ids(records_dir or RESULTS)
+    out = []
+    for f in sorted(hosts.glob("*.json")) if hosts.is_dir() else []:
+        try:
+            hr = json.loads(f.read_text())
+        except (OSError, ValueError):
+            out.append(f"{f.stem} (unreadable)")
+            continue
+        argv = hr.get("argv") if isinstance(hr, dict) else None
+        if not (isinstance(argv, list) and str(hr.get("task_id", "")).strip().upper() == TASK_ID and "run" in argv
+                and any(isinstance(a, str) and a.endswith(CAL_SCRIPT_RELS) for a in argv)):  # fmt: skip
+            continue
+        rid = hr.get("run_id") if isinstance(hr.get("run_id"), str) else f.stem
+        if rid not in bound:
+            out.append(rid)
+    return out
+
+
+def host_preflight(job: str, attempt: int, records_dir: Path, host_records: Path | None = None,
+                   trust: dict[str, Any] | None = None) -> None:
+    """Before a host calibration job starts: the attempt rule and no unaccounted signed calibration time."""
+    check_attempt(job, attempt, records_dir, host_records, trust)
+    bad = unbound_calibration_runs(host_records, records_dir)
+    if bad:
+        raise SystemExit(f"refused: signed calibration host runs bound neither as success nor as failure: {bad} "
+                         "(`bind` or `bind-failed` them first; A-10 (6))")  # fmt: skip
+
+
+def bind_failed(job: str, attempt: int, run_id: str, results: Path | None = None, host_records: Path | None = None,
+                trust: dict[str, Any] | None = None, head: str | None = None) -> Path:  # fmt: skip
+    """Bind the signed host-run record of a FAILED attempt into the tracked ``<job>-attempt-<n>.failed.json`` (status
+    FAILED, run id, host record digest, signed duration, exit code / timed out / succeeded, stderr tail; no metrics)
+    and mark the attempt's planned seeds consumed. The run's SHA must be HEAD (the measurement commit) and its argv
+    exactly the canonical invocation at the derived cumulative hours (the bound J0 record for J2/J6/J9)."""
+    results = results or RESULTS
+    host_records = host_records or HOST_RECORDS
+    if not RUN_ID_RE.fullmatch(run_id):
+        raise SystemExit(f"refused: invalid run id {run_id!r}")
+    trust = trust if trust is not None else pinned_trust()
+    name = failed_name(job, attempt)
+    dest = results / name
+    check_attempt(job, attempt, results, host_records, trust)
+    ledger_path = results / LEDGER_NAME
+    if not ledger_path.is_file():
+        raise SystemExit(f"refused: no tracked seed ledger {ledger_path} (create it with `ledger --out`)")
+    ledger = json.loads(ledger_path.read_text())
+    if run_id in _bound_run_ids(results) or any(e.get("run_id") == run_id for e in ledger["entries"]):
+        raise SystemExit(f"refused: run id {run_id} is already bound")
+    hr_file = host_records / f"{run_id}.json"
+    if not hr_file.is_file():
+        raise SystemExit(f"refused: the signed host-run record of {run_id} is not materialized at {hr_file}")
+    hr = json.loads(hr_file.read_text())
+    head = head or _git("rev-parse", "HEAD").decode().strip()
+    derived = derived_cumulative_hours(results, host_records, trust)
+    j0s: list[str | None] = [None]
+    if job in ("J2", "J6", "J9"):
+        j0s = [f"{RESULTS_REL}/J0-attempt-{n}.json" for n in (1, 2) if (results / f"J0-attempt-{n}.json").is_file()]
+    argvs = [expected_argv(job, attempt, derived, j0) for j0 in j0s]
+    dur = check_failed_host_record(hr, run_id, head, argvs, trust)
+    j0 = j0s[argvs.index(hr["argv"])]
+    if j0 is not None:
+        load_bound_j0(j0, results, host_records, trust)
+    tree = measurement_tree(head)
+    check_prior_trees(results, tree)
+    hits = [e for e in ledger["entries"] if e["job"] == job and e["attempt"] == attempt]
+    if not hits or any(e["status"] != "planned" for e in hits):
+        raise SystemExit(f"refused: the planned seeds of {job} attempt {attempt} are absent or already consumed")
+    out = {"schema": FAILED_SCHEMA, "step": STEP, "job": job, "attempt": attempt, "status": "FAILED", "smoke": False,
+           "dirty": False, "code_sha": head, **tree, "cumulative_hours_in": float(f"{derived:.2f}"),
+           "cumulative_hours_derived": derived, "j0_path": j0, "run_id": run_id,
+           "host_record_sha256": sha256_file(hr_file), "signed_duration_seconds": dur,
+           "exit_code": hr.get("exit_code"), "timed_out": hr.get("timed_out"), "succeeded": hr.get("succeeded"),
+           "stderr_tail": _stderr_tail(hr), "label": "FAILED attempt; signed time counted; no metrics; never a target "
+           "input", "footer": FOOTER}  # fmt: skip
+    write_once(dest, out)
+    for e in hits:
+        e.update(status="consumed", run_id=run_id, record=name, record_sha256=sha256_file(dest))
+    ledger_path.write_text(dumps(ledger))
+    return dest
 
 
 def bind(job: str, attempt: int, run_id: str, results: Path | None = None, host_records: Path | None = None,
@@ -1472,6 +1686,8 @@ def bind(job: str, attempt: int, run_id: str, results: Path | None = None, host_
             raise SystemExit(f"refused: run id {run_id} is already bound ({f.name})")
     if any(e.get("run_id") == run_id for e in ledger["entries"]):
         raise SystemExit(f"refused: run id {run_id} is already used in the seed ledger")
+    trust = trust if trust is not None else pinned_trust()
+    check_attempt(job, attempt, results, host_records, trust)
     pub = root / "benchmarks" / "generated" / run_id / STEP / name
     if not pub.is_file():
         raise SystemExit(f"refused: the published record {pub} is missing")
@@ -1480,6 +1696,8 @@ def bind(job: str, attempt: int, run_id: str, results: Path | None = None, host_
     except Exception as exc:  # noqa: BLE001  (RecordError of the reproducer)
         raise SystemExit(f"refused: published outputs of {run_id} unreadable: {exc}") from exc
     content_sha = sha256_file(pub)
+    if manifest_digest(files) != digest:
+        raise SystemExit(f"refused: manifest_digest does not reproduce r2_io.published_manifest for {run_id}")
     if files.get(f"{DEFAULT_OUT_REL}/{name}") != content_sha:
         raise SystemExit(f"refused: {name} differs from (or is absent in) the published manifest of {run_id}")
     rec = json.loads(pub.read_text())
@@ -1490,7 +1708,6 @@ def bind(job: str, attempt: int, run_id: str, results: Path | None = None, host_
     if not hr_file.is_file():
         raise SystemExit(f"refused: the signed host-run record of {run_id} is not materialized at {hr_file}")
     hr = json.loads(hr_file.read_text())
-    trust = trust if trust is not None else pinned_trust()
     dur = check_host_record(hr, run_id, rec["code_sha"], canonical_argv_of(rec), trust, digest)
     derived = check_cumulative(rec.get("cumulative_hours_in"), results, host_records, trust)
     rd = rec.get("cumulative_hours_derived")
@@ -1514,7 +1731,7 @@ def bind(job: str, attempt: int, run_id: str, results: Path | None = None, host_
     if any(e["status"] != "planned" for e in hits):
         raise SystemExit(f"refused: a seed of {name} is already consumed in the ledger")
     out = {**rec, "run_id": run_id, "host_record_sha256": sha256_file(hr_file), "signed_duration_seconds": dur,
-           "published_sha256": content_sha, "output_manifest_sha256": digest}  # fmt: skip
+           "published_sha256": content_sha, "output_manifest_sha256": digest, "published_manifest": dict(files)}  # fmt: skip
     if set(out) - set(rec) != set(BIND_FIELDS) or body_sha256(out) != content_sha:
         raise SystemExit(f"refused: {name} already carries binding fields or does not reserialize to its bytes")
     write_once(dest, out)
@@ -1550,11 +1767,26 @@ def summarize(records: Path, host_records: Path | None = None, trust: dict[str, 
     published host outputs under ``generated``) that has no tracked binding."""
     trust = trust if trust is not None else pinned_trust()
     jobs, nr, cum = [], [], 0.0
+    failed: list[dict[str, Any]] = []
     rids: dict[str, str] = {}
     for f in sorted(records.glob("J*.json")):
         if f.name.endswith((".partial.json", ".validate-only.json")):
             continue
         rec = json.loads(f.read_text())
+        if FAILED_RE.fullmatch(f.name):  # a bound FAILED attempt: its signed time counts (A-10 (6))
+            if f.name != failed_name(str(rec.get("job")), rec.get("attempt", 0)):
+                raise SystemExit(f"refused: {f.name} is not the failed-attempt binding of its own (job, attempt)")
+            if rec.get("run_id") in rids:
+                raise SystemExit(f"refused: run id {rec.get('run_id')} is bound twice ({rids[rec['run_id']]}, {f.name})")
+            dur = verify_failed_bound(rec, host_records, trust)["signed_duration_seconds"]
+            rids[rec["run_id"]] = f.name
+            cum += dur / 3600
+            failed.append({"job": rec["job"], "attempt": rec["attempt"], "run_id": rec["run_id"],
+                           "host_record_sha256": rec["host_record_sha256"], "signed_duration_seconds": dur,
+                           "host_wall_h": dur / 3600, "status": "FAILED", "exit_code": rec.get("exit_code"),
+                           "timed_out": rec.get("timed_out"), "succeeded": rec.get("succeeded"),
+                           "code_sha": rec.get("code_sha"), **_tree_of(rec), "record_sha256": sha256_file(f)})  # fmt: skip
+            continue
         if rec.get("smoke"):
             raise SystemExit(f"refused: {f.name} is a sandbox smoke record, not a calibration record")
         if not RECORD_RE.fullmatch(f.name) or f.name != record_name(str(rec.get("job")), rec.get("attempt", 0)):
@@ -1578,13 +1810,14 @@ def summarize(records: Path, host_records: Path | None = None, trust: dict[str, 
                      "n_not_runnable": sum(p["status"] == "NOT_RUNNABLE" for p in pts),
                      "n_failed": sum(p["status"] == "FAILED" for p in pts), "record_sha256": sha256_file(f)})  # fmt: skip
     gen = generated if generated is not None else GEN_ROOT
-    bound = {f"{j['job']}-attempt-{j['attempt']}.json" for j in jobs}
+    bound = {f"{j['job']}-attempt-{j['attempt']}.json" for j in (*jobs, *failed)}
     for f in sorted([*gen.glob(f"{STEP}/J*.json"), *gen.glob(f"RUN-*/{STEP}/J*.json")]):
         if RECORD_RE.fullmatch(f.name) and f.name not in bound and not json.loads(f.read_text()).get("smoke"):
             raise SystemExit(f"refused: job record {f} has no tracked binding (clarification 2 (3))")
-    if len({json.dumps(_tree_of(j), sort_keys=True) for j in jobs}) > 1:
+    if len({json.dumps(_tree_of(j), sort_keys=True) for j in (*jobs, *failed)}) > 1:
         raise SystemExit("refused: the bound records state more than one measurement tree (the step is void)")
-    return {"schema": "ionmc-perf-calib-summary-1", "jobs": jobs, "cumulative_host_h": cum, "not_runnable": nr,
+    return {"schema": "ionmc-perf-calib-summary-1", "jobs": jobs, "failed_attempts": failed,
+            "cumulative_host_h": cum, "not_runnable": nr,
             "not_measured": not_measured_entries(records, host_records, trust), "label": LABEL, "footer": FOOTER}  # fmt: skip
 
 
@@ -1633,6 +1866,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     bd.add_argument("--job", required=True, choices=[f"J{j}" for j in range(10)])
     bd.add_argument("--attempt", type=int, choices=(1, 2), required=True)
     bd.add_argument("--run-id", required=True)
+    bf = sub.add_parser("bind-failed", help="verify the signed host-run record of a FAILED attempt and bind its "
+                        "signed time into the tracked <job>-attempt-<n>.failed.json (A-10 (6)(ii))")
+    bf.add_argument("--job", required=True, choices=[f"J{j}" for j in range(10)])
+    bf.add_argument("--attempt", type=int, choices=(1, 2), required=True)
+    bf.add_argument("--run-id", required=True)
     cu = sub.add_parser("cumulative", help="print the derived signed cumulative hours of the bound records (the "
                         "--cumulative-hours value of the next job's canonical argv)")
     cu.add_argument("--records", default=RESULTS_REL)
@@ -1648,6 +1886,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     if a.cmd == "bind":
         dest = bind(a.job, a.attempt, a.run_id)
         print(f"bound {a.job} attempt {a.attempt} to {a.run_id} -> {dest.relative_to(REPO)}  {FOOTER}")
+        return 0
+    if a.cmd == "bind-failed":
+        dest = bind_failed(a.job, a.attempt, a.run_id)
+        print(f"bound FAILED {a.job} attempt {a.attempt} to {a.run_id} -> {dest.relative_to(REPO)}  {FOOTER}")
         return 0
     if a.cmd == "cumulative":
         h = derived_cumulative_hours(REPO / a.records)
@@ -1674,6 +1916,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not a.validate_only and not a.smoke:  # a smoke runs in the sandbox on a dirty tree; its record says so
         host_gate()
         rd = Path(a.records_dir) if os.path.isabs(a.records_dir) else REPO / a.records_dir
+        host_preflight(a.job, a.attempt, rd)
         a.cumulative_hours_derived = check_cumulative(a.cumulative_hours, rd)
     return run_job(a)
 

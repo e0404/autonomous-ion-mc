@@ -146,18 +146,18 @@ def _job_record(pc: Any, job: str = "J3", attempt: int = 1, cum: float = 0.0) ->
 
 
 def _setup(tmp_path: Path, mutate: dict[str, Any] | None = None, rid: str = RID,
-           job: str = "J3", signed: bool = True, cum: float = 0.0) -> dict[str, Any]:  # fmt: skip
+           job: str = "J3", signed: bool = True, cum: float = 0.0, attempt: int = 1) -> dict[str, Any]:  # fmt: skip
     """A published job record, its synthetic signed host-run record (throwaway key, injected trust) and a
     tracked results dir holding the planned seed ledger."""
     pc, at = _pc(), _attest()
     root, hosts, results = tmp_path / "root", tmp_path / "hosts", tmp_path / "results"
-    rec = _job_record(pc, job, cum=cum)
-    pub = root / "benchmarks/generated" / rid / pc.STEP / pc.record_name(job, 1)
+    rec = _job_record(pc, job, attempt, cum=cum)
+    pub = root / "benchmarks/generated" / rid / pc.STEP / pc.record_name(job, attempt)
     pub.parent.mkdir(parents=True, exist_ok=True)
     pub.write_text(pc.dumps(rec))
     digest, _ = pc._r2_io().published_manifest(root, rid)
     hr = {"task_id": "V3-009", "sha": rec["code_sha"], "sha_after": rec["code_sha"], "run_id": rid,
-          "argv": pc.expected_argv(job, 1, cum, None), "exit_code": 0, "succeeded": True, "timed_out": False,
+          "argv": pc.expected_argv(job, attempt, cum, None), "exit_code": 0, "succeeded": True, "timed_out": False,
           "dirty_before": False, "dirty_after": False, "committed_state_unchanged": True,
           "duration_seconds": 123.0, "output_manifest_sha256": digest, **(mutate or {})}  # fmt: skip
     kp = at.keypair_from_seed(bytes(range(32)))
@@ -310,7 +310,9 @@ def test_bind_stores_the_seal_and_verify_bound_checks_it(tmp_path: Path) -> None
     assert out["published_sha256"] == pc.sha256_file(pub)
     assert out["output_manifest_sha256"] == pc._r2_io().published_manifest(s["root"], RID)[0]
     res = pc.verify_bound(out, s["hosts"], s["trust"], s["root"])
-    assert res["signed_duration_seconds"] == 123.0 and "reachable;" in res["manifest_seal"]
+    assert res["signed_duration_seconds"] == 123.0 and "reachable and equal" in res["manifest_seal"]
+    assert out["published_manifest"] == pc._r2_io().published_manifest(s["root"], RID)[1]
+    assert pc.manifest_digest(out["published_manifest"]) == out["output_manifest_sha256"]
     res = pc.verify_bound(out, s["hosts"], s["trust"], tmp_path / "nowhere")
     assert "not reachable" in res["manifest_seal"]
     pub.write_text(pub.read_text().replace('"wall_seconds": 10.0', '"wall_seconds": 12.0'))
@@ -366,3 +368,109 @@ def test_cumulative_hours_are_derived_from_bound_signed_durations(tmp_path: Path
         "cumulative_hours_derived"
     ] == pytest.approx(h)
     assert pc.derived_cumulative_hours(s["results"], s["hosts"], s["trust"]) == pytest.approx(2 * h)
+
+
+def test_seal_holds_without_the_run_directory(tmp_path: Path) -> None:
+    """REVIEW-b9828aea F1: the retained published_manifest reproduces the signed digest; no RUN dir needed."""
+    s = _setup(tmp_path)
+    pc = s["pc"]
+    out = json.loads(_bind(s).read_text())
+    nowhere = tmp_path / "nowhere"
+    assert "not reachable" in pc.verify_bound(out, s["hosts"], s["trust"], nowhere)["manifest_seal"]
+    name = f"{pc.DEFAULT_OUT_REL}/J3-attempt-1.json"
+    # a mutated metric with published_sha256 recomputed: the retained manifest entry differs
+    bad = json.loads(json.dumps(out))
+    bad["points"][0]["metrics"]["wall_seconds"] = 11.0
+    bad["published_sha256"] = pc.body_sha256(bad)
+    with pytest.raises(SystemExit, match="manifest entry mismatch"):
+        pc.verify_bound(bad, s["hosts"], s["trust"], nowhere)
+    # ... and the retained entry updated too: the retained map no longer reproduces the digest
+    bad["published_manifest"][name] = bad["published_sha256"]
+    with pytest.raises(SystemExit, match="manifest digest mismatch"):
+        pc.verify_bound(bad, s["hosts"], s["trust"], nowhere)
+    # ... and output_manifest_sha256 recomputed: the signed host record refuses it
+    bad["output_manifest_sha256"] = pc.manifest_digest(bad["published_manifest"])
+    with pytest.raises(SystemExit, match="identity mismatch"):
+        pc.verify_bound(bad, s["hosts"], s["trust"], nowhere)
+    # a mutated retained map alone (an extra entry): digest mismatch with the signed record
+    bad = json.loads(json.dumps(out))
+    bad["published_manifest"]["benchmarks/generated/extra.txt"] = "0" * 64
+    with pytest.raises(SystemExit, match="manifest digest mismatch"):
+        pc.verify_bound(bad, s["hosts"], s["trust"], nowhere)
+    bad = {k: v for k, v in out.items() if k != "published_manifest"}
+    with pytest.raises(SystemExit, match="published_manifest"):
+        pc.verify_bound(bad, s["hosts"], s["trust"], nowhere)
+
+
+FAIL = {"exit_code": 1, "succeeded": False, "stderr": "x" * 2500 + "Traceback: boom"}
+
+
+def test_bind_failed_counts_signed_time_and_gates_attempt_2(tmp_path: Path) -> None:
+    """REVIEW-b9828aea F2: a FAILED attempt is bound, its signed time counts, and only it unlocks attempt 2."""
+    s = _setup(tmp_path, FAIL)
+    pc, kw = s["pc"], {"results": s["results"], "host_records": s["hosts"], "trust": s["trust"]}
+    assert pc.unbound_calibration_runs(s["hosts"], s["results"]) == [RID]
+    with pytest.raises(SystemExit, match="bound neither"):
+        pc.host_preflight("J4", 1, s["results"], s["hosts"], s["trust"])
+    with pytest.raises(SystemExit, match="needs a bound failed attempt 1"):
+        pc.bind_failed("J3", 2, RID, **kw)
+    with pytest.raises(SystemExit, match="at most two attempts"):
+        pc.check_attempt("J3", 3, s["results"], s["hosts"], s["trust"])
+    with pytest.raises(SystemExit, match="exit_code"):  # a failed run cannot be bound as a success
+        _bind(s)
+    dest = pc.bind_failed("J3", 1, RID, **kw)
+    rec = json.loads(dest.read_text())
+    assert (
+        dest.name == "J3-attempt-1.failed.json"
+        and rec["status"] == "FAILED"
+        and "points" not in rec
+    )
+    assert (
+        rec["signed_duration_seconds"] == 123.0
+        and rec["exit_code"] == 1
+        and rec["succeeded"] is False
+    )
+    assert len(rec["stderr_tail"]) == 2000 and rec["stderr_tail"].endswith("boom")
+    led = json.loads((s["results"] / pc.LEDGER_NAME).read_text())
+    mine = [e for e in led["entries"] if e["job"] == "J3" and e["attempt"] == 1]
+    assert mine and all(e["status"] == "consumed" and e["record"] == dest.name for e in mine)
+    assert pc.unbound_calibration_runs(s["hosts"], s["results"]) == []
+    h = 123.0 / 3600
+    assert pc.derived_cumulative_hours(s["results"], s["hosts"], s["trust"]) == pytest.approx(h)
+    with pytest.raises(SystemExit, match="already bound"):
+        pc.bind_failed("J3", 1, RID, **kw)
+    with pytest.raises(SystemExit, match="already bound"):
+        pc.check_attempt("J3", 1, s["results"], s["hosts"], s["trust"])
+    # attempt 2 succeeds after the bound failed attempt 1; the step hours count both
+    s2 = _setup(tmp_path, rid="RUN-test-perfcal-9", cum=h, attempt=2)
+    out = s["pc"].bind("J3", 2, "RUN-test-perfcal-9", results=s["results"], host_records=s["hosts"],
+                       samples_root=s2["root"], trust=s["trust"])  # fmt: skip
+    assert out.name == "J3-attempt-2.json"
+    assert pc.derived_cumulative_hours(s["results"], s["hosts"], s["trust"]) == pytest.approx(2 * h)
+    gen = tmp_path / "gen"
+    gen.mkdir()
+    doc = pc.summarize(s["results"], s["hosts"], s["trust"], gen)
+    assert [
+        (f["job"], f["attempt"], f["signed_duration_seconds"]) for f in doc["failed_attempts"]
+    ] == [("J3", 1, 123.0)]
+    assert doc["cumulative_host_h"] == pytest.approx(2 * h) and len(doc["jobs"]) == 1
+    # a tampered failed binding no longer re-verifies (the cumulative hours refuse)
+    dest.write_text(dest.read_text().replace('"exit_code": 1', '"exit_code": 2'))
+    with pytest.raises(SystemExit, match="exit_code"):
+        pc.derived_cumulative_hours(s["results"], s["hosts"], s["trust"])
+
+
+def test_bind_failed_refuses_a_success_and_a_dirty_run(tmp_path: Path) -> None:
+    s = _setup(tmp_path / "a")
+    kw = {"results": s["results"], "host_records": s["hosts"], "trust": s["trust"]}
+    with pytest.raises(SystemExit, match="not a failure"):
+        s["pc"].bind_failed("J3", 1, RID, **kw)
+    s = _setup(tmp_path / "b", {**FAIL, "dirty_before": True})
+    kw = {"results": s["results"], "host_records": s["hosts"], "trust": s["trust"]}
+    with pytest.raises(SystemExit, match="dirty_before"):
+        s["pc"].bind_failed("J3", 1, RID, **kw)
+    s = _setup(tmp_path / "c", {**FAIL, "argv": s["pc"].expected_argv("J3", 1, 0.25, None)})
+    kw = {"results": s["results"], "host_records": s["hosts"], "trust": s["trust"]}
+    with pytest.raises(SystemExit, match="not exactly"):
+        s["pc"].bind_failed("J3", 1, RID, **kw)
+    assert not (s["results"] / "J3-attempt-1.failed.json").exists()

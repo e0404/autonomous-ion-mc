@@ -40,6 +40,7 @@ SUMMARY_SCHEMA = "ionmc-perf-calib-summary-1"
 EVIDENCE_PATHS = (RESULTS_REL + "/", "validation/plans/v3-009-acceptance.md")
 SCHEMA = "ionmc-perf-proposal-1"
 RECORD_SCHEMA = "ionmc-perf-calib-1"
+FAILED_RECORD_SCHEMA = "ionmc-perf-calib-failed-1"  # a bound FAILED attempt (perf_calibration.bind_failed)
 STATUS = "PROPOSED — unratified; not a release plan"
 FOOTER = "Not a clinical claim."
 CF_FLOOR_HIST_S = 20.0  # campaign-3 need (PERF justification); never lowered
@@ -287,6 +288,8 @@ ACCEPTED_STATUS = ("RECORDED", "NOT_RUNNABLE")
 _HEX40 = re.compile(r"[0-9a-f]{40}")
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 _RECORD_FILE = re.compile(r"J\d-attempt-[12]\.json")
+_FAILED_FILE = re.compile(r"J\d-attempt-[12]\.failed\.json")
+_JOB = re.compile(r"J\d")
 _J0_INPUT = re.compile(re.escape(RESULTS_REL) + r"/J0-attempt-[12]\.json")
 
 
@@ -318,7 +321,10 @@ def validate_records(records: list[dict[str, Any]], file_sha256: dict[str, str] 
     keyed: dict[tuple[str, int], dict[str, Any]] = {}
     for rec in records:
         rid = _rid(rec)
-        if rec.get("schema") != RECORD_SCHEMA:
+        if rec.get("schema") == FAILED_RECORD_SCHEMA:  # supersession only; never a target input
+            if rec.get("status") != "FAILED":
+                why.append(f"{rid}: a {FAILED_RECORD_SCHEMA} record with status {rec.get('status')!r}, not FAILED")
+        elif rec.get("schema") != RECORD_SCHEMA:
             why.append(f"{rid}: schema is {rec.get('schema')!r}, not {RECORD_SCHEMA}")
         att = rec.get("attempt")
         if not isinstance(att, int) or isinstance(att, bool) or att not in (1, 2) or not isinstance(rec.get("job"), str):
@@ -465,10 +471,49 @@ def load_record_files(directory: Path) -> tuple[list[dict[str, Any]], dict[str, 
     declared: dict[str, str] = {}
     sj = directory / "summary.json"
     if sj.exists():
-        for j in json.loads(sj.read_text()).get("jobs", []):
-            if j.get("record_sha256"):
+        summ = json.loads(sj.read_text())
+        for j in [*summ.get("jobs", []), *summ.get("failed_attempts", [])]:
+            if isinstance(j, dict) and j.get("record_sha256"):  # duplicates are refused by ``anchor_reasons``
                 declared[f"{j.get('job')}-attempt-{j.get('attempt')}"] = j["record_sha256"]
     return out, digests, declared
+
+
+def summary_entries(summ: dict[str, Any], directory: Path) -> tuple[dict[str, dict[str, Any]], list[str]]:
+    """REVIEW-b9828aea F3: validate every RAW summary entry (``jobs`` and ``failed_attempts``) before building the
+    map ``{record file name: entry}``: a dict with ``job`` ``J<d>``, ``attempt`` 1 or 2 and a 64-hex
+    ``record_sha256``; no duplicate (job, attempt) across both lists; each entry's file present with exactly that
+    digest; the set of entries equal to the set of record files. Returns (map, reasons); the map is empty unless
+    every raw entry is valid and unique."""
+    raw = []
+    for key, suffix in (("jobs", ".json"), ("failed_attempts", ".failed.json")):
+        lst = summ.get(key, [])
+        if not isinstance(lst, list):
+            return {}, [f"summary.json {key} is not a list"]
+        raw += [(e, suffix) for e in lst]
+    why = []
+    for i, (e, _) in enumerate(raw):
+        ok = (isinstance(e, dict) and isinstance(e.get("job"), str) and _JOB.fullmatch(e["job"])
+              and type(e.get("attempt")) is int and e["attempt"] in (1, 2)
+              and isinstance(e.get("record_sha256"), str) and _HEX64.fullmatch(e["record_sha256"]))  # fmt: skip
+        if not ok:
+            why.append(f"summary.json entry {i} is invalid (job J<d>, attempt 1|2, 64-hex record_sha256): {e!r}")
+    if why:
+        return {}, why
+    keys = [(e["job"], e["attempt"]) for e, _ in raw]
+    dups = sorted({k for k in keys if keys.count(k) > 1})
+    if dups:
+        return {}, [f"summary.json lists (job, attempt) more than once: {dups}"]
+    entries = {f"{e['job']}-attempt-{e['attempt']}{sfx}": e for e, sfx in raw}
+    files = sorted(f.name for f in directory.glob("J*.json") if _RECORD_FILE.fullmatch(f.name) or _FAILED_FILE.fullmatch(f.name))
+    if sorted(entries) != files:
+        why.append(f"summary.json entries {sorted(entries)} differ from the record files {files}")
+    for nm, e in sorted(entries.items()):
+        f = directory / nm
+        if not f.is_file():
+            why.append(f"{nm}: listed in summary.json but absent")
+        elif hashlib.sha256(f.read_bytes()).hexdigest() != e["record_sha256"]:
+            why.append(f"{nm}: file digest differs from summary.json record_sha256")
+    return entries, why
 
 
 def _git_blob_sha256(repo: Path, sha: str, path: str) -> str | None:
@@ -519,13 +564,14 @@ def anchor_reasons(directory: Path, records: list[dict[str, Any]], host_records:
     summ = json.loads(sj.read_text())
     if summ.get("schema") != SUMMARY_SCHEMA:
         why.append(f"summary.json schema is {summ.get('schema')!r}, not {SUMMARY_SCHEMA}")
-    entries = {f"{j.get('job')}-attempt-{j.get('attempt')}": j for j in summ.get("jobs", []) if isinstance(j, dict)}
-    files = sorted(f.name for f in directory.glob("J*.json") if _RECORD_FILE.fullmatch(f.name))
-    if sorted(f"{k}.json" for k in entries) != files:
-        why.append(f"summary.json jobs {sorted(entries)} differ from the record files {files}")
+    entries, entry_why = summary_entries(summ if isinstance(summ, dict) else {}, directory)
+    why += entry_why
+    if not entries:
+        return why or ["summary.json lists no records"]
     for rec in records:
         rid = _rid(rec)
-        e = entries.get(rid)
+        is_failed = rec.get("schema") == FAILED_RECORD_SCHEMA
+        e = entries.get(f"{rid}.failed.json" if is_failed else f"{rid}.json")
         run_id, hsha = rec.get("run_id"), rec.get("host_record_sha256")
         if e is None:
             why.append(f"{rid}: not listed in summary.json")
@@ -537,11 +583,15 @@ def anchor_reasons(directory: Path, records: list[dict[str, Any]], host_records:
         else:
             try:
                 pc = _perfcal()
-                pc.verify_bound(rec, host_records, trust if trust is not None else pc.pinned_trust(), samples_root)
+                tr = trust if trust is not None else pc.pinned_trust()
+                if is_failed:  # a FAILED attempt: supersession and signed time only, never a target input
+                    pc.verify_failed_bound(rec, host_records, tr)
+                else:
+                    pc.verify_bound(rec, host_records, tr, samples_root)
             except SystemExit as exc:
                 why.append(f"{rid}: binding does not re-verify: {exc}")
-        if e is not None and not (isinstance(e.get("record_sha256"), str) and _HEX64.fullmatch(e["record_sha256"])):
-            why.append(f"{rid}: summary.json entry has no 64-hex record_sha256")
+        if is_failed:
+            continue
         for inp in rec.get("inputs") or []:
             path, dig = (inp.get("path"), inp.get("sha256")) if isinstance(inp, dict) else (None, None)
             if not (isinstance(path, str) and isinstance(dig, str) and _HEX64.fullmatch(dig)):

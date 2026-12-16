@@ -174,7 +174,7 @@ def _git_sha256(sha: str, path: str) -> str:
 
 
 def _anchored_dir(
-    tmp_path: Path, monkeypatch: Any, summary: bool = True, **kw: Any
+    tmp_path: Path, monkeypatch: Any, summary: bool = True, attempt: int = 1, **kw: Any
 ) -> tuple[Path, Path]:
     """An anchored tracked dir: one record at HEAD whose input is a file committed at HEAD, bound as ``bind`` does
     (``published_sha256`` / ``output_manifest_sha256`` seal) to a synthetic host-run record SIGNED with a throwaway
@@ -192,13 +192,19 @@ def _anchored_dir(
     d.mkdir(parents=True)
     hosts.mkdir()
     inp = "benchmarks/transport/perf_propose.py"
-    rec = _rec("J3", code_sha=head, cumulative_hours_in=0.0, j0_path=None,
+    rec = _rec("J3", code_sha=head, cumulative_hours_in=0.0, j0_path=None, attempt=attempt,
                inputs=[{"path": inp, "sha256": _git_sha256(head, inp)}])  # fmt: skip
     rec.update(kw)
-    manifest = "e" * 64  # the published outputs are not reachable here: (a)+(b) are the seal
+    psha = hashlib.sha256(pc.dumps(rec).encode()).hexdigest()
+    # the published outputs are not reachable here: the retained manifest map is the seal
+    pm = {
+        f"{pc.DEFAULT_OUT_REL}/J3-attempt-{attempt}.json": psha,
+        "benchmarks/generated/x.log": "e" * 64,
+    }
+    manifest = pc.manifest_digest(pm)
     kp = at.keypair_from_seed(bytes(range(32)))
     hr = at.sign_record({"task_id": "V3-009", "sha": head, "sha_after": head, "run_id": "RUN-p1",
-                         "argv": pc.expected_argv("J3", 1, 0.0, None), "exit_code": 0, "succeeded": True,
+                         "argv": pc.expected_argv("J3", attempt, 0.0, None), "exit_code": 0, "succeeded": True,
                          "timed_out": False, "dirty_before": False, "dirty_after": False,
                          "committed_state_unchanged": True, "duration_seconds": 60.0,
                          "output_manifest_sha256": manifest}, kp, "host-runner")  # fmt: skip
@@ -208,9 +214,8 @@ def _anchored_dir(
     )
     hsha = hashlib.sha256((hosts / "RUN-p1.json").read_bytes()).hexdigest()
     bound = {**rec, "run_id": "RUN-p1", "host_record_sha256": hsha, "signed_duration_seconds": 60.0,
-             "published_sha256": hashlib.sha256(pc.dumps(rec).encode()).hexdigest(),
-             "output_manifest_sha256": manifest}  # fmt: skip
-    f = d / "J3-attempt-1.json"
+             "published_sha256": psha, "output_manifest_sha256": manifest, "published_manifest": pm}  # fmt: skip
+    f = d / f"J3-attempt-{attempt}.json"
     f.write_text(pc.dumps(bound))
     if summary:
         _write_summary(d)
@@ -220,14 +225,18 @@ def _anchored_dir(
 def _write_summary(d: Path) -> None:
     import hashlib
 
-    jobs = []
+    jobs: list[dict[str, Any]] = []
+    failed: list[dict[str, Any]] = []
     for f in sorted(d.glob("J*.json")):
         r = json.loads(f.read_text())
-        jobs.append({"job": r["job"], "attempt": r["attempt"], "run_id": r["run_id"],
-                     "host_record_sha256": r["host_record_sha256"],
-                     "record_sha256": hashlib.sha256(f.read_bytes()).hexdigest()})  # fmt: skip
+        (failed if f.name.endswith(".failed.json") else jobs).append(
+            {"job": r["job"], "attempt": r["attempt"], "run_id": r["run_id"],
+             "host_record_sha256": r["host_record_sha256"],
+             "record_sha256": hashlib.sha256(f.read_bytes()).hexdigest()})  # fmt: skip
     (d / "summary.json").write_text(
-        json.dumps({"schema": "ionmc-perf-calib-summary-1", "jobs": jobs})
+        json.dumps(
+            {"schema": "ionmc-perf-calib-summary-1", "jobs": jobs, "failed_attempts": failed}
+        )
     )
 
 
@@ -357,3 +366,76 @@ def test_propose_cli_refuses_unsigned_untrusted_and_mutated_metric(
     (d / "summary.json").write_text(json.dumps(sj))
     rc, out, md = _cli(d, hosts, tmp_path / "c")
     assert rc != 0 and any("record_sha256" in r for r in json.loads(out.read_text())["refused"])
+
+
+def test_propose_cli_refuses_duplicate_and_malformed_summary_entries(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    """REVIEW-b9828aea F3: raw summary entries are validated before any map is built."""
+    for sub, edit, needle in (
+        ("a", lambda js: js + [dict(js[0])], "more than once"),
+        ("b", lambda js: [{**js[0], "record_sha256": "A" * 64}], "invalid"),
+        ("c", lambda js: [{**js[0], "attempt": True}], "invalid"),
+        ("d", lambda js: [{**js[0], "job": "J33"}], "invalid"),
+        ("e", lambda js: [{**js[0], "record_sha256": "0" * 64}], "file digest differs"),
+        ("f", lambda js: js + [{**js[0], "job": "J4"}], "absent"),
+    ):
+        d, hosts = _anchored_dir(tmp_path / sub, monkeypatch)
+        sj = json.loads((d / "summary.json").read_text())
+        sj["jobs"] = edit(sj["jobs"])
+        (d / "summary.json").write_text(json.dumps(sj))
+        rc, out, md = _cli(d, hosts, tmp_path / sub)
+        refused = json.loads(out.read_text())["refused"]
+        assert rc != 0 and not md.exists() and any(needle in r for r in refused), (sub, refused)
+
+
+def _failed_attempt_1(d: Path, hosts: Path, monkeypatch: Any) -> None:
+    """A bound FAILED attempt 1 of J3 (as ``perf_calibration.bind_failed`` writes it) with its signed host record."""
+    import hashlib
+    import importlib
+
+    pc = _mod()._perfcal()
+    at = importlib.import_module("infrastructure.experiment_v3.attest")
+    kp = at.keypair_from_seed(bytes(range(32)))
+    head = _head()
+    hr = at.sign_record({"task_id": "V3-009", "sha": head, "run_id": "RUN-p0", "stderr": "boom",
+                         "argv": pc.expected_argv("J3", 1, 0.0, None), "exit_code": 1, "succeeded": False,
+                         "timed_out": False, "dirty_before": False, "duration_seconds": 30.0}, kp, "host-runner")  # fmt: skip
+    (hosts / "RUN-p0.json").write_text(json.dumps(hr))
+    rec = {"schema": _mod().FAILED_RECORD_SCHEMA, "job": "J3", "attempt": 1, "status": "FAILED", "dirty": False,
+           "smoke": False, "code_sha": head, "src_ionmc_tree": TREE, "scripts_tree_sha256": "f" * 64,
+           "cumulative_hours_in": 0.0, "j0_path": None, "run_id": "RUN-p0",
+           "host_record_sha256": hashlib.sha256((hosts / "RUN-p0.json").read_bytes()).hexdigest(),
+           "signed_duration_seconds": 30.0, "exit_code": 1, "timed_out": False, "succeeded": False,
+           "stderr_tail": "boom"}  # fmt: skip
+    (d / "J3-attempt-1.failed.json").write_text(pc.dumps(rec))
+
+
+def test_propose_failed_attempt_supersedes_and_is_never_a_target_input(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    d, hosts = _anchored_dir(tmp_path / "a", monkeypatch, summary=False, attempt=2)
+    _failed_attempt_1(d, hosts, monkeypatch)
+    _write_summary(d)
+    rc, out, md = _cli(d, hosts, tmp_path / "a")
+    assert rc == 0, json.loads(out.read_text()).get("refused")
+    doc = json.loads(out.read_text())
+    assert doc["record_ids"] == ["J3-attempt-2"] and "J3-attempt-1" not in doc["record_hashes"]
+    # attempt 2 without the failed attempt 1: refused
+    d, hosts = _anchored_dir(tmp_path / "b", monkeypatch, attempt=2)
+    rc, out, md = _cli(d, hosts, tmp_path / "b")
+    assert rc != 0 and any(
+        "without a present attempt 1" in r for r in json.loads(out.read_text())["refused"]
+    )
+    # a tampered failed binding: refused by the shared verifier
+    d, hosts = _anchored_dir(tmp_path / "c", monkeypatch, summary=False, attempt=2)
+    _failed_attempt_1(d, hosts, monkeypatch)
+    f = d / "J3-attempt-1.failed.json"
+    f.write_text(
+        f.read_text().replace('"signed_duration_seconds": 30.0', '"signed_duration_seconds": 3.0')
+    )
+    _write_summary(d)
+    rc, out, md = _cli(d, hosts, tmp_path / "c")
+    assert rc != 0 and any(
+        "signed_duration_seconds" in r for r in json.loads(out.read_text())["refused"]
+    )

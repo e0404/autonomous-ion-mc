@@ -297,6 +297,7 @@ def run_job(args: argparse.Namespace) -> int:
             raise SystemExit(f"refused: host environment not frozen before numpy: {bad}")
         tree = pc.src_tree()
         # REVIEW-6ca2893f F2: the cumulative hours are derived from the signed durations of the bound records
+        pc.host_preflight(JOB, args.attempt, pc.RESULTS)  # REVIEW-b9828aea F2: attempt rule, no unbound signed time
         derived_h = pc.check_cumulative(args.cumulative_hours, pc.RESULTS)
         if derived_h + PROJECTION_H > args.budget_hours:
             print("refused: the derived cumulative step budget cannot take J1", file=sys.stderr)
