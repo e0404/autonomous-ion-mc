@@ -791,6 +791,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str]) -> int:
+    # The host sandbox runs ``python validation/scripts/nuclear/v3009_b1.py`` from the checkout
+    # without an installed ``ionmc``: put ``src`` first on sys.path before any ionmc import (the
+    # ionmc imports are inside functions), exactly as v3009_driver.main does.
+    src = str(ROOT / "src")
+    if src in sys.path:
+        sys.path.remove(src)
+    sys.path.insert(0, src)
     a = build_parser().parse_args(argv)
     if a.cmd == "par-stat" and a.control and a.side != "warp":
         raise SystemExit("refused: --control is valid only with --side warp")
