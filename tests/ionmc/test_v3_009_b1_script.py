@@ -259,9 +259,45 @@ def test_bind_one_to_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     # an existing committed record with different content is never overwritten
     f = gen / "RUN-1" / "v3009b1" / "14" / "par-hist-c250-attempt-1.json"
     f.write_text(json.dumps({**json.loads(f.read_text()), "verdict": "FAIL"}))
-    with pytest.raises(SystemExit, match="already committed with different content"):
+    with pytest.raises(SystemExit, match="already committed and differs"):
         B.cmd_bind(14, 1)
     assert json.loads((b1 / "par-hist-c250-attempt-1.json").read_text())["verdict"] == "PASS"
+
+
+def test_bind_destination_compared_by_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, b1 = _bind_world(tmp_path, monkeypatch)
+    assert B.cmd_bind(14, 1) == 0
+    first = (b1 / "par-hist-c250-attempt-1.json").read_bytes()
+    assert B.cmd_bind(14, 1) == 0  # identical committed record: idempotent no-op
+    assert (b1 / "par-hist-c250-attempt-1.json").read_bytes() == first
+    tampered = json.loads(first)
+    tampered["verdict"] = "FAIL"  # content_sha256 left as declared
+    (b1 / "par-hist-c250-attempt-1.json").write_text(B.dumps(tampered))
+    with pytest.raises(SystemExit, match="already committed and differs"):
+        B.cmd_bind(14, 1)
+
+
+def test_scientific_fail_exits_zero(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A FAIL verdict is a successfully written record: exit 0 (the signed run must be bindable)."""
+    monkeypatch.setattr(B, "host_gate", lambda: ("a" * 40, "t" * 40))
+    monkeypatch.setattr(B, "require_attempt", lambda *a, **k: None)
+    monkeypatch.setattr(B, "require_planned", lambda *a, **k: None)
+    monkeypatch.setattr(B, "make_eff", lambda *a, **k: object())
+    monkeypatch.setattr(B, "common", lambda *a, **k: {"row": a[1], **k})
+    monkeypatch.setattr(D, "eff_digest", lambda e: "d")
+    written: list[dict[str, Any]] = []
+
+    def wr(row: int, stem: str, rec: dict[str, Any]) -> str:
+        written.append(rec)
+        return stem
+
+    monkeypatch.setattr(B, "write_record", wr)
+    monkeypatch.setattr(B, "measure_par_hist", lambda *a: {"pass": False})
+    assert B.host_par_hist("he150", 1) == 0 and written[-1]["verdict"] == "FAIL"
+    monkeypatch.setattr(B, "par_fn_records", lambda att, make: {"n_rec": 500, "pass": False})
+    assert B.host_par_fn(1) == 0 and written[-1]["verdict"] == "FAIL"
 
 
 def test_bind_requires_published_hash(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -398,6 +434,10 @@ def _record(seed: int, n: int, scale: float = 1.0, zero_family: bool = False) ->
             "cons2": {"n_violations": 0, "n_histories": n}}  # fmt: skip
 
 
+def RB(control: str) -> str:  # the rebuilt digest of the C250 configuration (synthetic)
+    return "ctl" if control == B.CONTROL else "e0"
+
+
 def _stamp(rec: dict[str, Any], eff: str = "e0", **kw: Any) -> dict[str, Any]:
     base = {"code_sha": "a" * 40, "src_ionmc_tree": "t" * 40, "table_id": "tab",
             "hardware": {"cpu_model": "cpu0"}, "eff_digest": eff}  # fmt: skip
@@ -407,45 +447,65 @@ def _stamp(rec: dict[str, Any], eff: str = "e0", **kw: Any) -> dict[str, Any]:
 def test_par_stat_grade_refuses_mixed_provenance() -> None:
     py, warp = _stamp(_record(1, 3000)), _stamp(_record(2, 30000))
     ctl = _stamp(_record(3, 30000, scale=1.10), eff="ctl")
-    g = B.par_stat_grade(py, warp, ctl)
+    g = B.par_stat_grade(py, warp, ctl, RB)
     assert (
         g["provenance"]["eff_digest_control"] == "ctl" and g["provenance"]["code_sha"] == "a" * 40
     )
     with pytest.raises(SystemExit, match="code_sha"):
-        B.par_stat_grade(py, _stamp(_record(2, 30000), code_sha="b" * 40), ctl)
+        B.par_stat_grade(py, _stamp(_record(2, 30000), code_sha="b" * 40), ctl, RB)
     with pytest.raises(SystemExit, match="hardware"):
-        B.par_stat_grade(py, warp, _stamp(ctl, hardware={"cpu_model": "cpu1"}))
+        B.par_stat_grade(py, warp, _stamp(ctl, hardware={"cpu_model": "cpu1"}), RB)
     with pytest.raises(SystemExit, match="eff_digest"):
-        B.par_stat_grade(py, _stamp(_record(2, 30000), eff="other"), ctl)
+        B.par_stat_grade(py, _stamp(_record(2, 30000), eff="other"), ctl, RB)
+
+
+def test_par_stat_grade_rebuilds_digests(monkeypatch: pytest.MonkeyPatch) -> None:
+    py, warp = _stamp(_record(1, 3000)), _stamp(_record(2, 30000))
+    ctl = _stamp(_record(3, 30000, scale=1.10), eff="ctl")
+    seen: list[str] = []
+
+    def good(control: str) -> str:
+        seen.append(control)
+        return RB(control)
+
+    B.par_stat_grade(py, warp, ctl, good)
+    assert seen == ["none", "none", B.CONTROL]
+    with pytest.raises(SystemExit, match="warp-control record's eff_digest differs"):
+        B.par_stat_grade(py, warp, ctl, lambda c: "e0")
+    with pytest.raises(SystemExit, match="python record's eff_digest differs"):
+        B.par_stat_grade(py, warp, ctl, lambda c: "zzz")
+    monkeypatch.delenv("IONMC_CACHE_DIR", raising=False)
+    with pytest.raises(SystemExit, match="IONMC_CACHE_DIR is unset"):
+        B.par_stat_grade(py, warp, ctl)
 
 
 def test_par_stat_grade() -> None:
     py = _stamp(_record(1, 3000))
     warp = _stamp(_record(2, 30000))
     ctl = _stamp(_record(3, 30000, scale=1.10), eff="ctl")
-    g = B.par_stat_grade(py, warp, ctl)
+    g = B.par_stat_grade(py, warp, ctl, RB)
     assert g["verdict"] == "PASS", json.dumps(
         {k: g["main"]["pair"].get(k) for k in ("families", "scalars", "error")}
     )
     assert g["power_control"] == "FAIL-as-required" and "status" not in g
     # a 10 % shifted IDD fails the main pair
-    shifted = B.par_stat_grade(py, _stamp(_record(2, 30000, scale=1.10)), ctl)
+    shifted = B.par_stat_grade(py, _stamp(_record(2, 30000, scale=1.10)), ctl, RB)
     assert (
         shifted["main"]["verdict"] == "FAIL"
         and shifted["main"]["pair"]["families"]["idd"] != "pass"
     )
     # an all-zero family is inconclusive and fails
-    zero = B.par_stat_grade(py, _stamp(_record(2, 30000, zero_family=True)), ctl)
+    zero = B.par_stat_grade(py, _stamp(_record(2, 30000, zero_family=True)), ctl, RB)
     assert zero["main"]["verdict"] == "FAIL"
     # a control pair that passes: STOP
-    stop = B.par_stat_grade(py, warp, _stamp(_record(4, 30000), eff="ctl"))
+    stop = B.par_stat_grade(py, warp, _stamp(_record(4, 30000), eff="ctl"), RB)
     assert stop["status"] == "STOP: PAR-STAT non-discriminating" and stop["verdict"] == "FAIL"
     # CONS-2 violation fails; CONS-5 out of bounds fails
     w2 = dict(warp, cons2={"n_violations": 1, "n_histories": 30000})
-    assert B.par_stat_grade(py, w2, ctl)["main"]["verdict"] == "FAIL"
+    assert B.par_stat_grade(py, w2, ctl, RB)["main"]["verdict"] == "FAIL"
     w3 = json.loads(json.dumps(warp))
     w3["cons5"]["within_bounds"] = False
-    assert B.par_stat_grade(py, w3, ctl)["main"]["cons5"]["pass"] is False
+    assert B.par_stat_grade(py, w3, ctl, RB)["main"]["cons5"]["pass"] is False
 
 
 # -- 6. perf-grade --------------------------------------------------------------------------------

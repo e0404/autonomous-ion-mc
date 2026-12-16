@@ -577,6 +577,12 @@ def node_class(e_per_u: float, g: np.ndarray) -> str:
 
 
 NODE_CLASSES = ("below_floor", "floor_node", "interior", "exact_node", "last_node", "above_last")
+Z1_CLASSES = ("z1_low_clamp", "z1_high_clamp", "z1_interior")
+# Classes transport cannot reach by construction (outside the validated energy windows, or exact float
+# equality with a grid node): the sweep may supply them.  Every other class must be reached by transport.
+SWEEP_OK_NODE = frozenset({"below_floor", "above_last", "floor_node", "exact_node", "last_node"})
+SWEEP_OK_Z1 = frozenset({"z1_low_clamp", "z1_high_clamp"})
+PAR_FN_LADDER = (20, 50, 100, 200, 500)
 
 
 def par_fn_case(eff: Any, n_rec: int, sweep: bool = True) -> dict[str, Any]:
@@ -586,8 +592,9 @@ def par_fn_case(eff: Any, n_rec: int, sweep: bool = True) -> dict[str, Any]:
 
     The deterministic SWEEP (edge / interval-midpoint / clamp energies over every (species, nuclide) pair
     of the table, fed to both twins with the same tolerances) supplements the transport-recorded calls;
-    pair, node-class and Z = 1 class coverage count transport UNION sweep.  ``sweep=False`` drops the
-    sweep batches and their coverage (the transport-only rule)."""
+    node-class and Z = 1 class coverage count transport UNION sweep only for the classes transport cannot
+    reach by construction (``SWEEP_OK_*``); (species, nuclide) PAIR coverage is by transport alone.
+    ``sweep=False`` drops the sweep batches and their coverage."""
     it = eff.ion_nuclear
     host = D.build_host_pack(it, eff)
     dev = D.upload(host, "cpu")
@@ -690,11 +697,17 @@ def par_fn_case(eff: Any, n_rec: int, sweep: bool = True) -> dict[str, Any]:
     # coverage facts
     rec_classes = {node_class(x[2] / it.species[x[0]].a, g) for x in rec.sigma}
     pairs_seen = {(x[0], x[1]) for x in rec.sigma}
+    z1_transport = {
+        "z1_low_clamp" if x[4] / it.species[x[0]].a < z1_g[0]
+        else "z1_high_clamp" if x[4] / it.species[x[0]].a > z1_g[-1] else "z1_interior"
+        for x in rec.m_step if x[0] in (0, 1, 2) and x[0] in it.species}  # fmt: skip
     calls_sweep = {"sigma": n, "k0": n, "majorant": n, "m_step": nz}
     if not sweep:
         for name in ("sigma_edges", "k0_edges", "majorant", "z1_clamps"):
             fn.pop(name, None)
         pairs_sweep, classes, z1_cls, calls_sweep = set(), set(), set(), {}
+    node_by = {c: {"transport": c in rec_classes, "sweep": c in classes} for c in NODE_CLASSES}
+    z1_by = {c: {"transport": c in z1_transport, "sweep": c in z1_cls} for c in Z1_CLASSES}
     # expected = EVERY configured species row of the ion table x EVERY material target-nuclide row
     pairs_expected = {(s, m) for s in it.rows for m in range(len(it.mat_elements))}
     elem_counts: dict[str, int] = {}
@@ -706,8 +719,10 @@ def par_fn_case(eff: Any, n_rec: int, sweep: bool = True) -> dict[str, Any]:
         "table_readback_mismatch": table_bad,
         "calls": {"sigma": len(rec.sigma), "k0": len(rec.k0), "m_step": len(rec.m_step), "stop": len(rec.stop)},
         "majorant_violation": extra["majorant_violation"],
-        "pairs_seen": sorted(pairs_seen | pairs_sweep), "pairs_reached_by_transport": sorted(pairs_seen),
-        "pairs_missing": sorted(pairs_expected - pairs_seen - pairs_sweep),
+        "pairs_seen": sorted(pairs_seen), "pairs_reached_by_transport": sorted(pairs_seen),
+        "pairs_reached_by_sweep_report_only": sorted(pairs_sweep),
+        "pairs_missing_transport": sorted(pairs_expected - pairs_seen), "n_rec": n_rec,
+        "class_reach": {"node": node_by, "z1": z1_by},
         "calls_sweep": calls_sweep, "sweep": sweep,
         "node_classes": sorted(classes | rec_classes), "z1_classes": sorted(z1_cls),
         "k0_negative_seen": bool(sweep and any(k < 0 for k in want_k)),
@@ -727,8 +742,9 @@ def par_fn_coverage(cases: list[dict[str, Any]], n_calls_min: int = 10_000) -> d
         fails.append(f"total recorded calls {sum(tot.values())} < {n_calls_min}")
     fails += [f"{k}: {v} calls <= 100" for k, v in tot.items() if v <= 100]
     for i, c in enumerate(cases):
-        if c["pairs_missing"]:
-            fails.append(f"case {i}: (species, nuclide) rows never called {c['pairs_missing']}")
+        if c["pairs_missing_transport"]:
+            fails.append(f"case {i}: (species, nuclide) rows never called by transport "
+                         f"{c['pairs_missing_transport']}")  # fmt: skip
         if not c["host_event_functions_shared"]:
             fails.append(f"case {i}: ion_event_outcome is not one function object on both backends")
         if c["majorant_violation"]:
@@ -741,13 +757,42 @@ def par_fn_coverage(cases: list[dict[str, Any]], n_calls_min: int = 10_000) -> d
         for name, f in c["functions"].items():
             if not f["pass"]:
                 fails.append(f"case {i}: function {name} fails")
-    classes = {x for c in cases for x in c["node_classes"]}
-    fails += [f"node class never covered: {x}" for x in NODE_CLASSES if x not in classes]
-    z1 = {x for c in cases for x in c["z1_classes"]}
-    fails += [f"Z=1 class never covered: {x}" for x in ("z1_low_clamp", "z1_high_clamp", "z1_interior") if x not in z1]
+    classes: set[str] = set()
+    z1: set[str] = set()
+    for kind, names, ok, acc in (("node", NODE_CLASSES, SWEEP_OK_NODE, classes),
+                                 ("z1", Z1_CLASSES, SWEEP_OK_Z1, z1)):  # fmt: skip
+        for x in names:
+            by = [c["class_reach"][kind][x] for c in cases]
+            t, sw = any(b["transport"] for b in by), any(b["sweep"] for b in by)
+            if t or sw:
+                acc.add(x)
+            if not t and x not in ok:
+                fails.append(f"{kind} class {x} not reached by transport (sweep-only is allowed only for {sorted(ok)})")
+            elif not t and not sw:
+                fails.append(f"{kind} class never covered: {x}")
     if not any(c["k0_negative_seen"] for c in cases) or not any(c["k0_nonnegative_seen"] for c in cases):
         fails.append("majorant: k0 < 0 and k0 >= 0 branches not both covered")
     if not any(c["majorant_orders_seen"][0] for c in cases) or not any(c["majorant_orders_seen"][1] for c in cases):
         fails.append("majorant: both (s_rg, s_el) orders not covered")
     tot["sweep"] = sum(sum(c.get("calls_sweep", {}).values()) for c in cases)  # reported, separate key
     return {"calls_total": tot, "node_classes": sorted(classes), "z1_classes": sorted(z1), "failures": fails, "pass": not fails}
+
+
+def par_fn_ladder(make: dict[str, Any], ladder: tuple[int, ...] | None = None) -> dict[str, Any]:
+    """Escalates N_rec through the ladder (default 20 -> 50 -> 100 -> 200 -> 500), re-recording every case
+    from history 0 at the unchanged seed (``make[case](n)`` builds the validated eff), until the transport
+    pair / class coverage rows pass or the ladder ends; the last level's coverage is the verdict."""
+    ladder = PAR_FN_LADDER if ladder is None else ladder
+    steps: list[dict[str, Any]] = []
+    recs: dict[str, Any] = {}
+    cov: dict[str, Any] = {}
+    for n_rec in ladder:
+        recs = {c: par_fn_case(mk(n_rec), n_rec) for c, mk in make.items()}
+        cov = par_fn_coverage(list(recs.values()))
+        transport_fails = [f for f in cov["failures"] if "by transport" in f or "not reached" in f
+                           or "never covered" in f]  # fmt: skip
+        steps.append({"n_rec": n_rec, "transport_coverage_failures": transport_fails})
+        if not transport_fails:
+            break
+    return {"n_rec": steps[-1]["n_rec"], "n_rec_ladder": steps, "cases": recs, "coverage": cov,
+            "pass": bool(cov["pass"])}  # fmt: skip

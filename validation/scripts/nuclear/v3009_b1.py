@@ -418,11 +418,8 @@ def measure_perf(side: str, make: Any, seeds: dict[int, int], n: int, warm_n: in
     return out
 
 
-def par_fn_records(attempt: int, cases: dict[str, Any], n_rec: int) -> dict[str, Any]:
-    P = load_parity()
-    recs = {c: P.par_fn_case(eff, n_rec) for c, eff in cases.items()}
-    cov = P.par_fn_coverage(list(recs.values()))
-    return {"n_rec": n_rec, "cases": recs, "coverage": cov, "pass": bool(cov["pass"])}
+def par_fn_records(attempt: int, make: dict[str, Any]) -> dict[str, Any]:
+    return load_parity().par_fn_ladder(make)  # type: ignore[no-any-return]
 
 
 # -- host commands -------------------------------------------------------------------------------
@@ -431,17 +428,14 @@ def host_par_fn(attempt: int) -> int:
     require_attempt(18, attempt)
     require_planned(18, attempt, [seed_of(18, k_par_fn(i, attempt)) for _, _, i in PC.values()])
     t0 = time.perf_counter()
-    for n_rec in (20, 50):
-        cases = {c: make_eff(PC[c], n_rec, 10, seed_of(18, k_par_fn(PC[c][2], attempt))) for c in PC}
-        body = par_fn_records(attempt, cases, n_rec)
-        if body["pass"]:
-            break
     seeds = {c: seed_of(18, k_par_fn(PC[c][2], attempt)) for c in PC}
+    body = par_fn_records(attempt, {c: (lambda n, c=c: make_eff(PC[c], n, 10, seeds[c])) for c in PC})
+    cases = {c: make_eff(PC[c], body["n_rec"], 10, seeds[c]) for c in PC}
     rec = common("par-fn-record", 18, sha, tree, attempt, seeds=seeds, n=body["n_rec"], n_batches=10,
                  eff_digest={c: D.eff_digest(e) for c, e in cases.items()}, wall_s=time.perf_counter() - t0,
                  verdict="PASS" if body["pass"] else "FAIL", **body)  # fmt: skip
-    print(write_record(18, f"par-fn-attempt-{attempt}", rec))
-    return 0 if body["pass"] else 1
+    print(write_record(18, f"par-fn-attempt-{attempt}", rec), rec["verdict"])
+    return 0  # a scientific FAIL is a successfully written record (verdict in the JSON), exit 0
 
 
 def host_par_hist(case: str, attempt: int) -> int:
@@ -456,8 +450,8 @@ def host_par_hist(case: str, attempt: int) -> int:
     rec = common("par-hist", 14, sha, tree, attempt, case=case, seeds=[seed], n_batches=PAR_HIST_B,
                  eff_digest=D.eff_digest(ed), wall_s=time.perf_counter() - t0,
                  verdict="PASS" if body["pass"] else "FAIL", **body)  # fmt: skip
-    print(write_record(14, f"par-hist-{case}-attempt-{attempt}", rec))
-    return 0 if body["pass"] else 1
+    print(write_record(14, f"par-hist-{case}-attempt-{attempt}", rec), rec["verdict"])
+    return 0  # a scientific FAIL is a successfully written record (verdict in the JSON), exit 0
 
 
 def host_par_stat(side: str, attempt: int, control: str | None) -> int:
@@ -544,7 +538,16 @@ def host_perf(side: str, case: str, attempt: int) -> int:
 PROVENANCE_KEYS = ("code_sha", "src_ionmc_tree", "table_id")
 
 
-def par_stat_grade(py: dict[str, Any], warp: dict[str, Any], ctl: dict[str, Any]) -> dict[str, Any]:
+def rebuild_digest(control: str, seed: int) -> str:
+    """``eff_digest(validate(build_config(C250 nominal / control)))`` at grading time (the digest excludes
+    seed, n_histories and n_batches).  Needs the LV cache."""
+    if not os.environ.get("IONMC_CACHE_DIR"):
+        raise SystemExit("refused: IONMC_CACHE_DIR is unset; the grader rebuilds the effective configuration")
+    return str(D.eff_digest(make_eff(PC["c250"], 20, PAR_STAT_B, seed, control=control)))
+
+
+def par_stat_grade(py: dict[str, Any], warp: dict[str, Any], ctl: dict[str, Any],
+                   rebuild: Any = None) -> dict[str, Any]:  # fmt: skip
     """Refuses (no grade) unless the three records share code_sha, src_ionmc_tree, table_id, the hardware
     fingerprint, and python/warp share ``eff_digest`` (the control's digest differs by the control only;
     it is recorded)."""
@@ -557,6 +560,11 @@ def par_stat_grade(py: dict[str, Any], warp: dict[str, Any], ctl: dict[str, Any]
         raise SystemExit("refused: PAR-STAT records come from different hardware fingerprints")
     if py.get("eff_digest") is None or py.get("eff_digest") != warp.get("eff_digest"):
         raise SystemExit("refused: PAR-STAT python and warp records have different eff_digest")
+    rb = rebuild if rebuild is not None else (lambda control: rebuild_digest(control, int(py.get("seeds", [1])[0])))
+    for name, rec, control in (("python", py, "none"), ("warp", warp, "none"), ("warp-control", ctl, CONTROL)):
+        if rec["eff_digest"] != rb(control):
+            raise SystemExit(f"refused: the {name} record's eff_digest differs from the rebuilt "
+                             f"C250 configuration (control {control})")  # fmt: skip
     P = load_parity()
     main = P.par_stat_pair(py, warp)
     control = P.par_stat_pair(py, ctl)
@@ -663,7 +671,7 @@ def cmd_bind(row: int, attempt: int) -> int:
     names = planned_record_names(row, attempt)
     gen = D.generated_dir()
     host_records = D.host_records_dir()
-    plan: list[tuple[Path, dict[str, Any], str, str, str, str]] = []
+    plan: list[tuple[Path, dict[str, Any], dict[str, Any], str]] = []
     for name in names:
         hits = sorted(gen.glob(f"RUN-*/v3009b1/{row}/{name}"))
         if not hits:
@@ -682,16 +690,17 @@ def cmd_bind(row: int, attempt: int) -> int:
         pub_sha = files.get(f"validation/generated/v3009b1/{f.parent.name}/{f.name}")
         if pub_sha is None or pub_sha != content_sha:
             raise SystemExit(f"refused: {name} differs from (or is absent in) the published manifest of {rid}")
+        out = {**rec, "run_id": rid, "host_record_sha256": host_sha, "published_sha256": pub_sha,
+               "content_sha256": content_sha}  # fmt: skip
         dest = B1_DIR / name
-        if dest.exists() and json.loads(dest.read_text()).get("content_sha256") != content_sha:
-            raise SystemExit(f"refused: {dest.name} is already committed with different content")
-        plan.append((dest, rec, rid, host_sha, pub_sha, content_sha))
+        if dest.exists() and dest.read_bytes() != dumps(out).encode():
+            raise SystemExit(f"refused: {dest.name} is already committed and differs from the record "
+                             "reconstructed from the verified artifact")  # fmt: skip
+        plan.append((dest, out, rec, rid))
     ledger = json.loads(LEDGER_B1.read_text())
     B1_DIR.mkdir(parents=True, exist_ok=True)
-    for dest, rec, rid, host_sha, pub_sha, content_sha in plan:
+    for dest, out, rec, rid in plan:
         if not dest.exists():
-            out = {**rec, "run_id": rid, "host_record_sha256": host_sha, "published_sha256": pub_sha,
-                   "content_sha256": content_sha}  # fmt: skip
             dest.write_text(dumps(out))
         seeds = [s["seed"] if isinstance(s, dict) else s
                  for s in (rec["seeds"].values() if isinstance(rec["seeds"], dict) else rec["seeds"])]  # fmt: skip
