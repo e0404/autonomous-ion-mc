@@ -1314,28 +1314,34 @@ def _tree_of(rec: dict[str, Any]) -> dict[str, Any]:
     return {"src_ionmc_tree": rec.get("src_ionmc_tree"), "scripts_tree_sha256": rec.get("scripts_tree_sha256")}
 
 
+def pre_measurement_failures(records: Sequence[dict[str, Any]]) -> set[int]:
+    """Indices into ``records`` of the pre-measurement failures (A-10 clarification 5 (3)): a FAILED attempt (schema
+    ``FAILED_SCHEMA``, status ``FAILED``) whose tree (``_tree_of``) is shared by NO job record (any record with status
+    other than FAILED, i.e. RECORDED or NOT_RUNNABLE). The ONE definition used by ``check_prior_trees``,
+    ``summarize`` and the proposer; ``records`` is the full list of the bound records."""
+    job_trees = [_tree_of(r) for r in records if r.get("status") != "FAILED"]
+    return {i for i, r in enumerate(records)
+            if r.get("status") == "FAILED" and r.get("schema") == FAILED_SCHEMA and _tree_of(r) not in job_trees}  # fmt: skip
+
+
 def check_prior_trees(records_dir: Path, current: dict[str, str]) -> None:
     """Refuse when any bound record (success or FAILED attempt) of the tracked dir states measurement-tree digests
     other than ``current``. One exception (A-10 clarification 5 (3)): a bound FAILED attempt whose tree differs is a
-    pre-measurement failure and is excluded when NO bound job record (``RECORD_RE``: RECORDED or NOT_RUNNABLE) of
-    the directory has that same tree; a job record at a different tree, and a FAILED attempt whose tree some job
-    record shares, still refuse."""
-    bound: list[tuple[str, dict[str, Any], bool]] = []
+    pre-measurement failure (``pre_measurement_failures``) and is excluded when NO bound job record (``RECORD_RE``:
+    RECORDED or NOT_RUNNABLE) of the directory has that same tree; a job record at a different tree, and a FAILED
+    attempt whose tree some job record shares, still refuse."""
+    bound: list[tuple[str, dict[str, Any]]] = []
     for f in sorted(records_dir.glob("J*.json")) if records_dir.is_dir() else []:
         if not (RECORD_RE.fullmatch(f.name) or FAILED_RE.fullmatch(f.name)):
             continue
         rec = json.loads(f.read_text())
         if rec.get("run_id"):
-            bound.append((f.name, rec, bool(FAILED_RE.fullmatch(f.name))))
-    job_trees = [_tree_of(rec) for _, rec, failed in bound if not failed]
-    for name, rec, failed in bound:
-        if _tree_of(rec) == current:
-            continue
-        if failed and rec.get("schema") == FAILED_SCHEMA and rec.get("status") == "FAILED" \
-                and _tree_of(rec) not in job_trees:
-            continue  # a pre-measurement failure: no job record was measured at its tree
-        raise SystemExit(f"refused: bound record {name} has measurement tree {_tree_of(rec)}, the current "
-                         f"one is {current} (A-10 clarification 2 (1); the step is void)")  # fmt: skip
+            bound.append((f.name, rec))
+    pre = pre_measurement_failures([r for _, r in bound])
+    for i, (name, rec) in enumerate(bound):
+        if _tree_of(rec) != current and i not in pre:
+            raise SystemExit(f"refused: bound record {name} has measurement tree {_tree_of(rec)}, the current "
+                             f"one is {current} (A-10 clarification 2 (1); the step is void)")  # fmt: skip
 
 
 # Every field ``bind`` adds to the published record; the tracked record without them is byte-identical (``dumps``)
@@ -2109,6 +2115,7 @@ def summarize(records: Path, host_records: Path | None = None, trust: dict[str, 
     trust = trust if trust is not None else pinned_trust()
     jobs, nr, cum = [], [], 0.0
     failed: list[dict[str, Any]] = []
+    failed_raw: list[dict[str, Any]] = []  # the bound FAILED records, parallel to ``failed``
     rids: dict[str, str] = {}
     order: list[tuple[float, int, str]] = []  # (cumulative_hours_derived, host_runs_total, file) per bound record
     seen_ids: set[str] = set()
@@ -2127,6 +2134,7 @@ def summarize(records: Path, host_records: Path | None = None, trust: dict[str, 
             rids[rec["run_id"]] = f.name
             order.append((float(rec.get("cumulative_hours_derived", -1.0)), rec["host_runs_total"], f.name))
             cum += dur / 3600
+            failed_raw.append(rec)
             failed.append({"job": rec["job"], "attempt": rec["attempt"], "run_id": rec["run_id"],
                            "host_record_sha256": rec["host_record_sha256"], "signed_duration_seconds": dur,
                            "host_wall_h": dur / 3600, "status": "FAILED", "exit_code": rec.get("exit_code"),
@@ -2169,7 +2177,10 @@ def summarize(records: Path, host_records: Path | None = None, trust: dict[str, 
     for f in sorted([*gen.glob(f"{STEP}/J*.json"), *gen.glob(f"RUN-*/{STEP}/J*.json")]):
         if RECORD_RE.fullmatch(f.name) and f.name not in bound and not json.loads(f.read_text()).get("smoke"):
             raise SystemExit(f"refused: job record {f} has no tracked binding (clarification 2 (3))")
-    if len({json.dumps(_tree_of(j), sort_keys=True) for j in (*jobs, *failed)}) > 1:
+    pre = pre_measurement_failures([*failed_raw, *jobs])  # A-10 clarification 5 (3): excluded from the tree set only
+    for k, fe in enumerate(failed):
+        fe["pre_measurement"] = k in pre
+    if len({json.dumps(_tree_of(j), sort_keys=True) for i, j in enumerate((*failed, *jobs)) if i not in pre}) > 1:
         raise SystemExit("refused: the bound records state more than one measurement tree (the step is void)")
     order.sort()
     for (_, n0, f0), (_, n1, f1) in zip(order, order[1:], strict=False):

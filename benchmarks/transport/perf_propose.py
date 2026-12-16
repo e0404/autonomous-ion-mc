@@ -385,15 +385,12 @@ def validate_records(records: list[dict[str, Any]], file_sha256: dict[str, str] 
                         why.append(f"{rid} p{pt.get('p')} run {r.get('r')}: child exit code {code!r}, not recorded 0")
     # A-10 clarification 2 (1): "one clean SHA" = one measurement tree (src/ionmc tree + scripts digest); the job
     # commits may differ only by evidence commits (checked against git by ``anchor_reasons``)
-    shas = sorted({str(r.get("code_sha")) for r in keyed.values()})
-    # A-10 clarification 5 (3): a superseded FAILED attempt at a tree no job record (RECORDED / NOT_RUNNABLE) has is
-    # a pre-measurement failure and does not enter the single-tree check
-    def _tree(r: dict[str, Any]) -> tuple[Any, Any]:
-        return (r.get("src_ionmc_tree"), r.get("scripts_tree_sha256"))
-
-    job_trees = {_tree(r) for r in keyed.values() if r.get("status") != "FAILED"}
-    measured = [r for (job, att), r in keyed.items()
-                if not (r.get("status") == "FAILED" and att == 1 and (job, 2) in keyed and _tree(r) not in job_trees)]  # fmt: skip
+    # A-10 clarification 5 (3): a pre-measurement FAILED attempt (``pc.pre_measurement_failures``, the one shared
+    # definition) does not enter the single-tree check
+    krecs = list(keyed.values())
+    pre = _perfcal().pre_measurement_failures(krecs)
+    measured = [r for i, r in enumerate(krecs) if i not in pre]
+    shas = sorted({str(r.get("code_sha")) for r in measured})
     trees = sorted({str(r.get("src_ionmc_tree")) for r in measured})
     scripts = sorted({str(r.get("scripts_tree_sha256")) for r in measured})
     if len(trees) > 1:
@@ -657,7 +654,9 @@ def anchor_reasons(directory: Path, records: list[dict[str, Any]], host_records:
             if got != dig:
                 why.append(f"{rid}: input {path} is unverifiable or differs from the artifact bytes "
                            f"({'missing' if got is None else got[:12]} vs declared {dig[:12]}); no target from this record")  # fmt: skip
-    shas = sorted({str(r.get("code_sha")) for r in records if _HEX40.fullmatch(str(r.get("code_sha")))})
+    pre = pc.pre_measurement_failures(records)  # a pre-measurement failure's SHA is not a measurement SHA
+    shas = sorted({str(r.get("code_sha")) for i, r in enumerate(records)
+                   if i not in pre and _HEX40.fullmatch(str(r.get("code_sha")))})  # fmt: skip
     for other in shas[1:]:
         ch = _changed_paths(repo, shas[0], other)
         bad = None if ch is None else [c for c in ch if not c.startswith(EVIDENCE_PATHS)]

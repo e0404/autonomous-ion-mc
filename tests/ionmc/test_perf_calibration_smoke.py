@@ -904,3 +904,43 @@ def test_check_prior_trees_tolerates_only_a_pre_measurement_failed_attempt(tmp_p
     d5 = tmp_path / "failed-same-tree"
     put(d5, "J0-attempt-1.failed.json", _tree_rec(pc, "f", cur, failed=True))
     pc.check_prior_trees(d5, cur)
+
+
+def test_summarize_tolerates_a_pre_measurement_failed_attempt_only(tmp_path: Path) -> None:
+    """A-10 clarification 5 (3), end to end: a bound FAILED attempt 1 at a foreign tree with no job record there
+    summarizes next to a RECORDED attempt 2 at the current tree (its hours still counted, marked
+    ``pre_measurement``); a second job record at the foreign tree makes the same directory refuse."""
+    s = _setup(tmp_path, FAIL)
+    pc = s["pc"]
+    h = 123.0 / 3600
+    dest = _bf(s)
+    rid2 = "RUN-20261216T000009Z-00000009"
+    _setup(tmp_path, rid=rid2, cum=h, attempt=2)
+    _bind(s, rid=rid2, attempt=2)
+    foreign = pc.dumps({**json.loads(dest.read_text()), "scripts_tree_sha256": "0" * 64})
+    dest.write_text(foreign)
+    gen = tmp_path / "gen"
+    gen.mkdir()
+    doc = _sum(s, gen)
+    assert [e["pre_measurement"] for e in doc["failed_attempts"]] == [True]
+    assert doc["cumulative_host_h"] == pytest.approx(2 * h) and len(doc["jobs"]) == 1
+    # bind refuses a job record at a tree its commit does not have, so the shared predicate is checked directly:
+    # a job record at the failed attempt's tree makes it a measured failure (summarize then keeps it in the tree set)
+    fa = {
+        "schema": pc.FAILED_SCHEMA,
+        "status": "FAILED",
+        "src_ionmc_tree": "a" * 40,
+        "scripts_tree_sha256": "0" * 64,
+    }
+    job_cur = {"status": "RECORDED", "src_ionmc_tree": "a" * 40, "scripts_tree_sha256": "b" * 64}
+    assert pc.pre_measurement_failures([fa, job_cur]) == {0}
+    assert (
+        pc.pre_measurement_failures([fa, job_cur, {**job_cur, "scripts_tree_sha256": "0" * 64}])
+        == set()
+    )
+    assert (
+        pc.pre_measurement_failures(
+            [fa, {**job_cur, "status": "NOT_RUNNABLE", "scripts_tree_sha256": "0" * 64}]
+        )
+        == set()
+    )

@@ -209,7 +209,7 @@ def _trust(at: Any, kp: Any) -> dict[str, Any]:
 
 def _anchored_dir(tmp_path: Path, monkeypatch: Any, summary: bool = True, attempt: int = 1,
                   failed_first: bool = False, listed: list[str] | None = None, incomplete: list[str] | None = None,
-                  **kw: Any) -> tuple[Path, Path]:  # fmt: skip
+                  failed_kw: dict[str, Any] | None = None, **kw: Any) -> tuple[Path, Path]:  # fmt: skip
     """An anchored tracked dir: one record at HEAD whose input is a file committed at HEAD, bound as ``bind`` does
     (``published_sha256`` / ``output_manifest_sha256`` seal, ``archive_inventory`` copy) to a synthetic host-run
     record SIGNED with a throwaway ed25519 key whose trust map is injected into the shared verifier
@@ -227,7 +227,7 @@ def _anchored_dir(tmp_path: Path, monkeypatch: Any, summary: bool = True, attemp
     d.mkdir(parents=True)
     hosts.mkdir()
     if failed_first:
-        _failed_attempt_1(d, hosts, monkeypatch)
+        _failed_attempt_1(d, hosts, monkeypatch, **(failed_kw or {}))
     listed = sorted(f.stem for f in hosts.glob("*.json")) if listed is None else listed
     blk = _archive(hosts, listed, incomplete)
     inp = "benchmarks/transport/perf_propose.py"
@@ -448,7 +448,8 @@ def test_propose_cli_refuses_duplicate_and_malformed_summary_entries(
         assert rc != 0 and not md.exists() and any(needle in r for r in refused), (sub, refused)
 
 
-def _failed_attempt_1(d: Path, hosts: Path, monkeypatch: Any) -> None:
+def _failed_attempt_1(d: Path, hosts: Path, monkeypatch: Any, code_sha: str | None = None,
+                      scripts: str = "f" * 64) -> None:  # fmt: skip
     """A bound FAILED attempt 1 of J3 (as ``perf_calibration.bind_failed`` writes it) with its signed host record."""
     import hashlib
     import importlib
@@ -456,7 +457,7 @@ def _failed_attempt_1(d: Path, hosts: Path, monkeypatch: Any) -> None:
     pc = _mod()._perfcal()
     at = importlib.import_module("infrastructure.experiment_v3.attest")
     kp = at.keypair_from_seed(bytes(range(32)))
-    head = _head()
+    head = code_sha or _head()
     blk = _archive(hosts, [])
     hr = at.sign_record({"task_id": "V3-009", "sha": head, "run_id": P0, "stderr": "boom",
                          "argv": pc.expected_argv("J3", 1, 0.0, None, 0), "exit_code": 1, "succeeded": False,
@@ -464,7 +465,7 @@ def _failed_attempt_1(d: Path, hosts: Path, monkeypatch: Any) -> None:
                          "archive_inventory": blk}, kp, "host-runner")  # fmt: skip
     (hosts / f"{P0}.json").write_text(json.dumps(hr))
     rec = {"schema": _mod().FAILED_RECORD_SCHEMA, "job": "J3", "attempt": 1, "status": "FAILED", "dirty": False,
-           "smoke": False, "code_sha": head, "src_ionmc_tree": TREE, "scripts_tree_sha256": "f" * 64,
+           "smoke": False, "code_sha": head, "src_ionmc_tree": TREE, "scripts_tree_sha256": scripts,
            "cumulative_hours_in": 0.0, "host_runs_total": 0, "archive_inventory": _copy(P0, blk), "j0_path": None,
            "run_id": P0, "host_record_sha256": hashlib.sha256((hosts / f"{P0}.json").read_bytes()).hexdigest(),
            "signed_duration_seconds": 30.0, "exit_code": 1, "timed_out": False, "succeeded": False,
@@ -606,3 +607,34 @@ def test_propose_tolerates_only_a_pre_measurement_failed_attempt_at_a_foreign_tr
         "more than one scripts tree",
     )
     _refused([_rec("J3", status="FAILED", **foreign)], "FAILED with no superseding attempt")
+
+
+def test_propose_anchor_excludes_a_pre_measurement_failure_sha(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    """A-10 clarification 5 (3): the code SHA of a pre-measurement FAILED attempt (its tree shared by no job record)
+    is not a measurement SHA, so a script-fix diff (benchmarks/transport/*.py) to the later SHA does not refuse; a
+    FAILED attempt at such a SHA whose tree a job record shares still refuses."""
+    import subprocess
+
+    import pytest
+
+    old = subprocess.run(["git", "log", "-n1", "--skip=1", "--format=%H", "--", "benchmarks/transport/perf_calibration.py"],
+                         capture_output=True, text=True, cwd=REPO, check=False).stdout.strip()  # fmt: skip
+    if len(old) != 40 or _mod()._changed_paths(REPO, old, _head()) in (None, []):
+        pytest.skip("history lacks an earlier commit touching benchmarks/transport")
+    assert any(
+        c.startswith("benchmarks/transport/")
+        for c in _mod()._changed_paths(REPO, old, _head()) or []
+    )
+    d, hosts = _anchored_dir(tmp_path / "a", monkeypatch, attempt=2, failed_first=True,
+                             failed_kw={"code_sha": old, "scripts": "0" * 64})  # fmt: skip
+    rc, out, md = _cli(d, hosts, tmp_path / "a")
+    assert rc == 0, json.loads(out.read_text()).get("refused")
+    d, hosts = _anchored_dir(
+        tmp_path / "b", monkeypatch, attempt=2, failed_first=True, failed_kw={"code_sha": old}
+    )  # the failed attempt shares the job record's tree
+    rc, out, md = _cli(d, hosts, tmp_path / "b")
+    assert rc != 0 and any(
+        "differ by more than evidence commits" in r for r in json.loads(out.read_text())["refused"]
+    )
