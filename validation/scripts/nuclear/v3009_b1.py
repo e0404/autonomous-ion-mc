@@ -68,6 +68,7 @@ PAR_STAT_MEMORY_BUDGET = 2**33  # B1 clarification 3 addendum: PAR-STAT configur
 PAR_STAT_B = 10  # super-batches of the T12 rule (internal batches: ``batches_for``)
 PERF_N = {"python": 300, "warp": 3000}
 PERF_WARM_N = 20
+REBUILD_N = 100  # grader digest rebuild: 2 batches of 50 (clarification 3 addendum 2)
 PERF_REPEATS = 3
 PERF_RATIO_MIN, PERF_RATE_MIN = 10.0, 20.0
 CAMPAIGN2_PYTHON_H = 11.56
@@ -324,8 +325,9 @@ def write_record(row: int, stem: str, rec: dict[str, Any]) -> Path:
 
 def batches_for(n: int) -> int:
     """B1 clarification 3: PERF / PAR-STAT runs use the campaign-2 convention ``N / 50`` (LS2 quantum floor);
-    only the N = 20 configurations (warm-up, cold compile, grader digest rebuild; validate needs >= 2
-    batches) use 2 batches of 10.  PAR-HIST (200 / 10) and
+    only the N = 20 configurations (warm-up, cold compile; validate needs >= 2 batches) use 2 batches of
+    10.  The grader digest rebuild uses ``REBUILD_N`` = 100 (2 batches of 50: the effective-configuration
+    digest depends on the histories per batch, addendum 2).  PAR-HIST (200 / 10) and
     PAR-FN (<= 50 per batch, 10 batches) keep their own counts."""
     return 2 if n == PERF_WARM_N else int(D.campaign2_batches(n))
 
@@ -553,10 +555,11 @@ PROVENANCE_KEYS = ("code_sha", "src_ionmc_tree", "table_id")
 
 def rebuild_digest(control: str, seed: int) -> str:
     """``eff_digest(validate(build_config(C250 nominal / control)))`` at grading time (the digest excludes
-    seed, n_histories and n_batches).  Needs the LV cache."""
+    seed, n_histories and n_batches but keeps the histories per batch, hence ``REBUILD_N`` = 100 with
+    ``batches_for(100)`` = 2, i.e. the 50 per batch of every PAR-STAT record).  Needs the LV cache."""
     if not os.environ.get("IONMC_CACHE_DIR"):
         raise SystemExit("refused: IONMC_CACHE_DIR is unset; the grader rebuilds the effective configuration")
-    return str(D.eff_digest(make_eff(PC["c250"], 20, batches_for(20), seed, control=control,
+    return str(D.eff_digest(make_eff(PC["c250"], REBUILD_N, batches_for(REBUILD_N), seed, control=control,
                                  memory_budget=PAR_STAT_MEMORY_BUDGET)))
 
 

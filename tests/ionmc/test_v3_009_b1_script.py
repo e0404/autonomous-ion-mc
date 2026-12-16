@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
 import statistics
 import subprocess
@@ -618,7 +619,7 @@ def test_batch_table_per_command(monkeypatch: pytest.MonkeyPatch, tmp_path: Path
         assert got == [("C", n, n // 50)] and budgets[-1] == 2**33
     B.host_par_stat("warp", 1, B.CONTROL)
     assert budgets[-1] == 2**33  # the same on the control side
-    assert B.rebuild_digest("none", 1) == "d" and budgets[-1] == 2**33 and got[-1] == ("C", 20, 2)
+    assert B.rebuild_digest("none", 1) == "d" and budgets[-1] == 2**33 and got[-1] == ("C", 100, 2)
     budgets.clear()
     monkeypatch.setattr(B, "cold_compile_seconds", lambda *a: {})
 
@@ -722,3 +723,30 @@ def test_measure_kernels_synthetic() -> None:
         for side in ("python", "warp"):
             out = B.measure_perf(side, make, seeds, 4, 2)
             assert len(out["repeats"]) == 3 and out["median_hist_s"] > 0.0
+
+
+# -- 7c. B1 clarification 3 addendum 2: the grader rebuild reproduces the recorded digests ---------
+@pytest.mark.skipif(
+    os.environ.get("IONMC_LV_TIER") != "1", reason="LV tier: real table, validate only"
+)
+def test_rebuild_digest_matches_par_stat_configurations() -> None:
+    """The effective-configuration digest keeps the histories per batch: the N = 100 / 2-batch
+    rebuild equals the python (3000 / 60) and warp (30000 / 600) PAR-STAT digests; N = 20 / 2
+    differs."""
+    assert os.environ.get("IONMC_CACHE_DIR")
+    digest = {
+        (n, nb): D.eff_digest(
+            B.make_eff(B.PC["c250"], n, nb, 1, memory_budget=B.PAR_STAT_MEMORY_BUDGET)
+        )
+        for n, nb in ((20, 2), (100, 2), (3000, 60), (30000, 600))
+    }
+    assert (
+        digest[(100, 2)]
+        == digest[(3000, 60)]
+        == digest[(30000, 600)]
+        == B.rebuild_digest("none", 1)
+    )
+    assert digest[(20, 2)] != digest[(100, 2)]
+    ctl = D.eff_digest(B.make_eff(B.PC["c250"], 30000, 600, 1, control=B.CONTROL,
+                                  memory_budget=B.PAR_STAT_MEMORY_BUDGET))  # fmt: skip
+    assert ctl == B.rebuild_digest(B.CONTROL, 1) and ctl != digest[(100, 2)]
