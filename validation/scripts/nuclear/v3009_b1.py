@@ -58,12 +58,15 @@ FOOTER = "Not a clinical claim."
 SCHEMA = "v3009-b1-1"
 BASE = 20900000
 ROWS = (14, 15, 16, 17, 18)
+ROWS_B = (19, 20)  # A-9 PAR-STAT-B (19 python, 20 warp + control); the ledger header lists ``ROWS`` only
 PC = {"he150": ("He", 150.0, 1), "c250": ("C", 250.0, 2), "o300": ("O", 300.0, 3)}
 PERF_CASES = {"he220": ("He", 220.0, 1), "c400": ("C", 400.0, 2), "o400": ("O", 400.0, 3)}
 CONTROL = "sigma_r_x1p10"
-ROW_FILES = {14: "par-hist-", 15: "par-stat-", 16: "par-stat-", 17: "perf-", 18: "par-fn-"}
+ROW_FILES = {14: "par-hist-", 15: "par-stat-", 16: "par-stat-", 17: "perf-", 18: "par-fn-",
+             19: "par-stat-b-", 20: "par-stat-b-"}  # fmt: skip
 PAR_HIST_N, PAR_HIST_B = 200, 10
 PAR_STAT_N = {"python": 3000, "warp": 30000}
+PAR_STAT_B_N = {"python": 12000, "warp": 30000}  # A-9: PAR-STAT-B (Python 240 batches of 50, B = 10 x 1200)
 PAR_STAT_MEMORY_BUDGET = 2**33  # B1 clarification 3 addendum: PAR-STAT configurations only
 PAR_STAT_B = 10  # super-batches of the T12 rule (internal batches: ``batches_for``)
 PERF_N = {"python": 300, "warp": 3000}
@@ -113,7 +116,7 @@ def sha256_bytes(b: bytes) -> str:
 
 # -- seeds and the ledger ---------------------------------------------------------------------
 def seed_of(row: int, k: int) -> int:
-    assert row in ROWS and 0 <= k <= 99
+    assert (row in ROWS or row in ROWS_B) and 0 <= k <= 99
     return int(D.evidence_seed(row, k))
 
 
@@ -157,6 +160,20 @@ def planned_entries(attempt: int) -> list[dict[str, Any]]:
     return out
 
 
+def planned_entries_b(attempt: int) -> list[dict[str, Any]]:
+    """A-9 PAR-STAT-B (i = 2, C 250): rows 19 (Python) and 20 (warp, control at k = 90 + attempt)."""
+
+    def e(row: int, k: int, side: str, control: str | None = None) -> dict[str, Any]:
+        return {"seed": seed_of(row, k), "r": row, "k": k, "row_use": "PAR-STAT-B", "case": "c250",
+                "side": side, "attempt": attempt, "repeat": None, "control": control,
+                "purpose": "B1 engineering (non-evidence)", "status": "planned",
+                "run_id": None, "record_sha256": None}  # fmt: skip
+
+    return [e(19, k_par_stat("python", attempt), "python"),
+            e(20, k_par_stat("warp", attempt), "warp"),
+            e(20, k_par_stat("warp", attempt, True), "warp", CONTROL)]  # fmt: skip
+
+
 def ledger_doc(existing: dict[str, Any] | None = None, attempt: int = 1,
                root: Path | None = None) -> dict[str, Any]:  # fmt: skip
     """Appends the planned entries of ``attempt`` (idempotent).  Attempt A > 1 only when the committed
@@ -169,7 +186,7 @@ def ledger_doc(existing: dict[str, Any] | None = None, attempt: int = 1,
                          f"attempt {attempt} seeds are not planned")  # fmt: skip
     entries = list(existing["entries"]) if existing else []
     have = {(x["seed"], x["attempt"]) for x in entries}
-    for x in planned_entries(attempt):
+    for x in [*planned_entries(attempt), *(planned_entries_b(attempt) if attempt == 1 else [])]:
         if (x["seed"], x["attempt"]) not in have:
             entries.append(x)
     return {"schema": 1, "family": "frag9", "base": BASE, "rows": list(ROWS), "entries": entries}
@@ -208,6 +225,8 @@ def expected_argv_b1(entry: dict[str, Any]) -> list[str]:
         return [*base, "--case", entry["case"], "--attempt", a]
     if cmd == "par-stat":
         tail = ["--control", CONTROL] if entry.get("control") else []
+        if entry.get("variant") == "b":
+            tail = ["--variant", "b", *tail]
         return [*base, "--side", entry["side"], "--attempt", a, *tail]
     if cmd == "perf":
         return [*base, "--side", entry["side"], "--case", entry["case"], "--attempt", a]
@@ -227,7 +246,8 @@ def _records_of(row: int, attempt: int, root: Path) -> list[dict[str, Any]]:
 
 
 GRADE_FILES = {15: "par-stat-grade-attempt-{a}.json", 16: "par-stat-grade-attempt-{a}.json",
-               17: "perf-grade-attempt-{a}.json"}  # fmt: skip
+               17: "perf-grade-attempt-{a}.json", 19: "par-stat-b-grade-attempt-{a}.json",
+               20: "par-stat-b-grade-attempt-{a}.json"}  # fmt: skip
 
 
 def attempt_failed(row: int, attempt: int, root: Path) -> bool:
@@ -468,9 +488,9 @@ def host_par_hist(case: str, attempt: int) -> int:
     return 0  # a scientific FAIL is a successfully written record (verdict in the JSON), exit 0
 
 
-def host_par_stat(side: str, attempt: int, control: str | None) -> int:
+def host_par_stat(side: str, attempt: int, control: str | None, variant: str = "a") -> int:
     sha, tree = host_gate()
-    row = 16 if side == "warp" else 15
+    row = (16 if side == "warp" else 15) + (4 if variant == "b" else 0)
     require_attempt(row, attempt)
     if control and side != "warp":
         raise SystemExit("refused: --control is valid only with --side warp")
@@ -478,15 +498,16 @@ def host_par_stat(side: str, attempt: int, control: str | None) -> int:
     seed = seed_of(row, k)
     require_planned(row, attempt, [seed])
     t0 = time.perf_counter()
-    n = PAR_STAT_N[side]
+    n = (PAR_STAT_B_N if variant == "b" else PAR_STAT_N)[side]
     nb = batches_for(n)
     eff = make_eff(PC["c250"], n, nb, seed, control=control or "none", memory_budget=PAR_STAT_MEMORY_BUDGET)
     z_p = 6
     body = measure_par_stat(eff, side, z_p, n, nb)
-    stem = f"par-stat-{side}{'-control' if control else ''}-attempt-{attempt}"
+    stem = f"par-stat-{'b-' if variant == 'b' else ''}{side}{'-control' if control else ''}-attempt-{attempt}"
+    extra = {"variant": "b"} if variant == "b" else {}
     rec = common("par-stat", row, sha, tree, attempt, case="c250", side=side, control=control, seeds=[seed],
                  eff_digest=D.eff_digest(eff), wall_s=time.perf_counter() - t0, verdict="RECORDED",
-                 **body)  # fmt: skip
+                 **extra, **body)  # fmt: skip
     print(write_record(row, stem, rec))
     return 0
 
@@ -645,10 +666,12 @@ def _load_b1(name: str) -> dict[str, Any]:
     return json.loads(f.read_text())  # type: ignore[no-any-return]
 
 
-def cmd_par_stat_grade(attempt: int) -> int:
-    py, w, c = (_load_b1(f"par-stat-{s}-attempt-{attempt}.json") for s in ("python", "warp", "warp-control"))
+def cmd_par_stat_grade(attempt: int, variant: str = "a") -> int:
+    pre = "par-stat-b-" if variant == "b" else "par-stat-"
+    py, w, c = (_load_b1(f"{pre}{s}-attempt-{attempt}.json") for s in ("python", "warp", "warp-control"))
     out = par_stat_grade(py, w, c)
-    (B1_DIR / f"par-stat-grade-attempt-{attempt}.json").write_text(dumps({"attempt": attempt, **out}))
+    extra = {"variant": "b"} if variant == "b" else {}
+    (B1_DIR / f"{pre}grade-attempt-{attempt}.json").write_text(dumps({"attempt": attempt, **extra, **out}))
     print(out["verdict"], out.get("status", ""))
     return 0 if out["verdict"] == "PASS" else 1
 
@@ -663,8 +686,11 @@ def cmd_perf_grade(attempt: int) -> int:
 
 # -- bind (sandbox) ---------------------------------------------------------------------------
 def entry_of(rec: dict[str, Any]) -> dict[str, Any]:
-    return {"cmd": rec["cmd"], "attempt": rec["attempt"], "case": rec.get("case"),
-            "side": rec.get("side"), "control": rec.get("control")}  # fmt: skip
+    out = {"cmd": rec["cmd"], "attempt": rec["attempt"], "case": rec.get("case"),
+           "side": rec.get("side"), "control": rec.get("control")}  # fmt: skip
+    if rec.get("variant"):
+        out["variant"] = rec["variant"]
+    return out
 
 
 def planned_record_names(row: int, attempt: int) -> list[str]:
@@ -675,6 +701,10 @@ def planned_record_names(row: int, attempt: int) -> list[str]:
         return [f"par-stat-python-{a}"]
     if row == 16:
         return [f"par-stat-warp-{a}", f"par-stat-warp-control-{a}"]
+    if row == 19:
+        return [f"par-stat-b-python-{a}"]
+    if row == 20:
+        return [f"par-stat-b-warp-{a}", f"par-stat-b-warp-control-{a}"]
     if row == 17:
         return [f"perf-{s}-{c}-{a}" for c in PERF_CASES for s in ("python", "warp")]
     if row == 18:
@@ -730,7 +760,8 @@ def cmd_bind(row: int, attempt: int) -> int:
 
 
 # -- summary (sandbox) -------------------------------------------------------------------------
-def render_summary(recs: dict[str, dict[str, Any]], ledger: dict[str, Any]) -> str:
+def render_summary(recs: dict[str, dict[str, Any]], ledger: dict[str, Any],
+                   grades: dict[str, dict[str, Any]] | None = None) -> str:  # fmt: skip
     """Deterministic README of the committed B1 JSON only."""
     lines = ["# V3-009 B1 host qualification (committed records)", ""]
     walls = 0.0
@@ -740,7 +771,8 @@ def render_summary(recs: dict[str, dict[str, Any]], ledger: dict[str, Any]) -> s
         seeds = r.get("seeds", "")
         lines.append(f"- `{name}`: row {r.get('row', '')}, case {r.get('case', '')}, side {r.get('side', '')}, "
                      f"attempt {r.get('attempt', '')}, seeds {json.dumps(seeds, sort_keys=True)}, "
-                     f"N {r.get('n', '')}, verdict {v}")  # fmt: skip
+                     f"N {r.get('n', '')}, verdict {v}"
+                     + (f", variant {r.get('variant', 'a')}" if r.get("cmd") == "par-stat" else ""))  # fmt: skip
         walls += float(r.get("wall_s", 0.0) or 0.0)
     cons = [x for x in ledger["entries"] if x["status"] == "consumed"]
     hours = walls / 3600.0
@@ -760,6 +792,13 @@ def render_summary(recs: dict[str, dict[str, Any]], ledger: dict[str, Any]) -> s
             steps = recs[name].get("n_rec_ladder", [])
             lim.append(f"- `{name}`: N_rec ladder {[st['n_rec'] for st in steps]}; the element cumulative "
                        "rates have no device twin (host-only, identity-asserted)")  # fmt: skip
+    if grades:
+        lines += ["", "## Grade records", ""]
+        for name in sorted(grades):
+            g = grades[name]
+            st = f", status {g['status']}" if g.get("status") else ""
+            lines.append(f"- `{name}`: attempt {g.get('attempt', '')}, variant {g.get('variant', 'a')}, "
+                         f"verdict {g.get('verdict', '')}{st}")  # fmt: skip
     if lim:
         lines += ["", "## Limitations", "", *lim]
     lines += ["", FOOTER, ""]
@@ -769,7 +808,8 @@ def render_summary(recs: dict[str, dict[str, Any]], ledger: dict[str, Any]) -> s
 def cmd_summary() -> int:
     recs = {f.name: json.loads(f.read_text()) for f in sorted(B1_DIR.glob("*-attempt-*.json"))
             if f.name.split("-")[0] in ("par", "perf") and "grade" not in f.name}  # fmt: skip
-    (B1_DIR / "README.md").write_text(render_summary(recs, json.loads(LEDGER_B1.read_text())))
+    grades = {f.name: json.loads(f.read_text()) for f in sorted(B1_DIR.glob("*grade-attempt-*.json"))}
+    (B1_DIR / "README.md").write_text(render_summary(recs, json.loads(LEDGER_B1.read_text()), grades))
     return 0
 
 
@@ -787,6 +827,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--side", choices=("python", "warp"), required=True)
     p.add_argument("--attempt", **att)
     p.add_argument("--control", choices=(CONTROL,))
+    p.add_argument("--variant", choices=("a", "b"), default="a")
     p = sub.add_parser("perf")
     p.add_argument("--side", choices=("python", "warp"), required=True)
     p.add_argument("--case", choices=sorted(PERF_CASES), required=True)
@@ -796,9 +837,11 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("bind")
     p.add_argument("--row", type=int, required=True)
     p.add_argument("--attempt", **att)
-    for g in ("par-stat-grade", "perf-grade"):
-        p = sub.add_parser(g)
-        p.add_argument("--attempt", **att)
+    p = sub.add_parser("par-stat-grade")
+    p.add_argument("--attempt", **att)
+    p.add_argument("--variant", choices=("a", "b"), default="a")
+    p = sub.add_parser("perf-grade")
+    p.add_argument("--attempt", **att)
     sub.add_parser("summary")
     p = sub.add_parser("cold-compile")  # hidden helper of perf (warp, report-only)
     p.add_argument("--case", choices=sorted(PERF_CASES), required=True)
@@ -823,7 +866,7 @@ def main(argv: list[str]) -> int:
     if a.cmd == "par-hist":
         return host_par_hist(a.case, a.attempt)
     if a.cmd == "par-stat":
-        return host_par_stat(a.side, a.attempt, a.control)
+        return host_par_stat(a.side, a.attempt, a.control, a.variant)
     if a.cmd == "perf":
         return host_perf(a.side, a.case, a.attempt)
     if a.cmd == "cold-compile":
@@ -833,7 +876,7 @@ def main(argv: list[str]) -> int:
     if a.cmd == "bind":
         return cmd_bind(a.row, a.attempt)
     if a.cmd == "par-stat-grade":
-        return cmd_par_stat_grade(a.attempt)
+        return cmd_par_stat_grade(a.attempt, a.variant)
     if a.cmd == "perf-grade":
         return cmd_perf_grade(a.attempt)
     return cmd_summary()
