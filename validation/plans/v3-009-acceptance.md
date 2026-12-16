@@ -742,6 +742,30 @@ each bound record's file digest and host-record binding, and checks every declar
 the scripts and the J0 record a job used) against the artifact bytes at the record's commit (`git show <sha>:<path>`)
 or the tracked record file; a record whose inputs cannot be verified yields no target. Not a clinical claim.
 
+**[2026-12-16, A-10 clarification 3 (orchestrator decision; prospective, before any calibration run or record; from
+Codex review REVIEW-be2a56b9 of the scripts at 3a21f92d; no change to the matrix, the rules (5)-(9), the seed family,
+the caps or the ceiling)]** (1) The authoritative host-run archive of this task is readable only through the
+host-runner listing (every archived run id with the byte digest of its signed record); neither the sandbox scripts
+nor a host job can read it. Completeness of the hours and attempt accounting is therefore established by a SIGNED
+INVENTORY: immediately before each job, bind, bind-failed and summarize step the orchestrator reads the complete
+listing, materializes every archived run into `.ionmc-cache/host-run-records/`, and records a local-validation record
+(suite `v3-009-perfcal-inventory`, signer validation-manager, verified with the committed trust file
+`infrastructure/keys/trusted_attestation_keys.json`) at the clean commit of that step whose details carry the
+listing verbatim: `total_runs` and the sorted `(run_id, record_sha256)` pairs. The signed record is copied verbatim
+into `.ionmc-cache/perfcal-inventory/<validation_id>.json`. (2) The canonical run argv carries
+`--inventory <validation_id>` together with `--host-runs-total N`; preflight verifies the inventory record's
+attestation, task id and commit (equal to HEAD), requires N == `total_runs` == the number of listed pairs == the
+number of materialized records, requires the materialized set to equal the listed set with every file's byte digest
+equal to its listed `record_sha256`, and only then classifies runs (clarification 2 and the preflight rules).
+bind, bind-failed and summarize require an inventory recorded AFTER the run they bind (its run id listed) and
+require every inventory of the step to be a superset of every earlier one (monotone); summarize stores the final
+inventory id and the proposer re-verifies it and the coverage. An omitted archived run is a false statement in a
+signed record of the orchestrator at a stated commit and time, auditable against the archive by the operator and
+contradicted by any later inventory; this is the strongest completeness guarantee the infrastructure offers and the
+plan records it as such. (3) Every materialized host record consulted for inventory, classification, binding or
+accounting is verified first (attestation against the committed trust, `task_id` V3-009, `run_id` equal to its file
+name, no duplicate run ids); an unverifiable record refuses the step. Not a clinical claim.
+
 **PERF measurement protocol (fixed now).** One host job per (backend, case) through `run_host_validation`, logged
 (telemetry), at the same clean SHA, `cpu_workers = 1`, thread limits 1. The Warp thread count is recorded; more
 than one thread FAILS the run. Each job loads tables and kernels, then performs one untimed warm-up of 20

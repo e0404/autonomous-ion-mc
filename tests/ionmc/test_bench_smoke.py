@@ -224,20 +224,26 @@ def _canon(v: list[str]) -> tuple[str, ...]:
 def test_perfcal_argv_round_trip() -> None:
     pc = _perfcal()
     j0 = "benchmarks/results/perf-calibration-1/J0.json"
-    a = pc.expected_argv("J2", 1, 0.47, j0, 7)
+    v = "VAL-inv-1"
+    a = pc.expected_argv("J2", 1, 0.47, j0, 7, v)
     assert a == ["python", "benchmarks/transport/perf_calibration.py", "run", "--job", "J2", "--attempt", "1",
                  "--out", "benchmarks/generated/perf-calibration-1", "--cumulative-hours", "0.47",
-                 "--host-runs-total", "7", "--j0", j0]  # fmt: skip
-    assert pc.expected_argv("J0", 1, 0.0, None, 12) == [
+                 "--host-runs-total", "7", "--inventory", v, "--j0", j0]  # fmt: skip
+    assert pc.expected_argv("J0", 1, 0.0, None, 12, v) == [
         "python", "benchmarks/transport/perf_calibration.py", "run", "--job", "J0", "--attempt", "1",
-        "--out", "benchmarks/generated/perf-calibration-1", "--cumulative-hours", "0.00", "--host-runs-total", "12"]  # fmt: skip
-    assert "--j0" in pc.expected_argv("J9", 1, 1.0, j0, 0)
+        "--out", "benchmarks/generated/perf-calibration-1", "--cumulative-hours", "0.00", "--host-runs-total", "12",
+        "--inventory", v]  # fmt: skip
+    assert "--j0" in pc.expected_argv("J9", 1, 1.0, j0, 0, v)
     assert pc.argv_host_runs_total(a) == 7 and pc.argv_host_runs_total(a[:9]) is None
+    assert pc.argv_inventory_id(a) == v and pc.argv_inventory_id(a[:13]) is None
     for bad in (-1, True, 1.0, None):
         with pytest.raises(ValueError, match="host_runs_total"):
-            pc.expected_argv("J3", 1, 0.0, None, bad)
+            pc.expected_argv("J3", 1, 0.0, None, bad, v)
+    for bad_v in (None, "", "RUN-x", "VAL-"):
+        with pytest.raises(ValueError, match="inventory_id"):
+            pc.expected_argv("J3", 1, 0.0, None, 0, bad_v)
     for job in ("J0", "J2", "J3", "J6", "J9"):
-        argv = pc.expected_argv(job, 1, 0.0, j0, 3)
+        argv = pc.expected_argv(job, 1, 0.0, j0, 3, v)
         assert (len(argv) - 3) % 2 == 0 and all(
             argv[i].startswith("--") for i in range(3, len(argv), 2)
         )
@@ -687,8 +693,10 @@ def test_benchnuc_dry_run_argv_ratio_and_record_label() -> None:
         "produced after the B1 PERF verdict; report-only; never re-grades PERF" in out
         and out.strip().endswith("Not a clinical claim.")
     )
-    assert "--cumulative-hours 0.00 --host-runs-total <N>" in out  # the orchestrator supplies N
-    argv = bn.host_argv(1, 0.0, 5)
+    assert (
+        "--cumulative-hours 0.00 --host-runs-total <N> --inventory <VAL-id>" in out
+    )  # the orchestrator supplies both
+    argv = bn.host_argv(1, 0.0, 5, "VAL-inv-5")
     assert (
         argv[:3] == ["python", "benchmarks/transport/bench_ion_nuclear.py", "run"]
         and len(argv) % 2 == 1
@@ -696,9 +704,12 @@ def test_benchnuc_dry_run_argv_ratio_and_record_label() -> None:
     assert all(
         o.startswith("--") for o in argv[3::2]
     )  # option pairs only (canonical_argv semantics)
-    ref = pc.expected_argv("J1", 1, 0.0, None, 5)
-    assert argv[:1] + argv[2:] == ref[:1] + ref[2:] and argv[-2:] == ["--host-runs-total", "5"]
-    assert "host argv: " + " ".join(argv) in "\n".join(bn.dry_run_lines(1, 0.0, False, 5))
+    ref = pc.expected_argv("J1", 1, 0.0, None, 5, "VAL-inv-5")
+    assert argv[:1] + argv[2:] == ref[:1] + ref[2:]
+    assert argv[-4:] == ["--host-runs-total", "5", "--inventory", "VAL-inv-5"]
+    assert "host argv: " + " ".join(argv) in "\n".join(
+        bn.dry_run_lines(1, 0.0, False, 5, "VAL-inv-5")
+    )
 
     # ratio: median warp / median python; null with a reason when a side is not RECORDED
     def pt(h: float, status: str = "RECORDED") -> dict[str, Any]:

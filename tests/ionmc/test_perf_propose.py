@@ -173,6 +173,39 @@ def _git_sha256(sha: str, path: str) -> str:
     return hashlib.sha256(blob).hexdigest()
 
 
+VM_SEED = bytes(range(32, 64))  # throwaway validation-manager key of the synthetic inventories
+
+
+def _signed_inventory(root: Path, vid: str, hosts: Path, rids: list[str] | None = None) -> str:
+    """A synthetic signed inventory record (the local-validation shape, signed with a throwaway validation-manager
+    key by the shared ``attest.sign_record``: canonical JSON of the record without ``attestation``) listing
+    ``rids`` (default: every materialized record) with their file digests; returns its sha256."""
+    import hashlib
+    import importlib
+
+    at = importlib.import_module("infrastructure.experiment_v3.attest")
+    rids = sorted(f.stem for f in hosts.glob("*.json")) if rids is None else sorted(rids)
+    pairs = [[r, hashlib.sha256((hosts / f"{r}.json").read_bytes()).hexdigest()] for r in rids]
+    rec = {"schema_version": 1, "validation_id": vid, "task_id": "V3-009",
+           "recorded_at_utc": "2026-12-16T00:00:00+00:00", "suite": "v3-009-perfcal-inventory", "status": "passed",
+           "summary": "perfcal inventory", "details": {"inventory": {"total_runs": len(pairs), "records": pairs}},
+           "git_branch": "task/x", "git_sha": _head(), "worktree": "/x"}  # fmt: skip
+    root.mkdir(parents=True, exist_ok=True)
+    f = root / f"{vid}.json"
+    f.write_text(
+        json.dumps(at.sign_record(rec, at.keypair_from_seed(VM_SEED), "validation-manager"))
+    )
+    return hashlib.sha256(f.read_bytes()).hexdigest()
+
+
+def _trust(at: Any, kp: Any) -> dict[str, Any]:
+    vm = at.keypair_from_seed(VM_SEED)
+    return {
+        "host-runner": {kp.key_id: kp.public_key.hex()},
+        "validation-manager": {vm.key_id: vm.public_key.hex()},
+    }
+
+
 def _anchored_dir(
     tmp_path: Path, monkeypatch: Any, summary: bool = True, attempt: int = 1, **kw: Any
 ) -> tuple[Path, Path]:
@@ -194,7 +227,9 @@ def _anchored_dir(
     inp = "benchmarks/transport/perf_propose.py"
     rec = _rec("J3", code_sha=head, cumulative_hours_in=0.0, j0_path=None, attempt=attempt,
                inputs=[{"path": inp, "sha256": _git_sha256(head, inp)}])  # fmt: skip
-    rec.update(host_runs_total=0, host_run_ids_seen=[])
+    inv_root = tmp_path / "inv"
+    rec.update(host_runs_total=0, host_run_ids_seen=[], inventory_id="VAL-run-p1",
+               inventory_sha256=_signed_inventory(inv_root, "VAL-run-p1", hosts, []))  # fmt: skip
     rec.update(kw)
     psha = hashlib.sha256(pc.dumps(rec).encode()).hexdigest()
     # the published outputs are not reachable here: the retained manifest map is the seal
@@ -205,17 +240,17 @@ def _anchored_dir(
     manifest = pc.manifest_digest(pm)
     kp = at.keypair_from_seed(bytes(range(32)))
     hr = at.sign_record({"task_id": "V3-009", "sha": head, "sha_after": head, "run_id": "RUN-p1",
-                         "argv": pc.expected_argv("J3", attempt, 0.0, None, 0), "exit_code": 0, "succeeded": True,
+                         "argv": pc.expected_argv("J3", attempt, 0.0, None, 0, "VAL-run-p1"), "exit_code": 0, "succeeded": True,
                          "timed_out": False, "dirty_before": False, "dirty_after": False,
                          "committed_state_unchanged": True, "duration_seconds": 60.0,
                          "output_manifest_sha256": manifest}, kp, "host-runner")  # fmt: skip
     (hosts / "RUN-p1.json").write_text(json.dumps(hr))
-    monkeypatch.setattr(
-        pc, "pinned_trust", lambda: {"host-runner": {kp.key_id: kp.public_key.hex()}}
-    )
+    monkeypatch.setattr(pc, "pinned_trust", lambda: _trust(at, kp))
     hsha = hashlib.sha256((hosts / "RUN-p1.json").read_bytes()).hexdigest()
+    bsha = _signed_inventory(inv_root, "VAL-bind-p1", hosts, ["RUN-p1"])
     bound = {**rec, "run_id": "RUN-p1", "host_record_sha256": hsha, "signed_duration_seconds": 60.0,
-             "published_sha256": psha, "output_manifest_sha256": manifest, "published_manifest": pm}  # fmt: skip
+             "published_sha256": psha, "output_manifest_sha256": manifest, "published_manifest": pm,
+             "bind_inventory_id": "VAL-bind-p1", "bind_inventory_sha256": bsha}  # fmt: skip
     f = d / f"J3-attempt-{attempt}.json"
     f.write_text(pc.dumps(bound))
     if summary:
@@ -241,6 +276,10 @@ def _write_summary(d: Path) -> None:
                 "jobs": jobs,
                 "failed_attempts": failed,
                 "host_runs_total_final": len(list((d.parent / "hosts").glob("*.json"))),
+                "inventory_final_id": "VAL-final",
+                "inventory_final_sha256": _signed_inventory(
+                    d.parent / "inv", "VAL-final", d.parent / "hosts"
+                ),
             }
         )
     )
@@ -249,7 +288,7 @@ def _write_summary(d: Path) -> None:
 def _cli(d: Path, hosts: Path, tmp_path: Path) -> tuple[int, Path, Path]:
     out, md = tmp_path / "t.json", tmp_path / "t.md"
     rc = _mod().main(["propose", "--records", str(d), "--out", str(out), "--markdown", str(md),
-                      "--host-records", str(hosts)])  # fmt: skip
+                      "--host-records", str(hosts), "--inventory-root", str(hosts.parent / "inv")])  # fmt: skip
     return rc, out, md
 
 
@@ -404,13 +443,17 @@ def _failed_attempt_1(d: Path, hosts: Path, monkeypatch: Any) -> None:
     at = importlib.import_module("infrastructure.experiment_v3.attest")
     kp = at.keypair_from_seed(bytes(range(32)))
     head = _head()
+    inv_root = d.parent / "inv"
+    run_sha = _signed_inventory(inv_root, "VAL-run-p0", hosts, [])
     hr = at.sign_record({"task_id": "V3-009", "sha": head, "run_id": "RUN-p0", "stderr": "boom",
-                         "argv": pc.expected_argv("J3", 1, 0.0, None, 0), "exit_code": 1, "succeeded": False,
+                         "argv": pc.expected_argv("J3", 1, 0.0, None, 0, "VAL-run-p0"), "exit_code": 1, "succeeded": False,
                          "timed_out": False, "dirty_before": False, "duration_seconds": 30.0}, kp, "host-runner")  # fmt: skip
     (hosts / "RUN-p0.json").write_text(json.dumps(hr))
+    bind_sha = _signed_inventory(inv_root, "VAL-bind-p0", hosts, ["RUN-p0"])
     rec = {"schema": _mod().FAILED_RECORD_SCHEMA, "job": "J3", "attempt": 1, "status": "FAILED", "dirty": False,
            "smoke": False, "code_sha": head, "src_ionmc_tree": TREE, "scripts_tree_sha256": "f" * 64,
-           "cumulative_hours_in": 0.0, "host_runs_total": 0, "j0_path": None, "run_id": "RUN-p0",
+           "cumulative_hours_in": 0.0, "host_runs_total": 0, "inventory_id": "VAL-run-p0", "inventory_sha256": run_sha,
+           "bind_inventory_id": "VAL-bind-p0", "bind_inventory_sha256": bind_sha, "j0_path": None, "run_id": "RUN-p0",
            "host_record_sha256": hashlib.sha256((hosts / "RUN-p0.json").read_bytes()).hexdigest(),
            "signed_duration_seconds": 30.0, "exit_code": 1, "timed_out": False, "succeeded": False,
            "stderr_tail": "boom"}  # fmt: skip
@@ -450,14 +493,24 @@ def test_propose_failed_attempt_supersedes_and_is_never_a_target_input(
 def test_propose_cli_refuses_summary_with_stale_host_runs_total_final(
     tmp_path: Path, monkeypatch: Any
 ) -> None:
-    """REVIEW-467ac7ec F1: summary.host_runs_total_final must equal the materialized V3-009 records seen."""
+    """REVIEW-467ac7ec F1, clarification 3: the summary's final signed inventory must equal the materialized
+    records (each verified); an unsigned materialized record refuses (REVIEW-be2a56b9 F2)."""
+    import importlib
+
+    at = importlib.import_module("infrastructure.experiment_v3.attest")
     d, hosts = _anchored_dir(tmp_path / "a", monkeypatch)
     (hosts / "RUN-other.json").write_text(json.dumps({"task_id": "V3-009", "run_id": "RUN-other"}))
     rc, out, md = _cli(d, hosts, tmp_path / "a")
     refused = json.loads(out.read_text())["refused"]
-    assert rc != 0 and not md.exists() and any("host_runs_total_final" in r for r in refused), (
-        refused
-    )
+    assert (
+        rc != 0 and not md.exists() and any("RUN-other.json is unverified" in r for r in refused)
+    ), refused
+    hr = {"task_id": "V3-009", "run_id": "RUN-other", "sha": _head(), "argv": ["x"]}
+    kp = at.keypair_from_seed(bytes(range(32)))
+    (hosts / "RUN-other.json").write_text(json.dumps(at.sign_record(hr, kp, "host-runner")))
+    rc, out, md = _cli(d, hosts, tmp_path / "a2")
+    refused = json.loads(out.read_text())["refused"]
+    assert rc != 0 and any("inventory stale" in r for r in refused), refused
     (hosts / "RUN-other.json").unlink()
     rc, out, md = _cli(d, hosts, tmp_path / "b")
     assert rc == 0, json.loads(out.read_text()).get("refused")
