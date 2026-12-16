@@ -1042,3 +1042,47 @@ def test_committed_ledger_rows_header() -> None:
         (ROOT / "validation/results/nuclear/v3-009/b1/seed-ledger-b1.json").read_text()
     )
     assert committed["rows"] == [14, 15, 16, 17, 18, 19, 20] == B.ledger_doc()["rows"]
+
+
+# -- 11. fix round 13: null-safe observables and bind of a legacy NaN-token record ---------------
+def _null_obs(**over: Any) -> dict[str, Any]:
+    rec = _stamp(_record(1, 3000))
+    rec["observables"] = {**rec["observables"], **over}
+    return rec
+
+
+def test_null_observables_are_nan_not_type_errors() -> None:
+    P = B.load_parity()
+    for key in ("r80_mm", "r20_minus_r80_mm", "total_deposit_mev"):
+        rec = _null_obs(**{key: [1.0, None, 2.0]})
+        t = P.t12_from_record(rec, 250.0, 300)
+        arr = t.scalars[key]
+        assert arr.dtype == np.float64 and np.isnan(arr[1]) and arr[0] == 1.0
+    py = _null_obs(r80_fix_own=None)
+    out = P.par_stat_pair(py, _stamp(_record(2, 30000)))  # fail closed, no TypeError
+    assert out["pass"] is False and "not finite" in out["error"]
+    assert P.par_stat_pair(_null_obs(r80_fix_own=float("nan")), py)["pass"] is False
+
+
+def test_bind_legacy_nan_token_destination(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, b1 = _bind_world(tmp_path, monkeypatch)
+    assert B.cmd_bind(14, 1) == 0
+    dest = b1 / "par-hist-c250-attempt-1.json"
+    doc = json.loads(dest.read_text())
+    doc["legacy_plane"] = None
+    # the reconstructed record (null) equals the legacy file (bare NaN token): re-bind is a no-op
+    orig_dumps = B.dumps
+    monkeypatch.setattr(
+        B,
+        "dumps",
+        lambda o: orig_dumps({**o, "legacy_plane": None} if "content_sha256" in o else o),
+    )
+    legacy = orig_dumps(doc).replace('"legacy_plane": null', '"legacy_plane": NaN')
+    assert "NaN" in legacy
+    dest.write_text(legacy)
+    before = dest.read_bytes()
+    assert B.cmd_bind(14, 1) == 0
+    assert dest.read_bytes() == before and b"NaN" in before
+    dest.write_text(legacy.replace('"verdict": "PASS"', '"verdict": "FAIL"'))
+    with pytest.raises(SystemExit, match="already committed and differs"):
+        B.cmd_bind(14, 1)

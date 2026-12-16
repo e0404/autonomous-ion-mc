@@ -360,13 +360,13 @@ def t12_from_record(rec: dict[str, Any], r80_fix: float, hpb: int) -> Any:
     arrays["dist_tail"] = np.asarray([OBS.tail_fractions(z_mm, idd[b], r80_fix) for b in range(idd.shape[0])])
     z_p = fz.shape[1]
     scalars: dict[str, np.ndarray] = {
-        "r80_mm": np.asarray(obs["r80_mm"]),
-        "r20_minus_r80_mm": np.asarray(obs["r20_minus_r80_mm"]),
+        "r80_mm": np.asarray(obs["r80_mm"], dtype=np.float64),
+        "r20_minus_r80_mm": np.asarray(obs["r20_minus_r80_mm"], dtype=np.float64),
         "survival_0p9": np.asarray([
             OBS.survival(fz[b, z_p - 1])[OBS.plane_index(r80_fix, 0.9, FLU_PITCH_MM, planes)]
             for b in range(fz.shape[0])
         ]),
-        "total_deposit_mev": np.asarray(obs["total_deposit_mev"]),
+        "total_deposit_mev": np.asarray(obs["total_deposit_mev"], dtype=np.float64),
     }  # fmt: skip
     for zi, z in enumerate((1, 2)):
         for f, tag in ((0.5, "0p5"), (0.95, "0p95")):
@@ -379,7 +379,8 @@ def par_stat_pair(py: dict[str, Any], other: dict[str, Any]) -> dict[str, Any]:
     ``ValueError`` of the comparison (non-finite values) fails the pair; inconclusive fails."""
     from ionmc.transport import parity
 
-    r80 = float(py["observables"]["r80_fix_own"])
+    own = py["observables"].get("r80_fix_own")
+    r80 = float(own) if own is not None else float("nan")  # null (non-finite when written) fails closed below
     if not math.isfinite(r80):
         return {"pass": False, "error": "the python R80 of the mean IDD is not finite", "r80_fix_mm": r80}
     a = t12_from_record(py, r80, int(py.get("super_batch_size", py["n"] // N_SUPER)))

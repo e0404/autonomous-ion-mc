@@ -740,6 +740,15 @@ def planned_record_names(row: int, attempt: int) -> list[str]:
     raise SystemExit(f"refused: row {row} is not a B1 row")
 
 
+def _canonical_bytes(dest: Path) -> bytes:
+    """The strict re-serialisation of a committed record: a legacy record with bare ``NaN`` tokens (bound
+    evidence bytes, never rewritten) compares equal to its null-writing reconstruction."""
+    try:
+        return dumps(json.loads(dest.read_text())).encode()
+    except ValueError:
+        return dest.read_bytes()
+
+
 def cmd_bind(row: int, attempt: int) -> int:
     """One-to-one: every planned record of (row, attempt) must exist exactly once across ``RUN-*``, be
     verified against its signed host run and equal its published-manifest entry; nothing is overwritten."""
@@ -768,7 +777,7 @@ def cmd_bind(row: int, attempt: int) -> int:
         out = {**rec, "run_id": rid, "host_record_sha256": host_sha, "published_sha256": pub_sha,
                "content_sha256": content_sha}  # fmt: skip
         dest = B1_DIR / name
-        if dest.exists() and dest.read_bytes() != dumps(out).encode():
+        if dest.exists() and _canonical_bytes(dest) != dumps(out).encode():
             raise SystemExit(f"refused: {dest.name} is already committed and differs from the record "
                              "reconstructed from the verified artifact")  # fmt: skip
         plan.append((dest, out, rec, rid))
