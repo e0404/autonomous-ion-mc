@@ -502,6 +502,11 @@ class Recorded:
         self.stop: list[tuple[int, int, float, float, float]] = []
 
 
+def material_name(eff: Any, m: int) -> str:
+    mats = list(getattr(getattr(eff, "geometry", None), "materials", ()) or ())
+    return str(getattr(mats[m], "name", f"m{m}")) if m < len(mats) else f"m{m}"
+
+
 def record_calls(eff: Any, n: int) -> tuple[Recorded, dict[str, Any]]:
     """Run ``[0, n)`` on the Python reference with class-attribute spies on ``_sigma_ion``,
     ``_ion_k0``, ``_m_step`` and ``_stopping_range`` (restored in ``finally``); also returns the
@@ -536,7 +541,11 @@ def record_calls(eff: Any, n: int) -> tuple[Recorded, dict[str, Any]]:
 
     events: list[dict[str, Any]] = []
     real_out = ref.ion_event_outcome
-    estats: dict[str, dict[str, int]] = {"evaluated": {}, "selected": {}, "candidates": {}, "accepted": {}}
+    estats: dict[str, Any] = {"evaluated": {}, "selected": {}}
+    thin: dict[str, dict[str, int]] = {}
+    other = {"other_species_calls": 0, "other_species_accepted": 0, "majorant_check_calls": 0,
+             "majorant_check_violations": 0}  # fmt: skip
+    cur: list[str | None] = [None]  # the (species, material) of the candidate being decided
 
     def bump(kind: str, key: str, by: int = 1) -> None:
         estats[kind][key] = estats[kind].get(key, 0) + by
@@ -549,7 +558,6 @@ def record_calls(eff: Any, n: int) -> tuple[Recorded, dict[str, Any]]:
         for el in rows.element_order:  # every element of the material is evaluated at every event
             bump("evaluated", f"{sp.z}-{sp.a}:{el}")
         bump("selected", f"{sp.z}-{sp.a}:{out.element}")
-        bump("accepted", f"{sp.z}-{sp.a}/m{m}")
         return out
 
     o_cand = cls._candidate
@@ -557,21 +565,62 @@ def record_calls(eff: Any, n: int) -> tuple[Recorded, dict[str, Any]]:
     def cand(self: Any, h: Any, batch: Any, gid: Any, nc: Any, rows: Any, *a: Any, **k: Any) -> Any:
         if id(rows) in ident:
             sid, m = ident[id(rows)]
-            bump("candidates", f"{it.species[sid].z}-{it.species[sid].a}/m{m}")
-        return o_cand(self, h, batch, gid, nc, rows, *a, **k)
+            cur[0] = f"{it.species[sid].z}-{it.species[sid].a}/{material_name(eff, m)}"
+        else:
+            cur[0] = "other"
+        try:
+            return o_cand(self, h, batch, gid, nc, rows, *a, **k)
+        finally:
+            cur[0] = None
+
+    class _NUSpy:
+        """Delegates to the real nuclear helpers; counts the ACTUAL ``thinning_accept`` decisions."""
+
+        def __init__(self, inner: Any) -> None:
+            self._inner = inner
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self._inner, name)
+
+        def thinning_accept(self, *a: Any, **k: Any) -> Any:
+            accepted, violation = self._inner.thinning_accept(*a, **k)
+            key = cur[0]
+            if key is None:  # the per-step majorant check (fixed u = 0.5), not a thinning decision
+                other["majorant_check_calls"] += 1
+                other["majorant_check_violations"] += int(bool(violation))
+            elif key == "other":
+                other["other_species_calls"] += 1
+                other["other_species_accepted"] += int(bool(accepted) and not violation)
+            else:
+                d = thin.setdefault(key, {"calls": 0, "accepted": 0, "rejected": 0, "violations": 0})
+                d["calls"] += 1
+                if violation:
+                    d["violations"] += 1
+                elif accepted:
+                    d["accepted"] += 1
+                else:
+                    d["rejected"] += 1
+            return accepted, violation
 
     try:
         cls._sigma_ion, cls._ion_k0, cls._m_step, cls._stopping_range = sigma, k0, m_step, stop  # type: ignore[method-assign]
         cls._candidate = cand  # type: ignore[method-assign]
         ref.ion_event_outcome = out_spy
         runner = cls(eff)
+        runner.NU = _NUSpy(runner.NU)  # type: ignore[assignment]
         part = runner.run_range(0, n)
         viol = int(part.counter_sums[runner.counter_names.index("majorant_violation")])
+        suppressed = int(part.counter_sums[runner.counter_names.index("generation_cap_overflow")])
     finally:
         cls._sigma_ion, cls._ion_k0, cls._m_step, cls._stopping_range = o_sigma, o_k0, o_step, o_stop  # type: ignore[method-assign]
         cls._candidate = o_cand  # type: ignore[method-assign]
         ref.ion_event_outcome = real_out
-    return rec, {"events": events, "majorant_violation": viol, "element_stats": estats}
+    accepted = sum(d["accepted"] for d in thin.values())
+    thinning = {"per_species_material": thin, "accepted_suppressed_by_cap": suppressed,
+                "events": len(events), "accepted": accepted, **other,
+                "reconciled": bool(accepted == len(events) + suppressed)}  # fmt: skip
+    return rec, {"events": events, "majorant_violation": viol, "element_stats": estats,
+                 "thinning": thinning}  # fmt: skip
 
 
 def edge_energies(g: np.ndarray, a: int) -> np.ndarray:
@@ -582,6 +631,24 @@ def edge_energies(g: np.ndarray, a: int) -> np.ndarray:
         np.array([g[0] * a * 0.99, g[0] * a * 0.5, g[-1] * a * 1.001, g[-1] * a * 3.0]),
         np.geomspace(g[0] * a * 0.9, g[-1] * a * 1.1, 200),
     ])  # fmt: skip
+
+
+def _element_u(rows: Any, e: float, a: int) -> list[float]:
+    """Deterministic ``u_target`` inputs of the element-selection sweep: the midpoint of every element's
+    cumulative-fraction interval at ``e`` (so each element with a non-empty interval is selected through
+    the host function itself), plus the grid ``ELEMENT_SWEEP_U``."""
+    lg = np.log(rows.grid_e_per_u)
+    le = math.log(max(e / a, float(rows.grid_e_per_u[0])))
+    tot = float(np.interp(le, lg, rows.sigma_mass_cm2_g))
+    us = list(ELEMENT_SWEEP_U)
+    if tot > 0.0:
+        lo = 0.0
+        for k in range(len(rows.element_order)):
+            hi = float(np.interp(le, lg, rows.cum_fraction[k] * rows.sigma_mass_cm2_g)) / tot
+            if hi > lo:
+                us.append(0.5 * (lo + hi))
+            lo = hi
+    return us
 
 
 def node_class(e_per_u: float, g: np.ndarray) -> str:
@@ -612,11 +679,13 @@ def par_fn_case(eff: Any, n_rec: int, sweep: bool = True) -> dict[str, Any]:
     recorded calls, the edge-energy sigma / k0 / majorant and Z = 1 clamp batches, the device-table
     readback, and the coverage facts.  Returns the per-function record (no asserts).
 
-    The deterministic SWEEP (edge / interval-midpoint / clamp energies over every (species, nuclide) pair
-    of the table, fed to both twins with the same tolerances) supplements the transport-recorded calls;
-    node-class and Z = 1 class coverage count transport UNION sweep only for the classes transport cannot
-    reach by construction (``SWEEP_OK_*``); (species, nuclide) PAIR coverage is by transport alone.
-    ``sweep=False`` drops the sweep batches and their coverage."""
+    The deterministic SWEEP (edge / interval-midpoint / clamp energies over every (species, material) row
+    and (species, element) rate input of the table, fed to both twins with the same tolerances where a
+    twin exists) supplements the transport-recorded calls (B1 clarification 2).  A (species (Z, A),
+    material) pair or (species, element) input is covered when it is in the UNION transport + sweep
+    (the pair lists record which; sweep-only entries are a reported limitation); node-class and Z = 1
+    class coverage use the same union except that the classes transport can reach (``interior``,
+    ``z1_interior``) must come from transport.  ``sweep=False`` drops the sweep batches."""
     it = eff.ion_nuclear
     host = D.build_host_pack(it, eff)
     dev = D.upload(host, "cpu")
@@ -664,7 +733,7 @@ def par_fn_case(eff: Any, n_rec: int, sweep: bool = True) -> dict[str, Any]:
                 want_s.append(runner._sigma_ion(rows, float(e)))
                 want_k.append(runner._ion_k0(rows, float(e)))
                 classes.add(node_class(float(e) / sp.a, g))
-                for u in ELEMENT_SWEEP_U:  # the host element-selection function at the same inputs
+                for u in _element_u(rows, float(e), sp.a):  # host element selection at these inputs
                     for el in rows.element_order:
                         sw_eval[f"{sp.z}-{sp.a}:{el}"] = sw_eval.get(f"{sp.z}-{sp.a}:{el}", 0) + 1
                     ix = ion_event_host.ion_element_index(runner._ev_ctx, rows, float(e), sp.a, u)
@@ -725,10 +794,8 @@ def par_fn_case(eff: Any, n_rec: int, sweep: bool = True) -> dict[str, Any]:
         if d_arr.shape != h_arr.shape or d_arr.tobytes() != np.ascontiguousarray(h_arr).tobytes():
             table_bad.append(name)
     # coverage facts: pairs are keyed by (Z, A, material NAME), never by the per-case species id
-    mats = list(getattr(getattr(eff, "geometry", None), "materials", ()) or ())
-
     def mname(m: int) -> str:
-        return str(getattr(mats[m], "name", f"m{m}")) if m < len(mats) else f"m{m}"
+        return material_name(eff, m)
 
     def pkey(sid: int, m: int) -> tuple[int, int, str]:
         return (it.species[sid].z, it.species[sid].a, mname(m))
@@ -769,11 +836,10 @@ def par_fn_case(eff: Any, n_rec: int, sweep: bool = True) -> dict[str, Any]:
         "species_names": {f"{sp.z}-{sp.a}": sp.name for sp in it.species.values()},
         "element_dimension": {
             "expected": el_expected, "element_rates_twin": ELEMENT_TWIN,
-            "transport": {**es_t, "rejected": {k: v - es_t["accepted"].get(k, 0)
-                                               for k, v in es_t["candidates"].items()},
-                          "thinning_note": "thinning is decided per (species, material) before the element "
-                                           "is drawn; rejects carry no element"},
-            "sweep": {"evaluated": sw_eval, "selected": sw_sel}},  # fmt: skip
+            "transport": {**es_t, "thinning_note": "thinning is decided per (species, material) before the "
+                                                   "element is drawn; its counts are in `thinning`"},
+            "sweep": {"evaluated": sw_eval, "selected": sw_sel}},
+        "thinning": extra["thinning"],
         "class_reach": {"node": node_by, "z1": z1_by},
         "calls_sweep": calls_sweep, "sweep": sweep,
         "node_classes": sorted(classes | rec_classes), "z1_classes": sorted(z1_cls),
@@ -782,7 +848,7 @@ def par_fn_case(eff: Any, n_rec: int, sweep: bool = True) -> dict[str, Any]:
         "k0_negative_sweep": bool(sweep and any(k < 0 for k in want_k)),
         # the (s_rg, s_el) order is decided inline in run_range and not recorded by transport: sweep only
         "majorant_orders_seen": [bool(sweep and np.any(s_rg < s_el)), bool(sweep and np.any(s_rg >= s_el))],
-        "event_element_counts": elem_counts, "n_elements": len(it.mat_elements),
+        "event_element_counts": elem_counts, "n_elements": max(len(me) for me in it.mat_elements),  # elements of the largest material
         "n_events": len(extra["events"]),
         "host_event_functions_shared": bool(ion_event_host.ion_event_outcome is ref.ion_event_outcome),
     }  # fmt: skip
@@ -804,10 +870,16 @@ def par_fn_coverage(cases: list[dict[str, Any]], n_calls_min: int = 10_000) -> d
         fails.append(f"(species (Z, A), material) pairs in neither transport nor sweep: {missing}")
     sweep_only = sorted((exp & reach_s) - reach_t)
     el_exp = {x for c in cases for x in c["element_dimension"]["expected"]}
-    el_t = {k for c in cases for k in c["element_dimension"]["transport"]["evaluated"]}
-    el_s = {k for c in cases for k in c["element_dimension"]["sweep"]["evaluated"]}
+    el_t = {k for c in cases for k, v in c["element_dimension"]["transport"]["selected"].items() if v > 0}
+    el_s = {k for c in cases for k, v in c["element_dimension"]["sweep"]["selected"].items() if v > 0}
     if el_exp - el_t - el_s:
-        fails.append(f"(species, element) rate inputs in neither transport nor sweep: {sorted(el_exp - el_t - el_s)}")
+        fails.append(f"(species, element) pairs selected in neither transport nor sweep: "
+                     f"{sorted(el_exp - el_t - el_s)}")  # fmt: skip
+    for i, c in enumerate(cases):
+        th = c["thinning"]
+        if not th["reconciled"]:
+            fails.append(f"case {i}: thinning accepted {th['accepted']} != events {th['events']} + "
+                         f"suppressed by the generation cap {th['accepted_suppressed_by_cap']}")  # fmt: skip
     for i, c in enumerate(cases):
         if not c["host_event_functions_shared"]:
             fails.append(f"case {i}: ion_event_outcome is not one function object on both backends")
@@ -851,8 +923,9 @@ def par_fn_coverage(cases: list[dict[str, Any]], n_calls_min: int = 10_000) -> d
 
 def par_fn_ladder(make: dict[str, Any], ladder: tuple[int, ...] | None = None) -> dict[str, Any]:
     """Escalates N_rec through the ladder (default 20 -> 50 -> 100 -> 200 -> 500), re-recording every case
-    from history 0 at the unchanged seed (``make[case](n)`` builds the validated eff), until the transport
-    pair / class coverage rows pass or the ladder ends; the last level's coverage is the verdict."""
+    from history 0 at the unchanged seed (``make[case](n)`` builds the validated eff), until transport alone
+    reaches every pair and every transport-only class or the ladder ends (clarification 2: the verdict of
+    the last level counts pairs as covered in transport + sweep; the ladder only reduces sweep-only pairs)."""
     ladder = PAR_FN_LADDER if ladder is None else ladder
     steps: list[dict[str, Any]] = []
     recs: dict[str, Any] = {}

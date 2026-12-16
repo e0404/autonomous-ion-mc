@@ -127,9 +127,16 @@ def test_par_fn_pairs_keyed_by_za_with_sweep_union(monkeypatch: pytest.MonkeyPat
             and ed["transport"]["selected"]
             and ed["sweep"]["evaluated"]
         )
-        assert sum(ed["transport"]["accepted"].values()) == base["n_events"]
-        assert sum(ed["transport"]["candidates"].values()) >= base["n_events"]
-        assert set(ed["transport"]["rejected"]) == set(ed["transport"]["candidates"])
+        th = base["thinning"]
+        tot = {k: sum(d[k] for d in th["per_species_material"].values())
+               for k in ("calls", "accepted", "rejected", "violations")}  # fmt: skip
+        assert tot["calls"] == tot["accepted"] + tot["rejected"] + tot["violations"] > 0
+        assert (
+            th["reconciled"]
+            and th["accepted"] == base["n_events"] + th["accepted_suppressed_by_cap"]
+        )
+        assert th["majorant_check_calls"] > 0  # the per-step check is not counted as a decision
+        assert all("/" in k for k in th["per_species_material"])
         # a pair in neither transport nor sweep fails, named by (Z, A, material)
         nosweep = P.par_fn_case(eff, 8, sweep=False)
         miss = _pair_fails(P.par_fn_coverage([nosweep]))
@@ -148,3 +155,34 @@ def test_par_fn_pairs_keyed_by_za_with_sweep_union(monkeypatch: pytest.MonkeyPat
         assert [x["n_rec"] for x in out["n_rec_ladder"]] in ([8], [8, 16])
         assert out["n_rec_ladder"][0]["pairs_unreached_by_transport"] > 0
         assert "pairs_sweep_only" in out["coverage"]
+
+
+def test_par_fn_element_pair_planted_missing_and_cap_reconciliation() -> None:
+    with pytest.MonkeyPatch.context() as mp:
+        eff = c250(mp, n=8, n_batches=4)
+        base = P.par_fn_case(eff, 8)
+        ed = base["element_dimension"]
+        assert ed["expected"] and set(ed["sweep"]["selected"]) >= set(ed["expected"])
+        assert base["n_elements"] == max(len(me) for me in eff.ion_nuclear.mat_elements)
+        # plant: remove every selection (transport and sweep) of one (species, element) target
+        target = sorted(ed["expected"])[0]
+        cut = {**base, "element_dimension": {**ed, "transport": {**ed["transport"], "selected": {
+            k: v for k, v in ed["transport"]["selected"].items() if k != target}},
+            "sweep": {**ed["sweep"], "selected": {
+                k: v for k, v in ed["sweep"]["selected"].items() if k != target}}}}  # fmt: skip
+        fails = P.par_fn_coverage([cut])["failures"]
+        assert any("selected in neither transport nor sweep" in f and target in f for f in fails)
+        assert not any("selected in neither" in f for f in P.par_fn_coverage([base])["failures"])
+        # a sweep-only (species, element) is listed, not failed
+        cov = P.par_fn_coverage([base])
+        assert set(cov["elements_sweep_only"]) == set(ed["expected"]) - set(
+            ed["transport"]["selected"]
+        )
+        # generation cap 0: every accepted candidate is suppressed (no event); counts reconcile
+        mp.setattr(P.ref, "ION_GENERATION_CAP", 0)
+        capped = P.par_fn_case(eff, 8)
+    th = capped["thinning"]
+    assert th["accepted_suppressed_by_cap"] > 0 and th["events"] == 0
+    assert th["accepted"] == th["accepted_suppressed_by_cap"] and th["reconciled"]
+    bad = {**capped, "thinning": {**th, "reconciled": False}}
+    assert any("thinning accepted" in f for f in P.par_fn_coverage([bad])["failures"])
