@@ -27,6 +27,7 @@ from ionmc.transport import ion_event_host
 from ionmc.transport import ion_nuclear_device as D
 from ionmc.transport import reference as ref
 from ionmc.transport import warp_ion_nuclear as WN
+from ionmc.physics.nuclear import make_nuclear
 from ionmc.transport.run import channel_columns, counters_summary
 from ionmc.transport.tally import TALLY_NAMES
 
@@ -410,6 +411,23 @@ def _k_k0(
     out[i] = wp.int32(ion_k0(d, int(k[i]), e[i]))
 
 
+_THINNING = make_nuclear(wp.float64).thinning_accept
+
+
+@wp.kernel(module="unique")
+def _k_thinning(
+    u: wp.array(dtype=wp.float64),  # type: ignore[valid-type]
+    s1: wp.array(dtype=wp.float64),  # type: ignore[valid-type]
+    sh: wp.array(dtype=wp.float64),  # type: ignore[valid-type]
+    acc: wp.array(dtype=wp.int32),  # type: ignore[valid-type]
+    viol: wp.array(dtype=wp.int32),  # type: ignore[valid-type]
+) -> None:
+    i = wp.tid()
+    a, v = _THINNING(u[i], s1[i], sh[i])
+    acc[i] = a
+    viol[i] = v
+
+
 @wp.kernel(module="unique")
 def _k_majorant(
     d: IonNucData,
@@ -545,6 +563,7 @@ def record_calls(eff: Any, n: int) -> tuple[Recorded, dict[str, Any]]:
     thin: dict[str, dict[str, int]] = {}
     other = {"other_species_calls": 0, "other_species_accepted": 0, "majorant_check_calls": 0,
              "majorant_check_violations": 0}  # fmt: skip
+    thin_calls: list[tuple[str, float, float, float, int, int]] = []  # key, u, sigma_e1, sigma_hat, acc, viol
     cur: list[str | None] = [None]  # the (species, material) of the candidate being decided
 
     def bump(kind: str, key: str, by: int = 1) -> None:
@@ -585,6 +604,8 @@ def record_calls(eff: Any, n: int) -> tuple[Recorded, dict[str, Any]]:
         def thinning_accept(self, *a: Any, **k: Any) -> Any:
             accepted, violation = self._inner.thinning_accept(*a, **k)
             key = cur[0]
+            thin_calls.append((key or "majorant_check", float(a[0]), float(a[1]), float(a[2]),
+                               int(accepted), int(violation)))  # fmt: skip
             if key is None:  # the per-step majorant check (fixed u = 0.5), not a thinning decision
                 other["majorant_check_calls"] += 1
                 other["majorant_check_violations"] += int(bool(violation))
@@ -620,7 +641,7 @@ def record_calls(eff: Any, n: int) -> tuple[Recorded, dict[str, Any]]:
                 "events": len(events), "accepted": accepted, **other,
                 "reconciled": bool(accepted == len(events) + suppressed)}  # fmt: skip
     return rec, {"events": events, "majorant_violation": viol, "element_stats": estats,
-                 "thinning": thinning}  # fmt: skip
+                 "thinning": thinning, "thinning_calls": thin_calls}  # fmt: skip
 
 
 def edge_energies(g: np.ndarray, a: int) -> np.ndarray:
@@ -671,6 +692,9 @@ SWEEP_OK_NODE = frozenset({"below_floor", "above_last", "floor_node", "exact_nod
 SWEEP_OK_Z1 = frozenset({"z1_low_clamp", "z1_high_clamp"})
 PAR_FN_LADDER = (20, 50, 100, 200, 500)
 ELEMENT_SWEEP_U = (0.1, 0.5, 0.9)
+# (u, sigma_e1, sigma_hat_e0): accept / reject / boundary / non-positive majorant / violation (S(E1) > S^(E0))
+THINNING_SWEEP = ((0.5, 1.0, 2.0), (0.9, 1.0, 2.0), (0.5, 2.0, 1.0), (0.1, 5.0, 1.0), (0.5, 1.0, 1.0),
+                  (0.5, 0.0, 0.0), (0.5, 1.0, 0.0), (0.5, 1.0, -1.0), (0.5, 0.0, 1.0))  # fmt: skip
 ELEMENT_TWIN = "host-only (identity-asserted)"  # no device twin of the element cumulative rates
 
 
@@ -784,6 +808,32 @@ def par_fn_case(eff: Any, n_rec: int, sweep: bool = True) -> dict[str, Any]:
     fn["z1_clamps"] = compare_continuous(o_z.numpy(), np.array(zw))
     fn["z1_clamps"]["rate_finite_nonneg"] = bool(np.all(o_rate.numpy() >= 0.0) and np.all(np.isfinite(o_rate.numpy())))
     fn["z1_clamps"]["pass"] = bool(fn["z1_clamps"]["pass"] and fn["z1_clamps"]["rate_finite_nonneg"])
+    # thinning decision: the Python outputs on the recorded inputs vs the Warp device function, call by call;
+    # the violation branch (sigma_e1 > sigma_hat_e0) is covered by constructed sweep inputs on both twins
+    tc = list(extra["thinning_calls"])
+    n_tr = len(tc)
+    if sweep:
+        for u_, s1_, sh_ in THINNING_SWEEP:
+            acc_, vio_ = runner.NU.thinning_accept(runner.R(u_), runner.R(s1_), runner.R(sh_))
+            tc.append(("sweep", u_, s1_, sh_, int(acc_), int(vio_)))
+    nt = len(tc)
+    t_acc, t_vio = _out(nt, wp.int32), _out(nt, wp.int32)
+    wp.launch(_k_thinning, nt, [_f64([x[1] for x in tc]), _f64([x[2] for x in tc]),
+                                _f64([x[3] for x in tc]), t_acc, t_vio], device="cpu")  # fmt: skip
+    bad_t = [i for i in range(nt) if (int(t_acc.numpy()[i]), int(t_vio.numpy()[i])) != (tc[i][4], tc[i][5])]
+    fn["thinning"] = {"calls": nt, "calls_transport": n_tr, "calls_sweep": nt - n_tr,
+                      "discrete_mismatch": len(bad_t), "pass": not bad_t,
+                      "first_mismatches": [{"index": i, "key": tc[i][0], "inputs": list(tc[i][1:4]),
+                                            "python": list(tc[i][4:]),
+                                            "warp": [int(t_acc.numpy()[i]), int(t_vio.numpy()[i])]}
+                                           for i in bad_t[:5]]}  # fmt: skip
+    decisions = [x for x in tc[:n_tr] if x[0] != "majorant_check"]
+    thin_branch = {
+        "accept_transport": any(x[4] == 1 and x[5] == 0 for x in decisions),
+        "reject_transport": any(x[4] == 0 and x[5] == 0 for x in decisions),
+        "violation_sweep": bool(any(x[5] == 1 for x in tc[n_tr:])),
+        "violation_transport": bool(any(x[5] == 1 for x in tc[:n_tr])),
+    }
     # device tables equal host arrays element by element (bitwise)
     table_bad: list[str] = []
     for name, harr in host.arrays.items():
@@ -839,7 +889,7 @@ def par_fn_case(eff: Any, n_rec: int, sweep: bool = True) -> dict[str, Any]:
             "transport": {**es_t, "thinning_note": "thinning is decided per (species, material) before the "
                                                    "element is drawn; its counts are in `thinning`"},
             "sweep": {"evaluated": sw_eval, "selected": sw_sel}},
-        "thinning": extra["thinning"],
+        "thinning": {**extra["thinning"], "branches": thin_branch},
         "class_reach": {"node": node_by, "z1": z1_by},
         "calls_sweep": calls_sweep, "sweep": sweep,
         "node_classes": sorted(classes | rec_classes), "z1_classes": sorted(z1_cls),
@@ -875,6 +925,12 @@ def par_fn_coverage(cases: list[dict[str, Any]], n_calls_min: int = 10_000) -> d
     if el_exp - el_t - el_s:
         fails.append(f"(species, element) pairs selected in neither transport nor sweep: "
                      f"{sorted(el_exp - el_t - el_s)}")  # fmt: skip
+    br = [c["thinning"]["branches"] for c in cases]
+    for key, what in (("accept_transport", "accepts"), ("reject_transport", "rejects")):
+        if not any(b[key] for b in br):
+            fails.append(f"thinning: no {what} reached by transport over the cases")
+    if not any(b["violation_sweep"] for b in br):
+        fails.append("thinning: the violation branch is not covered by the sweep")
     for i, c in enumerate(cases):
         th = c["thinning"]
         if not th["reconciled"]:
@@ -917,7 +973,7 @@ def par_fn_coverage(cases: list[dict[str, Any]], n_calls_min: int = 10_000) -> d
             "pairs_expected": sorted(exp), "pairs_reached_by_transport": sorted(reach_t),
             "pairs_sweep_only": [{"z": z, "a": a_, "material": mt, "name": sp_names.get(f"{z}-{a_}", "")}
                                  for z, a_, mt in sweep_only],
-            "elements_sweep_only": sorted(el_exp - el_t), "transport_gaps": gaps,
+            "elements_sweep_only": sorted((el_exp & el_s) - el_t), "transport_gaps": gaps,
             "failures": fails, "pass": not fails}  # fmt: skip
 
 

@@ -172,6 +172,7 @@ def test_par_fn_element_pair_planted_missing_and_cap_reconciliation() -> None:
                 k: v for k, v in ed["sweep"]["selected"].items() if k != target}}}}  # fmt: skip
         fails = P.par_fn_coverage([cut])["failures"]
         assert any("selected in neither transport nor sweep" in f and target in f for f in fails)
+        assert target not in P.par_fn_coverage([cut])["elements_sweep_only"]  # in neither list
         assert not any("selected in neither" in f for f in P.par_fn_coverage([base])["failures"])
         # a sweep-only (species, element) is listed, not failed
         cov = P.par_fn_coverage([base])
@@ -186,3 +187,47 @@ def test_par_fn_element_pair_planted_missing_and_cap_reconciliation() -> None:
     assert th["accepted"] == th["accepted_suppressed_by_cap"] and th["reconciled"]
     bad = {**capped, "thinning": {**th, "reconciled": False}}
     assert any("thinning accepted" in f for f in P.par_fn_coverage([bad])["failures"])
+
+
+def test_par_fn_thinning_twin() -> None:
+    """Python thinning decision vs the Warp device function on the recorded inputs, call by call."""
+    with pytest.MonkeyPatch.context() as mp:
+        eff = c250(mp, n=8, n_batches=4)
+        base = P.par_fn_case(eff, 8)
+        f = base["functions"]["thinning"]
+        assert f["pass"] and f["discrete_mismatch"] == 0 and f["calls_transport"] > 0
+        assert f["calls_sweep"] == len(P.THINNING_SWEEP)
+        br = base["thinning"]["branches"]
+        assert (
+            br["violation_sweep"] and not br["violation_transport"]
+        )  # violation: sweep-covered only
+        assert br["accept_transport"]  # rejects are not guaranteed at 8 synthetic histories
+        # planted: a flipped Python output fails, named by index and key
+        orig = P.record_calls
+
+        def flipped(e: Any, n: int) -> Any:
+            rec, extra = orig(e, n)
+            k, u, s1, sh, acc, vio = extra["thinning_calls"][0]
+            extra["thinning_calls"][0] = (k, u, s1, sh, 1 - acc, vio)
+            return rec, extra
+
+        mp.setattr(P, "record_calls", flipped)
+        bad = P.par_fn_case(eff, 8)
+        mp.setattr(P, "record_calls", orig)
+        nosweep = P.par_fn_case(eff, 8, sweep=False)
+    fb = bad["functions"]["thinning"]
+    assert (
+        not fb["pass"]
+        and fb["first_mismatches"][0]["index"] == 0
+        and fb["first_mismatches"][0]["key"]
+    )
+    assert any("function thinning fails" in x for x in P.par_fn_coverage([bad])["failures"])
+    assert any("violation branch is not covered by the sweep" in x
+               for x in P.par_fn_coverage([nosweep])["failures"])  # fmt: skip
+    nb = {"accept_transport": False, "reject_transport": False}
+    nb_case = {
+        **base,
+        "thinning": {**base["thinning"], "branches": {**base["thinning"]["branches"], **nb}},
+    }
+    msgs = P.par_fn_coverage([nb_case])["failures"]
+    assert any("no accepts" in x for x in msgs) and any("no rejects" in x for x in msgs)
