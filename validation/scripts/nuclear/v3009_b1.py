@@ -749,6 +749,30 @@ def _canonical_bytes(dest: Path) -> bytes:
         return dest.read_bytes()
 
 
+def canonical_argv(argv: list[str]) -> tuple[str, ...]:
+    """``(python, script, subcommand)`` plus the sorted ``--option value`` pairs: the argparse meaning of a
+    host invocation, independent of the order in which the options were given."""
+    if len(argv) < 3 or (len(argv) - 3) % 2:
+        raise SystemExit(f"refused: not a host invocation: {argv}")
+    pairs = sorted((argv[i], argv[i + 1]) for i in range(3, len(argv), 2))
+    if any(not o.startswith("--") for o, _ in pairs):
+        raise SystemExit(f"refused: not a host invocation: {argv}")
+    return (*argv[:3], *(t for pr in pairs for t in pr))
+
+
+def executed_argv(rid: str, host_records: Path, planned: list[str]) -> list[str]:
+    """The argv the signed host record carries, accepted only if it is the planned command up to the
+    order of its ``--option value`` pairs (argparse order independence); the driver then verifies the
+    record byte-exactly against that argv."""
+    rec_file = host_records / f"{rid}.json"
+    if not rec_file.is_file():
+        return planned  # the driver refuses a missing record itself ("no host-run record")
+    got = json.loads(rec_file.read_text()).get("argv")
+    if not isinstance(got, list) or canonical_argv([str(x) for x in got]) != canonical_argv(planned):
+        raise SystemExit(f"refused: host run {rid} did not execute the planned command {planned} (got {got})")
+    return [str(x) for x in got]
+
+
 def cmd_bind(row: int, attempt: int) -> int:
     """One-to-one: every planned record of (row, attempt) must exist exactly once across ``RUN-*``, be
     verified against its signed host run and equal its published-manifest entry; nothing is overwritten."""
@@ -769,7 +793,7 @@ def cmd_bind(row: int, attempt: int) -> int:
             raise SystemExit(f"refused: {name} does not carry row {row} attempt {attempt}")
         rid = f.parents[2].name
         files, host_sha = D.verify_host_run(rid, gen, host_records, rec["code_sha"],
-                                            expected_argv_b1(entry_of(rec)))  # fmt: skip
+                                            executed_argv(rid, host_records, expected_argv_b1(entry_of(rec))))  # fmt: skip
         content_sha = sha256_bytes(f.read_bytes())
         pub_sha = files.get(f"validation/generated/v3009b1/{f.parent.name}/{f.name}")
         if pub_sha is None or pub_sha != content_sha:

@@ -1086,3 +1086,32 @@ def test_bind_legacy_nan_token_destination(tmp_path: Path, monkeypatch: pytest.M
     dest.write_text(legacy.replace('"verdict": "PASS"', '"verdict": "FAIL"'))
     with pytest.raises(SystemExit, match="already committed and differs"):
         B.cmd_bind(14, 1)
+
+
+# -- 11. fix round 14: planned-command check independent of option order --------------------------
+def test_executed_argv_accepts_option_order_and_refuses_changes(tmp_path: Path) -> None:
+    planned = B.expected_argv_b1(
+        {"cmd": "par-stat", "side": "python", "attempt": 1, "variant": "b"}
+    )
+    assert planned[-4:] == ["--attempt", "1", "--variant", "b"]
+    swapped = [*planned[:5], "--variant", "b", "--attempt", "1"]
+    hr = tmp_path / "host-run-records"
+    hr.mkdir()
+    (hr / "RUN-x.json").write_text(json.dumps({"argv": swapped}))
+    assert B.executed_argv("RUN-x", hr, planned) == swapped  # same command, options reordered
+    (hr / "RUN-y.json").write_text(json.dumps({"argv": planned}))
+    assert B.executed_argv("RUN-y", hr, planned) == planned
+    for bad in (
+        [*planned[:-1], "a"],  # variant a instead of b
+        [*planned, "--control", "sigma_r_x1p10"],  # an extra option
+        planned[:-2],  # a missing option
+        [*planned[:4], "warp", *planned[5:]],  # another side
+    ):
+        (hr / "RUN-z.json").write_text(json.dumps({"argv": bad}))
+        with pytest.raises(SystemExit, match="did not execute the planned command"):
+            B.executed_argv("RUN-z", hr, planned)
+    assert (
+        B.executed_argv("RUN-none", hr, planned) == planned
+    )  # the driver refuses a missing record
+    with pytest.raises(SystemExit, match="not a host invocation"):
+        B.canonical_argv([*planned, "--dangling"])
