@@ -44,13 +44,13 @@ def run_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def _mixed(root: Path) -> dict[str, bytes]:
     task = root / TASK
-    records = {B: b'{"run_id": "B"}\n', A: b'{"run_id": "A"}\n'}
+    records = {r: json.dumps({"run_id": r}).encode() + b"\n" for r in (B, A)}
     for run_id, data in records.items():
         (task / run_id).mkdir(parents=True)
         (task / run_id / "record.json").write_bytes(data)
     (task / C).mkdir()  # incomplete: no record.json
     (task / OWN).mkdir()  # the starting run itself
-    (task / OWN / "record.json").write_bytes(b"{}")
+    (task / OWN / "record.json").write_bytes(json.dumps({"run_id": OWN}).encode())
     (task / "not-a-run").mkdir()
     return records
 
@@ -91,10 +91,10 @@ def test_explicit_run_root(tmp_path: Path) -> None:
 def test_oserror_propagates(run_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _mixed(run_root)
 
-    def boom(path: Path) -> str:
+    def boom(path: object) -> list[str]:
         raise PermissionError("denied")
 
-    monkeypatch.setattr(host_runner, "file_sha256", boom)
+    monkeypatch.setattr(host_runner.os, "listdir", boom)
     with pytest.raises(OSError, match="denied"):
         host_runner.archive_inventory(TASK, OWN)
 
@@ -119,7 +119,14 @@ def test_inventory_mount_args() -> None:
 
 
 def _block(inv: dict) -> dict:
-    keys = ("schema", "total_runs", "complete_runs", "incomplete_run_ids", "digest")
+    keys = (
+        "schema",
+        "total_runs",
+        "complete_runs",
+        "incomplete_run_ids",
+        "digest",
+        "records",
+    )
     return {"archive_inventory": {k: inv[k] for k in keys}}
 
 
@@ -245,3 +252,151 @@ def test_run_validation_fails_closed_on_inventory_oserror(
     monkeypatch.setattr(host_runner, "archive_inventory", boom)
     with pytest.raises(OSError, match="archive unreadable"):
         host_runner.run_validation(TASK, ["true"], 60)
+
+
+# --- Round 2 (REVIEW-529fcd44) -------------------------------------------------
+
+
+def test_temp_record_name_is_ignored(run_root: Path) -> None:
+    run = run_root / TASK / A
+    run.mkdir(parents=True)
+    (run / "record.json.tmp-123").write_text(json.dumps({"run_id": A}))
+    inv = host_runner.archive_inventory(TASK, OWN)
+    assert inv["records"] == [[A, None]] and inv["incomplete_run_ids"] == [A]
+
+
+@pytest.mark.parametrize(
+    "data",
+    [b"", b'{"run_id": "RUN-2026', b"[]", json.dumps({"run_id": B}).encode()],
+    ids=["empty", "truncated", "not-object", "wrong-run-id"],
+)
+def test_malformed_record_fails_closed(run_root: Path, data: bytes) -> None:
+    (run_root / TASK / A).mkdir(parents=True)
+    (run_root / TASK / A / "record.json").write_bytes(data)
+    with pytest.raises(ValueError, match="archived record"):
+        host_runner.archive_inventory(TASK, OWN)
+
+
+def test_write_json_is_atomic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    target = tmp_path / "record.json"
+
+    def fail(*a: object) -> None:
+        raise OSError("interrupted")
+
+    monkeypatch.setattr(host_runner.os, "replace", fail)
+    with pytest.raises(OSError, match="interrupted"):
+        host_runner.write_json(target, {"run_id": A})
+    assert list(tmp_path.iterdir()) == []
+    monkeypatch.undo()
+    host_runner.write_json(target, {"run_id": A})
+    assert [p.name for p in tmp_path.iterdir()] == ["record.json"]
+    assert json.loads(target.read_text()) == {"run_id": A}
+
+
+def test_inventory_entries_accepts(run_root: Path) -> None:
+    record, entries = _entries(run_root)
+    assert hrr.inventory_entries(record) == entries
+
+
+def _with_pairs(record: dict, pairs: list) -> dict:
+    record["archive_inventory"]["records"] = pairs
+    return record
+
+
+@pytest.mark.parametrize(
+    ("mutate", "reason"),
+    [
+        (lambda pairs: [*pairs, pairs[0]], "duplicate"),
+        (lambda pairs: [["RUN-x", None], *pairs], "invalid run id"),
+        (lambda pairs: [[pairs[0][0], "0" * 64], *pairs[1:]], "digest"),
+        (lambda pairs: pairs[1:], "total_runs"),
+        (lambda pairs: [[pairs[0][0], "xyz"], *pairs[1:]], "invalid sha256"),
+        (lambda pairs: "nope", "no records list"),
+    ],
+    ids=["duplicate", "bad-id", "digest", "count", "bad-sha", "not-list"],
+)
+def test_inventory_entries_refuses(
+    run_root: Path, mutate: Callable[[list], object], reason: str
+) -> None:
+    record, _ = _entries(run_root)
+    pairs = record["archive_inventory"]["records"]
+    _with_pairs(record, mutate(pairs))  # type: ignore[arg-type]
+    with pytest.raises(hrr.ArchiveInventoryError, match=reason):
+        hrr.inventory_entries(record)
+
+
+def test_inventory_entries_refuses_missing_block() -> None:
+    with pytest.raises(hrr.ArchiveInventoryError, match="no archive_inventory"):
+        hrr.inventory_entries({})
+
+
+def test_check_refuses_set_differing_from_embedded_pairs(run_root: Path) -> None:
+    record, entries = _entries(run_root)
+    del entries[A]
+    # Counts and digest rewritten consistently for the reduced consumer set ...
+    record["archive_inventory"].update(
+        total_runs=len(entries),
+        complete_runs=1,
+        digest=hrr.archive_digest(entries),
+    )
+    # ... but the embedded pairs still name A, so the membership is refused.
+    ok, why = hrr.check_archive_inventory(record, entries)
+    assert not ok and "embedded records invalid" in why
+
+
+def test_check_refuses_set_differing_from_unchecked_embedded_pairs(
+    run_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record, entries = _entries(run_root)
+    other = dict(entries)
+    monkeypatch.setattr(hrr, "inventory_entries", lambda rec: other)
+    other[A] = "0" * 64  # embedded membership differs; consumer set unchanged
+    ok, why = hrr.check_archive_inventory(record, entries)
+    assert not ok and "differ from the embedded membership" in why and A in why
+
+
+def test_run_record_embeds_the_signed_file_pairs(
+    launch_stub: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from infrastructure.experiment_v3 import host_snapshot
+
+    _mixed(launch_stub)
+    key = attest.generate_keypair()
+    monkeypatch.setattr(
+        attest, "sign_with_service_key", lambda rec, s: attest.sign_record(rec, key, s)
+    )
+
+    def snapshot(
+        repo: Path, wt: Path, sha: str, br: str, dest: Path, **k: object
+    ) -> Path:
+        (dest.parent / "input-manifest.json").write_text("{}")
+        return dest
+
+    monkeypatch.setattr(host_snapshot, "create", snapshot)
+    monkeypatch.setattr(
+        host_runner,
+        "git_text",
+        lambda cwd, *args: "1" * 40 if args[0] == "rev-parse" else "",
+    )
+    monkeypatch.setattr(host_runner, "build_bwrap_command", lambda *a: ["true"])
+    monkeypatch.setattr(host_runner.subprocess, "run", _completed)
+    monkeypatch.setattr(host_runner, "publish_outputs", lambda wt, rd: [])
+    record = host_runner.run_validation(TASK, ["true"], 60)
+    block = record["archive_inventory"]
+    inventory = Path(block["path"])
+    signed = json.loads(inventory.read_text())
+    assert block["records"] == signed["records"] and len(block["records"]) == 4
+    assert block["file_sha256"] == hashlib.sha256(inventory.read_bytes()).hexdigest()
+    assert block["digest"] == signed["digest"]
+    trust = {"host-runner": {key.key_id: key.public_key.hex()}}
+    assert attest.classify_record(record, trust, "host-runner")[0] == "verified"
+    entries = hrr.inventory_entries(record)
+    assert hrr.check_archive_inventory(record, entries) == (True, "ok")
+    on_disk = json.loads((inventory.parent / "record.json").read_text())
+    assert on_disk == record
+
+
+def _completed(argv: list[str], **k: object) -> object:
+    import subprocess
+
+    return subprocess.CompletedProcess(argv, 0, "", "")

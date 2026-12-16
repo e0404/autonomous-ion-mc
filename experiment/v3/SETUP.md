@@ -490,8 +490,14 @@ Right after creating its run directory and before snapshotting or launching anyt
 `infrastructure/host_runner/host_runner.py`). Every directory matching
 `RUN-YYYYMMDDTHHMMSSZ-xxxxxxxx` except the starting run is listed: with a
 `record.json` its entry is the SHA-256 of the record bytes; without one it is an
-incomplete run (entry `null`). A missing task directory gives an empty inventory;
-any read error aborts the run before launch. The inventory (schema
+incomplete run (entry `null`). Only the exact name `record.json` counts; records
+are published atomically (temporary `record.json.tmp-<pid>`, fsync, rename), and
+temporary names never count. A missing task directory gives an empty inventory;
+any read error aborts the run before launch. A `record.json` that is not a JSON
+object whose `run_id` equals its directory name also aborts the run: a malformed
+archived record blocks every later run of that task until the operator resolves
+it. This is intended, so a truncated record is never attested as complete. The
+inventory (schema
 `ionmc-host-archive-inventory-1`: `task_id`, `run_id`, `generated_at_utc`,
 `total_runs`, `complete_runs`, `incomplete_run_ids`, `records` as sorted
 `[run_id, sha256-or-null]` pairs, `digest`) is signed with the `host-runner` key and
@@ -506,16 +512,23 @@ The signed run record gains, before signing (so the attestation covers it):
 
     "archive_inventory": {"schema", "total_runs", "complete_runs",
                           "incomplete_run_ids", "digest",
+                          "records": [[run_id, sha256-or-null], ...],
                           "file_sha256": <sha256 of archive-inventory.json bytes>,
                           "path": "<run dir>/archive-inventory.json"}
 
-To verify a claimed inventory, a consumer verifies the run record
-(`verify_run_record`), lists the task with `list_host_run_records`, materializes
-every listed run with `record.json` via `materialize_host_run_records`, builds
-`entries` = {run id: SHA-256 of the materialized bytes} for those runs listed before
-the record's own run, adds each of the block's `incomplete_run_ids` mapped to
-`None`, and calls `check_archive_inventory(record, entries)` from
-`infrastructure/validation/host_run_records.py` (`archive_digest` gives the digest
+The embedded `records` pairs (about 110 bytes per archived run) are identical to
+the signed file's pairs and are the authoritative membership; the controlled APIs
+cannot materialize `archive-inventory.json` itself, and run ids do not order runs
+reliably enough to reconstruct the snapshot. To verify a claimed inventory, a
+consumer verifies the run record (`verify_run_record`), reads the pairs from the
+signed record (`inventory_entries(record)`, which also refuses duplicate or
+malformed ids and pairs inconsistent with the block's counts and digest),
+materializes exactly the ids with a sha256 via `materialize_host_run_records`,
+builds `entries` = {run id: SHA-256 of the materialized bytes} plus each of the
+block's `incomplete_run_ids` mapped to `None`, and calls
+`check_archive_inventory(record, entries)` from
+`infrastructure/validation/host_run_records.py`. That function requires `entries`
+to equal the embedded membership exactly (`archive_digest` gives the digest
 alone). The inventory is a snapshot at run start: runs started later are absent,
 and a run in progress at that moment appears as incomplete. An incomplete run has no
 record, so its duration is unknown; consumers must count it as a failed attempt of

@@ -158,8 +158,12 @@ def archive_inventory(
     Every directory ``<run_root>/<normalized task>/<RUN-id>`` whose name matches
     RUN_PATTERN is listed: with ``record.json`` present its entry is the sha256 of
     the record's bytes; without it the run is incomplete (entry None; its duration
-    is unknown). A missing task directory yields an empty inventory. Any OSError
-    propagates (fail closed: the caller must not launch the run).
+    is unknown). Only the exact name ``record.json`` counts (write_json temp files
+    never do). A missing task directory yields an empty inventory. Any OSError
+    propagates (fail closed: the caller must not launch the run), and so does a
+    record.json that is not a JSON object whose "run_id" equals its directory
+    name: a malformed archived record blocks every later run of the task until
+    the operator resolves it (intended; it is never attested as complete).
 
     ``digest`` = sha256 hex over the UTF-8 concatenation, in run-id order, of
     ``f"{run_id}\\x00{sha256 or ''}\\n"`` per listed run (see archive_digest).
@@ -186,7 +190,14 @@ def archive_inventory(
             continue
         if not stat.S_ISREG(mode):
             raise OSError(f"archived record is not a regular file: {record}")
-        entries[name] = file_sha256(record)
+        data = record.read_bytes()
+        try:
+            parsed = json.loads(data)
+        except ValueError as exc:
+            raise ValueError(f"archived record is not valid JSON: {record}") from exc
+        if not isinstance(parsed, dict) or parsed.get("run_id") != name:
+            raise ValueError(f"archived record run_id does not match: {record}")
+        entries[name] = hashlib.sha256(data).hexdigest()
     incomplete = sorted(r for r, digest in entries.items() if digest is None)
     return {
         "schema": ARCHIVE_INVENTORY_SCHEMA,
@@ -356,10 +367,28 @@ def publish_outputs(worktree: Path, run_dir: Path) -> list[str]:
 
 
 def write_json(path: Path, value: dict) -> None:
-    path.write_text(
-        json.dumps(value, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
+    """Publish ``value`` atomically (V3-INFRA-009 F1).
+
+    The bytes go to ``<name>.tmp-<pid>`` in the same directory, are fsynced and
+    then renamed onto the final name, so a reader (archive_inventory) never sees
+    an empty or partial ``record.json``; a failed write leaves no final file.
+    """
+    data = (json.dumps(value, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    tmp = path.with_name(f"{path.name}.tmp-{os.getpid()}")
+    try:
+        with open(tmp, "xb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
 
 
 def file_sha256(path: Path) -> str:
@@ -445,6 +474,8 @@ def run_validation(
         "complete_runs": inventory["complete_runs"],
         "incomplete_run_ids": inventory["incomplete_run_ids"],
         "digest": inventory["digest"],
+        # Authoritative membership (F2): identical to the signed file's pairs.
+        "records": inventory["records"],
         "file_sha256": file_sha256(inventory_path),
         "path": str(inventory_path),
     }
