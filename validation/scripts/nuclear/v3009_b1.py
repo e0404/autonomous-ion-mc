@@ -731,6 +731,20 @@ def render_summary(recs: dict[str, dict[str, Any]], ledger: dict[str, Any]) -> s
               f"Cumulative B1 host wall of the bound records: {hours:.3f} h of the {CAP_HOURS:.0f} h cap."]  # fmt: skip
     if hours > CAP_HOURS:
         lines.append("STOP: the 6 h B1 host-time cap is exceeded.")
+    lim: list[str] = []
+    for name in sorted(recs):
+        cov = recs[name].get("coverage") if name.startswith("par-fn-") else None
+        if isinstance(cov, dict):
+            for x in cov.get("pairs_sweep_only", []):
+                lim.append(f"- `{name}`: species {x['z']}-{x['a']} ({x.get('name', '')}) in {x['material']}: "
+                           "device-row pair covered by the sweep only, never reached by transport")  # fmt: skip
+            for x in cov.get("elements_sweep_only", []):
+                lim.append(f"- `{name}`: (species, element) {x}: rate inputs covered by the sweep only")
+            steps = recs[name].get("n_rec_ladder", [])
+            lim.append(f"- `{name}`: N_rec ladder {[st['n_rec'] for st in steps]}; the element cumulative "
+                       "rates have no device twin (host-only, identity-asserted)")  # fmt: skip
+    if lim:
+        lines += ["", "## Limitations", "", *lim]
     lines += ["", FOOTER, ""]
     return "\n".join(lines)
 

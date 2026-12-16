@@ -536,22 +536,42 @@ def record_calls(eff: Any, n: int) -> tuple[Recorded, dict[str, Any]]:
 
     events: list[dict[str, Any]] = []
     real_out = ref.ion_event_outcome
+    estats: dict[str, dict[str, int]] = {"evaluated": {}, "selected": {}, "candidates": {}, "accepted": {}}
+
+    def bump(kind: str, key: str, by: int = 1) -> None:
+        estats[kind][key] = estats[kind].get(key, 0) + by
 
     def out_spy(ctx: Any, req: Any, rows: Any, block: Any) -> Any:
         out = real_out(ctx, req, rows, block)
         events.append(WN.event_record(req, out))
+        sid, m = ident[id(rows)]
+        sp = it.species[sid]
+        for el in rows.element_order:  # every element of the material is evaluated at every event
+            bump("evaluated", f"{sp.z}-{sp.a}:{el}")
+        bump("selected", f"{sp.z}-{sp.a}:{out.element}")
+        bump("accepted", f"{sp.z}-{sp.a}/m{m}")
         return out
+
+    o_cand = cls._candidate
+
+    def cand(self: Any, h: Any, batch: Any, gid: Any, nc: Any, rows: Any, *a: Any, **k: Any) -> Any:
+        if id(rows) in ident:
+            sid, m = ident[id(rows)]
+            bump("candidates", f"{it.species[sid].z}-{it.species[sid].a}/m{m}")
+        return o_cand(self, h, batch, gid, nc, rows, *a, **k)
 
     try:
         cls._sigma_ion, cls._ion_k0, cls._m_step, cls._stopping_range = sigma, k0, m_step, stop  # type: ignore[method-assign]
+        cls._candidate = cand  # type: ignore[method-assign]
         ref.ion_event_outcome = out_spy
         runner = cls(eff)
         part = runner.run_range(0, n)
         viol = int(part.counter_sums[runner.counter_names.index("majorant_violation")])
     finally:
         cls._sigma_ion, cls._ion_k0, cls._m_step, cls._stopping_range = o_sigma, o_k0, o_step, o_stop  # type: ignore[method-assign]
+        cls._candidate = o_cand  # type: ignore[method-assign]
         ref.ion_event_outcome = real_out
-    return rec, {"events": events, "majorant_violation": viol}
+    return rec, {"events": events, "majorant_violation": viol, "element_stats": estats}
 
 
 def edge_energies(g: np.ndarray, a: int) -> np.ndarray:
@@ -583,6 +603,8 @@ Z1_CLASSES = ("z1_low_clamp", "z1_high_clamp", "z1_interior")
 SWEEP_OK_NODE = frozenset({"below_floor", "above_last", "floor_node", "exact_node", "last_node"})
 SWEEP_OK_Z1 = frozenset({"z1_low_clamp", "z1_high_clamp"})
 PAR_FN_LADDER = (20, 50, 100, 200, 500)
+ELEMENT_SWEEP_U = (0.1, 0.5, 0.9)
+ELEMENT_TWIN = "host-only (identity-asserted)"  # no device twin of the element cumulative rates
 
 
 def par_fn_case(eff: Any, n_rec: int, sweep: bool = True) -> dict[str, Any]:
@@ -631,6 +653,8 @@ def par_fn_case(eff: Any, n_rec: int, sweep: bool = True) -> dict[str, Any]:
     runner = ref._Reference(eff)
     ks, ms, es, want_s, want_k, classes = [], [], [], [], [], set()
     pairs_sweep: set[tuple[int, int]] = set()
+    sw_eval: dict[str, int] = {}
+    sw_sel: dict[str, int] = {}
     for sid in sorted(it.rows):
         sp = it.species[sid]
         runner.a_cur = sp.a
@@ -640,6 +664,12 @@ def par_fn_case(eff: Any, n_rec: int, sweep: bool = True) -> dict[str, Any]:
                 want_s.append(runner._sigma_ion(rows, float(e)))
                 want_k.append(runner._ion_k0(rows, float(e)))
                 classes.add(node_class(float(e) / sp.a, g))
+                for u in ELEMENT_SWEEP_U:  # the host element-selection function at the same inputs
+                    for el in rows.element_order:
+                        sw_eval[f"{sp.z}-{sp.a}:{el}"] = sw_eval.get(f"{sp.z}-{sp.a}:{el}", 0) + 1
+                    ix = ion_event_host.ion_element_index(runner._ev_ctx, rows, float(e), sp.a, u)
+                    kk = f"{sp.z}-{sp.a}:{rows.element_order[ix]}"
+                    sw_sel[kk] = sw_sel.get(kk, 0) + 1
     n = len(es)
     o_s, o_k = _out(n), _out(n, wp.int32)
     k_a, m_a, e_a = _i32(ks), _i32(ms), _f64(es)
@@ -694,22 +724,36 @@ def par_fn_case(eff: Any, n_rec: int, sweep: bool = True) -> dict[str, Any]:
         d_arr, h_arr = np.asarray(dev.arrays[name].numpy()), np.asarray(harr)
         if d_arr.shape != h_arr.shape or d_arr.tobytes() != np.ascontiguousarray(h_arr).tobytes():
             table_bad.append(name)
-    # coverage facts
+    # coverage facts: pairs are keyed by (Z, A, material NAME), never by the per-case species id
+    mats = list(getattr(getattr(eff, "geometry", None), "materials", ()) or ())
+
+    def mname(m: int) -> str:
+        return str(getattr(mats[m], "name", f"m{m}")) if m < len(mats) else f"m{m}"
+
+    def pkey(sid: int, m: int) -> tuple[int, int, str]:
+        return (it.species[sid].z, it.species[sid].a, mname(m))
+
     rec_classes = {node_class(x[2] / it.species[x[0]].a, g) for x in rec.sigma}
-    pairs_seen = {(x[0], x[1]) for x in rec.sigma}
+    pairs_seen = {pkey(x[0], x[1]) for x in rec.sigma}
+    pairs_sweep_k = {pkey(*q) for q in pairs_sweep}
     z1_transport = {
         "z1_low_clamp" if x[4] / it.species[x[0]].a < z1_g[0]
         else "z1_high_clamp" if x[4] / it.species[x[0]].a > z1_g[-1] else "z1_interior"
         for x in rec.m_step if x[0] in (0, 1, 2) and x[0] in it.species}  # fmt: skip
-    calls_sweep = {"sigma": n, "k0": n, "majorant": n, "m_step": nz}
+    calls_sweep = {"sigma": n, "k0": n, "majorant": n, "m_step": nz, "element_rates": sum(sw_eval.values())}
     if not sweep:
         for name in ("sigma_edges", "k0_edges", "majorant", "z1_clamps"):
             fn.pop(name, None)
-        pairs_sweep, classes, z1_cls, calls_sweep = set(), set(), set(), {}
+        pairs_sweep_k, classes, z1_cls, calls_sweep, sw_eval, sw_sel = set(), set(), set(), {}, {}, {}
+        want_k, s_rg, s_el = [], np.zeros(0), np.zeros(0)
     node_by = {c: {"transport": c in rec_classes, "sweep": c in classes} for c in NODE_CLASSES}
     z1_by = {c: {"transport": c in z1_transport, "sweep": c in z1_cls} for c in Z1_CLASSES}
     # expected = EVERY configured species row of the ion table x EVERY material target-nuclide row
-    pairs_expected = {(s, m) for s in it.rows for m in range(len(it.mat_elements))}
+    pairs_expected = {pkey(s, m) for s in it.rows for m in range(len(it.mat_elements))}
+    el_expected = sorted({f"{it.species[s].z}-{it.species[s].a}:{el}" for s in it.rows
+                          for rows in it.rows[s] for el in rows.element_order})  # fmt: skip
+    es_t = extra["element_stats"]
+    k0_t = [x[3] for x in rec.k0]
     elem_counts: dict[str, int] = {}
     for ev in extra["events"]:
         key = str(ev["d"][1])
@@ -719,14 +763,24 @@ def par_fn_case(eff: Any, n_rec: int, sweep: bool = True) -> dict[str, Any]:
         "table_readback_mismatch": table_bad,
         "calls": {"sigma": len(rec.sigma), "k0": len(rec.k0), "m_step": len(rec.m_step), "stop": len(rec.stop)},
         "majorant_violation": extra["majorant_violation"],
-        "pairs_seen": sorted(pairs_seen), "pairs_reached_by_transport": sorted(pairs_seen),
-        "pairs_reached_by_sweep_report_only": sorted(pairs_sweep),
+        "pairs_expected": sorted(pairs_expected), "pairs_reached_by_transport": sorted(pairs_seen),
+        "pairs_reached_by_sweep": sorted(pairs_sweep_k),
         "pairs_missing_transport": sorted(pairs_expected - pairs_seen), "n_rec": n_rec,
+        "species_names": {f"{sp.z}-{sp.a}": sp.name for sp in it.species.values()},
+        "element_dimension": {
+            "expected": el_expected, "element_rates_twin": ELEMENT_TWIN,
+            "transport": {**es_t, "rejected": {k: v - es_t["accepted"].get(k, 0)
+                                               for k, v in es_t["candidates"].items()},
+                          "thinning_note": "thinning is decided per (species, material) before the element "
+                                           "is drawn; rejects carry no element"},
+            "sweep": {"evaluated": sw_eval, "selected": sw_sel}},  # fmt: skip
         "class_reach": {"node": node_by, "z1": z1_by},
         "calls_sweep": calls_sweep, "sweep": sweep,
         "node_classes": sorted(classes | rec_classes), "z1_classes": sorted(z1_cls),
-        "k0_negative_seen": bool(sweep and any(k < 0 for k in want_k)),
-        "k0_nonnegative_seen": bool(sweep and any(k >= 0 for k in want_k)),
+        "k0_negative_seen": bool(any(k < 0 for k in k0_t)),  # transport-recorded (branch flags)
+        "k0_nonnegative_seen": bool(any(k >= 0 for k in k0_t)),
+        "k0_negative_sweep": bool(sweep and any(k < 0 for k in want_k)),
+        # the (s_rg, s_el) order is decided inline in run_range and not recorded by transport: sweep only
         "majorant_orders_seen": [bool(sweep and np.any(s_rg < s_el)), bool(sweep and np.any(s_rg >= s_el))],
         "event_element_counts": elem_counts, "n_elements": len(it.mat_elements),
         "n_events": len(extra["events"]),
@@ -741,10 +795,20 @@ def par_fn_coverage(cases: list[dict[str, Any]], n_calls_min: int = 10_000) -> d
     if sum(tot.values()) < n_calls_min:
         fails.append(f"total recorded calls {sum(tot.values())} < {n_calls_min}")
     fails += [f"{k}: {v} calls <= 100" for k, v in tot.items() if v <= 100]
+    exp = {tuple(x) for c in cases for x in c["pairs_expected"]}
+    reach_t = {tuple(x) for c in cases for x in c["pairs_reached_by_transport"]}
+    reach_s = {tuple(x) for c in cases for x in c["pairs_reached_by_sweep"]}
+    sp_names = {k: v for c in cases for k, v in c["species_names"].items()}
+    missing = sorted(exp - reach_t - reach_s)
+    if missing:
+        fails.append(f"(species (Z, A), material) pairs in neither transport nor sweep: {missing}")
+    sweep_only = sorted((exp & reach_s) - reach_t)
+    el_exp = {x for c in cases for x in c["element_dimension"]["expected"]}
+    el_t = {k for c in cases for k in c["element_dimension"]["transport"]["evaluated"]}
+    el_s = {k for c in cases for k in c["element_dimension"]["sweep"]["evaluated"]}
+    if el_exp - el_t - el_s:
+        fails.append(f"(species, element) rate inputs in neither transport nor sweep: {sorted(el_exp - el_t - el_s)}")
     for i, c in enumerate(cases):
-        if c["pairs_missing_transport"]:
-            fails.append(f"case {i}: (species, nuclide) rows never called by transport "
-                         f"{c['pairs_missing_transport']}")  # fmt: skip
         if not c["host_event_functions_shared"]:
             fails.append(f"case {i}: ion_event_outcome is not one function object on both backends")
         if c["majorant_violation"]:
@@ -771,11 +835,18 @@ def par_fn_coverage(cases: list[dict[str, Any]], n_calls_min: int = 10_000) -> d
             elif not t and not sw:
                 fails.append(f"{kind} class never covered: {x}")
     if not any(c["k0_negative_seen"] for c in cases) or not any(c["k0_nonnegative_seen"] for c in cases):
-        fails.append("majorant: k0 < 0 and k0 >= 0 branches not both covered")
+        fails.append("majorant: k0 < 0 and k0 >= 0 branches not both reached by transport")
     if not any(c["majorant_orders_seen"][0] for c in cases) or not any(c["majorant_orders_seen"][1] for c in cases):
         fails.append("majorant: both (s_rg, s_el) orders not covered")
     tot["sweep"] = sum(sum(c.get("calls_sweep", {}).values()) for c in cases)  # reported, separate key
-    return {"calls_total": tot, "node_classes": sorted(classes), "z1_classes": sorted(z1), "failures": fails, "pass": not fails}
+    gaps = [f for f in fails if "not reached by transport" in f or "never covered" in f]
+    gaps += [f"pair not reached by transport: {x}" for x in sorted(exp - reach_t)]
+    return {"calls_total": tot, "node_classes": sorted(classes), "z1_classes": sorted(z1),
+            "pairs_expected": sorted(exp), "pairs_reached_by_transport": sorted(reach_t),
+            "pairs_sweep_only": [{"z": z, "a": a_, "material": mt, "name": sp_names.get(f"{z}-{a_}", "")}
+                                 for z, a_, mt in sweep_only],
+            "elements_sweep_only": sorted(el_exp - el_t), "transport_gaps": gaps,
+            "failures": fails, "pass": not fails}  # fmt: skip
 
 
 def par_fn_ladder(make: dict[str, Any], ladder: tuple[int, ...] | None = None) -> dict[str, Any]:
@@ -789,9 +860,9 @@ def par_fn_ladder(make: dict[str, Any], ladder: tuple[int, ...] | None = None) -
     for n_rec in ladder:
         recs = {c: par_fn_case(mk(n_rec), n_rec) for c, mk in make.items()}
         cov = par_fn_coverage(list(recs.values()))
-        transport_fails = [f for f in cov["failures"] if "by transport" in f or "not reached" in f
-                           or "never covered" in f]  # fmt: skip
-        steps.append({"n_rec": n_rec, "transport_coverage_failures": transport_fails})
+        transport_fails = cov["transport_gaps"]
+        steps.append({"n_rec": n_rec, "transport_coverage_failures": transport_fails,
+                      "pairs_unreached_by_transport": len(cov["pairs_expected"]) - len(cov["pairs_reached_by_transport"])})  # fmt: skip
         if not transport_fails:
             break
     return {"n_rec": steps[-1]["n_rec"], "n_rec_ladder": steps, "cases": recs, "coverage": cov,

@@ -556,6 +556,15 @@ def test_summary_and_sources() -> None:
         and "2.000 h" in a
         and "STOP" not in a
     )
+    recs["par-fn-attempt-1.json"] = {
+        "coverage": {"pairs_sweep_only": [{"z": 3, "a": 7, "material": "w", "name": "lithium7"}],
+                     "elements_sweep_only": ["3-7:O"]},
+        "n_rec_ladder": [{"n_rec": 20}, {"n_rec": 50}],
+    }  # fmt: skip
+    lim = B.render_summary(recs, led)
+    assert "## Limitations" in lim and "lithium7" in lim and "3-7:O" in lim and "[20, 50]" in lim
+    assert "## Limitations" not in a
+    del recs["par-fn-attempt-1.json"]
     recs["x-attempt-1.json"] = {"wall_s": 6.0 * 3600.0}
     assert "STOP: the 6 h" in B.render_summary(recs, led)
     for name in ("v3009_b1.py", "v3009_b1_parity.py"):

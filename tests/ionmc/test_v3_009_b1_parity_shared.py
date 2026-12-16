@@ -92,56 +92,59 @@ def test_cons2_and_cons5_helpers() -> None:
     assert not z["pass"] and set(z["z"]) == {"x"}
 
 
-def test_par_fn_pairs_by_transport_and_ladder(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Pair coverage is by TRANSPORT-recorded calls (the sweep never supplies pairs); the ladder
-    escalates N_rec and records it; classes record transport / sweep reach."""
+def _pair_fails(cov: dict[str, Any]) -> list[str]:
+    return [f for f in cov["failures"] if "neither transport nor sweep" in f]
+
+
+def test_par_fn_pairs_keyed_by_za_with_sweep_union(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Clarification 2: pairs keyed by (Z, A, material); covered = transport + sweep; sweep-only
+    pairs listed with species names; a pair in neither fails; the union runs over the cases; the
+    (species, element) dimension is recorded with counts; the ladder records itself."""
     with pytest.MonkeyPatch.context() as mp:
         eff = c250(mp, n=8, n_batches=4)
         it = eff.ion_nuclear
-        expected = {(s, m) for s in it.rows for m in range(len(it.mat_elements))}
+        z_a = {(sp.z, sp.a) for s_, sp in it.species.items() if s_ in it.rows}
         base = P.par_fn_case(eff, 8)
-        reached = set(map(tuple, base["pairs_reached_by_transport"]))
-        assert set(map(tuple, base["pairs_missing_transport"])) == expected - reached
-        assert len(base["pairs_missing_transport"]) == 15  # no escalation: the missing pairs FAIL
-        assert set(map(tuple, base["pairs_reached_by_sweep_report_only"])) == expected
-        assert base["calls_sweep"]["sigma"] > 0
+        assert {tuple(x[:2]) for x in base["pairs_expected"]} == z_a
+        assert all(isinstance(x[2], str) for x in base["pairs_expected"])
+        reached = {tuple(x) for x in base["pairs_reached_by_transport"]}
+        assert reached < {tuple(x) for x in base["pairs_expected"]}
+        # sweep covers the rest: no pair failure, the sweep-only species are listed with names
         cov = P.par_fn_coverage([base])
-        assert not cov["pass"] and any("never called by transport" in f for f in cov["failures"])
+        assert not _pair_fails(cov) and len(cov["pairs_sweep_only"]) == len(
+            base["pairs_expected"]
+        ) - len(reached)
+        assert all(x["name"] for x in cov["pairs_sweep_only"])
+        assert cov[
+            "transport_gaps"
+        ]  # but transport did not reach them: the ladder keeps escalating
         assert cov["calls_total"]["sweep"] > 0
-        cr = base["class_reach"]
-        assert cr["node"]["below_floor"]["sweep"] and not cr["node"]["below_floor"]["transport"]
-        # classes transport can reach must be reached by transport: sweep-only 'interior' fails
-        fake = {
-            **base,
-            "pairs_missing_transport": [],
-            "class_reach": {
-                "node": {c: {"transport": False, "sweep": True} for c in P.NODE_CLASSES},
-                "z1": cr["z1"],
-            },
-        }
-        assert any("class interior not reached by transport" in f
-                   for f in P.par_fn_coverage([fake])["failures"])  # fmt: skip
-        # dropping one transport-recorded species names its pair
-        drop = sorted({p[0] for p in base["pairs_reached_by_transport"]})[0]
-        orig = P.record_calls
-
-        def filtered(e: Any, n: int) -> Any:
-            rec, extra = orig(e, n)
-            rec.sigma = [x for x in rec.sigma if x[0] != drop]
-            return rec, extra
-
-        mp.setattr(P, "record_calls", filtered)
-        cut = P.par_fn_case(eff, 8)
-        mp.setattr(P, "record_calls", orig)
-        assert (drop, 0) in [tuple(p) for p in cut["pairs_missing_transport"]]
-        assert any(f"({drop}, 0)" in f for f in P.par_fn_coverage([cut])["failures"])
-        # the ladder, patched to (8, 16) on the synthetic world
+        # element dimension: counts recorded; no device twin
+        ed = base["element_dimension"]
+        assert ed["element_rates_twin"] == "host-only (identity-asserted)"
+        assert (
+            ed["transport"]["evaluated"]
+            and ed["transport"]["selected"]
+            and ed["sweep"]["evaluated"]
+        )
+        assert sum(ed["transport"]["accepted"].values()) == base["n_events"]
+        assert sum(ed["transport"]["candidates"].values()) >= base["n_events"]
+        assert set(ed["transport"]["rejected"]) == set(ed["transport"]["candidates"])
+        # a pair in neither transport nor sweep fails, named by (Z, A, material)
+        nosweep = P.par_fn_case(eff, 8, sweep=False)
+        miss = _pair_fails(P.par_fn_coverage([nosweep]))
+        assert miss and str(sorted(set(map(tuple, base["pairs_expected"])) - reached)[0]) in miss[0]
+        # union over two synthetic cases (two seeds)
+        eff2 = c250(mp, n=8, n_batches=4, seed=12)
+        other = P.par_fn_case(eff2, 8, sweep=False)
+        both = P.par_fn_coverage([nosweep, other])
+        un = {tuple(x) for x in nosweep["pairs_reached_by_transport"]} | {
+            tuple(x) for x in other["pairs_reached_by_transport"]}  # fmt: skip
+        assert {tuple(x) for x in both["pairs_reached_by_transport"]} == un
+        # the ladder, patched to (8, 16): escalation recorded, no PASS asserted
         mp.setattr(P, "PAR_FN_LADDER", (8, 16))
         out = P.par_fn_ladder({"c250": lambda n: c250(mp, n=n, n_batches=4)})
-        assert [x["n_rec"] for x in out["n_rec_ladder"]] in ([8], [8, 16]) and out["n_rec"] in (
-            8,
-            16,
-        )
         assert set(out) >= {"n_rec", "n_rec_ladder", "cases", "coverage", "pass"}
-        assert out["n_rec_ladder"][0]["transport_coverage_failures"]  # level 8 is not enough
-        assert len(out["n_rec_ladder"]) == 2
+        assert [x["n_rec"] for x in out["n_rec_ladder"]] in ([8], [8, 16])
+        assert out["n_rec_ladder"][0]["pairs_unreached_by_transport"] > 0
+        assert "pairs_sweep_only" in out["coverage"]
