@@ -17,7 +17,6 @@ import dataclasses
 import hashlib
 import importlib.util
 import json
-import re
 import math
 import os
 import statistics
@@ -741,15 +740,46 @@ def planned_record_names(row: int, attempt: int) -> list[str]:
     raise SystemExit(f"refused: row {row} is not a B1 row")
 
 
-_NAN_TOKEN = re.compile(r"(?<=[\[,:\s])NaN(?=[\],\s])")
+def _nan_to_null(data: bytes) -> bytes:
+    """``data`` with every bare ``NaN`` value token outside JSON strings replaced by ``null`` and no
+    other byte changed (no newline normalisation; string contents, ``Infinity`` tokens and every other
+    byte are left as they are)."""
+    out = bytearray()
+    i, n, in_str = 0, len(data), False
+    while i < n:
+        c = data[i : i + 1]
+        if in_str:
+            out += c
+            if c == b"\\" and i + 1 < n:  # escaped character: copy it verbatim
+                out += data[i + 1 : i + 2]
+                i += 1
+            elif c == b'"':
+                in_str = False
+            i += 1
+            continue
+        if c == b'"':
+            in_str = True
+            out += c
+            i += 1
+            continue
+        if data[i : i + 3] == b"NaN":
+            prev = bytes(out).rstrip(b" \t\r\n")[-1:]
+            nxt = data[i + 3 : i + 4]
+            if prev in (b"[", b",", b":") and (nxt == b"" or nxt in (b"]", b",", b"}", b" ", b"\t", b"\r", b"\n")):
+                out += b"null"
+                i += 3
+                continue
+        out += c
+        i += 1
+    return bytes(out)
 
 
 def _canonical_bytes(dest: Path) -> bytes:
-    """The bytes of a committed record with every bare ``NaN`` value token (the legacy records written
-    before the strict writer; bound evidence bytes, never rewritten) replaced by ``null`` and nothing
-    else changed: formatting, key order, ``Infinity`` tokens or any other byte difference still make
-    the committed file differ from its null-writing reconstruction."""
-    return _NAN_TOKEN.sub("null", dest.read_text()).encode()
+    """The committed bytes with every bare ``NaN`` value token (the legacy records written before the
+    strict writer; bound evidence bytes, never rewritten) replaced by ``null`` and nothing else changed:
+    formatting, line endings, key order, ``Infinity`` tokens, string contents or any other byte
+    difference still make the committed file differ from its null-writing reconstruction."""
+    return _nan_to_null(dest.read_bytes())
 
 
 def canonical_argv(argv: list[str]) -> tuple[str, ...]:

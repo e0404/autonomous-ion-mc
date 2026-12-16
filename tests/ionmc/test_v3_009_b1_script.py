@@ -1119,25 +1119,31 @@ def test_executed_argv_accepts_option_order_and_refuses_changes(tmp_path: Path) 
         B.canonical_argv([*planned, "--dangling"])
 
 
-# -- 12. fix round 15: the legacy comparison accepts the NaN -> null lexical change only -----------
+# -- 12. fix rounds 15/16: the legacy comparison accepts the NaN -> null value-token change only ---
 def test_canonical_bytes_is_nan_to_null_only(tmp_path: Path) -> None:
-    rec = {"a": [1.0, None, 2.0], "b": {"c": None}, "z": "NaN-literal in a string"}
+    esc = "x" + chr(92) + chr(34) + "NaN y"  # a string with an escaped quote before NaN
+    rec = {"a": [1.0, None, 2.0], "b": {"c": None}, "z": "value is null here", "q": esc}
     strict = B.dumps(rec)
-    legacy = strict.replace(" null", " NaN").replace("[1.0, NaN", "[1.0, NaN")  # value tokens only
-    assert "NaN" in legacy and legacy != strict
+    legacy = strict.replace(" null,", " NaN,").replace(" null\n", " NaN\n")  # value tokens only
+    assert legacy.count("NaN") == 3 and legacy != strict
     f = tmp_path / "legacy.json"
-    f.write_text(legacy)
+    f.write_bytes(legacy.encode())
     assert B._canonical_bytes(f) == strict.encode()  # the only accepted difference
-    f.write_text(strict)
+    f.write_bytes(strict.encode())
     assert B._canonical_bytes(f) == strict.encode()
     for altered in (
         legacy.replace("NaN", "Infinity", 1),  # another non-finite token
         legacy.replace("NaN", "-Infinity", 1),
         strict.replace("\n", "", 1),  # formatting
+        strict.replace("\n", "\r\n"),  # line endings are bytes too
         strict.replace("1.0", "1.00", 1),  # a numeric spelling
-        B.dumps({"b": {"c": None}, "a": [1.0, None, 2.0], "z": "NaN-literal in a string"})[::-1],
+        strict.replace("value is null here", "value is NaN here"),  # inside a string: untouched
+        strict.replace("NaN y", "null y"),  # after an escaped quote, inside the string: untouched
+        B.dumps({"b": {"c": None}, "a": [1.0, None, 2.0]}),
     ):
-        f.write_text(altered)
-        assert B._canonical_bytes(f) != strict.encode()
-    # the string literal containing "NaN" is untouched
-    assert b'"NaN-literal in a string"' in B._canonical_bytes(f) or altered == strict[::-1]
+        f.write_bytes(altered.encode())
+        assert B._canonical_bytes(f) != strict.encode(), altered
+    assert B._nan_to_null(b'{"s": "a NaN b", "v": NaN, "w": [NaN,NaN], "t": "NaN"}') == (
+        b'{"s": "a NaN b", "v": null, "w": [null,null], "t": "NaN"}'
+    )
+    assert B._nan_to_null(b"xNaN NaNx [NaN]") == b"xNaN NaNx [null]"  # value positions only
