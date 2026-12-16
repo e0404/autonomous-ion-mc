@@ -194,6 +194,7 @@ def _anchored_dir(
     inp = "benchmarks/transport/perf_propose.py"
     rec = _rec("J3", code_sha=head, cumulative_hours_in=0.0, j0_path=None, attempt=attempt,
                inputs=[{"path": inp, "sha256": _git_sha256(head, inp)}])  # fmt: skip
+    rec.update(host_runs_total=0, host_run_ids_seen=[])
     rec.update(kw)
     psha = hashlib.sha256(pc.dumps(rec).encode()).hexdigest()
     # the published outputs are not reachable here: the retained manifest map is the seal
@@ -204,7 +205,7 @@ def _anchored_dir(
     manifest = pc.manifest_digest(pm)
     kp = at.keypair_from_seed(bytes(range(32)))
     hr = at.sign_record({"task_id": "V3-009", "sha": head, "sha_after": head, "run_id": "RUN-p1",
-                         "argv": pc.expected_argv("J3", attempt, 0.0, None), "exit_code": 0, "succeeded": True,
+                         "argv": pc.expected_argv("J3", attempt, 0.0, None, 0), "exit_code": 0, "succeeded": True,
                          "timed_out": False, "dirty_before": False, "dirty_after": False,
                          "committed_state_unchanged": True, "duration_seconds": 60.0,
                          "output_manifest_sha256": manifest}, kp, "host-runner")  # fmt: skip
@@ -235,7 +236,12 @@ def _write_summary(d: Path) -> None:
              "record_sha256": hashlib.sha256(f.read_bytes()).hexdigest()})  # fmt: skip
     (d / "summary.json").write_text(
         json.dumps(
-            {"schema": "ionmc-perf-calib-summary-1", "jobs": jobs, "failed_attempts": failed}
+            {
+                "schema": "ionmc-perf-calib-summary-1",
+                "jobs": jobs,
+                "failed_attempts": failed,
+                "host_runs_total_final": len(list((d.parent / "hosts").glob("*.json"))),
+            }
         )
     )
 
@@ -399,12 +405,12 @@ def _failed_attempt_1(d: Path, hosts: Path, monkeypatch: Any) -> None:
     kp = at.keypair_from_seed(bytes(range(32)))
     head = _head()
     hr = at.sign_record({"task_id": "V3-009", "sha": head, "run_id": "RUN-p0", "stderr": "boom",
-                         "argv": pc.expected_argv("J3", 1, 0.0, None), "exit_code": 1, "succeeded": False,
+                         "argv": pc.expected_argv("J3", 1, 0.0, None, 0), "exit_code": 1, "succeeded": False,
                          "timed_out": False, "dirty_before": False, "duration_seconds": 30.0}, kp, "host-runner")  # fmt: skip
     (hosts / "RUN-p0.json").write_text(json.dumps(hr))
     rec = {"schema": _mod().FAILED_RECORD_SCHEMA, "job": "J3", "attempt": 1, "status": "FAILED", "dirty": False,
            "smoke": False, "code_sha": head, "src_ionmc_tree": TREE, "scripts_tree_sha256": "f" * 64,
-           "cumulative_hours_in": 0.0, "j0_path": None, "run_id": "RUN-p0",
+           "cumulative_hours_in": 0.0, "host_runs_total": 0, "j0_path": None, "run_id": "RUN-p0",
            "host_record_sha256": hashlib.sha256((hosts / "RUN-p0.json").read_bytes()).hexdigest(),
            "signed_duration_seconds": 30.0, "exit_code": 1, "timed_out": False, "succeeded": False,
            "stderr_tail": "boom"}  # fmt: skip
@@ -439,3 +445,19 @@ def test_propose_failed_attempt_supersedes_and_is_never_a_target_input(
     assert rc != 0 and any(
         "signed_duration_seconds" in r for r in json.loads(out.read_text())["refused"]
     )
+
+
+def test_propose_cli_refuses_summary_with_stale_host_runs_total_final(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    """REVIEW-467ac7ec F1: summary.host_runs_total_final must equal the materialized V3-009 records seen."""
+    d, hosts = _anchored_dir(tmp_path / "a", monkeypatch)
+    (hosts / "RUN-other.json").write_text(json.dumps({"task_id": "V3-009", "run_id": "RUN-other"}))
+    rc, out, md = _cli(d, hosts, tmp_path / "a")
+    refused = json.loads(out.read_text())["refused"]
+    assert rc != 0 and not md.exists() and any("host_runs_total_final" in r for r in refused), (
+        refused
+    )
+    (hosts / "RUN-other.json").unlink()
+    rc, out, md = _cli(d, hosts, tmp_path / "b")
+    assert rc == 0, json.loads(out.read_text()).get("refused")

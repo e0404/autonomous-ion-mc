@@ -10,6 +10,22 @@ words are RECORDED, NOT_RUNNABLE or FAILED. The frozen matrix is the module-leve
 the runnable rule (4) is the pure function ``runnable``. Nothing here changes ``src/ionmc``. Module level
 imports nothing from ionmc, numpy or ``validation/`` (heavy imports are inside functions).
 
+Host-run inventory (REVIEW-467ac7ec F1). The authoritative host-run archive is readable only by the
+orchestrator (``list_host_run_records``), never by these scripts, so its completeness is carried in the signed
+argv: ``run`` takes the required canonical option ``--host-runs-total N`` (after ``--cumulative-hours``, before
+``--j0``), N = the number of V3-009 host runs in the authoritative archive immediately before the job starts.
+Before EACH job, ``bind``, ``bind-failed`` and ``summarize`` the orchestrator must (1) list the V3-009 host runs
+with ``list_host_run_records``, (2) materialize ALL of them into ``.ionmc-cache/host-run-records/<run_id>.json``,
+and (3) for a job, pass N = that authoritative count (so the J0 record of the first job states the pre-existing
+count, not zero). The run preflight refuses unless the materialized V3-009 records number exactly N (fewer:
+"archive not fully materialized"; more: "inventory stale") and every calibration run among them is bound; the
+record stores ``host_runs_total`` and the sorted ``host_run_ids_seen``. ``bind``/``bind-failed`` refuse unless
+the bound run is not among the ids its job saw and at least N + 1 records (this run included) are materialized;
+``summarize`` refuses non-monotone ``host_runs_total`` in start order (start order = increasing derived
+cumulative hours: every earlier run is bound before the next starts) and any materialized calibration run
+neither seen nor bound, and stores ``host_runs_total_final``; the proposer refuses a summary whose
+``host_runs_total_final`` differs from the records it sees materialized.
+
 Not a clinical claim.
 """
 
@@ -271,12 +287,17 @@ def record_name(job: str, attempt: int) -> str:
     return f"{job}-attempt-{attempt}.json"
 
 
-def expected_argv(job: str, attempt: int, cumulative_hours: float, j0_path: str | None) -> list[str]:
+def expected_argv(job: str, attempt: int, cumulative_hours: float, j0_path: str | None,
+                  host_runs_total: int) -> list[str]:  # fmt: skip
     """The exact canonical host invocation (interpreter, script, subcommand and options, in this order). The
-    signed host-run record must carry exactly this list (``bind``/``summarize`` compare it with ``==``)."""
+    signed host-run record must carry exactly this list (``bind``/``summarize`` compare it with ``==``).
+    ``host_runs_total`` = the authoritative V3-009 host-run count before the job (REVIEW-467ac7ec F1)."""
+    if not (isinstance(host_runs_total, int) and not isinstance(host_runs_total, bool) and host_runs_total >= 0):
+        raise ValueError(f"host_runs_total must be a non-negative int, got {host_runs_total!r}")
     script = BENCH_J1_REL if job == "J1" else "benchmarks/transport/perf_calibration.py"
     a = ["python", script, "run", "--job", job, "--attempt", str(attempt),
-         "--out", DEFAULT_OUT_REL, "--cumulative-hours", f"{cumulative_hours:.2f}"]  # fmt: skip
+         "--out", DEFAULT_OUT_REL, "--cumulative-hours", f"{cumulative_hours:.2f}",
+         "--host-runs-total", str(host_runs_total)]  # fmt: skip
     if job in ("J2", "J6", "J9"):
         if j0_path is None:
             raise ValueError(f"{job} needs the J0 record path")
@@ -1058,7 +1079,8 @@ def base_record(job: str, attempt: int, args: argparse.Namespace, D: Any, sha: s
             "inputs": inputs, "cumulative_hours_in": args.cumulative_hours, "budget_hours": args.budget_hours,
             "cumulative_hours_supplied": args.cumulative_hours,
             "cumulative_hours_derived": getattr(args, "cumulative_hours_derived", None),
-            "footer": FOOTER}  # fmt: skip
+            "host_runs_total": getattr(args, "host_runs_total", None),
+            "host_run_ids_seen": getattr(args, "host_run_ids_seen", None), "footer": FOOTER}  # fmt: skip
 
 
 def j0_derive(driver: Any, cache: str, workroot: Path, table_id: str | None) -> dict[str, Any]:
@@ -1407,7 +1429,8 @@ def check_cumulative(supplied: float, records_dir: Path, host_records: Path | No
 def canonical_argv_of(rec: dict[str, Any]) -> list[str]:
     """The canonical invocation a job record implies (job, attempt, cumulative hours in, J0 path)."""
     try:
-        return expected_argv(str(rec["job"]), int(rec["attempt"]), float(rec["cumulative_hours_in"]), rec.get("j0_path"))
+        return expected_argv(str(rec["job"]), int(rec["attempt"]), float(rec["cumulative_hours_in"]), rec.get("j0_path"),
+                             rec["host_runs_total"])  # fmt: skip
     except (KeyError, TypeError, ValueError) as exc:
         raise SystemExit(f"refused: record {rec.get('job')}/{rec.get('attempt')} has no canonical argv: {exc}") from exc
 
@@ -1574,37 +1597,95 @@ def _bound_run_ids(records_dir: Path) -> set[str]:
     return out
 
 
+def _is_calibration_argv(argv: Any) -> bool:
+    """An argv that runs a calibration script of this step (``run`` of ``CAL_SCRIPT_RELS``)."""
+    return isinstance(argv, list) and "run" in argv and any(isinstance(a, str) and a.endswith(CAL_SCRIPT_RELS)
+                                                            for a in argv)  # fmt: skip
+
+
+def host_inventory(host_records: Path | None = None) -> dict[str, dict[str, Any]]:
+    """The materialized signed host-run records of this task keyed by distinct run id (``run_id`` field, else the
+    file stem); an unreadable record refuses (it cannot be counted). REVIEW-467ac7ec F1."""
+    hosts = host_records or HOST_RECORDS
+    out: dict[str, dict[str, Any]] = {}
+    for f in sorted(hosts.glob("*.json")) if hosts.is_dir() else []:
+        try:
+            hr = json.loads(f.read_text())
+        except (OSError, ValueError) as exc:
+            raise SystemExit(f"refused: materialized host-run record {f.name} is unreadable: {exc}") from exc
+        if not isinstance(hr, dict) or str(hr.get("task_id", "")).strip().upper() != TASK_ID:
+            continue
+        out[hr["run_id"] if isinstance(hr.get("run_id"), str) else f.stem] = hr
+    return out
+
+
+def argv_host_runs_total(argv: Any) -> int | None:
+    """The ``--host-runs-total`` value of a signed argv (None when absent or not a decimal integer)."""
+    if not isinstance(argv, list) or "--host-runs-total" not in argv:
+        return None
+    i = argv.index("--host-runs-total")
+    v = argv[i + 1] if i + 1 < len(argv) else None
+    return int(v) if isinstance(v, str) and re.fullmatch(r"0|[1-9][0-9]*", v) else None
+
+
+def check_inventory_exact(host_runs_total: Any, host_records: Path | None = None) -> list[str]:
+    """Run preflight: the materialized V3-009 records number exactly ``--host-runs-total``; returns their sorted
+    run ids (the record's ``host_run_ids_seen``)."""
+    if not (isinstance(host_runs_total, int) and not isinstance(host_runs_total, bool) and host_runs_total >= 0):
+        raise SystemExit(f"refused: --host-runs-total {host_runs_total!r} is required (the authoritative V3-009 "
+                         "host-run count from list_host_run_records)")  # fmt: skip
+    ids = sorted(host_inventory(host_records))
+    if len(ids) < host_runs_total:
+        raise SystemExit(f"refused: archive not fully materialized: {len(ids)} V3-009 host-run records "
+                         f"materialized, --host-runs-total {host_runs_total} (materialize all of them first)")  # fmt: skip
+    if len(ids) > host_runs_total:
+        raise SystemExit(f"refused: inventory stale: {len(ids)} V3-009 host-run records materialized, "
+                         f"--host-runs-total {host_runs_total} (re-list the authoritative archive)")  # fmt: skip
+    return ids
+
+
+def check_bind_inventory(run_id: str, host_runs_total: Any, seen: Any, host_records: Path | None = None) -> None:
+    """``bind``/``bind-failed``: the run being bound is not among the ids its job saw (``seen``; None for a failed
+    attempt, which publishes nothing), ``seen`` (when given) is the sorted list of ``host_runs_total`` distinct
+    materialized ids, and at least N + 1 records, this run included, are materialized now."""
+    if not (isinstance(host_runs_total, int) and not isinstance(host_runs_total, bool) and host_runs_total >= 0):
+        raise SystemExit(f"refused: the run of {run_id} states no host_runs_total ({host_runs_total!r})")
+    inv = host_inventory(host_records)
+    if seen is not None:
+        if not (isinstance(seen, list) and all(isinstance(x, str) for x in seen) and seen == sorted(set(seen))
+                and len(seen) == host_runs_total):  # fmt: skip
+            raise SystemExit(f"refused: host_run_ids_seen of {run_id} is not {host_runs_total} sorted distinct ids")
+        if run_id in seen:
+            raise SystemExit(f"refused: run {run_id} is among the host runs its own job saw before it started")
+        if not set(seen) <= set(inv):
+            raise SystemExit(f"refused: archive not fully materialized: ids seen by {run_id} are missing: "
+                             f"{sorted(set(seen) - set(inv))}")  # fmt: skip
+    if run_id not in inv or len(inv) < host_runs_total + 1:
+        raise SystemExit(f"refused: archive not fully materialized: {len(inv)} V3-009 host-run records at bind time, "
+                         f"need >= {host_runs_total + 1} with {run_id} present")  # fmt: skip
+
+
 def unbound_calibration_runs(host_records: Path | None = None, records_dir: Path | None = None) -> list[str]:
     """Run ids of the materialized signed host-run records of this task whose argv runs a calibration script of
     this step (``run`` of ``CAL_SCRIPT_RELS``) but that are bound neither as success nor as failure in
     ``records_dir``: signed time the 8.0 h ceiling would not count (A-10 (6), clarification 2 (3))."""
-    hosts = host_records or HOST_RECORDS
     bound = _bound_run_ids(records_dir or RESULTS)
-    out = []
-    for f in sorted(hosts.glob("*.json")) if hosts.is_dir() else []:
-        try:
-            hr = json.loads(f.read_text())
-        except (OSError, ValueError):
-            out.append(f"{f.stem} (unreadable)")
-            continue
-        argv = hr.get("argv") if isinstance(hr, dict) else None
-        if not (isinstance(argv, list) and str(hr.get("task_id", "")).strip().upper() == TASK_ID and "run" in argv
-                and any(isinstance(a, str) and a.endswith(CAL_SCRIPT_RELS) for a in argv)):  # fmt: skip
-            continue
-        rid = hr.get("run_id") if isinstance(hr.get("run_id"), str) else f.stem
-        if rid not in bound:
-            out.append(rid)
-    return out
+    return [rid for rid, hr in host_inventory(host_records).items()
+            if _is_calibration_argv(hr.get("argv")) and rid not in bound]  # fmt: skip
 
 
 def host_preflight(job: str, attempt: int, records_dir: Path, host_records: Path | None = None,
-                   trust: dict[str, Any] | None = None) -> None:
-    """Before a host calibration job starts: the attempt rule and no unaccounted signed calibration time."""
+                   trust: dict[str, Any] | None = None, *, host_runs_total: Any) -> list[str]:
+    """Before a host calibration job starts: exactly ``host_runs_total`` V3-009 records materialized
+    (REVIEW-467ac7ec F1), the attempt rule, and no unaccounted signed calibration time. Returns the sorted run ids
+    seen (the record's ``host_run_ids_seen``)."""
+    seen = check_inventory_exact(host_runs_total, host_records)
     check_attempt(job, attempt, records_dir, host_records, trust)
     bad = unbound_calibration_runs(host_records, records_dir)
     if bad:
         raise SystemExit(f"refused: signed calibration host runs bound neither as success nor as failure: {bad} "
                          "(`bind` or `bind-failed` them first; A-10 (6))")  # fmt: skip
+    return seen
 
 
 def bind_failed(job: str, attempt: int, run_id: str, results: Path | None = None, host_records: Path | None = None,
@@ -1612,7 +1693,9 @@ def bind_failed(job: str, attempt: int, run_id: str, results: Path | None = None
     """Bind the signed host-run record of a FAILED attempt into the tracked ``<job>-attempt-<n>.failed.json`` (status
     FAILED, run id, host record digest, signed duration, exit code / timed out / succeeded, stderr tail; no metrics)
     and mark the attempt's planned seeds consumed. The run's SHA must be HEAD (the measurement commit) and its argv
-    exactly the canonical invocation at the derived cumulative hours (the bound J0 record for J2/J6/J9)."""
+    exactly the canonical invocation at the derived cumulative hours and its signed ``--host-runs-total`` N (the
+    bound J0 record for J2/J6/J9), with at least N + 1 records materialized. J0 draws no seeds: its failed
+    binding needs no ledger entry and states ``seeds: []``, ``seedless: true`` (REVIEW-467ac7ec F2)."""
     results = results or RESULTS
     host_records = host_records or HOST_RECORDS
     if not RUN_ID_RE.fullmatch(run_id):
@@ -1636,19 +1719,27 @@ def bind_failed(job: str, attempt: int, run_id: str, results: Path | None = None
     j0s: list[str | None] = [None]
     if job in ("J2", "J6", "J9"):
         j0s = [f"{RESULTS_REL}/J0-attempt-{n}.json" for n in (1, 2) if (results / f"J0-attempt-{n}.json").is_file()]
-    argvs = [expected_argv(job, attempt, derived, j0) for j0 in j0s]
+    n_total = argv_host_runs_total(hr.get("argv"))
+    if n_total is None:
+        raise SystemExit(f"refused: host run {run_id} argv carries no canonical --host-runs-total")
+    argvs = [expected_argv(job, attempt, derived, j0, n_total) for j0 in j0s]
     dur = check_failed_host_record(hr, run_id, head, argvs, trust)
+    check_bind_inventory(run_id, n_total, None, host_records)
     j0 = j0s[argvs.index(hr["argv"])]
     if j0 is not None:
         load_bound_j0(j0, results, host_records, trust)
     tree = measurement_tree(head)
     check_prior_trees(results, tree)
     hits = [e for e in ledger["entries"] if e["job"] == job and e["attempt"] == attempt]
-    if not hits or any(e["status"] != "planned" for e in hits):
+    seedless = job == "J0"  # J0 draws no seed (A-10 (3)): no ledger entry exists or is required
+    if seedless and hits:
+        raise SystemExit(f"refused: the seed ledger lists seeds for {job}, which draws none")
+    if not seedless and (not hits or any(e["status"] != "planned" for e in hits)):
         raise SystemExit(f"refused: the planned seeds of {job} attempt {attempt} are absent or already consumed")
     out = {"schema": FAILED_SCHEMA, "step": STEP, "job": job, "attempt": attempt, "status": "FAILED", "smoke": False,
            "dirty": False, "code_sha": head, **tree, "cumulative_hours_in": float(f"{derived:.2f}"),
-           "cumulative_hours_derived": derived, "j0_path": j0, "run_id": run_id,
+           "cumulative_hours_derived": derived, "host_runs_total": n_total, "j0_path": j0, "run_id": run_id,
+           "seeds": [{k: e[k] for k in ("p", "r", "attempt", "seed")} for e in hits], "seedless": seedless,
            "host_record_sha256": sha256_file(hr_file), "signed_duration_seconds": dur,
            "exit_code": hr.get("exit_code"), "timed_out": hr.get("timed_out"), "succeeded": hr.get("succeeded"),
            "stderr_tail": _stderr_tail(hr), "label": "FAILED attempt; signed time counted; no metrics; never a target "
@@ -1709,6 +1800,7 @@ def bind(job: str, attempt: int, run_id: str, results: Path | None = None, host_
         raise SystemExit(f"refused: the signed host-run record of {run_id} is not materialized at {hr_file}")
     hr = json.loads(hr_file.read_text())
     dur = check_host_record(hr, run_id, rec["code_sha"], canonical_argv_of(rec), trust, digest)
+    check_bind_inventory(run_id, rec.get("host_runs_total"), rec.get("host_run_ids_seen"), host_records)
     derived = check_cumulative(rec.get("cumulative_hours_in"), results, host_records, trust)
     rd = rec.get("cumulative_hours_derived")
     if not (isinstance(rd, int | float) and not isinstance(rd, bool) and abs(rd - derived) <= 1e-9):
@@ -1764,11 +1856,15 @@ def summarize(records: Path, host_records: Path | None = None, trust: dict[str, 
     """A-10 clarification 2 (3): the step summary from the tracked BOUND records only. Each record is re-verified
     against its materialized signed host-run record; only the signed ``duration_seconds`` enter the cumulative
     hours; refuses an unbound record, a run id bound twice, and any job record of the step (generated dir or
-    published host outputs under ``generated``) that has no tracked binding."""
+    published host outputs under ``generated``) that has no tracked binding. REVIEW-467ac7ec F1: the bound
+    records' ``host_runs_total`` are non-decreasing in start order (increasing derived cumulative hours) and every
+    materialized calibration run is seen by a bound job or bound itself; stores ``host_runs_total_final``."""
     trust = trust if trust is not None else pinned_trust()
     jobs, nr, cum = [], [], 0.0
     failed: list[dict[str, Any]] = []
     rids: dict[str, str] = {}
+    order: list[tuple[float, int, str]] = []  # (cumulative_hours_derived, host_runs_total, file) per bound record
+    seen_ids: set[str] = set()
     for f in sorted(records.glob("J*.json")):
         if f.name.endswith((".partial.json", ".validate-only.json")):
             continue
@@ -1780,10 +1876,12 @@ def summarize(records: Path, host_records: Path | None = None, trust: dict[str, 
                 raise SystemExit(f"refused: run id {rec.get('run_id')} is bound twice ({rids[rec['run_id']]}, {f.name})")
             dur = verify_failed_bound(rec, host_records, trust)["signed_duration_seconds"]
             rids[rec["run_id"]] = f.name
+            order.append((float(rec.get("cumulative_hours_derived", -1.0)), rec["host_runs_total"], f.name))
             cum += dur / 3600
             failed.append({"job": rec["job"], "attempt": rec["attempt"], "run_id": rec["run_id"],
                            "host_record_sha256": rec["host_record_sha256"], "signed_duration_seconds": dur,
                            "host_wall_h": dur / 3600, "status": "FAILED", "exit_code": rec.get("exit_code"),
+                           "host_runs_total": rec["host_runs_total"],
                            "timed_out": rec.get("timed_out"), "succeeded": rec.get("succeeded"),
                            "code_sha": rec.get("code_sha"), **_tree_of(rec), "record_sha256": sha256_file(f)})  # fmt: skip
             continue
@@ -1797,6 +1895,13 @@ def summarize(records: Path, host_records: Path | None = None, trust: dict[str, 
             raise SystemExit(f"refused: run id {rec['run_id']} is bound twice ({rids[rec['run_id']]}, {f.name})")
         rids[rec["run_id"]] = f.name
         verify_bound(rec, host_records, trust)
+        seen = rec.get("host_run_ids_seen")
+        if not (isinstance(seen, list) and all(isinstance(x, str) for x in seen)):
+            raise SystemExit(f"refused: {f.name} states no host_run_ids_seen (REVIEW-467ac7ec F1)")
+        if rec["run_id"] in seen or len(set(seen)) != rec.get("host_runs_total"):
+            raise SystemExit(f"refused: {f.name} host_run_ids_seen contradicts its run id or host_runs_total")
+        seen_ids.update(seen)
+        order.append((float(rec.get("cumulative_hours_derived", -1.0)), rec["host_runs_total"], f.name))
         h = float(rec["signed_duration_seconds"]) / 3600  # the signed wall only
         cum += h
         pts = rec.get("points", [])
@@ -1806,6 +1911,7 @@ def summarize(records: Path, host_records: Path | None = None, trust: dict[str, 
         jobs.append({"job": rec["job"], "attempt": rec["attempt"], "run_id": rec["run_id"],
                      "host_record_sha256": rec["host_record_sha256"], "signed_duration_seconds": rec["signed_duration_seconds"],
                      "host_wall_h": h, "status": rec["status"], "code_sha": rec.get("code_sha"), **_tree_of(rec),
+                     "host_runs_total": rec["host_runs_total"],
                      "n_recorded": sum(p["status"] == "RECORDED" for p in pts),
                      "n_not_runnable": sum(p["status"] == "NOT_RUNNABLE" for p in pts),
                      "n_failed": sum(p["status"] == "FAILED" for p in pts), "record_sha256": sha256_file(f)})  # fmt: skip
@@ -1816,8 +1922,17 @@ def summarize(records: Path, host_records: Path | None = None, trust: dict[str, 
             raise SystemExit(f"refused: job record {f} has no tracked binding (clarification 2 (3))")
     if len({json.dumps(_tree_of(j), sort_keys=True) for j in (*jobs, *failed)}) > 1:
         raise SystemExit("refused: the bound records state more than one measurement tree (the step is void)")
+    order.sort()
+    for (_, n0, f0), (_, n1, f1) in zip(order, order[1:], strict=False):
+        if n1 < n0:
+            raise SystemExit(f"refused: host_runs_total decreases in start order ({f0}: {n0}, {f1}: {n1}); "
+                             "inventory stale")  # fmt: skip
+    inv = host_inventory(host_records)
+    missing = sorted(r for r, hr in inv.items() if _is_calibration_argv(hr.get("argv")) and r not in seen_ids | set(rids))
+    if missing:
+        raise SystemExit(f"refused: materialized calibration host runs neither seen by a bound job nor bound: {missing}")
     return {"schema": "ionmc-perf-calib-summary-1", "jobs": jobs, "failed_attempts": failed,
-            "cumulative_host_h": cum, "not_runnable": nr,
+            "cumulative_host_h": cum, "host_runs_total_final": len(inv), "not_runnable": nr,
             "not_measured": not_measured_entries(records, host_records, trust), "label": LABEL, "footer": FOOTER}  # fmt: skip
 
 
@@ -1846,6 +1961,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     r.add_argument("--attempt", type=int, choices=(1, 2), default=1)
     r.add_argument("--out", default=DEFAULT_OUT_REL)
     r.add_argument("--cumulative-hours", type=float, default=0.0)
+    r.add_argument("--host-runs-total", type=int, default=None,
+                   help="required on the host: the authoritative V3-009 host-run count before this job "
+                   "(list_host_run_records), all of them materialized (REVIEW-467ac7ec F1)")
     r.add_argument("--budget-hours", type=float, default=STEP_BUDGET_H)
     r.add_argument("--j0")
     r.add_argument("--records-dir", default=RESULTS_REL)
@@ -1912,11 +2030,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     a.out = str(out)
     if a.cache_dir:
         os.environ["IONMC_CACHE_DIR"] = str(Path(a.cache_dir).resolve())
-    a.cumulative_hours_derived = None
+    a.cumulative_hours_derived, a.host_run_ids_seen = None, None
     if not a.validate_only and not a.smoke:  # a smoke runs in the sandbox on a dirty tree; its record says so
         host_gate()
         rd = Path(a.records_dir) if os.path.isabs(a.records_dir) else REPO / a.records_dir
-        host_preflight(a.job, a.attempt, rd)
+        a.host_run_ids_seen = host_preflight(a.job, a.attempt, rd, host_runs_total=a.host_runs_total)
         a.cumulative_hours_derived = check_cumulative(a.cumulative_hours, rd)
     return run_job(a)
 

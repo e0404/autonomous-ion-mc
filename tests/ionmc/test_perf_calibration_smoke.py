@@ -109,7 +109,8 @@ def _head() -> str:
     ).stdout.strip()
 
 
-def _job_record(pc: Any, job: str = "J3", attempt: int = 1, cum: float = 0.0) -> dict[str, Any]:
+def _job_record(pc: Any, job: str = "J3", attempt: int = 1, cum: float = 0.0,
+                seen: list[str] | None = None) -> dict[str, Any]:  # fmt: skip
     seeds = [
         {**{k: e[k] for k in ("p", "r", "attempt", "seed")}, "status": "consumed"}
         for e in pc.all_seeds()
@@ -138,6 +139,8 @@ def _job_record(pc: Any, job: str = "J3", attempt: int = 1, cum: float = 0.0) ->
         "cumulative_hours_in": round(cum, 2),
         "cumulative_hours_supplied": round(cum, 2),
         "cumulative_hours_derived": cum,
+        "host_runs_total": len(seen or []),
+        "host_run_ids_seen": sorted(seen or []),
         "j0_path": None,
         "inputs": [],
         "seeds": seeds,
@@ -146,18 +149,24 @@ def _job_record(pc: Any, job: str = "J3", attempt: int = 1, cum: float = 0.0) ->
 
 
 def _setup(tmp_path: Path, mutate: dict[str, Any] | None = None, rid: str = RID,
-           job: str = "J3", signed: bool = True, cum: float = 0.0, attempt: int = 1) -> dict[str, Any]:  # fmt: skip
+           job: str = "J3", signed: bool = True, cum: float = 0.0, attempt: int = 1,
+           seen: list[str] | None = None) -> dict[str, Any]:  # fmt: skip
     """A published job record, its synthetic signed host-run record (throwaway key, injected trust) and a
-    tracked results dir holding the planned seed ledger."""
+    tracked results dir holding the planned seed ledger. ``seen`` defaults to the host runs already materialized
+    (the run's ``--host-runs-total`` = their number; REVIEW-467ac7ec F1)."""
     pc, at = _pc(), _attest()
     root, hosts, results = tmp_path / "root", tmp_path / "hosts", tmp_path / "results"
-    rec = _job_record(pc, job, attempt, cum=cum)
+    if seen is None:
+        seen = (
+            sorted(f.stem for f in hosts.glob("*.json") if f.stem != rid) if hosts.is_dir() else []
+        )
+    rec = _job_record(pc, job, attempt, cum=cum, seen=seen)
     pub = root / "benchmarks/generated" / rid / pc.STEP / pc.record_name(job, attempt)
     pub.parent.mkdir(parents=True, exist_ok=True)
     pub.write_text(pc.dumps(rec))
     digest, _ = pc._r2_io().published_manifest(root, rid)
     hr = {"task_id": "V3-009", "sha": rec["code_sha"], "sha_after": rec["code_sha"], "run_id": rid,
-          "argv": pc.expected_argv(job, attempt, cum, None), "exit_code": 0, "succeeded": True, "timed_out": False,
+          "argv": pc.expected_argv(job, attempt, cum, None, len(seen)), "exit_code": 0, "succeeded": True, "timed_out": False,
           "dirty_before": False, "dirty_after": False, "committed_state_unchanged": True,
           "duration_seconds": 123.0, "output_manifest_sha256": digest, **(mutate or {})}  # fmt: skip
     kp = at.keypair_from_seed(bytes(range(32)))
@@ -199,10 +208,11 @@ def test_bind_writes_once_and_consumes_seeds(tmp_path: Path) -> None:
     ("mutate", "needle"),
     [
         (
-            {"argv": ["/usr/bin/python", *_pc().expected_argv("J3", 1, 0.0, None)[1:]]},
+            {"argv": ["/usr/bin/python", *_pc().expected_argv("J3", 1, 0.0, None, 0)[1:]]},
             "not exactly",
         ),
-        ({"argv": _pc().expected_argv("J3", 1, 0.25, None)}, "not exactly"),
+        ({"argv": _pc().expected_argv("J3", 1, 0.25, None, 0)}, "not exactly"),
+        ({"argv": _pc().expected_argv("J3", 1, 0.0, None, 1)}, "not exactly"),
         ({"exit_code": 1}, "exit_code"),
         ({"exit_code": False}, "exit_code"),
         ({"succeeded": False}, "succeeded"),
@@ -411,7 +421,7 @@ def test_bind_failed_counts_signed_time_and_gates_attempt_2(tmp_path: Path) -> N
     pc, kw = s["pc"], {"results": s["results"], "host_records": s["hosts"], "trust": s["trust"]}
     assert pc.unbound_calibration_runs(s["hosts"], s["results"]) == [RID]
     with pytest.raises(SystemExit, match="bound neither"):
-        pc.host_preflight("J4", 1, s["results"], s["hosts"], s["trust"])
+        pc.host_preflight("J4", 1, s["results"], s["hosts"], s["trust"], host_runs_total=1)
     with pytest.raises(SystemExit, match="needs a bound failed attempt 1"):
         pc.bind_failed("J3", 2, RID, **kw)
     with pytest.raises(SystemExit, match="at most two attempts"):
@@ -469,8 +479,102 @@ def test_bind_failed_refuses_a_success_and_a_dirty_run(tmp_path: Path) -> None:
     kw = {"results": s["results"], "host_records": s["hosts"], "trust": s["trust"]}
     with pytest.raises(SystemExit, match="dirty_before"):
         s["pc"].bind_failed("J3", 1, RID, **kw)
-    s = _setup(tmp_path / "c", {**FAIL, "argv": s["pc"].expected_argv("J3", 1, 0.25, None)})
+    s = _setup(tmp_path / "c", {**FAIL, "argv": s["pc"].expected_argv("J3", 1, 0.25, None, 0)})
     kw = {"results": s["results"], "host_records": s["hosts"], "trust": s["trust"]}
     with pytest.raises(SystemExit, match="not exactly"):
         s["pc"].bind_failed("J3", 1, RID, **kw)
     assert not (s["results"] / "J3-attempt-1.failed.json").exists()
+
+
+def _other_run(hosts: Path, rid: str, argv: list[str] | None = None) -> None:
+    """A materialized V3-009 host-run record of another run (unsigned: the inventory only counts it)."""
+    hosts.mkdir(parents=True, exist_ok=True)
+    (hosts / f"{rid}.json").write_text(
+        json.dumps({"task_id": "V3-009", "run_id": rid, "argv": argv or ["x"]})
+    )
+
+
+def test_preflight_requires_the_exact_materialized_inventory(tmp_path: Path) -> None:
+    """REVIEW-467ac7ec F1: --host-runs-total N must equal the materialized V3-009 records, all bound."""
+    s = _setup(tmp_path)
+    pc, kw = s["pc"], {"host_records": s["hosts"], "trust": s["trust"]}
+    _other_run(s["hosts"], "RUN-elsewhere-task")
+    (s["hosts"] / "RUN-elsewhere-task.json").write_text(
+        json.dumps({"task_id": "V3-008", "run_id": "RUN-x"})
+    )
+    with pytest.raises(SystemExit, match="required"):
+        pc.host_preflight("J4", 1, s["results"], **kw, host_runs_total=None)
+    with pytest.raises(SystemExit, match="inventory stale"):
+        pc.host_preflight("J4", 1, s["results"], **kw, host_runs_total=0)
+    with pytest.raises(SystemExit, match="archive not fully materialized"):
+        pc.host_preflight("J4", 1, s["results"], **kw, host_runs_total=2)
+    with pytest.raises(SystemExit, match="bound neither"):
+        pc.host_preflight("J4", 1, s["results"], **kw, host_runs_total=1)
+    _bind(s)
+    assert pc.host_preflight("J4", 1, s["results"], **kw, host_runs_total=1) == [RID]
+    _other_run(s["hosts"], "RUN-later")
+    with pytest.raises(SystemExit, match="inventory stale"):
+        pc.host_preflight("J4", 1, s["results"], **kw, host_runs_total=1)
+
+
+def test_bind_refuses_a_run_seen_by_its_own_job_or_an_incomplete_inventory(tmp_path: Path) -> None:
+    s = _setup(tmp_path / "a", seen=[RID])
+    with pytest.raises(SystemExit, match="among the host runs its own job saw"):
+        _bind(s)
+    s = _setup(tmp_path / "b", seen=["RUN-missing"])
+    with pytest.raises(SystemExit, match="archive not fully materialized"):
+        _bind(s)
+    s = _setup(tmp_path / "c", seen=["RUN-a", "RUN-a"])
+    with pytest.raises(SystemExit, match="sorted distinct"):
+        _bind(s)
+    assert not (s["results"] / "J3-attempt-1.json").exists()
+    # a failed run whose signed N claims more prior runs than are materialized now
+    s = _setup(tmp_path / "d", {**FAIL, "argv": _pc().expected_argv("J3", 1, 0.0, None, 1)})
+    with pytest.raises(SystemExit, match="archive not fully materialized"):
+        s["pc"].bind_failed(
+            "J3", 1, RID, results=s["results"], host_records=s["hosts"], trust=s["trust"]
+        )
+
+
+def test_summarize_checks_inventory_monotone_and_coverage(tmp_path: Path) -> None:
+    _other_run(tmp_path / "hosts", "RUN-pre")
+    s = _setup(tmp_path)  # J3 started after RUN-pre: N = 1
+    pc = s["pc"]
+    _bind(s)
+    gen = tmp_path / "gen"
+    gen.mkdir()
+    doc = pc.summarize(s["results"], s["hosts"], s["trust"], gen)
+    assert doc["host_runs_total_final"] == 2 and doc["jobs"][0]["host_runs_total"] == 1
+    # a materialized calibration run neither seen nor bound
+    _other_run(s["hosts"], "RUN-stray", _pc().expected_argv("J5", 1, 0.0, None, 0))
+    with pytest.raises(SystemExit, match="neither seen by a bound job nor bound"):
+        pc.summarize(s["results"], s["hosts"], s["trust"], gen)
+    (s["hosts"] / "RUN-stray.json").unlink()
+    # a later job (more cumulative hours) states a smaller N: inventory stale
+    s4 = _setup(tmp_path, rid="RUN-test-perfcal-2", job="J4", cum=123.0 / 3600, seen=[])
+    _bind(s4, rid="RUN-test-perfcal-2", job="J4")
+    with pytest.raises(SystemExit, match="decreases in start order"):
+        pc.summarize(s["results"], s["hosts"], s["trust"], gen)
+
+
+def test_bind_failed_j0_is_seedless_and_unlocks_attempt_2(tmp_path: Path) -> None:
+    """REVIEW-467ac7ec F2: J0 draws no seeds; its signed failure binds without a ledger entry."""
+    s = _setup(tmp_path, FAIL, job="J0")
+    pc, kw = s["pc"], {"results": s["results"], "host_records": s["hosts"], "trust": s["trust"]}
+    with pytest.raises(SystemExit, match="needs a bound failed attempt 1"):
+        pc.check_attempt("J0", 2, s["results"], s["hosts"], s["trust"])
+    rec = json.loads(pc.bind_failed("J0", 1, RID, **kw).read_text())
+    assert rec["seeds"] == [] and rec["seedless"] is True and rec["host_runs_total"] == 0
+    assert pc.derived_cumulative_hours(s["results"], s["hosts"], s["trust"]) == pytest.approx(
+        123.0 / 3600
+    )
+    pc.check_attempt("J0", 2, s["results"], s["hosts"], s["trust"])  # attempt 2 of J0 is permitted
+    assert pc.host_preflight("J0", 2, s["results"], **{k: kw[k] for k in ("host_records", "trust")},
+                             host_runs_total=1) == [RID]  # fmt: skip
+    # J1-J9 keep the seed requirement
+    s3 = _setup(tmp_path / "j3", FAIL)
+    (s3["results"] / pc.LEDGER_NAME).write_text(pc.dumps({**pc.planned_ledger(), "entries": []}))
+    with pytest.raises(SystemExit, match="planned seeds of J3 attempt 1 are absent"):
+        pc.bind_failed(
+            "J3", 1, RID, results=s3["results"], host_records=s3["hosts"], trust=s3["trust"]
+        )

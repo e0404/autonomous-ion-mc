@@ -566,6 +566,15 @@ def anchor_reasons(directory: Path, records: list[dict[str, Any]], host_records:
         why.append(f"summary.json schema is {summ.get('schema')!r}, not {SUMMARY_SCHEMA}")
     entries, entry_why = summary_entries(summ if isinstance(summ, dict) else {}, directory)
     why += entry_why
+    try:  # REVIEW-467ac7ec F1: the summary saw every host run materialized here, and no more
+        n_mat: int | None = len(_perfcal().host_inventory(host_records))
+    except SystemExit as exc:
+        n_mat = None
+        why.append(f"materialized host-run records unreadable: {exc}")
+    final = summ.get("host_runs_total_final") if isinstance(summ, dict) else None
+    if n_mat is not None and (not isinstance(final, int) or isinstance(final, bool) or final != n_mat):
+        why.append(f"summary.json host_runs_total_final {final!r} differs from the {n_mat} materialized V3-009 "
+                   "host-run records (materialize the whole archive, then re-summarize)")  # fmt: skip
     if not entries:
         return why or ["summary.json lists no records"]
     for rec in records:

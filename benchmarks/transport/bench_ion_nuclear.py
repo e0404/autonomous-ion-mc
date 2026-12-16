@@ -87,9 +87,10 @@ def _load_perfcal() -> Any:
     return mod
 
 
-def host_argv(attempt: int, cumulative_hours: float) -> list[str]:
-    """The host invocation: ``perf_calibration.expected_argv("J1", ...)`` with this script (option pairs only)."""
-    a: list[str] = list(_load_perfcal().expected_argv(JOB, attempt, cumulative_hours, None))
+def host_argv(attempt: int, cumulative_hours: float, host_runs_total: int) -> list[str]:
+    """The host invocation: ``perf_calibration.expected_argv("J1", ...)`` with this script (option pairs only);
+    ``host_runs_total`` = the authoritative V3-009 host-run count before the job (REVIEW-467ac7ec F1)."""
+    a: list[str] = list(_load_perfcal().expected_argv(JOB, attempt, cumulative_hours, None, host_runs_total))
     a[1] = SCRIPT_REL
     return a
 
@@ -255,13 +256,16 @@ def point_record(plan: dict[str, Any], child: dict[str, Any] | None, m: dict[str
     return pt
 
 
-def dry_run_lines(attempt: int, cumulative_hours: float, smoke: bool) -> list[str]:
+def dry_run_lines(attempt: int, cumulative_hours: float, smoke: bool, host_runs_total: int | None = None) -> list[str]:
     lines = [f"J1 bench_ion_nuclear: nuclear OFF both sides; warm-up N = {WARM_N} + {REPEATS} timed repeats per point",
              f"label: {LABEL}"]  # fmt: skip
     for pl in point_plan(attempt, smoke):
         seeds = " ".join(f"r{r}={s}" for r, s in pl["seeds"].items())
         lines.append(f"J1 p{pl['p']} {pl['case']} {pl['backend']} N={pl['n']} n_batches={pl['n_batches']} seeds: {seeds}")
-    lines.append("host argv: " + " ".join(host_argv(attempt, cumulative_hours)))
+    argv = host_argv(attempt, cumulative_hours, host_runs_total if host_runs_total is not None else 0)
+    if host_runs_total is None:  # the orchestrator supplies N from list_host_run_records
+        argv[argv.index("--host-runs-total") + 1] = "<N>"
+    lines.append("host argv: " + " ".join(argv))
     lines.append(FOOTER)
     return lines
 
@@ -274,7 +278,7 @@ def run_job(args: argparse.Namespace) -> int:
     if args.budget_hours > BUDGET_H:
         raise SystemExit(f"refused: --budget-hours above {BUDGET_H}")
     if args.dry_run:
-        print("\n".join(dry_run_lines(args.attempt, args.cumulative_hours, args.smoke)))
+        print("\n".join(dry_run_lines(args.attempt, args.cumulative_hours, args.smoke, args.host_runs_total)))
         return 0
     if out != pc.GEN_ROOT and pc.GEN_ROOT not in out.parents:
         raise SystemExit(f"refused: --out must be under {pc.GEN_ROOT}")
@@ -285,6 +289,7 @@ def run_job(args: argparse.Namespace) -> int:
         print("refused: the cumulative step budget cannot take J1", file=sys.stderr)
         return 3
     derived_h: float | None = None
+    seen: list[str] | None = None
     if args.smoke:
         sha, dirty = pc.git_state()
         tree = pc.src_tree()
@@ -297,7 +302,8 @@ def run_job(args: argparse.Namespace) -> int:
             raise SystemExit(f"refused: host environment not frozen before numpy: {bad}")
         tree = pc.src_tree()
         # REVIEW-6ca2893f F2: the cumulative hours are derived from the signed durations of the bound records
-        pc.host_preflight(JOB, args.attempt, pc.RESULTS)  # REVIEW-b9828aea F2: attempt rule, no unbound signed time
+        # REVIEW-b9828aea F2: attempt rule, no unbound signed time; REVIEW-467ac7ec F1: exact materialized inventory
+        seen = pc.host_preflight(JOB, args.attempt, pc.RESULTS, host_runs_total=args.host_runs_total)
         derived_h = pc.check_cumulative(args.cumulative_hours, pc.RESULTS)
         if derived_h + PROJECTION_H > args.budget_hours:
             print("refused: the derived cumulative step budget cannot take J1", file=sys.stderr)
@@ -339,6 +345,7 @@ def run_job(args: argparse.Namespace) -> int:
            "inputs": [{"path": str(p.relative_to(REPO)), "sha256": pc.sha256_file(p)} for p in ins],
            "cumulative_hours_in": args.cumulative_hours, "budget_hours": args.budget_hours, "job_cap_h": JOB_CAP_H,
            "cumulative_hours_supplied": args.cumulative_hours, "cumulative_hours_derived": derived_h,
+           "host_runs_total": args.host_runs_total, "host_run_ids_seen": seen,
            "projection_h": PROJECTION_H, "job_wall_seconds": time.perf_counter() - t_job,
            "seeds": [{"p": pl["p"], "r": int(r), "attempt": args.attempt, "seed": s, "status": "consumed"} for pl in plan for r, s in pl["seeds"].items()],
            "points": points, "nuclear_off_ratio_c400": ratio_block(byp[1], byp[0]),
@@ -357,6 +364,8 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--attempt", type=int, choices=(1, 2), default=1)
     r.add_argument("--out", default="benchmarks/generated/perf-calibration-1")
     r.add_argument("--cumulative-hours", type=float, default=0.0)
+    r.add_argument("--host-runs-total", type=int, default=None,
+                   help="required on the host: the authoritative V3-009 host-run count before this job (REVIEW-467ac7ec F1)")
     r.add_argument("--budget-hours", type=float, default=BUDGET_H)
     r.add_argument("--dry-run", action="store_true")
     r.add_argument("--smoke", action="store_true", help="sandbox smoke only: python 10 / warp-cpu 20 histories, not a measurement")
