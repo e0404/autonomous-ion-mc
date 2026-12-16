@@ -664,6 +664,60 @@
    },
    "normalized_source_diff": "",
    "written_at_utc": "2026-12-16T16:02:47.975860+00:00"
+  },
+  {
+   "from_sha": "c2b7fe478dfbb1468fee3cb489ad5e252abaeeb9",
+   "to_sha": "914f1a856d8f98b254ea8e9753e9cd9fa5551d03",
+   "schema": 3,
+   "kind": "source-transition",
+   "from_src_ionmc_tree": "4ef774540ef291800b2edce09d1dc23a6143e93e",
+   "to_src_ionmc_tree": "0124d919c045cddeded6bf9bcb99bdbac8fabb43",
+   "from_core_physics_digest": "3e06a72436cc9694a303770f0adba6f8b76cfa5fe282d95dbc661ac24440e0a6",
+   "to_core_physics_digest": "c40c9c41cb432019058ec4a30bc49829a97c3a0d8e6aece2982baaabda1123ce",
+   "from_physics_digest": "7d6027f60096a4a970ccf4b44f3c9ca6172eb74604c0a0ac2f5364dbad2c0bed",
+   "to_physics_digest": "2a698a0bd7ad053aa30e6e3530f919fd26c70304b6b0a5aad464ed65f66a4a04",
+   "from_inputs_digest": "57d17616d88e14d2ea4ef4378e659bf6929a8d8d3261cfcf91f38b3a9de3c7ad",
+   "to_inputs_digest": "cdbb1d215ab53db49f246ab40e9316cf032997cc3476b402e75b75bb73454169",
+   "core_physics_digest": "c40c9c41cb432019058ec4a30bc49829a97c3a0d8e6aece2982baaabda1123ce",
+   "from_seed_maps_sha256": "0005ab81ba81fe20f47ebe6697fefc1a8d6c45f1a8b60d8b61b1765da6f53fa1",
+   "to_seed_maps_sha256": "0005ab81ba81fe20f47ebe6697fefc1a8d6c45f1a8b60d8b61b1765da6f53fa1",
+   "evidence_units": {
+    "added": [],
+    "added_entries": 0
+   },
+   "pyref": {
+    "log_dir": "20261216T162005Z-capb1f3-pyref-pin-rA",
+    "log_commit": "914f1a856d8f98b254ea8e9753e9cd9fa5551d03",
+    "exit_code": 0,
+    "summary_line": "19 passed in 49.39s",
+    "n_passed": 19,
+    "nodes": [
+     "tests/ionmc/test_v3_009_pyref_pin.py::test_pin_file_is_complete_and_annotated",
+     "tests/ionmc/test_v3_009_pyref_pin.py::test_pyref_pin[P1]",
+     "tests/ionmc/test_v3_009_pyref_pin.py::test_pyref_pin[P2]",
+     "tests/ionmc/test_v3_009_pyref_pin.py::test_pyref_pin[P3]",
+     "tests/ionmc/test_v3_009_pyref_pin.py::test_pyref_pin[P4]",
+     "tests/ionmc/test_v3_009_pyref_pin.py::test_pyref_pin[P5]",
+     "tests/ionmc/test_v3_009_pyref_pin.py::test_pyref_pin[P6]",
+     "tests/ionmc/test_v3_009_pyref_pin.py::test_pyref_pin[P7]",
+     "tests/ionmc/test_v3_009_pyref_pin.py::test_pyref_pin[P8]",
+     "tests/ionmc/test_v3_009_pyref_pin.py::test_pyref_pin_p9_campaign_main",
+     "tests/ionmc/test_v3_009_pyref_pin.py::test_refactor_matches_pre_b1_snapshot[P1]",
+     "tests/ionmc/test_v3_009_pyref_pin.py::test_refactor_matches_pre_b1_snapshot[P2]",
+     "tests/ionmc/test_v3_009_pyref_pin.py::test_refactor_matches_pre_b1_snapshot[P3]",
+     "tests/ionmc/test_v3_009_pyref_pin.py::test_refactor_matches_pre_b1_snapshot[P4]",
+     "tests/ionmc/test_v3_009_pyref_pin.py::test_refactor_matches_pre_b1_snapshot[P5]",
+     "tests/ionmc/test_v3_009_pyref_pin.py::test_refactor_matches_pre_b1_snapshot[P6]",
+     "tests/ionmc/test_v3_009_pyref_pin.py::test_refactor_matches_pre_b1_snapshot[P7]",
+     "tests/ionmc/test_v3_009_pyref_pin.py::test_refactor_matches_pre_b1_snapshot[P8]",
+     "tests/ionmc/test_v3_009_pyref_pin.py::test_refactor_matches_pre_b1_snapshot_p9"
+    ],
+    "command": "env IONMC_CACHE_DIR=/home/wahln/aiprojects/ion-mc-worktrees/v3-009/.ionmc-cache/ionmc-data .venv/bin/python -m pytest tests/ionmc/test_v3_009_pyref_pin.py -rA -q -p no:cacheprovider",
+    "pin_file_sha256": "86fa2ce5d898a68dc549c1d35d0ae2e86c4e2fcbfa1c7a160b96328dced0db54",
+    "snapshot_sha256": "4919d0c052323e351c4be378b6f25c31e607f13efcae002ceaf475e3e2fc0cb6"
+   },
+   "normalized_source_diff": "",
+   "written_at_utc": "2026-12-16T16:21:05.845574+00:00"
   }
  ],
  "verified_links": [
@@ -810,6 +864,15 @@
    "to_seed_maps_sha256": "0005ab81ba81fe20f47ebe6697fefc1a8d6c45f1a8b60d8b61b1765da6f53fa1",
    "added_entries_recomputed": 0,
    "verified_at_utc": "2026-12-16T16:02:47.975860+00:00"
+  },
+  {
+   "index": 16,
+   "from_sha": "c2b7fe478dfbb1468fee3cb489ad5e252abaeeb9",
+   "to_sha": "914f1a856d8f98b254ea8e9753e9cd9fa5551d03",
+   "from_seed_maps_sha256": "0005ab81ba81fe20f47ebe6697fefc1a8d6c45f1a8b60d8b61b1765da6f53fa1",
+   "to_seed_maps_sha256": "0005ab81ba81fe20f47ebe6697fefc1a8d6c45f1a8b60d8b61b1765da6f53fa1",
+   "added_entries_recomputed": 0,
+   "verified_at_utc": "2026-12-16T16:21:05.845574+00:00"
   }
  ],
  "legacy_added_entries_note": "schema-1 links recorded added_entries as the total number of blind entries of the new plan; added_entries_recomputed in verified_links is the count added by the link"
