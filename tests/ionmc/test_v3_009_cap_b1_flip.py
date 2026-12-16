@@ -78,16 +78,85 @@ def snapshot_contract() -> dict[str, Any]:
     }
 
 
+SWEEP_KEY_FIELDS = (
+    "species", "domain_class", "backend", "precision", "nuclear", "tallies", "trace", "model",
+    "source", "workers",
+)  # fmt: skip
+SWEEP_OUTCOME_FIELDS = ("declared", "rule", "actual", "verdict")
+SWEEP_ENCODING = "v2-nested"
+
+
+def encode_sweep(cells: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """Lossless compact form of ``cap1_sweep``: the distinct (declared, rule, actual, verdict)
+    outcomes are listed once and the cells form a nested dict over the ten key fields whose leaf is
+    the outcome index."""
+    outcomes: list[list[Any]] = []
+    index: dict[str, int] = {}
+    nested: dict[str, Any] = {}
+    for key, cell in cells.items():
+        parts = key.split("|")
+        assert len(parts) == len(SWEEP_KEY_FIELDS) and set(cell) == set(SWEEP_OUTCOME_FIELDS)
+        outcome = [cell[f] for f in SWEEP_OUTCOME_FIELDS]
+        slot = index.setdefault(json.dumps(outcome), len(outcomes))
+        if slot == len(outcomes):
+            outcomes.append(outcome)
+        node = nested
+        for part in parts[:-1]:
+            node = node.setdefault(part, {})
+        node[parts[-1]] = slot
+    return {
+        "cap1_sweep_encoding": SWEEP_ENCODING,
+        "cap1_sweep_fields": list(SWEEP_KEY_FIELDS),
+        "cap1_sweep_outcome_fields": list(SWEEP_OUTCOME_FIELDS),
+        "cap1_sweep_outcomes": outcomes,
+        "cap1_sweep_nested": nested,
+    }
+
+
+def decode_sweep(doc: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Inverse of :func:`encode_sweep`: the flat ``species|...|workers`` -> outcome dict."""
+    assert doc["cap1_sweep_encoding"] == SWEEP_ENCODING
+    assert tuple(doc["cap1_sweep_fields"]) == SWEEP_KEY_FIELDS
+    fields = doc["cap1_sweep_outcome_fields"]
+    outcomes = doc["cap1_sweep_outcomes"]
+    flat: dict[str, dict[str, Any]] = {}
+
+    def walk(node: dict[str, Any], prefix: tuple[str, ...]) -> None:
+        for part, child in node.items():
+            if isinstance(child, dict):
+                walk(child, (*prefix, part))
+            else:
+                flat["|".join((*prefix, part))] = dict(zip(fields, outcomes[child], strict=True))
+
+    walk(doc["cap1_sweep_nested"], ())
+    return flat
+
+
 def write_history_fixture(path: Path = HISTORY) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(snapshot_contract(), indent=1, sort_keys=True) + "\n")
+    doc = snapshot_contract()
+    doc.update(encode_sweep(doc.pop("cap1_sweep")))
+    path.write_text(json.dumps(doc, sort_keys=True, separators=(",", ":")) + "\n")
 
 
 # -- C.4: the flip changes exactly the enumerated cells -------------------------------------------
 
 
 def _load_history() -> dict[str, Any]:
-    return json.loads(HISTORY.read_text())  # type: ignore[no-any-return]
+    doc: dict[str, Any] = json.loads(HISTORY.read_text())
+    for k in [k for k in doc if k.startswith("cap1_sweep_")]:
+        del doc[k]
+    doc["cap1_sweep"] = decode_sweep(json.loads(HISTORY.read_text()))
+    return doc
+
+
+def test_cap_b1_history_fixture_is_compact_and_lossless() -> None:
+    assert HISTORY.stat().st_size < 600_000
+    doc = json.loads(HISTORY.read_text())
+    decoded = decode_sweep(doc)
+    assert len(decoded) == 9216 and doc["commit"] == PRE_FLIP_COMMIT
+    assert decode_sweep(encode_sweep(decoded)) == decoded
+    assert encode_sweep(decoded) == {k: v for k, v in doc.items() if k.startswith("cap1_sweep_")}
 
 
 def test_cap_b1_history_fixture_is_pre_flip() -> None:
