@@ -577,6 +577,125 @@ transported, generation cap and A-7 constants as sealed, the campaign tallies an
 
 **[2026-12-16, A-9: PAR-STAT power-control STOP at attempt 1 and the prospective PAR-STAT-B row (orchestrator decision; from the committed attempt-1 records at 8a9570d1, evidence commit ab5f07d4; written before any PAR-STAT-B run; no threshold, observable, control or rule change of any existing row)]** (1) Finding. The B1 attempt-1 campaign at 8a9570d1 (13 host jobs, 2.08 h of bound host wall; about 2.65 h of the 6 h cap including the superseded 19cccb0d runs and one execution failure) gives PAR-FN PASS, PAR-HIST PASS (He 150, C 250, O 300), PERF PASS (ratios 54.5x He 220, 56.6x C 400, 56.4x O 400; warp 123.3 / 73.1 / 54.7 hist/s) and PAR-STAT FAIL: the nominal python (N = 3000) vs warp (N = 30 000) pair passes every family and scalar, CONS-2 is exact (worst residual 1.4e-11 MeV over 30 000 histories) and CONS-5 is within bounds, but the frozen power check fails because the warp `sigma_R x 1.10` control sample ALSO passes against the Python sample (survival at 0.9 R80 z = 2.31, total deposit z = 2.78 against the bound 3.5; worst family fz_r50 chi-square p = 0.035 against 0.001). Status "STOP: PAR-STAT non-discriminating" as frozen. The control effect itself is large and clearly resolved between the two warp samples (survival 0.5813 vs 0.5404, difference 0.0409 ± 0.0039; total deposit 2642.1 vs 2599.5 MeV, difference 42.5 ± 4.8 MeV): the frozen design's Python sample (SE 0.011 and 11.2 MeV) gives an expected |z| of only 3.6 for either scalar, i.e. about 50 % power at the 3.5 bound; the Python nominal sample fell 1.3 SE below the warp nominal in survival, which produced the pass. (2) Decision. The PAR-STAT attempt-1 verdict FAIL stands and is never re-graded; the row text, N, thresholds, observables and control are unchanged; no re-run of PAR-STAT (rule (d): the `src/ionmc` tree is unchanged). The deficit is a sample-size property of the frozen design, not a backend finding; PAR-HIST (strict per-history 1e-10 / 1e-12 equality over 600 histories) and PAR-FN remain the primary parity evidence. (3) New row PAR-STAT-B (prospective, stronger, never a substitute by relaxation): identical to PAR-STAT in case (C 250), observables, T12 rule, CONS-2 / CONS-5 bounds, control (`sigma_R x 1.10`, warp, N = 30 000) and warp N, with the Python sample N = 12 000 (B = 10 super-batches x 1200; 240 internal batches of 50; `memory_budget_bytes` = 2^33 as for PAR-STAT) and fresh seeds: ledger rows 19 (PAR-STAT-B Python) and 20 (PAR-STAT-B warp, control at k = 90 + attempt), k rules of A-8 with i = 2. Pre-registered power from the recorded effect and 1/sqrt(N) scaling: expected |z| = 6.6 for survival and 6.6 for total deposit (P(|z| < 3.5) below 0.2 % each, Gaussian), with the profile families gaining proportionally. PASS requires: nominal pair passes every family and scalar, CONS-2 exact, CONS-5 within bounds, AND the control pair FAILS (at least one family or scalar outside its bound). Records `par-stat-b-python-attempt-1.json`, `par-stat-b-warp-attempt-1.json`, `par-stat-b-warp-control-attempt-1.json`, `par-stat-b-grade-attempt-1.json`; the three host jobs run at one clean SHA with CI green, Python first (about 1.75 h), one at a time. Budget: about 1.95 h, cumulative about 4.6 h of the 6 h cap; a second PAR-STAT-B attempt would exceed the cap, so a PAR-STAT-B FAIL (including a control that passes again) is a B1 STOP: CAP-B1 is not flipped, warp-cpu is not used for qualification, and the next step is decided by a further dated amendment or an intervention if a category 1-5 condition applies. (4) B1 PASS now requires PAR-STAT-B PASS (rows 19/20) together with the attempt-1 PASS rows (PY-REF, PAR-FN, PAR-HIST, PERF) at a `src/ionmc` tree whose nuclear Python and Warp paths are byte-identical to 8a9570d1's (validity rule unchanged). Not a clinical claim.
 
+**[2026-12-16, A-10: bounded performance calibration-1 of item (h)(3) (orchestrator decision; prospective, before any
+calibration run and before any calibration script is committed; from a local validate-only probe at the CAP-B1 flip
+tree (no transport, non-evidence); no B1 row, verdict, threshold, digest, case or seed family of this plan changes)]**
+(1) Scope. This freezes the step that item (h)(3) requires after B1 PASS: it measures the performance.json workloads as
+far as they are runnable and PROPOSES numeric targets; it closes (h)(4) by producing the missing
+`benchmarks/transport/bench_ion_nuclear.py` record (job J1, a late report-only item labelled "produced after the B1
+PERF verdict"; it never re-grades PERF). It is NOT: a pass/fail evaluation (no record carries PASS or FAIL; status words
+are RECORDED, NOT_RUNNABLE, FAILED), an optimization or profiling-driven change (no `src/ionmc` change), a GPU run of
+any nuclear path, a freeze of the campaign-3 N (the measured CF rate is an input to that later rule only), or a change
+of any B1 verdict, the A-7/A-8 digests, the capability contract or `experiment/v3/performance.json` (`targets` stays
+null). Item (h)(3)'s "proposes numeric targets in the release plan as a versioned amendment" is realised as the
+versioned proposal of (8); the targets enter the release plan only when V3-012 freezes them. (Q1 resolved: no release-plan file is created by this step.)
+(2) Frozen cases (performance.json "Final case details ... frozen during calibration"). Common: water box
+`BoxPhantom((-60, -60, 0), (120, 120, 300) mm, WATER)`; pencil at (0, 0, -5) mm along +z, sigma_lat 3 mm, sigma_E
+0.5 % of E; one 3D `ScoringGrid((-60, -60, 0), (s, s, s), (120/s, 120/s, 300/s), "g")`, s = 2 mm unless stated;
+uncertainty = batch SE; `cpu_workers = 1`; `memory_budget_bytes` per rule (4)(b).
+CF-DL (carbon-fragments, performance.json scorer set): 12C 290 MeV/u, `nuclear=True`, `nuclear_control="none"`,
+stopping `bethe-ionmc-v3`, `nuclear_table_id = EVIDENCE_TABLE_ID`, float64, tallies `TallyRequest("dose","g","dose")`
+and `TallyRequest("let_d","g","let_d")` (mixed-field LET; species contributions are the per-species LS2 channels).
+Probe facts: the LS2 per-species channels impose a histories-per-batch floor h* with 150 accepted and 200 refused at
+2 mm (QuantumFloorError, LS2[carbon10]), 100 accepted and 250 refused at 4 mm; the 2 mm accumulators need 177 120 000
+bytes per batch (3 542 400 000 for 20 batches: refused at 2^31, accepted at 2^33; 12 batches of 50 accepted at 2^31,
+14 refused); hence B_max(2^33) = 48 expected and CF-DL at 2 mm is runnable only up to N_max = min(B_max x h*, 9000),
+rounded down to a multiple of B_max; N = 1e4 to 1e6 at 2 mm are NOT_RUNNABLE (floor x memory, recorded with the
+refusal). 1 mm: refused at 20 batches (11 750 400 000 bytes at 2^33), accepted at 2-4 batches x 50 at 2^33.
+CF-D (dose-only scorer subset): CF-DL without `let_d`; validate accepts 1e3 to 1e6 at 20 batches at 2^31 and 2^33;
+always labelled "dose-only subset; not the performance.json carbon-fragments scorer set".
+P3 (proton-3d): 150 MeV protons, stopping `bethe-ionmc-v1`, tallies dose + let_d. python: full physics (`nuclear=True`,
+decision-0041 proton table id as recorded by the driver). warp-cpu: EM-only (`nuclear=False`, labelled "EM-only; proton
+nuclear on Warp pending V3-005B"; warp-cpu + proton `nuclear=True` is refused). Variants WAT (water box) and HET:
+`VoxelGeometry(origin (-60, -60, 0), spacing (1, 1, 1), shape (120, 120, 300), materials (WATER, BONE_COMPACT_ICRU,
+LUNG_ICRP), material_index int32, density_g_cm3)` with water everywhere except bone at x in [0, 60) mm, all y, z in
+[40, 60) mm (nominal density) and lung at all x, y, z in [80, 120) mm with density 0.26 g/cm3 (water 1.0; bone nominal);
+HET was not validated with tallies: every HET cell is J0-gated (refusal -> NOT_RUNNABLE with the reason); a refusal of the proton nuclear table for a bone or lung element is a
+NOT_RUNNABLE reason, not a case change.
+INF (influence): `validation/scripts/influence/inf7_cases` r = 9 configuration (100 beamlets: 10 energies 70-160 MeV x
+10 positions, 1e4 per beamlet, max step 1 mm, influence grid of r = 9), backend overridden to warp-cpu, precision
+float32 as in V3-007, EM-only, J0-gated; a BeamletSet refuses dose/let_d tallies on every backend, so INF records
+influence output only. INF python full physics: J = 1 (first r = 9 beamlet, 70 MeV), 1e3 histories, proton
+`nuclear=True`, no tallies (validate accepts), influence output only.
+(3) Matrix (host jobs one at a time, in this order; each job is useful alone; per-job `timeout_seconds` = cap):
+
+| Job | Workload / backend | Points (N; grid; n_batches; budget) | Proj. h | Cap h |
+|---|---|---|---|---|
+| J0 | validate-only probe, no transport | every J2-J9 cell at its frozen configuration; integer bisection of h* (2 mm over 150-199, 4 mm over 100-249) and of B_max at 2^31 and 2^33 | 0.05 | 0.25 |
+| J1 | `bench_ion_nuclear.py`, campaign main configuration, nuclear off on both sides | C 400 and p 150: python 300 / warp-cpu 3000, warm-up + 3 repeats (B1 PERF protocol); report-only ratios | 0.25 | 0.5 |
+| J2 | CF-DL warp-cpu f64 | cold 1000; warm 1000 x 3; 3000 (20 x 150) x 1; N_max x 1 (B_max batches); one instrumented 1000 (host/kernel split); 2 mm; 20 batches; 2^33 | 0.35 | 0.8 |
+| J3 | CF-DL python | cold 1000 x 1 (20 x 50; 2^33); 2 mm | 0.35 | 0.6 |
+| J4 | P3 warp-cpu EM-only | cold 1e4; WAT f64 1e4 x 1, 1e5 x 3, 1e6 x 1; WAT f32 1e5 x 1; HET f64 1e5 x 1 (J0-gated); grid 1 and 4 mm at 1e5; batches 2/10/40 at 1e5 | 0.45 | 0.9 |
+| J5 | P3 python full physics | cold; WAT 1e3 x 3, 1e4 x 1; HET 1e3 x 1 (J0-gated) | 0.5 | 0.9 |
+| J6 | CF scaling warp-cpu f64 | CF-D 2 mm 1e3, 1e4, 1e5 x 1 (20 batches); CF-D 1e4 at 1 and 4 mm (10 batches) and at batches 2/10/40; CF-DL 4 mm 1000 (20 x 50) and 20 x h*(4 mm); CF-DL 1/2/4 mm at N = 200 (4 x 50; 2^33; 1 mm report-only) | 0.9 | 1.4 |
+| J7 | INF warp-cpu EM-only (J0-gated) | J = 1, 10, 100 beamlets x 1e4; cold at J = 1; J = 100 x 3 | 0.3 | 0.75 |
+| J8 | INF python full physics | J = 1 x 1e3, influence output only | 0.15 | 0.3 |
+| J9 | conditional CF-D warp-cpu 1e6 (2 mm; 20 batches; 2^31) | only if cumulative + 1.3 x projection (from the J6 1e5 rate) <= 7.5 h | <= 3.0 | remaining |
+
+Projected J0-J8 3.3 h, caps 6.4 h; hard ceiling 8.0 h cumulative over all signed host records of the step (failures,
+refusals and J0 included). CF-DL at 2 and 10 batches (the floor) and every python point >= 1e5 are recorded
+NOT_RUNNABLE / not measured (projections are labelled and never feed a target); warp-cuda for CF, P3 and INF full
+physics is not run (refused or deferred). Every point runs in a fresh child process (attributable `ru_maxrss`); cold
+= fresh process + empty temporary Warp kernel cache (python: fresh process); warm = populated cache. Recorded per
+point: the eight performance.json metrics (`wall_seconds` end-to-end `Simulation(cfg).run()`, hist/s end-to-end and
+runner-level, `cold_start_seconds`, `compilation_seconds` cold and warm, `host_seconds`, `gpu_kernel_seconds`,
+`gpu_peak_mib`, `host_peak_mib`) with `null_reasons`; the host/kernel split from ONE separate instrumented repeat by a
+benchmark-side timing wrapper around the single `wp.launch` site of `warp_ion_nuclear` (CPU launches are synchronous;
+for the Warp EM paths of P3/INF, if not separable without a `src/ionmc` change, null with that reason); validate's
+accumulator bytes and budget; accuracy: max-dose-voxel relative SE, mean relative SE over voxels > 50 % of max, and
+the derived (labelled) N to 2 % relative SE at the max-dose voxel.
+(4) Runnable rule. A cell is runnable iff: (a) the public contract accepts it (timing below `Simulation.run` only for
+an eff produced by the public `validate`); (b) `validate` accepts it at 2^31, else at 2^33 (smallest accepting budget
+used and recorded); (c) n_batches is the frozen value of (3), else the largest of {40, 20, 10, 2} that validate
+accepts with N divisible by it, else NOT_RUNNABLE; (d) validate's accumulator bytes + 2 GiB <= 16 GiB; (e) projected
+wall (from the nearest measured rate of the same workload/backend, B1 rates for the first CF cell) <= the remaining job
+cap and the remaining step budget. A failing cell is NOT_RUNNABLE with the refusal class and message; no physics,
+scorer, precision, grid or seed change is made to make a cell runnable.
+(5) Target-derivation rule (fixed before any number exists; pure function `propose`, unit-tested on fixed inputs). Per
+runnable workload-defining cell (CF warp-cpu: CF-DL at N_max, and CF-D at its largest measured N, labelled; CF python:
+CF-DL 1000; P3 warp-cpu: WAT f64 at its largest measured N, EM-only; P3 python: WAT 1e4; INF warp-cpu: J = 100;
+INF python: J = 1, labelled): min-metrics (hist/s): floor to 2 significant figures of 0.80 x the minimum over >= 3
+timed repeats, single-run cells 0.70 x the value; max-metrics (`wall_seconds` at that N, `cold_start_seconds`,
+`compilation_seconds` cold, `host_seconds`, `host_peak_mib`): ceil to 2 significant figures of 1.25 x the maximum over
+repeats, single-run 1.5 x the value; `host_peak_mib` capped at 16 384 (flag "cap binding"). The campaign-3 floor of
+20 hist/s (PERF justification) is never lowered: every CF warp-cpu hist/s target is max(rule value, 20) and a rule
+value below 20 is flagged "below campaign-3 need". The 20 hist/s floor applies to every CF warp-cpu throughput target
+(CF-DL and CF-D alike). Only measured values feed targets (no projection or
+extrapolation); `gpu_kernel_seconds` and `gpu_peak_mib` are null "no target proposed: no runnable GPU path for this
+workload (GPU nuclear deferred, operator disposition B)", non-runnable cells "no target proposed: <refusal>". For influence on warp-cuda the V3-007 PERF-1/PERF-2 records are cited as the only
+GPU evidence; no GPU job runs in this step. The coefficient of variation of the repeats is recorded and CV > 10 % flags the metric "noisy" (target still by the
+rule); every throughput target carries the measured max-voxel relative SE at its N. The proposal is therefore
+explicitly incomplete against the release-plan schema (3 workloads x 8 metrics).
+(6) Stop conditions. (i) Cumulative signed host wall >= 8.0 h, or a job whose projection would cross 8.0 h: stop and
+record what was measured. (ii) A job failing twice (execution failure, crash, runner refusal): its cells FAILED, no
+third attempt. (iii) A WSL/host crash: narrow per the diagnostic rules before any further heavy job. (iv) A job above
+1.5 x its projection: re-project; drop J9 first, then J8, then J6 subsets. (v) Any `src/ionmc` change during the step
+voids it: all jobs run at ONE clean SHA.
+(7) Records and seeds. Schema `ionmc-perf-calib-1` (one record per job; no key named `source`; label "calibration
+measurement; no target; no pass/fail"; status RECORDED | NOT_RUNNABLE | FAILED; code SHA, `src_ionmc` tree, hardware,
+versions, host env and thread probe, cache state, seeds, eff digest, refusal), committed under
+`benchmarks/results/perf-calibration-1/` (`<job>.json`, `summary.json`, `seed-ledger.json`, `proposed-targets.json`);
+generated RUN outputs deleted after the commit. Seed family `perfcal1` (new, ledgered, disjoint from every existing
+base): seed = 21 000 000 + 1000 j + 10 p + r, j = job number (0-9), p = index of the point in the job's frozen list of
+(3), r = 0 cold or warm-up, 1-3 timed repeats, 4 instrumented repeat; the single retry of (6)(ii) uses r + 5; each seed
+is drawn at most once and a seed of a refused or failed run is consumed, never reused.
+(8) Recording and ratification. After the runs: a Status entry "A-10 calibration-1 recorded" (jobs, run ids,
+cumulative host h, NOT_RUNNABLE cells), the versioned proposal `validation/plans/performance-targets-proposal-v1.md`
+(status "PROPOSED — unratified; not a release plan") and dated notes on the ledger rows V1-MUST-034 and V2-PERF, which
+stay "planned". No `validation/release-plan.json` is created (the fail-closed evaluator accepts only a frozen, complete
+plan) and `experiment/v3/performance.json` is not edited. The targets stay unratified until frozen in the reviewed
+release plan (V3-012); later changes need a versioned amendment that preserves these records. No operator
+intervention is required (performance decisions are autonomous; no intervention category applies); the operator is
+informed.
+(9) Conditions. A-10 is committed and reviewed (Codex) before any calibration script is committed; scripts
+(`benchmarks/transport/perf_calibration.py`, `benchmarks/transport/bench_ion_nuclear.py`, tests in
+`tests/ionmc/test_bench_smoke.py`) are reviewed and CI is green at the single measurement SHA, whose `src/ionmc` tree
+equals the last A-8 source-transition link's `to_src_ionmc_tree` (transport byte-identical to 8a9570d1; no new link).
+Host runner only; one job at a time, no other host job and no sandbox pytest while a job runs; `IONMC_SINGLE_PROCESS=1`,
+`OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `MKL_NUM_THREADS`, `NUMEXPR_NUM_THREADS` = 1 before numpy, device `cpu`,
+`cpu_workers = 1`, verified per B1 clarification 1 (2); the next job starts only after the previous record is
+recovered. Not a clinical claim.
+
 **PERF measurement protocol (fixed now).** One host job per (backend, case) through `run_host_validation`, logged
 (telemetry), at the same clean SHA, `cpu_workers = 1`, thread limits 1. The Warp thread count is recorded; more
 than one thread FAILS the run. Each job loads tables and kernels, then performs one untimed warm-up of 20
