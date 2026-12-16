@@ -109,7 +109,7 @@ def _head() -> str:
     ).stdout.strip()
 
 
-def _job_record(pc: Any, job: str = "J3", attempt: int = 1) -> dict[str, Any]:
+def _job_record(pc: Any, job: str = "J3", attempt: int = 1, cum: float = 0.0) -> dict[str, Any]:
     seeds = [
         {**{k: e[k] for k in ("p", "r", "attempt", "seed")}, "status": "consumed"}
         for e in pc.all_seeds()
@@ -135,7 +135,9 @@ def _job_record(pc: Any, job: str = "J3", attempt: int = 1) -> dict[str, Any]:
         "status": "RECORDED",
         "code_sha": _head(),
         **pc.measurement_tree("HEAD"),
-        "cumulative_hours_in": 0.5,
+        "cumulative_hours_in": round(cum, 2),
+        "cumulative_hours_supplied": round(cum, 2),
+        "cumulative_hours_derived": cum,
         "j0_path": None,
         "inputs": [],
         "seeds": seeds,
@@ -144,18 +146,18 @@ def _job_record(pc: Any, job: str = "J3", attempt: int = 1) -> dict[str, Any]:
 
 
 def _setup(tmp_path: Path, mutate: dict[str, Any] | None = None, rid: str = RID,
-           job: str = "J3", signed: bool = True) -> dict[str, Any]:  # fmt: skip
+           job: str = "J3", signed: bool = True, cum: float = 0.0) -> dict[str, Any]:  # fmt: skip
     """A published job record, its synthetic signed host-run record (throwaway key, injected trust) and a
     tracked results dir holding the planned seed ledger."""
     pc, at = _pc(), _attest()
     root, hosts, results = tmp_path / "root", tmp_path / "hosts", tmp_path / "results"
-    rec = _job_record(pc, job)
+    rec = _job_record(pc, job, cum=cum)
     pub = root / "benchmarks/generated" / rid / pc.STEP / pc.record_name(job, 1)
     pub.parent.mkdir(parents=True, exist_ok=True)
     pub.write_text(pc.dumps(rec))
     digest, _ = pc._r2_io().published_manifest(root, rid)
     hr = {"task_id": "V3-009", "sha": rec["code_sha"], "sha_after": rec["code_sha"], "run_id": rid,
-          "argv": pc.expected_argv(job, 1, 0.5, None), "exit_code": 0, "succeeded": True, "timed_out": False,
+          "argv": pc.expected_argv(job, 1, cum, None), "exit_code": 0, "succeeded": True, "timed_out": False,
           "dirty_before": False, "dirty_after": False, "committed_state_unchanged": True,
           "duration_seconds": 123.0, "output_manifest_sha256": digest, **(mutate or {})}  # fmt: skip
     kp = at.keypair_from_seed(bytes(range(32)))
@@ -197,7 +199,7 @@ def test_bind_writes_once_and_consumes_seeds(tmp_path: Path) -> None:
     ("mutate", "needle"),
     [
         (
-            {"argv": ["/usr/bin/python", *_pc().expected_argv("J3", 1, 0.5, None)[1:]]},
+            {"argv": ["/usr/bin/python", *_pc().expected_argv("J3", 1, 0.0, None)[1:]]},
             "not exactly",
         ),
         ({"argv": _pc().expected_argv("J3", 1, 0.25, None)}, "not exactly"),
@@ -241,7 +243,7 @@ def test_bind_refuses_unsigned_untrusted_missing_and_tampered(tmp_path: Path) ->
     s = _setup(tmp_path / "c")
     pub = s["root"] / "benchmarks/generated" / RID / s["pc"].STEP / "J3-attempt-1.json"
     pub.write_text(
-        pub.read_text().replace('"cumulative_hours_in": 0.5', '"cumulative_hours_in": 0.25')
+        pub.read_text().replace('"cumulative_hours_in": 0.0', '"cumulative_hours_in": 0.25')
     )
     with pytest.raises(
         SystemExit, match="identity mismatch"
@@ -297,3 +299,70 @@ def test_summarize_bound_only_signed_wall_and_refusals(tmp_path: Path) -> None:
     (s["results"] / "J4-attempt-1.json").write_text(pc.dumps(_job_record(pc, "J4")))
     with pytest.raises(SystemExit, match="no binding"):
         pc.summarize(s["results"], s["hosts"], s["trust"], gen)
+
+
+def test_bind_stores_the_seal_and_verify_bound_checks_it(tmp_path: Path) -> None:
+    s = _setup(tmp_path)
+    pc = s["pc"]
+    out = json.loads(_bind(s).read_text())
+    assert set(pc.BIND_FIELDS) <= set(out) and pc.body_sha256(out) == out["published_sha256"]
+    pub = s["root"] / "benchmarks/generated" / RID / pc.STEP / "J3-attempt-1.json"
+    assert out["published_sha256"] == pc.sha256_file(pub)
+    assert out["output_manifest_sha256"] == pc._r2_io().published_manifest(s["root"], RID)[0]
+    res = pc.verify_bound(out, s["hosts"], s["trust"], s["root"])
+    assert res["signed_duration_seconds"] == 123.0 and "reachable;" in res["manifest_seal"]
+    res = pc.verify_bound(out, s["hosts"], s["trust"], tmp_path / "nowhere")
+    assert "not reachable" in res["manifest_seal"]
+    pub.write_text(pub.read_text().replace('"wall_seconds": 10.0', '"wall_seconds": 12.0'))
+    with pytest.raises(SystemExit, match="manifest seal"):
+        pc.verify_bound(out, s["hosts"], s["trust"], s["root"])
+    with pytest.raises(SystemExit, match="published_sha256"):
+        pc.verify_bound(
+            {k: v for k, v in out.items() if k != "output_manifest_sha256"}, s["hosts"], s["trust"]
+        )
+
+
+def test_mutated_metric_in_bound_record_is_refused(tmp_path: Path) -> None:
+    s = _setup(tmp_path)
+    pc = s["pc"]
+    dest = _bind(s)
+    rec = json.loads(dest.read_text())
+    rec["points"][0]["metrics"]["wall_seconds"] = 11.0
+    dest.write_text(pc.dumps(rec))
+    notes: list[str] = []
+    assert pc.load_refs(s["results"], notes, s["hosts"], s["trust"]) == []
+    assert any("published_sha256 seal" in n for n in notes)
+    gen = tmp_path / "gen"
+    gen.mkdir()
+    with pytest.raises(SystemExit, match="published_sha256 seal"):
+        pc.summarize(s["results"], s["hosts"], s["trust"], gen)
+    with pytest.raises(SystemExit, match="published_sha256 seal"):
+        pc.derived_cumulative_hours(s["results"], s["hosts"], s["trust"])
+
+
+def test_cumulative_hours_are_derived_from_bound_signed_durations(tmp_path: Path) -> None:
+    s = _setup(tmp_path)
+    pc = s["pc"]
+    assert pc.derived_cumulative_hours(s["results"], s["hosts"], s["trust"]) == 0.0
+    _bind(s)
+    h = 123.0 / 3600
+    assert pc.derived_cumulative_hours(s["results"], s["hosts"], s["trust"]) == pytest.approx(h)
+    assert pc.check_cumulative(round(h, 2), s["results"], s["hosts"], s["trust"]) == pytest.approx(
+        h
+    )
+    with pytest.raises(SystemExit, match="differs from the derived"):
+        pc.check_cumulative(0.5, s["results"], s["hosts"], s["trust"])
+    # J4 run with a supplied 0.00 h while J3 is bound: bind refuses
+    s4 = _setup(tmp_path, rid="RUN-test-perfcal-2", job="J4", cum=0.0)
+    with pytest.raises(SystemExit, match="differs from the derived"):
+        _bind(s4, rid="RUN-test-perfcal-2", job="J4")
+    # a run that states a derived value other than the bound records give: refused
+    s4 = _setup(tmp_path / "b", rid="RUN-test-perfcal-3", job="J3", cum=0.004)
+    with pytest.raises(SystemExit, match="cumulative_hours_derived"):
+        _bind(s4, rid="RUN-test-perfcal-3")
+    s5 = _setup(tmp_path, rid="RUN-test-perfcal-4", job="J5", cum=h)
+    out = json.loads(_bind(s5, rid="RUN-test-perfcal-4", job="J5").read_text())
+    assert out["cumulative_hours_supplied"] == 0.03 and out[
+        "cumulative_hours_derived"
+    ] == pytest.approx(h)
+    assert pc.derived_cumulative_hours(s["results"], s["hosts"], s["trust"]) == pytest.approx(2 * h)

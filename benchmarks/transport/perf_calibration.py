@@ -1052,6 +1052,8 @@ def base_record(job: str, attempt: int, args: argparse.Namespace, D: Any, sha: s
             "versions": versions(), "host_env": D.observed_host_env(), "host_env_before_numpy": ENV_BEFORE_NUMPY,
             "thread_probe": D.thread_probe(), "cpu_workers": 1, "device": "cpu", "argv": list(sys.argv),
             "inputs": inputs, "cumulative_hours_in": args.cumulative_hours, "budget_hours": args.budget_hours,
+            "cumulative_hours_supplied": args.cumulative_hours,
+            "cumulative_hours_derived": getattr(args, "cumulative_hours_derived", None),
             "footer": FOOTER}  # fmt: skip
 
 
@@ -1121,7 +1123,11 @@ def run_job(args: argparse.Namespace) -> int:
     if final.exists():
         raise SystemExit(f"refused: {final} exists (write-once)")
     partial = out_dir / f"{args.job}.partial.json"
-    if job != 0 and args.cumulative_hours + JOB_PROJECTION_H.get(job, 0.0) > args.budget_hours:
+    # A-10 clarification 2 (3) / REVIEW-6ca2893f F2: on the host path the cumulative hours are DERIVED from the
+    # signed durations of the bound tracked records (``main`` checked the supplied argv value against it)
+    derived_h = getattr(args, "cumulative_hours_derived", None)
+    cum_h = float(derived_h) if derived_h is not None else float(args.cumulative_hours)
+    if job != 0 and cum_h + JOB_PROJECTION_H.get(job, 0.0) > args.budget_hours:
         print("refused: cumulative + projection exceeds the step budget (stop rule (i))", file=sys.stderr)
         return 3
     inputs = [{"path": str(SELF.relative_to(REPO)), "sha256": sha256_file(SELF)},
@@ -1170,7 +1176,7 @@ def run_job(args: argparse.Namespace) -> int:
     cap_s = (JOB_CAP_H_J0 if job == 0 else (JOB_CAP_H.get(job) or J9_CAP_MAX_H)) * 3600
     if job == 9:  # unreachable for --smoke (refused above)
         rate = next((r for r in ctx.refs if r["key"] == ["CF-D", "warp-cpu", "float64", ""] and r["n"] == 10**5), None)
-        ok, why = j9_allowed(args.cumulative_hours, (rate["n"] / rate["wall"]) if rate else None)
+        ok, why = j9_allowed(cum_h, (rate["n"] / rate["wall"]) if rate else None)
         rec["j9_gate"] = {"allowed": ok, "reason": why}
         if not ok:
             cells = []
@@ -1195,7 +1201,7 @@ def run_job(args: argparse.Namespace) -> int:
 
         res = runnable(pt, vf, rate_fn if job != 0 else None,
                        max(deadline - time.perf_counter(), 0.0),
-                       (args.budget_hours - args.cumulative_hours) * 3600 - (time.perf_counter() - t_start))  # fmt: skip
+                       (args.budget_hours - cum_h) * 3600 - (time.perf_counter() - t_start))  # fmt: skip
         if not res["runnable"]:
             points.append(point_record(pt, info, res, [], "NOT_RUNNABLE", table_id, D.EVIDENCE_TABLE_ID))
         elif job == 0:
@@ -1274,6 +1280,18 @@ def check_prior_trees(records_dir: Path, current: dict[str, str]) -> None:
                              f"one is {current} (A-10 clarification 2 (1); the step is void)")  # fmt: skip
 
 
+# Every field ``bind`` adds to the published record; the tracked record without them is byte-identical (``dumps``)
+# to the published record whose digest the signed output manifest attests (REVIEW-6ca2893f F3).
+BIND_FIELDS = ("run_id", "host_record_sha256", "signed_duration_seconds", "published_sha256", "output_manifest_sha256")
+CUM_TOL_H = 0.005 + 1e-9  # the %.2f rounding of --cumulative-hours in the canonical argv
+
+
+def body_sha256(rec: dict[str, Any]) -> str:
+    """sha256 of ``dumps`` of ``rec`` with ``BIND_FIELDS`` removed: the bytes of the published record it was
+    bound from (``dumps`` is the serialization that wrote it)."""
+    return hashlib.sha256(dumps({k: v for k, v in rec.items() if k not in BIND_FIELDS}).encode()).hexdigest()
+
+
 def pinned_trust() -> dict[str, dict[str, str]]:
     """The committed trust file at HEAD, after checking that the verifier modules on disk equal their HEAD
     blobs (as ``v3009_driver.pinned_trust`` of the B1 flow)."""
@@ -1327,6 +1345,38 @@ def check_host_record(hr: dict[str, Any], run_id: str, code_sha: str, argv: list
     return float(dur)  # type: ignore[arg-type]  # _is_pos_finite checked it
 
 
+def derived_cumulative_hours(records_dir: Path, host_records: Path | None = None,
+                             trust: dict[str, Any] | None = None) -> float:  # fmt: skip
+    """The step's cumulative signed host hours: the sum of ``signed_duration_seconds`` of every bound tracked
+    record of ``records_dir`` (each re-verified by ``verify_bound``) / 3600. Refuses an unbound or misnamed
+    record and a run id bound twice (A-10 clarification 2 (3); REVIEW-6ca2893f F2)."""
+    trust = trust if trust is not None else pinned_trust()
+    total, rids = 0.0, set()
+    for f in sorted(records_dir.glob("J*.json")) if records_dir.is_dir() else []:
+        if f.name.endswith((".partial.json", ".validate-only.json")):
+            continue
+        rec = json.loads(f.read_text())
+        if not RECORD_RE.fullmatch(f.name) or f.name != record_name(str(rec.get("job")), rec.get("attempt", 0)):
+            raise SystemExit(f"refused: {f.name} is not a <job>-attempt-<n>.json record of its own (job, attempt)")
+        if rec.get("run_id") in rids:
+            raise SystemExit(f"refused: run id {rec.get('run_id')} is bound twice")
+        res = verify_bound(rec, host_records, trust)
+        rids.add(rec["run_id"])
+        total += res["signed_duration_seconds"]
+    return total / 3600
+
+
+def check_cumulative(supplied: float, records_dir: Path, host_records: Path | None = None,
+                     trust: dict[str, Any] | None = None) -> float:  # fmt: skip
+    """Refuse unless the supplied ``--cumulative-hours`` equals the derived value up to its %.2f rounding;
+    returns the derived value (the one the ceiling, the J9 rule and the cap projections use)."""
+    derived = derived_cumulative_hours(records_dir, host_records, trust)
+    if not (isinstance(supplied, int | float) and abs(float(supplied) - derived) <= CUM_TOL_H):
+        raise SystemExit(f"refused: --cumulative-hours {supplied!r} differs from the derived signed cumulative hours "
+                         f"{derived:.6f} (pass {derived:.2f}; A-10 clarification 2 (3))")  # fmt: skip
+    return derived
+
+
 def canonical_argv_of(rec: dict[str, Any]) -> list[str]:
     """The canonical invocation a job record implies (job, attempt, cumulative hours in, J0 path)."""
     try:
@@ -1335,14 +1385,26 @@ def canonical_argv_of(rec: dict[str, Any]) -> list[str]:
         raise SystemExit(f"refused: record {rec.get('job')}/{rec.get('attempt')} has no canonical argv: {exc}") from exc
 
 
-def verify_bound(rec: dict[str, Any], host_records: Path | None = None,
-                 trust: dict[str, Any] | None = None) -> dict[str, Any]:  # fmt: skip
+def verify_bound(rec: dict[str, Any], host_records: Path | None = None, trust: dict[str, Any] | None = None,
+                 samples_root: Path | None = None) -> dict[str, Any]:  # fmt: skip
     """Re-verify a tracked bound record against its materialized signed host-run record
-    (``<host_records>/<run_id>.json``; refused when missing): file digest = ``host_record_sha256``, every
-    check of ``check_host_record`` and signed duration = ``signed_duration_seconds``. Returns the host record."""
+    (``<host_records>/<run_id>.json``; refused when missing): file digest = ``host_record_sha256``, every check
+    of ``check_host_record`` (with the stored ``output_manifest_sha256`` as the signed manifest identity) and
+    signed duration = ``signed_duration_seconds``. The seal (REVIEW-6ca2893f F3): (a) ``body_sha256(rec)`` =
+    ``published_sha256``; (b) the signed record's ``output_manifest_sha256`` = the stored one; (c) when the
+    published outputs of the run are reachable under ``samples_root`` (default the repository), their manifest
+    digest = ``output_manifest_sha256`` and its entry for the record path = ``published_sha256``; otherwise
+    (a)+(b) are the seal and ``manifest_seal`` says so. Returns ``{"host_record", "signed_duration_seconds",
+    "manifest_seal"}``."""
     rid, hsha = rec.get("run_id"), rec.get("host_record_sha256")
     if not (isinstance(rid, str) and RUN_ID_RE.fullmatch(rid) and isinstance(hsha, str)):
         raise SystemExit("refused: record has no binding (run_id / host_record_sha256)")
+    psha, msha = rec.get("published_sha256"), rec.get("output_manifest_sha256")
+    if not all(isinstance(x, str) and re.fullmatch(r"[0-9a-f]{64}", x) for x in (psha, msha)):
+        raise SystemExit(f"refused: binding of {rid} has no published_sha256 / output_manifest_sha256")
+    if body_sha256(rec) != psha:
+        raise SystemExit(f"refused: the tracked record bound to {rid} differs from its published record "
+                         "(published_sha256 seal)")  # fmt: skip
     f = (host_records or HOST_RECORDS) / f"{rid}.json"
     if not f.is_file():
         raise SystemExit(f"refused: the signed host-run record of {rid} is not materialized at {f}")
@@ -1350,10 +1412,24 @@ def verify_bound(rec: dict[str, Any], host_records: Path | None = None,
         raise SystemExit(f"refused: {f.name} does not match host_record_sha256 of the binding")
     hr = json.loads(f.read_text())
     dur = check_host_record(hr, rid, str(rec.get("code_sha")), canonical_argv_of(rec),
-                            trust if trust is not None else pinned_trust(), None)  # fmt: skip
+                            trust if trust is not None else pinned_trust(), msha)  # fmt: skip
     if dur != rec.get("signed_duration_seconds"):
         raise SystemExit(f"refused: signed_duration_seconds of the binding differs from the signed record of {rid}")
-    return hr  # type: ignore[no-any-return]
+    root = samples_root or REPO
+    if any((root / r / rid).exists() or (root / r / rid).is_symlink()
+           for r in ("validation/generated", "benchmarks/generated")):  # fmt: skip
+        try:
+            digest, files = _r2_io().published_manifest(root, rid)
+        except Exception as exc:  # noqa: BLE001  (RecordError of the reproducer)
+            raise SystemExit(f"refused: published outputs of {rid} unreadable: {exc}") from exc
+        name = record_name(str(rec.get("job")), rec.get("attempt", 0))
+        if digest != msha or files.get(f"{DEFAULT_OUT_REL}/{name}") != psha:
+            raise SystemExit(f"refused: the published outputs of {rid} do not match the binding's manifest seal")
+        seal = "published manifest reachable; entry equals published_sha256"
+    else:
+        seal = (f"published manifest of {rid} not reachable under {root}; sealed by published_sha256 and the signed "
+                "output_manifest_sha256 only")  # fmt: skip
+    return {"host_record": hr, "signed_duration_seconds": dur, "manifest_seal": seal}
 
 
 def load_bound_j0(j0_path: str, records_dir: Path, host_records: Path | None = None,
@@ -1416,6 +1492,10 @@ def bind(job: str, attempt: int, run_id: str, results: Path | None = None, host_
     hr = json.loads(hr_file.read_text())
     trust = trust if trust is not None else pinned_trust()
     dur = check_host_record(hr, run_id, rec["code_sha"], canonical_argv_of(rec), trust, digest)
+    derived = check_cumulative(rec.get("cumulative_hours_in"), results, host_records, trust)
+    rd = rec.get("cumulative_hours_derived")
+    if not (isinstance(rd, int | float) and not isinstance(rd, bool) and abs(rd - derived) <= 1e-9):
+        raise SystemExit(f"refused: {name} states cumulative_hours_derived {rd!r}, the bound records give {derived}")
     tree = _tree_of(rec)
     if tree != measurement_tree(rec["code_sha"]):
         raise SystemExit(f"refused: {name} states measurement tree {tree}, its commit has another")
@@ -1434,7 +1514,9 @@ def bind(job: str, attempt: int, run_id: str, results: Path | None = None, host_
     if any(e["status"] != "planned" for e in hits):
         raise SystemExit(f"refused: a seed of {name} is already consumed in the ledger")
     out = {**rec, "run_id": run_id, "host_record_sha256": sha256_file(hr_file), "signed_duration_seconds": dur,
-           "published_sha256": content_sha}  # fmt: skip
+           "published_sha256": content_sha, "output_manifest_sha256": digest}  # fmt: skip
+    if set(out) - set(rec) != set(BIND_FIELDS) or body_sha256(out) != content_sha:
+        raise SystemExit(f"refused: {name} already carries binding fields or does not reserialize to its bytes")
     write_once(dest, out)
     for e in hits:
         e.update(status="consumed", run_id=run_id, record=name, record_sha256=sha256_file(dest))
@@ -1551,6 +1633,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     bd.add_argument("--job", required=True, choices=[f"J{j}" for j in range(10)])
     bd.add_argument("--attempt", type=int, choices=(1, 2), required=True)
     bd.add_argument("--run-id", required=True)
+    cu = sub.add_parser("cumulative", help="print the derived signed cumulative hours of the bound records (the "
+                        "--cumulative-hours value of the next job's canonical argv)")
+    cu.add_argument("--records", default=RESULTS_REL)
     sm = sub.add_parser("summarize")
     sm.add_argument("--records", default=RESULTS_REL)
     sm.add_argument("--out", default=f"{RESULTS_REL}/summary.json")
@@ -1563,6 +1648,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     if a.cmd == "bind":
         dest = bind(a.job, a.attempt, a.run_id)
         print(f"bound {a.job} attempt {a.attempt} to {a.run_id} -> {dest.relative_to(REPO)}  {FOOTER}")
+        return 0
+    if a.cmd == "cumulative":
+        h = derived_cumulative_hours(REPO / a.records)
+        print(json.dumps({"cumulative_hours_derived": h, "argv_value": f"{h:.2f}"}))
         return 0
     if a.cmd == "summarize":
         write_once(REPO / a.out, summarize(REPO / a.records))
@@ -1581,8 +1670,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     a.out = str(out)
     if a.cache_dir:
         os.environ["IONMC_CACHE_DIR"] = str(Path(a.cache_dir).resolve())
+    a.cumulative_hours_derived = None
     if not a.validate_only and not a.smoke:  # a smoke runs in the sandbox on a dirty tree; its record says so
         host_gate()
+        rd = Path(a.records_dir) if os.path.isabs(a.records_dir) else REPO / a.records_dir
+        a.cumulative_hours_derived = check_cumulative(a.cumulative_hours, rd)
     return run_job(a)
 
 

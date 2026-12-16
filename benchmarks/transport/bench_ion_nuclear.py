@@ -284,6 +284,7 @@ def run_job(args: argparse.Namespace) -> int:
     if args.cumulative_hours + PROJECTION_H > args.budget_hours:
         print("refused: the cumulative step budget cannot take J1", file=sys.stderr)
         return 3
+    derived_h: float | None = None
     if args.smoke:
         sha, dirty = pc.git_state()
         tree = pc.src_tree()
@@ -295,6 +296,11 @@ def run_job(args: argparse.Namespace) -> int:
         if bad or not ENV_BEFORE_NUMPY:
             raise SystemExit(f"refused: host environment not frozen before numpy: {bad}")
         tree = pc.src_tree()
+        # REVIEW-6ca2893f F2: the cumulative hours are derived from the signed durations of the bound records
+        derived_h = pc.check_cumulative(args.cumulative_hours, pc.RESULTS)
+        if derived_h + PROJECTION_H > args.budget_hours:
+            print("refused: the derived cumulative step budget cannot take J1", file=sys.stderr)
+            return 3
     mtree = pc.measurement_tree("HEAD")
     if not args.smoke:  # A-10 clarification 2 (1): one measurement tree across the step
         pc.check_prior_trees(pc.RESULTS, mtree)
@@ -331,6 +337,7 @@ def run_job(args: argparse.Namespace) -> int:
            "cpu_workers": 1, "device": "cpu", "argv": list(sys.argv),
            "inputs": [{"path": str(p.relative_to(REPO)), "sha256": pc.sha256_file(p)} for p in ins],
            "cumulative_hours_in": args.cumulative_hours, "budget_hours": args.budget_hours, "job_cap_h": JOB_CAP_H,
+           "cumulative_hours_supplied": args.cumulative_hours, "cumulative_hours_derived": derived_h,
            "projection_h": PROJECTION_H, "job_wall_seconds": time.perf_counter() - t_job,
            "seeds": [{"p": pl["p"], "r": int(r), "attempt": args.attempt, "seed": s, "status": "consumed"} for pl in plan for r, s in pl["seeds"].items()],
            "points": points, "nuclear_off_ratio_c400": ratio_block(byp[1], byp[0]),

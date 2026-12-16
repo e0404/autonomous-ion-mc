@@ -173,30 +173,62 @@ def _git_sha256(sha: str, path: str) -> str:
     return hashlib.sha256(blob).hexdigest()
 
 
-def _anchored_dir(tmp_path: Path, summary: bool = True, **kw: Any) -> tuple[Path, Path]:
-    """An anchored tracked dir: one bound record at HEAD whose input is a file committed at HEAD, its
-    materialized host record and summary.json."""
+def _anchored_dir(
+    tmp_path: Path, monkeypatch: Any, summary: bool = True, **kw: Any
+) -> tuple[Path, Path]:
+    """An anchored tracked dir: one record at HEAD whose input is a file committed at HEAD, bound as ``bind`` does
+    (``published_sha256`` / ``output_manifest_sha256`` seal) to a synthetic host-run record SIGNED with a throwaway
+    ed25519 key whose trust map is injected into the shared verifier (``perf_calibration.pinned_trust``), and
+    summary.json."""
     import hashlib
+    import importlib
 
+    pc = _mod()._perfcal()
+    if str(REPO) not in sys.path:
+        sys.path.insert(0, str(REPO))
+    at = importlib.import_module("infrastructure.experiment_v3.attest")
     head = _head()
     d, hosts = tmp_path / "recs", tmp_path / "hosts"
     d.mkdir(parents=True)
     hosts.mkdir()
-    (hosts / "RUN-p1.json").write_text('{"synthetic": "host record"}\n')
-    hsha = hashlib.sha256((hosts / "RUN-p1.json").read_bytes()).hexdigest()
     inp = "benchmarks/transport/perf_propose.py"
-    rec = _rec("J3", code_sha=head, run_id="RUN-p1", host_record_sha256=hsha,
+    rec = _rec("J3", code_sha=head, cumulative_hours_in=0.0, j0_path=None,
                inputs=[{"path": inp, "sha256": _git_sha256(head, inp)}])  # fmt: skip
     rec.update(kw)
+    manifest = "e" * 64  # the published outputs are not reachable here: (a)+(b) are the seal
+    kp = at.keypair_from_seed(bytes(range(32)))
+    hr = at.sign_record({"task_id": "V3-009", "sha": head, "sha_after": head, "run_id": "RUN-p1",
+                         "argv": pc.expected_argv("J3", 1, 0.0, None), "exit_code": 0, "succeeded": True,
+                         "timed_out": False, "dirty_before": False, "dirty_after": False,
+                         "committed_state_unchanged": True, "duration_seconds": 60.0,
+                         "output_manifest_sha256": manifest}, kp, "host-runner")  # fmt: skip
+    (hosts / "RUN-p1.json").write_text(json.dumps(hr))
+    monkeypatch.setattr(
+        pc, "pinned_trust", lambda: {"host-runner": {kp.key_id: kp.public_key.hex()}}
+    )
+    hsha = hashlib.sha256((hosts / "RUN-p1.json").read_bytes()).hexdigest()
+    bound = {**rec, "run_id": "RUN-p1", "host_record_sha256": hsha, "signed_duration_seconds": 60.0,
+             "published_sha256": hashlib.sha256(pc.dumps(rec).encode()).hexdigest(),
+             "output_manifest_sha256": manifest}  # fmt: skip
     f = d / "J3-attempt-1.json"
-    f.write_text(json.dumps(rec))
+    f.write_text(pc.dumps(bound))
     if summary:
-        job = {"job": "J3", "attempt": 1, "run_id": "RUN-p1", "host_record_sha256": hsha,
-               "record_sha256": hashlib.sha256(f.read_bytes()).hexdigest()}  # fmt: skip
-        (d / "summary.json").write_text(
-            json.dumps({"schema": "ionmc-perf-calib-summary-1", "jobs": [job]})
-        )
+        _write_summary(d)
     return d, hosts
+
+
+def _write_summary(d: Path) -> None:
+    import hashlib
+
+    jobs = []
+    for f in sorted(d.glob("J*.json")):
+        r = json.loads(f.read_text())
+        jobs.append({"job": r["job"], "attempt": r["attempt"], "run_id": r["run_id"],
+                     "host_record_sha256": r["host_record_sha256"],
+                     "record_sha256": hashlib.sha256(f.read_bytes()).hexdigest()})  # fmt: skip
+    (d / "summary.json").write_text(
+        json.dumps({"schema": "ionmc-perf-calib-summary-1", "jobs": jobs})
+    )
 
 
 def _cli(d: Path, hosts: Path, tmp_path: Path) -> tuple[int, Path, Path]:
@@ -206,8 +238,8 @@ def _cli(d: Path, hosts: Path, tmp_path: Path) -> tuple[int, Path, Path]:
     return rc, out, md
 
 
-def test_propose_cli_accepted_writes_markdown(tmp_path: Path) -> None:
-    d, hosts = _anchored_dir(tmp_path)
+def test_propose_cli_accepted_writes_markdown(tmp_path: Path, monkeypatch: Any) -> None:
+    d, hosts = _anchored_dir(tmp_path, monkeypatch)
     rc, out, md = _cli(d, hosts, tmp_path)
     assert rc == 0 and _head() in md.read_text()
     assert json.loads(out.read_text())["anchored"] is True
@@ -222,9 +254,12 @@ def test_propose_cli_refuses_lone_unanchored_record(tmp_path: Path) -> None:
     assert any("summary.json missing" in r for r in json.loads(out.read_text())["refused"])
 
 
-def test_propose_cli_refuses_tampered_input_and_missing_host_record(tmp_path: Path) -> None:
+def test_propose_cli_refuses_tampered_input_and_missing_host_record(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
     d, hosts = _anchored_dir(
         tmp_path / "a",
+        monkeypatch,
         inputs=[{"path": "benchmarks/transport/perf_propose.py", "sha256": "c" * 64}],
     )
     rc, out, md = _cli(d, hosts, tmp_path / "a")
@@ -232,11 +267,11 @@ def test_propose_cli_refuses_tampered_input_and_missing_host_record(tmp_path: Pa
     assert any(
         "differs from the artifact bytes" in r for r in json.loads(out.read_text())["refused"]
     )
-    d, hosts = _anchored_dir(tmp_path / "b")
+    d, hosts = _anchored_dir(tmp_path / "b", monkeypatch)
     (hosts / "RUN-p1.json").unlink()
     rc, out, md = _cli(d, hosts, tmp_path / "b")
     assert rc != 0 and any("not materialized" in r for r in json.loads(out.read_text())["refused"])
-    d, hosts = _anchored_dir(tmp_path / "c", summary=False)
+    d, hosts = _anchored_dir(tmp_path / "c", monkeypatch, summary=False)
     rc, out, md = _cli(d, hosts, tmp_path / "c")
     assert rc != 0 and any(
         "summary.json missing" in r for r in json.loads(out.read_text())["refused"]
@@ -294,3 +329,31 @@ def test_propose_j0_validate_only_is_lineage_checked_and_yields_no_target() -> N
     assert out["record_ids"] == ["J3-attempt-1"]
     _refused([_rec("J3"), {**j0, "src_ionmc_tree": "f" * 40}], "more than one src/ionmc tree")
     _refused([_rec("J3"), {**j0, "dirty": True}], "dirty")
+
+
+def test_propose_cli_refuses_unsigned_untrusted_and_mutated_metric(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    pc = _mod()._perfcal()
+    # a mutated metric in the bound record (summary digest updated): only the published_sha256 seal catches it
+    d, hosts = _anchored_dir(tmp_path / "a", monkeypatch)
+    f = d / "J3-attempt-1.json"
+    rec = json.loads(f.read_text())
+    rec["points"][0]["runs"][0]["histories_per_second"] = 500.0
+    f.write_text(pc.dumps(rec))
+    _write_summary(d)
+    rc, out, md = _cli(d, hosts, tmp_path / "a")
+    assert rc != 0 and not md.exists()
+    assert any("published_sha256 seal" in r for r in json.loads(out.read_text())["refused"])
+    # the injected trust does not know the key: the shared verifier refuses
+    d, hosts = _anchored_dir(tmp_path / "b", monkeypatch)
+    monkeypatch.setattr(pc, "pinned_trust", lambda: {"host-runner": {}})
+    rc, out, md = _cli(d, hosts, tmp_path / "b")
+    assert rc != 0 and any("unverified" in r for r in json.loads(out.read_text())["refused"])
+    # a summary entry without record_sha256
+    d, hosts = _anchored_dir(tmp_path / "c", monkeypatch)
+    sj = json.loads((d / "summary.json").read_text())
+    del sj["jobs"][0]["record_sha256"]
+    (d / "summary.json").write_text(json.dumps(sj))
+    rc, out, md = _cli(d, hosts, tmp_path / "c")
+    assert rc != 0 and any("record_sha256" in r for r in json.loads(out.read_text())["refused"])

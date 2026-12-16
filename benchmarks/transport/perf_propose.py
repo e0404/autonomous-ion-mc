@@ -3,11 +3,12 @@
 
 ``propose(records)`` turns ``ionmc-perf-calib-1`` records into a PROPOSAL of numeric targets (never a
 release plan, never a verdict). Only measured values feed a target: no projection, no extrapolation.
-The module imports nothing from ``ionmc``, numpy or ``validation/``.
+The module imports nothing from ``ionmc``, numpy or ``validation/`` at import time; ``anchor_reasons`` loads
+``perf_calibration`` by path for its pinned binding verifier (no ionmc / numpy either).
 
 CLI: ``propose --records DIR --out proposed-targets.json --markdown performance-targets-proposal-v1.md``. The CLI
 anchors the records first (A-10 clarification 2 (4), ``anchor_reasons``): the ``summary.json`` of ``perf_calibration
-summarize`` is required, each bound record's file digest and host-record binding are re-verified, and every
+summarize`` is required, each bound record is re-verified by ``perf_calibration.verify_bound``, and every
 declared input digest is checked against the artifact bytes (``git show <code_sha>:<path>``, or the tracked J0
 record). ``render_markdown`` refuses an unanchored proposal.
 
@@ -19,6 +20,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import hashlib
+import importlib.util
 import json
 import re
 import statistics
@@ -480,12 +482,34 @@ def _changed_paths(repo: Path, a: str, b: str) -> list[str] | None:
     return r.stdout.splitlines() if r.returncode == 0 else None
 
 
-def anchor_reasons(directory: Path, records: list[dict[str, Any]], host_records: Path, repo: Path = REPO) -> list[str]:
+PERFCAL = REPO / "benchmarks" / "transport" / "perf_calibration.py"
+
+
+def _perfcal() -> Any:
+    """``perf_calibration`` by path (as ``bench_ion_nuclear`` loads it): the ONE pinned attestation verifier of the
+    bind step (``verify_bound`` / ``check_host_record`` / ``pinned_trust``). Its module import touches no ionmc or
+    numpy; the verifier modules it loads are pinned to their HEAD blobs by ``pinned_trust``."""
+    name = "perf_calibration"
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(name, PERFCAL)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def anchor_reasons(directory: Path, records: list[dict[str, Any]], host_records: Path, repo: Path = REPO,
+                   trust: dict[str, Any] | None = None, samples_root: Path | None = None) -> list[str]:  # fmt: skip
     """A-10 clarification 2 (4): every reason the records in ``directory`` are not anchored (empty = anchored).
 
-    Requires ``summary.json`` listing exactly the record files; re-verifies each record's host binding (``run_id``,
-    ``host_record_sha256`` equal to the summary's and to the sha256 of the materialized signed host-run record
-    ``<host_records>/<run_id>.json``); checks every declared ``inputs[].sha256`` (64-hex) against the artifact bytes:
+    Requires ``summary.json`` listing exactly the record files, each with a 64-hex ``record_sha256``; re-verifies
+    each record's binding through the SAME verifier as the bind step (``perf_calibration.verify_bound`` with the
+    pinned committed trust unless ``trust`` is injected: attestation bound to task id, SHA, run id and output
+    manifest; exact canonical argv; exit 0, succeeded, not timed out, clean, committed state unchanged; the signed
+    duration; the ``published_sha256`` / output-manifest seal of the record body), with ``run_id`` and
+    ``host_record_sha256`` equal to the summary's; checks every declared ``inputs[].sha256`` (64-hex) against the artifact bytes:
     the tracked J0 record for ``RESULTS_REL/J0-attempt-<n>.json``, else ``git show <code_sha>:<path>``; and requires
     successive job commits to differ only by evidence commits (``EVIDENCE_PATHS``)."""
     sj = directory / "summary.json"
@@ -511,11 +535,13 @@ def anchor_reasons(directory: Path, records: list[dict[str, Any]], host_records:
         elif e.get("run_id") != run_id or e.get("host_record_sha256") != hsha:
             why.append(f"{rid}: host binding differs from summary.json")
         else:
-            hf = host_records / f"{run_id}.json"
-            if not hf.is_file():
-                why.append(f"{rid}: signed host-run record {run_id} is not materialized under {host_records}")
-            elif hashlib.sha256(hf.read_bytes()).hexdigest() != hsha:
-                why.append(f"{rid}: host_record_sha256 does not match the materialized host-run record {run_id}")
+            try:
+                pc = _perfcal()
+                pc.verify_bound(rec, host_records, trust if trust is not None else pc.pinned_trust(), samples_root)
+            except SystemExit as exc:
+                why.append(f"{rid}: binding does not re-verify: {exc}")
+        if e is not None and not (isinstance(e.get("record_sha256"), str) and _HEX64.fullmatch(e["record_sha256"])):
+            why.append(f"{rid}: summary.json entry has no 64-hex record_sha256")
         for inp in rec.get("inputs") or []:
             path, dig = (inp.get("path"), inp.get("sha256")) if isinstance(inp, dict) else (None, None)
             if not (isinstance(path, str) and isinstance(dig, str) and _HEX64.fullmatch(dig)):
