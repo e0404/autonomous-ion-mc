@@ -437,10 +437,36 @@ def _tally_capabilities(nuclear: bool = False) -> dict[str, Any]:
     protons and deuterons, generation >= 1, are transported and accepted)."""
     pairs = sorted(producible(PROTON, nuclear=nuclear))
     producible_generations = sorted({g for _, g in pairs})
-    # nuclear=True runs on the Python reference only (warp kernels are V3-005B): the tally
-    # backends are limited accordingly and the warp ones listed as deferred
+    # a proton source + nuclear=True runs on the Python reference only (warp kernels are
+    # V3-005B): the proton-scope tally backends are limited accordingly and the warp ones listed
+    # as deferred; [2026-12-16, CAP-B1 flip] an ion source + nuclear=True also scores on warp-cpu
+    # float64 (pencil, one process): 'backends_by_source' is derived per source from the contract
     tally_backends = ("python",) if nuclear else CHANNEL_BACKENDS
-    deferred = {"deferred_backends": {b: "V3-005B" for b in CHANNEL_BACKENDS if b != "python"}}
+    deferred = {
+        "deferred_backends": {
+            b: (
+                "V3-005B (proton source); an ion source + nuclear=True is supported since the "
+                "CAP-B1 flip (see 'backends_by_source')"
+                if b == "warp-cpu"
+                else "V3-005B"
+            )
+            for b in CHANNEL_BACKENDS
+            if b != "python"
+        },
+        "backends_scope": (
+            "proton source (decision 0041); the backends that score tallies for every source "
+            "species are 'backends_by_source'"
+        ),
+        "backends_by_source": {
+            proj.name: [
+                b
+                for b in CHANNEL_BACKENDS
+                if contract.run_combination_status(b, "float64", True, True, False, 1, proj)[0]
+                == contract.OK
+            ]
+            for proj in (PROTON, *ION_PROJECTILES)
+        },
+    }
     return {
         "quantities": list(TALLY_QUANTITIES),
         "backends": {
@@ -508,7 +534,13 @@ def _tally_capabilities(nuclear: bool = False) -> dict[str, Any]:
             "spectrum edges, negative or non-finite lookup values",
             "a quantum above the precision floor, accumulator memory above the budget",
             "a backend without channels"
-            + (" (warp backends with nuclear=True until V3-005B)" if nuclear else ""),
+            + (
+                " (warp backends with a proton source + nuclear=True until V3-005B; an ion "
+                "source + nuclear=True scores on warp-cpu float64 since the CAP-B1 flip, "
+                "warp-cuda refused)"
+                if nuclear
+                else ""
+            ),
         ],
     }
 
@@ -735,7 +767,10 @@ def _species_capabilities(nuclear: bool = False) -> dict[str, Any]:
                 else {"rule": "e_cut_mev (total MeV)", "e_cut_mev_default": 2.0}
             ),
             "nuclear": (
-                "supported on the python backend with nuclear=True and stopping_model "
+                "supported on the backends "
+                + ", ".join(_nuclear_backends(proj))
+                + " (python reference; warp-cpu float64 pencil single-process since the CAP-B1 "
+                "flip, warp-cuda refused) with nuclear=True and stopping_model "
                 "'bethe-ionmc-v3' (V3-009: exclusive ion event model, fragment transport; "
                 "water = evidence candidate, other H/C/N/O/P/Ca compositions theory-only; Z = 1 "
                 "secondaries are EM-only and the omitted-interaction estimate M is a diagnostic; "

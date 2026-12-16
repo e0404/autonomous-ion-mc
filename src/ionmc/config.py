@@ -137,7 +137,8 @@ INFLUENCE_THRESHOLD_BOUNDS = (0.0, 1.0)
 """``InfluenceOptions.threshold_rel`` must lie in ``[0, 1)`` (0 is lossless)."""
 BEAMLET_TRANSPORT_BACKENDS: tuple[str, ...] = ("python", "warp-cpu", "warp-cuda")
 """Backends that transport a ``BeamletSet`` (V3-007 S3: the python reference backend and both
-Warp backends; nuclear beamlet runs on Warp stay refused by the V3-005B rule)."""
+Warp backends; nuclear beamlet runs on Warp stay refused: the V3-005B rule for a proton source,
+the pencil-only rule "ion-nuclear-warp-pencil-only" for an ion source, CAP-B1)."""
 BEAMLET_PERSISTENCE_AVAILABLE = True
 """V3-007 S5: the beamlet-set result bundle (schema 1.1 writer/reader, ``beamlet__*`` and
 ``influence__*`` arrays, ``ionmc.report`` beamlet renderer) exists. The switch of S1, which made

@@ -394,9 +394,20 @@ def test_nuclear_effective_config_and_capabilities(make_config: MakeConfig, tid:
     # nuclear=True: physics.nuclear true, tally backends python only with warp deferred, the
     # fail-closed list consistent with the accepted secondaries (Codex finding 4)
     assert cap["physics"]["nuclear"] is True and base["physics"]["nuclear"] is False
-    assert list(cap["tallies"]["backends"]) == ["python"]
-    assert cap["tallies"]["deferred_backends"] == {"warp-cpu": "V3-005B", "warp-cuda": "V3-005B"}
+    assert list(cap["tallies"]["backends"]) == ["python"]  # proton scope (backends_scope)
+    # [2026-12-16, CAP-B1 flip] history: deferred_backends was {"warp-cpu": "V3-005B",
+    # "warp-cuda": "V3-005B"}; warp-cpu is deferred for a proton source only and the per-source
+    # tally backends are derived ('backends_by_source': ion sources score on warp-cpu as well)
+    assert cap["tallies"]["deferred_backends"]["warp-cuda"] == "V3-005B"
+    assert cap["tallies"]["deferred_backends"]["warp-cpu"].startswith("V3-005B (proton source)")
+    assert "proton source" in cap["tallies"]["backends_scope"]
+    assert cap["tallies"]["backends_by_source"]["proton"] == ["python"]
+    assert all(
+        cap["tallies"]["backends_by_source"][n] == ["python", "warp-cpu"]
+        for n in ("alpha", "carbon12", "oxygen16")
+    )
     assert "deferred_backends" not in base["tallies"]
+    assert "backends_by_source" not in base["tallies"]
     fc = cap["tallies"]["fail_closed"]
     assert fc[0] == "unknown or unproducible species"  # no sentence lists 'secondary' as an error
     assert not any("secondary" in e or "not an error" in e for e in fc)  # accepted only above
@@ -422,7 +433,10 @@ def test_nuclear_effective_config_and_capabilities(make_config: MakeConfig, tid:
     dom_on, dom_off = c_on["energy_domain"], c_off["energy_domain"]
     assert {k for k in dom_on if dom_on[k] != dom_off.get(k)} == {"rule"}
     assert "(E0 - 6 sigma_E)/A" in dom_on["rule"] and "E0 - 6" not in dom_off["rule"]
-    assert "python backend" in c_on["nuclear"] and "bethe-ionmc-v3" in c_on["nuclear"]
+    # [2026-12-16, CAP-B1 flip] history: the statement began "supported on the python backend";
+    # it now names the derived backends (python and warp-cpu for an ion source)
+    assert c_on["nuclear"].startswith("supported on the backends python, warp-cpu")
+    assert "bethe-ionmc-v3" in c_on["nuclear"]
     c_prod = {(p["species"], p["generation"]) for p in c_on["tallies"]["producible"]}
     assert c_prod == producible(species_by_name("carbon12").projectile, True)
     assert c_on["tallies"]["conditional"]["rule"] == "let-quantum-floor"
@@ -452,10 +466,13 @@ def test_nuclear_effective_config_and_capabilities(make_config: MakeConfig, tid:
 # the old pin was already stale relative to d4d68a7 (digest 145dbd5f): this test only runs with
 # the cache and was not in the LV reruns since S3b]
 # [2026-12-08, V3-009 A-7(i): the ion + nuclear block names bethe-ionmc-v3; d3f1e447 -> d4e4b0c8]
-# [2026-12-16, CAP-B1 flip: d4e4b0c8 -> 1cfdb2be; the only change of the nuclear=False report is
-# the new derived declared["ion_nuclear_run_combinations"] (verified: the digest without that
-# key is the old one d4e4b0c8a90e5fbb103681f43a3af02f510bba3936991ddc1e7f9e710931ed72)]
-CAPABILITIES_SHA256 = "1cfdb2be289305a70ae2be58ec60eb048fd032ab675c4f8e2f2204ca52d2c4d3"
+# [2026-12-16, CAP-B1 flip: d4e4b0c8 -> 1cfdb2be -> cc75109a; the changes of the nuclear=False
+# report are the new derived declared["ion_nuclear_run_combinations"] (digest without that key:
+# d4e4b0c8a90e5fbb103681f43a3af02f510bba3936991ddc1e7f9e710931ed72) and, after review
+# REVIEW-ec4681b4, the ion species_details[*]["nuclear"] statements naming the derived backends
+# (digest with the old "supported on the python backend" wording: 1cfdb2be289305a70ae2be58ec60eb
+# 048fd032ab675c4f8e2f2204ca52d2c4d3); both verified by recomputation]
+CAPABILITIES_SHA256 = "cc75109a5d8cf8850d91292d298a7ada31fbec89970331bcc0356c4f5bb2c9f1"
 
 
 def test_capacity_bounds_follow_decision_0041_section_5(
