@@ -112,6 +112,8 @@ def test_inventory_mount_args() -> None:
         "--ro-bind",
         "/x/archive-inventory.json",
         "/tmp/host/archive-inventory.json",
+    ]
+    assert host_runner.inventory_env_args() == [
         "--setenv",
         "IONMC_HOST_ARCHIVE_INVENTORY",
         "/tmp/host/archive-inventory.json",
@@ -400,3 +402,50 @@ def _completed(argv: list[str], **k: object) -> object:
     import subprocess
 
     return subprocess.CompletedProcess(argv, 0, "", "")
+
+
+# --- Round 3 (REVIEW-4e8ba88f) -------------------------------------------------
+
+
+def test_complete_bwrap_command_sets_inventory_env_after_clearenv(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+
+    from infrastructure.experiment_v3 import sandbox_runtime
+
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(worktree)]
+    subprocess.run([*git, "init", "-q"], check=True)
+    (worktree / "README").write_text("x\n")
+    subprocess.run([*git, "add", "README"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "init"], check=True)
+    venv = tmp_path / "venv"
+    venv.mkdir()
+    monkeypatch.setattr(sandbox_runtime, "require", lambda: "/fake/bwrap")
+    monkeypatch.setattr(host_runner, "require_gpu_device", lambda: None)
+    monkeypatch.setattr(host_runner, "HOST_VENV", venv)
+    monkeypatch.setattr(host_runner, "RUN_ROOT", tmp_path / "share" / "host-runs")
+    inventory = tmp_path / "run" / "archive-inventory.json"
+    args = host_runner.build_bwrap_command(
+        worktree, ["/bin/true"], tmp_path / "run" / "outputs", inventory
+    )
+    assert args[0] == "/fake/bwrap"
+    clear = args.index("--clearenv")
+    env = args.index("IONMC_HOST_ARCHIVE_INVENTORY")
+    assert clear < env and args[env - 1] == "--setenv"
+    assert args[env + 1] == "/tmp/host/archive-inventory.json"
+    assert args.count("IONMC_HOST_ARCHIVE_INVENTORY") == 1
+    binds = [
+        i
+        for i in range(len(args) - 2)
+        if args[i : i + 3]
+        == ["--ro-bind", str(inventory), "/tmp/host/archive-inventory.json"]
+    ]
+    assert len(binds) == 1
+    assert args.index("/tmp/host") > args.index("--tmpfs")
+    for key in host_runner.SAFE_ENV:
+        position = args.index(key)
+        assert args[position - 1] == "--setenv" and position > clear
+    assert args[args.index("--") + 1 :] == ["/bin/true"]

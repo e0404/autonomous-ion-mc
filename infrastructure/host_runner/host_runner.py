@@ -213,15 +213,25 @@ def archive_inventory(
 
 
 def inventory_mount_args(inventory_path: Path) -> list[str]:
-    """bwrap args exposing the signed inventory read-only inside the sandbox.
+    """bwrap args mounting the signed inventory read-only inside the sandbox.
 
     Must follow ``--tmpfs /tmp``; bwrap creates the mount point in that tmpfs.
     """
     return [
         "--dir", SANDBOX_INVENTORY_DIR,
         "--ro-bind", str(inventory_path), SANDBOX_INVENTORY_PATH,
-        "--setenv", INVENTORY_ENV, SANDBOX_INVENTORY_PATH,
     ]
+
+
+def inventory_env_args() -> list[str]:
+    """bwrap args pointing the job at the inventory; must follow ``--clearenv``
+    (bwrap applies --setenv/--clearenv in order, so an earlier setenv is lost)."""
+    return ["--setenv", INVENTORY_ENV, SANDBOX_INVENTORY_PATH]
+
+
+def require_gpu_device() -> None:
+    if not Path("/dev/dxg").exists():
+        raise RuntimeError("/dev/dxg is not available")
 
 
 def build_bwrap_command(
@@ -236,8 +246,7 @@ def build_bwrap_command(
     from infrastructure.experiment_v3.sandbox_runtime import require
     bwrap = require()
 
-    if not Path("/dev/dxg").exists():
-        raise RuntimeError("/dev/dxg is not available")
+    require_gpu_device()
 
     args = [
         bwrap,
@@ -308,6 +317,8 @@ def build_bwrap_command(
 
     for key, value in SAFE_ENV.items():
         args.extend(["--setenv", key, value])
+    if inventory_path is not None:
+        args.extend(inventory_env_args())
 
     args.extend(["--", *argv])
     return args
