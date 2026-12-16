@@ -12,6 +12,7 @@ Whether "unverified" is tolerated (bootstrap) is the caller's decision; see
 infrastructure/validation/local_validation.py.
 """
 
+import hashlib
 import json
 import re
 import sys
@@ -102,3 +103,123 @@ def verify_run_record(
                 f"expected {want!r}"
             )
     return status, reason
+
+
+ARCHIVE_INVENTORY_SCHEMA = "ionmc-host-archive-inventory-1"
+# Exact host-runner run-id shape (host_records.RUN_PATTERN).
+ARCHIVED_RUN_PATTERN = re.compile(r"RUN-\d{8}T\d{6}Z-[0-9a-f]{8}")
+SHA256_PATTERN = re.compile(r"[0-9a-f]{64}")
+
+
+class ArchiveInventoryError(ValueError):
+    """The record's embedded archive inventory is missing or inconsistent."""
+
+
+def archive_digest(entries: dict[str, str | None]) -> str:
+    """Digest of a task's host-run archive inventory (V3-INFRA-009).
+
+    ``entries`` maps run id -> sha256 hex of its record.json bytes, or None for
+    an incomplete run (no record.json). The digest is the sha256 hex of the UTF-8
+    concatenation, in sorted run-id order, of ``f"{run_id}\\x00{sha256 or ''}\\n"``
+    (identical to infrastructure/host_runner/host_runner.archive_digest).
+    """
+    lines = [f"{run_id}\x00{entries[run_id] or ''}\n" for run_id in sorted(entries)]
+    return hashlib.sha256("".join(lines).encode("utf-8")).hexdigest()
+
+
+def inventory_entries(record: dict) -> dict[str, str | None]:
+    """Authoritative archive membership embedded in a signed run record.
+
+    Returns run id -> record sha256 (None: incomplete) from
+    ``record["archive_inventory"]["records"]``. Raises ArchiveInventoryError for
+    a missing block or wrong schema, malformed pairs, duplicate ids, ids not
+    matching the host-runner run pattern, or pairs inconsistent with the block's
+    digest, total_runs, complete_runs or incomplete_run_ids.
+    """
+    block = record.get("archive_inventory")
+    if not isinstance(block, dict):
+        raise ArchiveInventoryError("record has no archive_inventory block")
+    if block.get("schema") != ARCHIVE_INVENTORY_SCHEMA:
+        raise ArchiveInventoryError(
+            f"archive_inventory schema is {block.get('schema')!r}"
+        )
+    pairs = block.get("records")
+    if not isinstance(pairs, list):
+        raise ArchiveInventoryError("archive_inventory has no records list")
+    entries: dict[str, str | None] = {}
+    for pair in pairs:
+        if not isinstance(pair, list) or len(pair) != 2:
+            raise ArchiveInventoryError(f"malformed inventory pair: {pair!r}")
+        run_id, digest = pair
+        if not isinstance(run_id, str) or not ARCHIVED_RUN_PATTERN.fullmatch(run_id):
+            raise ArchiveInventoryError(f"invalid run id in inventory: {run_id!r}")
+        if digest is not None and not (
+            isinstance(digest, str) and SHA256_PATTERN.fullmatch(digest)
+        ):
+            raise ArchiveInventoryError(f"invalid sha256 for {run_id}: {digest!r}")
+        if run_id in entries:
+            raise ArchiveInventoryError(f"duplicate run id in inventory: {run_id}")
+        entries[run_id] = digest
+    incomplete = sorted(r for r, d in entries.items() if d is None)
+    expected = {
+        "total_runs": len(entries),
+        "complete_runs": len(entries) - len(incomplete),
+        "incomplete_run_ids": incomplete,
+        "digest": archive_digest(entries),
+    }
+    for field, want in expected.items():
+        if block.get(field) != want:
+            raise ArchiveInventoryError(
+                f"embedded records give {field} {want!r}, "
+                f"block has {block.get(field)!r}"
+            )
+    return entries
+
+
+def check_archive_inventory(
+    record: dict, entries: dict[str, str | None]
+) -> tuple[bool, str]:
+    """Check a signed run record's ``archive_inventory`` block against ``entries``.
+
+    ``entries`` is built by the consumer: run id -> sha256 of the materialized
+    record bytes for every run id in the block's embedded ``records`` pairs, plus
+    each of its ``incomplete_run_ids`` mapped to None. Returns (True, "ok") or
+    (False, reason naming the first mismatch). Beyond the counts and digest,
+    ``entries`` must equal inventory_entries(record) exactly. The record's
+    attestation must be verified separately (verify_run_record); the block is
+    covered by it.
+    """
+    block = record.get("archive_inventory")
+    if not isinstance(block, dict):
+        return False, "record has no archive_inventory block"
+    if block.get("schema") != ARCHIVE_INVENTORY_SCHEMA:
+        return False, f"archive_inventory schema is {block.get('schema')!r}"
+    if block.get("total_runs") != len(entries):
+        return False, (
+            f"total_runs is {block.get('total_runs')!r}, expected {len(entries)}"
+        )
+    complete = sum(1 for digest in entries.values() if digest is not None)
+    if block.get("complete_runs") != complete:
+        return False, (
+            f"complete_runs is {block.get('complete_runs')!r}, expected {complete}"
+        )
+    incomplete = sorted(r for r, digest in entries.items() if digest is None)
+    if block.get("incomplete_run_ids") != incomplete:
+        return False, (
+            f"incomplete_run_ids is {block.get('incomplete_run_ids')!r}, "
+            f"expected {incomplete!r}"
+        )
+    digest = archive_digest(entries)
+    if block.get("digest") != digest:
+        return False, f"digest is {block.get('digest')!r}, expected {digest!r}"
+    try:
+        embedded = inventory_entries(record)
+    except ArchiveInventoryError as exc:
+        return False, f"embedded records invalid: {exc}"
+    if entries != embedded:
+        differing = sorted(
+            r for r in set(entries) | set(embedded)
+            if entries.get(r, "absent") != embedded.get(r, "absent")
+        )
+        return False, f"records differ from the embedded membership: {differing}"
+    return True, "ok"
