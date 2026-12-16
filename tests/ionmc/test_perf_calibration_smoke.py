@@ -185,7 +185,7 @@ def _job_record(pc: Any, job: str = "J3", attempt: int = 1, cum: float = 0.0,
 
 def _setup(tmp_path: Path, mutate: dict[str, Any] | None = None, rid: str = RID,
            job: str = "J3", signed: bool = True, cum: float = 0.0, attempt: int = 1,
-           seen: list[str] | None = None) -> dict[str, Any]:  # fmt: skip
+           seen: list[str] | None = None, inv_mutate: dict[str, Any] | None = None) -> dict[str, Any]:  # fmt: skip
     """A published job record, its synthetic signed host-run record (throwaway key, injected trust) and a
     tracked results dir holding the planned seed ledger. ``seen`` defaults to the host runs already materialized
     (the run's ``--host-runs-total`` = their number; REVIEW-467ac7ec F1)."""
@@ -196,7 +196,9 @@ def _setup(tmp_path: Path, mutate: dict[str, Any] | None = None, rid: str = RID,
             sorted(f.stem for f in hosts.glob("*.json") if f.stem != rid) if hosts.is_dir() else []
         )
     inv_root = tmp_path / "inv"
-    vid = _sign_inv(inv_root, hosts, _vid(rid), sorted(set(seen)), total=len(seen))
+    vid = _sign_inv(
+        inv_root, hosts, _vid(rid), sorted(set(seen)), total=len(seen), mutate=inv_mutate
+    )
     rec = _job_record(
         pc, job, attempt, cum=cum, seen=seen, inv=(vid, pc.sha256_file(inv_root / f"{vid}.json"))
     )
@@ -699,6 +701,27 @@ def test_bind_requires_a_later_monotone_inventory_listing_the_run(tmp_path: Path
     )
     with pytest.raises(SystemExit, match="differs from total_runs"):
         _bf(s)
+
+
+def test_bind_and_bind_failed_refuse_a_run_inventory_of_another_commit(tmp_path: Path) -> None:
+    """REVIEW-8da50aff: the run's own (pre-job) inventory must be recorded at the run's exact clean commit (the
+    signed host record's ``sha``), for a successful (``bind``) and a failed (``bind-failed``) run alike."""
+    other = {"git_sha": "1" * 40}
+    s = _setup(tmp_path / "a", inv_mutate=other)
+    with pytest.raises(
+        SystemExit, match=f"was recorded at {'1' * 40}, not at the run's commit {_head()}"
+    ):
+        _bind(s)
+    assert not (s["results"] / "J3-attempt-1.json").exists()
+    s = _setup(tmp_path / "b", FAIL, inv_mutate=other)
+    with pytest.raises(
+        SystemExit, match=f"was recorded at {'1' * 40}, not at the run's commit {_head()}"
+    ):
+        _bf(s)
+    assert not (s["results"] / "J3-attempt-1.failed.json").exists()
+    # unchanged positive cases: the run inventory at the run's commit binds
+    assert _bind(_setup(tmp_path / "c")).name == "J3-attempt-1.json"
+    assert _bf(_setup(tmp_path / "d", FAIL)).name == "J3-attempt-1.failed.json"
 
 
 def test_bind_failed_stores_inventories_and_refuses_a_tampered_signed_argv(tmp_path: Path) -> None:

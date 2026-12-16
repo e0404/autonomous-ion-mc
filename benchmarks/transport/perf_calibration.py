@@ -1782,8 +1782,10 @@ def referenced_inventories(records_dir: Path, root: Path | None = None,
 
 def check_bind_inventory(run_id: str, host_runs_total: Any, seen: Any, run_inventory_id: Any, run_inventory_sha: Any,
                          bind_inventory_id: str, results: Path, host_records: Path | None, trust: dict[str, Any],
-                         inventory_root: Path | None, head: str) -> tuple[dict[str, Any], dict[str, Any]]:  # fmt: skip
-    """``bind``/``bind-failed`` (clarification 3 (2)): the run's own inventory verifies, states N =
+                         inventory_root: Path | None, head: str,
+                         run_sha: str) -> tuple[dict[str, Any], dict[str, Any]]:  # fmt: skip
+    """``bind``/``bind-failed`` (clarification 3 (2)): the run's own inventory verifies, was recorded at the run's
+    exact clean commit ``run_sha`` (the signed host record's ``sha``), states N =
     ``host_runs_total``, does not list the run and (success) lists exactly ``seen``; the bind inventory verifies at
     ``head`` against the materialized records, lists the run (recorded after it) and is a superset of the run's and
     of every inventory referenced by the bound records. Returns (run inventory, bind inventory)."""
@@ -1792,6 +1794,9 @@ def check_bind_inventory(run_id: str, host_runs_total: Any, seen: Any, run_inven
     run_inv = load_inventory(run_inventory_id, inventory_root, trust)
     if run_inventory_sha is not None and run_inv["inventory_sha256"] != run_inventory_sha:
         raise SystemExit(f"refused: inventory_sha256 of {run_id} differs from the signed inventory {run_inventory_id}")
+    if run_inv["git_sha"] != run_sha:
+        raise SystemExit(f"refused: inventory {run_inventory_id} of {run_id} was recorded at {run_inv['git_sha']}, "
+                         f"not at the run's commit {run_sha}")  # fmt: skip
     if run_inv["total_runs"] != host_runs_total:
         raise SystemExit(f"refused: host_runs_total {host_runs_total} of {run_id} differs from total_runs of its "
                          f"inventory {run_inventory_id}")  # fmt: skip
@@ -1890,7 +1895,7 @@ def bind_failed(job: str, attempt: int, run_id: str, results: Path | None = None
     argvs = [expected_argv(job, attempt, derived, j0, n_total, run_inv_id) for j0 in j0s]
     dur = check_failed_host_record(hr, run_id, head, argvs, trust)
     run_inv, bind_inv = check_bind_inventory(run_id, n_total, None, run_inv_id, None, inventory_id, results,
-                                             host_records, trust, inventory_root, head)  # fmt: skip
+                                             host_records, trust, inventory_root, head, hr["sha"])  # fmt: skip
     j0 = j0s[argvs.index(hr["argv"])]
     if j0 is not None:
         load_bound_j0(j0, results, host_records, trust)
@@ -1973,7 +1978,8 @@ def bind(job: str, attempt: int, run_id: str, results: Path | None = None, host_
     dur = check_host_record(hr, run_id, rec["code_sha"], canonical_argv_of(rec), trust, digest)
     _, bind_inv = check_bind_inventory(run_id, rec.get("host_runs_total"), rec.get("host_run_ids_seen"),
                                        rec.get("inventory_id"), rec.get("inventory_sha256"), inventory_id, results,
-                                       host_records, trust, inventory_root, head or _head_sha())  # fmt: skip
+                                       host_records, trust, inventory_root, head or _head_sha(),
+                                       hr["sha"])  # fmt: skip
     derived = check_cumulative(rec.get("cumulative_hours_in"), results, host_records, trust)
     rd = rec.get("cumulative_hours_derived")
     if not (isinstance(rd, int | float) and not isinstance(rd, bool) and abs(rd - derived) <= 1e-9):
