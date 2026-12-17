@@ -536,10 +536,11 @@
    "kind": "cold",
    "p": 0,
    "r": 0,
-   "record": null,
-   "run_id": null,
+   "record": "J3-attempt-1.json",
+   "record_sha256": "4c8a522776cdc8fc476848d41f6550619bf4e2f86864345d569ac195481e668c",
+   "run_id": "RUN-20261217T000047Z-2e92359c",
    "seed": 21003000,
-   "status": "planned"
+   "status": "consumed"
   },
   {
    "attempt": 2,
