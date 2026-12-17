@@ -881,10 +881,11 @@
    "kind": "cold",
    "p": 0,
    "r": 0,
-   "record": null,
-   "run_id": null,
+   "record": "J5-attempt-1.json",
+   "record_sha256": "91bf90b5a1e3cfd79e14d485fa32eb25367e747afac6be85cd2e946907ce64f0",
+   "run_id": "RUN-20261217T002116Z-8f43c95e",
    "seed": 21005000,
-   "status": "planned"
+   "status": "consumed"
   },
   {
    "attempt": 2,
@@ -903,10 +904,11 @@
    "kind": "timed",
    "p": 0,
    "r": 1,
-   "record": null,
-   "run_id": null,
+   "record": "J5-attempt-1.json",
+   "record_sha256": "91bf90b5a1e3cfd79e14d485fa32eb25367e747afac6be85cd2e946907ce64f0",
+   "run_id": "RUN-20261217T002116Z-8f43c95e",
    "seed": 21005001,
-   "status": "planned"
+   "status": "consumed"
   },
   {
    "attempt": 2,
@@ -925,10 +927,11 @@
    "kind": "timed",
    "p": 0,
    "r": 2,
-   "record": null,
-   "run_id": null,
+   "record": "J5-attempt-1.json",
+   "record_sha256": "91bf90b5a1e3cfd79e14d485fa32eb25367e747afac6be85cd2e946907ce64f0",
+   "run_id": "RUN-20261217T002116Z-8f43c95e",
    "seed": 21005002,
-   "status": "planned"
+   "status": "consumed"
   },
   {
    "attempt": 2,
@@ -947,10 +950,11 @@
    "kind": "timed",
    "p": 0,
    "r": 3,
-   "record": null,
-   "run_id": null,
+   "record": "J5-attempt-1.json",
+   "record_sha256": "91bf90b5a1e3cfd79e14d485fa32eb25367e747afac6be85cd2e946907ce64f0",
+   "run_id": "RUN-20261217T002116Z-8f43c95e",
    "seed": 21005003,
-   "status": "planned"
+   "status": "consumed"
   },
   {
    "attempt": 2,
@@ -969,10 +973,11 @@
    "kind": "single",
    "p": 1,
    "r": 1,
-   "record": null,
-   "run_id": null,
+   "record": "J5-attempt-1.json",
+   "record_sha256": "91bf90b5a1e3cfd79e14d485fa32eb25367e747afac6be85cd2e946907ce64f0",
+   "run_id": "RUN-20261217T002116Z-8f43c95e",
    "seed": 21005011,
-   "status": "planned"
+   "status": "consumed"
   },
   {
    "attempt": 2,
@@ -991,10 +996,11 @@
    "kind": "single",
    "p": 2,
    "r": 1,
-   "record": null,
-   "run_id": null,
+   "record": "J5-attempt-1.json",
+   "record_sha256": "91bf90b5a1e3cfd79e14d485fa32eb25367e747afac6be85cd2e946907ce64f0",
+   "run_id": "RUN-20261217T002116Z-8f43c95e",
    "seed": 21005021,
-   "status": "planned"
+   "status": "consumed"
   },
   {
    "attempt": 2,
