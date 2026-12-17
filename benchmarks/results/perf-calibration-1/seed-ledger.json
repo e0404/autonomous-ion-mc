@@ -1019,10 +1019,11 @@
    "kind": "single",
    "p": 0,
    "r": 1,
-   "record": null,
-   "run_id": null,
+   "record": "J6-attempt-1.json",
+   "record_sha256": "37777e8a3f57876be249bdc5a0c9914a9b9a9538a2f97aa00bafe4b561ec9dca",
+   "run_id": "RUN-20261217T003053Z-34d27dec",
    "seed": 21006001,
-   "status": "planned"
+   "status": "consumed"
   },
   {
    "attempt": 2,
@@ -1041,10 +1042,11 @@
    "kind": "single",
    "p": 1,
    "r": 1,
-   "record": null,
-   "run_id": null,
+   "record": "J6-attempt-1.json",
+   "record_sha256": "37777e8a3f57876be249bdc5a0c9914a9b9a9538a2f97aa00bafe4b561ec9dca",
+   "run_id": "RUN-20261217T003053Z-34d27dec",
    "seed": 21006011,
-   "status": "planned"
+   "status": "consumed"
   },
   {
    "attempt": 2,
@@ -1063,10 +1065,11 @@
    "kind": "single",
    "p": 2,
    "r": 1,
-   "record": null,
-   "run_id": null,
+   "record": "J6-attempt-1.json",
+   "record_sha256": "37777e8a3f57876be249bdc5a0c9914a9b9a9538a2f97aa00bafe4b561ec9dca",
+   "run_id": "RUN-20261217T003053Z-34d27dec",
    "seed": 21006021,
-   "status": "planned"
+   "status": "consumed"
   },
   {
    "attempt": 2,
@@ -1085,10 +1088,11 @@
    "kind": "single",
    "p": 3,
    "r": 1,
-   "record": null,
-   "run_id": null,
+   "record": "J6-attempt-1.json",
+   "record_sha256": "37777e8a3f57876be249bdc5a0c9914a9b9a9538a2f97aa00bafe4b561ec9dca",
+   "run_id": "RUN-20261217T003053Z-34d27dec",
    "seed": 21006031,
-   "status": "planned"
+   "status": "consumed"
   },
   {
    "attempt": 2,
@@ -1107,10 +1111,11 @@
    "kind": "single",
    "p": 4,
    "r": 1,
-   "record": null,
-   "run_id": null,
+   "record": "J6-attempt-1.json",
+   "record_sha256": "37777e8a3f57876be249bdc5a0c9914a9b9a9538a2f97aa00bafe4b561ec9dca",
+   "run_id": "RUN-20261217T003053Z-34d27dec",
    "seed": 21006041,
-   "status": "planned"
+   "status": "consumed"
   },
   {
    "attempt": 2,
@@ -1129,10 +1134,11 @@
    "kind": "single",
    "p": 5,
    "r": 1,
-   "record": null,
-   "run_id": null,
+   "record": "J6-attempt-1.json",
+   "record_sha256": "37777e8a3f57876be249bdc5a0c9914a9b9a9538a2f97aa00bafe4b561ec9dca",
+   "run_id": "RUN-20261217T003053Z-34d27dec",
    "seed": 21006051,
-   "status": "planned"
+   "status": "consumed"
   },
   {
    "attempt": 2,
@@ -1151,10 +1157,11 @@
    "kind": "single",
    "p": 6,
    "r": 1,
-   "record": null,
-   "run_id": null,
+   "record": "J6-attempt-1.json",
+   "record_sha256": "37777e8a3f57876be249bdc5a0c9914a9b9a9538a2f97aa00bafe4b561ec9dca",
+   "run_id": "RUN-20261217T003053Z-34d27dec",
    "seed": 21006061,
-   "status": "planned"
+   "status": "consumed"
   },
   {
    "attempt": 2,
@@ -1173,10 +1180,11 @@
    "kind": "single",
    "p": 7,
    "r": 1,
-   "record": null,
-   "run_id": null,
+   "record": "J6-attempt-1.json",
+   "record_sha256": "37777e8a3f57876be249bdc5a0c9914a9b9a9538a2f97aa00bafe4b561ec9dca",
+   "run_id": "RUN-20261217T003053Z-34d27dec",
    "seed": 21006071,
-   "status": "planned"
+   "status": "consumed"
   },
   {
    "attempt": 2,
@@ -1195,10 +1203,11 @@
    "kind": "single",
    "p": 8,
    "r": 1,
-   "record": null,
-   "run_id": null,
+   "record": "J6-attempt-1.json",
+   "record_sha256": "37777e8a3f57876be249bdc5a0c9914a9b9a9538a2f97aa00bafe4b561ec9dca",
+   "run_id": "RUN-20261217T003053Z-34d27dec",
    "seed": 21006081,
-   "status": "planned"
+   "status": "consumed"
   },
   {
    "attempt": 2,
@@ -1217,10 +1226,11 @@
    "kind": "single",
    "p": 9,
    "r": 1,
-   "record": null,
-   "run_id": null,
+   "record": "J6-attempt-1.json",
+   "record_sha256": "37777e8a3f57876be249bdc5a0c9914a9b9a9538a2f97aa00bafe4b561ec9dca",
+   "run_id": "RUN-20261217T003053Z-34d27dec",
    "seed": 21006091,
-   "status": "planned"
+   "status": "consumed"
   },
   {
    "attempt": 2,
@@ -1239,10 +1249,11 @@
    "kind": "single",
    "p": 10,
    "r": 1,
-   "record": null,
-   "run_id": null,
+   "record": "J6-attempt-1.json",
+   "record_sha256": "37777e8a3f57876be249bdc5a0c9914a9b9a9538a2f97aa00bafe4b561ec9dca",
+   "run_id": "RUN-20261217T003053Z-34d27dec",
    "seed": 21006101,
-   "status": "planned"
+   "status": "consumed"
   },
   {
    "attempt": 2,
@@ -1261,10 +1272,11 @@
    "kind": "single",
    "p": 11,
    "r": 1,
-   "record": null,
-   "run_id": null,
+   "record": "J6-attempt-1.json",
+   "record_sha256": "37777e8a3f57876be249bdc5a0c9914a9b9a9538a2f97aa00bafe4b561ec9dca",
+   "run_id": "RUN-20261217T003053Z-34d27dec",
    "seed": 21006111,
-   "status": "planned"
+   "status": "consumed"
   },
   {
    "attempt": 2,
@@ -1283,10 +1295,11 @@
    "kind": "single",
    "p": 12,
    "r": 1,
-   "record": null,
-   "run_id": null,
+   "record": "J6-attempt-1.json",
+   "record_sha256": "37777e8a3f57876be249bdc5a0c9914a9b9a9538a2f97aa00bafe4b561ec9dca",
+   "run_id": "RUN-20261217T003053Z-34d27dec",
    "seed": 21006121,
-   "status": "planned"
+   "status": "consumed"
   },
   {
    "attempt": 2,
