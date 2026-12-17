@@ -1479,10 +1479,11 @@
    "kind": "single",
    "p": 0,
    "r": 1,
-   "record": null,
-   "run_id": null,
+   "record": "J8-attempt-1.json",
+   "record_sha256": "d8b6004df422161e2044efbb6da736de29d16bc8a3d5a6abbfc24d840c521ccf",
+   "run_id": "RUN-20261217T012636Z-2fbba1ee",
    "seed": 21008001,
-   "status": "planned"
+   "status": "consumed"
   },
   {
    "attempt": 2,
