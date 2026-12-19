@@ -683,53 +683,118 @@ def test_h3_combined_rule() -> None:
     assert oc(b("NOT_EVALUABLE"), agree)["O"] == "NOT_EVALUABLE"
 
 
-def _audit_files(d: Path, confirmed: bool = True, acq: str = "9872a9c3" + "0" * 24,
-                 dev: float = 1e-12) -> tuple[Path, Path]:  # fmt: skip
+def _sha(path: Path) -> str:
+    import hashlib
+
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _audit_files(
+    d: Path,
+    root: Path,
+    head: str,
+    confirmed: bool = True,
+    dev: float = 1e-12,
+    audit_over: dict[str, Any] | None = None,
+    repro_over: dict[str, Any] | None = None,
+) -> tuple[Path, Path]:
+    """Synthetic audit + reproduction files with the full provenance set; hashes from ``root``."""
     a, r = d / "audit.json", d / "qual6-repro.json"
-    a.write_text(json.dumps({"acquisition_id": acq, "discrepancies": [
-        {"page": 7, "equation": "(33)", "nucfrg2_equations_line": 120, "ion_partition_line": 355,
-         "description": "rounding", "confirmed": confirmed, "affected_projectiles": ["12C"]},
-        {"page": 9, "equation": "(35)", "nucfrg2_equations_line": 130, "ion_partition_line": 359,
-         "description": "noted", "confirmed": False, "affected_projectiles": ["16O"]}]}),
-        encoding="utf-8")  # fmt: skip
-    r.write_text(
-        json.dumps(
-            {
-                "reference_file": "qual6-attempt-3.json",
-                "max_abs_deviation": dev,
-                "tolerance": 1e-9,
-                "reproduced": dev <= 1e-9,
-            }
-        ),
-        encoding="utf-8",
-    )
+    audit = {
+        "schema": B.AUDIT_SCHEMA, "acquisition_id": B.TP3533_ACQUISITION_ID,
+        "pdf_sha256": B.TP3533_PDF_SHA256, "equations_checked": ["1", "2", "33", "35"],
+        "n_agree": 3 if confirmed else 4,
+        "discrepancies": [
+            {"page": 7, "equation": "(33)", "nucfrg2_equations_line": 120,
+             "ion_partition_line": 355, "description": "rounding", "confirmed": confirmed,
+             "affected_projectiles": ["12C"]},
+            {"page": 9, "equation": "(35)", "nucfrg2_equations_line": None,
+             "ion_partition_line": None, "description": "noted", "confirmed": False,
+             "affected_projectiles": []},
+        ],
+    }  # fmt: skip
+    repro = {
+        "schema": B.REPRO_SCHEMA, "code_sha": head, "reference_file": B.QUAL6_REFERENCE_REL,
+        "reference_sha256": _sha(root / B.QUAL6_REFERENCE_REL),
+        "module_sha256_working_tree": _sha(root / B.ION_PARTITION_REL),
+        "max_abs_deviation": dev, "tolerance": 1e-9, "reproduced": dev <= 1e-9,
+    }  # fmt: skip
+    a.write_text(json.dumps(audit | (audit_over or {})), encoding="utf-8")
+    r.write_text(json.dumps(repro | (repro_over or {})), encoding="utf-8")
     return a, r
 
 
-def test_d3a_ingest_and_refusals(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def _mk_repo(tmp_path: Path) -> tuple[Path, str]:
     root = tmp_path / "repo"
-    for rel in (B.NUCFRG2_EQ_REL, B.ION_PARTITION_REL):
+    files = {
+        B.PLAN_REL: "x\n**[2026-12-19, A-11: t]**\n(9) **Q.**\nNot a clinical claim.\nmore\n",
+        B.SELF_REL: "# script copy\n", B.DRIVER_REL: "# driver copy\n",
+        B.NUCFRG2_EQ_REL: "eqs\n", B.ION_PARTITION_REL: "# partition\n",
+        B.QUAL6_REFERENCE_REL: '{"verdict": "FAIL"}\n',
+        **{f"{B.DATA_REL}/{s}.json": json.dumps(d) for s, d in DOCS.items()},
+    }  # fmt: skip
+    for rel, text in files.items():
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
-        (root / rel).write_text("x\n", encoding="utf-8")
+        (root / rel).write_text(text, encoding="utf-8")
+    _git(root, "init", "-q")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "synthetic")
+    return root, _git(root, "rev-parse", "HEAD")
+
+
+def _refused(fn: Any, capsys: pytest.CaptureFixture[str], match: str) -> None:
+    with pytest.raises(SystemExit) as exc:
+        fn()
+    assert exc.value.code == 2
+    assert match in capsys.readouterr().err
+
+
+def test_d3a_ingest_and_refusals(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root, head = _mk_repo(tmp_path)
     monkeypatch.setattr(B, "ROOT", root)
-    a, r = _audit_files(tmp_path)
+    out = tmp_path / "o"
+    out.mkdir()
+    a, r = _audit_files(out, root, head)
     rec = B.run_d3a(a, r)["d3a"]
     assert rec["result"] == "DISCREPANCY" and rec["affected_projectiles"] == ["C"]
-    assert rec["acquisition_id_prefix"] == "9872a9c3" and len(rec["audit_file_sha256"]) == 64
+    assert rec["audit_checked"]["n_confirmed"] == 1 and rec["audit_checked"]["n_agree"] == 3
+    assert rec["audit_checked"]["pdf_sha256"] == B.TP3533_PDF_SHA256
+    chk = rec["qual6_reproduction_checked"]
+    assert chk["code_sha"] == head and chk["reference_sha256"] == _sha(root / B.QUAL6_REFERENCE_REL)
     assert rec["qual6_reproduction"]["reproduced"] is True
-    a2, r2 = _audit_files(tmp_path, confirmed=False)
+    a2, r2 = _audit_files(out, root, head, confirmed=False)
     assert B.run_d3a(a2, r2)["d3a"]["result"] == "AGREE"
-    a3, r3 = _audit_files(tmp_path, acq="deadbeef")
-    with pytest.raises(SystemExit, match="TP-3533"):
-        B.run_d3a(a3, r3)
-    a4, r4 = _audit_files(tmp_path)
-    doc = json.loads(r4.read_text())
-    r4.write_text(json.dumps(dict(doc, reproduced=False)), encoding="utf-8")
-    with pytest.raises(SystemExit, match="inconsistent"):
-        B.run_d3a(a4, r4)
-    r4.write_text(json.dumps(dict(doc, tolerance=1e-6)), encoding="utf-8")
-    with pytest.raises(SystemExit, match="1e-9"):
-        B.run_d3a(a4, r4)
+    bad_audit = {
+        "schema": ({"schema": "x"}, "audit schema"),
+        "acq": ({"acquisition_id": B.TP3533_PREFIX + "0" * 24}, "TP-3533"),
+        "pdf": ({"pdf_sha256": B.TP3533_PDF_SHA256[:-1] + "0"}, "pdf_sha256"),
+        "count": ({"n_agree": 4}, "equations_checked"),
+    }
+    for over, msg in bad_audit.values():
+        a3, r3 = _audit_files(out, root, head, audit_over=over)
+        _refused(lambda a3=a3, r3=r3: B.run_d3a(a3, r3), capsys, msg)
+    base = json.loads(a.read_text())
+    for item, msg in (
+        ({"affected_projectiles": []}, "names no projectile"),
+        ({"ion_partition_line": "355"}, "not an int"),
+    ):
+        disc = [dict(base["discrepancies"][0], **item), base["discrepancies"][1]]
+        a4, r4 = _audit_files(out, root, head, audit_over={"discrepancies": disc})
+        _refused(lambda a4=a4, r4=r4: B.run_d3a(a4, r4), capsys, msg)
+    bad_repro = (
+        ({"schema": "x"}, "schema"),
+        ({"code_sha": "0" * 40}, "code_sha"),
+        ({"reference_file": "qual6-attempt-3.json"}, "reference_file"),
+        ({"reference_sha256": "0" * 64}, "reference_sha256"),
+        ({"module_sha256_working_tree": "0" * 64}, "module_sha256_working_tree"),
+        ({"tolerance": 1e-6}, "1e-9"),
+        ({"reproduced": False}, "inconsistent"),
+    )
+    for over, msg in bad_repro:
+        a5, r5 = _audit_files(out, root, head, repro_over=over)
+        _refused(lambda a5=a5, r5=r5: B.run_d3a(a5, r5), capsys, msg)
 
 
 def test_clean_tree_tolerates_only_the_record_set(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -752,26 +817,13 @@ def _git(root: Path, *args: str) -> str:
 
 
 def test_cli_sequence_one_code_sha(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    root = tmp_path / "repo"
-    files = {
-        B.PLAN_REL: "x\n**[2026-12-19, A-11: t]**\n(9) **Q.**\nNot a clinical claim.\nmore\n",
-        B.SELF_REL: "# script copy\n", B.DRIVER_REL: "# driver copy\n",
-        B.NUCFRG2_EQ_REL: "eqs\n", B.ION_PARTITION_REL: "# partition\n",
-        **{f"{B.DATA_REL}/{s}.json": json.dumps(d) for s, d in DOCS.items()},
-    }  # fmt: skip
-    for rel, text in files.items():
-        (root / rel).parent.mkdir(parents=True, exist_ok=True)
-        (root / rel).write_text(text, encoding="utf-8")
-    _git(root, "init", "-q")
-    _git(root, "add", "-A")
-    _git(root, "commit", "-q", "-m", "synthetic")
-    head = _git(root, "rev-parse", "HEAD")
+    root, head = _mk_repo(tmp_path)
     outside = tmp_path / "outside"
     outside.mkdir()
     frag9, perf = outside / "frag9.json", outside / "perf.json"
     frag9.write_text(json.dumps({"entries": [{"seed": 20900001}]}), encoding="utf-8")
     perf.write_text(json.dumps({"entries": [{"seed": 21001000}]}), encoding="utf-8")
-    audit, repro = _audit_files(outside, confirmed=False)
+    audit, repro = _audit_files(outside, root, head, confirmed=False)
     table = table_with(cal_points())
     monkeypatch.setattr(sys, "path", list(sys.path))
     for k, v in {
@@ -810,3 +862,19 @@ def test_cli_sequence_one_code_sha(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     with pytest.raises(SystemExit) as exc:
         B.main(["triggers"])
     assert exc.value.code == 2
+
+
+def test_rename_onto_record_path_is_foreign(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, _ = _mk_repo(tmp_path)
+    monkeypatch.setattr(B, "ROOT", root)
+    B.require_clean_tree()
+    (root / B.B2_REL).mkdir(parents=True, exist_ok=True)
+    _git(root, "mv", B.DRIVER_REL, f"{B.B2_REL}/d4.json")
+    assert any(" -> " in ln for ln in B.git_status_lines())
+    with pytest.raises(SystemExit) as exc:
+        B.require_clean_tree()
+    assert exc.value.code == 2
+    assert B._status_paths(f"R  a -> {B.B2_REL}/d1.json") == ["a", f"{B.B2_REL}/d1.json"]
+    assert B._status_paths(f"C  {B.B2_REL}/d1.json -> b") == [f"{B.B2_REL}/d1.json", "b"]

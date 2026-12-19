@@ -208,18 +208,16 @@ def git_status_lines() -> list[str]:
     return [ln for ln in _git("status", "--porcelain", "--untracked-files=all").splitlines() if ln]
 
 
-def _status_path(line: str) -> str:
-    p = line[3:]
-    if " -> " in p:
-        p = p.split(" -> ", 1)[1]
-    return p.strip().strip('"')
+def _status_paths(line: str) -> list[str]:
+    """Every path of a porcelain v1 line: both sides of a rename / copy (``old -> new``)."""
+    return [p.strip().strip('"') for p in line[3:].split(" -> ")]
 
 
 def require_clean_tree() -> None:
     """Exit 2 unless the tree is clean EXCEPT for the B2 record set (A-11 clarification 2 (1)):
     ``RECORD_NAMES`` under the b2 results directory, untracked or modified."""
     allowed = {f"{B2_REL}/{n}" for n in RECORD_NAMES}
-    bad = [ln for ln in git_status_lines() if _status_path(ln) not in allowed]
+    bad = [ln for ln in git_status_lines() if any(p not in allowed for p in _status_paths(ln))]
     if bad:
         print("refused: the working tree is dirty outside the B2 record set:",
               *bad[:20], sep="\n  ", file=sys.stderr)  # fmt: skip
@@ -1183,54 +1181,110 @@ def run_triggers(records: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
 NUCFRG2_EQ_REL = "validation/results/nuclear/v3-009/nucfrg2-equations.md"
 ION_PARTITION_REL = "src/ionmc/nuclear/ion_partition.py"
 TP3533_PREFIX = "9872a9c3"
+TP3533_ACQUISITION_ID = "9872a9c34ea54e14a7c45616260e46c3"
+TP3533_PDF_SHA256 = "b92c992112ee72f9ad41ca3a2a89b6527bd9fc55d00ab6ad92ba61af95d99e49"
+AUDIT_SCHEMA = "ionmc-v3009-b2-d3a-audit-1"
+REPRO_SCHEMA = "ionmc-v3009-b2-qual6-reproduction-1"
+QUAL6_REFERENCE_REL = "validation/results/nuclear/v3-009/qual6-attempt-3.json"
 AUDIT_FIELDS = ("page", "equation", "nucfrg2_equations_line", "ion_partition_line", "description",
                 "confirmed", "affected_projectiles")  # fmt: skip
 QUAL6_TOL = 1e-9
 
 
+def _refuse(msg: str) -> None:
+    print(f"refused: {msg}", file=sys.stderr)
+    raise SystemExit(2)
+
+
 def _proj_key(x: Any) -> str:
     k = PROJ_NAME.get(str(x), str(x))
     if k not in PROJ:
-        raise SystemExit(f"refused: unknown projectile {x!r} in the audit file")
+        _refuse(f"unknown projectile {x!r} in the audit file")
     return k
 
 
-def run_d3a(audit_path: Path, repro_path: Path) -> dict[str, Any]:
-    """Ingest the blind auditor's discrepancy list and the QUAL-6 reproduction result."""
-    a_raw, r_raw = audit_path.read_bytes(), repro_path.read_bytes()
-    audit, repro = json.loads(a_raw), json.loads(r_raw)
-    acq = str(audit.get("acquisition_id", ""))
-    if not acq.startswith(TP3533_PREFIX):
-        raise SystemExit(f"refused: audit acquisition_id {acq[:12]!r} is not TP-3533 "
-                         f"({TP3533_PREFIX}...)")  # fmt: skip
-    disc = audit.get("discrepancies")
-    if not isinstance(disc, list):
-        raise SystemExit("refused: the audit file has no discrepancies list")
+def _check_audit(audit: Mapping[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Fail-closed audit provenance (REVIEW-3081adb1): schema, TP-3533 acquisition id and PDF
+    sha256 (whole strings), item fields, confirmed items with int line numbers and non-empty
+    affected projectiles, and n_agree + n_confirmed == len(equations_checked) (unconfirmed notes
+    count as agree)."""
+    if audit.get("schema") != AUDIT_SCHEMA:
+        _refuse(f"audit schema {audit.get('schema')!r} != {AUDIT_SCHEMA!r}")
+    if audit.get("acquisition_id") != TP3533_ACQUISITION_ID:
+        _refuse(f"audit acquisition_id {audit.get('acquisition_id')!r} is not TP-3533 "
+                f"{TP3533_ACQUISITION_ID}")  # fmt: skip
+    if audit.get("pdf_sha256") != TP3533_PDF_SHA256:
+        _refuse(f"audit pdf_sha256 {audit.get('pdf_sha256')!r} != {TP3533_PDF_SHA256}")
+    disc, eqs, n_agree = audit.get("discrepancies"), audit.get("equations_checked"), \
+        audit.get("n_agree")  # fmt: skip
+    if not isinstance(disc, list) or not isinstance(eqs, list) or not isinstance(n_agree, int) \
+            or isinstance(n_agree, bool):  # fmt: skip
+        _refuse("the audit file needs lists discrepancies / equations_checked and an int n_agree")
+    assert isinstance(disc, list) and isinstance(eqs, list) and isinstance(n_agree, int)
     items = []
     for d in disc:
         miss = [f for f in AUDIT_FIELDS if f not in d]
         if miss or not isinstance(d["confirmed"], bool) or \
                 not isinstance(d["affected_projectiles"], list):  # fmt: skip
-            raise SystemExit(f"refused: malformed audit item (missing {miss})")
+            _refuse(f"malformed audit item (missing {miss})")
+        if d["confirmed"]:
+            if not d["affected_projectiles"]:
+                _refuse(f"confirmed discrepancy at eq. {d['equation']} names no projectile")
+            for f in ("nucfrg2_equations_line", "ion_partition_line"):
+                if not isinstance(d[f], int) or isinstance(d[f], bool):
+                    _refuse(f"confirmed discrepancy at eq. {d['equation']}: {f} is not an int")
         items.append({f: d[f] for f in AUDIT_FIELDS}
                      | {"affected_projectiles": [_proj_key(p) for p in d["affected_projectiles"]]})
-    for f in ("reference_file", "max_abs_deviation", "tolerance", "reproduced"):
-        if f not in repro:
-            raise SystemExit(f"refused: the QUAL-6 reproduction file lacks {f}")
-    if float(repro["tolerance"]) != QUAL6_TOL or not isinstance(repro["reproduced"], bool):
-        raise SystemExit("refused: QUAL-6 reproduction tolerance must be 1e-9, reproduced a bool")
-    if repro["reproduced"] != (float(repro["max_abs_deviation"]) <= QUAL6_TOL):
-        raise SystemExit("refused: reproduced is inconsistent with max_abs_deviation")
+    n_conf = sum(1 for d in items if d["confirmed"])
+    if n_agree + n_conf != len(eqs):
+        _refuse(f"n_agree {n_agree} + confirmed {n_conf} != equations_checked {len(eqs)}")
+    return items, {"schema": AUDIT_SCHEMA, "acquisition_id": TP3533_ACQUISITION_ID,
+                   "pdf_sha256": TP3533_PDF_SHA256, "n_equations_checked": len(eqs),
+                   "n_agree": n_agree, "n_confirmed": n_conf,
+                   "n_unconfirmed_notes": len(items) - n_conf}  # fmt: skip
+
+
+def _check_repro(repro: Mapping[str, Any]) -> dict[str, Any]:
+    """Fail-closed QUAL-6 reproduction provenance (``v3009_qual6_reproduce.py`` output)."""
+    want = {
+        "schema": REPRO_SCHEMA,
+        "code_sha": code_identity()["code_sha"],
+        "reference_file": QUAL6_REFERENCE_REL,
+        "reference_sha256": sha256_bytes((ROOT / QUAL6_REFERENCE_REL).read_bytes()),
+        "module_sha256_working_tree": sha256_bytes((ROOT / ION_PARTITION_REL).read_bytes()),
+    }
+    for k, v in want.items():
+        if repro.get(k) != v:
+            _refuse(f"QUAL-6 reproduction {k} {repro.get(k)!r} != {v!r}")
+    tol, rep, dev = repro.get("tolerance"), repro.get("reproduced"), repro.get("max_abs_deviation")
+    if not isinstance(tol, (int, float)) or float(tol) != QUAL6_TOL:
+        _refuse(f"QUAL-6 reproduction tolerance {tol!r} != 1e-9")
+    if not isinstance(rep, bool) or not isinstance(dev, (int, float)) or isinstance(dev, bool):
+        _refuse("QUAL-6 reproduction needs a bool reproduced and a number max_abs_deviation")
+    assert isinstance(dev, (int, float))
+    if rep != (float(dev) <= QUAL6_TOL):
+        _refuse("QUAL-6 reproduction: reproduced is inconsistent with max_abs_deviation")
+    return want | {"tolerance": QUAL6_TOL, "reproduced": rep, "max_abs_deviation": float(dev)}
+
+
+def run_d3a(audit_path: Path, repro_path: Path) -> dict[str, Any]:
+    """Ingest the blind auditor's discrepancy list and the QUAL-6 reproduction result; every
+    provenance mismatch exits 2 before anything is written."""
+    a_raw, r_raw = audit_path.read_bytes(), repro_path.read_bytes()
+    audit, repro = json.loads(a_raw), json.loads(r_raw)
+    items, audit_checked = _check_audit(audit)
+    repro_checked = _check_repro(repro)
     affected = sorted({p for d in items if d["confirmed"] for p in d["affected_projectiles"]})
     return {"d3a": {
-        "acquisition_id": acq, "acquisition_id_prefix": TP3533_PREFIX,
+        "acquisition_id": TP3533_ACQUISITION_ID, "acquisition_id_prefix": TP3533_PREFIX,
+        "audit_checked": audit_checked, "qual6_reproduction_checked": repro_checked,
         "nucfrg2_equations_sha256": sha256_bytes((ROOT / NUCFRG2_EQ_REL).read_bytes()),
         "ion_partition_sha256": sha256_bytes((ROOT / ION_PARTITION_REL).read_bytes()),
         "audit_file": audit_path.name, "audit_file_sha256": sha256_bytes(a_raw),
         "qual6_reproduction_file": repro_path.name,
         "qual6_reproduction_file_sha256": sha256_bytes(r_raw),
-        "qual6_reproduction": {f: repro[f] for f in ("reference_file", "max_abs_deviation",
-                                                     "tolerance", "reproduced")},
+        "qual6_reproduction": {f: repro_checked[f] for f in ("reference_file",
+                               "max_abs_deviation", "tolerance", "reproduced")},
         "discrepancies": items, "result": "DISCREPANCY" if affected else "AGREE",
         "affected_projectiles": affected,
         "note": "reproducibility only; QUAL-6 is not re-graded"}, "hypothesis": "H3"}  # fmt: skip
