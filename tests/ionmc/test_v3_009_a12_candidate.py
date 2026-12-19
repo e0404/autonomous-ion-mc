@@ -18,11 +18,12 @@ import numpy as np
 import pytest
 
 from ionmc.data import cache
+from ionmc.nuclear import ion_a12_candidate as ac
 from ionmc.nuclear import ion_build as ib
 from ionmc.nuclear import ion_calibration as ic
 from ionmc.nuclear import ion_partition as ipart
 from ionmc.nuclear.ion_tables import NuclearIonTable
-from ionmc.nuclear.tables import NuclearTableStaleError
+from ionmc.nuclear.tables import NuclearTableMissingError, NuclearTableStaleError
 
 DEFAULT_ID = "d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095"
 A12_K_ID = "50b6532d5043282ff09e9b5fac0013665b833f7258b3d2f642ff17c2572bdb62"
@@ -49,27 +50,27 @@ def _node(zp: int, ap: int, zt: int, at: int, e: float) -> ic.NodeChannels:
     )  # fmt: skip
 
 
-def _points(with_c: bool = True) -> list[ic.DataPoint]:
+def _points(with_c: bool = True) -> list[ic.DataPoint | ac.A12Point]:
     w = "toshito-2007-arxiv Table III"
-    pts = [
+    pts: list[ic.DataPoint | ac.A12Point] = [
         ic.DataPoint(1, "water", 255.0, 200.0, 10.0, w),
         ic.DataPoint(1, "water", 113.0, 210.0, 12.0, w),
         ic.DataPoint(2, "water", 255.0, 150.0, 9.0, w),
         ic.DataPoint(3, "water", 364.0, 100.0, 8.0, w),
     ]
-    pts += ic.o1044_tcc_points(MINI.read_text(encoding="ascii"))
+    pts += ac.o1044_tcc_points(MINI.read_text(encoding="ascii"))
     return pts if with_c else [p for p in pts if p.family != "C"]
 
 
 GRID = np.exp(np.linspace(np.log(10.0), np.log(1000.0), 30))
 
 
-def _derive(cand: str | None, pts: list[ic.DataPoint] | None = None) -> ic.Calibration:
-    return ic.derive_calibration(6, 12, pts or _points(), GRID, _node, cand)
+def _derive(pts: list[ic.DataPoint | ac.A12Point] | None = None) -> ic.Calibration:
+    return ac.derive_calibration_a12(6, 12, pts or _points(), GRID, _node)
 
 
 def test_parser_returns_exactly_the_002_and_004_rows() -> None:
-    rows = ic.o1044_tcc_points(MINI.read_text(encoding="ascii"))
+    rows = ac.o1044_tcc_points(MINI.read_text(encoding="ascii"))
     assert [(p.family, p.group, p.e_per_u, p.sigma_mb, p.delta_mb) for p in rows] == [
         ("C", "tot", 254.0, 785.0, 43.0),
         ("C", "tot", 212.0, 813.0, 47.0),
@@ -85,23 +86,23 @@ def test_parser_returns_exactly_the_002_and_004_rows() -> None:
 
 
 def test_default_derivation_is_unchanged_and_has_no_candidate_keys() -> None:
-    pts = [p for p in _points() if p.family == "water" and isinstance(p.group, int)]
+    pts = [p for p in _points() if isinstance(p, ic.DataPoint)]
     d = ic.derive_calibration(6, 12, pts, GRID, _node)
     doc = d.to_json()
-    assert d.candidate is None and "candidate" not in doc and "domains" not in doc
+    assert not hasattr(d, "candidate") and "candidate" not in doc and "domains" not in doc
     assert set(doc) == {"status", "reason", "factors", "groups", "points", "q_range",
                         "e_lo_mev_u", "ramp"}  # fmt: skip
     assert ic.missing_calibration(d) == []
-    with pytest.raises(ValueError, match="unknown calibration candidate"):
-        ic.derive_calibration(6, 12, pts, GRID, _node, "a13")
+    # the candidate function without A-12 points is the frozen derivation
+    assert ac.derive_calibration_a12(6, 12, pts, GRID, _node).to_json() == doc
 
 
 def test_candidate_keeps_existing_groups_bitwise_and_appends_points() -> None:
     old = ic.derive_calibration(
-        6, 12, [p for p in _points() if isinstance(p.group, int)], GRID, _node
+        6, 12, [p for p in _points() if isinstance(p, ic.DataPoint)], GRID, _node
     )
-    new = _derive("a12")
-    assert new.status == "calibrated" and ic.missing_calibration(new) == []
+    new = _derive()
+    assert new.status == "calibrated" and ac.missing_calibration_a12(new) == []
     for sym in ("H", "O"):
         assert new.factors[sym][1:4] == old.factors[sym][1:4]  # bitwise
         assert new.factors[sym][0] == 1.0 and new.factors[sym][7:] == [1.0, 1.0]
@@ -115,7 +116,8 @@ def test_candidate_keeps_existing_groups_bitwise_and_appends_points() -> None:
 
 
 def test_rem_and_tot_estimator_closed_form() -> None:
-    cal = _derive("a12")
+    cal = _derive()
+    assert isinstance(cal, ac.A12Calibration)
     pts = _points()
     # C family: f = sum W s/d^2 / sum W^2/d^2, W = kept Delta Z 1-6 sum of the C row
     num = den = 0.0
@@ -147,8 +149,8 @@ def test_rem_and_tot_estimator_closed_form() -> None:
 
 
 def test_sum_identity_and_q_below_one_on_c_row() -> None:
-    cal = _derive("a12")
-    assert cal.status == "calibrated"
+    cal = _derive()
+    assert cal.status == "calibrated" and cal.to_json()["candidate"] == "a12"
     for e in GRID:
         nd = _node(6, 12, 6, 12, float(e))
         f = cal.f_for("C", float(e))
@@ -159,11 +161,11 @@ def test_sum_identity_and_q_below_one_on_c_row() -> None:
 
 
 def test_candidate_build_fails_without_the_c_points() -> None:
-    cal = _derive("a12", _points(with_c=False))
-    miss = ic.missing_calibration(cal)
+    cal = _derive(_points(with_c=False))
+    miss = ac.missing_calibration_a12(cal)
     assert any("missing C group tot" in m for m in miss)
-    full = _derive("a12")
-    assert ic.missing_calibration(full) == []
+    full = _derive()
+    assert ac.missing_calibration_a12(full) == []
 
 
 def test_projectiles_outside_the_extension_are_untouched() -> None:
@@ -171,31 +173,36 @@ def test_projectiles_outside_the_extension_are_untouched() -> None:
         ic.DataPoint(1, "H", 100.0, 300.0, 20.0, "x"),
         ic.DataPoint(1, "O", 80.0, 700.0, 30.0, "y"),
     ]
-    fam4 = ic.FAMILIES[(2, 4)]
-    assert ic.FAMILIES_A12[(2, 4)] is fam4 and ic.GROUPS_A12[(2, 4)] is ic.GROUPS[(2, 4)]
     a = ic.derive_calibration(2, 4, pts4, GRID, _node)
-    b = ic.derive_calibration(2, 4, pts4, GRID, _node, "a12")
-    assert a.to_json() == b.to_json() and b.candidate is None
+    b = ac.derive_calibration_a12(2, 4, pts4, GRID, _node)
+    assert a.to_json() == b.to_json() and not isinstance(b, ac.A12Calibration)
 
 
-def _fake_table(tmp: Path, extra: dict[str, Any]) -> str:
+def _fake_candidate(tmp: Path, extra: dict[str, Any], prefix: str = ac.FILE_PREFIX) -> str:
     d = tmp / "derived"
-    d.mkdir()
-    (d / "nuclear-ion-abc.npz").write_bytes(b"not an npz")
-    (d / "nuclear-ion-abc.json").write_text(json.dumps({"npz_sha256": "0" * 64, **extra}))
+    d.mkdir(exist_ok=True)
+    (d / f"{prefix}abc.npz").write_bytes(b"not an npz")
+    (d / f"{prefix}abc.json").write_text(json.dumps({"npz_sha256": "0" * 64, **extra}))
     return "abc"
 
 
-def test_loader_refuses_candidate_without_opt_in(tmp_path: Path) -> None:
-    tid = _fake_table(tmp_path, {"a12_candidate": True})
+def test_loader_refuses_without_opt_in_and_without_marker(tmp_path: Path) -> None:
+    tid = _fake_candidate(tmp_path, {"a12_candidate": True})
     with pytest.raises(NuclearTableStaleError, match="a12_candidate"):
-        NuclearIonTable.load(tid, tmp_path)
+        ac.load_candidate_a12(tmp_path, tid, allow_a12_candidate=False)
     with pytest.raises(NuclearTableStaleError, match="npz bytes changed"):  # opt-in: past the gate
-        NuclearIonTable.load(tid, tmp_path, allow_a12_candidate=True)
-    (tmp_path / "x").mkdir()
-    tid2 = _fake_table(tmp_path / "x", {})
-    with pytest.raises(NuclearTableStaleError, match="npz bytes changed"):
-        NuclearIonTable.load(tid2, tmp_path / "x")  # a non-candidate never hits the gate
+        ac.load_candidate_a12(tmp_path, tid, allow_a12_candidate=True)
+    other = tmp_path / "x"
+    other.mkdir()
+    tid2 = _fake_candidate(other, {})  # sidecar without the marker
+    with pytest.raises(NuclearTableStaleError, match="lacks a12_candidate"):
+        ac.load_candidate_a12(other, tid2, allow_a12_candidate=True)
+
+
+def test_default_loader_cannot_resolve_a_candidate(tmp_path: Path) -> None:
+    tid = _fake_candidate(tmp_path, {"a12_candidate": True})
+    with pytest.raises(NuclearTableMissingError):
+        NuclearIonTable.load(tid, tmp_path)
 
 
 # --- real tables (LV tier) ---------------------------------------------------------------------
@@ -247,11 +254,12 @@ def test_lv_default_build_id_and_bytes_unchanged(tmp_path: Path) -> None:  # pra
 
 @lv
 def test_lv_candidate_table_inside_checks() -> None:  # pragma: no cover
-    npz, js = _paths(A12_K_ID)
+    d = _cdir() / "derived"
+    npz = d / f"{ac.FILE_PREFIX}{A12_K_ID}.npz"
     _need(npz)
     with pytest.raises(NuclearTableStaleError, match="a12_candidate"):
-        NuclearIonTable.load(A12_K_ID)
-    k = NuclearIonTable.load(A12_K_ID, allow_a12_candidate=True)
+        ac.load_candidate_a12(None, A12_K_ID, allow_a12_candidate=False)
+    k = ac.load_candidate_a12(None, A12_K_ID, allow_a12_candidate=True)
     b = NuclearIonTable.load(DEFAULT_ID)
     assert k.info["a12_candidate"] is True and "a12_candidate" not in b.info
     assert k.table_id != b.table_id
@@ -366,3 +374,13 @@ def test_lv_eq15_clamp_bound_dz_shares(  # pragma: no cover
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     assert _clamp_effect(tmp_path, monkeypatch)[0] <= 0.002
+
+
+@lv
+def test_lv_default_loader_cannot_resolve_the_real_candidate() -> None:  # pragma: no cover
+    """Real cache: the frozen default loader has no file for the candidate id (separate
+    namespace), so no backend can load K through the ordinary path (A-12 clarification 3)."""
+    cdir = _cdir()
+    _need(cdir / "derived" / f"nuclear-ion-a12cand-{A12_K_ID}.json")
+    with pytest.raises(NuclearTableMissingError):
+        NuclearIonTable.load(A12_K_ID, cdir)

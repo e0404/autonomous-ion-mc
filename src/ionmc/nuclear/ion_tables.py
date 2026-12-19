@@ -235,14 +235,11 @@ class NuclearIonTable:
         cache_dir: str | Path | None = None,
         *,
         legacy_builders: tuple[str, ...] = (),
-        allow_a12_candidate: bool = False,
     ) -> NuclearIonTable:
         """Load a qualified table.  ``legacy_builders`` (default empty: a table of another builder
         version is stale) names builder versions accepted READ-ONLY; it exists only for the
         verification of the sealed campaign-1 records (decision 0047 A-7, ``validate(...,
-        purpose="verify-sealed")``) and is never passed by transport.  A table whose sidecar
-        carries ``a12_candidate`` (plan v3-009 A-12 candidate table K) is refused unless
-        ``allow_a12_candidate=True``; transport and the default loader paths never pass it."""
+        purpose="verify-sealed")``) and is never passed by transport."""
         cdir = cache.resolve_cache_dir(cache_dir)
         npz_path = cdir / "derived" / f"nuclear-ion-{table_id}.npz"
         json_path = npz_path.with_suffix(".json")
@@ -250,11 +247,6 @@ class NuclearIonTable:
             raise NuclearTableMissingError(f"nuclear-ion table {table_id} is not in {cdir}")
         raw = npz_path.read_bytes()
         info = json.loads(json_path.read_text(encoding="utf-8"))
-        if info.get("a12_candidate", False) is not False and not allow_a12_candidate:
-            raise NuclearTableStaleError(
-                f"nuclear-ion table {table_id} is an A-12 candidate table (a12_candidate): "
-                "refused without the explicit allow_a12_candidate opt-in"
-            )
         if hashlib.sha256(raw).hexdigest() != info.get("npz_sha256"):
             raise NuclearTableStaleError(f"nuclear-ion table {table_id}: npz bytes changed (stale)")
         _check_source_records(table_id, info.get("sources"))
