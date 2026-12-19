@@ -1,0 +1,876 @@
+{
+  "acceptance": {
+    "16O": {
+      "1000": {
+        "large_deg": 7.6,
+        "small_deg": 1.4
+      },
+      "290": {
+        "large_deg": 5.7,
+        "small_deg": 1.7
+      },
+      "400": {
+        "large_deg": 6.7,
+        "small_deg": 2.5
+      },
+      "600": {
+        "large_deg": 7.6,
+        "small_deg": 1.4
+      }
+    },
+    "definition": "'The acceptance angles are the half-angles of the forward cones as measured from the exact center of the target.'",
+    "large_acceptance_note": "'In all cases, acceptance of fragments with Z >= Z_beam/2 is calculated to be at least 99%.'",
+    "small_acceptance_correction_masses": "'we assume charge 4 fragments have mass 8, charge 2 fragments have mass 4, and charge 1 fragments have mass 1. For charge 3, we average the results obtained for masses 6 and 7.'"
+  },
+  "acquisition_sha256": "ec18b11ef6d7ba7d41f0d249b28e607f17f4033010a92d60e0fce32c4b00ee9c",
+  "citation": "C. Zeitlin, J. Miller, S. Guetersloh, L. Heilbronn, A. Fukumura, Y. Iwata, T. Murakami, S. Blattnig, R. Norman, S. Mashnik, 'Fragmentation of 14N, 16O, 20Ne, and 24Mg Nuclei at 290 to 1000 MeV/nucleon' (LaTeX e-print NONe_10Jan2011.tex; journal/volume/article not printed in the e-print source; spec gives PRC 83 034909 (2011), arXiv:1102.2848)",
+  "energy_definition": "Table III: 'Listed energies are for the extracted beams.' Tables VII/XI: 'Beam energies at extraction are shown, in units of MeV/nucleon.' Table IV: 'Listed beam energies are at the target centers.'",
+  "not_a_clinical_claim": true,
+  "notes": [
+    "Source is LaTeX; page numbers not applicable (page fields null).",
+    "Table XI corrected flags: caption says only the three-He coincidence results are not corrected; text (Nitrogen section) 'The acceptance corrections, applied to both data sets (except for the three-helium coincidence results)'; the '3 or 2 He coin.' (Li or 2 He) category is flagged acceptance-corrected by reader inference (text: 'For charge 3, we average the results obtained for masses 6 and 7'); text also says 'it is not clear how the cross sections should be corrected' regarding the 3He-coincidence events.",
+    "Table IV C target 'This work' value for O at 375 MeV/u is printed 872 +/- 22, whereas Table III 16O 400 C target prints 842 +/- 22 (and Table IV H 224 +/- 17 vs Table III 220 +/- 17). Internal inconsistency noted; Table IV cross sections not transcribed per spec.",
+    "Several Table VII/XI cells in the TeX contain '~' as an alignment spacer (e.g. '125 $\\pm$ ~7'); it is a LaTeX non-breaking space, not an approximation sign; values transcribed without it.",
+    "Text cites 'Tables II and VII' for charge-changing cross sections at 600 vs 290 MeV/nucleon, which appears to mean Table III (typo in paper).",
+    "flags 'large-acceptance'/'small-acceptance' are reader-assigned from the paper's structure (Table VII = large acceptance, Table XI = small acceptance light fragments; Table III sigma_cc from large acceptance assumed)."
+  ],
+  "reader": "A",
+  "schema": "ionmc-v3009-b2-transcription-1",
+  "second_read": {
+    "excluded_b_tables_outside_spec": [],
+    "mismatching_groups": 0,
+    "numeric_rows_compared_a": 40,
+    "numeric_rows_compared_b": 40,
+    "quantity_name_map_b_to_a": {
+      "dsigma_dOmega_0deg": "dsigma_dOmega",
+      "sigma_frag_ratio_to_sigma_cc": "ratio_sigma_He_over_sigma_cc",
+      "sigma_production_angle_integrated": "sigma_prod_angle_integrated"
+    },
+    "reader": "B",
+    "reader_a_file_sha256": "3518259dee71bce83197447717f233a96a8fdee3247d4f77a78c15b6ede46b7d",
+    "reader_b_file_sha256": "4fcbcb85170c5f00aba81ef068fe36648693ef5294a829a5685165512890d6d9",
+    "result": "AGREE",
+    "rule": "independent second transcription; every (table, projectile, target, energy, quantity) group must hold the identical multiset of (value, unc) after quantity-name normalisation; null cells are not compared"
+  },
+  "status": "OK",
+  "tables": [
+    {
+      "caption": "Acceptance angles for all data sets.",
+      "columns": [
+        "Beam Ion",
+        "Energy at Extraction (MeV/nucleon)",
+        "Large Acceptance Angle (degrees)",
+        "Small Acceptance Angle(s) (degrees)"
+      ],
+      "columns_skipped": [
+        "rows for 14N, 20Ne, 24Mg beams (out of scope)"
+      ],
+      "page": null,
+      "rows": [
+        {
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "large_acceptance_half_angle_deg": 5.7,
+          "projectile": "16O",
+          "small_acceptance_half_angle_deg": 1.7
+        },
+        {
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "large_acceptance_half_angle_deg": 6.7,
+          "projectile": "16O",
+          "small_acceptance_half_angle_deg": 2.5
+        },
+        {
+          "energy_definition": "extraction",
+          "energy_mev_u": 600.0,
+          "large_acceptance_half_angle_deg": 7.6,
+          "projectile": "16O",
+          "small_acceptance_half_angle_deg": 1.4
+        },
+        {
+          "energy_definition": "extraction",
+          "energy_mev_u": 1000.0,
+          "large_acceptance_half_angle_deg": 7.6,
+          "projectile": "16O",
+          "small_acceptance_half_angle_deg": 1.4
+        }
+      ],
+      "table": "I",
+      "units": "degrees (half-angle of forward cone from exact target centre)"
+    },
+    {
+      "caption": "List of correction factors applied to charge spectra.",
+      "columns": [
+        "Physical Effect",
+        "Effect on Spectra",
+        "Correction Estimation Method"
+      ],
+      "columns_skipped": [],
+      "page": null,
+      "rows": [
+        {
+          "correction_method": "Target-out data",
+          "effect_on_spectra": "Loss of primary ions and increased numbers of fragments",
+          "physical_effect": "Charge-changing interactions in air gaps, dead layers, etc."
+        },
+        {
+          "correction_method": "Monte Carlo simulation [Zeitlin1996]",
+          "effect_on_spectra": "Shifts of fragment distributions",
+          "physical_effect": "Multiple interactions in target"
+        },
+        {
+          "correction_method": "Geometric cross section model",
+          "effect_on_spectra": "Z-dependent detection efficiency",
+          "physical_effect": "Charge-changing interactions in the detector stack"
+        }
+      ],
+      "table": "II",
+      "table_note": "Qualitative list only; no numeric correction factors are tabulated and the table is not beam/target specific (text: 'All have been applied to the cross sections presented below').",
+      "units": null
+    },
+    {
+      "caption": "Measured charge-changing cross sections and uncertainties, along with NUCFRG2 and PHITS predictions. Listed energies are for the extracted beams.",
+      "columns": [
+        "Beam Ion, Energy",
+        "C target"
+      ],
+      "columns_skipped": [
+        "H target",
+        "Al target",
+        "Cu target",
+        "Sn target",
+        "Pb target",
+        "NUCFRG2 rows (model)",
+        "PHITS rows (model)",
+        "14N/20Ne/24Mg rows"
+      ],
+      "page": null,
+      "rows": [
+        {
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "energy_target_centre_mev_u": null,
+          "flags": [
+            "large-acceptance"
+          ],
+          "projectile": "16O",
+          "quantity": "sigma_cc",
+          "target": "C",
+          "unc": 20,
+          "unc_kind": "total",
+          "value": 863
+        },
+        {
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "energy_target_centre_mev_u": 375.0,
+          "flags": [
+            "large-acceptance"
+          ],
+          "projectile": "16O",
+          "quantity": "sigma_cc",
+          "target": "C",
+          "unc": 22,
+          "unc_kind": "total",
+          "value": 842
+        },
+        {
+          "energy_definition": "extraction",
+          "energy_mev_u": 600.0,
+          "energy_target_centre_mev_u": 578.0,
+          "flags": [
+            "large-acceptance"
+          ],
+          "projectile": "16O",
+          "quantity": "sigma_cc",
+          "target": "C",
+          "unc": 28,
+          "unc_kind": "total",
+          "value": 902
+        },
+        {
+          "energy_definition": "extraction",
+          "energy_mev_u": 1000.0,
+          "energy_target_centre_mev_u": 980.0,
+          "flags": [
+            "large-acceptance"
+          ],
+          "projectile": "16O",
+          "quantity": "sigma_cc",
+          "target": "C",
+          "unc": 26,
+          "unc_kind": "total",
+          "value": 856
+        }
+      ],
+      "table": "III",
+      "units": "mb"
+    },
+    {
+      "caption": "Charge-changing cross sections for hydrogen and carbon targets as reported here and as measured by Webber et al. [Webber1990a]. Listed beam energies are at the target centers. The $\\chi^2$ values are all for one degree of freedom.",
+      "columns": [
+        "Beam Ion",
+        "Energy (MeV/nucleon)"
+      ],
+      "columns_skipped": [
+        "H target This work",
+        "H target Ref. Webber1990a",
+        "chi2 for agreement (H)",
+        "C target This work",
+        "C target Ref. Webber1990a",
+        "chi2 for agreement (C)",
+        "N/Ne/Mg rows"
+      ],
+      "page": null,
+      "rows": [
+        {
+          "energy_cell_text": "375, 441",
+          "energy_target_centre_mev_u": 375.0,
+          "matched_extraction_energy_mev_u": 400.0,
+          "projectile": "16O"
+        },
+        {
+          "energy_cell_text": "578, 491",
+          "energy_target_centre_mev_u": 578.0,
+          "matched_extraction_energy_mev_u": 600.0,
+          "projectile": "16O"
+        },
+        {
+          "energy_cell_text": "980, 903",
+          "energy_target_centre_mev_u": 980.0,
+          "matched_extraction_energy_mev_u": 1000.0,
+          "projectile": "16O"
+        }
+      ],
+      "table": "IV",
+      "table_note": "Energy-only transcription (spec). Only first number of each pair is taken as this-work target-centre energy; second number assumed to be the Webber et al. energy (not stated explicitly in the column header). The 290 MeV/u 16O run is not in Table IV, so no target-centre energy is given for it. Matching to extraction energy is by reader inference (375<400, 578<600, 980<1000).",
+      "units": "MeV/nucleon"
+    },
+    {
+      "caption": "Fragment production cross section for $^{16}$O beams on elemental targets. Beam energies at extraction are shown, in units of MeV/nucleon. All cross sections are in millibarns.",
+      "columns": [
+        "Z_frag",
+        "E_beam",
+        "C"
+      ],
+      "columns_skipped": [
+        "H",
+        "Al",
+        "Cu",
+        "Sn",
+        "Pb"
+      ],
+      "page": null,
+      "rows": [
+        {
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "energy_target_centre_mev_u": null,
+          "flags": [
+            "large-acceptance"
+          ],
+          "projectile": "16O",
+          "quantity": "sigma_frag",
+          "target": "C",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 137,
+          "z_frag": 7
+        },
+        {
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "energy_target_centre_mev_u": 375.0,
+          "flags": [
+            "large-acceptance"
+          ],
+          "projectile": "16O",
+          "quantity": "sigma_frag",
+          "target": "C",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 124,
+          "z_frag": 7
+        },
+        {
+          "energy_definition": "extraction",
+          "energy_mev_u": 600.0,
+          "energy_target_centre_mev_u": 578.0,
+          "flags": [
+            "large-acceptance"
+          ],
+          "projectile": "16O",
+          "quantity": "sigma_frag",
+          "target": "C",
+          "unc": 5,
+          "unc_kind": "total",
+          "value": 120,
+          "z_frag": 7
+        },
+        {
+          "energy_definition": "extraction",
+          "energy_mev_u": 1000.0,
+          "energy_target_centre_mev_u": 980.0,
+          "flags": [
+            "large-acceptance"
+          ],
+          "projectile": "16O",
+          "quantity": "sigma_frag",
+          "target": "C",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 105,
+          "z_frag": 7
+        },
+        {
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "energy_target_centre_mev_u": null,
+          "flags": [
+            "large-acceptance"
+          ],
+          "projectile": "16O",
+          "quantity": "sigma_frag",
+          "target": "C",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 148,
+          "z_frag": 6
+        },
+        {
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "energy_target_centre_mev_u": 375.0,
+          "flags": [
+            "large-acceptance"
+          ],
+          "projectile": "16O",
+          "quantity": "sigma_frag",
+          "target": "C",
+          "unc": 5,
+          "unc_kind": "total",
+          "value": 131,
+          "z_frag": 6
+        },
+        {
+          "energy_definition": "extraction",
+          "energy_mev_u": 600.0,
+          "energy_target_centre_mev_u": 578.0,
+          "flags": [
+            "large-acceptance"
+          ],
+          "projectile": "16O",
+          "quantity": "sigma_frag",
+          "target": "C",
+          "unc": 5,
+          "unc_kind": "total",
+          "value": 131,
+          "z_frag": 6
+        },
+        {
+          "energy_definition": "extraction",
+          "energy_mev_u": 1000.0,
+          "energy_target_centre_mev_u": 980.0,
+          "flags": [
+            "large-acceptance"
+          ],
+          "projectile": "16O",
+          "quantity": "sigma_frag",
+          "target": "C",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 121,
+          "z_frag": 6
+        },
+        {
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "energy_target_centre_mev_u": null,
+          "flags": [
+            "large-acceptance"
+          ],
+          "projectile": "16O",
+          "quantity": "sigma_frag",
+          "target": "C",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 83,
+          "z_frag": 5
+        },
+        {
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "energy_target_centre_mev_u": 375.0,
+          "flags": [
+            "large-acceptance"
+          ],
+          "projectile": "16O",
+          "quantity": "sigma_frag",
+          "target": "C",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 70,
+          "z_frag": 5
+        },
+        {
+          "energy_definition": "extraction",
+          "energy_mev_u": 600.0,
+          "energy_target_centre_mev_u": 578.0,
+          "flags": [
+            "large-acceptance"
+          ],
+          "projectile": "16O",
+          "quantity": "sigma_frag",
+          "target": "C",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 72,
+          "z_frag": 5
+        },
+        {
+          "energy_definition": "extraction",
+          "energy_mev_u": 1000.0,
+          "energy_target_centre_mev_u": 980.0,
+          "flags": [
+            "large-acceptance"
+          ],
+          "projectile": "16O",
+          "quantity": "sigma_frag",
+          "target": "C",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 56,
+          "z_frag": 5
+        },
+        {
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "energy_target_centre_mev_u": null,
+          "flags": [
+            "large-acceptance"
+          ],
+          "projectile": "16O",
+          "quantity": "sigma_frag",
+          "target": "C",
+          "unc": 20,
+          "unc_kind": "total",
+          "value": 495,
+          "z_frag": null,
+          "z_frag_text": "<5"
+        },
+        {
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "energy_target_centre_mev_u": 375.0,
+          "flags": [
+            "large-acceptance"
+          ],
+          "projectile": "16O",
+          "quantity": "sigma_frag",
+          "target": "C",
+          "unc": 22,
+          "unc_kind": "total",
+          "value": 517,
+          "z_frag": null,
+          "z_frag_text": "<5"
+        },
+        {
+          "energy_definition": "extraction",
+          "energy_mev_u": 600.0,
+          "energy_target_centre_mev_u": 578.0,
+          "flags": [
+            "large-acceptance"
+          ],
+          "projectile": "16O",
+          "quantity": "sigma_frag",
+          "target": "C",
+          "unc": 28,
+          "unc_kind": "total",
+          "value": 579,
+          "z_frag": null,
+          "z_frag_text": "<5"
+        },
+        {
+          "energy_definition": "extraction",
+          "energy_mev_u": 1000.0,
+          "energy_target_centre_mev_u": 980.0,
+          "flags": [
+            "large-acceptance"
+          ],
+          "projectile": "16O",
+          "quantity": "sigma_frag",
+          "target": "C",
+          "unc": 26,
+          "unc_kind": "total",
+          "value": 574,
+          "z_frag": null,
+          "z_frag_text": "<5"
+        }
+      ],
+      "table": "VII",
+      "units": "mb"
+    },
+    {
+      "caption": "Light fragment production cross section for $^{16}$O beams on elemental targets. Beam energies at extraction are shown, in units of MeV/nucleon. All cross sections are in millibarns. The results for three helium fragments detected in coincidence are not corrected for acceptance.",
+      "columns": [
+        "Z_frag",
+        "E_beam",
+        "C"
+      ],
+      "columns_skipped": [
+        "H",
+        "Al",
+        "Cu",
+        "Sn",
+        "Pb"
+      ],
+      "page": null,
+      "rows": [
+        {
+          "category_text": "4",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "energy_target_centre_mev_u": null,
+          "flags": [
+            "acceptance-corrected",
+            "small-acceptance"
+          ],
+          "projectile": "16O",
+          "quantity": "sigma_frag",
+          "target": "C",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 49,
+          "z_frag": 4
+        },
+        {
+          "category_text": "4",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "energy_target_centre_mev_u": 375.0,
+          "flags": [
+            "acceptance-corrected",
+            "small-acceptance"
+          ],
+          "projectile": "16O",
+          "quantity": "sigma_frag",
+          "target": "C",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 46,
+          "z_frag": 4
+        },
+        {
+          "category_text": "4",
+          "energy_definition": "extraction",
+          "energy_mev_u": 600.0,
+          "energy_target_centre_mev_u": 578.0,
+          "flags": [
+            "acceptance-corrected",
+            "small-acceptance"
+          ],
+          "projectile": "16O",
+          "quantity": "sigma_frag",
+          "target": "C",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 45,
+          "z_frag": 4
+        },
+        {
+          "category_text": "4",
+          "energy_definition": "extraction",
+          "energy_mev_u": 1000.0,
+          "energy_target_centre_mev_u": 980.0,
+          "flags": [
+            "acceptance-corrected",
+            "small-acceptance"
+          ],
+          "projectile": "16O",
+          "quantity": "sigma_frag",
+          "target": "C",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 50,
+          "z_frag": 4
+        },
+        {
+          "category_text": "3 He coin.",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "energy_target_centre_mev_u": null,
+          "flags": [
+            "not corrected",
+            "small-acceptance"
+          ],
+          "projectile": "16O",
+          "quantity": "sigma_frag",
+          "target": "C",
+          "unc": 1,
+          "unc_kind": "total",
+          "value": 17,
+          "z_frag": null
+        },
+        {
+          "category_text": "3 He coin.",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "energy_target_centre_mev_u": 375.0,
+          "flags": [
+            "not corrected",
+            "small-acceptance"
+          ],
+          "projectile": "16O",
+          "quantity": "sigma_frag",
+          "target": "C",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 47,
+          "z_frag": null
+        },
+        {
+          "category_text": "3 He coin.",
+          "energy_definition": "extraction",
+          "energy_mev_u": 600.0,
+          "energy_target_centre_mev_u": 578.0,
+          "flags": [
+            "not corrected",
+            "small-acceptance"
+          ],
+          "projectile": "16O",
+          "quantity": "sigma_frag",
+          "target": "C",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 20,
+          "z_frag": null
+        },
+        {
+          "category_text": "3 He coin.",
+          "energy_definition": "extraction",
+          "energy_mev_u": 1000.0,
+          "energy_target_centre_mev_u": 980.0,
+          "flags": [
+            "not corrected",
+            "small-acceptance"
+          ],
+          "projectile": "16O",
+          "quantity": "sigma_frag",
+          "target": "C",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 33,
+          "z_frag": null
+        },
+        {
+          "category_text": "3 or 2 He coin.",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "energy_target_centre_mev_u": null,
+          "flags": [
+            "acceptance-corrected",
+            "small-acceptance"
+          ],
+          "projectile": "16O",
+          "quantity": "sigma_frag",
+          "target": "C",
+          "unc": 7,
+          "unc_kind": "total",
+          "value": 125,
+          "z_frag": null
+        },
+        {
+          "category_text": "3 or 2 He coin.",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "energy_target_centre_mev_u": 375.0,
+          "flags": [
+            "acceptance-corrected",
+            "small-acceptance"
+          ],
+          "projectile": "16O",
+          "quantity": "sigma_frag",
+          "target": "C",
+          "unc": 10,
+          "unc_kind": "total",
+          "value": 136,
+          "z_frag": null
+        },
+        {
+          "category_text": "3 or 2 He coin.",
+          "energy_definition": "extraction",
+          "energy_mev_u": 600.0,
+          "energy_target_centre_mev_u": 578.0,
+          "flags": [
+            "acceptance-corrected",
+            "small-acceptance"
+          ],
+          "projectile": "16O",
+          "quantity": "sigma_frag",
+          "target": "C",
+          "unc": 8,
+          "unc_kind": "total",
+          "value": 107,
+          "z_frag": null
+        },
+        {
+          "category_text": "3 or 2 He coin.",
+          "energy_definition": "extraction",
+          "energy_mev_u": 1000.0,
+          "energy_target_centre_mev_u": 980.0,
+          "flags": [
+            "acceptance-corrected",
+            "small-acceptance"
+          ],
+          "projectile": "16O",
+          "quantity": "sigma_frag",
+          "target": "C",
+          "unc": 9,
+          "unc_kind": "total",
+          "value": 129,
+          "z_frag": null
+        },
+        {
+          "category_text": "2",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "energy_target_centre_mev_u": null,
+          "flags": [
+            "acceptance-corrected",
+            "small-acceptance"
+          ],
+          "projectile": "16O",
+          "quantity": "sigma_frag",
+          "target": "C",
+          "unc": 18,
+          "unc_kind": "total",
+          "value": 357,
+          "z_frag": 2
+        },
+        {
+          "category_text": "2",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "energy_target_centre_mev_u": 375.0,
+          "flags": [
+            "acceptance-corrected",
+            "small-acceptance"
+          ],
+          "projectile": "16O",
+          "quantity": "sigma_frag",
+          "target": "C",
+          "unc": 19,
+          "unc_kind": "total",
+          "value": 270,
+          "z_frag": 2
+        },
+        {
+          "category_text": "2",
+          "energy_definition": "extraction",
+          "energy_mev_u": 600.0,
+          "energy_target_centre_mev_u": 578.0,
+          "flags": [
+            "acceptance-corrected",
+            "small-acceptance"
+          ],
+          "projectile": "16O",
+          "quantity": "sigma_frag",
+          "target": "C",
+          "unc": 29,
+          "unc_kind": "total",
+          "value": 410,
+          "z_frag": 2
+        },
+        {
+          "category_text": "2",
+          "energy_definition": "extraction",
+          "energy_mev_u": 1000.0,
+          "energy_target_centre_mev_u": 980.0,
+          "flags": [
+            "acceptance-corrected",
+            "small-acceptance"
+          ],
+          "projectile": "16O",
+          "quantity": "sigma_frag",
+          "target": "C",
+          "unc": 19,
+          "unc_kind": "total",
+          "value": 278,
+          "z_frag": 2
+        },
+        {
+          "category_text": "1",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "energy_target_centre_mev_u": null,
+          "flags": [
+            "acceptance-corrected",
+            "small-acceptance"
+          ],
+          "projectile": "16O",
+          "quantity": "sigma_frag",
+          "target": "C",
+          "unc": 20,
+          "unc_kind": "total",
+          "value": 385,
+          "z_frag": 1
+        },
+        {
+          "category_text": "1",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "energy_target_centre_mev_u": 375.0,
+          "flags": [
+            "acceptance-corrected",
+            "small-acceptance"
+          ],
+          "projectile": "16O",
+          "quantity": "sigma_frag",
+          "target": "C",
+          "unc": 23,
+          "unc_kind": "total",
+          "value": 325,
+          "z_frag": 1
+        },
+        {
+          "category_text": "1",
+          "energy_definition": "extraction",
+          "energy_mev_u": 600.0,
+          "energy_target_centre_mev_u": 578.0,
+          "flags": [
+            "acceptance-corrected",
+            "small-acceptance"
+          ],
+          "projectile": "16O",
+          "quantity": "sigma_frag",
+          "target": "C",
+          "unc": 38,
+          "unc_kind": "total",
+          "value": 515,
+          "z_frag": 1
+        },
+        {
+          "category_text": "1",
+          "energy_definition": "extraction",
+          "energy_mev_u": 1000.0,
+          "energy_target_centre_mev_u": 980.0,
+          "flags": [
+            "acceptance-corrected",
+            "small-acceptance"
+          ],
+          "projectile": "16O",
+          "quantity": "sigma_frag",
+          "target": "C",
+          "unc": 28,
+          "unc_kind": "total",
+          "value": 404,
+          "z_frag": 1
+        }
+      ],
+      "table": "XI",
+      "units": "mb"
+    }
+  ],
+  "uncertainty_form": "No single printed definition of +/- in tables. Text: 'The statistical errors are generally small in these experiments, but the systematic uncertainties contain several contributions and typically dominate the total.' Fragment (large acceptance): 'the uncertainty on the charge-changing cross section is propagated into the fragment cross sections, and added in quadrature to the statistical errors' plus ad hoc systematic additions to bring chi2/dof<1. Small acceptance: 'a +/- 6% uncertainty is added in quadrature with the other uncertainties.' Confidence level not stated (text refers to 'one-sigma'). Reader classifies as total."
+}
