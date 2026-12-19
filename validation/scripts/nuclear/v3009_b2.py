@@ -36,6 +36,7 @@ import math
 import os
 import subprocess
 import sys
+import types
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -191,7 +192,7 @@ def scripts_tree_sha256() -> str:
 
 
 RECORD_NAMES = ("seed-ledger.json", "d1.json", "d2.json", "d3.json", "d3a.json", "d4.json",
-                "triggers.json")  # fmt: skip
+                "a12.json", "triggers.json")  # fmt: skip
 """A-11 clarification 2 (1): the B2 record set, the only paths a D subcommand tolerates dirty."""
 
 
@@ -1512,6 +1513,295 @@ def ledger_consume(out: Path, doc: dict[str, Any], seeds: Sequence[int], run_id:
     write_json(out / LEDGER_NAME, doc)
 
 
+# --- A-12 discriminator D-A (subcommand a12) ---------------------------------------------------
+A12_CANDIDATE_ID = "d89fb4213fd1bfdb78f5b6d662fa7b2a5877002ce60c2b75fca3202d95587f8a"
+A12_DEFAULT_PREFIX = "d882c587"  # the default table (arm B) is TABLE_ID; its prefix is checked too
+A12_RECORD_SHA256 = {
+    "S11": "acfd617cb892fd491680db9d77ffd4d835f4617f33133aeacd042730557c1736",
+    "S12": "efa3a5cbefe41cd4faf7029b1f99d29383de85ff9f5ceda943cdb599d0de0ce2",
+    "S13": "f828393ccd22f064043e62be7cccbac38a8d88d36d4d02339bc29324bb6b68c4",
+    "S14": "d33105f1b6e4600e6b807deb04262363eac37794925df08b9a2ddb3f4ea2fb8b",
+}  # fmt: skip
+A12_PARA_MARKERS = ("(4) Fresh held-out discriminator D-A", "(c) Node N4 (water family")
+A12_ALLOWANCE = ATT
+A12_ARMS = ("B", "K", "N")
+A12_S14_PARTIALS = {5: 1, 4: 2, 3: 3}  # S14 fragment Z -> model Delta Z = 6 - Z
+A12_COMPONENTS = {"H": (("H", 1),), "C": (("C", 1),), "water": (("H", 2), ("O", 1))}
+A12_BRANCH_DZ = {"K2": (4, 6), "K1": (1, 6)}  # Delta Z span a branch changes (arm N scaling)
+A12_BRANCH_DOMAIN = {"K2": ("water", "rem"), "K1": ("C", "tot")}  # (family, group) in the sidecar
+
+
+def a12_rule_text(plan_text: str) -> str:
+    """The A-12 (4) paragraph and the clarification 1 (c) paragraph, each a single plan line found
+    by its leading marker (exactly once), joined by newlines plus one final newline."""
+    lines = plan_text.splitlines()
+    paras = []
+    for mk in A12_PARA_MARKERS:
+        hits = [ln for ln in lines if ln.startswith(mk)]
+        if len(hits) != 1:
+            raise SystemExit(f"refused: the plan marker {mk!r} occurs {len(hits)} times")
+        paras.append(hits[0])
+    return "\n".join(paras) + "\n"
+
+
+def a12_rule_text_sha256(plan_path: Path | None = None) -> str:
+    p = plan_path or ROOT / PLAN_REL
+    return sha256_bytes(a12_rule_text(p.read_text(encoding="utf-8")).encode("utf-8"))
+
+
+def a12_load_records(data_dir: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """S11-S14 transcription records; refused unless each file's sha256 is the committed one."""
+    docs: dict[str, Any] = {}
+    acqs = []
+    for sid, want in A12_RECORD_SHA256.items():
+        path = data_dir / f"{sid}.json"
+        raw = path.read_bytes()
+        got = sha256_bytes(raw)
+        if got != want:
+            raise SystemExit(f"refused: {path.name} sha256 {got} != committed {want}")
+        doc = json.loads(raw)
+        docs[sid] = doc
+        try:
+            rel = str(path.resolve().relative_to(ROOT))
+        except ValueError:
+            rel = str(path)
+        acqs.append({"acquisition_id": doc.get("acquisition_id"), "role": "evaluation",
+                     "data_origin": sid, "file": rel, "transcription_sha256": got,
+                     "pdf_sha256": doc.get("pdf_sha256")})  # fmt: skip
+    return docs, acqs
+
+
+def a12_nodes(docs: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """N1-N4 from the committed records (A-12 (4), clarification 1 (c)); S11 is report-only."""
+    s13 = next(r for r in docs["S13"]["tables"]["Table 1"]["rows"] if r["beam"] == "12C")
+    s12 = next(r for r in docs["S12"]["tables"]["Table 1"]["rows"] if r["isotope"] == "12C")
+    s14 = next(r for r in docs["S14"]["rows"] if r["quantity"] == "TCRCS")
+    code_hi = 0.025  # S13 error code A: the upper end of the printed range 2.5 %
+    if s13["sigma_err_code"] != "A":
+        raise SystemExit("refused: S13 12C error code is not A")
+    return [
+        {"node": "N1", "target": "H", "energy_mev_u": float(s13["E_MeV_per_nucleon"]),
+         "x_mb": float(s13["sigma_mb"]), "u_rel": code_hi, "branch": "K2",
+         "record": "S13 Table 1 (liquid hydrogen column)"},
+        {"node": "N2", "target": "H", "energy_mev_u": float(s12["E_per_A_MeV"]),
+         "x_mb": float(s12["sigma_cc_H_mb"]),
+         "u_rel": float(s12["sigma_cc_H_err_mb"]) / float(s12["sigma_cc_H_mb"]),
+         "branch": "K2", "record": "S12 Table 1", "same_experiment_as": "N3"},
+        {"node": "N3", "target": "C", "energy_mev_u": float(s12["E_per_A_MeV"]),
+         "x_mb": float(s12["sigma_cc_C_mb"]),
+         "u_rel": float(s12["sigma_cc_C_err_mb"]) / float(s12["sigma_cc_C_mb"]),
+         "branch": "K1", "record": "S12 Table 1", "same_experiment_as": "N2"},
+        {"node": "N4", "target": "water", "energy_mev_u": 168.0,
+         "x_mb": float(s14["sigma_mb"]), "u_rel": float(s14["err_mb"]) / float(s14["sigma_mb"]),
+         "branch": "K2", "record": "S14 (statistical only)"},
+    ]  # fmt: skip
+
+
+def _dz_sum(table: Any, el: str, e: float, lo: int, hi: int) -> float:
+    """12C + el sum of the channel sigma [mb] with Delta Z = Z_P - Z_F in [lo, hi] at E/A: the
+    table's own linear-in-ln(E/A) interpolation of the grid-node channel sums (``node_coefs``)."""
+    p, t = _pt(table, "C", el)
+    zp = PROJ["C"][0]
+    dz = zp - table.arrays["chan_za"][p][:, 0]
+    sel = (dz >= lo) & (dz <= hi)
+    a = table.arrays["chan_sigma_mb"][p, t]
+    return float(sum(c * float(a[g][sel].sum()) for g, c in node_coefs(table, e)))
+
+
+def a12_sigma_cc(table: Any, target: str, e: float) -> tuple[float, float]:
+    """Model sigma_cc interval [retained_cc, retained_cc + dropped] of 12C + target (water = 2 H
+    + O, end by end) at E/A: the D4 definition (``d4_model``) in which the H4 trigger fired."""
+    lo = hi = 0.0
+    for el, n in A12_COMPONENTS[target]:
+        a, b = d4_model(table, "C", el, e, None)["sigma_cc_interval_mb"]
+        lo, hi = lo + n * a, hi + n * b
+    return lo, hi
+
+
+def a12_dz0_share(table: Any, el: str, e: float) -> float | None:
+    """Delta Z = 0 retained share of sigma_eff of the 12C + el row at E/A (the D4 definition)."""
+    se = lerp(table, "sigma_eff_mb", "C", el, e)
+    return _dz_sum(table, el, e, 0, 0) / se if se > 0 else None
+
+
+def a12_scaled_view(table: Any, rows: Sequence[str], lo: int, hi: int, s: float) -> Any:
+    """In-memory copy (never persisted) of ``table`` with the Delta Z lo-hi channels of the 12C
+    rows ``rows`` scaled by ``s``; every other channel untouched."""
+    arrays = dict(table.arrays)
+    sig = np.array(arrays["chan_sigma_mb"], copy=True)
+    zp = PROJ["C"][0]
+    for el in rows:
+        p, t = _pt(table, "C", el)
+        dz = zp - arrays["chan_za"][p][:, 0]
+        sig[p, t][..., (dz >= lo) & (dz <= hi)] *= s
+    arrays["chan_sigma_mb"] = sig
+    return types.SimpleNamespace(arrays=arrays, projectiles=table.projectiles,
+                                 elements=table.elements, _node=table._node)  # fmt: skip
+
+
+def a12_arm_n(tab_b: Any, tab_k: Any, node: Mapping[str, Any]) -> dict[str, Any]:
+    """Arm N at one node: the retained sum is over-applied, ret_N = ret_K + (ret_K - ret_B), by
+    scaling the branch's Delta Z channels of the node's 12C rows in K (K2: Delta Z 4-6; K1:
+    Delta Z 1-6); the dropped share of K is unchanged, so both interval ends shift by
+    ret_K - ret_B.  The scale factor and the retained sums are recorded."""
+    e, tgt = float(node["energy_mev_u"]), str(node["target"])
+    lo, hi = A12_BRANCH_DZ[str(node["branch"])]
+    int_b, int_k = a12_sigma_cc(tab_b, tgt, e), a12_sigma_cc(tab_k, tgt, e)
+    r_b, r_k = int_b[0], int_k[0]
+    rows = [el for el, _ in A12_COMPONENTS[tgt]]
+    s_k = sum(n * _dz_sum(tab_k, el, e, lo, hi) for el, n in A12_COMPONENTS[tgt])
+    base: dict[str, Any] = {"retained_mb": {"B": r_b, "K": r_k}, "interval_mb": {"B": list(int_b),
+            "K": list(int_k)}, "scaled_rows": rows, "dz_span": [lo, hi],
+            "scaled_sum_k_mb": s_k}  # fmt: skip
+    if s_k <= 0.0:
+        return base | {"m": int_k, "scale": None, "retained_mb": base["retained_mb"] | {"N": r_k},
+                       "interval_mb": base["interval_mb"] | {"N": list(int_k)},
+                       "degenerate": "scaled channel sum is zero"}  # fmt: skip
+    sc = 1.0 + (r_k - r_b) / s_k
+    int_n = a12_sigma_cc(a12_scaled_view(tab_k, rows, lo, hi, sc), tgt, e)
+    tol = SELF_CHECK_TOL * max(abs(r_k), 1.0)
+    if abs((int_n[0] - r_k) - (r_k - r_b)) > tol:
+        raise SystemExit(f"refused: arm N construction at {node['node']} violates ret_N - ret_K "
+                         f"= ret_K - ret_B ({int_n[0] - r_k!r} vs {r_k - r_b!r})")  # fmt: skip
+    return base | {"m": int_n, "scale": sc, "retained_mb": base["retained_mb"] | {"N": int_n[0]},
+                   "interval_mb": base["interval_mb"] | {"N": list(int_n)},
+                   "degenerate": None}  # fmt: skip
+
+
+def a12_domain_flags(table: Any, e: float) -> dict[str, bool]:
+    """Per branch: E/A inside the span of the calibration points of the group the branch changes
+    (candidate sidecar ``calibration.domains``): K2 = water rem, K1 = C tot."""
+    doms = table.info["calibration"]["6-12"]["domains"]
+    out = {}
+    for br, (fam, grp) in A12_BRANCH_DOMAIN.items():
+        (d,) = [d for d in doms if d["family"] == fam and d["group"] == grp]
+        out[br] = bool(float(d["e_min_mev_u"]) <= e <= float(d["e_max_mev_u"]))
+    return out
+
+
+def a12_decision_k2(b_dev: bool, k_dev: bool, n_dev: bool) -> str:
+    """A-12 (4) as corrected by review 3, applied at the single in-domain node N4."""
+    if k_dev:
+        return "REJECTED"
+    if not n_dev or not b_dev:
+        return "NON_DISCRIMINATING"
+    return "ACCEPTED_SINGLE_NODE"
+
+
+def _a12_arm(m: tuple[float, float], x: float, u: float) -> dict[str, Any]:
+    r = deviation(m, x, u, A12_ALLOWANCE)
+    return {k: r[k] for k in ("m", "x", "u_rel", "a", "d", "deviates")}
+
+
+def _a12_node_arms(tab_b: Any, tab_k: Any, node: Mapping[str, Any]) -> dict[str, Any]:
+    e, tgt = float(node["energy_mev_u"]), str(node["target"])
+    n = a12_arm_n(tab_b, tab_k, node)
+    ms = {"B": a12_sigma_cc(tab_b, tgt, e), "K": a12_sigma_cc(tab_k, tgt, e), "N": tuple(n["m"])}
+    arms = {a: _a12_arm(m, float(node["x_mb"]), float(node["u_rel"])) for a, m in ms.items()}
+    return {"arms": arms, "arm_n": {k: v for k, v in n.items() if k != "m"}}
+
+
+def a12_path_average(table: Any, e_in: float, e_out: float) -> tuple[float, float]:
+    """Mean of the model sigma_cc,water interval (each end) over e_out -> e_in, uniform in energy:
+    trapezoid over the piecewise points {e_out, table grid nodes strictly inside, e_in}."""
+    grid = [float(g) for g in table.arrays["grid_e_per_u"] if e_out < float(g) < e_in]
+    es = [e_out, *grid, e_in]
+    ms = [a12_sigma_cc(table, "water", e) for e in es]
+
+    def mean(k: int) -> float:
+        area = sum(0.5 * (ms[i][k] + ms[i + 1][k]) * (es[i + 1] - es[i])
+                   for i in range(len(es) - 1))  # fmt: skip
+        return area / (e_in - e_out)
+
+    return mean(0), mean(1)
+
+
+def run_a12(tab_b: Any, tab_k: Any, docs: Mapping[str, Any]) -> dict[str, Any]:
+    nodes_out: list[dict[str, Any]] = []
+    for node in a12_nodes(docs):
+        e = float(node["energy_mev_u"])
+        rec = dict(node) | _a12_node_arms(tab_b, tab_k, node)
+        rec["model_function"] = "a12_sigma_cc: D4 sigma_cc interval [retained, retained + dropped]"
+        rec["in_domain"] = a12_domain_flags(tab_k, e)
+        rec["dz0_share_of_sigma_eff"] = {
+            tag: {el: a12_dz0_share(t, el, e) for el in ("H", "C", "O")}
+            for tag, t in (("B", tab_b), ("K", tab_k))}  # fmt: skip
+        nodes_out.append(rec)
+    by = {n["node"]: n for n in nodes_out}
+    n4 = by["N4"]
+    arms4 = {a: bool(n4["arms"][a]["deviates"]) for a in A12_ARMS}
+    k2_in = [n["node"] for n in nodes_out if n["branch"] == "K2" and n["in_domain"]["K2"]]
+    k1_in = [n["node"] for n in nodes_out if n["branch"] == "K1" and n["in_domain"]["K1"]]
+    if k1_in:
+        raise SystemExit(f"refused: K1 in-domain node(s) {k1_in}: no decision rule in the plan")
+    if k2_in == ["N4"]:
+        k2: dict[str, Any] = {"decision": a12_decision_k2(arms4["B"], arms4["K"], arms4["N"]),
+                              "node": "N4", "arm_deviates": arms4}  # fmt: skip
+        if k2["decision"] == "ACCEPTED_SINGLE_NODE":
+            k2["labels"] = ["single-node", "same-technique"]
+    else:
+        k2 = {"decision": "UNVALIDATED", "in_domain_nodes": k2_in, "arm_deviates": arms4}
+    decisions = {
+        "K2": k2,
+        "K1": {"decision": "UNVALIDATED", "reason": "no in-domain node", "in_domain_nodes": k1_in,
+               "N3_information": {a: by["N3"]["arms"][a] for a in A12_ARMS}},  # fmt: skip
+        "b_outcomes": "information at every node (not a re-grade)",
+    }
+    s11 = next(iter(docs["S11"]["tables"]["Table I"]["rows"]))
+    s11n = {"node": "S11", "target": "C", "energy_mev_u": float(s11["E_per_A_MeV"]),
+            "x_mb": float(s11["sigma_cc_mb"]),
+            "u_rel": float(s11["sigma_cc_err_mb"]) / float(s11["sigma_cc_mb"]),
+            "branch": "K1", "note": "same group and facility as S12, not an independent node"}
+    s14 = next(r for r in docs["S14"]["rows"] if r["quantity"] == "TCRCS")
+    e_in, e_out = float(s14["E_in_MeV_per_u"]), float(s14["E_out_MeV_per_u"])
+    x14, u14 = float(s14["sigma_mb"]), float(s14["err_mb"]) / float(s14["sigma_mb"])
+    partials = []
+    for r in (r for r in docs["S14"]["rows"] if r["quantity"] == "partial"):
+        dzp = A12_S14_PARTIALS[int(r["fragment_Z"])]
+        mod = {tag: sum(n * _dz_sum(t, el, 168.0, dzp, dzp) for el, n in A12_COMPONENTS["water"])
+               for tag, t in (("B", tab_b), ("K", tab_k))}  # fmt: skip
+        partials.append({"fragment_Z": int(r["fragment_Z"]), "delta_z": dzp,
+                         "x_mb": float(r["sigma_mb"]), "err_mb": float(r["err_mb"]),
+                         "model_mb": mod, "note": "information (statistical only)"})  # fmt: skip
+    report = {
+        "N2_N3_same_experiment": True,
+        "S11": dict(s11n) | _a12_node_arms(tab_b, tab_k, s11n)
+               | {"in_domain": a12_domain_flags(tab_k, float(s11["E_per_A_MeV"]))},  # fmt: skip
+        "path_average_water": {
+            "label": "thick-target convention, information only",
+            "e_in_mev_u": e_in, "e_out_mev_u": e_out, "x_mb": x14, "u_rel": u14,
+            "arms": {tag: _a12_arm(a12_path_average(t, e_in, e_out), x14, u14)
+                     for tag, t in (("B", tab_b), ("K", tab_k))}},  # fmt: skip
+        "s14_partials": partials,
+    }
+    return {"decisions": decisions, "nodes": nodes_out, "report_only": report,
+            "allowance": A12_ALLOWANCE}  # fmt: skip
+
+
+def cmd_a12(out: Path, data_dir: Path, plan_path: Path | None = None) -> int:
+    """Table-only D-A: arms B (default table), K (A-12 candidate, loader opt-in), N (in memory)."""
+    require_clean_tree()
+    from ionmc.nuclear.ion_a12_candidate import load_candidate_a12
+
+    tab_b = load_table(TABLE_ID)
+    tab_k = load_candidate_a12(None, A12_CANDIDATE_ID, allow_a12_candidate=True)
+    if tab_b.table_id != TABLE_ID or not tab_b.table_id.startswith(A12_DEFAULT_PREFIX):
+        raise SystemExit(f"refused: default table id {tab_b.table_id} != {TABLE_ID}")
+    if tab_k.table_id != A12_CANDIDATE_ID or tab_k.info.get("a12_candidate") is not True:
+        raise SystemExit(f"refused: candidate table id {tab_k.table_id} != {A12_CANDIDATE_ID}")
+    docs, acqs = a12_load_records(data_dir)
+    plan = plan_path or ROOT / PLAN_REL
+    body = run_a12(tab_b, tab_k, docs)
+    rec = common("a12", TABLE_ID, acqs, [], plan) | body | {
+        "status": "OK", "head_sha": code_identity()["code_sha"],
+        "plan_sha256": sha256_bytes(plan.read_bytes()),
+        "rule_text_sha256": a12_rule_text_sha256(plan),
+        "a11_rule_text_sha256": rule_text_sha256(plan),
+        "table_ids": {"default": tab_b.table_id, "candidate": tab_k.table_id}}  # fmt: skip
+    write_json(out / "a12.json", rec)
+    return 0
+
+
 # --- records and CLI ---------------------------------------------------------------------------
 def common(cmd: str, table_id: str, acqs: Sequence[Mapping[str, Any]], seeds: Sequence[int],
            plan_path: Path | None = None) -> dict[str, Any]:  # fmt: skip
@@ -1554,6 +1844,8 @@ def cmd_run(cmd: str, out: Path, data_dir: Path, table_id: str = TABLE_ID,
             repro: Path | None = None) -> int:  # fmt: skip
     if cmd == "seeds":
         return cmd_seeds(out)
+    if cmd == "a12":
+        return cmd_a12(out, data_dir)
     require_clean_tree()
     if cmd == "d3a":
         if repro is None:
@@ -1634,7 +1926,7 @@ def cmd_run(cmd: str, out: Path, data_dir: Path, table_id: str = TABLE_ID,
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="v3009_b2.py", description="V3-009 B2 diagnostics D1-D4")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for c in ("seeds", "d1", "d2", "d3", "d3b", "d3c", "d4", "d3a", "triggers"):
+    for c in ("seeds", "d1", "d2", "d3", "d3b", "d3c", "d4", "d3a", "a12", "triggers"):
         p = sub.add_parser(c)
         p.add_argument("--out", type=Path, default=ROOT / B2_REL)
         p.add_argument("--data-dir", type=Path, default=ROOT / DATA_REL)

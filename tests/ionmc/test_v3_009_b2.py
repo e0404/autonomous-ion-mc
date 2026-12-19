@@ -947,3 +947,231 @@ def test_rename_onto_record_path_is_foreign(
     with pytest.raises(SystemExit) as exc:
         B.require_clean_tree()
     assert exc.value.code == 2
+
+
+# --- A-12 discriminator D-A (subcommand a12) -------------------------------------------------
+A12_PLAN = (
+    "intro\n**[2026-12-19, A-11: title]**\n\n(1) **Scope.** text\n(9) **Decisions.**\n"
+    "Not a clinical claim.\n\n(4) Fresh held-out discriminator D-A rule paragraph.\n"
+    "(c) Node N4 (water family, K2 domain) paragraph.\ntrailer\n"
+)
+
+
+def _a12_docs(x4: float = 1303.0) -> dict[str, Any]:
+    return {
+        "S11": {"tables": {"Table I": {"rows": [{"isotope": "12C", "target": "C",
+                                                 "E_per_A_MeV": 937, "sigma_cc_mb": 733,
+                                                 "sigma_cc_err_mb": 7}]}}},
+        "S12": {"tables": {"Table 1": {"rows": [
+            {"isotope": "12C", "E_per_A_MeV": 928, "sigma_cc_C_mb": 764, "sigma_cc_C_err_mb": 5,
+             "sigma_cc_H_mb": 217, "sigma_cc_H_err_mb": 4}]}}},
+        "S13": {"tables": {"Table 1": {"rows": [
+            {"beam": "12C", "E_MeV_per_nucleon": 362, "sigma_mb": 176.4,
+             "sigma_err_code": "A"}]}}},
+        "S14": {"rows": [
+            {"target": "water", "E_in_MeV_per_u": 200, "E_out_MeV_per_u": 136,
+             "quantity": "TCRCS", "sigma_mb": x4, "err_mb": 20},
+            *({"target": "water", "quantity": "partial", "fragment_Z": z, "sigma_mb": v,
+               "err_mb": u} for z, v, u in ((5, 232, 21), (4, 115, 18), (3, 182, 19)))]},
+    }  # fmt: skip
+
+
+def _a12_tables(scale: float = 4.0) -> tuple[Any, Any]:
+    """Synthetic B (default) and K (candidate: the Delta Z = 6 channel of the 12C H and O rows
+    scaled by ``scale``, so K differs from B at water and H nodes)."""
+    tb = make_table()
+    info = _thaw(tb.info)
+    info["table_id"] = "synthetic-k"
+    info["a12_candidate"] = True
+    info["calibration"]["6-12"]["domains"] = [
+        {"family": "water", "group": "rem", "e_min_mev_u": 113.0, "e_max_mev_u": 241.0},
+        {"family": "C", "group": "tot", "e_min_mev_u": 112.0, "e_max_mev_u": 254.0},
+    ]  # fmt: skip
+    arrays = dict(tb.arrays)
+    sig = np.array(arrays["chan_sigma_mb"], copy=True)
+    ip = tb.projectiles.index((6, 12))
+    ic = [i for i in range(4) if tuple(tb.arrays["chan_za"][ip][i]) == (0, 0)][0]
+    for el in ("H", "O"):
+        sig[ip, tb.elements.index(el), :, ic] *= scale
+    arrays["chan_sigma_mb"] = sig
+    return tb, NuclearIonTable(info, arrays, Path("synthetic-k"))
+
+
+def test_a12_decision_matrix_all_eight() -> None:
+    for b in (False, True):
+        for k in (False, True):
+            for n in (False, True):
+                got = B.a12_decision_k2(b, k, n)
+                want = ("REJECTED" if k else "ACCEPTED_SINGLE_NODE" if (b and n)
+                        else "NON_DISCRIMINATING")  # fmt: skip
+                assert got == want, (b, k, n)
+
+
+def test_a12_domain_flags() -> None:
+    _, tk = _a12_tables()
+    assert B.a12_domain_flags(tk, 168.0) == {"K2": True, "K1": True}
+    assert B.a12_domain_flags(tk, 113.0) == {"K2": True, "K1": True}
+    assert B.a12_domain_flags(tk, 241.0) == {"K2": True, "K1": True}
+    assert B.a12_domain_flags(tk, 250.0) == {"K2": False, "K1": True}
+    assert B.a12_domain_flags(tk, 112.5) == {"K2": False, "K1": True}
+    assert B.a12_domain_flags(tk, 362.0) == {"K2": False, "K1": False}
+    assert B.a12_domain_flags(tk, 928.0) == {"K2": False, "K1": False}
+
+
+def test_a12_arm_n_construction() -> None:
+    tb, tk = _a12_tables()
+    for node in B.a12_nodes(_a12_docs()):
+        r = B.a12_arm_n(tb, tk, node)
+        e, tgt = node["energy_mev_u"], node["target"]
+        (b_lo, b_hi), (k_lo, k_hi) = B.a12_sigma_cc(tb, tgt, e), B.a12_sigma_cc(tk, tgt, e)
+        assert b_hi - b_lo > 0.0 and k_hi - k_lo > 0.0  # non-zero dropped share
+        n_lo, n_hi = r["m"]
+        assert r["retained_mb"] == {"B": b_lo, "K": k_lo, "N": n_lo}
+        assert r["interval_mb"]["K"] == [k_lo, k_hi]
+        if tgt == "C":  # K = B on the C row: nothing to over-apply
+            assert (n_lo, n_hi) == pytest.approx((k_lo, k_hi), rel=1e-12)
+            continue
+        assert abs((n_lo - k_lo) - (k_lo - b_lo)) <= 1e-9 * max(k_lo, 1.0)
+        assert abs((n_hi - k_hi) - (k_lo - b_lo)) <= 1e-9 * max(k_lo, 1.0)  # dropped unchanged
+        assert (
+            r["dz_span"] == [4, 6] and r["scaled_rows"] == ["H", "O"]
+            if tgt == "water"
+            else r["scaled_rows"] == ["H"]
+        )
+        assert r["scale"] is not None and r["scale"] > 1.0
+
+
+def test_a12_arm_n_scales_only_branch_channels() -> None:
+    tb, tk = _a12_tables()
+    view = B.a12_scaled_view(tk, ["H", "O"], 4, 6, 2.0)
+    a, b = np.asarray(tk.arrays["chan_sigma_mb"]), np.asarray(view.arrays["chan_sigma_mb"])
+    ip = tk.projectiles.index((6, 12))
+    dz = 6 - tk.arrays["chan_za"][ip][:, 0]
+    for it, el in enumerate(tk.elements):
+        for ic in range(4):
+            f = 2.0 if (el in ("H", "O") and 4 <= dz[ic] <= 6) else 1.0
+            assert np.array_equal(b[ip, it, :, ic], a[ip, it, :, ic] * f)
+    assert np.array_equal(b[0], a[0]) and np.array_equal(b[2], a[2])  # other projectiles
+
+
+def test_a12_run_outcomes_follow_the_arms() -> None:
+    tb, tk = _a12_tables()
+    m_b = B.a12_sigma_cc(tb, "water", 168.0)[0]  # a data value inside the interval of that arm
+    m_k = B.a12_sigma_cc(tk, "water", 168.0)[0]
+    assert abs(m_b / m_k - 1.0) > 0.2
+    res = B.run_a12(tb, tk, _a12_docs(x4=m_k))  # data = K: K passes, B and N deviate
+    assert res["decisions"]["K2"]["decision"] == "ACCEPTED_SINGLE_NODE"
+    assert res["decisions"]["K2"]["labels"] == ["single-node", "same-technique"]
+    assert res["decisions"]["K1"]["decision"] == "UNVALIDATED"
+    res = B.run_a12(tb, tk, _a12_docs(x4=m_b))  # data = B: K deviates
+    assert res["decisions"]["K2"]["decision"] == "REJECTED"
+    res = B.run_a12(tk, tk, _a12_docs(x4=m_k))  # B = K: no baseline failure, no power
+    assert res["decisions"]["K2"]["decision"] == "NON_DISCRIMINATING"
+    nodes = {n["node"]: n for n in res["nodes"]}
+    assert set(nodes) == {"N1", "N2", "N3", "N4"}
+    assert nodes["N4"]["in_domain"]["K2"] and not nodes["N1"]["in_domain"]["K2"]
+    assert not nodes["N3"]["in_domain"]["K1"]
+    assert nodes["N1"]["u_rel"] == 0.025 and nodes["N4"]["u_rel"] == pytest.approx(20 / m_k, rel=1)
+    assert nodes["N4"]["arms"]["K"]["a"] == B.ATT
+    assert nodes["N4"]["arms"]["K"]["d"] == 0.0 and len(nodes["N4"]["arms"]["K"]["m"]) == 2
+    ro = res["report_only"]
+    assert ro["path_average_water"]["label"] == "thick-target convention, information only"
+    assert [p["delta_z"] for p in ro["s14_partials"]] == [1, 2, 3]
+    assert ro["S11"]["target"] == "C"
+
+
+def test_a12_path_average_is_the_energy_mean() -> None:
+    tb, _ = _a12_tables()
+    es = np.linspace(136.0, 200.0, 4001)
+    iv = np.array([B.a12_sigma_cc(tb, "water", float(e)) for e in es])
+    assert B.a12_path_average(tb, 200.0, 136.0) == pytest.approx(tuple(iv.mean(axis=0)), rel=1e-3)
+
+
+def test_a12_data_value_inside_the_interval_gives_d_zero() -> None:
+    tb, tk = _a12_tables()
+    lo, hi = B.a12_sigma_cc(tk, "water", 168.0)
+    assert hi > lo
+    arm = B._a12_arm((lo, hi), 0.5 * (lo + hi), 0.01)
+    assert arm["d"] == 0.0 and arm["deviates"] is False and arm["m"] == [lo, hi]
+    out = B._a12_arm((lo, hi), 2.0 * hi, 0.01)  # outside: distance from the nearer end
+    assert out["d"] == pytest.approx(abs(hi / (2.0 * hi) - 1.0)) and out["deviates"]
+
+
+def _a12_patch(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, tb: Any, tk: Any) -> Path:
+    import ionmc.nuclear.ion_a12_candidate as cand
+
+    data = tmp_path / "data"
+    data.mkdir()
+    shas = {}
+    for sid, doc in _a12_docs().items():
+        raw = json.dumps(doc).encode()
+        (data / f"{sid}.json").write_bytes(raw)
+        shas[sid] = B.sha256_bytes(raw)
+    plan = tmp_path / "plan.md"
+    plan.write_text(A12_PLAN, encoding="utf-8")
+    monkeypatch.setattr(B, "A12_RECORD_SHA256", shas)
+    monkeypatch.setattr(B, "TABLE_ID", "synthetic-b2")
+    monkeypatch.setattr(B, "A12_DEFAULT_PREFIX", "synthetic")
+    monkeypatch.setattr(B, "A12_CANDIDATE_ID", "synthetic-k")
+    monkeypatch.setattr(B, "require_clean_tree", lambda: None)
+    monkeypatch.setattr(B, "load_table", lambda _i: tb)
+    monkeypatch.setattr(B, "code_identity", lambda: {"code_sha": "c" * 40, "src_ionmc_tree": "t"})
+    monkeypatch.setattr(cand, "load_candidate_a12", lambda _c, _i, *, allow_a12_candidate: tk)
+    return plan
+
+
+def test_a12_cmd_record_one_sha_and_no_source_key(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    tb, tk = _a12_tables()
+    plan = _a12_patch(monkeypatch, tmp_path, tb, tk)
+    out = tmp_path / "out"
+    assert B.cmd_a12(out, tmp_path / "data", plan) == 0
+    rec = json.loads((out / "a12.json").read_text(encoding="utf-8"))
+    assert rec["head_sha"] == rec["code_sha"] == "c" * 40
+    assert rec["not_a_clinical_claim"] is True and rec["subcommand"] == "a12"
+    assert rec["table_ids"] == {"default": "synthetic-b2", "candidate": "synthetic-k"}
+    assert rec["plan_sha256"] == B.sha256_bytes(A12_PLAN.encode())
+    want = B.sha256_bytes(
+        b"(4) Fresh held-out discriminator D-A rule paragraph.\n"
+        b"(c) Node N4 (water family, K2 domain) paragraph.\n")  # fmt: skip
+    assert rec["rule_text_sha256"] == want
+    assert {"decisions", "nodes", "report_only"} <= set(rec)
+
+    def keys(x: Any) -> set[str]:
+        if isinstance(x, dict):
+            return set(x) | set().union(*(keys(v) for v in x.values()))
+        if isinstance(x, list):
+            return set().union(*(keys(v) for v in x)) if x else set()
+        return set()
+
+    assert "source" not in keys(rec)
+
+
+def test_a12_refusals(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    tb, tk = _a12_tables()
+    plan = _a12_patch(monkeypatch, tmp_path, tb, tk)
+    data = tmp_path / "data"
+    monkeypatch.setattr(B, "A12_CANDIDATE_ID", "other-id")  # wrong candidate id
+    with pytest.raises(SystemExit, match="candidate table id"):
+        B.cmd_a12(tmp_path / "o1", data, plan)
+    monkeypatch.setattr(B, "A12_CANDIDATE_ID", "synthetic-k")
+    monkeypatch.setattr(B, "TABLE_ID", "other-default")  # wrong default id
+    with pytest.raises(SystemExit, match="default table id"):
+        B.cmd_a12(tmp_path / "o2", data, plan)
+    monkeypatch.setattr(B, "TABLE_ID", "synthetic-b2")
+    shas = dict(B.A12_RECORD_SHA256)
+    shas["S12"] = "0" * 64  # wrong record sha
+    monkeypatch.setattr(B, "A12_RECORD_SHA256", shas)
+    with pytest.raises(SystemExit, match="S12.json sha256"):
+        B.cmd_a12(tmp_path / "o3", data, plan)
+    shas["S12"] = B.sha256_bytes((data / "S12.json").read_bytes())
+    plan.write_text(A12_PLAN.split("(4) Fresh")[0], encoding="utf-8")  # A-12 paragraphs absent
+    with pytest.raises(SystemExit, match="plan marker"):
+        B.cmd_a12(tmp_path / "o4", data, plan)
+    assert not any((tmp_path / n).exists() for n in ("o1", "o2", "o3", "o4"))
+
+
+def test_a12_is_a_recognised_subcommand() -> None:
+    assert "a12.json" in B.RECORD_NAMES
+    assert B.build_parser().parse_args(["a12"]).cmd == "a12"
