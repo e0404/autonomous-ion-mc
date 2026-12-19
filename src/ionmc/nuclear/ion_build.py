@@ -90,14 +90,19 @@ def log_grid(lo: float, hi: float, n: int) -> NDArray[np.float64]:
 
 
 def load_calibration_points(
-    cdir: Path | None,
+    cdir: Path | None, candidate: str | None = None
 ) -> dict[tuple[int, int], list[ic.DataPoint]]:
-    """Calibration data sets: Toshito (committed JSON) + EXFOR O1044 for 12C, O2441 for 4He."""
+    """Calibration data sets: Toshito (committed JSON) + EXFOR O1044 for 12C, O2441 for 4He.
+    ``candidate="a12"`` appends the O1044 subentry 002/004 total charge-changing points (after
+    every existing point; needs the cache)."""
     tosh = json.loads(TOSHITO_JSON.read_text(encoding="utf-8"))
     p12 = ic.toshito_points(tosh)
     p4: list[ic.DataPoint] = []
     if cdir is not None:
-        p12 += ic.o1044_points(cache.verify("exfor-o1044", cdir).read_text(encoding="ascii"))
+        o1044 = cache.verify("exfor-o1044", cdir).read_text(encoding="ascii")
+        p12 += ic.o1044_points(o1044)
+        if candidate == ic.CANDIDATE_A12:
+            p12 += ic.o1044_tcc_points(o1044)
         p4 = ic.o2441_points(cache.verify("exfor-o2441", cdir).read_text(encoding="ascii"))
     return {(6, 12): p12, (2, 4): p4}
 
@@ -110,8 +115,11 @@ def build_ion_arrays(
     calibration_sets: Mapping[tuple[int, int], Sequence[ic.DataPoint]],
     registry_nuclides: frozenset[tuple[int, int]] | None = None,
     log: Callable[[str], None] = lambda _: None,
+    candidate: str | None = None,
 ) -> tuple[dict[str, NDArray[Any]], dict[str, Any]]:
-    """Pure table construction; returns ``(arrays, meta)`` (``meta`` feeds the sidecar)."""
+    """Pure table construction; returns ``(arrays, meta)`` (``meta`` feeds the sidecar).
+    ``candidate="a12"``: the A-12 candidate calibration (see ``ion_calibration``); default
+    ``None`` is the unchanged default build."""
     grid = log_grid(opts.e_min_per_u, opts.e_max_per_u, opts.n_grid)
     n_p, n_t, n_g = len(projectiles), len(elements), grid.size
     registered = registered_nuclides()  # channels of other nuclides are dropped (A-6 / fix 2)
@@ -131,7 +139,7 @@ def build_ion_arrays(
     for zp, ap in projectiles:
         if (zp, ap) in opts.calibrated:
             cals[zp, ap] = ic.derive_calibration(
-                zp, ap, list(calibration_sets.get((zp, ap), ())), grid, node_fn
+                zp, ap, list(calibration_sets.get((zp, ap), ())), grid, node_fn, candidate
             )
         else:
             cals[zp, ap] = ic.uncalibrated(zp, ap, "not in the calibrated set (f = 1, flagged)")
@@ -307,6 +315,13 @@ def build_ion_arrays(
         "qualification": np.array([int(flags[k]) for k in QUALIFICATION_FIELDS], dtype=np.int8),
     }
     meta = {
+        "candidate": candidate,
+        "calibrated_rows": [
+            [f"{z}-{a}", sym]
+            for z, a in projectiles
+            for sym in sorted(cals[z, a].factors)
+            if cals[z, a].status == "calibrated"
+        ],
         "calibration": {f"{z}-{a}": cals[z, a].to_json() for z, a in projectiles},
         "max_sum_identity_rel": max_rel,
         "max_dropped_fraction": max_drop_frac,
@@ -342,7 +357,7 @@ def sidecar_document(
     sources: Mapping[str, Mapping[str, str]],
 ) -> dict[str, Any]:
     flags = {k: bool(v) for k, v in meta["flags"].items()}
-    return {
+    doc: dict[str, Any] = {
         "schema": SCHEMA,
         "builder_version": BUILDER_VERSION,
         "options": json.loads(opts.canonical()),
@@ -427,6 +442,20 @@ def sidecar_document(
         },
         "qualification": flags,
     }
+    if meta.get("candidate") is not None:  # candidate-only keys; the default sidecar is unchanged
+        doc["a12_candidate"] = True
+        doc["candidate"] = {
+            "name": meta["candidate"],
+            "plan": "validation/plans/v3-009-acceptance.md A-12 item (3), clarification 1",
+            "status": "CANDIDATE ONLY: never a default table; loader opt-in required",
+            "data": "exfor-o1044 (Golovchenko 2002, PRC 66 014609) subentry 002 (12C + C total "
+            "charge-changing, family C, group tot, Delta Z 1-6) and subentry 004 (12C + water "
+            "total, family water, group rem, Delta Z 4-6; Delta Z 1-3 groups frozen); role "
+            "calibration; no dropped term; sigma_R and dropped fixed; Delta Z = 0 absorbs",
+            "e_lo": "per family (water unchanged, C = lowest C point)",
+        }
+        doc["calibrated_rows"] = meta["calibrated_rows"]
+    return doc
 
 
 def write_ion_table(
@@ -438,6 +467,7 @@ def write_ion_table(
     opts: IonBuildOptions,
     sources: Mapping[str, Mapping[str, str]],
 ) -> BuildResult:
+    # candidate-ness travels in ``meta["candidate"]``; the file name carries the (distinct) id
     out_dir.mkdir(parents=True, exist_ok=True)
     tmp = out_dir / "nuclear-ion.tmp.npz"
     npz_sha = write_npz_deterministic(tmp, dict(arrays))
@@ -488,6 +518,7 @@ def build_nuclear_ion(
     cache_dir: str | Path | None = None,
     options: IonBuildOptions | None = None,
     log: Callable[[str], None] = lambda _: None,
+    candidate: str | None = None,
 ) -> BuildResult:
     t0 = time.perf_counter()
     opt = options or IonBuildOptions()
@@ -502,9 +533,9 @@ def build_nuclear_ion(
               "role": DATASETS[sid].role}
         for sid in SOURCE_IDS
     }  # fmt: skip
-    pts = load_calibration_points(cdir)
+    pts = load_calibration_points(cdir, candidate)
     arrays, meta = build_ion_arrays(
-        projectiles, ic.ELEMENTS, opt, ame, pts, frozenset(projectiles), log
+        projectiles, ic.ELEMENTS, opt, ame, pts, frozenset(projectiles), log, candidate
     )
     if opt.strict and not all(meta["flags"].values()):
         raise BuildError(f"qualification failed: {meta['flags']}")

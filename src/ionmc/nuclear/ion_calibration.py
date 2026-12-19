@@ -19,7 +19,20 @@ ramps linearly to 1 at E_lo/2 and is 1 below (``ramp``).  EXFOR asymmetric
 errors: ``delta = (d+ + d-)/2`` when DATA-ERR is blank.  12C: groups Delta Z = 1..3 (Toshito 2007
 Table III, EXFOR O1044 subentry 7 Delta Z = 1, 2), applied to the H and O rows; Delta Z = 4..6
 f = 1, flagged.  4He: one group Delta Z >= 1 from EXFOR O2441 H (subentry 12) and O
-(subentry 14) rows, separately.  Not a clinical claim.
+(subentry 14) rows, separately.
+
+Candidate ``"a12"`` (plan v3-009 amendment A-12 item (3) and clarification 1; CANDIDATE ONLY, never
+a default table): the same estimator and ramp, extended by two groups of 12C data from EXFOR O1044
+(Golovchenko et al., PRC 66 (2002) 014609, HIMAC CR-39; "exfor-o1044 (Golovchenko 2002)"; role
+``calibration``).  K1: family ``C`` (the 12C + C row), one group ``tot`` = Delta Z 1-6 fitted to the
+total charge-changing cross section of subentry 002 (254/212/174/112 MeV/u).  K2: the water
+family gains the remainder group ``rem`` = Delta Z 4-6 fitted to subentry 004 (12C + water total
+charge-changing cross section, 241/175/113 MeV/u): its objective is the total minus the frozen
+Delta Z 1-3 water groups (their factors and points are unchanged, bitwise).  No ``dropped`` term in
+either objective; sigma_R and ``dropped`` stay fixed and the Delta Z = 0 share absorbs the change
+(it can grow large where it is a small part of sigma_R - dropped: reported, not hidden).  The
+ramp edge ``e_lo`` is per family (water unchanged at the lowest water point, C at 112 MeV/u).
+4He, 16O and every other species are untouched.  Not a clinical claim.
 """
 
 from __future__ import annotations
@@ -51,10 +64,20 @@ FAMILIES: dict[tuple[int, int], dict[str, tuple[tuple[str, ...], dict[str, int]]
     (6, 12): {"water": (("H", "O"), {"H": 2, "O": 1})},
     (2, 4): {"H": (("H",), {"H": 1}), "O": (("O",), {"O": 1})},
 }
-GROUPS: dict[tuple[int, int], dict[int, tuple[int, ...]]] = {
+GROUPS: dict[tuple[int, int], dict[int | str, tuple[int, ...]]] = {
     (6, 12): {1: (1,), 2: (2,), 3: (3,)},
     (2, 4): {1: (1, 2)},
 }
+CANDIDATE_A12 = "a12"
+FAMILIES_A12: dict[tuple[int, int], dict[str, tuple[tuple[str, ...], dict[str, int]]]] = {
+    **FAMILIES,
+    (6, 12): {**FAMILIES[(6, 12)], "C": (("C",), {"C": 1})},  # appended: existing order is a prefix
+}
+GROUPS_A12: dict[tuple[int, int], dict[int | str, tuple[int, ...]]] = {
+    **GROUPS,
+    (6, 12): {**GROUPS[(6, 12)], "rem": (4, 5, 6), "tot": (1, 2, 3, 4, 5, 6)},
+}
+O1044_LABEL = "exfor-o1044 (Golovchenko 2002)"
 SOURCES = {"toshito": "toshito-2007-arxiv", "o1044": "exfor-o1044", "o2441": "exfor-o2441"}
 
 
@@ -75,12 +98,13 @@ class NodeChannels:
 
 @dataclass(frozen=True)
 class DataPoint:
-    group: int
+    group: int | str
     family: str
     e_per_u: float
     sigma_mb: float
     delta_mb: float
     dataset_id: str
+    role: str | None = None  # new (A-12) points carry "calibration"; older points: None
 
 
 def channel_node(zp: int, ap: int, zt: int, at: int, e: float, ame: Ame) -> NodeChannels:
@@ -181,6 +205,26 @@ def o1044_points(text: str) -> list[DataPoint]:
     return out
 
 
+def o1044_tcc_points(text: str) -> list[DataPoint]:
+    """A-12 candidate points of EXFOR O1044 (Golovchenko 2002): subentry 002 (12C + C total
+    charge-changing cross section; family ``C``, group ``tot``; 4 points) and subentry 004 (12C +
+    water total; family ``water``, group ``rem``; 3 points).  ``EN`` [MeV total] / A_P = 12 (as in
+    subentry 007), ``DATA`` [mb], ``ERR-T`` [mb] (statistical; ``EN-ERR`` ignored)."""
+    entry = parse_entry(text)
+    out = []
+    for number, fam, grp in (("O1044002", "C", "tot"), ("O1044004", "water", "rem")):
+        s = _sub(entry, number)
+        h = s.data.heads
+        for row in s.data.rows:
+            out.append(
+                DataPoint(
+                    grp, fam, row[h.index("EN")] / 12.0, row[h.index("DATA")],
+                    row[h.index("ERR-T")], f"{O1044_LABEL} subentry {number[-3:]}", "calibration",
+                )
+            )  # fmt: skip
+    return out
+
+
 def o2441_points(text: str) -> list[DataPoint]:
     """4He TCC on H (subentry 12) and O (subentry 14); EN in MeV/A; delta = DATA-ERR, else the
     mean of the asymmetric errors."""
@@ -215,22 +259,31 @@ class Calibration:
     points: list[dict[str, Any]]
     q_range: dict[str, list[float]]
     e_lo: float = 0.0
+    candidate: str | None = None
+    e_lo_by_symbol: dict[str, float] | None = None  # candidate only: per-family ramp edge
+    domains: list[dict[str, Any]] | None = None  # candidate only: calibration-point energy spans
 
     def f_for(self, symbol: str, e_per_u: float | None = None) -> list[float]:
         """Factors by Delta Z; with ``e_per_u`` the A-4 ramp is applied (``None``: plateau)."""
         f = self.factors.get(symbol, [1.0] * NDZ)
-        if e_per_u is None or self.e_lo <= 0.0:
+        e_lo = self.e_lo if self.e_lo_by_symbol is None else self.e_lo_by_symbol.get(symbol, 0.0)
+        if e_per_u is None or e_lo <= 0.0:
             return f
-        r = ramp(float(e_per_u), self.e_lo)
+        r = ramp(float(e_per_u), e_lo)
         return [1.0 + (x - 1.0) * r for x in f]
 
     def to_json(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "status": self.status, "reason": self.reason, "factors": self.factors,
             "groups": self.groups, "points": self.points, "q_range": self.q_range,
             "e_lo_mev_u": self.e_lo,
             "ramp": "factors act at E >= e_lo; linear to 1 at e_lo/2; 1 below (amendment A-4)",
         }  # fmt: skip
+        if self.candidate is not None:  # default (candidate None) documents stay bitwise
+            out["candidate"] = self.candidate
+            out["e_lo_mev_u_by_element"] = self.e_lo_by_symbol
+            out["domains"] = self.domains
+        return out
 
 
 def ramp(e: float, e_lo: float) -> float:
@@ -241,9 +294,15 @@ def ramp(e: float, e_lo: float) -> float:
 NodeFn = Callable[[int, int, int, int, float], NodeChannels]
 
 
-REQUIRED: dict[tuple[int, int], dict[str, tuple[int, ...]]] = {
+REQUIRED: dict[tuple[int, int], dict[str, tuple[int | str, ...]]] = {
     (6, 12): {"water": (1, 2, 3)},
     (2, 4): {"H": (1,), "O": (1,)},
+}
+
+
+REQUIRED_A12: dict[tuple[int, int], dict[str, tuple[int | str, ...]]] = {
+    **REQUIRED,
+    (6, 12): {"water": (1, 2, 3, "rem"), "C": ("tot",)},
 }
 
 
@@ -252,7 +311,8 @@ def missing_calibration(cal: Calibration) -> list[str]:
     "calibrated" with every required family/group present."""
     out = [] if cal.status == "calibrated" else [f"status {cal.status!r}: {cal.reason}"]
     have = {(g["family"], g["group"]) for g in cal.groups}
-    for fam, groups in REQUIRED.get((cal.zp, cal.ap), {}).items():
+    req = REQUIRED_A12 if cal.candidate == CANDIDATE_A12 else REQUIRED
+    for fam, groups in req.get((cal.zp, cal.ap), {}).items():
         out += [f"missing {fam} group {g}" for g in groups if (fam, g) not in have]
     return out
 
@@ -267,20 +327,33 @@ def derive_calibration(
     points: Sequence[DataPoint],
     grid: NDArray[np.float64],
     node_fn: NodeFn,
+    candidate: str | None = None,
 ) -> Calibration:
     """The frozen algorithm (module docstring) for projectile (zp, ap); ``node_fn`` evaluates a
-    node. Infeasible Q (>= 1 at any node) reverts to f = 1 with status "infeasible"."""
+    node. Infeasible Q (>= 1 at any node) reverts to f = 1 with status "infeasible".
+    ``candidate="a12"`` selects the A-12 candidate families/groups (default ``None``: unchanged)."""
     key = (zp, ap)
-    if key not in FAMILIES or not points:
+    if candidate not in (None, CANDIDATE_A12):
+        raise ValueError(f"unknown calibration candidate {candidate!r}")
+    fams = FAMILIES_A12 if candidate else FAMILIES
+    grps = GROUPS_A12 if candidate else GROUPS
+    if key not in fams or not points:
         return uncalibrated(zp, ap, "no calibration data (f = 1, flagged)")
+    # a projectile the candidate does not extend (4He, ...) keeps the default document bitwise
+    cand = candidate if candidate and fams[key] is not FAMILIES[key] else None
     nuc = {sym: (z, a) for sym, z, a in ELEMENTS}
     factors: dict[str, list[float]] = {}
     groups: list[dict[str, Any]] = []
     plist: list[dict[str, Any]] = []
     e_lo = min(p.e_per_u for p in points)
-    for fam, (elems, mult) in FAMILIES[key].items():
+    e_lo_fam: dict[str, float] = {}
+    domains: list[dict[str, Any]] = []
+    for fam, (elems, mult) in fams[key].items():
         f_vec = [1.0] * NDZ
-        for gk, dzs in GROUPS[key].items():
+        fam_pts = [p for p in points if p.family == fam]
+        if fam_pts:
+            e_lo_fam[fam] = min(p.e_per_u for p in fam_pts)
+        for gk, dzs in grps[key].items():
             used = [p for p in points if p.family == fam and p.group == gk]
             if not used:
                 continue
@@ -294,12 +367,29 @@ def derive_calibration(
                     float(m * group_sums(nodes[s], zp)[list(dzs)].sum()) for s, m in mult.items()
                 )
                 w = w_mb / sig_rm
+                if isinstance(gk, str):  # A-12 total-type groups (same estimator, absolute form)
+                    # data minus the frozen lower groups of the family (rem only; none for tot)
+                    fixed = 0.0
+                    if gk == "rem":
+                        for dz_ in (1, 2, 3):
+                            fixed += f_vec[dz_] * sum(
+                                float(m * group_sums(nodes[s], zp)[dz_]) for s, m in mult.items()
+                            )
+                    num += w_mb * (p.sigma_mb - fixed) / p.delta_mb**2
+                    den += w_mb**2 / p.delta_mb**2
+                    rows.append((p, sig_rm, w))
+                    continue
                 r = (p.sigma_mb / sig_rm) / w
                 d = p.delta_mb / (sig_rm * w)
                 num += r / d**2
                 den += 1.0 / d**2
                 rows.append((p, sig_rm, w))
             f = num / den
+            if isinstance(gk, str) and not f > 0.0:
+                return Calibration(
+                    zp, ap, "infeasible", f"non-positive factor {f!r} for {fam} group {gk}",
+                    {}, groups, plist, {}, e_lo, cand,
+                )  # fmt: skip
             for dz in dzs:
                 f_vec[dz] = f
             groups.append(
@@ -312,9 +402,33 @@ def derive_calibration(
                     "uncalibrated_to_calibrated": [1.0, f],
                 }  # fmt: skip
             )
+            domains.append(
+                {"family": fam, "group": gk, "n_points": len(used),
+                 "e_min_mev_u": min(p.e_per_u for p in used),
+                 "e_max_mev_u": max(p.e_per_u for p in used)}
+            )  # fmt: skip
             for p, sig_rm, w in rows:
-                model = f * w * sig_rm
                 tol = max(2.0 * p.delta_mb, 0.10 * p.sigma_mb)
+                if isinstance(gk, str):
+                    # model total charge-changing sigma at the data node: the frozen lower groups
+                    # (rem) plus f W_group; the "uncalibrated" value is the kept Delta Z 1-6 total
+                    nd_ = {s: node_fn(zp, ap, *nuc[s], p.e_per_u) for s in mult}
+                    gs_ = {s: group_sums(nd_[s], zp) for s in mult}
+                    model = sum(
+                        m * float(sum(f_vec[dz_] * gs_[s][dz_] for dz_ in range(1, 7)))
+                        for s, m in mult.items()
+                    )
+                    unc = sum(float(m * gs_[s][1:7].sum()) for s, m in mult.items())
+                    plist.append(
+                        {"family": fam, "group": gk, "dataset": p.dataset_id, "role": p.role,
+                         "e_per_u": p.e_per_u, "sigma_data_mb": p.sigma_mb,
+                         "delta_mb": p.delta_mb, "sigma_uncalibrated_mb": unc,
+                         "sigma_calibrated_mb": model, "residual_mb": model - p.sigma_mb,
+                         "tolerance_mb": tol,
+                         "within_tolerance": bool(abs(model - p.sigma_mb) <= tol)}
+                    )  # fmt: skip
+                    continue
+                model = f * w * sig_rm
                 plist.append(
                     {"family": fam, "group": gk, "source": p.dataset_id, "e_per_u": p.e_per_u,
                      "sigma_data_mb": p.sigma_mb, "delta_mb": p.delta_mb,
@@ -324,14 +438,20 @@ def derive_calibration(
                 )  # fmt: skip
         for sym in elems:
             factors[sym] = list(f_vec)
+    sym_fam = {sym: fam for fam, (elems, _) in fams[key].items() for sym in elems}
+    e_lo_sym: dict[str, float] | None = None
+    if cand:  # per-family ramp edge (A-12 decision): the family's lowest calibration point
+        e_lo_sym = {sym: e_lo_fam.get(sym_fam[sym], e_lo) for sym in factors}
+        e_lo = e_lo_fam.get("water", e_lo)
     q_range: dict[str, list[float]] = {}
     feasible = True
     for sym, f_vec in factors.items():
+        e_lo_q = e_lo if e_lo_sym is None else e_lo_sym[sym]
         qs = [
             q_value(
                 node_fn(zp, ap, *nuc[sym], float(e)),
                 zp,
-                [1.0 + (x - 1.0) * ramp(float(e), e_lo) for x in f_vec],
+                [1.0 + (x - 1.0) * ramp(float(e), e_lo_q) for x in f_vec],
             )
             for e in grid
         ]
@@ -347,9 +467,12 @@ def derive_calibration(
             {},
             groups,
             plist,
-            q_range, e_lo,
+            q_range, e_lo, cand, e_lo_sym, domains if cand else None,
         )  # fmt: skip
-    return Calibration(zp, ap, "calibrated", "", factors, groups, plist, q_range, e_lo)
+    return Calibration(
+        zp, ap, "calibrated", "", factors, groups, plist, q_range, e_lo,
+        cand, e_lo_sym, domains if cand else None,
+    )  # fmt: skip
 
 
 def calibrated_sigma(

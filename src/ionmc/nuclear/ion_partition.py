@@ -16,6 +16,18 @@ Deviations from the printed text and engineering choices (ENG) -- each is a reco
 * (A9) misprint: the printed denominator mu^(1/2) of the last term of (A9) is implemented as mu^3;
   this is the only choice making P continuous with (A12) at r = r_P - r_T (analytic proof and
   numbers in the equations record; a CI test asserts continuity of P and F at both case boundaries).
+* eq. (15) clamp (ENG, plan A-12 item (1); a confirmed discrepancy of the blind D3(a) audit): E_S =
+  0.95 max(Delta S, 0) f, whereas the paper prints E'_S = 0.95 Delta S and E_S = E'_S f with no sign
+  restriction.  Reason: an excitation energy is non-negative; the paper calls eq. (15) a
+  small-distortion formula; Delta S < 0 occurs only at F >~ 0.95 next to the (A7)/(A8) central limit
+  where Delta S = 0.  Without the clamp E_S would reach about -2.7 GeV (12C + C) and near-central
+  collisions would be booked as Delta A < 0.5 (model-only planner probe, no data).  The clamp is
+  inactive for every H target and for 16O + C.  Its effect on the shipped table is bounded by a
+  pinned regression test (no Delta Z share by more than 0.002, no sigma_cc by more than 0.1 % at any
+  12C/16O/4He node; a reproducibility bound, not fitted to data).
+* eq. (19) C_t = 0 (ENG note, unconfirmed by the audit): C_t is set to 0 in the central region with
+  r_P > r_T, where the paper's square root has a negative argument and C_t is undefined; no cited
+  alternative exists (the geometric reading C_t = 2 r_T is uncited and not adopted).
 * (A4): beta = r/(r_P + r_T) (TP-3533 p.4: "the b in ref. 5 is replaced by the r").
 * Radii: r_j = 1.29 sqrt(r_rms^2 - 0.84^2) (eq.(9) text, ref. 31) with ``ion_xs.R_RMS_FM``;
   hydrogen target (A_T = 1): r_T = 1.29 r_rms (ENG; the TP states no special case and the formula
