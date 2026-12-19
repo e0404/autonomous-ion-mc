@@ -25,19 +25,19 @@
   "schema": "ionmc-v3009-b2-transcription-1",
   "second_read": {
     "excluded_b_tables_outside_spec": [],
-    "mismatching_groups": 0,
-    "numeric_rows_compared_a": 124,
-    "numeric_rows_compared_b": 124,
-    "quantity_name_map_b_to_a": {
-      "dsigma_dOmega_0deg": "dsigma_dOmega",
-      "sigma_frag_ratio_to_sigma_cc": "ratio_sigma_He_over_sigma_cc",
-      "sigma_production_angle_integrated": "sigma_prod_angle_integrated"
-    },
-    "reader": "B",
-    "reader_a_file_sha256": "f569a7af210129c7eab40b871111f5c378719eca1f649d89b17185f45b9b1c9f",
-    "reader_b_file_sha256": "f551a28c0d6045419cba31a7f3818ef85c321184774d3268cc1e9507fce3fc38",
+    "identity_rows_a": 124,
+    "identity_rows_b": 124,
+    "null_cells_not_compared": true,
+    "only_a": 0,
+    "only_b": 0,
+    "reader_a_file": "second-read/reader-A/S3.json",
+    "reader_a_file_sha256": "9cffab56d12d1fb35499f286efc9e74eac42d7bd6d49a38ae915266eff7f9af7",
+    "reader_b_file": "second-read/reader-B/S3.json",
+    "reader_b_file_sha256": "d726cc975664379f6ca0962f7f14e9adc966ba6ef31cb99489d7aa63dc74c349",
     "result": "AGREE",
-    "rule": "independent second transcription; every (table, projectile, target, energy, quantity) group must hold the identical multiset of (value, unc) after quantity-name normalisation; null cells are not compared"
+    "rule": "independent second transcription by reader B from the same acquired bytes; every numeric row is matched by its FULL identity (table, projectile, target, energy, quantity, species or fragment or Z category, angle, acceptance) after the recorded label normalisation, and must hold the identical (value, unc); rows present in only one reading or differing in value fail the check",
+    "script": "second-read/compare_identity.py (re-runnable; writes second-read/identity-result.json)",
+    "value_mismatches": 0
   },
   "status": "OK",
   "tables": [

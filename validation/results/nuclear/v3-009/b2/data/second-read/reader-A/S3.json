@@ -1,0 +1,2236 @@
+{
+  "acceptance": {
+    "angles_deg": {
+      "intermediate (d3mm3-4)": 3.9,
+      "large (d3mm1-2)": 7.3,
+      "small (d3mm5-6)": 2.5
+    },
+    "correction_status": "p.15: 'Tables 4 through 6 show the results for the 290 MeV/nucleon beam, and Tables 7 through 9 show the 400 MeV/nucleon results. All are uncorrected for acceptance effects.'",
+    "definition": "p.3: 'the half-angle of the forward cone subtended by a detector, as seen from a point on the beam centerline and midway through the target.'"
+  },
+  "acquisition_sha256": "043f598fc9ed50c367a30a9071779e6a97021fddf2013d326a1627e38805581f",
+  "citation": "C. Zeitlin, S. Guetersloh, L. Heilbronn, J. Miller, A. Fukumura, Y. Iwata, T. Murakami, 'Fragmentation Cross Sections of 290 and 400 MeV/nucleon 12C Beams on Elemental Targets' (preprint, dated May 8, 2007; journal/volume/article not printed on page 1; spec gives PRC 76 014911 (2007), LBNL-62641)",
+  "energy_definition": "p.1: 'using carbon beams at extracted energies of 290 and 400 MeV/nucleon.' Tables are labelled '12C 290 MeV/nucleon' / '400 MeV/nucleon'. No target-centre energy found in the text.",
+  "notes": [
+    "CH2 target cross sections are NOT tabulated; the H-target columns are derived (p.11: 'results ... consistent with those obtained using a carbon/polyethylene subtraction as in the data'). Flag 'derived-from-CH2-minus-C' is reader-assigned.",
+    "Table II (off-axis dsigma/dOmega at 5 and 10 deg, 400 MeV/u) not transcribed: off-axis differential data, outside spec scope list; Table X/XI (ratios / model ratios) not transcribed.",
+    "Category labels in Tables IV-IX span two text lines in the PDF text layer (e.g. '3.5 (3 He or' / 'Li+He)', '≈ 3 (2 He' / 'or 1 Li)', 'Leading Be' / '(sum)'); category_text joins them as reconstructed; row_text keeps the raw line.",
+    "Table IV '≈ 2' H target prints '19 ± 17' and '1' H target '9 ± 30' (uncertainty > value) — copied as printed.",
+    "'All He (estimated)', 'σ(He)/σcc' and 'Li (estimated)' rows appear only in Tables IV and VII (large acceptance), are model-assisted estimates, flagged 'estimated'.",
+    "Pedestal rows ('events where all fragments are outside the acceptance', p.14) transcribed as category 'Pedestals'.",
+    "No energy at target centre is given anywhere in the paper text read by this reader."
+  ],
+  "reader": "A",
+  "status": "OK",
+  "tables": [
+    {
+      "caption": "Charge-changing cross sections for the two beam energies and all targets.",
+      "columns": [
+        "Charge-changing cross sections (mb)",
+        "H target",
+        "C target"
+      ],
+      "columns_skipped": [
+        "Al target",
+        "Cu target",
+        "Sn target",
+        "Pb target",
+        "NUCFRG2",
+        "Bradt-Peters(1)",
+        "Bradt-Peters(2)",
+        "PHITS",
+        "EPAX2",
+        "Weber et al.",
+        "sigma_cc(400)/sigma_cc(290) section"
+      ],
+      "page": 14,
+      "rows": [
+        {
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_cc",
+          "row_text": "This work 158 ± 9 706 ± 7 1052 ± 11 1625 ± 18 2069 ± 18 2795 ± 15",
+          "target": "H",
+          "unc": 9,
+          "unc_kind": "total",
+          "value": 158
+        },
+        {
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [],
+          "projectile": "12C",
+          "quantity": "sigma_cc",
+          "row_text": "This work 158 ± 9 706 ± 7 1052 ± 11 1625 ± 18 2069 ± 18 2795 ± 15",
+          "target": "C",
+          "unc": 7,
+          "unc_kind": "total",
+          "value": 706
+        },
+        {
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_cc",
+          "row_text": "This work 160 ± 11 713 ± 11 1011 ± 9 1557 ± 10 2035 ± 21 2745 ± 45",
+          "target": "H",
+          "unc": 11,
+          "unc_kind": "total",
+          "value": 160
+        },
+        {
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [],
+          "projectile": "12C",
+          "quantity": "sigma_cc",
+          "row_text": "This work 160 ± 11 713 ± 11 1011 ± 9 1557 ± 10 2035 ± 21 2745 ± 45",
+          "target": "C",
+          "unc": 11,
+          "unc_kind": "total",
+          "value": 713
+        }
+      ],
+      "table": "III",
+      "units": "mb"
+    },
+    {
+      "acceptance_label": "7.3 deg acceptance; uncorrected for acceptance effects (text p.15)",
+      "caption": "Fragment cross sections for the 290 MeV/nucleon beam using the large-acceptance detectors (7.3◦ acceptance).",
+      "columns": [
+        "Zeff",
+        "H target",
+        "C target"
+      ],
+      "columns_skipped": [
+        "Al target",
+        "Cu target",
+        "Sn target",
+        "Pb target",
+        "NUCFRG2/NUCFRG rows",
+        "EPAX2 rows",
+        "PHITS rows"
+      ],
+      "page": 16,
+      "rows": [
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "5",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "5 This work 47 ± 2 119 ± 3 152 ± 5 201 ± 4 231 ± 14 281 ± 5",
+          "target": "H",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 47
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "5",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "5 This work 47 ± 2 119 ± 3 152 ± 5 201 ± 4 231 ± 14 281 ± 5",
+          "target": "C",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 119
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "4.4 (Be+He)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "4.4 (Be+He) This work 6 ± 1 16 ± 2 19 ± 2 20 ± 3 37 ± 6 24 ± 4",
+          "target": "H",
+          "unc": 1,
+          "unc_kind": "total",
+          "value": 6
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "4.4 (Be+He)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "4.4 (Be+He) This work 6 ± 1 16 ± 2 19 ± 2 20 ± 3 37 ± 6 24 ± 4",
+          "target": "C",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 16
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "4.0 (Be only)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "4.0 (Be only) This work 8 ± 3 33 ± 3 43 ± 6 60 ± 7 55 ± 8 77 ± 8",
+          "target": "H",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 8
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "4.0 (Be only)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "4.0 (Be only) This work 8 ± 3 33 ± 3 43 ± 6 60 ± 7 55 ± 8 77 ± 8",
+          "target": "C",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 33
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "Leading Be (sum)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "Leading Be This work 13 ± 3 49 ± 4 63 ± 6 81 ± 8 93 ± 10 102 ± 9",
+          "target": "H",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 13
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "Leading Be (sum)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "Leading Be This work 13 ± 3 49 ± 4 63 ± 6 81 ± 8 93 ± 10 102 ± 9",
+          "target": "C",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 49
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "3.5 (3 He or Li+He)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "3.5 (3 He or This work 13 ± 3 82 ± 10 75 ± 12 109 ±11 136 ±12 141 ± 37",
+          "target": "H",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 13
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "3.5 (3 He or Li+He)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "3.5 (3 He or This work 13 ± 3 82 ± 10 75 ± 12 109 ±11 136 ±12 141 ± 37",
+          "target": "C",
+          "unc": 10,
+          "unc_kind": "total",
+          "value": 82
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "≈ 3 (2 He or 1 Li)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "≈ 3 (2 He This work 38 ± 7 179 ± 4 196 ± 20 289 ± 13 344 ± 15 364 ± 19",
+          "target": "H",
+          "unc": 7,
+          "unc_kind": "total",
+          "value": 38
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "≈ 3 (2 He or 1 Li)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "≈ 3 (2 He This work 38 ± 7 179 ± 4 196 ± 20 289 ± 13 344 ± 15 364 ± 19",
+          "target": "C",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 179
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "≈ 2",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "≈ 2 This work 19 ± 17 178 ± 4 276 ± 30 316 ± 31 376 ± 47 497 ± 66",
+          "target": "H",
+          "unc": 17,
+          "unc_kind": "total",
+          "value": 19
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "≈ 2",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "≈ 2 This work 19 ± 17 178 ± 4 276 ± 30 316 ± 31 376 ± 47 497 ± 66",
+          "target": "C",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 178
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "1",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "1 This work 9 ± 30 81 ± 4 150 ± 10 217 ± 24 293 ± 67 354 ± 93",
+          "target": "H",
+          "unc": 30,
+          "unc_kind": "total",
+          "value": 9
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "1",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "1 This work 9 ± 30 81 ± 4 150 ± 10 217 ± 24 293 ± 67 354 ± 93",
+          "target": "C",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 81
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "Pedestals",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "Pedestals This work 0 ± 3 34 ± 1 108 ± 4 302 ± 15 449 ± 40 883 ± 11",
+          "target": "H",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 0
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "Pedestals",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "Pedestals This work 0 ± 3 34 ± 1 108 ± 4 302 ± 15 449 ± 40 883 ± 11",
+          "target": "C",
+          "unc": 1,
+          "unc_kind": "total",
+          "value": 34
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "All He (estimated)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C",
+            "estimated"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "All He (estimated) This work 102 ± 19 619 ± 90 716 ± 98 952 ± 145 1167 ± 172 1308 ± 182",
+          "target": "H",
+          "unc": 19,
+          "unc_kind": "total",
+          "value": 102
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "All He (estimated)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected",
+            "estimated"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "All He (estimated) This work 102 ± 19 619 ± 90 716 ± 98 952 ± 145 1167 ± 172 1308 ± 182",
+          "target": "C",
+          "unc": 90,
+          "unc_kind": "total",
+          "value": 619
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "σ(He)/σcc",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C",
+            "estimated"
+          ],
+          "projectile": "12C",
+          "quantity": "ratio_sigma_He_over_sigma_cc",
+          "row_text": "σ(He)/σcc This work 0.65 ± 0.12 0.88 ± 0.13 0.68 ± 0.09 0.59 ± 0.09 0.56 ± 0.08 0.47 ± 0.07",
+          "target": "H",
+          "unc": 0.12,
+          "unc_kind": "total",
+          "value": 0.65
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "σ(He)/σcc",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected",
+            "estimated"
+          ],
+          "projectile": "12C",
+          "quantity": "ratio_sigma_He_over_sigma_cc",
+          "row_text": "σ(He)/σcc This work 0.65 ± 0.12 0.88 ± 0.13 0.68 ± 0.09 0.59 ± 0.09 0.56 ± 0.08 0.47 ± 0.07",
+          "target": "C",
+          "unc": 0.13,
+          "unc_kind": "total",
+          "value": 0.88
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "Li (estimated)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C",
+            "estimated"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "Li (estimated) This work 12 ± 2 68 ± 12 86 ± 14 114 ± 19 140 ± 23 157 ± 26",
+          "target": "H",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 12
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "Li (estimated)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected",
+            "estimated"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "Li (estimated) This work 12 ± 2 68 ± 12 86 ± 14 114 ± 19 140 ± 23 157 ± 26",
+          "target": "C",
+          "unc": 12,
+          "unc_kind": "total",
+          "value": 68
+        }
+      ],
+      "table": "IV",
+      "units": "mb (ratio rows dimensionless)"
+    },
+    {
+      "acceptance_label": "3.9 deg acceptance; uncorrected for acceptance effects (text p.15)",
+      "caption": "For the 290 MeV/nucleon beam, fragment cross sections as measured with an acceptance angle of 3.9◦.",
+      "columns": [
+        "Zeff",
+        "H target",
+        "C target"
+      ],
+      "columns_skipped": [
+        "Al target",
+        "Cu target",
+        "Sn target",
+        "Pb target",
+        "NUCFRG2/NUCFRG rows",
+        "EPAX2 rows",
+        "PHITS rows"
+      ],
+      "page": 16,
+      "rows": [
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "category_text": "5",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "5 This work 44 ± 3 116 ± 5 146 ± 4 191 ± 4 209 ± 14 255 ± 8",
+          "target": "H",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 44
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "category_text": "5",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "5 This work 44 ± 3 116 ± 5 146 ± 4 191 ± 4 209 ± 14 255 ± 8",
+          "target": "C",
+          "unc": 5,
+          "unc_kind": "total",
+          "value": 116
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "category_text": "4.4 (Be+He)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "4.4 (Be+He) This work 5 ± 3 10 ± 2 4 ± 2 15 ± 3 18 ± 4 16 ± 6",
+          "target": "H",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 5
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "category_text": "4.4 (Be+He)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "4.4 (Be+He) This work 5 ± 3 10 ± 2 4 ± 2 15 ± 3 18 ± 4 16 ± 6",
+          "target": "C",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 10
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "category_text": "4.0 (Be only)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "4.0 (Be only) This work 7 ± 2 30 ± 3 38 ± 4 43 ± 6 60 ± 6 64 ± 6",
+          "target": "H",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 7
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "category_text": "4.0 (Be only)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "4.0 (Be only) This work 7 ± 2 30 ± 3 38 ± 4 43 ± 6 60 ± 6 64 ± 6",
+          "target": "C",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 30
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "category_text": "Leading Be (sum)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "Leading Be This work 11 ± 4 41 ± 2 44 ± 4 61 ± 6 78 ± 7 78 ± 10",
+          "target": "H",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 11
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "category_text": "Leading Be (sum)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "Leading Be This work 11 ± 4 41 ± 2 44 ± 4 61 ± 6 78 ± 7 78 ± 10",
+          "target": "C",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 41
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "category_text": "3.5 (3 He or Li+He)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "3.5 (3 He or This work 12 ± 2 43 ± 4 56 ± 3 60 ± 8 73 ± 6 72 ± 6",
+          "target": "H",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 12
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "category_text": "3.5 (3 He or Li+He)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "3.5 (3 He or This work 12 ± 2 43 ± 4 56 ± 3 60 ± 8 73 ± 6 72 ± 6",
+          "target": "C",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 43
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "category_text": "≈ 3 (2 He or 1 Li)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "≈ 3 (2 He This work 17 ± 4 124 ± 3 148 ± 8 177 ± 8 228 ± 12 227 ±10",
+          "target": "H",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 17
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "category_text": "≈ 3 (2 He or 1 Li)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "≈ 3 (2 He This work 17 ± 4 124 ± 3 148 ± 8 177 ± 8 228 ± 12 227 ±10",
+          "target": "C",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 124
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "category_text": "≈ 2",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "≈ 2 This work 29 ± 2 152 ± 2 194 ± 7 243 ± 8 272 ± 12 335 ± 8",
+          "target": "H",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 29
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "category_text": "≈ 2",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "≈ 2 This work 29 ± 2 152 ± 2 194 ± 7 243 ± 8 272 ± 12 335 ± 8",
+          "target": "C",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 152
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "category_text": "1",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "1 This work 12 ± 3 91 ± 5 150 ± 6 195 ± 24 191 ± 12 329 ± 89",
+          "target": "H",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 12
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "category_text": "1",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "1 This work 12 ± 3 91 ± 5 150 ± 6 195 ± 24 191 ± 12 329 ± 89",
+          "target": "C",
+          "unc": 5,
+          "unc_kind": "total",
+          "value": 91
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "category_text": "Pedestals",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "Pedestals This work 12 ± 6 155 ± 16 292 ± 29 650 ± 65 926 ± 93 1441 ± 144",
+          "target": "H",
+          "unc": 6,
+          "unc_kind": "total",
+          "value": 12
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "category_text": "Pedestals",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "Pedestals This work 12 ± 6 155 ± 16 292 ± 29 650 ± 65 926 ± 93 1441 ± 144",
+          "target": "C",
+          "unc": 16,
+          "unc_kind": "total",
+          "value": 155
+        }
+      ],
+      "table": "V",
+      "units": "mb (ratio rows dimensionless)"
+    },
+    {
+      "acceptance_label": "2.5 deg acceptance; uncorrected for acceptance effects (text p.15)",
+      "caption": "For the 290 MeV/nucleon beam, fragment cross sections as measured with an acceptance angle of 2.5◦.",
+      "columns": [
+        "Zeff",
+        "H target",
+        "C target"
+      ],
+      "columns_skipped": [
+        "Al target",
+        "Cu target",
+        "Sn target",
+        "Pb target",
+        "NUCFRG2/NUCFRG rows",
+        "EPAX2 rows",
+        "PHITS rows"
+      ],
+      "page": 17,
+      "rows": [
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "category_text": "5",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "5 This work 41 ± 4 109 ± 5 130 ± 5 173 ± 3 191 ± 17 223 ± 7",
+          "target": "H",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 41
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "category_text": "5",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "5 This work 41 ± 4 109 ± 5 130 ± 5 173 ± 3 191 ± 17 223 ± 7",
+          "target": "C",
+          "unc": 5,
+          "unc_kind": "total",
+          "value": 109
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "category_text": "4.4 (Be+He)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "4.4 (Be+He) This work 3 ± 2 8 ± 3 4 ± 1 7 ± 2 10 ± 4 5 ± 3",
+          "target": "H",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 3
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "category_text": "4.4 (Be+He)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "4.4 (Be+He) This work 3 ± 2 8 ± 3 4 ± 1 7 ± 2 10 ± 4 5 ± 3",
+          "target": "C",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 8
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "category_text": "4.0 (Be only)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "4.0 (Be only) This work 7 ± 2 25 ± 3 38 ± 4 42 ± 4 51 ± 5 60 ± 6",
+          "target": "H",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 7
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "category_text": "4.0 (Be only)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "4.0 (Be only) This work 7 ± 2 25 ± 3 38 ± 4 42 ± 4 51 ± 5 60 ± 6",
+          "target": "C",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 25
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "category_text": "Leading Be (sum)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "Leading Be This work 10 ± 3 34 ± 2 43 ± 3 50 ± 4 62 ± 6 66 ± 7",
+          "target": "H",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 10
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "category_text": "Leading Be (sum)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "Leading Be This work 10 ± 3 34 ± 2 43 ± 3 50 ± 4 62 ± 6 66 ± 7",
+          "target": "C",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 34
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "category_text": "3.5 (3 He or Li+He)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "3.5 (3 He or This work 10 ± 2 23 ± 1 27 ± 2 29 ± 5 37 ± 7 25 ± 7",
+          "target": "H",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 10
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "category_text": "3.5 (3 He or Li+He)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "3.5 (3 He or This work 10 ± 2 23 ± 1 27 ± 2 29 ± 5 37 ± 7 25 ± 7",
+          "target": "C",
+          "unc": 1,
+          "unc_kind": "total",
+          "value": 23
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "category_text": "≈ 3 (2 He or 1 Li)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "≈ 3 (2 He This work 8 ± 1 80 ± 2 101 ± 4 117 ± 5 134 ± 9 147 ± 8",
+          "target": "H",
+          "unc": 1,
+          "unc_kind": "total",
+          "value": 8
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "category_text": "≈ 3 (2 He or 1 Li)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "≈ 3 (2 He This work 8 ± 1 80 ± 2 101 ± 4 117 ± 5 134 ± 9 147 ± 8",
+          "target": "C",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 80
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "category_text": "≈ 2",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "≈ 2 This work 26 ± 3 124 ± 4 164 ± 4 187 ± 7 220 ± 8 275 ± 11",
+          "target": "H",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 26
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "category_text": "≈ 2",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "≈ 2 This work 26 ± 3 124 ± 4 164 ± 4 187 ± 7 220 ± 8 275 ± 11",
+          "target": "C",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 124
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "category_text": "1",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "1 This work 26 ± 3 87 ± 4 151 ± 11 158 ± 31 129 ± 6 204 ± 116",
+          "target": "H",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 26
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "category_text": "1",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "1 This work 26 ± 3 87 ± 4 151 ± 11 158 ± 31 129 ± 6 204 ± 116",
+          "target": "C",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 87
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "category_text": "Pedestals",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "Pedestals This work 47 ± 19 261 ± 26 405 ± 41 799 ± 80 1244 ± 124 1861 ± 200",
+          "target": "H",
+          "unc": 19,
+          "unc_kind": "total",
+          "value": 47
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "category_text": "Pedestals",
+          "energy_definition": "extraction",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "Pedestals This work 47 ± 19 261 ± 26 405 ± 41 799 ± 80 1244 ± 124 1861 ± 200",
+          "target": "C",
+          "unc": 26,
+          "unc_kind": "total",
+          "value": 261
+        }
+      ],
+      "table": "VI",
+      "units": "mb (ratio rows dimensionless)"
+    },
+    {
+      "acceptance_label": "7.3 deg acceptance; uncorrected for acceptance effects (text p.15)",
+      "caption": "For the 400 MeV/nucleon beam, fragment cross sections as measured with an acceptance angle of 7.3◦.",
+      "columns": [
+        "Zeff",
+        "H target",
+        "C target"
+      ],
+      "columns_skipped": [
+        "Al target",
+        "Cu target",
+        "Sn target",
+        "Pb target",
+        "NUCFRG2/NUCFRG rows",
+        "EPAX2 rows",
+        "PHITS rows"
+      ],
+      "page": 17,
+      "rows": [
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "5",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "5 This work 40 ± 4 111 ± 3 134 ± 5 170 ± 3 208 ± 10 249 ± 7",
+          "target": "H",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 40
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "5",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "5 This work 40 ± 4 111 ± 3 134 ± 5 170 ± 3 208 ± 10 249 ± 7",
+          "target": "C",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 111
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "4.4 (Be+He)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "4.4 This work 4 ± 2 12 ± 2 13 ± 1 20 ± 2 23 ± 3 31 ± 4",
+          "target": "H",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 4
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "4.4 (Be+He)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "4.4 This work 4 ± 2 12 ± 2 13 ± 1 20 ± 2 23 ± 3 31 ± 4",
+          "target": "C",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 12
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "4.0 (Be only)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "4.0 This work 11 ± 2 34 ± 3 42 ± 4 56 ± 6 63 ± 6 69 ± 7",
+          "target": "H",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 11
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "4.0 (Be only)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "4.0 This work 11 ± 2 34 ± 3 42 ± 4 56 ± 6 63 ± 6 69 ± 7",
+          "target": "C",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 34
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "Leading Be (sum)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "Leading Be This work 15 ± 3 46 ± 2 55 ± 4 76 ± 6 86 ± 7 100 ± 8",
+          "target": "H",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 15
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "Leading Be (sum)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "Leading Be This work 15 ± 3 46 ± 2 55 ± 4 76 ± 6 86 ± 7 100 ± 8",
+          "target": "C",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 46
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "3.5 (3xHe or Li+He)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "3.5 (3xHe or This work 16 ± 2 78 ± 13 83 ± 7 109 ± 7 122 ± 16 159 ±10",
+          "target": "H",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 16
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "3.5 (3xHe or Li+He)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "3.5 (3xHe or This work 16 ± 2 78 ± 13 83 ± 7 109 ± 7 122 ± 16 159 ±10",
+          "target": "C",
+          "unc": 13,
+          "unc_kind": "total",
+          "value": 78
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "≈ 3 (2 He or 1 Li)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "≈ 3 (2 He This work 29 ± 10 171 ± 6 217 ± 11 277 ± 8 319 ± 17 351 ± 27",
+          "target": "H",
+          "unc": 10,
+          "unc_kind": "total",
+          "value": 29
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "≈ 3 (2 He or 1 Li)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "≈ 3 (2 He This work 29 ± 10 171 ± 6 217 ± 11 277 ± 8 319 ± 17 351 ± 27",
+          "target": "C",
+          "unc": 6,
+          "unc_kind": "total",
+          "value": 171
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "≈ 2",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "≈ 2 This work 45 ± 10 176 ± 9 226 ± 10 338 ± 8 418 ± 22 514 ± 22",
+          "target": "H",
+          "unc": 10,
+          "unc_kind": "total",
+          "value": 45
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "≈ 2",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "≈ 2 This work 45 ± 10 176 ± 9 226 ± 10 338 ± 8 418 ± 22 514 ± 22",
+          "target": "C",
+          "unc": 9,
+          "unc_kind": "total",
+          "value": 176
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "1",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "1 This work 19 ± 14 72 ± 5 123 ± 17 239 ± 17 275 ± 13 408 ± 26",
+          "target": "H",
+          "unc": 14,
+          "unc_kind": "total",
+          "value": 19
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "1",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "1 This work 19 ± 14 72 ± 5 123 ± 17 239 ± 17 275 ± 13 408 ± 26",
+          "target": "C",
+          "unc": 5,
+          "unc_kind": "total",
+          "value": 72
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "Pedestals",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "Pedestals This work 0 ± 4 10 ± 5 67 ± 6 214 ± 17 391 ± 17 718 ± 18",
+          "target": "H",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 0
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "Pedestals",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "Pedestals This work 0 ± 4 10 ± 5 67 ± 6 214 ± 17 391 ± 17 718 ± 18",
+          "target": "C",
+          "unc": 5,
+          "unc_kind": "total",
+          "value": 10
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "All He",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C",
+            "estimated"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "All He This work 126 ± 15 593 ± 86 705 ± 109 962 ± 139 1126 ± 160 1373 ± 176",
+          "target": "H",
+          "unc": 15,
+          "unc_kind": "total",
+          "value": 126
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "All He",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected",
+            "estimated"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "All He This work 126 ± 15 593 ± 86 705 ± 109 962 ± 139 1126 ± 160 1373 ± 176",
+          "target": "C",
+          "unc": 86,
+          "unc_kind": "total",
+          "value": 593
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "σ(He)/σcc",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C",
+            "estimated"
+          ],
+          "projectile": "12C",
+          "quantity": "ratio_sigma_He_over_sigma_cc",
+          "row_text": "σ(He)/σcc This work 0.79 ± 0.09 0.83 ± 0.12 0.70 ± 0.11 0.62 ± 0.09 0.55 ± 0.08 0.50 ± 0.05",
+          "target": "H",
+          "unc": 0.09,
+          "unc_kind": "total",
+          "value": 0.79
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "σ(He)/σcc",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected",
+            "estimated"
+          ],
+          "projectile": "12C",
+          "quantity": "ratio_sigma_He_over_sigma_cc",
+          "row_text": "σ(He)/σcc This work 0.79 ± 0.09 0.83 ± 0.12 0.70 ± 0.11 0.62 ± 0.09 0.55 ± 0.08 0.50 ± 0.05",
+          "target": "C",
+          "unc": 0.12,
+          "unc_kind": "total",
+          "value": 0.83
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "Li (estimated)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C",
+            "estimated"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "Li This work 15 ± 3 71 ± 12 85 ± 14 115 ± 19 135 ± 23 165 ± 27",
+          "target": "H",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 15
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "category_text": "Li (estimated)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected",
+            "estimated"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "Li This work 15 ± 3 71 ± 12 85 ± 14 115 ± 19 135 ± 23 165 ± 27",
+          "target": "C",
+          "unc": 12,
+          "unc_kind": "total",
+          "value": 71
+        }
+      ],
+      "table": "VII",
+      "units": "mb (ratio rows dimensionless)"
+    },
+    {
+      "acceptance_label": "3.9 deg acceptance; uncorrected for acceptance effects (text p.15)",
+      "caption": "For the 400 MeV/nucleon beam, fragment cross sections as measured with an acceptance angle of 3.9◦.",
+      "columns": [
+        "Zeff",
+        "H target",
+        "C target"
+      ],
+      "columns_skipped": [
+        "Al target",
+        "Cu target",
+        "Sn target",
+        "Pb target",
+        "NUCFRG2/NUCFRG rows",
+        "EPAX2 rows",
+        "PHITS rows"
+      ],
+      "page": 18,
+      "rows": [
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "category_text": "5",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "5 This work 42 ± 5 111 ± 4 133 ± 5 166 ± 3 194 ± 11 232 ± 10",
+          "target": "H",
+          "unc": 5,
+          "unc_kind": "total",
+          "value": 42
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "category_text": "5",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "5 This work 42 ± 5 111 ± 4 133 ± 5 166 ± 3 194 ± 11 232 ± 10",
+          "target": "C",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 111
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "category_text": "4.4 (Be+He)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "4.4 This work 6 ± 1 10 ± 1 12 ± 2 16 ± 2 22 ± 3 24 ± 3",
+          "target": "H",
+          "unc": 1,
+          "unc_kind": "total",
+          "value": 6
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "category_text": "4.4 (Be+He)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "4.4 This work 6 ± 1 10 ± 1 12 ± 2 16 ± 2 22 ± 3 24 ± 3",
+          "target": "C",
+          "unc": 1,
+          "unc_kind": "total",
+          "value": 10
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "category_text": "4.0 (Be only)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "4.0 This work 9 ± 1 33 ± 3 40 ± 4 48 ± 5 57 ± 6 65 ± 11",
+          "target": "H",
+          "unc": 1,
+          "unc_kind": "total",
+          "value": 9
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "category_text": "4.0 (Be only)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "4.0 This work 9 ± 1 33 ± 3 40 ± 4 48 ± 5 57 ± 6 65 ± 11",
+          "target": "C",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 33
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "category_text": "Leading Be (sum)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "Leading Be This work 15 ± 2 43 ± 2 40 ± 3 48 ± 4 79 ± 5 65 ± 11",
+          "target": "H",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 15
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "category_text": "Leading Be (sum)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "Leading Be This work 15 ± 2 43 ± 2 40 ± 3 48 ± 4 79 ± 5 65 ± 11",
+          "target": "C",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 43
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "category_text": "3.5 (3 He or Li+He)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "3.5 (3 He or This work 15 ± 2 47 ± 5 55 ± 6 69 ± 5 80 ± 7 85 ± 14",
+          "target": "H",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 15
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "category_text": "3.5 (3 He or Li+He)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "3.5 (3 He or This work 15 ± 2 47 ± 5 55 ± 6 69 ± 5 80 ± 7 85 ± 14",
+          "target": "C",
+          "unc": 5,
+          "unc_kind": "total",
+          "value": 47
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "category_text": "≈ 3 (2 He or 1 Li)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "≈ 3 (2 He This work 22 ± 4 145 ± 5 168 ± 6 210 ± 8 244 ± 9 266 ± 13",
+          "target": "H",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 22
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "category_text": "≈ 3 (2 He or 1 Li)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "≈ 3 (2 He This work 22 ± 4 145 ± 5 168 ± 6 210 ± 8 244 ± 9 266 ± 13",
+          "target": "C",
+          "unc": 5,
+          "unc_kind": "total",
+          "value": 145
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "category_text": "≈ 2",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "≈ 2 This work 44 ± 4 153 ± 4 192 ± 8 256 ± 4 295 ± 7 363 ± 9",
+          "target": "H",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 44
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "category_text": "≈ 2",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "≈ 2 This work 44 ± 4 153 ± 4 192 ± 8 256 ± 4 295 ± 7 363 ± 9",
+          "target": "C",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 153
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "category_text": "1",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "1 This work 20 ± 3 85 ± 6 119 ± 10 182 ± 8 223 ± 14 289 ± 14",
+          "target": "H",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 20
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "category_text": "1",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "1 This work 20 ± 3 85 ± 6 119 ± 10 182 ± 8 223 ± 14 289 ± 14",
+          "target": "C",
+          "unc": 6,
+          "unc_kind": "total",
+          "value": 85
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "category_text": "Pedestals",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "Pedestals This work 2 ± 4 110 ± 11 256 ± 3 549 ± 16 833 ± 12 1303 ± 11",
+          "target": "H",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 2
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "category_text": "Pedestals",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "Pedestals This work 2 ± 4 110 ± 11 256 ± 3 549 ± 16 833 ± 12 1303 ± 11",
+          "target": "C",
+          "unc": 11,
+          "unc_kind": "total",
+          "value": 110
+        }
+      ],
+      "table": "VIII",
+      "units": "mb (ratio rows dimensionless)"
+    },
+    {
+      "acceptance_label": "2.5 deg acceptance; uncorrected for acceptance effects (text p.15)",
+      "caption": "For the 400 MeV/nucleon beam, fragment cross sections as measured with an acceptance angle of 2.5◦.",
+      "columns": [
+        "Zeff",
+        "H target",
+        "C target"
+      ],
+      "columns_skipped": [
+        "Al target",
+        "Cu target",
+        "Sn target",
+        "Pb target",
+        "NUCFRG2/NUCFRG rows",
+        "EPAX2 rows",
+        "PHITS rows"
+      ],
+      "page": 18,
+      "rows": [
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "category_text": "5",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "5 This work 41 ± 6 107 ± 3 130 ± 4 155 ± 4 181 ± 10 207 ± 15",
+          "target": "H",
+          "unc": 6,
+          "unc_kind": "total",
+          "value": 41
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "category_text": "5",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "5 This work 41 ± 6 107 ± 3 130 ± 4 155 ± 4 181 ± 10 207 ± 15",
+          "target": "C",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 107
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "category_text": "4.4 (Be+He)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "4.4 This work 4 ± 1 6 ± 1 7 ± 2 9 ± 4 14 ± 4 6 ± 2",
+          "target": "H",
+          "unc": 1,
+          "unc_kind": "total",
+          "value": 4
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "category_text": "4.4 (Be+He)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "4.4 This work 4 ± 1 6 ± 1 7 ± 2 9 ± 4 14 ± 4 6 ± 2",
+          "target": "C",
+          "unc": 1,
+          "unc_kind": "total",
+          "value": 6
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "category_text": "4.0 (Be only)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "4.0 This work 10 ± 2 31 ± 3 39 ± 4 48 ± 5 55 ± 6 65 ± 8",
+          "target": "H",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 10
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "category_text": "4.0 (Be only)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "4.0 This work 10 ± 2 31 ± 3 39 ± 4 48 ± 5 55 ± 6 65 ± 8",
+          "target": "C",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 31
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "category_text": "Leading Be (sum)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "Leading Be This work 13 ± 2 37 ± 2 46 ± 4 57 ± 6 69 ± 8 71 ± 8",
+          "target": "H",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 13
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "category_text": "Leading Be (sum)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "Leading Be This work 13 ± 2 37 ± 2 46 ± 4 57 ± 6 69 ± 8 71 ± 8",
+          "target": "C",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 37
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "category_text": "3.5 (3 He or Li+He)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "3.5 (3 He or This work 13 ± 2 29 ± 3 33 ± 5 38 ± 4 55 ± 9 44 ± 9",
+          "target": "H",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 13
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "category_text": "3.5 (3 He or Li+He)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "3.5 (3 He or This work 13 ± 2 29 ± 3 33 ± 5 38 ± 4 55 ± 9 44 ± 9",
+          "target": "C",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 29
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "category_text": "≈ 3 (2 He or 1 Li)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "≈ 3 (2 He This work 13 ± 3 104 ± 6 118 ± 4 144 ± 10 165 ± 11 170 ± 12",
+          "target": "H",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 13
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "category_text": "≈ 3 (2 He or 1 Li)",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "≈ 3 (2 He This work 13 ± 3 104 ± 6 118 ± 4 144 ± 10 165 ± 11 170 ± 12",
+          "target": "C",
+          "unc": 6,
+          "unc_kind": "total",
+          "value": 104
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "category_text": "≈ 2",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "≈ 2 This work 32 ± 4 142 ± 4 160 ± 4 207 ± 4 241 ± 17 283 ± 7",
+          "target": "H",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 32
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "category_text": "≈ 2",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "≈ 2 This work 32 ± 4 142 ± 4 160 ± 4 207 ± 4 241 ± 17 283 ± 7",
+          "target": "C",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 142
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "category_text": "1",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "1 This work 24 ± 2 77 ± 9 100 ± 4 145 ± 5 163 ± 6 187 ± 12",
+          "target": "H",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 24
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "category_text": "1",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "1 This work 24 ± 2 77 ± 9 100 ± 4 145 ± 5 163 ± 6 187 ± 12",
+          "target": "C",
+          "unc": 9,
+          "unc_kind": "total",
+          "value": 77
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "category_text": "Pedestals",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected",
+            "derived-from-CH2-minus-C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "Pedestals This work 3 ± 5 215 ± 12 407 ± 7 772 ± 17 1123 ± 10 1691 ± 12",
+          "target": "H",
+          "unc": 5,
+          "unc_kind": "total",
+          "value": 3
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "category_text": "Pedestals",
+          "energy_definition": "extraction",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_text": "Pedestals This work 3 ± 5 215 ± 12 407 ± 7 772 ± 17 1123 ± 10 1691 ± 12",
+          "target": "C",
+          "unc": 12,
+          "unc_kind": "total",
+          "value": 215
+        }
+      ],
+      "table": "IX",
+      "units": "mb (ratio rows dimensionless)"
+    }
+  ],
+  "uncertainty_form": "Single +/- per cell; total (stat + syst). p.13: 'For each material, the RMS deviation of the sigma_cc's is calculated and divided by the weighted average cross section. This relative error is then added in quadrature to the statistical error for each run, and the weighted average and total error are re-calculated.' '... we assign a 1.5% error' minimum. Fragments p.12: 'The uncertainties on the fragment cross sections, particularly at large acceptance where peaks are indistinct, are the propagated relative errors from the multiple-Gaussian fits'. 'All He (estimated)': 'The uncertainty is set equal to half the Li/two He cross section ... so that, at the two-sigma level, it covers all possibilities.' No separate stat/syst columns printed; confidence level not stated."
+}
