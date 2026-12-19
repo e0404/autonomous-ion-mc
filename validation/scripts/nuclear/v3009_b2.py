@@ -1204,6 +1204,9 @@ TP3533_PREFIX = "9872a9c3"
 TP3533_ACQUISITION_ID = "9872a9c34ea54e14a7c45616260e46c3"
 TP3533_PDF_SHA256 = "b92c992112ee72f9ad41ca3a2a89b6527bd9fc55d00ab6ad92ba61af95d99e49"
 AUDIT_SCHEMA = "ionmc-v3009-b2-d3a-audit-1"
+AUDIT_REL = DATA_REL + "/d3a-audit.json"
+AUDIT_SHA256 = "81f78cae61f8727b40ec19d655c8d8842953f5abc46635747f56fcb953afac9f"
+"""sha256 of the committed canonical blind audit (HEAD 7804eeb1; REVIEW-776574e1)."""
 REPRO_SCHEMA = "ionmc-v3009-b2-qual6-reproduction-1"
 QUAL6_REFERENCE_REL = "validation/results/nuclear/v3-009/qual6-attempt-3.json"
 AUDIT_FIELDS = ("page", "equation", "nucfrg2_equations_line", "ion_partition_line", "description",
@@ -1228,6 +1231,34 @@ def _proj_key(x: Any) -> str:
     if k not in PROJ:
         _refuse(f"unknown projectile {x!r} in the audit file")
     return k
+
+
+def _git_bytes(*args: str) -> bytes | None:
+    r = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, check=False)
+    return r.stdout if r.returncode == 0 else None
+
+
+def _resolve_commit(sha: str) -> str:
+    """The commit ``sha`` must exist in the repository (``git cat-file -e <sha>^{commit}``);
+    returns the commit used for the blob lookups."""
+    if _git_bytes("cat-file", "-e", f"{sha}^{{commit}}") is None:
+        _refuse(f"audited_head {sha} is not a commit of this repository")
+    return sha
+
+
+def _audit_bytes() -> tuple[bytes, dict[str, str]]:
+    """The canonical audit: working-tree bytes must hash to ``AUDIT_SHA256`` and equal the
+    committed blob at HEAD."""
+    raw = (ROOT / AUDIT_REL).read_bytes()
+    wt = sha256_bytes(raw)
+    blob = _git_bytes("show", f"HEAD:{AUDIT_REL}")
+    head_sha = sha256_bytes(blob) if blob is not None else None
+    if wt != AUDIT_SHA256:
+        _refuse(f"audit {AUDIT_REL} sha256 {wt} != canonical {AUDIT_SHA256}")
+    if head_sha != wt:
+        _refuse(f"audit {AUDIT_REL} working tree differs from the committed blob at HEAD")
+    return raw, {"audit_file": AUDIT_REL, "audit_sha256_constant": AUDIT_SHA256,
+                 "audit_sha256_working_tree": wt, "audit_sha256_head_blob": head_sha or ""}
 
 
 def _check_audit(audit: Mapping[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -1255,11 +1286,16 @@ def _check_audit(audit: Mapping[str, Any]) -> tuple[list[dict[str, Any]], dict[s
     if not (isinstance(head, str) and len(head) == 40
             and all(c in "0123456789abcdef" for c in head)):  # fmt: skip
         _refuse(f"audited_head {head!r} is not a 40-hex commit")
+    assert isinstance(head, str)
+    commit = _resolve_commit(head)
     for key, rel in (("nucfrg2_equations_sha256", NUCFRG2_EQ_REL),
                      ("ion_partition_sha256", ION_PARTITION_REL)):  # fmt: skip
         cur = sha256_bytes((ROOT / rel).read_bytes())
         if audit.get(key) != cur:
             _refuse(f"audit {key} {audit.get(key)!r} != sha256 of the current {rel} ({cur})")
+        blob = _git_bytes("show", f"{commit}:{rel}")
+        if blob is None or sha256_bytes(blob) != audit.get(key):
+            _refuse(f"audit {key} != sha256 of {rel} at audited_head {head}")
     seen: set[str] = set()
     for d in disc:
         q = str(d.get("equation"))
@@ -1289,6 +1325,7 @@ def _check_audit(audit: Mapping[str, Any]) -> tuple[list[dict[str, Any]], dict[s
                    "pdf_sha256": TP3533_PDF_SHA256, "n_equations_checked": len(eqs),
                    "n_agree": n_agree, "n_confirmed": n_conf,
                    "n_unconfirmed_notes": len(items) - n_conf, "audited_head": head,
+                   "audited_head_is_commit": True, "audited_head_blobs_match": True,
                    "nucfrg2_equations_sha256": audit["nucfrg2_equations_sha256"],
                    "ion_partition_sha256": audit["ion_partition_sha256"],
                    "equations_checked": list(EQUATION_IDS)}  # fmt: skip
@@ -1349,10 +1386,12 @@ def _check_repro(repro: Mapping[str, Any]) -> dict[str, Any]:
                    "rerun": {k: fresh[k] for k in REPRO_COMPARED}}
 
 
-def run_d3a(audit_path: Path, repro_path: Path) -> dict[str, Any]:
-    """Ingest the blind auditor's discrepancy list and the QUAL-6 reproduction result; every
-    provenance mismatch exits 2 before anything is written."""
-    a_raw, r_raw = audit_path.read_bytes(), repro_path.read_bytes()
+def run_d3a(repro_path: Path) -> dict[str, Any]:
+    """Ingest the canonical blind audit (``AUDIT_REL``, bound by ``AUDIT_SHA256`` and the HEAD
+    blob) and the QUAL-6 reproduction result; every provenance mismatch exits 2 before anything
+    is written."""
+    a_raw, audit_binding = _audit_bytes()
+    r_raw = repro_path.read_bytes()
     audit, repro = json.loads(a_raw), json.loads(r_raw)
     items, audit_checked = _check_audit(audit)
     repro_checked = _check_repro(repro)
@@ -1362,7 +1401,7 @@ def run_d3a(audit_path: Path, repro_path: Path) -> dict[str, Any]:
         "audit_checked": audit_checked, "qual6_reproduction_checked": repro_checked,
         "nucfrg2_equations_sha256": sha256_bytes((ROOT / NUCFRG2_EQ_REL).read_bytes()),
         "ion_partition_sha256": sha256_bytes((ROOT / ION_PARTITION_REL).read_bytes()),
-        "audit_file": audit_path.name, "audit_file_sha256": sha256_bytes(a_raw),
+        "audit_binding": audit_binding, "audit_file_sha256": sha256_bytes(a_raw),
         "qual6_reproduction_file": repro_path.name,
         "qual6_reproduction_file_sha256": sha256_bytes(r_raw),
         "qual6_reproduction": {f: repro_checked[f] for f in ("reference_file",
@@ -1512,14 +1551,14 @@ def _sampler() -> Callable[..., list[Any]]:
 
 
 def cmd_run(cmd: str, out: Path, data_dir: Path, table_id: str = TABLE_ID,
-            audit: Path | None = None, repro: Path | None = None) -> int:  # fmt: skip
+            repro: Path | None = None) -> int:  # fmt: skip
     if cmd == "seeds":
         return cmd_seeds(out)
     require_clean_tree()
     if cmd == "d3a":
-        if audit is None or repro is None:
-            raise SystemExit("refused: d3a needs --audit and --qual6-reproduction")
-        write_json(out / "d3a.json", common(cmd, table_id, [], []) | run_d3a(audit, repro)
+        if repro is None:
+            raise SystemExit("refused: d3a needs --qual6-reproduction")
+        write_json(out / "d3a.json", common(cmd, table_id, [], []) | run_d3a(repro)
                    | {"status": "OK"})  # fmt: skip
         return 0
     run_seeds = {"d1": [seed(1, j) for j in range(N_D1_NODES)],
@@ -1600,7 +1639,6 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--out", type=Path, default=ROOT / B2_REL)
         p.add_argument("--data-dir", type=Path, default=ROOT / DATA_REL)
         if c == "d3a":
-            p.add_argument("--audit", type=Path, required=True)
             p.add_argument("--qual6-reproduction", type=Path, required=True)
     return ap
 
@@ -1611,8 +1649,7 @@ def main(argv: list[str]) -> int:
         sys.path.remove(src)
     sys.path.insert(0, src)
     a = build_parser().parse_args(argv)
-    return cmd_run(a.cmd, a.out, a.data_dir, audit=getattr(a, "audit", None),
-                   repro=getattr(a, "qual6_reproduction", None))
+    return cmd_run(a.cmd, a.out, a.data_dir, repro=getattr(a, "qual6_reproduction", None))
 
 
 if __name__ == "__main__":

@@ -30,8 +30,9 @@ values and the outcome per (hypothesis, projectile). Every subcommand refuses a 
 - `d3b`, `d3c`, `d3` -> `d3.json` (H3: sigma(Z_F); trigger on S4 Table VII only, S3 rows report-only per
   A-11 clarification 2 (3); the D3(c) self-check; the sections are merged into one record);
 - `d4` -> `d4.json` (H4: sigma_cc interval against S3 / S4 Table III; ordering check);
-- `d3a --audit <json> --qual6-reproduction <json>` -> `d3a.json` (the blind D3(a) audit and the QUAL-6
-  reproduction, with the sha256 of `nucfrg2-equations.md`, `ion_partition.py` and both input files);
+- `d3a --qual6-reproduction <json>` -> `d3a.json` (the canonical blind D3(a) audit `data/d3a-audit.json`,
+  bound to its committed sha256, and the QUAL-6 reproduction re-run and compared; with the sha256 of
+  `nucfrg2-equations.md`, `ion_partition.py` and both input files);
 - `triggers` -> `triggers.json` (refuses without `d3a.json`; folds D3(a) into H3) (hypothesis status per item (6); NOT_EVALUABLE for every projectile is
   UNDETERMINED; H5 is PENDING_D5 until `d5.json` exists).
 

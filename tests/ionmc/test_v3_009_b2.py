@@ -707,49 +707,33 @@ def _install_rerun(monkeypatch: pytest.MonkeyPatch, fresh: dict[str, Any]) -> No
     monkeypatch.setattr(B, "qual6_ame_table", lambda: None)
 
 
-def _audit_files(
-    d: Path,
-    root: Path,
-    head: str,
-    confirmed: bool = True,
-    dev: float = 1e-12,
-    audit_over: dict[str, Any] | None = None,
-    repro_over: dict[str, Any] | None = None,
-) -> tuple[Path, Path]:
-    """Synthetic audit + reproduction files with the full provenance set; hashes from ``root``."""
-    a, r = d / "audit.json", d / "qual6-repro.json"
-    audit = {
-        "schema": B.AUDIT_SCHEMA, "acquisition_id": B.TP3533_ACQUISITION_ID,
-        "pdf_sha256": B.TP3533_PDF_SHA256, "equations_checked": list(B.EQUATION_IDS),
-        "n_agree": 53 if confirmed else 54, "audited_head": "1" * 40,
-        "nucfrg2_equations_sha256": _sha(root / B.NUCFRG2_EQ_REL),
-        "ion_partition_sha256": _sha(root / B.ION_PARTITION_REL),
-        "discrepancies": [
-            {"page": 7, "equation": "33", "nucfrg2_equations_line": 120,
-             "ion_partition_line": 355, "description": "rounding", "confirmed": confirmed,
-             "affected_projectiles": ["12C"]},
-            {"page": 9, "equation": "35", "nucfrg2_equations_line": None,
-             "ion_partition_line": None, "description": "noted", "confirmed": False,
-             "affected_projectiles": []},
-        ],
-    }  # fmt: skip
-    a.write_text(json.dumps(audit | (audit_over or {})), encoding="utf-8")
-    r.write_text(json.dumps(_fresh_repro(root, head, dev) | (repro_over or {})), encoding="utf-8")
-    return a, r
+REAL_AUDIT_BYTES = (ROOT / B.AUDIT_REL).read_bytes()
+REAL_AUDIT = json.loads(REAL_AUDIT_BYTES)
+
+
+def _repro_file(d: Path, root: Path, head: str, dev: float = 1e-12,
+                over: dict[str, Any] | None = None) -> Path:  # fmt: skip
+    r = d / "qual6-repro.json"
+    r.write_text(json.dumps(_fresh_repro(root, head, dev) | (over or {})), encoding="utf-8")
+    return r
 
 
 def _mk_repo(tmp_path: Path) -> tuple[Path, str]:
+    """Temporary repository with the REAL audit bytes at the canonical path and the real bytes of
+    nucfrg2-equations.md and ion_partition.py (so the audit's recorded hashes match)."""
     root = tmp_path / "repo"
-    files = {
-        B.PLAN_REL: "x\n**[2026-12-19, A-11: t]**\n(9) **Q.**\nNot a clinical claim.\nmore\n",
-        B.SELF_REL: "# script copy\n", B.DRIVER_REL: "# driver copy\n",
-        B.NUCFRG2_EQ_REL: "eqs\n", B.ION_PARTITION_REL: "# partition\n",
-        B.QUAL6_REFERENCE_REL: '{"verdict": "FAIL"}\n',
-        **{f"{B.DATA_REL}/{s}.json": json.dumps(d) for s, d in DOCS.items()},
+    files: dict[str, bytes] = {
+        B.PLAN_REL: b"x\n**[2026-12-19, A-11: t]**\n(9) **Q.**\nNot a clinical claim.\nmore\n",
+        B.SELF_REL: b"# script copy\n", B.DRIVER_REL: b"# driver copy\n",
+        B.NUCFRG2_EQ_REL: (ROOT / B.NUCFRG2_EQ_REL).read_bytes(),
+        B.ION_PARTITION_REL: (ROOT / B.ION_PARTITION_REL).read_bytes(),
+        B.AUDIT_REL: REAL_AUDIT_BYTES,
+        B.QUAL6_REFERENCE_REL: b'{"verdict": "FAIL"}\n',
+        **{f"{B.DATA_REL}/{s}.json": json.dumps(d).encode() for s, d in DOCS.items()},
     }  # fmt: skip
-    for rel, text in files.items():
+    for rel, data in files.items():
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
-        (root / rel).write_text(text, encoding="utf-8")
+        (root / rel).write_bytes(data)
     _git(root, "init", "-q")
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", "synthetic")
@@ -763,50 +747,57 @@ def _refused(fn: Any, capsys: pytest.CaptureFixture[str], match: str) -> None:
     assert match in capsys.readouterr().err
 
 
+def test_audit_constant_is_the_committed_blob() -> None:
+    assert _sha(ROOT / B.AUDIT_REL) == B.AUDIT_SHA256  # the canonical audit, unpatched constant
+
+
 def test_d3a_ingest_and_refusals(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     root, head = _mk_repo(tmp_path)
     monkeypatch.setattr(B, "ROOT", root)
+    real_resolve = B._resolve_commit
+    monkeypatch.setattr(B, "_resolve_commit", lambda _sha: head)  # audited_head -> temp HEAD
     _install_rerun(monkeypatch, _fresh_repro(root, head))
     out = tmp_path / "o"
     out.mkdir()
-    a, r = _audit_files(out, root, head)
-    rec = B.run_d3a(a, r)["d3a"]
-    assert rec["result"] == "DISCREPANCY" and rec["affected_projectiles"] == ["C"]
-    assert rec["audit_checked"]["n_confirmed"] == 1 and rec["audit_checked"]["n_agree"] == 53
-    assert rec["audit_checked"]["audited_head"] == "1" * 40
-    assert rec["audit_checked"]["pdf_sha256"] == B.TP3533_PDF_SHA256
+    rec = B.run_d3a(_repro_file(out, root, head))["d3a"]
+    assert rec["result"] == "DISCREPANCY" and rec["affected_projectiles"] == ["C", "He", "O"]
+    assert rec["audit_binding"]["audit_sha256_working_tree"] == B.AUDIT_SHA256
+    assert rec["audit_binding"]["audit_sha256_head_blob"] == B.AUDIT_SHA256
+    ac = rec["audit_checked"]
+    assert ac["n_confirmed"] == 1 and ac["n_agree"] == 53 and ac["audited_head_blobs_match"]
+    assert ac["audited_head"] == REAL_AUDIT["audited_head"]
     chk = rec["qual6_reproduction_checked"]
     assert chk["code_sha"] == head and chk["reference_sha256"] == _sha(root / B.QUAL6_REFERENCE_REL)
-    assert rec["qual6_reproduction"]["reproduced"] is True
-    a2, r2 = _audit_files(out, root, head, confirmed=False)
-    assert B.run_d3a(a2, r2)["d3a"]["result"] == "AGREE"
-    bad_audit = {
-        "schema": ({"schema": "x"}, "audit schema"),
-        "acq": ({"acquisition_id": B.TP3533_PREFIX + "0" * 24}, "TP-3533"),
-        "pdf": ({"pdf_sha256": B.TP3533_PDF_SHA256[:-1] + "0"}, "pdf_sha256"),
-        "count": ({"n_agree": 54}, "equations_checked"),
-        "empty": ({"equations_checked": [], "n_agree": -1}, "frozen set"),
-        "partial": ({"equations_checked": list(B.EQUATION_IDS)[:-1], "n_agree": 52}, "frozen set"),
-        "dup": ({"equations_checked": [*list(B.EQUATION_IDS)[:-1], "1"]}, "frozen set"),
-        "head": ({"audited_head": "HEAD"}, "audited_head"),
-        "stale_eq": ({"nucfrg2_equations_sha256": "0" * 64}, "nucfrg2_equations_sha256"),
-        "stale_ip": ({"ion_partition_sha256": "0" * 64}, "ion_partition_sha256"),
-    }
-    for over, msg in bad_audit.values():
-        a3, r3 = _audit_files(out, root, head, audit_over=over)
-        _refused(lambda a3=a3, r3=r3: B.run_d3a(a3, r3), capsys, msg)
-    base = json.loads(a.read_text())
+    # audit content rules (on the real audit with one field changed)
+    eqs = list(B.EQUATION_IDS)
+    bad_audit = (
+        ({"schema": "x"}, "audit schema"),
+        ({"acquisition_id": B.TP3533_PREFIX + "0" * 24}, "TP-3533"),
+        ({"pdf_sha256": B.TP3533_PDF_SHA256[:-1] + "0"}, "pdf_sha256"),
+        ({"n_agree": 54}, "equations_checked"),
+        ({"equations_checked": [], "n_agree": -1}, "frozen set"),
+        ({"equations_checked": eqs[:-1], "n_agree": 52}, "frozen set"),
+        ({"equations_checked": [*eqs[:-1], "1"]}, "frozen set"),
+        ({"audited_head": "HEAD"}, "audited_head"),
+        ({"nucfrg2_equations_sha256": "0" * 64}, "nucfrg2_equations_sha256"),
+        ({"ion_partition_sha256": "0" * 64}, "ion_partition_sha256"),
+    )
+    for over, msg in bad_audit:
+        _refused(lambda over=over: B._check_audit(REAL_AUDIT | over), capsys, msg)
+    d0, d1 = REAL_AUDIT["discrepancies"][:2]
+    conf, note = (d0, d1) if d0["confirmed"] else (d1, d0)
     for item, msg in (
         ({"affected_projectiles": []}, "names no projectile"),
         ({"ion_partition_line": "355"}, "not an int"),
-        ({"equation": "35"}, "duplicate discrepancy equation"),
+        ({"equation": note["equation"]}, "duplicate discrepancy equation"),
         ({"equation": "40"}, "not in the frozen set"),
     ):
-        disc = [dict(base["discrepancies"][0], **item), base["discrepancies"][1]]
-        a4, r4 = _audit_files(out, root, head, audit_over={"discrepancies": disc})
-        _refused(lambda a4=a4, r4=r4: B.run_d3a(a4, r4), capsys, msg)
+        disc = [dict(conf, **item), note]
+        _refused(lambda disc=disc: B._check_audit(REAL_AUDIT | {"discrepancies": disc}), capsys,
+                 msg)  # fmt: skip
+    # reproduction re-run rules
     bad_repro = (
         ({"schema": "x"}, "schema"),
         ({"code_sha": "0" * 40}, "code_sha"),
@@ -821,13 +812,39 @@ def test_d3a_ingest_and_refusals(
         ({"tolerance": 1e-6}, "1e-9"),
     )
     for over, msg in bad_repro:
-        a5, r5 = _audit_files(out, root, head, repro_over=over)
-        _refused(lambda a5=a5, r5=r5: B.run_d3a(a5, r5), capsys, msg)
+        r5 = _repro_file(out, root, head, over=over)
+        _refused(lambda r5=r5: B.run_d3a(r5), capsys, msg)
+    r6 = _repro_file(out, root, head)
     _install_rerun(monkeypatch, _fresh_repro(root, head, dev=1e-3))  # the rerun does not reproduce
-    a6, r6 = _audit_files(out, root, head)  # file claims 1e-12, reproduced
-    _refused(lambda: B.run_d3a(a6, r6), capsys, "max_abs_deviation")
+    _refused(lambda: B.run_d3a(r6), capsys, "max_abs_deviation")
     _install_rerun(monkeypatch, _fresh_repro(root, "0" * 40))
-    _refused(lambda: B.run_d3a(a6, r6), capsys, "HEAD")
+    _refused(lambda: B.run_d3a(r6), capsys, "HEAD")
+    # audited_head: not a commit of the repository (the real resolver), or blobs that differ
+    monkeypatch.setattr(B, "_resolve_commit", real_resolve)
+    _refused(lambda: B._check_audit(REAL_AUDIT), capsys, "not a commit")
+    ip = root / B.ION_PARTITION_REL
+    good = ip.read_bytes()
+    ip.write_bytes(good + b"# changed\n")
+    _git(root, "commit", "-q", "-am", "other partition")
+    other = _git(root, "rev-parse", "HEAD")
+    ip.write_bytes(good)
+    _git(root, "commit", "-q", "-am", "restore")
+    monkeypatch.setattr(B, "_resolve_commit", lambda _sha: other)
+    _refused(lambda: B._check_audit(REAL_AUDIT), capsys, "at audited_head")
+    # canonical binding: a different schema-conforming all-agree audit, committed, is refused
+    monkeypatch.setattr(B, "_resolve_commit", lambda _sha: head)
+    notes = [dict(d, confirmed=False) for d in REAL_AUDIT["discrepancies"]]
+    agree = REAL_AUDIT | {"n_agree": 54, "discrepancies": notes}
+    canon = root / B.AUDIT_REL
+    canon.write_text(json.dumps(agree, indent=1) + "\n", encoding="utf-8")
+    _git(root, "commit", "-q", "-am", "replaced audit")
+    head2 = _git(root, "rev-parse", "HEAD")
+    _install_rerun(monkeypatch, _fresh_repro(root, head2))
+    r7 = _repro_file(out, root, head2)
+    _refused(lambda: B.run_d3a(r7), capsys, "canonical")
+    # the canonical bytes in the working tree but a different committed blob: refused
+    canon.write_bytes(REAL_AUDIT_BYTES)
+    _refused(lambda: B.run_d3a(r7), capsys, "committed blob")
 
 
 def test_clean_tree_tolerates_only_the_record_set(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -866,8 +883,9 @@ def test_cli_sequence_one_code_sha(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     frag9, perf = outside / "frag9.json", outside / "perf.json"
     frag9.write_text(json.dumps({"entries": [{"seed": 20900001}]}), encoding="utf-8")
     perf.write_text(json.dumps({"entries": [{"seed": 21001000}]}), encoding="utf-8")
-    audit, repro = _audit_files(outside, root, head, confirmed=False)
+    repro = _repro_file(outside, root, head)
     _install_rerun(monkeypatch, _fresh_repro(root, head))
+    monkeypatch.setattr(B, "_resolve_commit", lambda _sha: head)
     table = table_with(cal_points())
     monkeypatch.setattr(sys, "path", list(sys.path))
     for k, v in {
@@ -889,7 +907,7 @@ def test_cli_sequence_one_code_sha(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         ["d2"],
         ["d3"],
         ["d4"],
-        ["d3a", "--audit", str(audit), "--qual6-reproduction", str(repro)],
+        ["d3a", "--qual6-reproduction", str(repro)],
         ["triggers"],
     ):
         assert B.main(argv) == 0, argv
@@ -901,7 +919,8 @@ def test_cli_sequence_one_code_sha(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     led = json.loads((b2 / "seed-ledger.json").read_text(encoding="utf-8"))
     assert {e["status"] for e in led["entries"] if e["d"] in (1, 2)} == {"consumed"}
     assert recs["triggers"]["hypothesis_status"]["H1"] == "UNDETERMINED"
-    assert recs["triggers"]["d3a"]["result"] == "AGREE"
+    assert recs["triggers"]["d3a"]["result"] == "DISCREPANCY"
+    assert recs["triggers"]["hypothesis_status"]["H3"] == "FIRED"  # confirmed audit item
     (root / "foreign.txt").write_text("x\n", encoding="utf-8")
     with pytest.raises(SystemExit) as exc:
         B.main(["triggers"])
