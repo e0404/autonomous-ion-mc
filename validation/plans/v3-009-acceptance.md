@@ -820,6 +820,268 @@ changes: the cumulative hours (`--cumulative-hours`, from the signed durations o
 attempts included), the attempt rule, the archive rules of clarification 4 and the canonical argv are as frozen.
 Not a clinical claim.
 
+**[2026-12-19, A-11: Phase-B2 diagnostics pre-registration F0-F2 (orchestrator decision; prospective, before any held-out comparison, before any D-script is committed; no row, tolerance, verdict, case or seed changes; corrections and fresh blind cases deferred to A-12+)]**
+
+(1) **Scope and what A-11 is NOT.** A-11 freezes everything that section (g) needs to run D1-D5 and to record
+which triggers of H1-H5 fired. The frozen items are: the held-out sources and their roles, the R4 split per source,
+the acceptance treatment, the algorithms bound to code, the nodes, the seeds, the numeric trigger rules, the records
+and the budget. A-11 is NOT a model change. It holds no fresh blind case, no blind-sample seed, no TOPAS run or
+bundle, and no new row. Corrections, fresh cases (He 200, C 350, O 350 depth plus THIN), their seeds, controls and
+baseline arm belong to A-12+ under rule (2) of section (g). Every campaign-1/2 FAIL stays FAIL. Nothing is re-graded,
+and no TOPAS point value enters any step (R1-R3). A diagnostic records only FIRED / NOT_FIRED / NOT_EVALUABLE per
+(hypothesis, projectile). It never records PASS/FAIL of a plan row. Campaign-2 patterns motivated H1-H5. They set no
+magnitude and no threshold here: every threshold below is a §B.4 number quoted verbatim, a data uncertainty, or a
+statistical SE rule. Not a clinical claim.
+
+(2) **F0: sources, roles and R4 splits (frozen before any model value is computed against them).**
+
+Role mapping. The tool vocabulary is construction | calibration | evaluation | exploratory. Held-out literature
+data get role `evaluation`, the same role as the TOPAS FULL reference; "validation" and "held-out" are not roles.
+R4 applies per ACQUISITION: an acquisition in role `calibration` never grades, including its rows that the frozen
+algorithm did not use. Values enter only through hand transcription from the acquired bytes into
+`validation/results/nuclear/v3-009/b2/data/<id>.json`, with table identifier, page, units, energy definition and
+uncertainty form. A second agent re-reads every number independently, as for Toshito Table III. The transcribers see
+no model value. The transcription lands in a records-only commit BEFORE any D-script computes a model value at
+those nodes. Licence basis for hand transcription: the arXiv non-exclusive distribution licence of the e-print
+(redistribution of the e-print is not claimed), or "fair use for scientific verification; values hand-transcribed
+with provenance".
+
+| # | Source | Fetchable URL (how verified) | Licence basis | Role / R4 split | Provides (nodes) | Uncertainty form; acceptance caveats |
+|---|---|---|---|---|---|---|
+| S1 | Dudouet et al., PRC 88 (2013) 024606, arXiv:1306.0378 | https://arxiv.org/pdf/1306.0378 (already acquired 2026-11-30: acquisition 8d231400cb694a10b4f28c92d8069310, sha256 a35073d4...cc629, role `exploratory`; role `evaluation` appended 2026-12-19, use_id ab79f21cbad64dccb304bd64aea9f9b6); abs page [V] today; 21-page PDF with text layer [V] | arXiv non-exclusive distrib. 1.0 [V] | Re-assign to `evaluation` (assign_reference_data_role). It was used for no construction value. Lineage flag: its Gaussian + exponential shape was cited qualitatively for P-WIDE ("wide component absent"). All rows evaluation-only; none enters calibration in B2. | 12C at 95 MeV/u; targets C, CH2, Al, Al2O3, Ti, PMMA [V abstract]; H and O by target combination [M]; p, d, t, 3He, 4He double-differential and angle-integrated cross sections [V abstract: DDCS and angular distributions] | Stat ⊕ syst as quoted [M]; angular window and detector thresholds [M]. Target-combination (H, O) values carry correlated systematics: flagged. Low-energy target-fragment protons are present in the data but are booked locally in the model, hence the T_mid cut of D1/D2. |
+| S2 | Dudouet et al., PRC 89 (2014) 064615, arXiv:1407.0223 | https://arxiv.org/pdf/1407.0223 (acquired 2026-12-19: acquisition 721257626467499a8b126edde58de0aa, sha256 53fb966f…b547d70, 20-page PDF with text layer, title verified on page 1 [V]) | arXiv non-exclusive distrib. 1.0 [V] | `evaluation`; all rows. Lineage: same group and beam facility as S1 but a separate run (zero-degree, Sept 2013) [V abstract]; counted as a separate experiment, flagged "same group". | 12C 95 MeV/u, 0-degree fragmentation on thin targets [V]; targets and species [M] | 0-degree acceptance cone [M]: the model value is computed inside the paper's stated cone, else NOT_EVALUABLE. |
+| S3 | Zeitlin et al., PRC 76 (2007) 014911, LBNL-62641 | https://www.osti.gov/servlets/purl/929312 (acquired 2026-12-19: acquisition 3ef298d77caf421cb66e919249c76053, sha256 043f598f…5581f, 23-page LBNL preprint PDF with text layer, title verified on page 1 [V]; biblio page https://www.osti.gov/biblio/929312 [V]: DOI 10.1103/PhysRevC.76.014911, targets C, CH2, Al, Cu, Sn, Pb, all fragment species at 0 degrees, several acceptances) | OSTI public access, DOE-funded LBNL report; rights not stated on the page [V] → "fair use for scientific verification; hand-transcribed with provenance" | `evaluation`; all rows. 12C + C rows are uncalibrated in the table (FAMILIES applies 12C factors to H and O rows only, `ion_calibration.py`). 12C + H rows are a calibrated row, but the data are from an independent experiment (not Toshito/Golovchenko): evaluation, flagged "calibrated row, independent data". | 12C 290 and 400 MeV/u; σ_cc and σ(Z_F) on C and on H (CH2 - C) [V abstract; table numbers M] | Quoted 1σ [M]. Large-acceptance rows with Z_F ≥ Z_P/2 only in triggers; small-acceptance, acceptance-corrected rows are report-only. If the PDF has no text layer, transcribe from page renders with the second-reader rule. |
+| S4 | Zeitlin et al., PRC 83 (2011) 034909, arXiv:1102.2848 | https://arxiv.org/e-print/1102.2848 (acquired 2026-12-19 with expected_sha256: acquisition 3edcf4504c4146c994e4b772d2faff13, sha256 ec18b11e…0ee9c, 590357 bytes, LaTeX source `NONe_10Jan2011.tex` carrying the tables [V]; citation artefact of the acquisition record: its citation field joins a wrong first title with the correct one; the record IS PRC 83 (2011) 034909, "Fragmentation of 14N, 16O, 20Ne and 24Mg nuclei at 290 to 1000 MeV/nucleon") | arXiv non-exclusive distrib. 1.0 [V] | `evaluation`. **R4 split for 16O, decided now:** C-target rows (all 16O energies) = evaluation, used by D3/D4. H-target rows (CH2 - C) = RESERVED as calibration candidates for a later amendment: no model value is computed at them in B2, and they are never evaluation data for any 16O correction. N-beam, Ne-beam and Mg-beam rows are unused. The NUCFRG2 and PHITS columns of Table III are model outputs, not data: unused. Table IV (Webber comparison) is unused. | 16O at 290, 400, 600, 1000 MeV/u (extraction) [V, Table I]. Table III σ_cc (H, C, ...); Table VII σ(Z_F = 7, 6, 5, and Z < 5); Table XI light fragments (Z = 4, 3, He coincidences); Table I acceptance half-angles; Table II correction factors [V, captions] | Quoted ± 1σ [V, form]. Acceptance ≥ 99 % for Z ≥ Z_beam/2 at large acceptance [V, text]. Table XI is acceptance-corrected with a σ0-based model, except "three He coincidences, not corrected" [V, caption]: the uncorrected entries are report-only. Energies are at extraction; Table IV gives target-centre energies for H and C [V, caption]. |
+| S5 | Horst et al., PRC 99 (2019) 014603 (σ_mc only) | https://commons.wikimedia.org/wiki/Special:FilePath/PhysRevC.99.014603.pdf → upload.wikimedia.org (acquired 2026-12-19: acquisition 0dcd762c4c0042a58d0aba47a32d1936, sha256 0eb5fca7…5856, 11-page published PDF, title and journal verified on page 1 [V]). Citation artefact: the acquisition's author list is partly wrong (title, journal, volume, article number correct); the transcription record cites the page-1 author list. A first attempt, acquisition 97def92d70ba4b1ebb1bbc07b31ec0d1 (research.chalmers.se 521194, sha256 ad2b3076…ea07), turned out to be Norbury et al., Front. Phys. 8 (2020) 565954 (a review with Horst as co-author): re-classified `exploratory` (use_id 0bacb869…) and used for nothing. | CC BY 4.0 (open-access article; Commons copy labelled CC-BY-4.0) [V label] | `evaluation` for the σ_mc rows of acquisition 0dcd762c only. Same-experiment lineage flag: σ_cc of the same paper entered calibration through EXFOR O2441 (H and O rows used; the C rows are unused but sit in a calibration-role acquisition). σ_mc and σ_cc share the beam, targets and attenuation systematics. **Fail-closed:** the σ_mc rows inside EXFOR O2441 or O2435 (calibration role) are NOT used; σ_cc of this paper is never evaluation data. | 4He + H, C, O (Si unused) at 70-220 MeV/u [V abstract] | Quoted total 1σ [M]; attenuation method, so no acceptance model is needed for σ_mc [M]. |
+| S6 | Haettner et al., PMB 58 (2013) 8265 | No fetchable full text found (core.ac.uk 403 today; PubMed abstract only [V]) | - | NOT acquired in F0. These are thick-target data (yields vs water depth, 0-10 degrees [V abstract]): comparing them needs transport, outside the D1-D4 budget. Kept unseen as a candidate held-out set for A-12+. | 12C 200/400 MeV/u in water | - |
+| S7 | Rovituso et al., PMB 62 (2017) 1310 | OA copy listed by iris.uniroma1.it [M]; not fetched | CC (repository listing) [M] | NOT acquired in F0 (thick target; reason as S6). Kept unseen for A-12+. | 4He 120/200 MeV/u in water, PMMA | - |
+| S8 | Webber et al., PRC 41 (1990) 520-547 | No open copy found [M] | - | Dropped. It is quoted only in S4 Table IV, which is not used. | - | - |
+| S9 | Toppi et al., PRC 93 (2016) 064601 | Not fetched today; record-level check of 2026-12-15 [M] | - | Not acquired. Citation-hygiene only, item (8). | - | - |
+
+Excluded from evaluation by R4 or lineage: Toshito 2007 (all tables, including the polycarbonate and Table I totals:
+same experiment as the calibration), EXFOR O1044 (Golovchenko 2002), O2435, O2441, and every construction source.
+Their only use is the D3(c) self-check. Not a clinical claim.
+
+(3) **D1-D5 definitions bound to code (F1).** Common definitions:
+- **Table.** The campaign table id recorded in the sealed campaign-2 records, loaded by `NuclearIonTable.load` (no
+  rebuild). Literature targets not in the table (Al, Ti, ...) are not evaluated: only H, C and O nodes count.
+- **Uncalibrated checks.** Where an uncalibrated value is needed, `ion_partition.nucfrg2_channels` is called
+  directly. 16O, and the 12C/4He C-target rows, carry f = 1 in the table anyway.
+- **Node.** One (projectile, target element, data energy) combination with an evaluable data value of the named
+  observable. For D3 a node also carries the fragment Z_F. Energy: the target-centre E/A where the paper gives it.
+  Otherwise the trigger uses whichever of {extraction E/A, extraction E/A minus the paper's stated upstream loss}
+  gives the smaller |deviation| (conservative against spurious firing); both values are recorded.
+- **Deviation rule.** d = |m/x - 1| against the threshold u_rel + a. Here x is the data value, u_rel its quoted
+  total 1σ relative uncertainty (stat and syst in quadrature if quoted separately), and a the §B.4 allowance. This
+  is "data uncertainty plus the §B.4 allowance" taken literally as a linear sum.
+- **§B.4 numbers used (verbatim, plan lines 46-53).** BUILD-Z Z = 1, 2: 25 % calibrated / 40 % uncalibrated.
+  BUILD-Z Z = 3…Z_P − 1: 40 % / 50 %. THIN Z_P − 1 and Z_P − 2: 35 % / 50 %. LAT-FRAG (Z = 1, 2): 30 % on width.
+  ATT (μ_eff): 6 % / 6 %. The calibrated set applies to 4He and 12C and the uncalibrated set to 16O, per the frozen
+  P-DATA projectile switch.
+- **Outcomes per (hypothesis, projectile).** FIRED if ≥ 2 nodes deviate. NOT_FIRED if ≥ 2 nodes are evaluable and
+  fewer than 2 deviate. NOT_EVALUABLE if fewer than 2 nodes are evaluable. A hypothesis is FIRED if it is FIRED for
+  any projectile. Rule (1) limits a correction to the projectiles where it fired.
+- **Seeds.** New family `b2diag`, registered in the seed ledger before any run and checked by the SEED-1 guard
+  against frag9 (all rows), perfcal1 and the TOPAS bases 20907000 + 100·part + case. seed = 30092000 + 100·d + j,
+  with d = diagnostic 1..5 and j = 0..99 as listed. This is a CI/diagnostic seed, NOT blind evidence. A collision
+  fails closed: the run is refused and the family is renumbered by clarification before any run.
+
+**D1 (H1; event generator and table; CI-tier or logged local run, seconds).**
+- Inputs. Projectiles 4He, 12C, 16O. Targets H, C, O (water constituents; N, P, Ca report-only). E/A 150/250/400
+  plus every S1/S2/S4 data energy (95 MeV/u: inside the grid; for 12C it lies in the A-4 ramp region, and the ramp
+  value used is recorded).
+- (a) Exact table expectation, no sampling, per node. P_c = `chan_sigma_mb`/Σ_c over the retained channels (same
+  node rule as `sample_event_channel` at grid nodes; off-grid, the rate-weighted two-node mixture).
+  Multiplicity m_s = Σ_c P_c [Σ_j `part_w`[c,j] `part_counts`[c,j,s] + 1{(Z_F, A_F) is species s}] for
+  s ∈ {p, d, t, 3He, α} (n reported). Branch shares: "(0,0)" (chan_za = (0, 0)), "fragment channels"
+  (the rest). Within the fragment channels, the abrasion/ablation/decay split is recomputed with
+  `ion_partition.partition` per eq.(23) branch candidate and `decay_to_bound` (report-only).
+- (b) Sum rules on every candidate with weight > 0: Σ Z = Z_P and Σ A = A_P (`check_conservation`), all counts ≥ 0,
+  part_w summing to 1. Any violation is a DEFECT STOP, not a trigger.
+- (c) Continuity. Multiplicities across targets ordered by r_T (H, C, N, O, P, Ca); the jump at the r_P = r_T
+  crossing is reported (report-only; it is the TP rule).
+- (d) MC check. `sample_ion_event` with 20 000 events per node at 9 nodes (j = node index) must reproduce (a)
+  within 4 SE (implementation check). It also yields lab energies and angles for the windowed observables.
+- Observable and comparison. R = σ_α/σ_p restricted to products with KE/u > T_mid(E0) = m_u(√((1 + γ0)/2) − 1)
+  (the A-7(iv) formula) inside the paper's angular window and above its detector thresholds. The model side applies
+  the same cuts to the D1(d) sampled products. The data side integrates the S1 DDCS over the same window and
+  energies (trapezoid over the tabulated points). If the paper's window, thresholds or spectra cannot be read:
+  NOT_EVALUABLE.
+- 16O alternative node (S4 Table XI, C target only, 290/400 MeV/u, acceptance-corrected entries only): σ of events
+  whose LEADING fragment has Z = 2. Model: Σ P_c σ_eff over channels with max product Z = 2.
+- Trigger. d(R) > u_rel(R) + a with u_rel(R) = √(u_α² + u_p²) (correlations ignored: wider band), and a = BUILD-Z
+  Z = 1, 2 (25 % 12C; 40 % 16O). FIRED at ≥ 2 nodes. Expected evaluability: 12C at C, H, O (95 MeV/u) = 3 nodes;
+  16O at C 290/400 = 2 nodes (alternative observable); 4He NOT_EVALUABLE (no thin-target held-out data acquired).
+- Predicted direction (H1, stated before computing): the model α/p is LOW against data where (0,0) dominates
+  (12C + O; 16O nodes through the leading-Z = 2 cross section if (0,0)/ablation is alpha-poor). For 12C + C
+  (equal radii, (0,0) dropped) the model α/p is near or above the data. H2 predicts no change in α; H5 none.
+
+**D2 (H2; event generator; seconds).**
+- (i) Local booking per event by target element: T_res (residual recoil kinetic energy → `nuclear_local`), from the
+  `IonEvent` fields `t_res_mev`, `e_star_mev` and `q_mev`. For the H target: the fraction of events with recoil-proton
+  KE > T_mid, i.e. fast Z = 1 that a transported recoil would add. The model creates no target-side abraded
+  nucleons (0047 §4: "the target stays the target nuclide"); this count is 0 by construction and recorded as such.
+- (ii) From the D1(d) samples (seeds of d = 2): per node, (1) the Z = 1 (p + d + t) multiplicity per reaction with
+  KE/u > T_mid; (2) the RMS lab polar angle of Z = 1 inside the paper's angular window,
+  θ_rms,win = √(∫θ² (dσ/dθ) dθ / ∫(dσ/dθ) dθ), with dσ/dθ = 2π sinθ dσ/dΩ, computed identically from the S1 DDCS
+  angle points (≥ 4 angles in the window, else NOT_EVALUABLE). The (1) data side is S1 (energy-integrated above
+  T_mid per angle, then angle-integrated over the window), normalised by the data σ_cc of S3 or S1 only if the
+  same paper quotes it. Otherwise the per-reaction normalisation is NOT_EVALUABLE and observable (2) alone counts.
+- Trigger (verbatim form of (g)). The model fast Z = 1 per reaction, or θ_rms,win, lies BELOW the data by more than
+  u_rel + a at ≥ 2 nodes. For θ_rms: a = LAT-FRAG 30 % on width. For the multiplicity: a = BUILD-Z Z = 1, 2. One-sided
+  (below only).
+- Expected evaluability: 12C at C, H, O (95 MeV/u); others NOT_EVALUABLE. S2 0-degree data are report-only unless
+  the cone is readable.
+- Predicted direction (H2): model below data for fast Z = 1 and for θ_rms (participant and knock-out emission
+  missing). H5 predicts no event-level effect.
+
+**D3 (H3; tables; minutes).**
+- (a) Blind second transcription audit. An agent that has seen no TOPAS output and no D3(b) value re-reads TP-3533
+  eqs (1)-(39), (59)-(60), (A1)-(A13) from the page images (acquisition 9872a9c3...) against
+  `nucfrg2-equations.md` and `ion_partition.py`. Output: a discrepancy list with page and equation. Then the QUAL-6
+  rerun reproduces `qual6-attempt-3.json` to 1e-9 (reproducibility only, no grading). A confirmed transcription
+  discrepancy is H3 FIRED (sub-class "transcription") for the projectiles it affects.
+- (b) Model σ(Z_F) per node vs S3 (12C; C and H; 290/400) and S4 Table VII (16O; C only; 290/400 in the trigger,
+  600/1000 report-only). Model: Σ `chan_sigma_mb` over channels with that Z_F at the node (Z_F ≥ 3: the heavy fragment
+  is the leading fragment). Large acceptance and Z_F ≥ Z_P/2 only. Allowance: THIN (ΔZ = 1, 2: 35 % 12C, 50 % 16O),
+  BUILD-Z Z ≥ 3 (ΔZ ≥ 3: 40 % / 50 %).
+- Trigger: d > u_rel + a at ≥ 2 nodes per projectile. Expected nodes: 12C 2 targets × 2 E × 3 Z_F; 16O 1 × 2 × 3.
+- (c) Self-check (not a trigger). The calibrated 12C σ(ΔZ) on water at the Toshito Table III energies must equal the
+  sidecar `calibration.points` to 1e-9. A mismatch is a DEFECT STOP.
+- Predicted direction (H3): 16O ΔZ = 1 (Z = 7) and the Z = 3-4 group HIGH against data. No direction claimed for
+  12C ΔZ = 2.
+
+**D4 (H4; tables; seconds).**
+- Model per node: σ_R (`sigma_r`), σ_eff (`sigma_rate`), σ_mc = Σ retained channels with A_F < A_P, σ_cc = Σ
+  retained channels with Z_F < Z_P (incl. (0,0)), and the ΔZ = 0 share. Because `dropped_sigma_mb` is not split by
+  Z, the model σ_cc is the interval [retained, retained + dropped] and d is the distance of the data value from that
+  interval.
+- Data: σ_cc from S3 (12C: C, H; 290/400) and S4 Table III (16O: C; 290/400 trigger, 600/1000 report-only);
+  σ_mc from S5 (4He: H, C, O; all energies), if acquired.
+- Allowance: a = ATT 6 % (the §B.4 number of the charge-changing-rate observable). Trigger at ≥ 2 nodes per
+  projectile.
+- Ordering check σ_R ≥ σ_mc ≥ σ_cc at every table node, for 4He, 12C and 16O on H, C, O. A violation is recorded as
+  an H4 internal finding and is FIRED for that projectile regardless of data.
+- Predicted direction (H4): 12C and 16O σ_cc HIGH (ΔZ = 0 share too small); 4He σ_mc LOW (Tripathi-light
+  underprediction, sign per S5 abstract).
+
+**D5 (H5).** Protocol in (4). Two parts. D5a is a CI/LV unit check of the new option on proton beams. D5b is three
+small host runs. Not a clinical claim.
+
+(4) **D5 host protocol (F2).**
+- Option. New `PhysicsOptions.nuclear_control` values (diagnostic-only, default `none` unchanged):
+  `secondary_proton_nuclear` (fragment-born protons undergo nuclear interactions with the 0041 primary-proton model
+  and tables; d and t stay EM-only) and `secondary_proton_tau` (transport identical to `none`; every fragment proton
+  accumulates τ = ∫ Σ_i n_i σ_R,p,i^(0041)(E) dl with κ = 1, and a diagnostic tally scores its fluence at each plane
+  with weight exp(−τ)). Both are added to `CONTROLS`/`CONTROL_RULES` in `nuclear_controls.py`. The capability
+  contract refuses both on warp, unlike the existing five (warp-cpu accepts those since the CAP-B1 flip): add an
+  explicit warp refusal with a test.
+- Energy guard (fail-closed choice). Above 250 MeV a fragment proton has no nuclear interaction and no τ increment
+  under either value (0041 is validated ≤ 250 MeV). It is counted in the existing `secondary_proton_above_250`. Its
+  track length above 250 MeV is reported, so the expectation and the on arm use the same guard. Extending 0041 above
+  250 MeV is out of scope.
+- Source change. The A-7 source-transition link is required. PY-REF bitwise: nuclear-off digests unchanged, every
+  existing digest (default `none` and the five existing controls) bitwise on the host pin and the snapshot A/B. No
+  model change of the default.
+- D5a (CI/LV, minutes). Proton pencil beams of 100/200/300 MeV into water, 20 000 protons each (seeds d = 5,
+  j = 0..2), option `secondary_proton_nuclear`. The non-interacted fraction at 5 depths must agree with exp(−τ)
+  within 3 SE. At 300 MeV the guard applies above 250 MeV. Failure is a DEFECT STOP.
+- D5b cases. The main configurations He 220, C 400, O 400 MeV/u in water, the campaign geometry, N = 500 per arm,
+  B = 10 batches of 50. Arms: `secondary_proton_tau` (the off arm with expectation tally) and
+  `secondary_proton_nuclear` (on). Common seed per case: 30092500 + 10·case (He 1, C 2, O 3).
+- Observables per BUILD-Z plane (0.25/0.5/0.75/0.95 R80_T): (A) the on-arm fluence of Z = 1 protons that have not
+  nuclear-interacted vs the off-arm exp(−τ)-weighted fluence; (B) the on/off total Z = 1 fluence ratio; (C) the
+  distal dose ratio (R80 + 1…10 cm, 1 cm bins, summed).
+- Agreement rule. (A) within k = 3 combined batch SE at every plane; otherwise D5 is INVALID and H5 is
+  NOT_EVALUABLE (implementation finding).
+- Trigger H5 (per ion). The expected reduction 1 − ⟨exp(−τ)⟩ (off arm, low variance) is resolved, i.e. > 3 of its
+  own batch SE, at ≥ 2 planes, AND (A) agrees.
+- Host time. Python rates are derived from the B1 PERF record (A-9: warp 123.3 / 73.1 / 54.7 hist/s at ratios
+  54.5 / 56.6 / 56.4): ≈ 2.26 / 1.29 / 0.97 hist/s. Per arm ≈ 220 s (He), 390 s (C), 515 s (O); the on arm is
+  assumed ≤ 1.2 x. Total ≈ 2 × 1125 s × 1.1 ≈ 0.7 h ≤ 1 h. Timeout per job 1200 s.
+- Run order: He off, He on, C off, C on, O off, O on. One job at a time via run_host_validation at one clean
+  reviewed SHA with CI green. Exceeding 1 h cumulative stops further D5b jobs: H5 is NOT_EVALUABLE for the remaining
+  ions.
+- Predicted direction (H5): deep-plane Z = 1 and distal dose DOWN, modestly (bounded by M); opposite in sign to H2.
+  Not a clinical claim.
+
+(5) **Records and scripts.**
+- Script: `validation/scripts/nuclear/v3009_b2.py`, with subcommands `transcribe-check`, `d1`, `d2`, `d3`, `d4`,
+  `d5a`, `d5b-collect`, `triggers`.
+- Records: `validation/results/nuclear/v3-009/b2/` (`d1.json` … `d5.json`, `triggers.json`), schema
+  `ionmc-v3009-b2-diag-1`. Every record carries: code_sha, src_ionmc_tree, scripts_tree, table_id,
+  `data_acquisitions` [{acquisition_id, sha256, role, data_origin, transcription_sha256}], seed_family `b2diag` and
+  seeds, nodes, computed values, the rule text sha256 of this amendment, and the outcome per (hypothesis,
+  projectile). No field is named `source`.
+- Scripts are developed and unit-tested on synthetic inputs first. Codex reviews A-11 BEFORE any D-script runs
+  against evaluation data. Runs are logged (telemetry/test-logs). Commits are records-only and two-step (evidence,
+  then Status/ledger). Not a clinical claim.
+
+(6) **STOP and outcome rules.**
+- No trigger FIRED for any hypothesis: record `triggers.json` and a Status entry "B2 diagnostics: no trigger fired"
+  (STOP point of the outline). No correction. Operator informed through the Status entry; the orchestrator checks the
+  intervention categories.
+- Any FIRED: draft A-12 containing, per rule (2):
+  - corrections only for the fired (hypothesis, projectile), with form and magnitude from a cited source or
+    `calibration`-role data (e.g. the reserved 16O H-target rows of S4);
+  - fresh blind cases He 200 / C 350 / O 350 depth plus THIN, with seeds, controls and a baseline arm, frozen and
+    reviewed before any sample, the TOPAS seed base and frag9 rows ≥ 35;
+  - Python first, then B1-R.
+- H2 and H5 joint rule:
+  - both FIRED: corrected together in one amendment;
+  - H5 FIRED and H2 NOT_EVALUABLE: the H5 correction is deferred (no one-sided Z = 1 change), operator informed;
+  - H5 FIRED and H2 NOT_FIRED: H5 alone is admissible with its predicted direction recorded;
+  - H2 FIRED alone: the A-12 correction must carry the D5 expected reduction as a recorded report term.
+- DEFECT STOP (sum rules, D3(c), D5a, D5 INVALID): an implementation finding with its own amendment. It is never a
+  trigger. Not a clinical claim.
+
+(7) **Budget and sequence.**
+
+| Step | CI | Local logged | Host | TOPAS |
+|---|---|---|---|---|
+| F0 acquisitions + transcription (2 readers) | 0 | 0 | 0 | 0 |
+| D1-D4 scripts + tests | +≤ 1 min | ≤ 0.5 h | 0 | 0 |
+| D5 option + PY-REF + D5a | +≤ 2 min | ≤ 0.5 h | 0 | 0 |
+| D5b (6 jobs) | 0 | 0 | ≤ 1 h | 0 |
+
+Sequence:
+1. F0 acquisitions: DONE on 2026-12-19 before this commit and before any model value was computed (S1 role appended; S2, S3, S4, S5 acquired; the mis-fetched S5 copy re-classified). Materialised into the ignored task cache.
+2. A-11 commit, then Codex review.
+3. Transcriptions plus second read (records-only commit).
+4. D1-D4 scripts and synthetic tests.
+5. Logged D1-D4 runs, then a records commit.
+6. D5 option (src change, A-7 transition link, PY-REF bitwise, D5a), then review.
+7. D5b host runs.
+8. Records.
+9. `triggers.json`.
+10. Status entry.
+Not a clinical claim.
+
+(8) **Citation hygiene (limitation 20; records-only).** The Toppi et al. PRC 93 (2016) 064601 figure stays FROM
+MEMORY. It is a gold-target forward-angle measurement, is used for no calibration, grading or trigger, and is not
+acquired. A replacement citation for 12C alpha production on light targets is S1 (C, H, O at 95 MeV/u). It may be
+cited only as "measured; see D1 record", never as a value in 0047 text. Not a clinical claim.
+
+(9) **Orchestrator decisions on the planner's open questions (recorded here; part of the freeze).**
+- Q1 Horst 2019 σ_mc: the σ_mc rows inside the calibration-role EXFOR entries O2441/O2435 are never used. The
+  primary paper was acquired as an independent copy (S5, acquisition 0dcd762c) in role `evaluation`; D4-He is
+  evaluable from its σ_mc rows alone, with the same-experiment lineage flag carried into the D4 record.
+- Q2 16O R4 split: C-target rows (all 16O energies) are evaluation data for D3/D4; H-target rows (CH2 − C) are
+  reserved as calibration candidates for a later amendment and no model value is computed at them in B2. The
+  alternative energy split is rejected because it would leave the uncalibrated-O question to a single energy.
+- Q3 H5 trigger: significance-based as drafted in (4) (expected reduction 1 − ⟨exp(−τ)⟩ > 3 of its own batch SE at
+  ≥ 2 planes, with the D5 agreement check (A) passing). Recorded honestly: at the D5b statistics (N = 500 per arm)
+  this is a materiality criterion at campaign-scale statistics, not a physics threshold; it sets no magnitude (the
+  correction, if any, is the 0041 model itself, rule (1)). §B.4 holds no number for a materiality threshold and
+  none is invented.
+- Q4 Thick-target sources (Haettner 2013, Rovituso 2017): not acquired in F0; they stay unseen as candidate held-out
+  sets for transport-level rows of A-12+.
+- Q5 D5 energy guard: no nuclear interaction and no τ increment above 250 MeV under either option; the proton is
+  counted in `secondary_proton_above_250` and its track length above 250 MeV is reported. The 0041 model is not
+  extended.
+- Toppi 2016 (item (8)): records-only; no acquisition.
+Not a clinical claim.
+
 **PERF measurement protocol (fixed now).** One host job per (backend, case) through `run_host_validation`, logged
 (telemetry), at the same clean SHA, `cpu_workers = 1`, thread limits 1. The Warp thread count is recorded; more
 than one thread FAILS the run. Each job loads tables and kernels, then performs one untimed warm-up of 20
@@ -2599,3 +2861,4 @@ Not a clinical claim.
 - **[2026-12-16, A-9]** PAR-STAT attempt 1 FAIL/STOP (non-discriminating power control) recorded at ab5f07d4; PAR-STAT-B row 19/20 defined prospectively (Python N = 12 000, warp N = 30 000); no PAR-STAT-B run yet. Not a clinical claim.
 - **[2026-12-16, CAP-B1 flip]** All B1 rows PASS: PY-REF, PAR-FN, PAR-HIST and PERF at 8a9570d1 (evidence commit ab5f07d4); PAR-STAT attempt 1 FAIL/STOP stands, superseded prospectively by A-9 PAR-STAT-B at 36b0d632 (PASS, evidence commit 0fe30eb8145ef931e2ab8ae6c0db0e5273204c54, VAL-20261216-140246-673B5A; cumulative host wall about 4.5 h of the 6 h cap). The flip commit makes `warp-cpu` + float64 + `nuclear=True` public for ion pencil sources with `cpu_workers = 1` (contract rules `nuclear-python-only` for z < 2, `ion-nuclear-warp-cpu-only`, `ion-nuclear-float64-only`, `ion-nuclear-warp-single-process`, `ion-nuclear-warp-pencil-only`; `truncated_hinge_diagnostic` refused on warp-cpu); `run_range` routes to `ionmc.transport.warp_ion_nuclear.run_public_range` (same runner as `run_qualification`, retained); in-memory partials carry `backend_qualification` (qualified, at 0fe30eb8...), `result.json` schema 1.2 unchanged; capability report `nuclear.backends` ["python", "warp-cpu"], `nuclear.backends_by_source`, `nuclear.ion.backends`, `nuclear.ion.backend_qualification`; pre-flip expectations kept in `tests/ionmc/data/cap_b1_history/pre-flip-2026-12-16.json`. Transport code byte-identical to 8a9570d1. Carried forward: the bounded performance calibration (at most 8 h) of A-8 (h); `warp-cuda`, float32, proton nuclear on Warp, beamlets and influence on the Warp ion nuclear path stay refused. Not a clinical claim.
 - **[2026-12-17, A-10 calibration-1 recorded (orchestrator; rule (8); records-only; no src/ionmc change, no script change)]** Matrix J0-J9 complete at ONE measurement tree (`src_ionmc` tree 0124d919c045cddeded6bf9bcb99bdbac8fabb43, scripts tree sha256 3ea5c2e5…; measurement SHA b1d515b3, CI green; every later host job ran at an evidence-only commit that differs from b1d515b3 only under `benchmarks/results/perf-calibration-1/`, verified by `check_prior_trees` before each job and by `summarize`). Signed host records (job: run id, signed wall, host SHA, evidence commit): J0 attempt 2 RUN-20261216T233232Z-b1e1d763 90.2 s at b1d515b3 (958a5064); J1 RUN-20261216T233529Z-b41916f5 867.6 s at 958a5064 (7abb4695); J2 RUN-20261216T235108Z-4aaedf13 494.2 s at 7abb4695 (98dac05c); J3 RUN-20261217T000047Z-2e92359c 559.0 s at 98dac05c (31f7d6dd); J4 RUN-20261217T001115Z-6b2ca810 525.4 s at 31f7d6dd (399719ae); J5 RUN-20261217T002116Z-8f43c95e 503.7 s at 399719ae (a884c762); J6 RUN-20261217T003053Z-34d27dec 1991.7 s at a884c762 (77a43118); J7 RUN-20261217T011643Z-a9d061eb 514.6 s at 77a43118 (ede015bb); J8 RUN-20261217T012636Z-2fbba1ee 22.3 s at ede015bb (5dccebb6); J9 RUN-20261217T013726Z-99b62aa6 8976.2 s at 5dccebb6 (50c13e56); plus the pre-measurement failure J0 attempt 1 RUN-20261216T223030Z-cbb82a13 5.2 s at 49db7809 (clarification 5; bound as `J0-attempt-1.failed.json`, 3c9884e3). Cumulative signed host wall 4.042 h of the 8.0 h ceiling (failed attempt included); the only second attempt is J0 attempt 2 after the pre-measurement failure of J0 attempt 1 (clarification 5), every job J1-J9 succeeded at its first attempt and no measured cell was retried; J9 was admitted by the frozen rule (1.55 h + 1.3 x 2.61 h projected from the J6 CF-D 1e5 rate = 4.94 h <= 7.5 h) and took 2.49 h; `inventory_final` RUN-20261217T013726Z-99b62aa6, `total_runs` 338, digest 0ae19c6b…; no incomplete archived run at any step. Cells: 39 RECORDED (J1 4, J2 3, J3 1, J4 10, J5 3, J6 13, J7 3, J8 1, J9 1); ONE NOT_RUNNABLE, the J0 coverage cell p90 (CF-DL warp-cpu N = 1000 at 2 batches, 2^33; rule (a): `QuantumFloorError`, LS2[beryllium10] quantum 2^-20 above the floor at 500 histories per batch), i.e. the frozen CF-DL floor case of (3); NOT_MEASURED (labelled projections, never a target input): python CF-DL at 1e5 and 1e6 (54 949 s and 549 492 s projected) and python P3 WAT at 1e5 and 1e6 (2983 s and 29 828 s projected). J1 report-only ratios (nuclear off on both sides): C 400 warp-cpu/python 55.2x, p 150 107.5x. Observations recorded as measured (no change): J2 p2 (CF-DL warp-cpu N_max = 8544) host peak 19 923 MiB and J6 p3 (CF-D 1 mm, 1e4) 19 791 MiB exceed the 16 384 MiB cap of rule (4)(d) (validate's accumulator projection accepted them; the measured `ru_maxrss` did not); the J2 p2 `host_peak_mib` target is therefore the cap with the flag "cap binding"; J6 p3 feeds no target. The client-side MCP idle timeout (1800 s) fired during J6 and J9 while the host jobs were still running; the jobs were left alone and their signed records collected afterwards (the signed durations are authoritative; no re-launch). Files (this commit): `summary.json` (schema `ionmc-perf-calib-1` summary; `cumulative_host_h` 4.0417, `host_runs_total_final` 339), `proposed-targets.json` (schema `ionmc-perf-proposal-1`, `anchored` true, `complete` false: "3 workloads x 8 metrics not all measurable (GPU nuclear deferred; proton nuclear on Warp pending V3-005B)") and `validation/plans/performance-targets-proposal-v1.md`, status "PROPOSED — unratified; not a release plan", by the pure rule (5) over the seven defining cells: CF-DL warp-cpu at N_max 8544: 42 hist/s (max-voxel rel. SE 0.057), wall 220 s, cold start 90 s, compilation 6.6 s, host 22 s, host peak 16 384 MiB (cap binding); CF-D warp-cpu 1e6 (dose-only subset, labelled): 78 hist/s (rel. SE 0.0072), wall 14 000 s, host peak 8700 MiB; CF-DL python 1000: 1.2 hist/s (rel. SE 0.17), wall/cold/host 830 s, peak 8000 MiB; P3 warp-cpu WAT 1e6 (EM-only): 3300 hist/s (rel. SE 0.0062), wall 310 s, cold 18 s, compilation 4.3 s, host 5.6 s, peak 4200 MiB; P3 python WAT 1e4 (full physics): 23 hist/s (rel. SE 0.069), wall 450 s, cold 49 s, host 450 s, peak 3900 MiB; INF warp-cpu J = 100 (EM-only, influence only): 6600 hist/s (3 timed repeats, CV 0.3 %), wall 160 s, cold 13 s, compilation 4.2 s, host 9.6 s, peak 3000 MiB; INF python J = 1 (full physics): 47 hist/s, wall 23 s, host 23 s, peak 660 MiB; every `gpu_kernel_seconds` / `gpu_peak_mib` null ("no runnable GPU path … operator disposition B"); V3-007 PERF-1/PERF-2 cited as the only GPU evidence for influence. Two labelling artefacts of the frozen scripts, recorded here and NOT corrected in this step (a script edit would change the scripts tree every record is bound to; both are fixed, if at all, by a later versioned change outside the campaign): (i) the proposal's `measurement_sha` is null and its `code_shas` (rendered as "Measurement SHA:" in the markdown) list the seven evidence-only commit SHAs at which the target-feeding records' host jobs ran, not the measurement SHA b1d515b3; the measurement identity is the shared `src_ionmc_tree` 0124d919… and scripts tree 3ea5c2e5… of every record (the single-tree check the proposer and `summarize` enforce); (ii) the deferred minor finding of REVIEW-27163e59 (J1 evidence review): the J0 record's top-level `validate_only` is false because it mirrors the `--validate-only` CLI mode of `run` (the sandbox self-check), not the validate-only nature of the J0 cells, which the per-cell labels ("validate-only; no seed drawn") and `j0_derived` carry; metadata only, read by no rule. Rule (8) applied: no `validation/release-plan.json` is created, `experiment/v3/performance.json` is not edited, the targets stay unratified until frozen in the reviewed release plan (V3-012); dated notes on ledger rows V1-MUST-034 and V2-PERF (both stay "planned"); no intervention category applies, the operator is informed by this entry. The host-run outputs under `benchmarks/generated/` and `validation/generated/` were not committed (data-retention rule). Not a clinical claim.
+- **[2026-12-19, A-11]** Phase-B2 diagnostics pre-registration F0-F2 frozen (amendment A-11, inserted after A-10 clarification 5; records-only, no src/ionmc change). Held-out literature sources acquired in role `evaluation` on 2026-12-19 BEFORE any model value was computed against them: Dudouet 2013 (role appended, use_id ab79f21c), Dudouet 2014 (72125762), Zeitlin 2007 (3ef298d7), Zeitlin 2011 (3edcf450, expected sha256 matched), Horst 2019 primary copy (0dcd762c); one mis-fetched copy (97def92d, Norbury 2020 review) re-classified `exploratory` and unused; two citation-field artefacts recorded in the S4/S5 rows. R4 splits frozen (16O C-target rows evaluate, H-target rows reserved), D1-D5 bound to code with the trigger form of section (g), seed family `b2diag`, D5 ≤ 1 h host; no row, tolerance, verdict, case or seed changes; corrections and fresh blind cases deferred to A-12+. Not a clinical claim.
