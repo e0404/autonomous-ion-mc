@@ -1,0 +1,1344 @@
+"""V3-009 Phase-B2 diagnostics D1-D4 and the trigger summary (plan amendment A-11, items (3), (5), (6)).
+
+Subcommands (each ``--out validation/results/nuclear/v3-009/b2``; schema ``ionmc-v3009-b2-diag-1``):
+
+- ``d1``: H1 (event generator and table): exact table expectation, sum rules (DEFECT STOP),
+  continuity, MC check (20 000 events at 9 nodes), the report-only alpha/p values of 12C (S1, not
+  like-for-like: no T_mid cut is possible on the energy-integrated data) and the report-only S4
+  Table XI candidate categories of 16O.  D1 is NOT_EVALUABLE for every projectile (A-11 (3)).
+- ``d2``: H2 (local booking; fast Z = 1 and theta_rms,win), report-only for 12C; NOT_EVALUABLE for
+  every projectile (A-11 (3), review correction 2).
+- ``d3b`` / ``d3c`` / ``d3``: H3 model sigma(Z_F) against S3 (large acceptance) and S4 Table VII;
+  the D3(c) calibration self-check (DEFECT STOP).  All write ``d3.json`` (sections merged).
+- ``d4``: H4 sigma_R / sigma_eff / sigma_mc / sigma_cc interval / Delta Z = 0 share against S3 and
+  S4 Table III sigma_cc; ordering check sigma_R >= sigma_mc >= sigma_cc at every table node.
+- ``triggers``: per (hypothesis, projectile) outcome and the hypothesis status of item (6)
+  (NOT_EVALUABLE for every projectile -> UNDETERMINED, never "not fired").
+
+D3(a) (the blind transcription audit) is not a script.  The table is loaded by
+``NuclearIonTable.load`` with the campaign-2 id of ``v3009_driver.py`` (imported read-only, its git
+helpers reused).  No ``src/ionmc`` change.  Refuses to run on a dirty tree (exit 2).  Not a clinical
+claim.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import importlib.util
+import json
+import math
+import os
+import sys
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+if __name__ == "__main__":  # the data cache lives under the worktree, as for the driver
+    _root = Path(__file__).resolve().parents[3]
+    os.environ["IONMC_CACHE_DIR"] = str(_root / ".ionmc-cache" / "ionmc-data")
+    os.environ["IONMC_REQUIRE_DATA"] = "1"
+
+import numpy as np  # noqa: E402
+
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+SELF_REL = "validation/scripts/nuclear/v3009_b2.py"
+DRIVER_REL = "validation/scripts/nuclear/v3009_driver.py"
+PLAN_REL = "validation/plans/v3-009-acceptance.md"
+B2_REL = "validation/results/nuclear/v3-009/b2"
+DATA_REL = B2_REL + "/data"
+SCHEMA = "ionmc-v3009-b2-diag-1"
+FOOTER = "Not a clinical claim."
+RULE_HEADER = "**[2026-12-19, A-11:"
+RULE_LAST_ITEM = "(9) **"
+
+
+def load_driver() -> Any:
+    """``v3009_driver.py`` imported READ-ONLY by path (never edited, never copied)."""
+    if "v3009_driver" in sys.modules:
+        return sys.modules["v3009_driver"]
+    spec = importlib.util.spec_from_file_location("v3009_driver", HERE / "v3009_driver.py")
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["v3009_driver"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+D = load_driver()
+TABLE_ID: str = D.EVIDENCE_TABLE_ID
+
+# --- frozen A-11 numbers ------------------------------------------------------------------------
+SEED_FAMILY = "b2diag"
+SEED_BASE = 30092000
+N_EVENTS = 20_000  # D1(d) / D2(ii) events per node
+MC_K_SE = 4.0
+SELF_CHECK_TOL = 1e-9
+ORDER_TOL = 1e-9  # relative tolerance of the ordering check (rounding only)
+M_U_MEV = 931.494  # the constant of the A-7(iv) T_mid formula (gen_v3009_topas_bundles.py)
+PROJ: dict[str, tuple[int, int]] = {"He": (2, 4), "C": (6, 12), "O": (8, 16)}
+PROJ_NAME = {"4He": "He", "12C": "C", "16O": "O"}
+TARGETS = ("H", "C", "O")  # water constituents; only these nodes count
+CALIBRATED = {"He": True, "C": True, "O": False}  # frozen P-DATA projectile switch
+# section B.4 numbers (verbatim, plan lines 46-53): (calibrated, uncalibrated)
+BUILD_Z_12 = (0.25, 0.40)
+BUILD_Z_3UP = (0.40, 0.50)
+THIN = (0.35, 0.50)
+LAT_FRAG = 0.30
+ATT = 0.06
+D1_ENERGIES = (150.0, 250.0, 400.0)
+# S1 Table II/IV: tabulated window and per-isotope thresholds [MeV, as printed]
+S1_WINDOW_DEG = (4.0, 39.0)
+S1_THRESH_MEV = {"p": 4.0, "d": 5.2, "t": 6.1, "3He": 14.2, "4He": 16.0}
+SPECIES_ZA = {"n": (0, 1), "p": (1, 1), "d": (1, 2), "t": (1, 3), "3He": (2, 3), "4He": (2, 4)}
+COUNT_ORDER = ("n", "p", "d", "t", "3He", "4He")  # part_counts last axis (n, p, d, t, 3He, alpha)
+# S3 large-acceptance (7.3 deg) category -> leading fragment Z_F (12C; Z_F >= Z_P / 2 = 3)
+S3_LARGE_DEG = 7.3
+S3_CATEGORY_ZF = {"5": 5, "Leading Be (sum)": 4, "Li (estimated)": 3}
+# S4 Table XI category -> the information-only model candidate category (D1-16O, report-only)
+S4_XI_NEAREST = {
+    "one_he_no_z_ge3": "2",
+    "two_he_no_z_ge3": "3 or 2 He coin.",
+    "three_plus_he": "3 He coin.",
+    "leading_z3_no_z_ge4": "3 or 2 He coin.",
+    "leading_z4": "4",
+    "no_z_ge2": "1",
+}
+# S4 16O H-target rows are RESERVED (A-11 R4 split): no model value at 16O + H at an S4 energy
+S4_ENERGIES = (290.0, 400.0, 600.0, 1000.0, 375.0, 578.0, 980.0)
+# acquisitions (A-11 item (2) F0 table): S-id -> (acquisition id, sha256 prefix as frozen)
+ACQUISITIONS = {
+    "S1": ("8d231400cb694a10b4f28c92d8069310", "a35073d4"),
+    "S2": ("721257626467499a8b126edde58de0aa", "53fb966f"),
+    "S3": ("3ef298d77caf421cb66e919249c76053", "043f598f"),
+    "S4": ("3edcf4504c4146c994e4b772d2faff13", "ec18b11e"),
+}
+HYPOTHESES = ("H1", "H2", "H3", "H4", "H5")
+NOT_LFL = "not like-for-like"
+
+
+class DefectStop(RuntimeError):
+    """A-11 item (6) DEFECT STOP (sum rules, D3(c)): an implementation finding, never a trigger."""
+
+
+# --- strict JSON, hashes, git gate -------------------------------------------------------------
+def _finite_or_none(x: Any) -> Any:
+    if isinstance(x, Mapping):
+        return {str(k): _finite_or_none(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [_finite_or_none(v) for v in x]
+    if isinstance(x, np.ndarray):
+        return _finite_or_none(x.tolist())
+    if isinstance(x, np.generic):
+        return _finite_or_none(x.item())
+    if isinstance(x, float) and not math.isfinite(x):
+        return None
+    return x
+
+
+def dumps(obj: Any) -> str:
+    """Strict JSON: indent 2, sorted keys, NaN / inf -> null, one trailing newline."""
+    return json.dumps(_finite_or_none(obj), indent=2, sort_keys=True, allow_nan=False) + "\n"
+
+
+def write_json(path: Path, obj: Any) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(dumps(obj), encoding="utf-8")
+    return path
+
+
+def sha256_bytes(b: bytes) -> str:
+    return hashlib.sha256(b).hexdigest()
+
+
+def rule_text(plan_text: str) -> str:
+    """The A-11 text from its header line to the end of item (9) (the first line ending with
+    ``Not a clinical claim.`` at or after the item (9) line), joined by newlines plus one final
+    newline."""
+    lines = plan_text.splitlines()
+    starts = [i for i, ln in enumerate(lines) if ln.startswith(RULE_HEADER)]
+    if len(starts) != 1:
+        raise SystemExit(f"refused: the A-11 header occurs {len(starts)} times in the plan")
+    a = starts[0]
+    nine = next((i for i in range(a, len(lines)) if lines[i].startswith(RULE_LAST_ITEM)), None)
+    if nine is None:
+        raise SystemExit("refused: A-11 item (9) not found")
+    end = next((i for i in range(nine, len(lines)) if lines[i].rstrip().endswith(FOOTER)), None)
+    if end is None:
+        raise SystemExit("refused: the end of A-11 item (9) not found")
+    return "\n".join(lines[a : end + 1]) + "\n"
+
+
+def rule_text_sha256(plan_path: Path | None = None) -> str:
+    p = plan_path or ROOT / PLAN_REL
+    return sha256_bytes(rule_text(p.read_text(encoding="utf-8")).encode("utf-8"))
+
+
+def scripts_tree_sha256() -> str:
+    """sha256 over the bytes of this script and the driver, concatenated in sorted path order."""
+    h = hashlib.sha256()
+    for rel in sorted((SELF_REL, DRIVER_REL)):
+        h.update((ROOT / rel).read_bytes())
+    return h.hexdigest()
+
+
+def git_status_lines() -> list[str]:
+    return list(D._git_status(True))
+
+
+def require_clean_tree() -> None:
+    """Exit 2 on a dirty tree (``git status --porcelain`` non-empty), like ``v3009_b1.py``."""
+    lines = git_status_lines()
+    if lines:
+        print("refused: the working tree is dirty (git status --porcelain non-empty):",
+              *lines[:20], sep="\n  ", file=sys.stderr)  # fmt: skip
+        raise SystemExit(2)
+
+
+def code_identity() -> dict[str, str]:
+    sha = D.git_state()[0]
+    return {"code_sha": sha, "src_ionmc_tree": D._git_blob(sha, "src/ionmc")}
+
+
+# --- transcriptions ----------------------------------------------------------------------------
+def load_transcription(sid: str, data_dir: Path) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The reader-A record of ``sid`` and its ``data_acquisitions`` entry (role evaluation)."""
+    path = data_dir / f"{sid}.json"
+    raw = path.read_bytes()
+    doc = json.loads(raw)
+    acq_id, prefix = ACQUISITIONS[sid]
+    sha = str(doc.get("acquisition_sha256", ""))
+    if not sha.startswith(prefix):
+        raise SystemExit(f"refused: {sid} acquisition_sha256 {sha[:12]} != frozen {prefix}")
+    try:
+        rel = str(path.resolve().relative_to(ROOT))
+    except ValueError:
+        rel = str(path)
+    acq = {"acquisition_id": acq_id, "sha256": sha, "role": "evaluation", "data_origin": sid,
+           "file": rel, "transcription_sha256": sha256_bytes(raw)}  # fmt: skip
+    return doc, acq
+
+
+def rows_of(doc: Mapping[str, Any], table: str) -> list[dict[str, Any]]:
+    (t,) = [t for t in doc["tables"] if t["table"] == table]
+    return [dict(r) for r in t["rows"]]
+
+
+def u_rel(row: Mapping[str, Any]) -> float:
+    """Quoted total 1 sigma relative uncertainty (stat and syst in quadrature if separate)."""
+    x = float(row["value"])
+    if "unc_stat" in row and "unc_syst" in row:
+        return math.hypot(float(row["unc_stat"]), float(row["unc_syst"])) / abs(x)
+    return float(row["unc"]) / abs(x)
+
+
+def energy_candidates(row: Mapping[str, Any]) -> list[tuple[str, float]]:
+    """A-11 energy rule: the target-centre E/A where the paper gives it; otherwise extraction and
+    (if the paper states an upstream loss) extraction minus that loss."""
+    tc = row.get("energy_target_centre_mev_u")
+    if tc is not None:
+        return [("target_centre", float(tc))]
+    e = float(row["energy_mev_u"])
+    out = [("extraction", e)]
+    loss = row.get("upstream_loss_mev_u")
+    if loss is not None:
+        out.append(("extraction_minus_upstream_loss", e - float(loss)))
+    return out
+
+
+# --- deviation rule, outcomes ------------------------------------------------------------------
+def allowance(kind: str, proj: str) -> float:
+    """Section B.4 allowance; the calibrated set for 4He and 12C, the uncalibrated for 16O."""
+    j = 0 if CALIBRATED[proj] else 1
+    if kind == "build_z_12":
+        return BUILD_Z_12[j]
+    if kind == "build_z_3up":
+        return BUILD_Z_3UP[j]
+    if kind == "thin":
+        return THIN[j]
+    if kind == "lat_frag":
+        return LAT_FRAG
+    if kind == "att":
+        return ATT
+    raise ValueError(kind)
+
+
+def deviation(m: float | tuple[float, float], x: float, u: float, a: float,
+              one_sided_below: bool = False) -> dict[str, Any]:  # fmt: skip
+    """d = |m/x - 1| against u_rel + a (linear sum).  An interval model ``(lo, hi)`` uses the
+    distance of the data value from the interval (d = 0 inside).  ``one_sided_below``: only a
+    model below the data can deviate."""
+    if isinstance(m, tuple):
+        lo, hi = m
+        nearest = min(max(x, lo), hi)
+        d = abs(nearest / x - 1.0)
+        below = hi < x
+        mval: Any = [lo, hi]
+    else:
+        d = abs(m / x - 1.0)
+        below = m < x
+        mval = m
+    thr = u + a
+    dev = d > thr and (below or not one_sided_below)
+    return {"m": mval, "x": x, "u_rel": u, "a": a, "d": d, "threshold": thr, "deviates": dev,
+            "one_sided_below": one_sided_below}  # fmt: skip
+
+
+def min_deviation(cands: Sequence[tuple[str, float, Any]], x: float, u: float, a: float,
+                  one_sided_below: bool = False) -> dict[str, Any]:  # fmt: skip
+    """Energy rule: the candidate (label, E/A, model) with the smallest |deviation| triggers;
+    all candidates are recorded."""
+    devs = [dict(deviation(m, x, u, a, one_sided_below), energy_label=lab, energy_mev_u=e)
+            for lab, e, m in cands]  # fmt: skip
+    best = min(range(len(devs)), key=lambda i: devs[i]["d"])
+    return {"chosen": devs[best], "candidates": devs, "deviates": devs[best]["deviates"]}
+
+
+def outcome(nodes: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
+    """FIRED if >= 2 evaluable nodes deviate; NOT_FIRED if >= 2 evaluable and < 2 deviate;
+    NOT_EVALUABLE if < 2 nodes are evaluable."""
+    ev = [n for n in nodes if n.get("evaluable")]
+    ndev = sum(1 for n in ev if n.get("deviates"))
+    res = "NOT_EVALUABLE" if len(ev) < 2 else ("FIRED" if ndev >= 2 else "NOT_FIRED")
+    return {"outcome": res, "n_evaluable": len(ev), "n_deviating": ndev,
+            "deviations": [{k: n.get(k) for k in ("node", "d", "threshold", "deviates")}
+                           for n in ev]}  # fmt: skip
+
+
+def t_mid_mev_per_u(e0: float) -> float:
+    """A-7(iv): ``T_mid = m_u (sqrt((1 + gamma0) / 2) - 1)``, gamma0 = 1 + E0 / m_u."""
+    g0 = 1.0 + e0 / M_U_MEV
+    return M_U_MEV * (math.sqrt((1.0 + g0) / 2.0) - 1.0)
+
+
+def seed(d: int, j: int) -> int:
+    if not (1 <= d <= 5 and 0 <= j <= 99):
+        raise ValueError("b2diag seed: d in 1..5, j in 0..99")
+    return SEED_BASE + 100 * d + j
+
+
+# --- table access ------------------------------------------------------------------------------
+def load_table(table_id: str) -> Any:
+    from ionmc.nuclear.ion_tables import NuclearIonTable
+
+    return NuclearIonTable.load(table_id)
+
+
+def _pt(table: Any, proj: str, el: str) -> tuple[int, int]:
+    zp, ap = PROJ[proj]
+    return int(table.projectiles.index((zp, ap))), int(table.elements.index(el))
+
+
+def node_coefs(table: Any, e: float) -> list[tuple[int, float]]:
+    """Bracketing grid nodes and their linear-in-ln(E/A) coefficients (the table's own rule)."""
+    i, w = table._node(float(e))
+    return [(g, c) for g, c in ((i, 1.0 - w), (i + 1, w)) if c > 0.0]
+
+
+def lerp(table: Any, name: str, proj: str, el: str, e: float) -> float:
+    p, t = _pt(table, proj, el)
+    a = table.arrays[name][p, t]
+    return float(sum(c * a[g] for g, c in node_coefs(table, e)))
+
+
+def chan_sigma(table: Any, proj: str, el: str, e: float) -> np.ndarray:
+    """Effective channel sigma [mb] at E/A: (1 - w) sigma_c,k + w sigma_c,k+1 (= sigma_rate times
+    the rate-weighted two-node mixture probability of ``sample_event_channel``)."""
+    p, t = _pt(table, proj, el)
+    a = table.arrays["chan_sigma_mb"][p, t]
+    return np.asarray(sum(c * a[g] for g, c in node_coefs(table, e)), dtype=np.float64)
+
+
+def _reserved(proj: str, el: str, e: float) -> bool:
+    return proj == "O" and el == "H" and any(abs(e - x) < 1e-9 for x in S4_ENERGIES)
+
+
+# --- D1 ----------------------------------------------------------------------------------------
+def candidate_iter(table: Any, proj: str, el: str, e: float
+                   ) -> Iterable[tuple[float, tuple[int, int], tuple[int, ...]]]:  # fmt: skip
+    """(sigma [mb], (Z_F, A_F), counts) per weighted candidate (c, j) at E/A (two-node mixture)."""
+    p, t = _pt(table, proj, el)
+    za = table.arrays["chan_za"][p]
+    for g, cg in node_coefs(table, e):
+        sig = table.arrays["chan_sigma_mb"][p, t, g]
+        w = table.arrays["part_w"][p, t, g]
+        cnt = table.arrays["part_counts"][p, t, g]
+        for c in np.nonzero(sig > 0.0)[0]:
+            for j in np.nonzero(w[c] > 0.0)[0]:
+                yield (cg * float(sig[c]) * float(w[c, j]), (int(za[c, 0]), int(za[c, 1])),
+                       tuple(int(x) for x in cnt[c, j]))  # fmt: skip
+
+
+def sum_rules(table: Any, proj: str, el: str, e: float) -> dict[str, Any]:
+    """D1(b) on every candidate with weight > 0 of the bracketing nodes: Z and A conservation
+    (``check_conservation``), counts >= 0, partition weights of a live channel summing to 1."""
+    from ionmc.nuclear.ion_partition import check_conservation
+
+    zp, ap = PROJ[proj]
+    p, t = _pt(table, proj, el)
+    za = table.arrays["chan_za"][p]
+    n = 0
+    for g, _ in node_coefs(table, e):
+        sig = table.arrays["chan_sigma_mb"][p, t, g]
+        w = table.arrays["part_w"][p, t, g]
+        cnt = table.arrays["part_counts"][p, t, g]
+        for c in np.nonzero(sig > 0.0)[0]:
+            if abs(float(w[c].sum()) - 1.0) > 1e-12:
+                raise DefectStop(f"D1(b) {proj}+{el} node {g} channel {c}: weights sum "
+                                 f"{float(w[c].sum())!r} != 1")  # fmt: skip
+            for j in np.nonzero(w[c] > 0.0)[0]:
+                cc = tuple(int(x) for x in cnt[c, j])
+                if min(cc) < 0:
+                    raise DefectStop(f"D1(b) {proj}+{el} node {g} channel {c}: negative count")
+                try:
+                    check_conservation(zp, ap, int(za[c, 0]), int(za[c, 1]), cc)  # type: ignore[arg-type]
+                except AssertionError as exc:
+                    raise DefectStop(f"D1(b) {proj}+{el} node {g}: {exc}") from None
+                n += 1
+    return {"candidates_checked": n, "violations": 0}
+
+
+def _species_of(za: tuple[int, int]) -> str | None:
+    for s, v in SPECIES_ZA.items():
+        if v == za:
+            return s
+    return None
+
+
+def exact_expectation(table: Any, proj: str, el: str, e: float) -> dict[str, Any]:
+    """D1(a): P_c over the retained channels (two-node mixture off grid) and the multiplicities
+    m_s = sum_c P_c [sum_j w_cj counts_cjs + 1{(Z_F, A_F) is s}], plus the branch shares."""
+    rate = lerp(table, "sigma_eff_mb", proj, el, e)
+    mult = dict.fromkeys(COUNT_ORDER, 0.0)
+    s00 = 0.0
+    if rate <= 0.0:
+        raise DefectStop(f"D1(a) {proj}+{el}@{e:g}: zero interaction rate at a D1 node")
+    for s, za, cc in candidate_iter(table, proj, el, e):
+        pr = s / rate
+        for k, sp in enumerate(COUNT_ORDER):
+            mult[sp] += pr * cc[k]
+        fs = _species_of(za)
+        if fs is not None:
+            mult[fs] += pr
+        if za == (0, 0):
+            s00 += s
+    return {"sigma_rate_mb": rate, "sigma_r_mb": lerp(table, "sigma_r_mb", proj, el, e),
+            "multiplicity": mult, "alpha_over_p": mult["4He"] / mult["p"] if mult["p"] else None,
+            "branch_shares": {"(0,0)": s00 / rate, "fragment channels": 1.0 - s00 / rate}}  # fmt: skip
+
+
+def branch_split(table: Any, proj: str, el: str, e: float, ame: Any | None) -> dict[str, Any]:
+    """D1(a) report-only: sigma-weighted mean abraded / ablated / decay nucleons of the fragment
+    channels.  Decay pieces from ``decay_to_bound`` of the pre-decay fragment (``chan_origin``),
+    n_abr recovered as the unique ``partition`` argument reproducing the remaining counts (eq.(23)
+    branch candidates); needs the AME (None: not computed)."""
+    if ame is None:
+        return {"computed": False, "reason": "no AME mapping supplied (synthetic run)"}
+    from ionmc.nuclear.ion_partition import decay_to_bound, light_isotope_order, partition
+
+    zp, ap = PROJ[proj]
+    p, _ = _pt(table, proj, el)
+    order = light_isotope_order(ame)
+    origin = table.arrays["chan_origin"][p]
+    za_all = table.arrays["chan_za"][p]
+    lookup = {(int(za_all[c, 0]), int(za_all[c, 1])): c for c in range(za_all.shape[0])}
+    tot = abr = abl = dec = unresolved = 0.0
+    for s, za, cc in candidate_iter(table, proj, el, e):
+        if za == (0, 0):
+            continue
+        c = lookup[za]
+        zo, ao = int(origin[c, 0]), int(origin[c, 1])
+        extra = (0,) * 6
+        if (zo, ao) != za:
+            zf, af, extra = decay_to_bound(zo, ao, ame)
+        base = tuple(x - y for x, y in zip(cc, extra, strict=True))
+        hits = [k for k in range(ap - ao + 1) if min(base) >= 0
+                and tuple(partition(zp, ap, zo, ao, k, order)) == base]  # fmt: skip
+        tot += s
+        if len(hits) != 1:
+            unresolved += s
+            continue
+        abr += s * hits[0]
+        abl += s * (ap - ao - hits[0])
+        dec += s * (ao - za[1])
+    if tot <= 0.0:
+        return {"computed": True, "fragment_sigma_mb": 0.0}
+    res = tot - unresolved
+    return {"computed": True, "fragment_sigma_mb": tot, "unresolved_share": unresolved / tot,
+            "mean_abraded_nucleons": abr / res if res else None,
+            "mean_ablated_nucleons": abl / res if res else None,
+            "mean_decay_nucleons": dec / res if res else None, "report_only": True}  # fmt: skip
+
+
+def continuity(table: Any, proj: str, e: float) -> dict[str, Any]:
+    """D1(c) report-only: multiplicities across the table targets ordered by r_T and the jump at
+    the r_P = r_T crossing."""
+    from ionmc.nuclear.ion_partition import hard_radius_fm
+
+    zp, ap = PROJ[proj]
+    r_p = hard_radius_fm(zp, ap, is_target=False)
+    rows = []
+    for el_rec in table.info["elements"]:
+        el = str(el_rec["symbol"])
+        if _reserved(proj, el, e):
+            continue
+        r_t = hard_radius_fm(int(el_rec["z"]), int(el_rec["a"]), is_target=True)
+        rows.append({"target": el, "r_t_fm": r_t,
+                     "multiplicity": exact_expectation(table, proj, el, e)["multiplicity"]})  # fmt: skip
+    rows.sort(key=lambda r: r["r_t_fm"])
+    jump = None
+    for a, b in zip(rows, rows[1:], strict=False):
+        if (a["r_t_fm"] - r_p) * (b["r_t_fm"] - r_p) <= 0.0:
+            jump = {"between": [a["target"], b["target"]],
+                    "delta": {s: b["multiplicity"][s] - a["multiplicity"][s] for s in COUNT_ORDER}}
+            break
+    return {"r_p_fm": r_p, "targets": rows, "jump_at_rp_eq_rt": jump, "report_only": True}
+
+
+def candidate_categories(table: Any, proj: str, el: str, e: float) -> dict[str, float]:
+    """D1-16O report-only: sigma [mb] of predicates on the full charged product multiset of each
+    candidate (c, j), before weighting."""
+    out = dict.fromkeys(S4_XI_NEAREST, 0.0)
+    for s, za, cc in candidate_iter(table, proj, el, e):
+        zs = ([za[0]] if za != (0, 0) and za[0] > 0 else []) + [1] * (cc[1] + cc[2] + cc[3]) \
+            + [2] * (cc[4] + cc[5])  # fmt: skip
+        n2 = zs.count(2)
+        zmax = max(zs, default=0)
+        if n2 == 1 and zmax < 3:
+            out["one_he_no_z_ge3"] += s
+        if n2 == 2 and zmax < 3:
+            out["two_he_no_z_ge3"] += s
+        if n2 >= 3:
+            out["three_plus_he"] += s
+        if zmax == 3:
+            out["leading_z3_no_z_ge4"] += s
+        if zmax == 4:
+            out["leading_z4"] += s
+        if zmax < 2:
+            out["no_z_ge2"] += s
+    return out
+
+
+def sample_events(table: Any, target: Any, kin: Any, proj: str, el: str, e: float, n: int,
+                  sd: int) -> list[Any]:  # fmt: skip
+    """``sample_ion_event`` n times along +z with a Philox stream of seed ``sd``."""
+    from ionmc.nuclear.ion_events import sample_ion_event
+
+    zp, ap = PROJ[proj]
+    rng = np.random.Generator(np.random.Philox(sd))
+
+    def uni(_a: int, _s: int) -> float:
+        return 1.0 - float(rng.random())
+
+    return [sample_ion_event(table, zp, ap, el, target, e * ap, (0.0, 0.0, 1.0), uni, kin)
+            for _ in range(n)]  # fmt: skip
+
+
+def _theta_deg(prod: Any) -> float:
+    return math.degrees(math.acos(max(-1.0, min(1.0, float(prod.direction[2])))))
+
+
+def mc_check(events: Sequence[Any], exact: Mapping[str, Any]) -> dict[str, Any]:
+    """D1(d): per-species sampled multiplicity against the exact expectation within 4 SE."""
+    n = len(events)
+    res: dict[str, Any] = {"n_events": n,
+                           "partition_failures": sum(1 for ev in events if ev.status != "ok")}  # fmt: skip
+    ok = True
+    for sp in COUNT_ORDER:
+        za = SPECIES_ZA[sp]
+        x = np.array([sum(1 for q in ev.products if (q.z, q.a) == za) for ev in events], float)
+        mean = float(x.mean()) if n else float("nan")
+        se = float(x.std(ddof=1) / math.sqrt(n)) if n > 1 else float("nan")
+        diff = mean - float(exact["multiplicity"][sp])
+        good = abs(diff) <= (MC_K_SE * se if se > 0.0 else 1e-12)
+        ok &= bool(good)
+        res[sp] = {"mean": mean, "se": se, "exact": exact["multiplicity"][sp], "pass": bool(good)}
+    res["pass"] = ok
+    return res
+
+
+def windowed_sigma(events: Sequence[Any], rate: float, species: Sequence[str],
+                   t_mid: float | None, window: tuple[float, float] = S1_WINDOW_DEG
+                   ) -> dict[str, Any]:  # fmt: skip
+    """Model sigma [mb] of the named species inside the angular window, above the per-isotope
+    detector thresholds (total KE, MeV) and, if ``t_mid`` is given, with KE/u > T_mid."""
+    n = len(events)
+    cnt = 0
+    for ev in events:
+        for q in ev.products:
+            sp = _species_of((q.z, q.a))
+            if sp is None or sp not in species:
+                continue
+            if not window[0] <= _theta_deg(q) <= window[1]:
+                continue
+            if q.t_lab_mev < S1_THRESH_MEV[sp]:
+                continue
+            if t_mid is not None and q.t_lab_mev / q.a <= t_mid:
+                continue
+            cnt += 1
+    return {"sigma_mb": rate * cnt / n if n else None, "count": cnt,
+            "se_mb": rate * math.sqrt(cnt) / n if n else None}  # fmt: skip
+
+
+def data_window_sigma(rows: Sequence[Mapping[str, Any]], window: tuple[float, float] = S1_WINDOW_DEG
+                      ) -> dict[str, Any]:  # fmt: skip
+    """S1 dsigma/dOmega [b/sr] integrated over the window: trapezoid of 2 pi sin(theta) dsigma/dOmega
+    over the tabulated angles [rad]; uncertainty as the linear (fully correlated) sum, in mb."""
+    pts = sorted((float(r["angle_deg"]), float(r["value"]), float(r["unc"])) for r in rows
+                 if r.get("value") is not None and window[0] <= float(r["angle_deg"]) <= window[1])  # fmt: skip
+    if len(pts) < 2:
+        return {"evaluable": False, "n_angles": len(pts)}
+    th = np.radians([p[0] for p in pts])
+    f = 2.0 * math.pi * np.sin(th)
+    wts = np.zeros(len(pts))
+    dth = np.diff(th)
+    wts[:-1] += 0.5 * dth
+    wts[1:] += 0.5 * dth
+    val = float(np.sum(wts * f * np.array([p[1] for p in pts]))) * 1000.0
+    unc = float(np.sum(wts * f * np.array([p[2] for p in pts]))) * 1000.0
+    return {"evaluable": True, "sigma_mb": val, "unc_mb": unc, "n_angles": len(pts),
+            "angles_deg": [p[0] for p in pts]}  # fmt: skip
+
+
+def theta_rms_data(angles_deg: Sequence[float], dsdo: Sequence[float] | np.ndarray) -> float:
+    """theta_rms,win [deg] = sqrt(int theta^2 dsigma/dtheta / int dsigma/dtheta), dsigma/dtheta =
+    2 pi sin(theta) dsigma/dOmega, trapezoid over the tabulated angles."""
+    th = np.radians(np.asarray(angles_deg, float))
+    f = 2.0 * math.pi * np.sin(th) * np.asarray(dsdo, float)
+    num = float(np.trapezoid(th * th * f, th))
+    den = float(np.trapezoid(f, th))
+    return math.degrees(math.sqrt(num / den))
+
+
+def theta_rms_data_rows(rows: Sequence[Mapping[str, Any]],
+                        window: tuple[float, float] = S1_WINDOW_DEG) -> dict[str, Any]:
+    """Z = 1 (p + d + t, summed at the angles common to all three) theta_rms,win from S1; >= 4
+    angles in the window, else NOT_EVALUABLE.  u_rel by first-order propagation of the per-angle
+    uncertainties (uncorrelated)."""
+    per: dict[str, dict[float, tuple[float, float]]] = {"p": {}, "d": {}, "t": {}}
+    for r in rows:
+        if r.get("species") in per and r.get("value") is not None:
+            th = float(r["angle_deg"])
+            if window[0] <= th <= window[1]:
+                per[str(r["species"])][th] = (float(r["value"]), float(r["unc"]))
+    common = sorted(set(per["p"]) & set(per["d"]) & set(per["t"]))
+    if len(common) < 4:
+        return {"evaluable": False, "n_angles": len(common)}
+    y = np.array([sum(per[s][a][0] for s in per) for a in common])
+    uy = np.array([math.sqrt(sum(per[s][a][1] ** 2 for s in per)) for a in common])
+    v = theta_rms_data(common, y)
+    var = 0.0
+    for k in range(len(common)):
+        h = 1e-6 * max(y[k], 1e-12)
+        yk = y.copy()
+        yk[k] += h
+        var += ((theta_rms_data(common, yk) - v) / h * uy[k]) ** 2
+    return {"evaluable": True, "theta_rms_deg": v, "u_rel": math.sqrt(var) / v,
+            "angles_deg": common, "n_angles": len(common)}  # fmt: skip
+
+
+def theta_rms_model(events: Sequence[Any], t_mid: float | None,
+                    window: tuple[float, float] = S1_WINDOW_DEG) -> dict[str, Any]:
+    """RMS lab polar angle [deg] of the sampled Z = 1 products in the window (above the S1
+    thresholds; with ``t_mid``: KE/u > T_mid)."""
+    th = []
+    for ev in events:
+        for q in ev.products:
+            sp = _species_of((q.z, q.a))
+            if q.z != 1 or sp is None:
+                continue
+            t = _theta_deg(q)
+            if not window[0] <= t <= window[1] or q.t_lab_mev < S1_THRESH_MEV[sp]:
+                continue
+            if t_mid is not None and q.t_lab_mev / q.a <= t_mid:
+                continue
+            th.append(t)
+    if not th:
+        return {"theta_rms_deg": None, "n": 0}
+    return {"theta_rms_deg": math.sqrt(float(np.mean(np.square(th)))), "n": len(th)}
+
+
+def _per_projectile(nodes_by_proj: Mapping[str, list[dict[str, Any]]]) -> dict[str, Any]:
+    return {proj: outcome(nodes_by_proj.get(proj, [])) for proj in PROJ}
+
+
+def mc_nodes(s1_energy: float) -> list[tuple[str, str, float]]:
+    """The 9 D1(d) nodes (j = index): (4He, 12C, 16O) x (H, C, O); 12C at the S1 data energy (it
+    yields the windowed values), 4He at 150 and 16O at 250 MeV/u (first D1 energies that are not
+    reserved)."""
+    e = {"He": 150.0, "C": s1_energy, "O": 250.0}
+    return [(p, el, e[p]) for p in PROJ for el in TARGETS]
+
+
+def run_d1(table: Any, docs: Mapping[str, Mapping[str, Any]], *, targets: Any = None,
+           kin: Any = None, ame: Any = None, n_events: int = N_EVENTS,
+           sampler: Callable[..., list[Any]] = sample_events) -> dict[str, Any]:  # fmt: skip
+    s1, s4 = docs["S1"], docs["S4"]
+    s1_e = float(rows_of(s1, "V")[0]["energy_mev_u"])
+    data_e: dict[str, set[float]] = {"He": set(), "C": {s1_e}, "O": set()}
+    if "S2" in docs:
+        data_e["C"].add(float(rows_of(docs["S2"], "V")[0]["energy_mev_u"]))
+    xi = [r for r in rows_of(s4, "XI") if r["target"] == "C" and float(r["energy_mev_u"]) in (290.0, 400.0)]
+    for r in xi:
+        data_e["O"].add(energy_candidates(r)[0][1])
+    exact: list[dict[str, Any]] = []
+    excluded: list[dict[str, Any]] = []
+    for proj in PROJ:
+        for e in sorted(set(D1_ENERGIES) | data_e[proj]):
+            for el in TARGETS:
+                if _reserved(proj, el, e):
+                    excluded.append({"projectile": proj, "target": el, "energy_mev_u": e,
+                                     "reason": "16O H-target node reserved (A-11 R4 split)"})
+                    continue
+                rec = {"node": f"{proj}+{el}@{e:g}", "projectile": proj, "target": el,
+                       "energy_mev_u": e, "sum_rules": sum_rules(table, proj, el, e),
+                       **exact_expectation(table, proj, el, e),
+                       "branch_split": branch_split(table, proj, el, e, ame)}  # fmt: skip
+                if proj == "C":
+                    rec["a4_ramp"] = _ramp(table, e)
+                exact.append(rec)
+    cont = [continuity(table, proj, e) | {"projectile": proj, "energy_mev_u": e}
+            for proj in PROJ for e in D1_ENERGIES]  # fmt: skip
+    # D1(d) MC check and the windowed 12C report-only values
+    seeds = []
+    mc = []
+    report_c: list[dict[str, Any]] = []
+    for j, (proj, el, e) in enumerate(mc_nodes(s1_e)):
+        sd = seed(1, j)
+        seeds.append(sd)
+        ev = sampler(table, targets[el] if targets else None, kin, proj, el, e, n_events, sd)
+        ex = exact_expectation(table, proj, el, e)
+        mc.append({"node": f"{proj}+{el}@{e:g}", "j": j, "seed": sd, **mc_check(ev, ex)})
+        if proj == "C":
+            report_c.append(_d1_c_report(s1, el, e, ev, ex["sigma_rate_mb"]))
+    report_o = []
+    for r in xi:
+        e = energy_candidates(r)[0][1]
+        cats = candidate_categories(table, "O", "C", e)
+        for cat, label in S4_XI_NEAREST.items():
+            if str(r.get("category_text")) != label:
+                continue
+            m = cats[cat]
+            report_o.append({"node": f"O+C@{float(r['energy_mev_u']):g}:{cat}", "category": cat,
+                             "data_row": label, "energy_mev_u": e, "m_mb": m,
+                             "x_mb": r["value"], "ratio_m_over_x": m / float(r["value"]),
+                             "abs_ratio_minus_1": abs(m / float(r["value"]) - 1.0),
+                             "label": NOT_LFL, "evaluable": False})  # fmt: skip
+    nodes = {"He": [], "C": [dict(n, evaluable=False) for n in report_c],
+             "O": [dict(n, evaluable=False) for n in report_o]}  # fmt: skip
+    return {"hypothesis": "H1", "exact": exact, "excluded_nodes": excluded, "continuity": cont,
+            "mc_check": mc, "mc_check_pass": all(m["pass"] for m in mc), "seeds": seeds,
+            "report_only_12C": report_c, "report_only_16O": report_o,
+            "S2": "report-only (0-degree cone); no model value computed",
+            "outcomes": {"H1": _per_projectile(nodes)},
+            "evaluability": {"He": "NOT_EVALUABLE: no thin-target held-out data acquired",
+                             "C": "NOT_EVALUABLE: T_mid cut not applicable to the energy-integrated "
+                                  "S1 tables (A-11 review correction 2)",
+                             "O": "NOT_EVALUABLE: S4 Table XI Z_eff categories report-only "
+                                  "(A-11 review correction 5)"}}  # fmt: skip
+
+
+def _ramp(table: Any, e: float) -> float | None:
+    from ionmc.nuclear.ion_calibration import ramp
+
+    cal = table.info.get("calibration", {}).get("6-12", {})
+    e_lo = float(cal.get("e_lo_mev_u", 0.0) or 0.0)
+    return ramp(e, e_lo) if e_lo > 0.0 else None
+
+
+def _d1_c_report(s1: Mapping[str, Any], el: str, e: float, ev: Sequence[Any], rate: float
+                 ) -> dict[str, Any]:  # fmt: skip
+    tbl = {"H": "VI", "C": "VII", "O": "VIII"}[el]
+    rows = rows_of(s1, tbl)
+    da = data_window_sigma([r for r in rows if r["species"] == "4He"])
+    dp = data_window_sigma([r for r in rows if r["species"] == "p"])
+    tm = t_mid_mev_per_u(e)
+    out: dict[str, Any] = {"node": f"C+{el}@{e:g}", "target": el, "energy_mev_u": e,
+                           "t_mid_mev_u": tm, "label": NOT_LFL, "data_alpha": da, "data_p": dp}  # fmt: skip
+    for key, cut in (("all_products", None), ("above_t_mid", tm)):
+        ma = windowed_sigma(ev, rate, ("4He",), cut)
+        mp = windowed_sigma(ev, rate, ("p",), cut)
+        r_m = ma["sigma_mb"] / mp["sigma_mb"] if mp["sigma_mb"] else None
+        out[key] = {"model_alpha": ma, "model_p": mp, "model_R": r_m}
+    if da["evaluable"] and dp["evaluable"]:
+        x = da["sigma_mb"] / dp["sigma_mb"]
+        u = math.hypot(da["unc_mb"] / da["sigma_mb"], dp["unc_mb"] / dp["sigma_mb"])
+        out["data_R"] = x
+        out["data_R_u_rel"] = u
+        for key in ("all_products", "above_t_mid"):
+            if out[key]["model_R"] is not None:
+                out[key]["info_deviation"] = deviation(out[key]["model_R"], x, u,
+                                                       allowance("build_z_12", "C"))  # fmt: skip
+    return out
+
+
+# --- D2 ----------------------------------------------------------------------------------------
+def run_d2(table: Any, docs: Mapping[str, Mapping[str, Any]], *, targets: Any = None,
+           kin: Any = None, n_events: int = N_EVENTS,
+           sampler: Callable[..., list[Any]] = sample_events) -> dict[str, Any]:  # fmt: skip
+    s1 = docs["S1"]
+    e = float(rows_of(s1, "V")[0]["energy_mev_u"])
+    tm = t_mid_mev_per_u(e)
+    seeds, nodes, local = [], [], []
+    for j, el in enumerate(TARGETS):
+        sd = seed(2, j)
+        seeds.append(sd)
+        ev = sampler(table, targets[el] if targets else None, kin, "C", el, e, n_events, sd)
+        n = len(ev)
+        rate = lerp(table, "sigma_eff_mb", "C", el, e)
+        loc = {"node": f"C+{el}@{e:g}", "n_events": n,
+               "mean_t_res_mev": float(np.mean([x.t_res_mev for x in ev])) if n else None,
+               "mean_e_star_mev": float(np.mean([x.e_star_mev for x in ev])) if n else None,
+               "mean_q_mev": float(np.mean([x.q_mev for x in ev])) if n else None,
+               "target_side_abraded_nucleons": 0,
+               "target_side_note": "0 by construction (0047 sec. 4: the target stays the target nuclide)"}  # fmt: skip
+        if el == "H":
+            loc["fraction_recoil_proton_ke_above_t_mid"] = (
+                sum(1 for x in ev if x.t_res_mev > tm) / n if n else None)  # fmt: skip
+        local.append(loc)
+        z1_win = windowed_sigma(ev, rate, ("p", "d", "t"), tm)
+        z1_all = sum(1 for x in ev for q in x.products if q.z == 1 and q.t_lab_mev / q.a > tm)
+        rows = rows_of(s1, {"H": "VI", "C": "VII", "O": "VIII"}[el])
+        th_d = theta_rms_data_rows(rows)
+        th_m_all = theta_rms_model(ev, None)
+        th_m_cut = theta_rms_model(ev, tm)
+        node: dict[str, Any] = {
+            "node": f"C+{el}@{e:g}", "t_mid_mev_u": tm, "label": NOT_LFL, "evaluable": False,
+            "fast_z1_per_reaction_window": (z1_win["sigma_mb"] / rate) if rate else None,
+            "fast_z1_per_reaction_all_angles": z1_all / n if n else None,
+            "fast_z1_data": "NOT_EVALUABLE: no energy-resolved data; S1 quotes no sigma_cc "
+                            "(per-reaction normalisation NOT_EVALUABLE)",
+            "theta_rms_data": th_d, "theta_rms_model_all": th_m_all,
+            "theta_rms_model_above_t_mid": th_m_cut}  # fmt: skip
+        if th_d["evaluable"] and th_m_all["theta_rms_deg"] is not None:
+            node["info_deviation_theta_rms"] = deviation(
+                th_m_all["theta_rms_deg"], th_d["theta_rms_deg"], th_d["u_rel"],
+                allowance("lat_frag", "C"), one_sided_below=True)  # fmt: skip
+        nodes.append(node)
+    return {"hypothesis": "H2", "seeds": seeds, "local_booking": local, "report_only_12C": nodes,
+            "S2": "report-only (0-degree data)",
+            "outcomes": {"H2": _per_projectile({"C": nodes})},
+            "evaluability": "NOT_EVALUABLE for every projectile: both observables need the T_mid "
+                            "cut on the data side (A-11 review correction 2)"}  # fmt: skip
+
+
+# --- D3 ----------------------------------------------------------------------------------------
+def sigma_zf(table: Any, proj: str, el: str, e: float, zf: int) -> float:
+    """Model sigma(Z_F) [mb]: retained channels with heavy (leading) fragment charge Z_F."""
+    p, _ = _pt(table, proj, el)
+    za = table.arrays["chan_za"][p]
+    s = chan_sigma(table, proj, el, e)
+    return float(s[(za[:, 0] == zf) & (za[:, 1] > 0)].sum())
+
+
+def _d3_allow(proj: str, zf: int) -> tuple[str, float]:
+    dz = PROJ[proj][0] - zf
+    kind = "thin" if dz in (1, 2) else "build_z_3up"
+    return kind, allowance(kind, proj)
+
+
+def _d3_node(table: Any, proj: str, r: Mapping[str, Any], zf: int, trig: bool, tag: str
+             ) -> dict[str, Any]:  # fmt: skip
+    el = str(r["target"])
+    kind, a = _d3_allow(proj, zf)
+    cands = [(lab, e, sigma_zf(table, proj, el, e, zf)) for lab, e in energy_candidates(r)]
+    dv = min_deviation(cands, float(r["value"]), u_rel(r), a)
+    return {"node": f"{proj}+{el}@{float(r['energy_mev_u']):g}:Z{zf}{tag}", "projectile": proj,
+            "target": el, "z_f": zf, "delta_z": PROJ[proj][0] - zf, "allowance_kind": kind,
+            "evaluable": trig, "deviates": dv["deviates"], "d": dv["chosen"]["d"],
+            "threshold": dv["chosen"]["threshold"], "deviation": dv,
+            "data_flags": r.get("flags", [])}  # fmt: skip
+
+
+def run_d3b(table: Any, docs: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    s3, s4 = docs["S3"], docs["S4"]
+    trig: dict[str, list[dict[str, Any]]] = {"He": [], "C": [], "O": []}
+    report: list[dict[str, Any]] = []
+    unmapped: set[str] = set()
+    for t in s3["tables"]:
+        for r in t["rows"]:
+            if r.get("quantity") != "sigma_frag" or r.get("target") not in TARGETS:
+                continue
+            cat = str(r.get("category_text"))
+            if cat not in S3_CATEGORY_ZF or r.get("value") is None:
+                unmapped.add(cat)
+                continue
+            large = abs(float(r["acceptance_half_angle_deg"]) - S3_LARGE_DEG) < 1e-9
+            n = _d3_node(table, "C", r, S3_CATEGORY_ZF[cat], large,
+                         "" if large else f"@acc{float(r['acceptance_half_angle_deg']):g}")  # fmt: skip
+            n["data_category"] = cat
+            if not large:
+                n["report_only"] = "small / intermediate acceptance"
+            (trig["C"] if large else report).append(n)
+    for r in rows_of(s4, "VII"):
+        zf = r.get("z_frag")
+        if zf is None or r.get("target") != "C" or int(zf) < PROJ["O"][0] / 2:
+            continue
+        in_trig = float(r["energy_mev_u"]) in (290.0, 400.0)
+        n = _d3_node(table, "O", r, int(zf), in_trig, "")
+        if not in_trig:
+            n["report_only"] = "600/1000 MeV/u"
+        (trig["O"] if in_trig else report).append(n)
+    return {"nodes": trig, "report_only": report, "unmapped_s3_categories": sorted(unmapped),
+            "category_map_s3_large": S3_CATEGORY_ZF, "outcomes": {"H3": _per_projectile(trig)}}
+
+
+def ame_node_fn() -> Callable[..., Any]:
+    """The builder's node function at an exact energy (``ion_calibration.channel_node``, AME2020)."""
+    from ionmc.nuclear import ion_calibration as ic
+
+    ame = _ame()
+
+    def fn(zp: int, ap: int, zt: int, at: int, e: float) -> Any:
+        return ic.channel_node(zp, ap, zt, at, e, ame)
+
+    return fn
+
+
+def run_d3c(table: Any, node_fn: Callable[..., Any]) -> dict[str, Any]:
+    """D3(c) self-check: the calibrated 12C sigma(Delta Z group) on water (2 H + O), recomputed with
+    the builder's node function at each sidecar point energy times the sidecar group factor, must
+    equal ``sigma_calibrated_mb`` of every 12C sidecar calibration point to 1e-9 (relative)."""
+    from ionmc.nuclear import ion_calibration as ic
+
+    cal = table.info["calibration"]["6-12"]
+    nuc = {sym: (z, a) for sym, z, a in ic.ELEMENTS}
+    fam_of = ic.FAMILIES[(6, 12)]
+    factor = {(g["family"], int(g["group"])): float(g["factor"]) for g in cal["groups"]}
+    dzs = ic.GROUPS[(6, 12)]
+    checks = []
+    for pt in cal["points"]:
+        fam, grp, e = str(pt["family"]), int(pt["group"]), float(pt["e_per_u"])
+        _, mult = fam_of[fam]
+        w = sum(m * float(ic.group_sums(node_fn(6, 12, *nuc[s], e), 6)[list(dzs[grp])].sum())
+                for s, m in mult.items())  # fmt: skip
+        val = factor[(fam, grp)] * w
+        want = float(pt["sigma_calibrated_mb"])
+        rel = abs(val / want - 1.0)
+        checks.append({"family": fam, "group": grp, "e_per_u": e, "recomputed_mb": val,
+                       "sidecar_mb": want, "rel_diff": rel, "pass": rel <= SELF_CHECK_TOL})  # fmt: skip
+    bad = [c for c in checks if not c["pass"]]
+    if not checks or bad:
+        raise DefectStop(f"D3(c) self-check failed: {len(bad)} of {len(checks)} points differ "
+                         f"by more than {SELF_CHECK_TOL}")  # fmt: skip
+    return {"points": checks, "pass": True, "tolerance_rel": SELF_CHECK_TOL}
+
+
+# --- D4 ----------------------------------------------------------------------------------------
+ChannelListFn = Callable[[str, str, int], "list[tuple[int, int, int]] | None"]
+
+
+def d4_grid_node(table: Any, proj: str, el: str, g: int,
+                 channel_list: ChannelListFn | None) -> dict[str, Any]:
+    """Per grid node: sigma_R, sigma_eff, the retained mass-changing / charge-changing sums, the
+    dropped decomposition assertion and whether every builder channel has A_F < A_P."""
+    zp, ap = PROJ[proj]
+    p, t = _pt(table, proj, el)
+    arr = table.arrays
+    sr, se = float(arr["sigma_r_mb"][p, t, g]), float(arr["sigma_eff_mb"][p, t, g])
+    drp = float(arr["dropped_sigma_mb"][p, t, g])
+    unr = float(arr["unregistered_dropped_mb"][p, t, g])
+    exc = float(arr["partition_excluded_mb"][p, t, g]) if "partition_excluded_mb" in arr else 0.0
+    s2c = sr - se - unr - exc
+    tol = 1e-9 * max(sr, 1.0)
+    decomp_ok = abs(drp - (unr + exc + s2c)) <= tol and abs(drp - (sr - se)) <= tol \
+        and min(unr, exc, s2c) >= -tol  # fmt: skip
+    za = arr["chan_za"][p]
+    sig = arr["chan_sigma_mb"][p, t, g]
+    ret_mc = float(sig[za[:, 1] < ap].sum())
+    ret_cc = float(sig[za[:, 0] < zp].sum())
+    ret_dz0 = float(sig[za[:, 0] == zp].sum())
+    lst = channel_list(proj, el, g) if channel_list is not None else None
+    da_ok = lst is not None and all(af < ap and da >= 1 for _, af, da in lst)
+    return {"g": g, "e_per_u": float(arr["grid_e_per_u"][g]), "sigma_r_mb": sr, "sigma_eff_mb": se,
+            "dropped_mb": drp, "unregistered_mb": unr, "excluded_mb": exc, "s2c_share_mb": s2c,
+            "decomposition_ok": bool(decomp_ok), "all_dropped_mass_changing": bool(da_ok),
+            "retained_mc_mb": ret_mc, "retained_cc_mb": ret_cc, "retained_dz0_mb": ret_dz0}  # fmt: skip
+
+
+def d4_model(table: Any, proj: str, el: str, e: float,
+             channel_list: ChannelListFn | None) -> dict[str, Any]:
+    """Model at E/A (linear in ln E/A between the bracketing nodes).  sigma_mc = retained A_F < A_P
+    PLUS dropped when the decomposition holds and ΔA >= 1 is established at both nodes; else the
+    interval [retained, retained + dropped].  sigma_cc is always the interval."""
+    gn = [(d4_grid_node(table, proj, el, g, channel_list), c) for g, c in node_coefs(table, e)]
+
+    def mix(key: str) -> float:
+        return float(sum(c * n[key] for n, c in gn))
+
+    exact = all(n["decomposition_ok"] and n["all_dropped_mass_changing"] for n, _ in gn)
+    drp, ret_mc, ret_cc = mix("dropped_mb"), mix("retained_mc_mb"), mix("retained_cc_mb")
+    mc: float | tuple[float, float] = ret_mc + drp if exact else (ret_mc, ret_mc + drp)
+    return {"sigma_r_mb": mix("sigma_r_mb"), "sigma_eff_mb": mix("sigma_eff_mb"),
+            "sigma_mc_mb": mc, "sigma_mc_branch": "exact" if exact else "interval",
+            "sigma_cc_interval_mb": (ret_cc, ret_cc + drp),
+            "dz0_share_of_sigma_eff": mix("retained_dz0_mb") / mix("sigma_eff_mb")
+            if mix("sigma_eff_mb") > 0 else None, "grid_nodes": [n for n, _ in gn]}  # fmt: skip
+
+
+def ordering_check(table: Any, channel_list: ChannelListFn | None) -> dict[str, Any]:
+    """sigma_R >= sigma_mc >= sigma_cc at every table node for 4He, 12C, 16O on H, C, O (interval
+    endpoints compared pairwise); 16O + H nodes at a reserved S4 energy are skipped."""
+    viol: dict[str, list[dict[str, Any]]] = {p: [] for p in PROJ}
+    skipped = []
+    n = 0
+    grid = table.arrays["grid_e_per_u"]
+    for proj in PROJ:
+        for el in TARGETS:
+            for g in range(grid.size):
+                if _reserved(proj, el, float(grid[g])):
+                    skipped.append(f"{proj}+{el}@{float(grid[g]):g}")
+                    continue
+                gn = d4_grid_node(table, proj, el, g, channel_list)
+                exact = gn["decomposition_ok"] and gn["all_dropped_mass_changing"]
+                mc_lo = gn["retained_mc_mb"] + (gn["dropped_mb"] if exact else 0.0)
+                mc_hi = gn["retained_mc_mb"] + gn["dropped_mb"]
+                cc_lo, cc_hi = gn["retained_cc_mb"], gn["retained_cc_mb"] + gn["dropped_mb"]
+                tol = ORDER_TOL * max(gn["sigma_r_mb"], 1.0)
+                ok = gn["sigma_r_mb"] >= mc_hi - tol and mc_hi >= cc_hi - tol and mc_lo >= cc_lo - tol
+                n += 1
+                if not ok:
+                    viol[proj].append({"target": el, "g": g, **gn})
+    return {"nodes_checked": n, "skipped_reserved": skipped,
+            "violations": {p: v for p, v in viol.items()},
+            "fired_by_ordering": {p: bool(v) for p, v in viol.items()}}  # fmt: skip
+
+
+def builder_channel_list(ame: Any, grid: Any) -> ChannelListFn:
+    """Reconstruct the builder's channel list at a grid node (``nucfrg2_channels``): (Z_F, A_F,
+    ΔA) of every channel (retained, excluded or unregistered) plus the dropped ΔA bins (Z_F
+    recorded as -1)."""
+    from ionmc.nuclear.ion_calibration import ELEMENTS
+    from ionmc.nuclear.ion_partition import nucfrg2_channels
+
+    nuc = {s: (z, a) for s, z, a in ELEMENTS}
+    memo: dict[tuple[str, str, int], list[tuple[int, int, int]]] = {}
+
+    def fn(proj: str, el: str, g: int) -> list[tuple[int, int, int]]:
+        key = (proj, el, g)
+        if key not in memo:
+            zp, ap = PROJ[proj]
+            ch = nucfrg2_channels(zp, ap, *nuc[el], float(grid[g]), ame=ame)
+            lst = [(int(z), int(a), int(da)) for (z, a), da in zip(ch.za, ch.delta_a, strict=True)]
+            lst += [(-1, ap - int(da), int(da)) for da in ch.dropped_by_da_mb]
+            memo[key] = lst
+        return memo[key]
+
+    return fn
+
+
+def run_d4(table: Any, docs: Mapping[str, Mapping[str, Any]],
+           channel_list: ChannelListFn | None) -> dict[str, Any]:
+    s3, s4 = docs["S3"], docs["S4"]
+    nodes: dict[str, list[dict[str, Any]]] = {"He": [], "C": [], "O": []}
+    report: list[dict[str, Any]] = []
+    rows = [("C", r, True) for r in rows_of(s3, "III") if r["target"] in TARGETS]
+    rows += [("O", r, float(r["energy_mev_u"]) in (290.0, 400.0)) for r in rows_of(s4, "III")
+             if r["target"] == "C"]  # fmt: skip
+    a = ATT
+    for proj, r, trig in rows:
+        el = str(r["target"])
+        cands = []
+        models = []
+        for lab, e in energy_candidates(r):
+            m = d4_model(table, proj, el, e, channel_list)
+            models.append(dict(m, energy_label=lab, energy_mev_u=e))
+            cands.append((lab, e, tuple(m["sigma_cc_interval_mb"])))
+        dv = min_deviation(cands, float(r["value"]), u_rel(r), a)
+        n = {"node": f"{proj}+{el}@{float(r['energy_mev_u']):g}", "projectile": proj, "target": el,
+             "evaluable": trig, "deviates": dv["deviates"], "d": dv["chosen"]["d"],
+             "threshold": dv["chosen"]["threshold"], "deviation": dv, "model": models,
+             "data_flags": r.get("flags", [])}  # fmt: skip
+        if proj == "C" and el == "H":
+            n["note"] = "calibrated row, independent data"
+        if not trig:
+            n["report_only"] = "600/1000 MeV/u"
+        (nodes[proj] if trig else report).append(n)
+    order = ordering_check(table, channel_list)
+    outs = _per_projectile(nodes)
+    for proj, fired in order["fired_by_ordering"].items():
+        if fired:
+            outs[proj] = dict(outs[proj], outcome="FIRED", fired_by="ordering check (internal)")
+    return {"nodes": nodes, "report_only": report, "ordering": order, "allowance_att": a,
+            "He_data": "NOT_EVALUABLE: no independent 4He sigma_cc / sigma_mc data (S5 is not "
+                       "held-out)", "outcomes": {"H4": outs}}  # fmt: skip
+
+
+# --- triggers ----------------------------------------------------------------------------------
+def hypothesis_status(per_proj: Mapping[str, Mapping[str, Any]]) -> str:
+    """Item (6): FIRED if FIRED for any projectile; UNDETERMINED if NOT_EVALUABLE for every
+    projectile (never "not fired"); otherwise NOT_FIRED."""
+    res = [str(v["outcome"]) for v in per_proj.values()]
+    if "FIRED" in res:
+        return "FIRED"
+    if all(r == "NOT_EVALUABLE" for r in res):
+        return "UNDETERMINED"
+    return "NOT_FIRED"
+
+
+def run_triggers(records: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    keys = ("code_sha", "table_id", "rule_text_sha256")
+    for k in keys:
+        vals = {json.dumps(r.get(k)) for r in records.values()}
+        if len(vals) != 1:
+            raise SystemExit(f"refused: the D-records differ in {k}")
+    for name, r in records.items():
+        if r.get("status") == "DEFECT_STOP":
+            raise SystemExit(f"refused: {name} is a DEFECT STOP (an implementation finding)")
+    if "d3" in records and not records["d3"].get("d3c", {}).get("pass"):
+        raise SystemExit("refused: d3.json lacks a passing D3(c) self-check")
+    per: dict[str, Any] = {}
+    for h, rec in (("H1", "d1"), ("H2", "d2"), ("H3", "d3"), ("H4", "d4")):
+        if rec not in records:
+            raise SystemExit(f"refused: {rec}.json missing")
+        per[h] = records[rec]["outcomes"][h]
+    status = {h: hypothesis_status(v) for h, v in per.items()}
+    if "d5" in records:
+        per["H5"] = records["d5"]["outcomes"]["H5"]
+        status["H5"] = hypothesis_status(per["H5"])
+    else:
+        status["H5"] = "PENDING_D5"
+    fired = [h for h, s in status.items() if s == "FIRED"]
+    und = [h for h, s in status.items() if s == "UNDETERMINED"]
+    if "PENDING_D5" in status.values():
+        summary = "incomplete: D5 pending"
+    elif fired:
+        summary = "trigger fired: draft A-12 for " + ", ".join(fired)
+    elif und:
+        summary = "no trigger fired among the evaluable hypotheses; " + ", ".join(und) \
+            + " undetermined"  # fmt: skip
+    else:
+        summary = "B2 diagnostics: no trigger fired"
+    return {"per_hypothesis_projectile": {h: {p: v["outcome"] for p, v in d.items()}
+                                          for h, d in per.items()},
+            "hypothesis_status": status, "summary": summary,
+            "d3a": "not a script (blind transcription audit); not folded in here",
+            "records": {k: {"rule_text_sha256": v.get("rule_text_sha256")}
+                        for k, v in records.items()}}  # fmt: skip
+
+
+# --- seed ledger (A-11: registered before any run; SEED-1-style collision guard) --------------
+LEDGER_NAME = "seed-ledger.json"
+FRAG9_LEDGER = ROOT / "validation/results/nuclear/v3-009/seed-ledger.json"
+PERFCAL_LEDGER = ROOT / "benchmarks/results/perf-calibration-1/seed-ledger.json"
+TOPAS_RANGE = (20907000, 20909999)  # TOPAS bases 20907000 + 100 part + case
+N_D1_NODES, N_D2_NODES = 9, 3
+D5B_CASES = {1: "He 220", 2: "C 400", 3: "O 400"}
+
+
+def planned_entries() -> list[dict[str, Any]]:
+    """Every b2diag seed the d1 / d2 subcommands draw plus the D5b host seeds 30092500 + 10 case
+    (= seed(5, 10 case))."""
+    out = [{"seed": seed(1, j), "d": 1, "j": j, "purpose": f"D1(d) MC check node j={j}"}
+           for j in range(N_D1_NODES)]  # fmt: skip
+    out += [{"seed": seed(2, j), "d": 2, "j": j, "purpose": f"D2(ii) samples node j={j}"}
+            for j in range(N_D2_NODES)]  # fmt: skip
+    out += [{"seed": seed(5, 10 * c), "d": 5, "j": 10 * c, "purpose": "D5b", "case": c,
+             "case_label": D5B_CASES[c]} for c in D5B_CASES]  # fmt: skip
+    for e in out:
+        e.update(status="planned", run_id=None)
+    return out
+
+
+def ledger_doc() -> dict[str, Any]:
+    return {"schema": 1, "family": SEED_FAMILY, "base": SEED_BASE, "entries": planned_entries(),
+            "rule": "seed = 30092000 + 100 d + j (A-11 item (3)); D5b 30092500 + 10 case",
+            "footer": FOOTER}  # fmt: skip
+
+
+def _ledger_seeds(path: Path) -> set[int]:
+    if not path.is_file():
+        raise SystemExit(f"refused: collision guard cannot read {path}")
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    return {int(e["seed"]) for e in doc.get("entries", []) if e.get("seed") is not None}
+
+
+def collision_guard(seeds: Iterable[int]) -> None:
+    """Exit 2 if a b2diag seed is in the frag9 ledger (all entries), the perfcal1 ledger, or the
+    TOPAS base range; called before any table load."""
+    frag9, perf = _ledger_seeds(FRAG9_LEDGER), _ledger_seeds(PERFCAL_LEDGER)
+    bad = []
+    for sd in seeds:
+        if sd in frag9:
+            bad.append(f"{sd} in frag9 ledger")
+        if sd in perf:
+            bad.append(f"{sd} in perfcal1 ledger")
+        if TOPAS_RANGE[0] <= sd <= TOPAS_RANGE[1]:
+            bad.append(f"{sd} in the TOPAS base range")
+    if bad:
+        print("refused: b2diag seed collision (renumber by clarification):", *bad,
+              sep="\n  ", file=sys.stderr)  # fmt: skip
+        raise SystemExit(2)
+
+
+def _strip(entries: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    return [{k: v for k, v in e.items() if k not in ("status", "run_id")} for e in entries]
+
+
+def cmd_seeds(out: Path) -> int:
+    require_clean_tree()
+    doc = ledger_doc()
+    collision_guard(e["seed"] for e in doc["entries"])
+    path = out / LEDGER_NAME
+    if path.is_file():
+        old = json.loads(path.read_text(encoding="utf-8"))
+        if _strip(old.get("entries", [])) != _strip(doc["entries"]) or \
+                {k: old.get(k) for k in ("schema", "family", "base")} != \
+                {k: doc[k] for k in ("schema", "family", "base")}:  # fmt: skip
+            print(f"refused: {path} exists with different entries", file=sys.stderr)
+            raise SystemExit(2)
+        return 0  # identical: kept as is (statuses preserved)
+    write_json(path, doc)
+    return 0
+
+
+def ledger_require(out: Path, seeds: Sequence[int]) -> dict[str, Any]:
+    """The b2 ledger must exist and list every seed as planned or consumed (exit 2 otherwise)."""
+    path = out / LEDGER_NAME
+    if not path.is_file():
+        print(f"refused: {path} missing (run the seeds subcommand and commit it)", file=sys.stderr)
+        raise SystemExit(2)
+    doc: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    have = {int(e["seed"]): e for e in doc.get("entries", [])}
+    if doc.get("family") != SEED_FAMILY:
+        print("refused: the b2 ledger is not the b2diag family", file=sys.stderr)
+        raise SystemExit(2)
+    for sd in seeds:
+        if sd not in have or have[sd].get("status") not in ("planned", "consumed"):
+            print(f"refused: seed {sd} is not planned / consumed in {path}", file=sys.stderr)
+            raise SystemExit(2)
+    return doc
+
+
+def ledger_consume(out: Path, doc: dict[str, Any], seeds: Sequence[int], run_id: str) -> None:
+    want = set(seeds)
+    for e in doc["entries"]:
+        if int(e["seed"]) in want:
+            e["status"], e["run_id"] = "consumed", run_id
+    write_json(out / LEDGER_NAME, doc)
+
+
+# --- records and CLI ---------------------------------------------------------------------------
+def common(cmd: str, table_id: str, acqs: Sequence[Mapping[str, Any]], seeds: Sequence[int],
+           plan_path: Path | None = None) -> dict[str, Any]:  # fmt: skip
+    return {"schema": SCHEMA, "subcommand": cmd, **code_identity(),
+            "scripts_tree_sha256": scripts_tree_sha256(), "table_id": table_id,
+            "data_acquisitions": list(acqs), "seed_family": SEED_FAMILY, "seeds": list(seeds),
+            "rule_text_sha256": rule_text_sha256(plan_path), "not_a_clinical_claim": True}  # fmt: skip
+
+
+def _docs(sids: Sequence[str], data_dir: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    docs, acqs = {}, []
+    for s in sids:
+        d, a = load_transcription(s, data_dir)
+        docs[s] = d
+        acqs.append(a)
+    return docs, acqs
+
+
+def _ame() -> Any:
+    from ionmc.data import cache
+    from ionmc.data.ame import load_ame2020
+
+    return dict(load_ame2020(cache.verify("ame2020-mass", cache.resolve_cache_dir(None))
+                             .read_text(encoding="ascii")))  # fmt: skip
+
+
+def cmd_run(cmd: str, out: Path, data_dir: Path, table_id: str = TABLE_ID) -> int:
+    if cmd == "seeds":
+        return cmd_seeds(out)
+    require_clean_tree()
+    run_seeds = {"d1": [seed(1, j) for j in range(N_D1_NODES)],
+                 "d2": [seed(2, j) for j in range(N_D2_NODES)]}.get(cmd, [])  # fmt: skip
+    ledger: dict[str, Any] | None = None
+    if run_seeds:
+        collision_guard(run_seeds)
+        ledger = ledger_require(out, run_seeds)
+    if cmd == "triggers":
+        recs = {}
+        for name in ("d1", "d2", "d3", "d4", "d5"):
+            p = out / f"{name}.json"
+            if p.is_file():
+                recs[name] = json.loads(p.read_text(encoding="utf-8"))
+        body = run_triggers(recs)
+        acqs = [a for r in recs.values() for a in r.get("data_acquisitions", [])]
+        uniq = {json.dumps(a, sort_keys=True): a for a in acqs}
+        write_json(out / "triggers.json", common(cmd, table_id, list(uniq.values()), []) | body)
+        return 0
+    table = load_table(table_id)
+    sids = {"d1": ("S1", "S2", "S4"), "d2": ("S1", "S2"), "d3b": ("S3", "S4"), "d3c": (),
+            "d3": ("S3", "S4"), "d4": ("S3", "S4")}[cmd]  # fmt: skip
+    docs, acqs = _docs(sids, data_dir)
+    status = "OK"
+    try:
+        if cmd in ("d1", "d2"):
+            from ionmc.config import _ion_targets
+            from ionmc.nuclear.ion_events import IonKinematics
+
+            tg, kin = _ion_targets(table), IonKinematics.from_sidecar(table.info)
+            if cmd == "d1":
+                body = run_d1(table, docs, targets=tg, kin=kin, ame=_ame())
+            else:
+                body = run_d2(table, docs, targets=tg, kin=kin)
+            name = cmd
+        elif cmd == "d4":
+            chl = builder_channel_list(_ame(), table.arrays["grid_e_per_u"])
+            body, name = run_d4(table, docs, chl), "d4"
+        else:
+            name = "d3"
+            prev_p = out / "d3.json"
+            body = {}
+            if prev_p.is_file() and cmd != "d3":
+                prev = json.loads(prev_p.read_text(encoding="utf-8"))
+                same = all(prev.get(k) == v for k, v in code_identity().items())
+                body = {k: prev[k] for k in ("d3b", "d3c", "outcomes") if same and k in prev}
+            if cmd in ("d3", "d3c"):
+                body["d3c"] = run_d3c(table, ame_node_fn())
+            if cmd in ("d3", "d3b"):
+                b = run_d3b(table, docs)
+                body["d3b"] = b
+                body["outcomes"] = b["outcomes"]
+            body["hypothesis"] = "H3"
+            body["d3a"] = "not a script (blind transcription audit)"
+    except DefectStop as exc:
+        status, name = "DEFECT_STOP", ("d3" if cmd.startswith("d3") else cmd)
+        body = {"defect_stop": str(exc)}
+    seeds = list(body.get("seeds", []))
+    rec = common(cmd, table_id, acqs, seeds) | body | {"status": status}
+    write_json(out / f"{name}.json", rec)
+    if status != "OK":
+        print(f"DEFECT STOP: {body['defect_stop']}", file=sys.stderr)
+        return 3
+    if ledger is not None:
+        if sorted(seeds) != sorted(run_seeds):
+            raise SystemExit(f"refused: {cmd} drew seeds {seeds} != ledger {run_seeds}")
+        ledger_consume(out, ledger, run_seeds, f"{name}.json")
+    if cmd == "d1" and not body.get("mc_check_pass", True):
+        print("D1(d) MC check failed (implementation check); recorded", file=sys.stderr)
+        return 3
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog="v3009_b2.py", description="V3-009 B2 diagnostics D1-D4")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for c in ("seeds", "d1", "d2", "d3", "d3b", "d3c", "d4", "triggers"):
+        p = sub.add_parser(c)
+        p.add_argument("--out", type=Path, default=ROOT / B2_REL)
+        p.add_argument("--data-dir", type=Path, default=ROOT / DATA_REL)
+    return ap
+
+
+def main(argv: list[str]) -> int:
+    src = str(ROOT / "src")
+    if src in sys.path:
+        sys.path.remove(src)
+    sys.path.insert(0, src)
+    a = build_parser().parse_args(argv)
+    return cmd_run(a.cmd, a.out, a.data_dir)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

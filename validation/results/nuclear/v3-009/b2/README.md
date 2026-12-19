@@ -14,3 +14,29 @@ correction 2), so they feed report-only values, not triggers. No field is named 
 
 Diagnostic records `d1.json` … `triggers.json` (schema `ionmc-v3009-b2-diag-1`) follow in later records-only
 commits. Not a clinical claim.
+
+## Diagnostics script (A-11 sequence step 4)
+
+`validation/scripts/nuclear/v3009_b2.py` (tests: `tests/ionmc/test_v3_009_b2.py`, synthetic only) writes the
+records here, each with schema `ionmc-v3009-b2-diag-1`, code_sha, src_ionmc_tree, scripts_tree_sha256, table_id,
+data_acquisitions, seed family `b2diag` with its seeds, rule_text_sha256 (A-11 header to the end of item (9)), nodes,
+values and the outcome per (hypothesis, projectile). Every subcommand refuses a dirty tree (exit 2) and takes
+`--out validation/results/nuclear/v3-009/b2`:
+
+- `d1` -> `d1.json` (H1: exact table expectation, sum rules, continuity, MC check, report-only 12C alpha/p and
+  16O Table XI categories; NOT_EVALUABLE for every projectile);
+- `d2` -> `d2.json` (H2: local booking, report-only fast Z = 1 and theta_rms,win; NOT_EVALUABLE for every
+  projectile);
+- `d3b`, `d3c`, `d3` -> `d3.json` (H3: sigma(Z_F) against S3 large acceptance and S4 Table VII; the D3(c)
+  self-check; the sections are merged into one record);
+- `d4` -> `d4.json` (H4: sigma_cc interval against S3 / S4 Table III; ordering check);
+- `triggers` -> `triggers.json` (hypothesis status per item (6); NOT_EVALUABLE for every projectile is
+  UNDETERMINED; H5 is PENDING_D5 until `d5.json` exists).
+
+A DEFECT STOP (sum rules, D3(c)) writes the record with status `DEFECT_STOP` and exits 3; it is never a trigger.
+Not a clinical claim.
+
+`seeds` writes `seed-ledger.json` (family `b2diag`, base 30092000; D1 30092100-30092108, D2 30092200-30092202, D5b
+30092510/520/530) after the SEED-1-style collision guard against the frag9 and perfcal1 ledgers and the TOPAS base
+range; `d1`/`d2` refuse unlisted seeds and mark theirs consumed. Order: `seeds` → commit → `d1` → commit → `d2`.
+Not a clinical claim.
