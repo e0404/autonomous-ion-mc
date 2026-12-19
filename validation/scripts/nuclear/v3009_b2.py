@@ -15,10 +15,15 @@ Subcommands (each ``--out validation/results/nuclear/v3-009/b2``; schema ``ionmc
 - ``triggers``: per (hypothesis, projectile) outcome and the hypothesis status of item (6)
   (NOT_EVALUABLE for every projectile -> UNDETERMINED, never "not fired").
 
-D3(a) (the blind transcription audit) is not a script.  The table is loaded by
-``NuclearIonTable.load`` with the campaign-2 id of ``v3009_driver.py`` (imported read-only, its git
-helpers reused).  No ``src/ionmc`` change.  Refuses to run on a dirty tree (exit 2).  Not a clinical
-claim.
+- ``d3a``: ingests the blind D3(a) audit and the QUAL-6 reproduction result into ``d3a.json``
+  (A-11 clarification 2 (2)); ``triggers`` folds it into H3.
+- ``seeds``: the b2diag seed ledger with the SEED-1-style collision guard.
+
+The table is loaded by ``NuclearIonTable.load`` with the campaign-2 id of ``v3009_driver.py``
+(imported read-only).  No ``src/ionmc`` change.  Every subcommand refuses a tree that is dirty outside
+the B2 record set (exit 2), so that all records of one evaluation are generated at one committed
+code_sha in the order seeds -> d1 -> d2 -> d3 -> d4 -> d3a -> triggers (A-11 clarification 2 (1)).
+Not a clinical claim.
 """
 
 from __future__ import annotations
@@ -29,6 +34,7 @@ import importlib.util
 import json
 import math
 import os
+import subprocess
 import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
@@ -184,22 +190,45 @@ def scripts_tree_sha256() -> str:
     return h.hexdigest()
 
 
+RECORD_NAMES = ("seed-ledger.json", "d1.json", "d2.json", "d3.json", "d3a.json", "d4.json",
+                "triggers.json")  # fmt: skip
+"""A-11 clarification 2 (1): the B2 record set, the only paths a D subcommand tolerates dirty."""
+
+
+def _git(*args: str) -> str:
+    """git in ``ROOT`` (the module's worktree; the driver helpers are bound to the driver's own
+    root, which a temporary test repository cannot replace)."""
+    r = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, check=False)
+    if r.returncode != 0:
+        raise SystemExit(f"refused: git {' '.join(args)} failed: {r.stderr.strip()}")
+    return r.stdout
+
+
 def git_status_lines() -> list[str]:
-    return list(D._git_status(True))
+    return [ln for ln in _git("status", "--porcelain", "--untracked-files=all").splitlines() if ln]
+
+
+def _status_path(line: str) -> str:
+    p = line[3:]
+    if " -> " in p:
+        p = p.split(" -> ", 1)[1]
+    return p.strip().strip('"')
 
 
 def require_clean_tree() -> None:
-    """Exit 2 on a dirty tree (``git status --porcelain`` non-empty), like ``v3009_b1.py``."""
-    lines = git_status_lines()
-    if lines:
-        print("refused: the working tree is dirty (git status --porcelain non-empty):",
-              *lines[:20], sep="\n  ", file=sys.stderr)  # fmt: skip
+    """Exit 2 unless the tree is clean EXCEPT for the B2 record set (A-11 clarification 2 (1)):
+    ``RECORD_NAMES`` under the b2 results directory, untracked or modified."""
+    allowed = {f"{B2_REL}/{n}" for n in RECORD_NAMES}
+    bad = [ln for ln in git_status_lines() if _status_path(ln) not in allowed]
+    if bad:
+        print("refused: the working tree is dirty outside the B2 record set:",
+              *bad[:20], sep="\n  ", file=sys.stderr)  # fmt: skip
         raise SystemExit(2)
 
 
 def code_identity() -> dict[str, str]:
-    sha = D.git_state()[0]
-    return {"code_sha": sha, "src_ionmc_tree": D._git_blob(sha, "src/ionmc")}
+    sha = _git("rev-parse", "HEAD").strip()
+    return {"code_sha": sha, "src_ionmc_tree": _git("rev-parse", f"{sha}:src/ionmc").strip()}
 
 
 # --- transcriptions ----------------------------------------------------------------------------
@@ -865,13 +894,16 @@ def run_d3b(table: Any, docs: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]
             if cat not in S3_CATEGORY_ZF or r.get("value") is None:
                 unmapped.add(cat)
                 continue
-            large = abs(float(r["acceptance_half_angle_deg"]) - S3_LARGE_DEG) < 1e-9
-            n = _d3_node(table, "C", r, S3_CATEGORY_ZF[cat], large,
-                         "" if large else f"@acc{float(r['acceptance_half_angle_deg']):g}")  # fmt: skip
-            n["data_category"] = cat
-            if not large:
-                n["report_only"] = "small / intermediate acceptance"
-            (trig["C"] if large else report).append(n)
+            acc = float(r["acceptance_half_angle_deg"])
+            large = abs(acc - S3_LARGE_DEG) < 1e-9
+            n = _d3_node(table, "C", r, S3_CATEGORY_ZF[cat], False, f"@acc{acc:g}")
+            m, x = n["deviation"]["chosen"]["m"], float(r["value"])
+            n.update(data_category=cat, label=NOT_LFL, ratio_m_over_x=m / x,
+                     abs_ratio_minus_1=abs(m / x - 1.0),
+                     one_sided_info_m_below_lower_bound=m / x < 1.0 - n["threshold"],
+                     report_only="S3 uncorrected Z_eff categories (A-11 clarification 2 (3))"
+                     + ("" if large else "; small / intermediate acceptance"))  # fmt: skip
+            report.append(n)
     for r in rows_of(s4, "VII"):
         zf = r.get("z_frag")
         if zf is None or r.get("target") != "C" or int(zf) < PROJ["O"][0] / 2:
@@ -882,7 +914,8 @@ def run_d3b(table: Any, docs: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]
             n["report_only"] = "600/1000 MeV/u"
         (trig["O"] if in_trig else report).append(n)
     return {"nodes": trig, "report_only": report, "unmapped_s3_categories": sorted(unmapped),
-            "category_map_s3_large": S3_CATEGORY_ZF, "outcomes": {"H3": _per_projectile(trig)}}
+            "category_map_s3": S3_CATEGORY_ZF, "outcomes": {"H3": _per_projectile(trig)},
+            "trigger_basis": "S4 Table VII only (16O, C, 290/400, Z_F = 7, 6, 5)"}
 
 
 def ame_node_fn() -> Callable[..., Any]:
@@ -1078,6 +1111,29 @@ def hypothesis_status(per_proj: Mapping[str, Mapping[str, Any]]) -> str:
     return "NOT_FIRED"
 
 
+def h3_combined(d3b: Mapping[str, Mapping[str, Any]], d3a: Mapping[str, Any]) -> dict[str, Any]:
+    """A-11 clarification 2 (3): 16O FIRED if a confirmed D3(a) discrepancy affects it or D3(b)-16O
+    FIRED; NOT_FIRED only if D3(a) AGREE and D3(b)-16O NOT_FIRED; otherwise NOT_EVALUABLE.  12C
+    (and 4He, same form): FIRED if a confirmed discrepancy affects it, otherwise NOT_EVALUABLE
+    (UNDETERMINED at hypothesis level)."""
+    affected = set(d3a["affected_projectiles"])
+    out: dict[str, Any] = {}
+    for proj in PROJ:
+        if proj in affected:
+            out[proj] = {"outcome": "FIRED", "sub_class": "transcription"}
+        elif proj == "O":
+            b = str(d3b[proj]["outcome"])
+            if b == "FIRED":
+                out[proj] = {"outcome": "FIRED", "sub_class": "D3(b)"}
+            elif b == "NOT_FIRED" and d3a["result"] == "AGREE":
+                out[proj] = {"outcome": "NOT_FIRED"}
+            else:
+                out[proj] = {"outcome": "NOT_EVALUABLE", "d3b": b, "d3a": d3a["result"]}
+        else:
+            out[proj] = {"outcome": "NOT_EVALUABLE", "reason": "D3(b) report-only / no data"}
+    return out
+
+
 def run_triggers(records: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
     keys = ("code_sha", "table_id", "rule_text_sha256")
     for k in keys:
@@ -1089,11 +1145,14 @@ def run_triggers(records: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
             raise SystemExit(f"refused: {name} is a DEFECT STOP (an implementation finding)")
     if "d3" in records and not records["d3"].get("d3c", {}).get("pass"):
         raise SystemExit("refused: d3.json lacks a passing D3(c) self-check")
+    if "d3a" not in records:
+        raise SystemExit("refused: d3a.json missing (A-11 clarification 2 (2))")
     per: dict[str, Any] = {}
     for h, rec in (("H1", "d1"), ("H2", "d2"), ("H3", "d3"), ("H4", "d4")):
         if rec not in records:
             raise SystemExit(f"refused: {rec}.json missing")
         per[h] = records[rec]["outcomes"][h]
+    per["H3"] = h3_combined(per["H3"], records["d3a"]["d3a"])
     status = {h: hypothesis_status(v) for h, v in per.items()}
     if "d5" in records:
         per["H5"] = records["d5"]["outcomes"]["H5"]
@@ -1114,9 +1173,67 @@ def run_triggers(records: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
     return {"per_hypothesis_projectile": {h: {p: v["outcome"] for p, v in d.items()}
                                           for h, d in per.items()},
             "hypothesis_status": status, "summary": summary,
-            "d3a": "not a script (blind transcription audit); not folded in here",
+            "d3a": {k: records["d3a"]["d3a"][k] for k in ("result", "affected_projectiles")},
+            "H3_detail": per["H3"],
             "records": {k: {"rule_text_sha256": v.get("rule_text_sha256")}
                         for k, v in records.items()}}  # fmt: skip
+
+
+# --- D3(a) record (A-11 clarification 2 (2)) ---------------------------------------------------
+NUCFRG2_EQ_REL = "validation/results/nuclear/v3-009/nucfrg2-equations.md"
+ION_PARTITION_REL = "src/ionmc/nuclear/ion_partition.py"
+TP3533_PREFIX = "9872a9c3"
+AUDIT_FIELDS = ("page", "equation", "nucfrg2_equations_line", "ion_partition_line", "description",
+                "confirmed", "affected_projectiles")  # fmt: skip
+QUAL6_TOL = 1e-9
+
+
+def _proj_key(x: Any) -> str:
+    k = PROJ_NAME.get(str(x), str(x))
+    if k not in PROJ:
+        raise SystemExit(f"refused: unknown projectile {x!r} in the audit file")
+    return k
+
+
+def run_d3a(audit_path: Path, repro_path: Path) -> dict[str, Any]:
+    """Ingest the blind auditor's discrepancy list and the QUAL-6 reproduction result."""
+    a_raw, r_raw = audit_path.read_bytes(), repro_path.read_bytes()
+    audit, repro = json.loads(a_raw), json.loads(r_raw)
+    acq = str(audit.get("acquisition_id", ""))
+    if not acq.startswith(TP3533_PREFIX):
+        raise SystemExit(f"refused: audit acquisition_id {acq[:12]!r} is not TP-3533 "
+                         f"({TP3533_PREFIX}...)")  # fmt: skip
+    disc = audit.get("discrepancies")
+    if not isinstance(disc, list):
+        raise SystemExit("refused: the audit file has no discrepancies list")
+    items = []
+    for d in disc:
+        miss = [f for f in AUDIT_FIELDS if f not in d]
+        if miss or not isinstance(d["confirmed"], bool) or \
+                not isinstance(d["affected_projectiles"], list):  # fmt: skip
+            raise SystemExit(f"refused: malformed audit item (missing {miss})")
+        items.append({f: d[f] for f in AUDIT_FIELDS}
+                     | {"affected_projectiles": [_proj_key(p) for p in d["affected_projectiles"]]})
+    for f in ("reference_file", "max_abs_deviation", "tolerance", "reproduced"):
+        if f not in repro:
+            raise SystemExit(f"refused: the QUAL-6 reproduction file lacks {f}")
+    if float(repro["tolerance"]) != QUAL6_TOL or not isinstance(repro["reproduced"], bool):
+        raise SystemExit("refused: QUAL-6 reproduction tolerance must be 1e-9, reproduced a bool")
+    if repro["reproduced"] != (float(repro["max_abs_deviation"]) <= QUAL6_TOL):
+        raise SystemExit("refused: reproduced is inconsistent with max_abs_deviation")
+    affected = sorted({p for d in items if d["confirmed"] for p in d["affected_projectiles"]})
+    return {"d3a": {
+        "acquisition_id": acq, "acquisition_id_prefix": TP3533_PREFIX,
+        "nucfrg2_equations_sha256": sha256_bytes((ROOT / NUCFRG2_EQ_REL).read_bytes()),
+        "ion_partition_sha256": sha256_bytes((ROOT / ION_PARTITION_REL).read_bytes()),
+        "audit_file": audit_path.name, "audit_file_sha256": sha256_bytes(a_raw),
+        "qual6_reproduction_file": repro_path.name,
+        "qual6_reproduction_file_sha256": sha256_bytes(r_raw),
+        "qual6_reproduction": {f: repro[f] for f in ("reference_file", "max_abs_deviation",
+                                                     "tolerance", "reproduced")},
+        "discrepancies": items, "result": "DISCREPANCY" if affected else "AGREE",
+        "affected_projectiles": affected,
+        "note": "reproducibility only; QUAL-6 is not re-graded"}, "hypothesis": "H3"}  # fmt: skip
 
 
 # --- seed ledger (A-11: registered before any run; SEED-1-style collision guard) --------------
@@ -1246,10 +1363,29 @@ def _ame() -> Any:
                              .read_text(encoding="ascii")))  # fmt: skip
 
 
-def cmd_run(cmd: str, out: Path, data_dir: Path, table_id: str = TABLE_ID) -> int:
+def _event_setup(table: Any) -> tuple[Any, Any]:
+    """Target nuclides and kinematics of the loaded table (hook for synthetic tests)."""
+    from ionmc.config import _ion_targets
+    from ionmc.nuclear.ion_events import IonKinematics
+
+    return _ion_targets(table), IonKinematics.from_sidecar(table.info)
+
+
+def _sampler() -> Callable[..., list[Any]]:
+    return sample_events
+
+
+def cmd_run(cmd: str, out: Path, data_dir: Path, table_id: str = TABLE_ID,
+            audit: Path | None = None, repro: Path | None = None) -> int:  # fmt: skip
     if cmd == "seeds":
         return cmd_seeds(out)
     require_clean_tree()
+    if cmd == "d3a":
+        if audit is None or repro is None:
+            raise SystemExit("refused: d3a needs --audit and --qual6-reproduction")
+        write_json(out / "d3a.json", common(cmd, table_id, [], []) | run_d3a(audit, repro)
+                   | {"status": "OK"})  # fmt: skip
+        return 0
     run_seeds = {"d1": [seed(1, j) for j in range(N_D1_NODES)],
                  "d2": [seed(2, j) for j in range(N_D2_NODES)]}.get(cmd, [])  # fmt: skip
     ledger: dict[str, Any] | None = None
@@ -1258,7 +1394,7 @@ def cmd_run(cmd: str, out: Path, data_dir: Path, table_id: str = TABLE_ID) -> in
         ledger = ledger_require(out, run_seeds)
     if cmd == "triggers":
         recs = {}
-        for name in ("d1", "d2", "d3", "d4", "d5"):
+        for name in ("d1", "d2", "d3", "d3a", "d4", "d5"):
             p = out / f"{name}.json"
             if p.is_file():
                 recs[name] = json.loads(p.read_text(encoding="utf-8"))
@@ -1274,14 +1410,13 @@ def cmd_run(cmd: str, out: Path, data_dir: Path, table_id: str = TABLE_ID) -> in
     status = "OK"
     try:
         if cmd in ("d1", "d2"):
-            from ionmc.config import _ion_targets
-            from ionmc.nuclear.ion_events import IonKinematics
-
-            tg, kin = _ion_targets(table), IonKinematics.from_sidecar(table.info)
+            tg, kin = _event_setup(table)
+            smp = _sampler()
             if cmd == "d1":
-                body = run_d1(table, docs, targets=tg, kin=kin, ame=_ame())
+                body = run_d1(table, docs, targets=tg, kin=kin, ame=_ame(), n_events=N_EVENTS,
+                              sampler=smp)  # fmt: skip
             else:
-                body = run_d2(table, docs, targets=tg, kin=kin)
+                body = run_d2(table, docs, targets=tg, kin=kin, n_events=N_EVENTS, sampler=smp)
             name = cmd
         elif cmd == "d4":
             chl = builder_channel_list(_ame(), table.arrays["grid_e_per_u"])
@@ -1301,7 +1436,7 @@ def cmd_run(cmd: str, out: Path, data_dir: Path, table_id: str = TABLE_ID) -> in
                 body["d3b"] = b
                 body["outcomes"] = b["outcomes"]
             body["hypothesis"] = "H3"
-            body["d3a"] = "not a script (blind transcription audit)"
+            body["d3a"] = "separate record d3a.json (A-11 clarification 2 (2))"
     except DefectStop as exc:
         status, name = "DEFECT_STOP", ("d3" if cmd.startswith("d3") else cmd)
         body = {"defect_stop": str(exc)}
@@ -1324,10 +1459,13 @@ def cmd_run(cmd: str, out: Path, data_dir: Path, table_id: str = TABLE_ID) -> in
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="v3009_b2.py", description="V3-009 B2 diagnostics D1-D4")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for c in ("seeds", "d1", "d2", "d3", "d3b", "d3c", "d4", "triggers"):
+    for c in ("seeds", "d1", "d2", "d3", "d3b", "d3c", "d4", "d3a", "triggers"):
         p = sub.add_parser(c)
         p.add_argument("--out", type=Path, default=ROOT / B2_REL)
         p.add_argument("--data-dir", type=Path, default=ROOT / DATA_REL)
+        if c == "d3a":
+            p.add_argument("--audit", type=Path, required=True)
+            p.add_argument("--qual6-reproduction", type=Path, required=True)
     return ap
 
 
@@ -1337,7 +1475,8 @@ def main(argv: list[str]) -> int:
         sys.path.remove(src)
     sys.path.insert(0, src)
     a = build_parser().parse_args(argv)
-    return cmd_run(a.cmd, a.out, a.data_dir)
+    return cmd_run(a.cmd, a.out, a.data_dir, audit=getattr(a, "audit", None),
+                   repro=getattr(a, "qual6_reproduction", None))
 
 
 if __name__ == "__main__":

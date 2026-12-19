@@ -353,12 +353,18 @@ def test_run_d2_synthetic_not_evaluable() -> None:
 
 def test_run_d3b_mapping_and_acceptance() -> None:
     rec = B.run_d3b(make_table(), DOCS)
-    c = rec["nodes"]["C"]
-    assert len(c) == 2 * 2 * 3 and {n["z_f"] for n in c} == {5, 4, 3}
-    assert all(n["evaluable"] for n in c)
+    assert rec["nodes"]["C"] == []  # S3 is report-only (A-11 clarification 2 (3))
+    c = [n for n in rec["report_only"] if n["projectile"] == "C"]
+    assert len(c) == 2 * 3 * 3 and {n["z_f"] for n in c} == {5, 4, 3}
+    assert not any(n["evaluable"] for n in c) and all(n["label"] == B.NOT_LFL for n in c)
+    n0 = c[0]
+    assert n0["abs_ratio_minus_1"] == pytest.approx(abs(n0["ratio_m_over_x"] - 1.0))
+    assert n0["one_sided_info_m_below_lower_bound"] == (
+        n0["ratio_m_over_x"] < 1.0 - n0["threshold"]
+    )
     assert {n["z_f"] for n in rec["nodes"]["O"]} == {7, 6, 5} and len(rec["nodes"]["O"]) == 6
-    assert {n["report_only"] for n in rec["report_only"]} == {"small / intermediate acceptance",
-                                                              "600/1000 MeV/u"}  # fmt: skip
+    assert rec["outcomes"]["H3"]["C"]["outcome"] == "NOT_EVALUABLE"
+    assert rec["outcomes"]["H3"]["O"]["n_evaluable"] == 6
     assert "≈ 2" in rec["unmapped_s3_categories"]
     assert rec["outcomes"]["H3"]["He"]["outcome"] == "NOT_EVALUABLE"
     o375 = next(n for n in rec["nodes"]["O"] if n["node"].startswith("O+C@400"))
@@ -367,20 +373,22 @@ def test_run_d3b_mapping_and_acceptance() -> None:
     assert B.sigma_zf(t, "C", "C", 100.0, 5) == pytest.approx(t.arrays["chan_sigma_mb"][1, 1, 1, 0])
 
 
-def test_d3c_self_check_pass_and_defect_stop() -> None:
+def node_fn(zp: int, ap: int, zt: int, at: int, e: float) -> Any:
+    za = np.array([[5, 11], [4, 8], [3, 6]])
+    return types.SimpleNamespace(za=za, sigma_mb=np.array([10.0, 5.0, 2.0]) * (zt + e / 100))
+
+
+def table_with(points: list[dict[str, Any]]) -> Any:
+    info = _thaw(make_table().info)
+    info["calibration"]["6-12"]["groups"] = [
+        {"family": "water", "group": g, "factor": 1.0 + 0.1 * g} for g in (1, 2, 3)
+    ]
+    info["calibration"]["6-12"]["points"] = points
+    return NuclearIonTable(info, dict(make_table().arrays), Path("synthetic"))
+
+
+def cal_points() -> list[dict[str, Any]]:
     from ionmc.nuclear import ion_calibration as ic
-
-    def node_fn(zp: int, ap: int, zt: int, at: int, e: float) -> Any:
-        za = np.array([[5, 11], [4, 8], [3, 6]])
-        return types.SimpleNamespace(za=za, sigma_mb=np.array([10.0, 5.0, 2.0]) * (zt + e / 100))
-
-    def table_with(points: list[dict[str, Any]]) -> Any:
-        info = _thaw(make_table().info)
-        info["calibration"]["6-12"]["groups"] = [
-            {"family": "water", "group": g, "factor": 1.0 + 0.1 * g} for g in (1, 2, 3)
-        ]
-        info["calibration"]["6-12"]["points"] = points
-        return NuclearIonTable(info, dict(make_table().arrays), Path("synthetic"))
 
     pts: list[dict[str, Any]] = []
     for g in (1, 2, 3):
@@ -389,6 +397,11 @@ def test_d3c_self_check_pass_and_defect_stop() -> None:
                 for s, m in (("H", 2), ("O", 1)))  # fmt: skip
         pts.append({"family": "water", "group": g, "e_per_u": 250.0,
                     "sigma_calibrated_mb": (1.0 + 0.1 * g) * w})  # fmt: skip
+    return pts
+
+
+def test_d3c_self_check_pass_and_defect_stop() -> None:
+    pts = cal_points()
     res = B.run_d3c(table_with(pts), node_fn)
     assert res["pass"] and len(res["points"]) == 3
     pts[1] = dict(pts[1], sigma_calibrated_mb=pts[1]["sigma_calibrated_mb"] * (1 + 1e-8))
@@ -450,13 +463,19 @@ def test_triggers_status_rules() -> None:
     recs = {"d1": dict(base, outcomes={"H1": per("NOT_EVALUABLE")}),
             "d2": dict(base, outcomes={"H2": per("NOT_EVALUABLE")}),
             "d3": dict(base, outcomes={"H3": per("NOT_FIRED")}, d3c={"pass": True}),
+            "d3a": dict(base, d3a={"result": "AGREE", "affected_projectiles": []}),
             "d4": dict(base, outcomes={"H4": {"He": {"outcome": "NOT_EVALUABLE"},
                                               "C": {"outcome": "NOT_FIRED"},
                                               "O": {"outcome": "NOT_FIRED"}}})}  # fmt: skip
     res = B.run_triggers(recs)
     st = res["hypothesis_status"]
+    # H3: 16O NOT_FIRED (AGREE + D3(b) NOT_FIRED); 12C / 4He NOT_EVALUABLE -> overall NOT_FIRED
+    assert res["per_hypothesis_projectile"]["H3"] == {"He": "NOT_EVALUABLE", "C": "NOT_EVALUABLE",
+                                                      "O": "NOT_FIRED"}  # fmt: skip
     assert st == {"H1": "UNDETERMINED", "H2": "UNDETERMINED", "H3": "NOT_FIRED",
                   "H4": "NOT_FIRED", "H5": "PENDING_D5"}  # fmt: skip
+    with pytest.raises(SystemExit, match="d3a"):
+        B.run_triggers({k: v for k, v in recs.items() if k != "d3a"})
     assert res["summary"] == "incomplete: D5 pending"
     recs["d5"] = dict(base, outcomes={"H5": per("NOT_FIRED")})
     assert B.run_triggers(recs)["summary"] == (
@@ -639,3 +658,155 @@ def test_d1_d2_ledger_refusal_and_consume(tmp_path: Path, monkeypatch: pytest.Mo
     assert {e["run_id"] for e in back["entries"][:9]} == {"d1.json"}
     assert back["entries"][10]["status"] == "planned"
     B.ledger_require(out, [B.seed(1, 0)])  # consumed is accepted
+
+
+# --- A-11 clarification 2 ------------------------------------------------------------------------
+def test_h3_combined_rule() -> None:
+    def b(o: str) -> dict[str, Any]:
+        return {"He": {"outcome": "NOT_EVALUABLE"}, "C": {"outcome": "NOT_EVALUABLE"},
+                "O": {"outcome": o}}  # fmt: skip
+
+    agree = {"result": "AGREE", "affected_projectiles": []}
+    disc_c = {"result": "DISCREPANCY", "affected_projectiles": ["C"]}
+    disc_o = {"result": "DISCREPANCY", "affected_projectiles": ["O"]}
+
+    def oc(d3b: dict[str, Any], d3a: dict[str, Any]) -> dict[str, str]:
+        return {p: v["outcome"] for p, v in B.h3_combined(d3b, d3a).items()}
+
+    assert oc(b("NOT_FIRED"), agree) == {"He": "NOT_EVALUABLE", "C": "NOT_EVALUABLE",
+                                         "O": "NOT_FIRED"}  # fmt: skip
+    assert oc(b("FIRED"), agree)["O"] == "FIRED"
+    assert oc(b("NOT_FIRED"), disc_o)["O"] == "FIRED"
+    r = oc(b("NOT_FIRED"), disc_c)
+    assert r["C"] == "FIRED" and r["O"] == "NOT_EVALUABLE"  # NOT_FIRED only with D3(a) AGREE
+    assert B.h3_combined(b("NOT_FIRED"), disc_c)["C"]["sub_class"] == "transcription"
+    assert oc(b("NOT_EVALUABLE"), agree)["O"] == "NOT_EVALUABLE"
+
+
+def _audit_files(d: Path, confirmed: bool = True, acq: str = "9872a9c3" + "0" * 24,
+                 dev: float = 1e-12) -> tuple[Path, Path]:  # fmt: skip
+    a, r = d / "audit.json", d / "qual6-repro.json"
+    a.write_text(json.dumps({"acquisition_id": acq, "discrepancies": [
+        {"page": 7, "equation": "(33)", "nucfrg2_equations_line": 120, "ion_partition_line": 355,
+         "description": "rounding", "confirmed": confirmed, "affected_projectiles": ["12C"]},
+        {"page": 9, "equation": "(35)", "nucfrg2_equations_line": 130, "ion_partition_line": 359,
+         "description": "noted", "confirmed": False, "affected_projectiles": ["16O"]}]}),
+        encoding="utf-8")  # fmt: skip
+    r.write_text(
+        json.dumps(
+            {
+                "reference_file": "qual6-attempt-3.json",
+                "max_abs_deviation": dev,
+                "tolerance": 1e-9,
+                "reproduced": dev <= 1e-9,
+            }
+        ),
+        encoding="utf-8",
+    )
+    return a, r
+
+
+def test_d3a_ingest_and_refusals(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "repo"
+    for rel in (B.NUCFRG2_EQ_REL, B.ION_PARTITION_REL):
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text("x\n", encoding="utf-8")
+    monkeypatch.setattr(B, "ROOT", root)
+    a, r = _audit_files(tmp_path)
+    rec = B.run_d3a(a, r)["d3a"]
+    assert rec["result"] == "DISCREPANCY" and rec["affected_projectiles"] == ["C"]
+    assert rec["acquisition_id_prefix"] == "9872a9c3" and len(rec["audit_file_sha256"]) == 64
+    assert rec["qual6_reproduction"]["reproduced"] is True
+    a2, r2 = _audit_files(tmp_path, confirmed=False)
+    assert B.run_d3a(a2, r2)["d3a"]["result"] == "AGREE"
+    a3, r3 = _audit_files(tmp_path, acq="deadbeef")
+    with pytest.raises(SystemExit, match="TP-3533"):
+        B.run_d3a(a3, r3)
+    a4, r4 = _audit_files(tmp_path)
+    doc = json.loads(r4.read_text())
+    r4.write_text(json.dumps(dict(doc, reproduced=False)), encoding="utf-8")
+    with pytest.raises(SystemExit, match="inconsistent"):
+        B.run_d3a(a4, r4)
+    r4.write_text(json.dumps(dict(doc, tolerance=1e-6)), encoding="utf-8")
+    with pytest.raises(SystemExit, match="1e-9"):
+        B.run_d3a(a4, r4)
+
+
+def test_clean_tree_tolerates_only_the_record_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    ok = [f"?? {B.B2_REL}/d1.json", f" M {B.B2_REL}/seed-ledger.json", f"?? {B.B2_REL}/d3a.json"]
+    monkeypatch.setattr(B, "git_status_lines", lambda: ok)
+    B.require_clean_tree()
+    for bad in (f"?? {B.B2_REL}/other.json", f" M {B.B2_REL}/data/S1.json", " M src/ionmc/x.py"):
+        monkeypatch.setattr(B, "git_status_lines", lambda bad=bad: [*ok, bad])
+        with pytest.raises(SystemExit) as exc:
+            B.require_clean_tree()
+        assert exc.value.code == 2
+
+
+def _git(root: Path, *args: str) -> str:
+    import subprocess
+
+    r = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=root,
+                       capture_output=True, text=True, check=True)  # fmt: skip
+    return r.stdout.strip()
+
+
+def test_cli_sequence_one_code_sha(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "repo"
+    files = {
+        B.PLAN_REL: "x\n**[2026-12-19, A-11: t]**\n(9) **Q.**\nNot a clinical claim.\nmore\n",
+        B.SELF_REL: "# script copy\n", B.DRIVER_REL: "# driver copy\n",
+        B.NUCFRG2_EQ_REL: "eqs\n", B.ION_PARTITION_REL: "# partition\n",
+        **{f"{B.DATA_REL}/{s}.json": json.dumps(d) for s, d in DOCS.items()},
+    }  # fmt: skip
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+    _git(root, "init", "-q")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "synthetic")
+    head = _git(root, "rev-parse", "HEAD")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    frag9, perf = outside / "frag9.json", outside / "perf.json"
+    frag9.write_text(json.dumps({"entries": [{"seed": 20900001}]}), encoding="utf-8")
+    perf.write_text(json.dumps({"entries": [{"seed": 21001000}]}), encoding="utf-8")
+    audit, repro = _audit_files(outside, confirmed=False)
+    table = table_with(cal_points())
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    for k, v in {
+        "ROOT": root,
+        "FRAG9_LEDGER": frag9,
+        "PERFCAL_LEDGER": perf,
+        "N_EVENTS": 200,
+        "load_table": lambda _id: table,
+        "ame_node_fn": lambda: node_fn,
+        "_ame": lambda: None,
+        "_event_setup": lambda _t: (None, None),
+        "_sampler": lambda: fake_sampler,
+        "builder_channel_list": lambda _a, _g: (lambda p, e, g: [(1, 1, 1)]),
+    }.items():
+        monkeypatch.setattr(B, k, v)  # fmt: skip
+    for argv in (
+        ["seeds"],
+        ["d1"],
+        ["d2"],
+        ["d3"],
+        ["d4"],
+        ["d3a", "--audit", str(audit), "--qual6-reproduction", str(repro)],
+        ["triggers"],
+    ):
+        assert B.main(argv) == 0, argv
+    b2 = root / B.B2_REL
+    names = ("d1", "d2", "d3", "d4", "d3a", "triggers")
+    recs = {n: json.loads((b2 / f"{n}.json").read_text(encoding="utf-8")) for n in names}
+    assert {r["code_sha"] for r in recs.values()} == {head}
+    assert len({r["rule_text_sha256"] for r in recs.values()}) == 1
+    led = json.loads((b2 / "seed-ledger.json").read_text(encoding="utf-8"))
+    assert {e["status"] for e in led["entries"] if e["d"] in (1, 2)} == {"consumed"}
+    assert recs["triggers"]["hypothesis_status"]["H1"] == "UNDETERMINED"
+    assert recs["triggers"]["d3a"]["result"] == "AGREE"
+    (root / "foreign.txt").write_text("x\n", encoding="utf-8")
+    with pytest.raises(SystemExit) as exc:
+        B.main(["triggers"])
+    assert exc.value.code == 2
