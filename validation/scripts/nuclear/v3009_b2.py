@@ -1701,9 +1701,11 @@ def _a12_node_arms(tab_b: Any, tab_k: Any, node: Mapping[str, Any]) -> dict[str,
     return {"arms": arms, "arm_n": {k: v for k, v in n.items() if k != "m"}}
 
 
-def a12_path_average(table: Any, e_in: float, e_out: float) -> tuple[float, float]:
-    """Mean of the model sigma_cc,water interval (each end) over e_out -> e_in, uniform in energy:
-    trapezoid over the piecewise points {e_out, table grid nodes strictly inside, e_in}."""
+def a12_energy_mean(table: Any, e_in: float, e_out: float) -> tuple[float, float]:
+    """Mean of the model sigma_cc,water interval (each end) over e_out -> e_in, UNIFORM IN ENERGY:
+    trapezoid over the piecewise points {e_out, table grid nodes strictly inside, e_in}.  This is NOT
+    the path-length-weighted thick-target observable of S14 (which weights by 1/S(E), the inverse
+    water stopping power); it is recorded as information only (review REVIEW-f6da36c1)."""
     grid = [float(g) for g in table.arrays["grid_e_per_u"] if e_out < float(g) < e_in]
     es = [e_out, *grid, e_in]
     ms = [a12_sigma_cc(table, "water", e) for e in es]
@@ -1767,10 +1769,11 @@ def run_a12(tab_b: Any, tab_k: Any, docs: Mapping[str, Any]) -> dict[str, Any]:
         "N2_N3_same_experiment": True,
         "S11": dict(s11n) | _a12_node_arms(tab_b, tab_k, s11n)
                | {"in_domain": a12_domain_flags(tab_k, float(s11["E_per_A_MeV"]))},  # fmt: skip
-        "path_average_water": {
-            "label": "thick-target convention, information only",
+        "energy_mean_water": {
+            "label": "uniform-in-energy mean over the table grid; NOT the path-length-weighted "
+                     "thick-target observable (which weights by 1/S(E)); information only",
             "e_in_mev_u": e_in, "e_out_mev_u": e_out, "x_mb": x14, "u_rel": u14,
-            "arms": {tag: _a12_arm(a12_path_average(t, e_in, e_out), x14, u14)
+            "arms": {tag: _a12_arm(a12_energy_mean(t, e_in, e_out), x14, u14)
                      for tag, t in (("B", tab_b), ("K", tab_k))}},  # fmt: skip
         "s14_partials": partials,
     }

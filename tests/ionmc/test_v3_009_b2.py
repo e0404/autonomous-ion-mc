@@ -1075,16 +1075,18 @@ def test_a12_run_outcomes_follow_the_arms() -> None:
     assert nodes["N4"]["arms"]["K"]["a"] == B.ATT
     assert nodes["N4"]["arms"]["K"]["d"] == 0.0 and len(nodes["N4"]["arms"]["K"]["m"]) == 2
     ro = res["report_only"]
-    assert ro["path_average_water"]["label"] == "thick-target convention, information only"
+    assert ro["energy_mean_water"]["label"].startswith(
+        "uniform-in-energy mean over the table grid; NOT"
+    )
     assert [p["delta_z"] for p in ro["s14_partials"]] == [1, 2, 3]
     assert ro["S11"]["target"] == "C"
 
 
-def test_a12_path_average_is_the_energy_mean() -> None:
+def test_a12_energy_mean_is_the_uniform_energy_mean() -> None:
     tb, _ = _a12_tables()
     es = np.linspace(136.0, 200.0, 4001)
     iv = np.array([B.a12_sigma_cc(tb, "water", float(e)) for e in es])
-    assert B.a12_path_average(tb, 200.0, 136.0) == pytest.approx(tuple(iv.mean(axis=0)), rel=1e-3)
+    assert B.a12_energy_mean(tb, 200.0, 136.0) == pytest.approx(tuple(iv.mean(axis=0)), rel=1e-3)
 
 
 def test_a12_data_value_inside_the_interval_gives_d_zero() -> None:
