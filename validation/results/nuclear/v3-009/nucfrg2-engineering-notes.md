@@ -11,8 +11,9 @@ the next `src/ionmc` commit. Not a clinical claim.
   calls eq. (15) a small-distortion formula; Delta S < 0 occurs only at F >~ 0.95 next to the (A7)/(A8) central limit
   where Delta S = 0. Without the clamp E_S would reach about -2.7 GeV (12C + C) and near-central collisions would be
   booked as Delta A < 0.5 (model-only scratchpad probe of the A-12 planner, no data). The clamp is inactive for every H
-  target and for 16O + C; its effect on the shipped tables is bounded by the A-12 regression test (no Delta Z share
-  moves by more than 0.002, no sigma_cc by more than 0.1 %).
+  target and for 16O + C; its effect on the shipped tables will be bounded by the A-12 regression test (planned, plan A-12 item (3)
+  and sequence (5)(ii); not yet committed at this head): no Delta Z share by more than 0.002, no sigma_cc by more
+  than 0.1 %. Until that test exists the bound rests on the planner's model-only probe (scratchpad, not evidence).
 - ENG note (same date; unconfirmed by the audit, documented): eq. (19) C_t is set to 0 in the central region with
   r_P > r_T (`ion_partition.py`, line 265 at c53e1fff), where the paper's square root has a negative argument and C_t
   is undefined; no cited alternative exists (the geometric reading C_t = 2 r_T is uncited and is not adopted).
