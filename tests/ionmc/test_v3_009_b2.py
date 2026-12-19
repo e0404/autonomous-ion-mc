@@ -519,7 +519,7 @@ def test_no_field_named_source_in_records() -> None:
 
 
 def test_dirty_tree_refusal(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setattr(B, "git_status_lines", lambda: [" M src/ionmc/x.py"])
+    monkeypatch.setattr(B, "git_status_entries", lambda: [(" M", ("src/ionmc/x.py",))])
 
     def boom(_: str) -> Any:
         raise AssertionError("the table must not be loaded on a dirty tree")
@@ -582,7 +582,7 @@ def _ledgers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, frag9: list[int],
     p.write_text(json.dumps({"entries": [{"seed": s} for s in perf]}), encoding="utf-8")
     monkeypatch.setattr(B, "FRAG9_LEDGER", f)
     monkeypatch.setattr(B, "PERFCAL_LEDGER", p)
-    monkeypatch.setattr(B, "git_status_lines", lambda: [])
+    monkeypatch.setattr(B, "git_status_entries", lambda: [])
 
 
 def test_seed_ledger_writer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -689,6 +689,24 @@ def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _fresh_repro(root: Path, head: str, dev: float = 1e-12) -> dict[str, Any]:
+    return {
+        "schema": B.REPRO_SCHEMA, "code_sha": head, "reference_file": B.QUAL6_REFERENCE_REL,
+        "reference_sha256": _sha(root / B.QUAL6_REFERENCE_REL),
+        "module_sha256_working_tree": _sha(root / B.ION_PARTITION_REL),
+        "module_sha256_recorded": "f" * 64, "max_abs_deviation": dev,
+        "max_abs_deviation_field": "/rows[0]/sigma", "tolerance": 1e-9,
+        "reproduced": dev <= 1e-9, "verdict_recorded": "FAIL", "not_a_clinical_claim": True,
+    }  # fmt: skip
+
+
+def _install_rerun(monkeypatch: pytest.MonkeyPatch, fresh: dict[str, Any]) -> None:
+    """The reproduce module's ``build`` and the AME loader replaced for the synthetic repo."""
+    monkeypatch.setattr(B, "load_qual6_reproducer",
+                        lambda: types.SimpleNamespace(build=lambda _t: dict(fresh)))  # fmt: skip
+    monkeypatch.setattr(B, "qual6_ame_table", lambda: None)
+
+
 def _audit_files(
     d: Path,
     root: Path,
@@ -702,25 +720,21 @@ def _audit_files(
     a, r = d / "audit.json", d / "qual6-repro.json"
     audit = {
         "schema": B.AUDIT_SCHEMA, "acquisition_id": B.TP3533_ACQUISITION_ID,
-        "pdf_sha256": B.TP3533_PDF_SHA256, "equations_checked": ["1", "2", "33", "35"],
-        "n_agree": 3 if confirmed else 4,
+        "pdf_sha256": B.TP3533_PDF_SHA256, "equations_checked": list(B.EQUATION_IDS),
+        "n_agree": 53 if confirmed else 54, "audited_head": "1" * 40,
+        "nucfrg2_equations_sha256": _sha(root / B.NUCFRG2_EQ_REL),
+        "ion_partition_sha256": _sha(root / B.ION_PARTITION_REL),
         "discrepancies": [
-            {"page": 7, "equation": "(33)", "nucfrg2_equations_line": 120,
+            {"page": 7, "equation": "33", "nucfrg2_equations_line": 120,
              "ion_partition_line": 355, "description": "rounding", "confirmed": confirmed,
              "affected_projectiles": ["12C"]},
-            {"page": 9, "equation": "(35)", "nucfrg2_equations_line": None,
+            {"page": 9, "equation": "35", "nucfrg2_equations_line": None,
              "ion_partition_line": None, "description": "noted", "confirmed": False,
              "affected_projectiles": []},
         ],
     }  # fmt: skip
-    repro = {
-        "schema": B.REPRO_SCHEMA, "code_sha": head, "reference_file": B.QUAL6_REFERENCE_REL,
-        "reference_sha256": _sha(root / B.QUAL6_REFERENCE_REL),
-        "module_sha256_working_tree": _sha(root / B.ION_PARTITION_REL),
-        "max_abs_deviation": dev, "tolerance": 1e-9, "reproduced": dev <= 1e-9,
-    }  # fmt: skip
     a.write_text(json.dumps(audit | (audit_over or {})), encoding="utf-8")
-    r.write_text(json.dumps(repro | (repro_over or {})), encoding="utf-8")
+    r.write_text(json.dumps(_fresh_repro(root, head, dev) | (repro_over or {})), encoding="utf-8")
     return a, r
 
 
@@ -754,12 +768,14 @@ def test_d3a_ingest_and_refusals(
 ) -> None:
     root, head = _mk_repo(tmp_path)
     monkeypatch.setattr(B, "ROOT", root)
+    _install_rerun(monkeypatch, _fresh_repro(root, head))
     out = tmp_path / "o"
     out.mkdir()
     a, r = _audit_files(out, root, head)
     rec = B.run_d3a(a, r)["d3a"]
     assert rec["result"] == "DISCREPANCY" and rec["affected_projectiles"] == ["C"]
-    assert rec["audit_checked"]["n_confirmed"] == 1 and rec["audit_checked"]["n_agree"] == 3
+    assert rec["audit_checked"]["n_confirmed"] == 1 and rec["audit_checked"]["n_agree"] == 53
+    assert rec["audit_checked"]["audited_head"] == "1" * 40
     assert rec["audit_checked"]["pdf_sha256"] == B.TP3533_PDF_SHA256
     chk = rec["qual6_reproduction_checked"]
     assert chk["code_sha"] == head and chk["reference_sha256"] == _sha(root / B.QUAL6_REFERENCE_REL)
@@ -770,7 +786,13 @@ def test_d3a_ingest_and_refusals(
         "schema": ({"schema": "x"}, "audit schema"),
         "acq": ({"acquisition_id": B.TP3533_PREFIX + "0" * 24}, "TP-3533"),
         "pdf": ({"pdf_sha256": B.TP3533_PDF_SHA256[:-1] + "0"}, "pdf_sha256"),
-        "count": ({"n_agree": 4}, "equations_checked"),
+        "count": ({"n_agree": 54}, "equations_checked"),
+        "empty": ({"equations_checked": [], "n_agree": -1}, "frozen set"),
+        "partial": ({"equations_checked": list(B.EQUATION_IDS)[:-1], "n_agree": 52}, "frozen set"),
+        "dup": ({"equations_checked": [*list(B.EQUATION_IDS)[:-1], "1"]}, "frozen set"),
+        "head": ({"audited_head": "HEAD"}, "audited_head"),
+        "stale_eq": ({"nucfrg2_equations_sha256": "0" * 64}, "nucfrg2_equations_sha256"),
+        "stale_ip": ({"ion_partition_sha256": "0" * 64}, "ion_partition_sha256"),
     }
     for over, msg in bad_audit.values():
         a3, r3 = _audit_files(out, root, head, audit_over=over)
@@ -779,6 +801,8 @@ def test_d3a_ingest_and_refusals(
     for item, msg in (
         ({"affected_projectiles": []}, "names no projectile"),
         ({"ion_partition_line": "355"}, "not an int"),
+        ({"equation": "35"}, "duplicate discrepancy equation"),
+        ({"equation": "40"}, "not in the frozen set"),
     ):
         disc = [dict(base["discrepancies"][0], **item), base["discrepancies"][1]]
         a4, r4 = _audit_files(out, root, head, audit_over={"discrepancies": disc})
@@ -789,23 +813,42 @@ def test_d3a_ingest_and_refusals(
         ({"reference_file": "qual6-attempt-3.json"}, "reference_file"),
         ({"reference_sha256": "0" * 64}, "reference_sha256"),
         ({"module_sha256_working_tree": "0" * 64}, "module_sha256_working_tree"),
+        ({"max_abs_deviation": 0.0}, "max_abs_deviation"),  # fabricated: differs from rerun
+        ({"max_abs_deviation_field": "/x"}, "max_abs_deviation_field"),
+        ({"verdict_recorded": "PASS"}, "verdict_recorded"),
+        ({"module_sha256_recorded": "0" * 64}, "module_sha256_recorded"),
+        ({"not_a_clinical_claim": False}, "not_a_clinical_claim"),
         ({"tolerance": 1e-6}, "1e-9"),
-        ({"reproduced": False}, "inconsistent"),
     )
     for over, msg in bad_repro:
         a5, r5 = _audit_files(out, root, head, repro_over=over)
         _refused(lambda a5=a5, r5=r5: B.run_d3a(a5, r5), capsys, msg)
+    _install_rerun(monkeypatch, _fresh_repro(root, head, dev=1e-3))  # the rerun does not reproduce
+    a6, r6 = _audit_files(out, root, head)  # file claims 1e-12, reproduced
+    _refused(lambda: B.run_d3a(a6, r6), capsys, "max_abs_deviation")
+    _install_rerun(monkeypatch, _fresh_repro(root, "0" * 40))
+    _refused(lambda: B.run_d3a(a6, r6), capsys, "HEAD")
 
 
 def test_clean_tree_tolerates_only_the_record_set(monkeypatch: pytest.MonkeyPatch) -> None:
-    ok = [f"?? {B.B2_REL}/d1.json", f" M {B.B2_REL}/seed-ledger.json", f"?? {B.B2_REL}/d3a.json"]
-    monkeypatch.setattr(B, "git_status_lines", lambda: ok)
+    ok = [("??", (f"{B.B2_REL}/d1.json",)), (" M", (f"{B.B2_REL}/seed-ledger.json",)),
+          ("??", (f"{B.B2_REL}/d3a.json",))]  # fmt: skip
+    monkeypatch.setattr(B, "git_status_entries", lambda: ok)
     B.require_clean_tree()
-    for bad in (f"?? {B.B2_REL}/other.json", f" M {B.B2_REL}/data/S1.json", " M src/ionmc/x.py"):
-        monkeypatch.setattr(B, "git_status_lines", lambda bad=bad: [*ok, bad])
+    bads = [("??", (f"{B.B2_REL}/other.json",)), (" M", (f"{B.B2_REL}/data/S1.json",)),
+            (" M", ("src/ionmc/x.py",)), ("R ", (f"{B.B2_REL}/d4.json", "src/x.py"))]  # fmt: skip
+    for bad in bads:
+        monkeypatch.setattr(B, "git_status_entries", lambda bad=bad: [*ok, bad])
         with pytest.raises(SystemExit) as exc:
             B.require_clean_tree()
         assert exc.value.code == 2
+
+
+def test_parse_porcelain_z() -> None:
+    out = f"?? {B.B2_REL}/d1.json -> d2.json\0R  new.json\0old.json\0C  c.json\0o.json\0 M a b\0"
+    assert B.parse_porcelain_z(out) == [
+        ("??", (f"{B.B2_REL}/d1.json -> d2.json",)), ("R ", ("new.json", "old.json")),
+        ("C ", ("c.json", "o.json")), (" M", ("a b",))]  # fmt: skip
 
 
 def _git(root: Path, *args: str) -> str:
@@ -824,6 +867,7 @@ def test_cli_sequence_one_code_sha(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     frag9.write_text(json.dumps({"entries": [{"seed": 20900001}]}), encoding="utf-8")
     perf.write_text(json.dumps({"entries": [{"seed": 21001000}]}), encoding="utf-8")
     audit, repro = _audit_files(outside, root, head, confirmed=False)
+    _install_rerun(monkeypatch, _fresh_repro(root, head))
     table = table_with(cal_points())
     monkeypatch.setattr(sys, "path", list(sys.path))
     for k, v in {
@@ -870,11 +914,17 @@ def test_rename_onto_record_path_is_foreign(
     root, _ = _mk_repo(tmp_path)
     monkeypatch.setattr(B, "ROOT", root)
     B.require_clean_tree()
-    (root / B.B2_REL).mkdir(parents=True, exist_ok=True)
-    _git(root, "mv", B.DRIVER_REL, f"{B.B2_REL}/d4.json")
-    assert any(" -> " in ln for ln in B.git_status_lines())
+    b2 = root / B.B2_REL
+    b2.mkdir(parents=True, exist_ok=True)
+    tricky = b2 / "d1.json -> d2.json"  # an untracked file literally named like a rename
+    tricky.write_text("{}\n", encoding="utf-8")
+    assert ("??", (f"{B.B2_REL}/d1.json -> d2.json",)) in B.git_status_entries()
     with pytest.raises(SystemExit) as exc:
         B.require_clean_tree()
     assert exc.value.code == 2
-    assert B._status_paths(f"R  a -> {B.B2_REL}/d1.json") == ["a", f"{B.B2_REL}/d1.json"]
-    assert B._status_paths(f"C  {B.B2_REL}/d1.json -> b") == [f"{B.B2_REL}/d1.json", "b"]
+    tricky.unlink()
+    _git(root, "mv", B.DRIVER_REL, f"{B.B2_REL}/d4.json")
+    assert ("R ", (f"{B.B2_REL}/d4.json", B.DRIVER_REL)) in B.git_status_entries()
+    with pytest.raises(SystemExit) as exc:
+        B.require_clean_tree()
+    assert exc.value.code == 2

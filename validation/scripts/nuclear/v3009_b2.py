@@ -204,20 +204,40 @@ def _git(*args: str) -> str:
     return r.stdout
 
 
-def git_status_lines() -> list[str]:
-    return [ln for ln in _git("status", "--porcelain", "--untracked-files=all").splitlines() if ln]
+def parse_porcelain_z(out: str) -> list[tuple[str, tuple[str, ...]]]:
+    """``git status --porcelain=v1 -z`` entries as (XY, paths).  Entries are NUL-delimited; for a
+    rename / copy (R or C in X or Y) the NEXT field is the original path.  `` -> `` is plain path
+    text."""
+    fields = out.split("\0")
+    res: list[tuple[str, tuple[str, ...]]] = []
+    i = 0
+    while i < len(fields):
+        f = fields[i]
+        i += 1
+        if not f:
+            continue
+        xy, path = f[:2], f[3:]
+        if "R" in xy or "C" in xy:
+            if i >= len(fields) or not fields[i]:
+                raise SystemExit("refused: malformed git status -z rename entry")
+            res.append((xy, (path, fields[i])))
+            i += 1
+        else:
+            res.append((xy, (path,)))
+    return res
 
 
-def _status_paths(line: str) -> list[str]:
-    """Every path of a porcelain v1 line: both sides of a rename / copy (``old -> new``)."""
-    return [p.strip().strip('"') for p in line[3:].split(" -> ")]
+def git_status_entries() -> list[tuple[str, tuple[str, ...]]]:
+    return parse_porcelain_z(_git("status", "--porcelain=v1", "-z", "--untracked-files=all"))
 
 
 def require_clean_tree() -> None:
     """Exit 2 unless the tree is clean EXCEPT for the B2 record set (A-11 clarification 2 (1)):
-    ``RECORD_NAMES`` under the b2 results directory, untracked or modified."""
+    ``RECORD_NAMES`` under the b2 results directory, untracked or modified; every path of an entry
+    (both sides of a rename / copy) must be a record path."""
     allowed = {f"{B2_REL}/{n}" for n in RECORD_NAMES}
-    bad = [ln for ln in git_status_lines() if any(p not in allowed for p in _status_paths(ln))]
+    bad = [f"{xy} {' <- '.join(ps)}" for xy, ps in git_status_entries()
+           if any(p not in allowed for p in ps)]  # fmt: skip
     if bad:
         print("refused: the working tree is dirty outside the B2 record set:",
               *bad[:20], sep="\n  ", file=sys.stderr)  # fmt: skip
@@ -1189,6 +1209,13 @@ QUAL6_REFERENCE_REL = "validation/results/nuclear/v3-009/qual6-attempt-3.json"
 AUDIT_FIELDS = ("page", "equation", "nucfrg2_equations_line", "ion_partition_line", "description",
                 "confirmed", "affected_projectiles")  # fmt: skip
 QUAL6_TOL = 1e-9
+EQUATION_IDS: tuple[str, ...] = (*(str(i) for i in range(1, 40)), "59", "60",
+                                 *(f"A{i}" for i in range(1, 14)))  # fmt: skip
+"""The frozen D3(a) equation set: TP-3533 eqs (1)-(39), (59)-(60), (A1)-(A13) (54 ids)."""
+QUAL6_REPRO_REL = "validation/scripts/nuclear/v3009_qual6_reproduce.py"
+REPRO_COMPARED = ("max_abs_deviation", "max_abs_deviation_field", "reproduced", "reference_sha256",
+                  "module_sha256_working_tree", "module_sha256_recorded", "verdict_recorded",
+                  "code_sha", "schema")  # fmt: skip
 
 
 def _refuse(msg: str) -> None:
@@ -1221,6 +1248,26 @@ def _check_audit(audit: Mapping[str, Any]) -> tuple[list[dict[str, Any]], dict[s
             or isinstance(n_agree, bool):  # fmt: skip
         _refuse("the audit file needs lists discrepancies / equations_checked and an int n_agree")
     assert isinstance(disc, list) and isinstance(eqs, list) and isinstance(n_agree, int)
+    if len(eqs) != len(EQUATION_IDS) or set(map(str, eqs)) != set(EQUATION_IDS) or \
+            len(set(map(str, eqs))) != len(eqs):  # fmt: skip
+        _refuse("equations_checked is not exactly the frozen set (1)-(39), (59)-(60), (A1)-(A13)")
+    head = audit.get("audited_head")
+    if not (isinstance(head, str) and len(head) == 40
+            and all(c in "0123456789abcdef" for c in head)):  # fmt: skip
+        _refuse(f"audited_head {head!r} is not a 40-hex commit")
+    for key, rel in (("nucfrg2_equations_sha256", NUCFRG2_EQ_REL),
+                     ("ion_partition_sha256", ION_PARTITION_REL)):  # fmt: skip
+        cur = sha256_bytes((ROOT / rel).read_bytes())
+        if audit.get(key) != cur:
+            _refuse(f"audit {key} {audit.get(key)!r} != sha256 of the current {rel} ({cur})")
+    seen: set[str] = set()
+    for d in disc:
+        q = str(d.get("equation"))
+        if q not in EQUATION_IDS:
+            _refuse(f"discrepancy equation {q!r} is not in the frozen set")
+        if q in seen:
+            _refuse(f"duplicate discrepancy equation {q!r}")
+        seen.add(q)
     items = []
     for d in disc:
         miss = [f for f in AUDIT_FIELDS if f not in d]
@@ -1241,11 +1288,45 @@ def _check_audit(audit: Mapping[str, Any]) -> tuple[list[dict[str, Any]], dict[s
     return items, {"schema": AUDIT_SCHEMA, "acquisition_id": TP3533_ACQUISITION_ID,
                    "pdf_sha256": TP3533_PDF_SHA256, "n_equations_checked": len(eqs),
                    "n_agree": n_agree, "n_confirmed": n_conf,
-                   "n_unconfirmed_notes": len(items) - n_conf}  # fmt: skip
+                   "n_unconfirmed_notes": len(items) - n_conf, "audited_head": head,
+                   "nucfrg2_equations_sha256": audit["nucfrg2_equations_sha256"],
+                   "ion_partition_sha256": audit["ion_partition_sha256"],
+                   "equations_checked": list(EQUATION_IDS)}  # fmt: skip
+
+
+def load_qual6_reproducer() -> Any:
+    """``v3009_qual6_reproduce.py`` loaded by path (read-only)."""
+    name = "v3009_qual6_reproduce"
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(name, HERE / "v3009_qual6_reproduce.py")
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def qual6_ame_table() -> Any:
+    """The AME table exactly as ``v3009_qual6_reproduce.main`` loads it."""
+    from ionmc.data import ame, cache
+
+    path = cache.verify("ame2020-mass", cache.resolve_cache_dir())
+    return ame.load_ame2020(Path(path).read_text())
 
 
 def _check_repro(repro: Mapping[str, Any]) -> dict[str, Any]:
-    """Fail-closed QUAL-6 reproduction provenance (``v3009_qual6_reproduce.py`` output)."""
+    """Fail-closed QUAL-6 reproduction: the file is not trusted; the reproduction is re-run with
+    ``v3009_qual6_reproduce.build`` and the file must equal the fresh values (REVIEW-b6d4f995)."""
+    fresh = load_qual6_reproducer().build(qual6_ame_table())
+    head = code_identity()["code_sha"]
+    if fresh.get("code_sha") != head:
+        _refuse(f"QUAL-6 rerun code_sha {fresh.get('code_sha')!r} != HEAD {head}")
+    for k in REPRO_COMPARED:
+        if k not in fresh or repro.get(k) != fresh[k]:
+            _refuse(f"QUAL-6 reproduction {k} {repro.get(k)!r} != rerun {fresh.get(k)!r}")
+    if repro.get("not_a_clinical_claim") is not True:
+        _refuse("QUAL-6 reproduction lacks not_a_clinical_claim: true")
     want = {
         "schema": REPRO_SCHEMA,
         "code_sha": code_identity()["code_sha"],
@@ -1264,7 +1345,8 @@ def _check_repro(repro: Mapping[str, Any]) -> dict[str, Any]:
     assert isinstance(dev, (int, float))
     if rep != (float(dev) <= QUAL6_TOL):
         _refuse("QUAL-6 reproduction: reproduced is inconsistent with max_abs_deviation")
-    return want | {"tolerance": QUAL6_TOL, "reproduced": rep, "max_abs_deviation": float(dev)}
+    return want | {"tolerance": QUAL6_TOL, "reproduced": rep, "max_abs_deviation": float(dev),
+                   "rerun": {k: fresh[k] for k in REPRO_COMPARED}}
 
 
 def run_d3a(audit_path: Path, repro_path: Path) -> dict[str, Any]:
