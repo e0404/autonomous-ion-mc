@@ -1523,6 +1523,9 @@ Rudstam eq. (30) charge split to every Delta A; eq. (33) only splits the removed
 on C); the finding stays FIRED and uncorrected (operator checkpoint). (3) H4-12C: the frozen QUAL-7 calibration
 algorithm is extended by a C family (group tot, Delta Z 1-6, EXFOR O1044 subentry 002 totals) and a water remainder
 group (Delta Z 4-6, O1044 subentry 004 totals; Delta Z 1-3 fixed), sigma_R and `dropped` fixed, Delta Z = 0 absorbing
-(caveat recorded); new table id as the campaign-3 candidate; the A-7 chain receives a `physics-transition` link; the
-ion + nuclear PY-REF pin is re-issued, nuclear-off digests stay bitwise. (4) Fresh held-out discriminator D-A at three
-12C sigma_cc nodes (S13 H@362, S12 H@928, S12 C@928) with arms B/K/N, decided once. Not a clinical claim.
+(caveat recorded); K is a persisted CANDIDATE table only (`a12_candidate: true`, loader opt-in, never a default
+table in any backend; ordinary source-transition link, PY-REF bitwise). (4) Fresh held-out nodes (S13 H@362, S12 H@928,
+S12 C@928) all lie outside the calibration domains of the corrected groups (113-241 / 112-254 MeV/u), so both branches
+are UNVALIDATED by construction unless a bounded search finds an independent in-domain `evaluation` source before any
+K value; branch-specific power control; decisions graded once. Enabling K, B1-R and the campaign-3 fresh cases belong
+to a later A-13 (review corrections REVIEW-d2511445, REVIEW-16a6be59). Not a clinical claim.
