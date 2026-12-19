@@ -206,6 +206,52 @@ def test_default_loader_cannot_resolve_a_candidate(tmp_path: Path) -> None:
 
 
 # --- real tables (LV tier) ---------------------------------------------------------------------
+def _info_stub() -> dict[str, Any]:
+    return {"schema": "s", "builder_version": "b", "options": {"x": 1}, "sources": {"a": 1}}
+
+
+def test_baseline_with_permuted_element_order_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Synthetic: the default-table scan finds one table; the (stubbed) frozen loader returns it
+    with the element order permuted: the build refuses before any dropped_share_change block."""
+    d = tmp_path / "derived"
+    d.mkdir()
+    (d / "nuclear-ion-base.json").write_text(json.dumps({**_info_stub(), "table_id": "base"}))
+    projs = [(2, 4), (6, 12)]
+    elems = [("H", 1, 1), ("C", 6, 12), ("O", 8, 16)]
+
+    class _Stub:
+        table_id = "base"
+        projectiles = projs
+        arrays: dict[str, Any] = {}
+
+        def __init__(self, els: list[str]) -> None:
+            self.elements = els
+
+    monkeypatch.setattr(ac.NuclearIonTable, "load", lambda *a, **k: _Stub(["H", "O", "C"]))
+    with pytest.raises(ac.BuildError, match="element order"):
+        ac._default_table_arrays(_info_stub(), tmp_path, projs, elems)
+    monkeypatch.setattr(ac.NuclearIonTable, "load", lambda *a, **k: _Stub(["H", "C", "O"]))
+    assert ac._default_table_arrays(_info_stub(), tmp_path, projs, elems)[0] == "base"
+    monkeypatch.setattr(ac.NuclearIonTable, "load", lambda *a, **k: _Stub(["H", "C", "O"]))
+    with pytest.raises(ac.BuildError, match="projectile order"):
+        ac._default_table_arrays(_info_stub(), tmp_path, projs[::-1], elems)
+
+
+def test_baseline_with_sidecar_hash_mismatch_is_refused(tmp_path: Path) -> None:
+    """Synthetic: the real frozen loader checks the npz hash against the sidecar; the mismatch
+    propagates and no block is produced."""
+    d = tmp_path / "derived"
+    d.mkdir()
+    (d / "nuclear-ion-base.npz").write_bytes(b"not an npz")
+    (d / "nuclear-ion-base.json").write_text(
+        json.dumps({**_info_stub(), "table_id": "base", "npz_sha256": "0" * 64})
+    )
+    with pytest.raises(NuclearTableStaleError, match="stale"):
+        ac._default_table_arrays(_info_stub(), tmp_path, [(2, 4)], [("H", 1, 1)])
+
+
 def _cdir() -> Path:
     return cache.resolve_cache_dir(None)
 
@@ -382,7 +428,13 @@ def test_lv_eq15_clamp_bound_sigma_cc(  # pragma: no cover
 
     Measured on the full grid, every node: worst 4.294e-4 (0.0429 %), 4He + C at 1000 MeV/u.
     """
-    assert _clamp_effect(tmp_path, monkeypatch)[1] <= 1.0e-3
+    share, cc, node_share, node_cc = _clamp_effect(tmp_path, monkeypatch)
+    assert cc <= 1.0e-3
+    # regression pins of the recorded extrema and their nodes (node = (projectile, element, E))
+    assert cc == pytest.approx(4.294e-4, rel=1e-3)
+    assert (node_cc[0], node_cc[1][0], node_cc[2]) == ((2, 4), "C", 1000.0)
+    assert share == pytest.approx(0.005727, rel=1e-3)
+    assert (node_share[0], node_share[1][0], node_share[2]) == ((8, 16), "Ca", 1000.0)
 
 
 @lv

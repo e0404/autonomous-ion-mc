@@ -256,9 +256,14 @@ def derive_calibration_a12(
                           CANDIDATE_A12, e_lo_sym, domains)  # fmt: skip
 
 
-def _default_table_arrays(info: dict[str, Any], cdir: Path) -> tuple[str, dict[str, Any]]:
+def _default_table_arrays(
+    info: dict[str, Any], cdir: Path, projectiles: Sequence[tuple[int, int]],
+    elements: Sequence[Any],
+) -> tuple[str, dict[str, Any]]:  # fmt: skip
     """The default (non-candidate) table of the same cache with the candidate's schema, builder,
-    options and sources.  Fail closed unless there is exactly one."""
+    options and sources, loaded through the frozen ``NuclearIonTable.load`` (sidecar hash, id and
+    schema checks apply; a loader error propagates).  Fail closed unless there is exactly one and
+    its projectile and element order equal the candidate's."""
     keys = ("schema", "builder_version", "options", "sources")
     found = []
     for js in sorted((cdir / "derived").glob("nuclear-ion-*.json")):
@@ -266,16 +271,26 @@ def _default_table_arrays(info: dict[str, Any], cdir: Path) -> tuple[str, dict[s
             continue
         other = json.loads(js.read_text(encoding="utf-8"))
         if "a12_candidate" not in other and all(other.get(k) == info.get(k) for k in keys):
-            found.append((js, other))
+            found.append(other)
     if len(found) != 1:
         raise BuildError(
             f"A-12 candidate build needs exactly one default table (same schema, builder, "
             f"options, sources) in {cdir / 'derived'} to compute dropped_share_change; "
             f"found {len(found)}: build the default table first"
         )
-    js, other = found[0]
-    with np.load(js.with_suffix(".npz")) as z:
-        return str(other["table_id"]), {k: z[k] for k in z.files}
+    base = NuclearIonTable.load(str(found[0]["table_id"]), cdir)
+    cand_syms = [e if isinstance(e, str) else e[0] for e in elements]
+    if base.projectiles != [tuple(p) for p in projectiles]:
+        raise BuildError(
+            f"A-12 baseline table {base.table_id}: projectile order {base.projectiles} differs "
+            f"from the candidate's {list(projectiles)}; dropped_share_change refused"
+        )
+    if list(base.elements) != cand_syms:
+        raise BuildError(
+            f"A-12 baseline table {base.table_id}: element order {list(base.elements)} differs "
+            f"from the candidate's {cand_syms}; dropped_share_change refused"
+        )
+    return base.table_id, dict(base.arrays)
 
 
 def dropped_share_change(
@@ -383,7 +398,7 @@ def build_candidate_a12(
     npz_sha = write_npz_deterministic(tmp, dict(arrays))
     info = ib.sidecar_document(arrays, meta, projectiles, ic.ELEMENTS, opt, npz_sha, sources)
     info.update(candidate_sidecar_extras(meta, projectiles))
-    base_id, base_arrays = _default_table_arrays(info, cdir)
+    base_id, base_arrays = _default_table_arrays(info, cdir, projectiles, ic.ELEMENTS)
     info["dropped_share_change"] = {
         "baseline_table_id": base_id,
         **dropped_share_change(arrays, base_arrays, projectiles, ic.ELEMENTS),
