@@ -1075,9 +1075,11 @@ def test_a12_run_outcomes_follow_the_arms() -> None:
     assert nodes["N4"]["arms"]["K"]["a"] == B.ATT
     assert nodes["N4"]["arms"]["K"]["d"] == 0.0 and len(nodes["N4"]["arms"]["K"]["m"]) == 2
     ro = res["report_only"]
-    assert ro["energy_mean_water"]["label"].startswith(
-        "uniform-in-energy mean over the table grid; NOT"
-    )
+    em = ro["energy_mean_water"]
+    assert em["label"].startswith("uniform-in-energy mean over the table grid; NOT")
+    # no S14 comparison fields: the energy mean is not the thick-target observable
+    assert set(em) == {"label", "e_in_mev_u", "e_out_mev_u", "model_interval_mb"}
+    assert set(em["model_interval_mb"]) == {"B", "K"} and len(em["model_interval_mb"]["K"]) == 2
     assert [p["delta_z"] for p in ro["s14_partials"]] == [1, 2, 3]
     assert ro["S11"]["target"] == "C"
 

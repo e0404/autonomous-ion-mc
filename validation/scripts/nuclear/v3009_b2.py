@@ -1772,9 +1772,9 @@ def run_a12(tab_b: Any, tab_k: Any, docs: Mapping[str, Any]) -> dict[str, Any]:
         "energy_mean_water": {
             "label": "uniform-in-energy mean over the table grid; NOT the path-length-weighted "
                      "thick-target observable (which weights by 1/S(E)); information only",
-            "e_in_mev_u": e_in, "e_out_mev_u": e_out, "x_mb": x14, "u_rel": u14,
-            "arms": {tag: _a12_arm(a12_energy_mean(t, e_in, e_out), x14, u14)
-                     for tag, t in (("B", tab_b), ("K", tab_k))}},  # fmt: skip
+            "e_in_mev_u": e_in, "e_out_mev_u": e_out,
+            "model_interval_mb": {tag: list(a12_energy_mean(t, e_in, e_out))
+                                  for tag, t in (("B", tab_b), ("K", tab_k))}},  # fmt: skip
         "s14_partials": partials,
     }
     return {"decisions": decisions, "nodes": nodes_out, "report_only": report,
