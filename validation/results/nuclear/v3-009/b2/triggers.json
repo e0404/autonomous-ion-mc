@@ -1,0 +1,115 @@
+{
+  "H3_detail": {
+    "C": {
+      "outcome": "FIRED",
+      "sub_class": "transcription"
+    },
+    "He": {
+      "outcome": "FIRED",
+      "sub_class": "transcription"
+    },
+    "O": {
+      "outcome": "FIRED",
+      "sub_class": "transcription"
+    }
+  },
+  "code_sha": "c53e1fff790b8a4d89d74ed256897714b5e9cf08",
+  "d3a": {
+    "affected_projectiles": [
+      "C",
+      "He",
+      "O"
+    ],
+    "result": "DISCREPANCY"
+  },
+  "data_acquisitions": [
+    {
+      "acquisition_id": "8d231400cb694a10b4f28c92d8069310",
+      "data_origin": "S1",
+      "file": "validation/results/nuclear/v3-009/b2/data/S1.json",
+      "role": "evaluation",
+      "sha256": "a35073d46fc75ad86625762d0a1f6295df6b5a5ec3d33df8dfa43748ecfcc629",
+      "transcription_sha256": "1aef448fb0c79b2d1b24afd2e9b77748f4e3eec3aa0f5c9815173ead69b83a31"
+    },
+    {
+      "acquisition_id": "721257626467499a8b126edde58de0aa",
+      "data_origin": "S2",
+      "file": "validation/results/nuclear/v3-009/b2/data/S2.json",
+      "role": "evaluation",
+      "sha256": "53fb966fdda9c1a08e9a9ab67918669e69a399aa8e8db9b0c66d7a591b547d70",
+      "transcription_sha256": "2999c64d2db57e7053f273972c471630d39a19886a6ea44ba1a9be0c8a25e171"
+    },
+    {
+      "acquisition_id": "3edcf4504c4146c994e4b772d2faff13",
+      "data_origin": "S4",
+      "file": "validation/results/nuclear/v3-009/b2/data/S4.json",
+      "role": "evaluation",
+      "sha256": "ec18b11ef6d7ba7d41f0d249b28e607f17f4033010a92d60e0fce32c4b00ee9c",
+      "transcription_sha256": "bdc92e9915701e5c1db922ebdb6746ba284c8c53ae42802625aebf35b7369f30"
+    },
+    {
+      "acquisition_id": "3ef298d77caf421cb66e919249c76053",
+      "data_origin": "S3",
+      "file": "validation/results/nuclear/v3-009/b2/data/S3.json",
+      "role": "evaluation",
+      "sha256": "043f598fc9ed50c367a30a9071779e6a97021fddf2013d326a1627e38805581f",
+      "transcription_sha256": "141e1b8ac0f330c4c0d11b7f87178b6574115cff0f2ab97fbaa1e3fdcc72fefb"
+    }
+  ],
+  "hypothesis_status": {
+    "H1": "UNDETERMINED",
+    "H2": "UNDETERMINED",
+    "H3": "FIRED",
+    "H4": "FIRED",
+    "H5": "PENDING_D5"
+  },
+  "not_a_clinical_claim": true,
+  "per_hypothesis_projectile": {
+    "H1": {
+      "C": "NOT_EVALUABLE",
+      "He": "NOT_EVALUABLE",
+      "O": "NOT_EVALUABLE"
+    },
+    "H2": {
+      "C": "NOT_EVALUABLE",
+      "He": "NOT_EVALUABLE",
+      "O": "NOT_EVALUABLE"
+    },
+    "H3": {
+      "C": "FIRED",
+      "He": "FIRED",
+      "O": "FIRED"
+    },
+    "H4": {
+      "C": "FIRED",
+      "He": "NOT_EVALUABLE",
+      "O": "FIRED"
+    }
+  },
+  "records": {
+    "d1": {
+      "rule_text_sha256": "9cafc6253498818653128e2db87727e8abc4e1e608685f8a002dd43941305cac"
+    },
+    "d2": {
+      "rule_text_sha256": "9cafc6253498818653128e2db87727e8abc4e1e608685f8a002dd43941305cac"
+    },
+    "d3": {
+      "rule_text_sha256": "9cafc6253498818653128e2db87727e8abc4e1e608685f8a002dd43941305cac"
+    },
+    "d3a": {
+      "rule_text_sha256": "9cafc6253498818653128e2db87727e8abc4e1e608685f8a002dd43941305cac"
+    },
+    "d4": {
+      "rule_text_sha256": "9cafc6253498818653128e2db87727e8abc4e1e608685f8a002dd43941305cac"
+    }
+  },
+  "rule_text_sha256": "9cafc6253498818653128e2db87727e8abc4e1e608685f8a002dd43941305cac",
+  "schema": "ionmc-v3009-b2-diag-1",
+  "scripts_tree_sha256": "c94c6029bf5f9a6560dac4cee3956c4bf37a99e564c997b1cb4d810147f30763",
+  "seed_family": "b2diag",
+  "seeds": [],
+  "src_ionmc_tree": "0124d919c045cddeded6bf9bcb99bdbac8fabb43",
+  "subcommand": "triggers",
+  "summary": "incomplete: D5 pending",
+  "table_id": "d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095"
+}

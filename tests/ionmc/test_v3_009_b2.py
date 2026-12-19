@@ -1,0 +1,949 @@
+"""V3-009 Phase B2: the diagnostics script ``v3009_b2.py`` (amendment A-11 items (3), (5), (6)) on a
+synthetic table and synthetic transcription dicts: deviation rule and outcomes at the 2-node
+boundary, energy rule, allowances, T_mid, theta_rms,win, the D4 sigma_mc decomposition (both
+branches), the ordering check, sum-rule and D3(c) DEFECT STOPs, the strict-JSON writer, the
+dirty-tree refusal and the rule-text hash.  No real table, no real transcription, no network.
+Not a clinical claim."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import math
+import os
+import sys
+import types
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+
+from ionmc.nuclear.ion_partition import N_CAND
+from ionmc.nuclear.ion_tables import NuclearIonTable
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+SCRIPTS = ROOT / "validation" / "scripts" / "nuclear"
+
+
+def _load(name: str, path: Path) -> Any:
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+B = _load("v3009_b2", SCRIPTS / "v3009_b2.py")
+
+# --- synthetic table -------------------------------------------------------------------------
+GRID = np.array([50.0, 100.0, 200.0, 400.0, 1000.0])
+PROJS = ((2, 4), (6, 12), (8, 16))
+ELEMS = (("H", 1, 1), ("C", 6, 12), ("O", 8, 16))
+# per projectile: channels ((Z_F, A_F), counts (n, p, d, t, 3He, alpha), sigma at the first node)
+CHANNELS = {
+    (2, 4): [((1, 3), (0, 1, 0, 0, 0, 0), 30.0), ((2, 3), (1, 0, 0, 0, 0, 0), 20.0),
+             ((0, 0), (0, 0, 2, 0, 0, 0), 10.0), ((1, 2), (0, 0, 1, 0, 0, 0), 5.0)],
+    (6, 12): [((5, 11), (0, 1, 0, 0, 0, 0), 60.0), ((4, 8), (0, 0, 0, 0, 0, 1), 40.0),
+              ((0, 0), (0, 0, 0, 0, 0, 3), 20.0), ((6, 11), (1, 0, 0, 0, 0, 0), 30.0)],
+    (8, 16): [((7, 15), (0, 1, 0, 0, 0, 0), 70.0), ((6, 12), (0, 0, 0, 0, 0, 1), 50.0),
+              ((5, 10), (0, 0, 0, 1, 1, 0), 25.0), ((8, 15), (1, 0, 0, 0, 0, 0), 35.0)],
+}  # fmt: skip
+UNR, EXC, S2C = 3.0, 2.0, 5.0  # dropped decomposition per node [mb]
+
+
+def make_table() -> Any:
+    p_, t_, g_, c_ = len(PROJS), len(ELEMS), GRID.size, 4
+    za = np.zeros((p_, c_, 2), np.int16)
+    sig = np.zeros((p_, t_, g_, c_))
+    cnt = np.zeros((p_, t_, g_, c_, N_CAND, 6), np.int16)
+    w = np.zeros((p_, t_, g_, c_, N_CAND))
+    for ip, pr in enumerate(PROJS):
+        for ic, (zaf, cc, s0) in enumerate(CHANNELS[pr]):
+            za[ip, ic] = zaf
+            for it in range(t_):
+                for ig in range(g_):
+                    sig[ip, it, ig, ic] = s0 * (1.0 + 0.1 * it) * (1.0 + 0.05 * ig)
+                    cnt[ip, it, ig, ic, 0] = cc
+                    w[ip, it, ig, ic, 0] = 1.0
+    eff = sig.sum(axis=-1)
+    unr = np.full((p_, t_, g_), UNR)
+    exc = np.full((p_, t_, g_), EXC)
+    drp = unr + exc + S2C
+    arrays = {
+        "grid_e_per_u": GRID, "chan_za": za, "chan_origin": za.copy(), "chan_sigma_mb": sig,
+        "chan_cdf": np.cumsum(sig, axis=-1) / eff[..., None], "part_counts": cnt, "part_w": w,
+        "sigma_eff_mb": eff, "sigma_r_mb": eff + drp, "dropped_sigma_mb": drp,
+        "unregistered_dropped_mb": unr, "partition_excluded_mb": exc,
+    }  # fmt: skip
+    info = {
+        "table_id": "synthetic-b2",
+        "projectiles": [list(p) for p in PROJS],
+        "elements": [{"symbol": s, "z": z, "a": a} for s, z, a in ELEMS],
+        "calibration": {"6-12": {"e_lo_mev_u": 80.0, "groups": [], "points": []}},
+    }
+    return NuclearIonTable(info, arrays, Path("synthetic"))
+
+
+def make_table_with(**arrays: np.ndarray) -> Any:
+    t = make_table()
+    a = dict(t.arrays)
+    a.update(arrays)
+    return NuclearIonTable(json.loads(json.dumps(_thaw(t.info))), a, Path("synthetic"))
+
+
+def _thaw(x: Any) -> Any:
+    if isinstance(x, dict | types.MappingProxyType):
+        return {k: _thaw(v) for k, v in x.items()}
+    if isinstance(x, list | tuple):
+        return [_thaw(v) for v in x]
+    return x
+
+
+# --- synthetic transcriptions ----------------------------------------------------------------
+ANGLES = [4.0, 9.0, 14.0, 19.0, 24.0, 29.0, 34.0, 39.0]
+
+
+def _s1() -> dict[str, Any]:
+    def ddcs(target: str) -> list[dict[str, Any]]:
+        rows = []
+        for sp, amp in (("p", 4.0), ("d", 2.0), ("t", 1.0), ("4He", 1.5)):
+            for th in ANGLES:
+                v = amp * math.exp(-th / 15.0)
+                rows.append({"angle_deg": th, "energy_mev_u": 94.6, "projectile": "12C",
+                             "quantity": "dsigma_dOmega", "species": sp, "target": target,
+                             "unc": 0.1 * v, "value": v, "flags": []})  # fmt: skip
+        return rows
+
+    v_rows = [{"energy_mev_u": 94.6, "projectile": "12C", "quantity": "sigma_prod_angle_integrated",
+               "species": "p", "target": "C", "unc": 0.1, "value": 1.0, "flags": []}]  # fmt: skip
+    return {"acquisition_sha256": "a35073d4" + "0" * 56, "tables": [
+        {"table": "V", "rows": v_rows}, {"table": "VI", "rows": ddcs("H")},
+        {"table": "VII", "rows": ddcs("C")}, {"table": "VIII", "rows": ddcs("O")}]}  # fmt: skip
+
+
+def _s2() -> dict[str, Any]:
+    row = {"energy_mev_u": 94.98, "target": "C", "value": 1.0, "unc": 0.1, "z_frag": 2}
+    return {"acquisition_sha256": "53fb966f" + "0" * 56, "tables": [{"table": "V", "rows": [row]}]}
+
+
+def _s3() -> dict[str, Any]:
+    def frag(e: float, acc: float) -> list[dict[str, Any]]:
+        out = []
+        for tg in ("H", "C"):
+            for cat, v in (("5", 100.0), ("Leading Be (sum)", 60.0), ("Li (estimated)", 40.0),
+                           ("≈ 2", 300.0), ("Pedestals", 5.0)):  # fmt: skip
+                out.append({"acceptance_half_angle_deg": acc, "category_text": cat,
+                            "energy_mev_u": e, "quantity": "sigma_frag", "target": tg,
+                            "unc": 0.05 * v, "value": v, "flags": []})  # fmt: skip
+        return out
+
+    cc = [{"energy_mev_u": e, "quantity": "sigma_cc", "target": tg, "unc": 10.0, "value": v,
+           "flags": []}
+          for e in (290.0, 400.0) for tg, v in (("H", 150.0), ("C", 300.0))]  # fmt: skip
+    tables = [{"table": "III", "rows": cc}, {"table": "IV", "rows": frag(290.0, 7.3)},
+              {"table": "V", "rows": frag(290.0, 3.9)},
+              {"table": "VII", "rows": frag(400.0, 7.3)}]  # fmt: skip
+    return {"acquisition_sha256": "043f598f" + "0" * 56, "tables": tables}
+
+
+def _s4() -> dict[str, Any]:
+    tc: dict[float, Any] = {290.0: None, 400.0: 375.0, 600.0: 578.0, 1000.0: 980.0}
+    cc = [{"energy_mev_u": e, "energy_target_centre_mev_u": tc[e], "quantity": "sigma_cc",
+           "target": "C", "unc": 20.0, "value": 400.0, "flags": []} for e in tc]  # fmt: skip
+    vii = [{"energy_mev_u": e, "energy_target_centre_mev_u": tc[e], "quantity": "sigma_frag",
+            "target": "C", "unc": 4.0, "value": 80.0, "z_frag": z, "flags": []}
+           for e in tc for z in (7, 6, 5, None)]  # fmt: skip
+    xi = [{"category_text": cat, "energy_mev_u": e, "energy_target_centre_mev_u": tc[e],
+           "quantity": "sigma_frag", "target": "C", "unc": 3.0, "value": 50.0, "flags": []}
+          for e in tc for cat in ("1", "2", "3 He coin.", "3 or 2 He coin.", "4")]  # fmt: skip
+    return {
+        "acquisition_sha256": "ec18b11e" + "0" * 56,
+        "tables": [
+            {"table": "III", "rows": cc},
+            {"table": "VII", "rows": vii},
+            {"table": "XI", "rows": xi},
+        ],
+    }
+
+
+DOCS = {"S1": _s1(), "S2": _s2(), "S3": _s3(), "S4": _s4()}
+
+
+def fake_sampler(table: Any, target: Any, kin: Any, proj: str, el: str, e: float, n: int,
+                 sd: int) -> list[Any]:  # fmt: skip
+    """Draw candidates from the exact two-node mixture; products along fixed angles."""
+    rng = np.random.default_rng(sd)
+    cands = list(B.candidate_iter(table, proj, el, e))
+    pr = np.array([c[0] for c in cands])
+    pr /= pr.sum()
+    out = []
+    for k in rng.choice(len(cands), size=n, p=pr):
+        _, za, cc = cands[k]
+        pieces = ([za] if za != (0, 0) else []) + [
+            B.SPECIES_ZA[s] for s, m in zip(B.COUNT_ORDER, cc, strict=True) for _ in range(m)
+        ]
+        prods = []
+        for z, a in pieces:
+            th = math.radians(float(rng.uniform(0.0, 45.0)))
+            prods.append(types.SimpleNamespace(
+                z=z, a=a, t_lab_mev=a * e * float(rng.uniform(0.2, 1.2)),
+                direction=np.array([math.sin(th), 0.0, math.cos(th)])))  # fmt: skip
+        out.append(types.SimpleNamespace(status="ok", products=tuple(prods), t_res_mev=1.0,
+                                         e_star_mev=0.0, q_mev=5.0))  # fmt: skip
+    return out
+
+
+# --- tests -----------------------------------------------------------------------------------
+def test_deviation_rule_and_outcome_boundary() -> None:
+    dv = B.deviation(1.3, 1.0, 0.1, 0.25)
+    assert dv["d"] == pytest.approx(0.3) and dv["threshold"] == pytest.approx(0.35)
+    assert not dv["deviates"] and B.deviation(1.4, 1.0, 0.1, 0.25)["deviates"]
+    assert not B.deviation(1.6, 1.0, 0.1, 0.25, one_sided_below=True)["deviates"]
+    assert B.deviation(0.4, 1.0, 0.1, 0.25, one_sided_below=True)["deviates"]
+    # interval model: distance of the data value from the interval
+    assert B.deviation((0.9, 1.1), 1.0, 0.0, 0.0)["d"] == 0.0
+    assert B.deviation((1.2, 1.5), 1.0, 0.0, 0.0)["d"] == pytest.approx(0.2)
+
+    def n(ev: bool, dev: bool) -> dict[str, Any]:
+        return {"node": "x", "evaluable": ev, "deviates": dev, "d": 0.0, "threshold": 0.0}
+
+    assert B.outcome([])["outcome"] == "NOT_EVALUABLE"
+    assert B.outcome([n(True, True), n(False, True)])["outcome"] == "NOT_EVALUABLE"
+    assert B.outcome([n(True, True), n(True, False)])["outcome"] == "NOT_FIRED"
+    assert B.outcome([n(True, True), n(True, True)])["outcome"] == "FIRED"
+    assert B.outcome([n(True, False), n(True, False), n(True, True)])["outcome"] == "NOT_FIRED"
+
+
+def test_energy_rule_min_deviation() -> None:
+    assert B.energy_candidates({"energy_mev_u": 400.0, "energy_target_centre_mev_u": 375.0}) == [
+        ("target_centre", 375.0)
+    ]
+    assert B.energy_candidates({"energy_mev_u": 290.0}) == [("extraction", 290.0)]
+    two = B.energy_candidates({"energy_mev_u": 290.0, "upstream_loss_mev_u": 10.0})
+    assert two == [("extraction", 290.0), ("extraction_minus_upstream_loss", 280.0)]
+    res = B.min_deviation([("extraction", 290.0, 1.5), ("extraction_minus_upstream_loss", 280.0,
+                                                        1.1)], 1.0, 0.0, 0.2)  # fmt: skip
+    assert res["chosen"]["energy_label"] == "extraction_minus_upstream_loss"
+    assert not res["deviates"] and len(res["candidates"]) == 2
+    assert res["candidates"][0]["deviates"]
+
+
+def test_allowances_calibrated_vs_uncalibrated() -> None:
+    assert B.allowance("thin", "C") == 0.35 and B.allowance("thin", "O") == 0.50
+    assert B.allowance("build_z_12", "C") == 0.25 and B.allowance("build_z_12", "O") == 0.40
+    assert B.allowance("build_z_12", "He") == 0.25
+    assert B.allowance("build_z_3up", "C") == 0.40 and B.allowance("build_z_3up", "O") == 0.50
+    assert B.allowance("att", "O") == 0.06 and B.allowance("lat_frag", "C") == 0.30
+    assert B._d3_allow("C", 5) == ("thin", 0.35) and B._d3_allow("C", 3) == ("build_z_3up", 0.40)
+    assert B._d3_allow("O", 6) == ("thin", 0.50) and B._d3_allow("O", 5) == ("build_z_3up", 0.50)
+
+
+def test_t_mid_values() -> None:
+    assert round(B.t_mid_mev_per_u(150.0), 1) == 36.8
+    assert round(B.t_mid_mev_per_u(250.0), 1) == 60.5
+    assert round(B.t_mid_mev_per_u(200.0), 1) == 48.7
+
+
+def test_seeds() -> None:
+    assert B.seed(1, 0) == 30092100 and B.seed(2, 2) == 30092202 and B.seed(5, 99) == 30092599
+    with pytest.raises(ValueError):
+        B.seed(6, 0)
+
+
+def test_theta_rms_known_shape() -> None:
+    a, b = math.radians(4.0), math.radians(39.0)
+    th = np.linspace(4.0, 39.0, 2001)
+    got = B.theta_rms_data(th, np.ones_like(th))  # isotropic: dsigma/dtheta ~ sin(theta)
+
+    def prim(x: float) -> float:  # int x^2 sin x dx
+        return -x * x * math.cos(x) + 2 * x * math.sin(x) + 2 * math.cos(x)
+
+    want = math.degrees(math.sqrt((prim(b) - prim(a)) / (math.cos(a) - math.cos(b))))
+    assert got == pytest.approx(want, rel=1e-6)
+    rows = [{"species": s, "angle_deg": t, "value": 1.0, "unc": 0.1}
+            for s in ("p", "d", "t") for t in (4.0, 9.0, 14.0)]  # fmt: skip
+    assert not B.theta_rms_data_rows(rows)["evaluable"]  # < 4 angles: NOT_EVALUABLE
+    rows += [{"species": s, "angle_deg": 19.0, "value": 1.0, "unc": 0.1} for s in ("p", "d", "t")]
+    r = B.theta_rms_data_rows(rows)
+    assert r["evaluable"] and r["n_angles"] == 4 and r["u_rel"] > 0.0
+
+
+def test_data_window_sigma_trapezoid() -> None:
+    rows = [{"angle_deg": t, "value": 1.0, "unc": 0.1} for t in np.linspace(4.0, 39.0, 801)]
+    r = B.data_window_sigma(rows)
+    want = 2 * math.pi * (math.cos(math.radians(4)) - math.cos(math.radians(39))) * 1000.0
+    assert r["sigma_mb"] == pytest.approx(want, rel=1e-5)
+    assert r["unc_mb"] == pytest.approx(0.1 * want, rel=1e-5)
+    assert not B.data_window_sigma(rows[:1])["evaluable"]
+
+
+def test_exact_expectation_and_categories() -> None:
+    t = make_table()
+    ex = B.exact_expectation(t, "C", "C", 100.0)  # grid node 1
+    sig = t.arrays["chan_sigma_mb"][1, 1, 1]
+    pr = sig / sig.sum()
+    assert ex["multiplicity"]["p"] == pytest.approx(pr[0])
+    assert ex["multiplicity"]["4He"] == pytest.approx(pr[1] + 3 * pr[2])
+    assert ex["multiplicity"]["n"] == pytest.approx(pr[3])
+    assert ex["branch_shares"]["(0,0)"] == pytest.approx(pr[2])
+    # off grid: the rate-weighted two-node mixture equals the lerp of the channel sigmas
+    e = 150.0
+    i, w = t._node(e)
+    s = (1 - w) * t.arrays["chan_sigma_mb"][1, 1, i] + w * t.arrays["chan_sigma_mb"][1, 1, i + 1]
+    ex2 = B.exact_expectation(t, "C", "C", e)
+    assert ex2["multiplicity"]["p"] == pytest.approx(s[0] / s.sum())
+    assert ex2["sigma_rate_mb"] == pytest.approx(s.sum())
+    cats = B.candidate_categories(t, "O", "C", 200.0)
+    so = t.arrays["chan_sigma_mb"][2, 1, 2]
+    assert cats["leading_z4"] == 0.0
+    assert cats["one_he_no_z_ge3"] == 0.0  # 3He comes with a Z = 5 fragment here
+    assert cats["no_z_ge2"] == 0.0
+    assert sum(cats.values()) == pytest.approx(0.0)
+    assert so.sum() > 0
+    he = B.candidate_categories(t, "He", "C", 200.0)
+    sh = t.arrays["chan_sigma_mb"][0, 1, 2]
+    assert he["one_he_no_z_ge3"] == pytest.approx(sh[1])
+    assert he["no_z_ge2"] == pytest.approx(sh[0] + sh[2] + sh[3])
+
+
+def test_sum_rules_defect_stop() -> None:
+    t = make_table()
+    assert B.sum_rules(t, "C", "C", 150.0)["violations"] == 0
+    cnt = np.array(t.arrays["part_counts"])
+    cnt[1, 1, 1, 0, 0] = (0, 2, 0, 0, 0, 0)  # 12C -> 11B + 2p: Z not conserved
+    with pytest.raises(B.DefectStop, match="conservation"):
+        B.sum_rules(make_table_with(part_counts=cnt), "C", "C", 100.0)
+    w = np.array(t.arrays["part_w"])
+    w[1, 1, 1, 0, 0] = 0.7
+    with pytest.raises(B.DefectStop, match="weights"):
+        B.sum_rules(make_table_with(part_w=w), "C", "C", 100.0)
+
+
+def test_mc_check_and_run_d1_synthetic() -> None:
+    t = make_table()
+    rec = B.run_d1(t, DOCS, n_events=400, sampler=fake_sampler)
+    assert rec["mc_check_pass"], rec["mc_check"]
+    assert [m["seed"] for m in rec["mc_check"]] == [30092100 + j for j in range(9)]
+    assert {o["outcome"] for o in rec["outcomes"]["H1"].values()} == {"NOT_EVALUABLE"}
+    assert all(n["label"] == B.NOT_LFL for n in rec["report_only_12C"] + rec["report_only_16O"])
+    assert any(x["target"] == "H" and x["projectile"] == "O" for x in rec["excluded_nodes"])
+    assert not any(n["projectile"] == "O" and n["target"] == "H" and n["energy_mev_u"] == 400.0
+                   for n in rec["exact"])  # fmt: skip
+    assert len(rec["report_only_16O"]) == 2 * len(B.S4_XI_NEAREST)
+    assert "a4_ramp" in next(n for n in rec["exact"] if n["projectile"] == "C")
+    bad = [types.SimpleNamespace(status="ok", products=(), t_res_mev=0.0, e_star_mev=0.0,
+                                 q_mev=0.0)] * 50  # fmt: skip
+    assert not B.mc_check(bad, B.exact_expectation(t, "C", "C", 100.0))["pass"]
+
+
+def test_run_d2_synthetic_not_evaluable() -> None:
+    rec = B.run_d2(make_table(), DOCS, n_events=300, sampler=fake_sampler)
+    assert rec["seeds"] == [30092200, 30092201, 30092202]
+    assert {o["outcome"] for o in rec["outcomes"]["H2"].values()} == {"NOT_EVALUABLE"}
+    node = rec["report_only_12C"][0]
+    assert node["theta_rms_data"]["evaluable"] and node["evaluable"] is False
+    assert rec["local_booking"][0]["target_side_abraded_nucleons"] == 0
+    assert "fraction_recoil_proton_ke_above_t_mid" in rec["local_booking"][0]
+
+
+def test_run_d3b_mapping_and_acceptance() -> None:
+    rec = B.run_d3b(make_table(), DOCS)
+    assert rec["nodes"]["C"] == []  # S3 is report-only (A-11 clarification 2 (3))
+    c = [n for n in rec["report_only"] if n["projectile"] == "C"]
+    assert len(c) == 2 * 3 * 3 and {n["z_f"] for n in c} == {5, 4, 3}
+    assert not any(n["evaluable"] for n in c) and all(n["label"] == B.NOT_LFL for n in c)
+    n0 = c[0]
+    assert n0["abs_ratio_minus_1"] == pytest.approx(abs(n0["ratio_m_over_x"] - 1.0))
+    assert n0["one_sided_info_m_below_lower_bound"] == (
+        n0["ratio_m_over_x"] < 1.0 - n0["threshold"]
+    )
+    assert {n["z_f"] for n in rec["nodes"]["O"]} == {7, 6, 5} and len(rec["nodes"]["O"]) == 6
+    assert rec["outcomes"]["H3"]["C"]["outcome"] == "NOT_EVALUABLE"
+    assert rec["outcomes"]["H3"]["O"]["n_evaluable"] == 6
+    assert "≈ 2" in rec["unmapped_s3_categories"]
+    assert rec["outcomes"]["H3"]["He"]["outcome"] == "NOT_EVALUABLE"
+    o375 = next(n for n in rec["nodes"]["O"] if n["node"].startswith("O+C@400"))
+    assert o375["deviation"]["chosen"]["energy_mev_u"] == 375.0
+    t = make_table()
+    assert B.sigma_zf(t, "C", "C", 100.0, 5) == pytest.approx(t.arrays["chan_sigma_mb"][1, 1, 1, 0])
+
+
+def node_fn(zp: int, ap: int, zt: int, at: int, e: float) -> Any:
+    za = np.array([[5, 11], [4, 8], [3, 6]])
+    return types.SimpleNamespace(za=za, sigma_mb=np.array([10.0, 5.0, 2.0]) * (zt + e / 100))
+
+
+def table_with(points: list[dict[str, Any]]) -> Any:
+    info = _thaw(make_table().info)
+    info["calibration"]["6-12"]["groups"] = [
+        {"family": "water", "group": g, "factor": 1.0 + 0.1 * g} for g in (1, 2, 3)
+    ]
+    info["calibration"]["6-12"]["points"] = points
+    return NuclearIonTable(info, dict(make_table().arrays), Path("synthetic"))
+
+
+def cal_points() -> list[dict[str, Any]]:
+    from ionmc.nuclear import ion_calibration as ic
+
+    pts: list[dict[str, Any]] = []
+    for g in (1, 2, 3):
+        w = sum(m * float(ic.group_sums(node_fn(6, 12, *{"H": (1, 1), "O": (8, 16)}[s], 250.0),
+                                        6)[list(ic.GROUPS[(6, 12)][g])].sum())
+                for s, m in (("H", 2), ("O", 1)))  # fmt: skip
+        pts.append({"family": "water", "group": g, "e_per_u": 250.0,
+                    "sigma_calibrated_mb": (1.0 + 0.1 * g) * w})  # fmt: skip
+    return pts
+
+
+def test_d3c_self_check_pass_and_defect_stop() -> None:
+    pts = cal_points()
+    res = B.run_d3c(table_with(pts), node_fn)
+    assert res["pass"] and len(res["points"]) == 3
+    pts[1] = dict(pts[1], sigma_calibrated_mb=pts[1]["sigma_calibrated_mb"] * (1 + 1e-8))
+    with pytest.raises(B.DefectStop, match="D3\\(c\\)"):
+        B.run_d3c(table_with(pts), node_fn)
+
+
+def test_d4_sigma_mc_decomposition_both_branches() -> None:
+    t = make_table()
+
+    def exact_list(proj: str, el: str, g: int) -> list[tuple[int, int, int]]:
+        return [(5, 11, 1), (4, 8, 4), (-1, 10, 2)]
+
+    def bad_list(proj: str, el: str, g: int) -> list[tuple[int, int, int]]:
+        return [(5, 11, 1), (6, 12, 0)]  # a Delta A = 0 contribution cannot be excluded
+
+    m = B.d4_model(t, "C", "C", 100.0, exact_list)
+    sig = t.arrays["chan_sigma_mb"][1, 1, 1]
+    drp = UNR + EXC + S2C
+    assert m["sigma_mc_branch"] == "exact"
+    assert m["sigma_mc_mb"] == pytest.approx(sig.sum() + drp)  # every channel has A_F < A_P
+    assert m["sigma_cc_interval_mb"] == pytest.approx((sig[:3].sum(), sig[:3].sum() + drp))
+    assert m["dz0_share_of_sigma_eff"] == pytest.approx(sig[3] / sig.sum())
+    for fn in (bad_list, None):
+        mi = B.d4_model(t, "C", "C", 100.0, fn)
+        assert mi["sigma_mc_branch"] == "interval"
+        assert mi["sigma_mc_mb"] == pytest.approx((sig.sum(), sig.sum() + drp))
+    # decomposition violated (unregistered + excluded exceed sigma_R - sigma_eff) -> interval
+    unr = np.array(t.arrays["unregistered_dropped_mb"]) + 20.0
+    mv = B.d4_model(make_table_with(unregistered_dropped_mb=unr), "C", "C", 100.0, exact_list)
+    assert mv["sigma_mc_branch"] == "interval"
+    assert not mv["grid_nodes"][0]["decomposition_ok"]
+
+
+def test_ordering_check_and_run_d4() -> None:
+    def lst(proj: str, el: str, g: int) -> list[tuple[int, int, int]]:
+        return [(1, 1, 1)]
+
+    t = make_table()
+    rec = B.run_d4(t, DOCS, lst)
+    assert not any(rec["ordering"]["fired_by_ordering"].values())
+    assert rec["ordering"]["skipped_reserved"] == ["O+H@400", "O+H@1000"]
+    assert rec["outcomes"]["H4"]["He"]["outcome"] == "NOT_EVALUABLE"
+    assert len(rec["nodes"]["C"]) == 4 and len(rec["nodes"]["O"]) == 2
+    assert len(rec["report_only"]) == 2
+    sr = np.array(t.arrays["sigma_r_mb"])
+    sr[0, 1, 2] -= 50.0  # sigma_R < sigma_mc at one 4He node
+    rec2 = B.run_d4(make_table_with(sigma_r_mb=sr), DOCS, lst)
+    assert rec2["ordering"]["fired_by_ordering"]["He"]
+    assert rec2["outcomes"]["H4"]["He"]["outcome"] == "FIRED"
+
+
+def test_triggers_status_rules() -> None:
+    base = {"code_sha": "a" * 40, "table_id": "t", "rule_text_sha256": "r", "status": "OK"}
+
+    def per(o: str) -> dict[str, Any]:
+        return {p: {"outcome": o} for p in ("He", "C", "O")}
+
+    recs = {"d1": dict(base, outcomes={"H1": per("NOT_EVALUABLE")}),
+            "d2": dict(base, outcomes={"H2": per("NOT_EVALUABLE")}),
+            "d3": dict(base, outcomes={"H3": per("NOT_FIRED")}, d3c={"pass": True}),
+            "d3a": dict(base, d3a={"result": "AGREE", "affected_projectiles": []}),
+            "d4": dict(base, outcomes={"H4": {"He": {"outcome": "NOT_EVALUABLE"},
+                                              "C": {"outcome": "NOT_FIRED"},
+                                              "O": {"outcome": "NOT_FIRED"}}})}  # fmt: skip
+    res = B.run_triggers(recs)
+    st = res["hypothesis_status"]
+    # H3: 16O NOT_FIRED (AGREE + D3(b) NOT_FIRED); 12C / 4He NOT_EVALUABLE -> overall NOT_FIRED
+    assert res["per_hypothesis_projectile"]["H3"] == {"He": "NOT_EVALUABLE", "C": "NOT_EVALUABLE",
+                                                      "O": "NOT_FIRED"}  # fmt: skip
+    assert st == {"H1": "UNDETERMINED", "H2": "UNDETERMINED", "H3": "NOT_FIRED",
+                  "H4": "NOT_FIRED", "H5": "PENDING_D5"}  # fmt: skip
+    with pytest.raises(SystemExit, match="d3a"):
+        B.run_triggers({k: v for k, v in recs.items() if k != "d3a"})
+    assert res["summary"] == "incomplete: D5 pending"
+    recs["d5"] = dict(base, outcomes={"H5": per("NOT_FIRED")})
+    assert B.run_triggers(recs)["summary"] == (
+        "no trigger fired among the evaluable hypotheses; H1, H2 undetermined"
+    )
+    recs["d3"] = dict(recs["d3"], outcomes={"H3": dict(per("NOT_FIRED"), O={"outcome": "FIRED"})})
+    assert B.run_triggers(recs)["hypothesis_status"]["H3"] == "FIRED"
+    with pytest.raises(SystemExit, match="code_sha"):
+        B.run_triggers(dict(recs, d4=dict(recs["d4"], code_sha="b" * 40)))
+    with pytest.raises(SystemExit, match="DEFECT"):
+        B.run_triggers(dict(recs, d2=dict(recs["d2"], status="DEFECT_STOP")))
+    with pytest.raises(SystemExit, match="D3\\(c\\)"):
+        B.run_triggers(dict(recs, d3=dict(recs["d3"], d3c={})))
+
+
+def test_strict_json_writer(tmp_path: Path) -> None:
+    obj = {"b": float("nan"), "a": [np.float64(1.5), float("inf"), np.int64(2)],
+           "c": {"z": np.array([1.0, np.nan])}}  # fmt: skip
+    p = B.write_json(tmp_path / "x.json", obj)
+    text = p.read_text(encoding="utf-8")
+    assert text.endswith("}\n") and not text.endswith("\n\n")
+    assert "NaN" not in text and "Infinity" not in text
+    assert json.loads(text) == {"a": [1.5, None, 2], "b": None, "c": {"z": [1.0, None]}}
+    assert text.index('"a"') < text.index('"b"') and '\n  "a"' in text
+
+
+def test_no_field_named_source_in_records() -> None:
+    t = make_table()
+
+    def keys(x: Any) -> set[str]:
+        if isinstance(x, dict):
+            return set(x) | set().union(*(keys(v) for v in x.values()))
+        if isinstance(x, list):
+            return set().union(*(keys(v) for v in x)) if x else set()
+        return set()
+
+    recs = [B.run_d3b(t, DOCS), B.run_d4(t, DOCS, None),
+            B.run_d2(t, DOCS, n_events=50, sampler=fake_sampler)]  # fmt: skip
+    for r in recs:
+        assert "source" not in keys(json.loads(B.dumps(r)))
+
+
+def test_dirty_tree_refusal(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(B, "git_status_entries", lambda: [(" M", ("src/ionmc/x.py",))])
+
+    def boom(_: str) -> Any:
+        raise AssertionError("the table must not be loaded on a dirty tree")
+
+    monkeypatch.setattr(B, "load_table", boom)
+    with pytest.raises(SystemExit) as exc:
+        B.cmd_run("d4", tmp_path, tmp_path)
+    assert exc.value.code == 2
+
+
+def test_rule_text_sha256_reading(tmp_path: Path) -> None:
+    plan = ("intro\n**[2026-12-19, A-11: title]**\n\n(1) **Scope.** text\n(9) **Decisions.**\n"
+            "- Q1 x\nNot a clinical claim.\n\n**PERF measurement protocol.** more\n")  # fmt: skip
+    want = ("**[2026-12-19, A-11: title]**\n\n(1) **Scope.** text\n(9) **Decisions.**\n- Q1 x\n"
+            "Not a clinical claim.\n")  # fmt: skip
+    assert B.rule_text(plan) == want
+    (tmp_path / "plan.md").write_text(plan, encoding="utf-8")
+    import hashlib
+
+    assert B.rule_text_sha256(tmp_path / "plan.md") == hashlib.sha256(want.encode()).hexdigest()
+    with pytest.raises(SystemExit):
+        B.rule_text(plan.replace("(9) **", "(8) **"))
+    with pytest.raises(SystemExit):
+        B.rule_text(plan + plan)
+    real = B.rule_text((ROOT / B.PLAN_REL).read_text(encoding="utf-8"))
+    assert real.startswith(B.RULE_HEADER) and real.rstrip().endswith(B.FOOTER)
+    assert "(9) **Orchestrator decisions" in real and "PERF measurement protocol" not in real
+
+
+def test_load_transcription_acquisition_entry(tmp_path: Path) -> None:
+    (tmp_path / "S3.json").write_text(json.dumps(DOCS["S3"]), encoding="utf-8")
+    doc, acq = B.load_transcription("S3", tmp_path)
+    raw = (tmp_path / "S3.json").read_bytes()
+    import hashlib
+
+    assert acq["acquisition_id"] == "3ef298d77caf421cb66e919249c76053"
+    assert acq["role"] == "evaluation" and acq["data_origin"] == "S3"
+    assert acq["transcription_sha256"] == hashlib.sha256(raw).hexdigest()
+    bad = dict(DOCS["S3"], acquisition_sha256="ff" * 32)
+    (tmp_path / "S3.json").write_text(json.dumps(bad), encoding="utf-8")
+    with pytest.raises(SystemExit, match="frozen"):
+        B.load_transcription("S3", tmp_path)
+
+
+@pytest.mark.skipif(
+    os.environ.get("IONMC_LV_TIER") != "1" or os.environ.get("IONMC_B2_REAL_TABLE") != "1",
+    reason="LV tier plus explicit opt-in: real table, only after the A-11 review of the script",
+)
+def test_lv_real_table_ordering_structure() -> None:  # pragma: no cover - LV tier only
+    t = B.load_table(B.TABLE_ID)
+    res = B.ordering_check(t, None)
+    assert res["nodes_checked"] > 0
+
+
+# --- seed ledger -------------------------------------------------------------------------------
+def _ledgers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, frag9: list[int],
+             perf: list[int]) -> None:  # fmt: skip
+    f, p = tmp_path / "frag9.json", tmp_path / "perf.json"
+    f.write_text(json.dumps({"entries": [{"seed": s} for s in frag9]}), encoding="utf-8")
+    p.write_text(json.dumps({"entries": [{"seed": s} for s in perf]}), encoding="utf-8")
+    monkeypatch.setattr(B, "FRAG9_LEDGER", f)
+    monkeypatch.setattr(B, "PERFCAL_LEDGER", p)
+    monkeypatch.setattr(B, "git_status_entries", lambda: [])
+
+
+def test_seed_ledger_writer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _ledgers(tmp_path, monkeypatch, [20900001], [21001000])
+    out = tmp_path / "b2"
+    assert B.cmd_run("seeds", out, tmp_path) == 0
+    doc = json.loads((out / "seed-ledger.json").read_text(encoding="utf-8"))
+    assert doc["schema"] == 1 and doc["family"] == "b2diag" and doc["base"] == 30092000
+    seeds = [e["seed"] for e in doc["entries"]]
+    assert seeds == [30092100 + j for j in range(9)] + [30092200, 30092201, 30092202] + [
+        30092510,
+        30092520,
+        30092530,
+    ]
+    assert all(e["status"] == "planned" and e["run_id"] is None for e in doc["entries"])
+    assert [e["purpose"] for e in doc["entries"][-3:]] == ["D5b"] * 3
+    # identical entries: kept (statuses preserved); different entries: refused
+    doc["entries"][0]["status"] = "consumed"
+    B.write_json(out / "seed-ledger.json", doc)
+    assert B.cmd_run("seeds", out, tmp_path) == 0
+    assert json.loads((out / "seed-ledger.json").read_text())["entries"][0]["status"] == "consumed"
+    doc["entries"][0]["purpose"] = "other"
+    B.write_json(out / "seed-ledger.json", doc)
+    with pytest.raises(SystemExit) as exc:
+        B.cmd_run("seeds", out, tmp_path)
+    assert exc.value.code == 2
+
+
+@pytest.mark.parametrize("where", ["frag9", "perf", "topas"])
+def test_seed_collision_guard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str) -> None:
+    _ledgers(tmp_path, monkeypatch, [30092100] if where == "frag9" else [],
+             [30092201] if where == "perf" else [])  # fmt: skip
+    if where == "topas":
+        monkeypatch.setattr(B, "TOPAS_RANGE", (30092500, 30092599))
+
+    def boom(_: str) -> Any:
+        raise AssertionError("no table load on a seed collision")
+
+    monkeypatch.setattr(B, "load_table", boom)
+    with pytest.raises(SystemExit) as exc:
+        B.cmd_run("seeds", tmp_path / "b2", tmp_path)
+    assert exc.value.code == 2 and not (tmp_path / "b2" / "seed-ledger.json").exists()
+    if where != "topas":
+        with pytest.raises(SystemExit) as exc:
+            B.cmd_run("d1" if where == "frag9" else "d2", tmp_path / "b2", tmp_path)
+        assert exc.value.code == 2
+    B.collision_guard([30092300])  # an unlisted seed passes
+
+
+def test_d1_d2_ledger_refusal_and_consume(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _ledgers(tmp_path, monkeypatch, [], [])
+
+    def boom(_: str) -> Any:
+        raise AssertionError("no table load without a ledger")
+
+    monkeypatch.setattr(B, "load_table", boom)
+    out = tmp_path / "b2"
+    for cmd in ("d1", "d2"):
+        with pytest.raises(SystemExit) as exc:  # no ledger
+            B.cmd_run(cmd, out, tmp_path)
+        assert exc.value.code == 2
+    assert B.cmd_run("seeds", out, tmp_path) == 0
+    doc = json.loads((out / "seed-ledger.json").read_text(encoding="utf-8"))
+    doc["entries"][9]["status"] = "void"  # first d2 seed no longer planned
+    B.write_json(out / "seed-ledger.json", doc)
+    with pytest.raises(SystemExit) as exc:
+        B.cmd_run("d2", out, tmp_path)
+    assert exc.value.code == 2
+    led = B.ledger_require(out, [B.seed(1, j) for j in range(9)])
+    B.ledger_consume(out, led, [B.seed(1, j) for j in range(9)], "d1.json")
+    back = json.loads((out / "seed-ledger.json").read_text(encoding="utf-8"))
+    assert {e["status"] for e in back["entries"][:9]} == {"consumed"}
+    assert {e["run_id"] for e in back["entries"][:9]} == {"d1.json"}
+    assert back["entries"][10]["status"] == "planned"
+    B.ledger_require(out, [B.seed(1, 0)])  # consumed is accepted
+
+
+# --- A-11 clarification 2 ------------------------------------------------------------------------
+def test_h3_combined_rule() -> None:
+    def b(o: str) -> dict[str, Any]:
+        return {"He": {"outcome": "NOT_EVALUABLE"}, "C": {"outcome": "NOT_EVALUABLE"},
+                "O": {"outcome": o}}  # fmt: skip
+
+    agree = {"result": "AGREE", "affected_projectiles": []}
+    disc_c = {"result": "DISCREPANCY", "affected_projectiles": ["C"]}
+    disc_o = {"result": "DISCREPANCY", "affected_projectiles": ["O"]}
+
+    def oc(d3b: dict[str, Any], d3a: dict[str, Any]) -> dict[str, str]:
+        return {p: v["outcome"] for p, v in B.h3_combined(d3b, d3a).items()}
+
+    assert oc(b("NOT_FIRED"), agree) == {"He": "NOT_EVALUABLE", "C": "NOT_EVALUABLE",
+                                         "O": "NOT_FIRED"}  # fmt: skip
+    assert oc(b("FIRED"), agree)["O"] == "FIRED"
+    assert oc(b("NOT_FIRED"), disc_o)["O"] == "FIRED"
+    r = oc(b("NOT_FIRED"), disc_c)
+    assert r["C"] == "FIRED" and r["O"] == "NOT_EVALUABLE"  # NOT_FIRED only with D3(a) AGREE
+    assert B.h3_combined(b("NOT_FIRED"), disc_c)["C"]["sub_class"] == "transcription"
+    assert oc(b("NOT_EVALUABLE"), agree)["O"] == "NOT_EVALUABLE"
+
+
+def _sha(path: Path) -> str:
+    import hashlib
+
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _fresh_repro(root: Path, head: str, dev: float = 1e-12) -> dict[str, Any]:
+    return {
+        "schema": B.REPRO_SCHEMA, "code_sha": head, "reference_file": B.QUAL6_REFERENCE_REL,
+        "reference_sha256": _sha(root / B.QUAL6_REFERENCE_REL),
+        "module_sha256_working_tree": _sha(root / B.ION_PARTITION_REL),
+        "module_sha256_recorded": "f" * 64, "max_abs_deviation": dev,
+        "max_abs_deviation_field": "/rows[0]/sigma", "tolerance": 1e-9,
+        "reproduced": dev <= 1e-9, "verdict_recorded": "FAIL", "not_a_clinical_claim": True,
+    }  # fmt: skip
+
+
+def _install_rerun(monkeypatch: pytest.MonkeyPatch, fresh: dict[str, Any]) -> None:
+    """The reproduce module's ``build`` and the AME loader replaced for the synthetic repo."""
+    monkeypatch.setattr(B, "load_qual6_reproducer",
+                        lambda: types.SimpleNamespace(build=lambda _t: dict(fresh)))  # fmt: skip
+    monkeypatch.setattr(B, "qual6_ame_table", lambda: None)
+
+
+REAL_AUDIT_BYTES = (ROOT / B.AUDIT_REL).read_bytes()
+REAL_AUDIT = json.loads(REAL_AUDIT_BYTES)
+
+
+def _repro_file(d: Path, root: Path, head: str, dev: float = 1e-12,
+                over: dict[str, Any] | None = None) -> Path:  # fmt: skip
+    r = d / "qual6-repro.json"
+    r.write_text(json.dumps(_fresh_repro(root, head, dev) | (over or {})), encoding="utf-8")
+    return r
+
+
+def _mk_repo(tmp_path: Path) -> tuple[Path, str]:
+    """Temporary repository with the REAL audit bytes at the canonical path and the real bytes of
+    nucfrg2-equations.md and ion_partition.py (so the audit's recorded hashes match)."""
+    root = tmp_path / "repo"
+    files: dict[str, bytes] = {
+        B.PLAN_REL: b"x\n**[2026-12-19, A-11: t]**\n(9) **Q.**\nNot a clinical claim.\nmore\n",
+        B.SELF_REL: b"# script copy\n", B.DRIVER_REL: b"# driver copy\n",
+        B.NUCFRG2_EQ_REL: (ROOT / B.NUCFRG2_EQ_REL).read_bytes(),
+        B.ION_PARTITION_REL: (ROOT / B.ION_PARTITION_REL).read_bytes(),
+        B.AUDIT_REL: REAL_AUDIT_BYTES,
+        B.QUAL6_REFERENCE_REL: b'{"verdict": "FAIL"}\n',
+        **{f"{B.DATA_REL}/{s}.json": json.dumps(d).encode() for s, d in DOCS.items()},
+    }  # fmt: skip
+    for rel, data in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_bytes(data)
+    _git(root, "init", "-q")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "synthetic")
+    return root, _git(root, "rev-parse", "HEAD")
+
+
+def _refused(fn: Any, capsys: pytest.CaptureFixture[str], match: str) -> None:
+    with pytest.raises(SystemExit) as exc:
+        fn()
+    assert exc.value.code == 2
+    assert match in capsys.readouterr().err
+
+
+def test_audit_constant_is_the_committed_blob() -> None:
+    assert _sha(ROOT / B.AUDIT_REL) == B.AUDIT_SHA256  # the canonical audit, unpatched constant
+
+
+def test_d3a_ingest_and_refusals(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root, head = _mk_repo(tmp_path)
+    monkeypatch.setattr(B, "ROOT", root)
+    real_resolve = B._resolve_commit
+    monkeypatch.setattr(B, "_resolve_commit", lambda _sha: head)  # audited_head -> temp HEAD
+    _install_rerun(monkeypatch, _fresh_repro(root, head))
+    out = tmp_path / "o"
+    out.mkdir()
+    rec = B.run_d3a(_repro_file(out, root, head))["d3a"]
+    assert rec["result"] == "DISCREPANCY" and rec["affected_projectiles"] == ["C", "He", "O"]
+    assert rec["audit_binding"]["audit_sha256_working_tree"] == B.AUDIT_SHA256
+    assert rec["audit_binding"]["audit_sha256_head_blob"] == B.AUDIT_SHA256
+    ac = rec["audit_checked"]
+    assert ac["n_confirmed"] == 1 and ac["n_agree"] == 53 and ac["audited_head_blobs_match"]
+    assert ac["audited_head"] == REAL_AUDIT["audited_head"]
+    chk = rec["qual6_reproduction_checked"]
+    assert chk["code_sha"] == head and chk["reference_sha256"] == _sha(root / B.QUAL6_REFERENCE_REL)
+    # audit content rules (on the real audit with one field changed)
+    eqs = list(B.EQUATION_IDS)
+    bad_audit = (
+        ({"schema": "x"}, "audit schema"),
+        ({"acquisition_id": B.TP3533_PREFIX + "0" * 24}, "TP-3533"),
+        ({"pdf_sha256": B.TP3533_PDF_SHA256[:-1] + "0"}, "pdf_sha256"),
+        ({"n_agree": 54}, "equations_checked"),
+        ({"equations_checked": [], "n_agree": -1}, "frozen set"),
+        ({"equations_checked": eqs[:-1], "n_agree": 52}, "frozen set"),
+        ({"equations_checked": [*eqs[:-1], "1"]}, "frozen set"),
+        ({"audited_head": "HEAD"}, "audited_head"),
+        ({"nucfrg2_equations_sha256": "0" * 64}, "nucfrg2_equations_sha256"),
+        ({"ion_partition_sha256": "0" * 64}, "ion_partition_sha256"),
+    )
+    for over, msg in bad_audit:
+        _refused(lambda over=over: B._check_audit(REAL_AUDIT | over), capsys, msg)
+    d0, d1 = REAL_AUDIT["discrepancies"][:2]
+    conf, note = (d0, d1) if d0["confirmed"] else (d1, d0)
+    for item, msg in (
+        ({"affected_projectiles": []}, "names no projectile"),
+        ({"ion_partition_line": "355"}, "not an int"),
+        ({"equation": note["equation"]}, "duplicate discrepancy equation"),
+        ({"equation": "40"}, "not in the frozen set"),
+    ):
+        disc = [dict(conf, **item), note]
+        _refused(lambda disc=disc: B._check_audit(REAL_AUDIT | {"discrepancies": disc}), capsys,
+                 msg)  # fmt: skip
+    # reproduction re-run rules
+    bad_repro = (
+        ({"schema": "x"}, "schema"),
+        ({"code_sha": "0" * 40}, "code_sha"),
+        ({"reference_file": "qual6-attempt-3.json"}, "reference_file"),
+        ({"reference_sha256": "0" * 64}, "reference_sha256"),
+        ({"module_sha256_working_tree": "0" * 64}, "module_sha256_working_tree"),
+        ({"max_abs_deviation": 0.0}, "max_abs_deviation"),  # fabricated: differs from rerun
+        ({"max_abs_deviation_field": "/x"}, "max_abs_deviation_field"),
+        ({"verdict_recorded": "PASS"}, "verdict_recorded"),
+        ({"module_sha256_recorded": "0" * 64}, "module_sha256_recorded"),
+        ({"not_a_clinical_claim": False}, "not_a_clinical_claim"),
+        ({"tolerance": 1e-6}, "1e-9"),
+    )
+    for over, msg in bad_repro:
+        r5 = _repro_file(out, root, head, over=over)
+        _refused(lambda r5=r5: B.run_d3a(r5), capsys, msg)
+    r6 = _repro_file(out, root, head)
+    _install_rerun(monkeypatch, _fresh_repro(root, head, dev=1e-3))  # the rerun does not reproduce
+    _refused(lambda: B.run_d3a(r6), capsys, "max_abs_deviation")
+    _install_rerun(monkeypatch, _fresh_repro(root, "0" * 40))
+    _refused(lambda: B.run_d3a(r6), capsys, "HEAD")
+    # audited_head: not a commit of the repository (the real resolver), or blobs that differ
+    monkeypatch.setattr(B, "_resolve_commit", real_resolve)
+    _refused(lambda: B._check_audit(REAL_AUDIT), capsys, "not a commit")
+    ip = root / B.ION_PARTITION_REL
+    good = ip.read_bytes()
+    ip.write_bytes(good + b"# changed\n")
+    _git(root, "commit", "-q", "-am", "other partition")
+    other = _git(root, "rev-parse", "HEAD")
+    ip.write_bytes(good)
+    _git(root, "commit", "-q", "-am", "restore")
+    monkeypatch.setattr(B, "_resolve_commit", lambda _sha: other)
+    _refused(lambda: B._check_audit(REAL_AUDIT), capsys, "at audited_head")
+    # canonical binding: a different schema-conforming all-agree audit, committed, is refused
+    monkeypatch.setattr(B, "_resolve_commit", lambda _sha: head)
+    notes = [dict(d, confirmed=False) for d in REAL_AUDIT["discrepancies"]]
+    agree = REAL_AUDIT | {"n_agree": 54, "discrepancies": notes}
+    canon = root / B.AUDIT_REL
+    canon.write_text(json.dumps(agree, indent=1) + "\n", encoding="utf-8")
+    _git(root, "commit", "-q", "-am", "replaced audit")
+    head2 = _git(root, "rev-parse", "HEAD")
+    _install_rerun(monkeypatch, _fresh_repro(root, head2))
+    r7 = _repro_file(out, root, head2)
+    _refused(lambda: B.run_d3a(r7), capsys, "canonical")
+    # the canonical bytes in the working tree but a different committed blob: refused
+    canon.write_bytes(REAL_AUDIT_BYTES)
+    _refused(lambda: B.run_d3a(r7), capsys, "committed blob")
+
+
+def test_clean_tree_tolerates_only_the_record_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    ok = [("??", (f"{B.B2_REL}/d1.json",)), (" M", (f"{B.B2_REL}/seed-ledger.json",)),
+          ("??", (f"{B.B2_REL}/d3a.json",))]  # fmt: skip
+    monkeypatch.setattr(B, "git_status_entries", lambda: ok)
+    B.require_clean_tree()
+    bads = [("??", (f"{B.B2_REL}/other.json",)), (" M", (f"{B.B2_REL}/data/S1.json",)),
+            (" M", ("src/ionmc/x.py",)), ("R ", (f"{B.B2_REL}/d4.json", "src/x.py"))]  # fmt: skip
+    for bad in bads:
+        monkeypatch.setattr(B, "git_status_entries", lambda bad=bad: [*ok, bad])
+        with pytest.raises(SystemExit) as exc:
+            B.require_clean_tree()
+        assert exc.value.code == 2
+
+
+def test_parse_porcelain_z() -> None:
+    out = f"?? {B.B2_REL}/d1.json -> d2.json\0R  new.json\0old.json\0C  c.json\0o.json\0 M a b\0"
+    assert B.parse_porcelain_z(out) == [
+        ("??", (f"{B.B2_REL}/d1.json -> d2.json",)), ("R ", ("new.json", "old.json")),
+        ("C ", ("c.json", "o.json")), (" M", ("a b",))]  # fmt: skip
+
+
+def _git(root: Path, *args: str) -> str:
+    import subprocess
+
+    r = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=root,
+                       capture_output=True, text=True, check=True)  # fmt: skip
+    return r.stdout.strip()
+
+
+def test_cli_sequence_one_code_sha(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root, head = _mk_repo(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    frag9, perf = outside / "frag9.json", outside / "perf.json"
+    frag9.write_text(json.dumps({"entries": [{"seed": 20900001}]}), encoding="utf-8")
+    perf.write_text(json.dumps({"entries": [{"seed": 21001000}]}), encoding="utf-8")
+    repro = _repro_file(outside, root, head)
+    _install_rerun(monkeypatch, _fresh_repro(root, head))
+    monkeypatch.setattr(B, "_resolve_commit", lambda _sha: head)
+    table = table_with(cal_points())
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    for k, v in {
+        "ROOT": root,
+        "FRAG9_LEDGER": frag9,
+        "PERFCAL_LEDGER": perf,
+        "N_EVENTS": 200,
+        "load_table": lambda _id: table,
+        "ame_node_fn": lambda: node_fn,
+        "_ame": lambda: None,
+        "_event_setup": lambda _t: (None, None),
+        "_sampler": lambda: fake_sampler,
+        "builder_channel_list": lambda _a, _g: (lambda p, e, g: [(1, 1, 1)]),
+    }.items():
+        monkeypatch.setattr(B, k, v)  # fmt: skip
+    for argv in (
+        ["seeds"],
+        ["d1"],
+        ["d2"],
+        ["d3"],
+        ["d4"],
+        ["d3a", "--qual6-reproduction", str(repro)],
+        ["triggers"],
+    ):
+        assert B.main(argv) == 0, argv
+    b2 = root / B.B2_REL
+    names = ("d1", "d2", "d3", "d4", "d3a", "triggers")
+    recs = {n: json.loads((b2 / f"{n}.json").read_text(encoding="utf-8")) for n in names}
+    assert {r["code_sha"] for r in recs.values()} == {head}
+    assert len({r["rule_text_sha256"] for r in recs.values()}) == 1
+    led = json.loads((b2 / "seed-ledger.json").read_text(encoding="utf-8"))
+    assert {e["status"] for e in led["entries"] if e["d"] in (1, 2)} == {"consumed"}
+    assert recs["triggers"]["hypothesis_status"]["H1"] == "UNDETERMINED"
+    assert recs["triggers"]["d3a"]["result"] == "DISCREPANCY"
+    assert recs["triggers"]["hypothesis_status"]["H3"] == "FIRED"  # confirmed audit item
+    (root / "foreign.txt").write_text("x\n", encoding="utf-8")
+    with pytest.raises(SystemExit) as exc:
+        B.main(["triggers"])
+    assert exc.value.code == 2
+
+
+def test_rename_onto_record_path_is_foreign(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, _ = _mk_repo(tmp_path)
+    monkeypatch.setattr(B, "ROOT", root)
+    B.require_clean_tree()
+    b2 = root / B.B2_REL
+    b2.mkdir(parents=True, exist_ok=True)
+    tricky = b2 / "d1.json -> d2.json"  # an untracked file literally named like a rename
+    tricky.write_text("{}\n", encoding="utf-8")
+    assert ("??", (f"{B.B2_REL}/d1.json -> d2.json",)) in B.git_status_entries()
+    with pytest.raises(SystemExit) as exc:
+        B.require_clean_tree()
+    assert exc.value.code == 2
+    tricky.unlink()
+    _git(root, "mv", B.DRIVER_REL, f"{B.B2_REL}/d4.json")
+    assert ("R ", (f"{B.B2_REL}/d4.json", B.DRIVER_REL)) in B.git_status_entries()
+    with pytest.raises(SystemExit) as exc:
+        B.require_clean_tree()
+    assert exc.value.code == 2

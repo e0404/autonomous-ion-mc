@@ -276,9 +276,117 @@ def render_plots(doc: Doc, arrays: Arrays) -> dict[str, str]:
             )
             fig.line(str(o["quantity"]), z, _line_through(vals, where, axis))
             put(f"let__{gs}__{_quantity_safe(doc, g, qi)}", fig.render())
+    if "species_axis" in doc:
+        _species_plots(doc, arrays, put, axis)
     if bl and doc.get("influence"):
         _beamlet_plots(doc, arrays, put)
     return out
+
+
+def _species_slices(doc: Doc) -> list[tuple[int, int, str]]:
+    """``(index, Z, class)`` rows of the species axis of a schema-1.2 document."""
+    return [(int(r["index"]), int(r["z"]), str(r["class"])) for r in doc["species_axis"]]
+
+
+def _lateral_sum(a: np.ndarray[Any, Any], axis: int) -> np.ndarray[Any, Any]:
+    """Sum over the two lateral axes; a depth where every voxel is undefined (NaN) stays NaN."""
+    others = tuple(i for i in range(a.ndim) if i != axis)
+    nan = np.all(np.isnan(a), axis=others)
+    return np.where(nan, np.nan, np.nansum(a, axis=others))
+
+
+def _r80(z: Sequence[float], y: np.ndarray[Any, Any]) -> float | None:
+    """Distal depth where the curve first falls to 80 % of its maximum (linear interpolation);
+    None when it has no finite maximum or never falls that low beyond the maximum."""
+    ok = np.isfinite(y)
+    if not ok.any() or not float(np.nanmax(y)) > 0.0:
+        return None
+    k = int(np.nanargmax(np.where(ok, y, -np.inf)))
+    level = 0.8 * float(y[k])
+    for i in range(k + 1, len(y)):
+        if np.isfinite(y[i]) and y[i] <= level:
+            y0 = float(y[i - 1]) if np.isfinite(y[i - 1]) else level
+            if y0 == float(y[i]):
+                return float(z[i])
+            return float(z[i - 1] + (level - y0) / (float(y[i]) - y0) * (z[i] - z[i - 1]))
+    return None
+
+
+def _direction_sign(doc: Doc, axis: int) -> float:
+    """Sign of the component of the source direction along the profile axis (beamlet 0 of a
+    beamlet set, as for the axis itself); +1 when it cannot be read."""
+    src = doc.get("requested", {}).get("source", {})
+    d = src.get("direction")
+    if d is None and src.get("beamlets"):
+        d = src["beamlets"][0].get("direction")
+    try:
+        return -1.0 if float(d[axis]) < 0.0 else 1.0
+    except (TypeError, IndexError, ValueError, KeyError):
+        return 1.0
+
+
+def _species_plots(doc: Doc, arrays: Arrays, put: Any, axis: int) -> None:
+    """Schema 1.2 species plots (V3-009 S5c): the per-slice dose along the profile axis (laterally
+    summed, one line per non-empty (Z, class) slice and the composite) and the fragment dose
+    (Z < Z_P slices) beyond the composite R80. Undefined voxels stay NaN-masked."""
+    grids = [g for g in _grid_names(doc)
+             if _find(doc, arrays, "grid", g, "species_dose_gy") is not None]  # fmt: skip
+    z_p = int(doc["effective"]["source"]["z"])
+    ax_name = _AXES[axis]
+    for g in grids:
+        gs = _safe_member_parts(doc).get(g, "x")
+        sc = _scoring(doc, g)
+        sd = _find(doc, arrays, "grid", g, "species_dose_gy")
+        se = _find(doc, arrays, "grid", g, "species_energy_mev")
+        dose = _find(doc, arrays, "grid", g, "dose_gy")
+        mask = _find(doc, arrays, "grid", g, "defined_mask")
+        if sd is None or se is None or dose is None or mask is None:
+            continue
+        want = (*(int(n) for n in sc["shape"]), len(doc["species_axis"]))
+        if np.shape(sd) != want or np.shape(se) != want:
+            continue
+        z = _coords(sc, axis)
+        comp = _lateral_sum(np.where(np.asarray(mask, dtype=bool), dose, np.nan), axis)
+        rows = [(i, zz, c) for i, zz, c in _species_slices(doc) if float(np.nanmax(
+            np.where(np.isfinite(se[..., i]), se[..., i], 0.0))) > 0.0]  # fmt: skip
+        suffix = "" if len(grids) == 1 else f"__{gs}"
+        fig = svg.Figure(f"Dose per species slice along the profile axis {ax_name}, grid {g}",
+                         f"{ax_name} (mm), profile axis", "dose per history (Gy), laterally summed",
+                         "profile axis = the grid axis with the largest "
+                         "source-direction component; "
+                         "one line per non-empty (Z, class) slice and the composite; "
+                         "undefined voxels are gaps")  # fmt: skip
+        profiles = {i: _lateral_sum(np.asarray(sd[..., i], dtype=np.float64), axis)
+                    for i, _zz, _c in rows}  # fmt: skip
+        for i, zz, c in rows:
+            fig.line(f"Z={zz} {c}", z, profiles[i])
+        fig.line("composite", z, comp)
+        put(f"species__dose_depth{suffix}", fig.render())
+
+        # downstream = along the source direction: a negative component reverses the profile
+        sgn = -1.0 if _direction_sign(doc, axis) < 0 else 1.0
+        if sgn < 0:
+            r80 = _r80(z[::-1], comp[::-1])
+        else:
+            r80 = _r80(z, comp)
+        frag = [(i, zz, c) for i, zz, c in rows if zz < z_p]
+        keep = [k for k, zk in enumerate(z) if r80 is None or sgn * zk >= sgn * r80]
+        zk = [z[k] for k in keep]
+        where = (
+            "downstream (along the source direction) of the composite R80 = " + _f(r80) + " mm"
+            if r80 is not None
+            else "composite R80 undefined (no distal fall to 80 %): the whole range is shown"
+        )
+        fig = svg.Figure(f"Fragment dose beyond R80, grid {g}", f"{ax_name} (mm), profile axis",
+                         "dose per history (Gy), laterally summed",
+                         f"slices with Z < Z_P = {z_p}; {where} "
+                         "(projection on the profile axis; distal = downstream along the source "
+                         "direction)")  # fmt: skip
+        for i, zz, c in frag:
+            fig.line(f"Z={zz} {c}", zk, profiles[i][keep])
+        if not frag:
+            fig.line("no fragment dose", zk, np.zeros(len(zk)))
+        put(f"species__distal{suffix}", fig.render())
 
 
 def _beamlet_plots(doc: Doc, arrays: Arrays, put: Any) -> None:
@@ -574,11 +682,176 @@ def _accounting(doc: Doc) -> list[str]:
     for k in sorted(eb):
         if k == "nuclear_mev":
             out += [f"- nuclear {n}: {_f(v)} MeV" for n, v in sorted(eb[k].items())]
+        elif k == "ion_nuclear_mev":
+            continue  # schema 1.2: its own section "Ion-nuclear energy block"
         else:
             out.append(f"- {k}: {_f(eb[k])}" + (" MeV" if k.endswith("_mev") else ""))
     out += [f"- counter {k}: {v}" for k, v in sorted(acc["counters"].items())]
     out += [f"- channel counter {k}: {v}" for k, v in sorted(acc["channel_counters"].items())]
     return [*out, ""]
+
+
+def _species_section(doc: Doc, arrays: Arrays) -> list[str]:
+    """ "Species axis" (schema 1.2): the 16 rows index / Z / class with the energy per primary
+    history of each slice and its fraction of the total."""
+    out = ["## Species axis", ""]
+    out.append(
+        "- rule: transported particles and their cutoff residuals deposit into their own "
+        "(Z, class) slice; nuclear_local deposits go to the interacting parent's slice"
+    )
+    out.append("- index = 2 (Z - 1) + class (0 primary, 1 secondary)")
+    for g in _grid_names(doc):
+        se = _find(doc, arrays, "grid", g, "species_energy_mev")
+        if se is None:
+            continue
+        per = np.asarray(se, dtype=np.float64).reshape(-1, se.shape[-1]).sum(axis=0)
+        tot = float(per.sum())
+        rows = [[i, zz, c, _f(float(per[i])),
+                 _f(float(per[i]) / tot) if tot > 0.0 else "undefined"]
+                for i, zz, c in _species_slices(doc)]  # fmt: skip
+        out += ["", f"### Species slices, grid {_txt(g)}", "",
+                *_table(["index", "Z", "class", "energy per history MeV", "fraction of total"],
+                        rows)]  # fmt: skip
+        out.append("")
+        out.append(f"- total energy over the slices: {_f(tot)} MeV per history")
+    return [*out, ""]
+
+
+_BALANCE_KIND = {"fragment_above_domain_energy": "additive term of the closure"}
+
+
+def _ion_nuclear_block(doc: Doc) -> list[str]:
+    """ "Ion-nuclear energy block", "Omitted-interaction estimate" and "CONS-5 summary"."""
+    eb = doc["accounting"]["energy_balance"]
+    inb = eb["ion_nuclear_mev"]
+    ion = doc["accounting"]["ion_nuclear"]
+    out = ["## Ion-nuclear energy block", ""]
+    rows = []
+    for k, v in sorted(inb.items()):
+        if k in _BALANCE_KIND:
+            kind = _BALANCE_KIND[k]
+        elif k.startswith("fragment_escaped_z"):
+            kind = "sub-term of escaped_mev (not additive)"
+        else:
+            kind = "report-only (not additive)"
+        rows.append([k, _f(v), kind])
+    out += [*_table(["key", "MeV", "role"], rows), ""]
+    esc = sum(float(v) for k, v in inb.items() if k.startswith("fragment_escaped_z"))
+    out.append(f"- sum over z of fragment_escaped_z: {_f(esc)} MeV; escaped_mev: "
+               f"{_f(eb['escaped_mev'])} MeV; escaped energy not carried by a fragment "
+               f"(the difference): {_f(float(eb['escaped_mev']) - esc)} MeV")  # fmt: skip
+    out += ["", "## Omitted-interaction estimate", ""]
+    for k in ("m_num_p", "m_num_d", "m_num_t", "M_p_estimate", "M_d_estimate", "M_t_estimate",
+              "M_estimate", "kappa_z1"):  # fmt: skip
+        out.append(f"- {k}: {_f(ion[k])}")
+    out.append(
+        "- M is a declared diagnostic estimate (kappa_z1 labelled as an estimate), not an "
+        "error bound and not a validated uncertainty (decision 0047 section 6)"
+    )
+    c5 = ion["cons5"]
+    out += ["", "## CONS-5 summary", ""]
+    out.append(f"- within_bounds: {_f(c5['within_bounds'])}; histories N: {_f(c5['n_histories'])}")
+    out.append(f"- violations: {_f(c5['violations'])}"
+               + ("" if c5["violations"] else " (none)"))  # fmt: skip
+    for k, v in sorted(c5["bounds"].items()):
+        if k == "exact_zero":
+            out.append(f"- exact-zero counters: {_f(v)}")
+            continue
+        frac = c5["fractions"].get(k)
+        out.append(f"- {k}: bound {_f(v)}; fraction {_f(frac)}")
+    out += [f"- count {k}: {v}" for k, v in sorted(c5["counts"].items())]
+    return [*out, ""]
+
+
+def _influence_species(doc: Doc, arrays: Arrays) -> list[str]:
+    """Per-slice nnz and discarded table of a schema-1.2 influence bundle and the plan-dose
+    identity line (sum of the slices = composite)."""
+    inf = doc["influence"]
+    out = ["## Influence species slices", ""]
+    rows = []
+    n_vox = int(inf["n_voxels"])
+    dose_sum = np.zeros(n_vox)
+    comp = np.zeros(n_vox)
+
+    def unit_plan(pre: str) -> np.ndarray[Any, Any] | None:
+        d, v = arrays.get(f"{pre}dose_gy"), arrays.get(f"{pre}voxel")
+        if d is None or v is None:
+            return None
+        acc = np.zeros(n_vox)
+        np.add.at(acc, np.asarray(v, dtype=np.int64), np.where(np.isfinite(d), d, 0.0))
+        return acc
+
+    for i, zz, c in _species_slices(doc):
+        pre = f"influence__s{i:02d}__"
+        ptr = arrays.get(f"{pre}indptr")
+        cnt = arrays.get(f"{pre}discarded_count")
+        if ptr is None or cnt is None:
+            continue
+        rows.append([i, zz, c, int(ptr[-1]), int(np.sum(cnt))])
+        part = unit_plan(pre)
+        if part is not None:
+            dose_sum += part
+    out += [*_table(["index", "Z", "class", "nnz", "discarded entries"], rows), ""]
+    cp = unit_plan("influence__")
+    if cp is not None:
+        comp = cp
+    top = float(np.max(comp)) if comp.size else 0.0
+    dev = float(np.max(np.abs(dose_sum - comp))) if comp.size else 0.0
+    rel = dev / top if top > 0.0 else 0.0
+    tau = float(inf["threshold_rel"])
+    out.append(f"- plan_dose identity (unit weights): maximum |sum of slices - composite| = "
+               f"{_f(dev)} Gy ({_f(rel)} of the composite maximum); threshold_rel = {_f(tau)}"
+               + (": the identity holds to rounding (1e-12)" if tau == 0.0
+                  else ": only the bound n_sp * threshold_rel of the composite column maximum "
+                       "applies"))  # fmt: skip
+    return [*out, ""]
+
+
+def _species_tally_rows(doc: Doc, arrays: Arrays) -> list[str]:
+    """LET and fluence tallies of a schema-1.2 ion + nuclear bundle per species set / Z
+    ([2026-12-02, V3-009 S6b]): for every such tally the mean over the defined voxels and the
+    profile of its mean along the selected Cartesian profile axis (laterally averaged over the
+    defined voxels)."""
+    axis = int(doc["effective_extra"].get("profile_axis", 2))
+    spec = {t["name"]: t for t in doc["requested"].get("tallies", [])}
+    rows: list[list[Any]] = []
+    for e in doc["arrays"]:
+        o = e["origin"]
+        if o.get("kind") != "quantity" or o.get("array") != "mean":
+            continue
+        if o.get("quantity") not in ("let_t", "let_d", "let_d_eps", "fluence"):
+            continue
+        a = np.asarray(arrays[e["name"]], dtype=np.float64)
+        m = _find(doc, arrays, "quantity", o.get("grid"), "defined_mask", o.get("index"))
+        d = np.isfinite(a) if m is None else np.asarray(m, dtype=bool)
+        other = tuple(i for i in range(a.ndim) if i != axis)
+        cnt = d.sum(axis=other)
+        prof = np.where(cnt > 0, np.where(d, a, 0.0).sum(axis=other) / np.maximum(cnt, 1), np.nan)
+        t = spec.get(o.get("name"), {})
+        sel = t.get("species")
+        rows.append([
+            _txt(o.get("name")), _txt(o.get("quantity")), _txt(o.get("grid")),
+            "all" if sel is None else _txt(", ".join(sel)),
+            _f(float(a[d].mean())) if d.any() else "undefined",
+            _f([None if not np.isfinite(x) else float(x) for x in prof]),
+        ])  # fmt: skip
+    if not rows:
+        return []
+    head = ["tally", "quantity", "grid", "species", "mean (defined voxels)", "profile along axis"]
+    return ["## Species LET and fluence tallies", "", *_table(head, rows), ""]
+
+
+def _schema12(doc: Doc, arrays: Arrays) -> list[str]:
+    """The schema-1.2 ion + nuclear sections; empty for any other document (1.0/1.1 reports are
+    byte-identical to their pre-1.2 form)."""
+    if "species_axis" not in doc:
+        return []
+    out = _species_section(doc, arrays)
+    out += _ion_nuclear_block(doc)
+    out += _species_tally_rows(doc, arrays)
+    if doc.get("influence") and doc.get("kind") == "influence":
+        out += _influence_species(doc, arrays)
+    return out
 
 
 def _missing(doc: Doc) -> list[str]:
@@ -626,6 +899,7 @@ def render_report(doc: Doc, arrays: Arrays) -> str:
     lines += _statistics(doc)
     lines += _grids(doc, arrays)
     lines += _accounting(doc)
+    lines += _schema12(doc, arrays)
     lines += _missing(doc)
     lines += [LAST_LINE]
     return "\n".join(lines) + "\n"
@@ -722,7 +996,7 @@ def render_beamlet_report(doc: Doc, arrays: Arrays) -> str:
     for part in (_identity(doc), _validity(doc), _requested_effective(doc),
                  _source_geometry(doc), _beamlets(doc, arrays), _physics(doc), _data(doc),
                  _run(doc), _statistics(doc), _grids(doc, arrays), _accounting(doc),
-                 _missing(doc)):  # fmt: skip
+                 _schema12(doc, arrays), _missing(doc)):  # fmt: skip
         lines += part
     lines += [LAST_LINE]
     return "\n".join(lines) + "\n"

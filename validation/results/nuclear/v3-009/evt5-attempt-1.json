@@ -1,0 +1,40 @@
+{
+  "a_root_rule": {
+    "events_checked": 2000,
+    "max_rel_residual_g_minus_K": 8.634747152928559e-16,
+    "max_rel_residual_onshell_mass2": 2.417891985158518e-15,
+    "minimal_abs_y_in_every_checked_event": true,
+    "verdict": "PASS"
+  },
+  "attempt": 1,
+  "b_mean_lab_shift_mev_c": {
+    "mean": -67.78799690828622,
+    "se": 1.1590926545098394,
+    "verdict": "PASS",
+    "z": -58.48367397078589
+  },
+  "c_gate": "within 5 %",
+  "c_pre_over_goldhaber": 0.9980940639823144,
+  "c_verdict": "FAIL",
+  "c_width_ratio_post_over_pre": 0.9424030421722523,
+  "case": "forced 12C -> 11B + p on 16O (water oxygen), 300 MeV/u, synthetic table fixture",
+  "computed_at_head": "094b6442 + uncommitted S3a tree; bound at the S3a commit by the reproducibility test",
+  "d_rates": {
+    "bound": 0.0001,
+    "partition_failure": 0,
+    "partition_failure_rate": 0.0,
+    "redraw_rate": 0.0,
+    "verdict": "PASS"
+  },
+  "module_sha256": {
+    "src/ionmc/nuclear/ion_events.py": "804df4ddede94f0c8878c069696f515a8148dabc1640a5b563ac002fc6ca2d34"
+  },
+  "module_sha256_note": "module_sha256 is that of ion_events.py at 7f0f42e4 (A-3 code); the file is not reproducible from the current tree",
+  "n_events": 20000,
+  "note": "Not a clinical claim.",
+  "reproducible_at_commit": "7f0f42e4",
+  "row": "EVT-5",
+  "seed": 51,
+  "superseded_by_amendment": "A-6",
+  "verdict": "FAIL (c); a, b, d PASS"
+}

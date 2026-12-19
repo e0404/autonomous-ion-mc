@@ -1,0 +1,34 @@
+{
+  "source_id": "S11",
+  "acquisition_id": "f832687fd9884812974aef635e9e4e2d",
+  "pdf_sha256": "4bdfef9880ce38628960285dc30a96ce2f8f4f4b961b9d5b0964073201903334",
+  "reader": "B",
+  "pages_rendered": [
+    5
+  ],
+  "tables": {
+    "Table I": {
+      "rows": [
+        {
+          "isotope": "12C",
+          "target": "C",
+          "E_per_A_MeV": 937,
+          "sigma_cc_mb": 733,
+          "sigma_cc_err_mb": 7
+        }
+      ],
+      "notes": [
+        "Transcribed from the 200 dpi render of PDF page 5. Printed 12C row: '12C 937 733(7) 2.32(2) 2.33(1) 2.35(2)'; columns E/A (MeV), sigma_cc^ex (mb), R_p^ex, R_p^(e-,mu), R_m^ex (fm). Read with certainty.",
+        "sigma_cc_err_mb is the printed parenthesised uncertainty '(7)' on 733, i.e. 7 mb (last-digit units of an integer value).",
+        "Target: C (4.01 g/cm2), per p.2 text.",
+        "UNCERTAIN/AMBIGUOUS CONVENTION: the paper does not state explicitly whether E/A is mid-target or incident. The only wording is 'The energies of the isotopes at the reaction target were ∼900A MeV and are listed in Table 1.' and the caption 'Secondary beam energies'. No 'middle'/'mid-target'/'incident energy' phrase found in the text (grep of all pages)."
+      ],
+      "verbatim": {
+        "energy_convention_sentence": "The energies of the isotopes at the reaction target were ∼900A MeV and are listed in Table 1.",
+        "target_sentence": "while the final one, F4, is achromatic, where the reaction target, C (4.01 g/cm2) was placed.",
+        "caption": "TABLE I: Secondary beam energies, measured σcc and the root mean square proton and matter radii derived from the data for the carbon isotopes."
+      }
+    }
+  },
+  "not_a_clinical_claim": true
+}

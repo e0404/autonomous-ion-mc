@@ -1,0 +1,135 @@
+{
+  "base": 30092000,
+  "entries": [
+    {
+      "d": 1,
+      "j": 0,
+      "purpose": "D1(d) MC check node j=0",
+      "run_id": "d1.json",
+      "seed": 30092100,
+      "status": "consumed"
+    },
+    {
+      "d": 1,
+      "j": 1,
+      "purpose": "D1(d) MC check node j=1",
+      "run_id": "d1.json",
+      "seed": 30092101,
+      "status": "consumed"
+    },
+    {
+      "d": 1,
+      "j": 2,
+      "purpose": "D1(d) MC check node j=2",
+      "run_id": "d1.json",
+      "seed": 30092102,
+      "status": "consumed"
+    },
+    {
+      "d": 1,
+      "j": 3,
+      "purpose": "D1(d) MC check node j=3",
+      "run_id": "d1.json",
+      "seed": 30092103,
+      "status": "consumed"
+    },
+    {
+      "d": 1,
+      "j": 4,
+      "purpose": "D1(d) MC check node j=4",
+      "run_id": "d1.json",
+      "seed": 30092104,
+      "status": "consumed"
+    },
+    {
+      "d": 1,
+      "j": 5,
+      "purpose": "D1(d) MC check node j=5",
+      "run_id": "d1.json",
+      "seed": 30092105,
+      "status": "consumed"
+    },
+    {
+      "d": 1,
+      "j": 6,
+      "purpose": "D1(d) MC check node j=6",
+      "run_id": "d1.json",
+      "seed": 30092106,
+      "status": "consumed"
+    },
+    {
+      "d": 1,
+      "j": 7,
+      "purpose": "D1(d) MC check node j=7",
+      "run_id": "d1.json",
+      "seed": 30092107,
+      "status": "consumed"
+    },
+    {
+      "d": 1,
+      "j": 8,
+      "purpose": "D1(d) MC check node j=8",
+      "run_id": "d1.json",
+      "seed": 30092108,
+      "status": "consumed"
+    },
+    {
+      "d": 2,
+      "j": 0,
+      "purpose": "D2(ii) samples node j=0",
+      "run_id": "d2.json",
+      "seed": 30092200,
+      "status": "consumed"
+    },
+    {
+      "d": 2,
+      "j": 1,
+      "purpose": "D2(ii) samples node j=1",
+      "run_id": "d2.json",
+      "seed": 30092201,
+      "status": "consumed"
+    },
+    {
+      "d": 2,
+      "j": 2,
+      "purpose": "D2(ii) samples node j=2",
+      "run_id": "d2.json",
+      "seed": 30092202,
+      "status": "consumed"
+    },
+    {
+      "case": 1,
+      "case_label": "He 220",
+      "d": 5,
+      "j": 10,
+      "purpose": "D5b",
+      "run_id": null,
+      "seed": 30092510,
+      "status": "planned"
+    },
+    {
+      "case": 2,
+      "case_label": "C 400",
+      "d": 5,
+      "j": 20,
+      "purpose": "D5b",
+      "run_id": null,
+      "seed": 30092520,
+      "status": "planned"
+    },
+    {
+      "case": 3,
+      "case_label": "O 400",
+      "d": 5,
+      "j": 30,
+      "purpose": "D5b",
+      "run_id": null,
+      "seed": 30092530,
+      "status": "planned"
+    }
+  ],
+  "family": "b2diag",
+  "footer": "Not a clinical claim.",
+  "rule": "seed = 30092000 + 100 d + j (A-11 item (3)); D5b 30092500 + 10 case",
+  "schema": 1
+}

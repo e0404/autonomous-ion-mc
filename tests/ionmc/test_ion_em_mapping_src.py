@@ -24,7 +24,7 @@ import pytest
 import warp as wp
 
 from ionmc._wpfunc import python_twin
-from ionmc.config import validate
+from ionmc.config import PhysicsOptions, RunOptions, SimulationConfig, validate
 from ionmc.errors import UnsupportedCombinationError
 from ionmc.materials import MATERIALS, WATER
 from ionmc.physics import exact_omega as XO
@@ -384,3 +384,31 @@ def test_root_iteration_bound_and_status_codes() -> None:
     pv, p1 = mp.state_at_depth(5.0 * 12, 0.97)
     peq, st, _ = mp.pv_equivalent(pv, p1)
     assert st == 2 and mp.fdm_equivalent(pv, p1)[0] == 0.0
+
+
+# sha256 of the packed pv_eq/pv table rows (``IonMappingData.table_summary()["table"]["sha256"]``)
+# of ONE frozen case: carbon-12 at 150 MeV/u (1800 MeV), monoenergetic, in water, default mapping
+# settings (table evaluation, Bethe stopping), computed at this tree. The grid abscissae and every
+# transcendental of the construction path use scalar libm (decision 0047, limitation 17), so the
+# pin is expected platform independent; it is CONFIRMED cross-platform only once CI passes it.
+MAPPING_TABLE_SHA256_C_WATER = "cb9f8cb64d7aa63056dc8d8dfeb1f8188cb0b4c75c1218a616192109588db554"
+
+
+def test_mapping_table_hash_carbon_water_pinned() -> None:
+    from ionmc.geometry import BoxPhantom
+    from ionmc.physics.stopping import BetheStoppingSource
+    from ionmc.scoring import ScoringGrid
+    from ionmc.sources import PencilBeamSource
+
+    cfg = SimulationConfig(
+        source=PencilBeamSource(
+            CARBON12, (0.0, 0.0, 0.0), (0.0, 0.0, 1.0), 150.0 * CARBON12.a, 0.0, 0.0
+        ),
+        geometry=BoxPhantom((-30.0, -30.0, 0.0), (60.0, 60.0, 100.0), WATER),
+        scoring=(ScoringGrid((-30.0, -30.0, 0.0), (60.0, 60.0, 10.0), (1, 1, 10)),),
+        physics=PhysicsOptions(nuclear=False, stopping=BetheStoppingSource()),
+        run=RunOptions(backend="python", precision="float64", seed=3, n_histories=2, n_batches=2),
+    )
+    im = validate(cfg).ion_mapping
+    assert im is not None and im.evaluation == "table"
+    assert im.table_summary()["table"]["sha256"] == MAPPING_TABLE_SHA256_C_WATER

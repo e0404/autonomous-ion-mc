@@ -1,0 +1,351 @@
+{
+ "bound_sha256": {
+  "src/ionmc/config.py": "7f61c82b8561a17ada049e6f9da952890dd1cc7a4e796730ad4136d431f4b333",
+  "src/ionmc/physics/stopping_models.py": "b31dde6bcc4a52cb0ddd78c14e6d27b43310fbd9d8c860bc0a05e0eb6b0862c9",
+  "src/ionmc/scoring.py": "3d228dd661c0304a5ce221bac9beece4beeac6151791addbf69729ea39b8fc37",
+  "src/ionmc/simulation.py": "1a41d3fd3c3e2958777e28aa947e360f0eb181e8e20ae0c1f8f8671217f4249b",
+  "src/ionmc/species.py": "42ba06ccca88933ee16799dd71f32de285ab893bea127ad76b51c29dc82e9e6c",
+  "src/ionmc/transport/channels.py": "6c7ff9af7c0a84031d4e2456bec44d92aff19f423c3008146f321828d4a568a6",
+  "src/ionmc/transport/reference.py": "a7c9d36e7d209d617928204b836fff1d9af146ded248fa74d0540c3d547c1fa5",
+  "src/ionmc/transport/scoring_ref.py": "783db5b2849ad3f4ec678af263182ea88a080fc7da56aa5588677c68e2c27998",
+  "src/ionmc/transport/tables.py": "45542d46fb208ba1ca9ccdcb9e8baea41e47f86a7429b46f8566ad12b1b2619d",
+  "src/ionmc/transport/tally.py": "ff80e603575b0a71b4d18cb4ca2be7b422f162b16f3e6efde20ac11514d6aa88",
+  "tests/ionmc/_v3_009_world.py": "6d013afd2c363195e3b78024a49f601f1ed3887d91936d479ce7960bd8bec723"
+ },
+ "cases": [
+  {
+   "e_per_u_mev": 150.0,
+   "n_histories": 48,
+   "projectile": "alpha",
+   "quantities": {
+    "edep_excluded_from_let": {
+     "mean_sha256": "52dbd4365b026555e3382c056240376d3aa319c7e46c1aa7c38caa4883570517"
+    },
+    "let_d": {
+     "defined_mask_sha256": "7b2bec6f93848c8b3c6fa9ff22ea456a0958e5bb5e7d88f4c47e28bc4dbce385",
+     "mean_sha256": "5e59a606cbfb1b7c146e7b09549f47dc5d239a901da7c11acca0b827d59ef108",
+     "n_defined": 5,
+     "samples": [
+      {
+       "flat_index": 105,
+       "mean": 2.1874496434714246
+      },
+      {
+       "flat_index": 106,
+       "mean": 2.24650923862684
+      },
+      {
+       "flat_index": 107,
+       "mean": 2.312372739301307
+      },
+      {
+       "flat_index": 108,
+       "mean": 2.3855677418875323
+      },
+      {
+       "flat_index": 109,
+       "mean": 2.4681947360743752
+      }
+     ],
+     "shape": [
+      6,
+      6,
+      5
+     ],
+     "std_sha256": "059a552583618ec720446f70bbe4b13145a098370f519e41bb1b39f2292134e3"
+    },
+    "let_d_eps": {
+     "defined_mask_sha256": "7b2bec6f93848c8b3c6fa9ff22ea456a0958e5bb5e7d88f4c47e28bc4dbce385",
+     "mean_sha256": "677c9d16a5e352051c58fc09b68c62431fa3fa1084dd092b9332863398aaa59a",
+     "n_defined": 5,
+     "samples": [
+      {
+       "flat_index": 105,
+       "mean": 2.187394168724705
+      },
+      {
+       "flat_index": 106,
+       "mean": 2.246478911626667
+      },
+      {
+       "flat_index": 107,
+       "mean": 2.312343692335168
+      },
+      {
+       "flat_index": 108,
+       "mean": 2.3856088561978015
+      },
+      {
+       "flat_index": 109,
+       "mean": 2.4681244208961077
+      }
+     ],
+     "shape": [
+      6,
+      6,
+      5
+     ],
+     "std_sha256": "086347878b64361aef0e7c81bc8342287db2961c985797f190cf1677c17b4f82"
+    },
+    "let_t": {
+     "defined_mask_sha256": "7b2bec6f93848c8b3c6fa9ff22ea456a0958e5bb5e7d88f4c47e28bc4dbce385",
+     "mean_sha256": "a6aa51d8989d43675b1b92a16ca287a940fe66f6a9da67c61fa71d6e5b566534",
+     "n_defined": 5,
+     "samples": [
+      {
+       "flat_index": 105,
+       "mean": 2.1873302747770897
+      },
+      {
+       "flat_index": 106,
+       "mean": 2.2463626418157068
+      },
+      {
+       "flat_index": 107,
+       "mean": 2.312193338259431
+      },
+      {
+       "flat_index": 108,
+       "mean": 2.385352651051712
+      },
+      {
+       "flat_index": 109,
+       "mean": 2.4679209203062573
+      }
+     ],
+     "shape": [
+      6,
+      6,
+      5
+     ],
+     "std_sha256": "a2084c05a57447ec90c29f905b27c1786e92425d894ea517f2f219369a85d436"
+    }
+   },
+   "seed": 20905001
+  },
+  {
+   "e_per_u_mev": 200.0,
+   "n_histories": 48,
+   "projectile": "carbon12",
+   "quantities": {
+    "edep_excluded_from_let": {
+     "mean_sha256": "52dbd4365b026555e3382c056240376d3aa319c7e46c1aa7c38caa4883570517"
+    },
+    "let_d": {
+     "defined_mask_sha256": "7b2bec6f93848c8b3c6fa9ff22ea456a0958e5bb5e7d88f4c47e28bc4dbce385",
+     "mean_sha256": "650bce67000cea5a9bc3eb2662c34eeb8f3444895fb7a03f94c7bf3569869ef5",
+     "n_defined": 5,
+     "samples": [
+      {
+       "flat_index": 105,
+       "mean": 16.448466854710304
+      },
+      {
+       "flat_index": 106,
+       "mean": 17.28248408524653
+      },
+      {
+       "flat_index": 107,
+       "mean": 18.31075508015681
+      },
+      {
+       "flat_index": 108,
+       "mean": 19.625645952032624
+      },
+      {
+       "flat_index": 109,
+       "mean": 21.385992849719038
+      }
+     ],
+     "shape": [
+      6,
+      6,
+      5
+     ],
+     "std_sha256": "e173275cf3d5b727e9d93f58eba26e2cb25f54030d76225b0bbd70a42c43a200"
+    },
+    "let_d_eps": {
+     "defined_mask_sha256": "7b2bec6f93848c8b3c6fa9ff22ea456a0958e5bb5e7d88f4c47e28bc4dbce385",
+     "mean_sha256": "41ac1e91068eb0e190b19266be3d528bb5f5690cfa459af42396a4b7a3645b2c",
+     "n_defined": 5,
+     "samples": [
+      {
+       "flat_index": 105,
+       "mean": 16.44848686345399
+      },
+      {
+       "flat_index": 106,
+       "mean": 17.28274765667382
+      },
+      {
+       "flat_index": 107,
+       "mean": 18.3111611736154
+      },
+      {
+       "flat_index": 108,
+       "mean": 19.62560598527053
+      },
+      {
+       "flat_index": 109,
+       "mean": 21.38554779741974
+      }
+     ],
+     "shape": [
+      6,
+      6,
+      5
+     ],
+     "std_sha256": "643cb260707e3c9bbdfb92c3d141bd4551dea84cec909b2286932037b1cbd5d2"
+    },
+    "let_t": {
+     "defined_mask_sha256": "7b2bec6f93848c8b3c6fa9ff22ea456a0958e5bb5e7d88f4c47e28bc4dbce385",
+     "mean_sha256": "0459ada75f818e016322a04822407b4128c3ecfcd5bfb313d872eea37dd4e0f9",
+     "n_defined": 5,
+     "samples": [
+      {
+       "flat_index": 105,
+       "mean": 16.44556894971243
+      },
+      {
+       "flat_index": 106,
+       "mean": 17.278399004397883
+      },
+      {
+       "flat_index": 107,
+       "mean": 18.304743698120507
+      },
+      {
+       "flat_index": 108,
+       "mean": 19.61608312959006
+      },
+      {
+       "flat_index": 109,
+       "mean": 21.369484919210375
+      }
+     ],
+     "shape": [
+      6,
+      6,
+      5
+     ],
+     "std_sha256": "6388e4844857b9cfa5fa5c3531d4fbff2879a61f984e6b276eae4bbcfdcef5b4"
+    }
+   },
+   "seed": 20905002
+  },
+  {
+   "e_per_u_mev": 200.0,
+   "n_histories": 48,
+   "projectile": "oxygen16",
+   "quantities": {
+    "edep_excluded_from_let": {
+     "mean_sha256": "52dbd4365b026555e3382c056240376d3aa319c7e46c1aa7c38caa4883570517"
+    },
+    "let_d": {
+     "defined_mask_sha256": "7b2bec6f93848c8b3c6fa9ff22ea456a0958e5bb5e7d88f4c47e28bc4dbce385",
+     "mean_sha256": "58b13fd8e15877a6ea5512984ecb0d5238be132bec0a2ff9ba02e8cf59162328",
+     "n_defined": 5,
+     "samples": [
+      {
+       "flat_index": 105,
+       "mean": 29.499584366722843
+      },
+      {
+       "flat_index": 106,
+       "mean": 31.618058558806414
+      },
+      {
+       "flat_index": 107,
+       "mean": 34.49618137930966
+      },
+      {
+       "flat_index": 108,
+       "mean": 38.71789336550773
+      },
+      {
+       "flat_index": 109,
+       "mean": 45.85346285391542
+      }
+     ],
+     "shape": [
+      6,
+      6,
+      5
+     ],
+     "std_sha256": "8b7b287f3f4362e187baab161f9cb33d2d5a8b7deacc97deacfba23c52c78986"
+    },
+    "let_d_eps": {
+     "defined_mask_sha256": "7b2bec6f93848c8b3c6fa9ff22ea456a0958e5bb5e7d88f4c47e28bc4dbce385",
+     "mean_sha256": "85e76918ab0e9e1d15c284df3e31a56e0645a57b09d103db384e79481133472d",
+     "n_defined": 5,
+     "samples": [
+      {
+       "flat_index": 105,
+       "mean": 29.49910264784
+      },
+      {
+       "flat_index": 106,
+       "mean": 31.618208133940854
+      },
+      {
+       "flat_index": 107,
+       "mean": 34.49399853468175
+      },
+      {
+       "flat_index": 108,
+       "mean": 38.71641321684234
+      },
+      {
+       "flat_index": 109,
+       "mean": 45.851832811857186
+      }
+     ],
+     "shape": [
+      6,
+      6,
+      5
+     ],
+     "std_sha256": "12fe5c572dae16473375be70fa75e28f771e03db70a88624072dfa93001925ab"
+    },
+    "let_t": {
+     "defined_mask_sha256": "7b2bec6f93848c8b3c6fa9ff22ea456a0958e5bb5e7d88f4c47e28bc4dbce385",
+     "mean_sha256": "4ab4f86c6099376956bfead5fb423471f7c28c9b3850081304a6511daa8c87f9",
+     "n_defined": 5,
+     "samples": [
+      {
+       "flat_index": 105,
+       "mean": 29.490000102116188
+      },
+      {
+       "flat_index": 106,
+       "mean": 31.602553306327057
+      },
+      {
+       "flat_index": 107,
+       "mean": 34.46849017001473
+      },
+      {
+       "flat_index": 108,
+       "mean": 38.6596986470496
+      },
+      {
+       "flat_index": 109,
+       "mean": 45.68847040242374
+      }
+     ],
+     "shape": [
+      6,
+      6,
+      5
+     ],
+     "std_sha256": "b3256d708a329f5b040eb21f1092e397bcc2b46df9c9e4df5b1c39718445b62a"
+    }
+   },
+   "seed": 20905003
+  }
+ ],
+ "computed_at_head": "923edc3e9a498a662825fb871bb81a388eefe5bf",
+ "note": "Regression guard produced by the code under test, not an independent reference. Nuclear-off ion LET (LET-3) of the S6a head; the CI test recomputes the cases bitwise.",
+ "row": "LET-3 regression fixture (V3-009 S6b step 0)",
+ "src_ionmc_tree": "d5c2e271ed8d4bcb667b0132db3a25cf6958c8c4"
+}

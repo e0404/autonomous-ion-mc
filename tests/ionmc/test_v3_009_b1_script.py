@@ -1,0 +1,1149 @@
+"""V3-009 B1 phase 5: the host qualification driver ``v3009_b1.py`` (argv, seeds, ledger, attempt
+gate, refusals, grading on synthetic per-batch records, summary) and its measurement kernels end to
+end on the synthetic world at N = 4 / 8.  Nothing here runs a host job or reads a real table.  Not a
+clinical claim."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import re
+import statistics
+import subprocess
+import sys
+import types
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+SCRIPTS = ROOT / "validation" / "scripts" / "nuclear"
+
+
+def _load(name: str, path: Path) -> Any:
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+H = _load("v3009_b1_c250", HERE / "_v3_009_b1_c250.py")
+B = _load("v3009_b1", SCRIPTS / "v3009_b1.py")
+D = B.D
+
+
+# -- 1. argv and argparse ------------------------------------------------------------------------
+def test_expected_argv_and_parser() -> None:
+    p = B.build_parser()
+    py = D.HOST_PYTHON
+    s = B.SELF_REL
+    for a in (1, 2, 3):
+        assert B.expected_argv_b1({"cmd": "par-fn-record", "attempt": a}) == [
+            py,
+            s,
+            "par-fn-record",
+            "--attempt",
+            str(a),
+        ]
+        for c in B.PC:
+            e = {"cmd": "par-hist", "case": c, "attempt": a}
+            assert B.expected_argv_b1(e) == [py, s, "par-hist", "--case", c, "--attempt", str(a)]
+        for side in ("python", "warp"):
+            e = {"cmd": "par-stat", "side": side, "attempt": a, "control": None}
+            assert B.expected_argv_b1(e) == [py, s, "par-stat", "--side", side, "--attempt", str(a)]
+            for c in B.PERF_CASES:
+                e = {"cmd": "perf", "side": side, "case": c, "attempt": a}
+                assert B.expected_argv_b1(e) == [
+                    py,
+                    s,
+                    "perf",
+                    "--side",
+                    side,
+                    "--case",
+                    c,
+                    "--attempt",
+                    str(a),
+                ]
+    e = {"cmd": "par-stat", "side": "warp", "attempt": 1, "control": B.CONTROL}
+    assert B.expected_argv_b1(e)[-2:] == ["--control", "sigma_r_x1p10"]
+    assert B.expected_argv_b1(e) == p_argv(
+        p, ["par-stat", "--side", "warp", "--attempt", "1", "--control", B.CONTROL]
+    )
+    for bad in (["par-stat", "--side", "warp", "--attempt", "1", "--control", "other"],
+                ["par-hist", "--case", "he220", "--attempt", "1"],
+                ["perf", "--side", "warp", "--case", "he150", "--attempt", "1"],
+                ["par-stat", "--side", "gpu", "--attempt", "1"]):  # fmt: skip
+        with pytest.raises(SystemExit):
+            p.parse_args(bad)
+    with pytest.raises(SystemExit):
+        B.main(["par-stat", "--side", "python", "--attempt", "1", "--control", B.CONTROL])
+
+
+def p_argv(p: Any, argv: list[str]) -> list[str]:
+    a = p.parse_args(argv)
+    out: list[str] = B.expected_argv_b1(
+        {"cmd": a.cmd, "side": a.side, "attempt": a.attempt, "control": a.control}
+    )
+    return out
+
+
+# -- 2. seeds --------------------------------------------------------------------------------------
+def test_seed_table() -> None:
+    assert [B.seed_of(14, B.k_par_hist(i, 1)) for i in (1, 2, 3)] == [20901401, 20901411, 20901421]
+    assert B.seed_of(15, B.k_par_stat("python", 1)) == 20901511
+    assert B.seed_of(16, B.k_par_stat("warp", 1)) == 20901611
+    assert B.seed_of(16, B.k_par_stat("warp", 1, True)) == 20901691
+    assert [B.seed_of(18, B.k_par_fn(i, 1)) for i in (1, 2, 3)] == [20901801, 20901811, 20901821]
+    for a in (1, 2, 3):
+        assert B.k_par_hist(2, a) == 10 + a and B.k_par_stat("warp", a, True) == 90 + a
+    # clarification 1 (1): every warm-up is k = 10 (i - 1); timed k = 10 (i - 1) + 3 (A - 1) + r
+    for i in (1, 2, 3):
+        assert [B.seed_of(17, B.k_perf(i, 1, r)) for r in range(4)] == [
+            20901700 + 10 * (i - 1) + r for r in range(4)
+        ]
+        timed = [B.k_perf(i, a, r) - 10 * (i - 1) for a in (1, 2, 3) for r in (1, 2, 3)]
+        assert timed == list(range(1, 10))  # no timed seed is shared between attempts
+        assert all(B.k_perf(i, a, 0) == 10 * (i - 1) for a in (1, 2, 3))
+    ks = [(e["r"], e["k"]) for a in (1, 2, 3) for e in B.planned_entries(a)]
+    assert all(r in B.ROWS and k <= 99 for r, k in ks)
+    frozen = {
+        x["seed"]
+        for x in json.loads(
+            (ROOT / "validation/results/nuclear/v3-009/seed-ledger.json").read_text()
+        )["entries"]
+    }
+    seeds = [e["seed"] for e in B.planned_entries(1)]
+    assert len(seeds) == len(set(seeds)) == 21 and not set(seeds) & frozen
+    assert not {e["seed"] for a in (2, 3) for e in B.planned_entries(a)} & frozen
+
+
+def test_perf_attempt_two_is_not_refused_by_a_warmup_rule(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert not hasattr(B, "PERF_WARMUP_RULE")
+    monkeypatch.setattr(B, "src_tree", lambda rev="HEAD": "tree-new")
+    (tmp_path / "perf-warp-c400-attempt-1.json").write_text(
+        json.dumps({"verdict": "FAIL", "src_ionmc_tree": "tree-old"})
+    )
+    (tmp_path / "perf-grade-attempt-1.json").write_text(json.dumps({"verdict": "FAIL"}))
+    (tmp_path / "attempt-record-row17-attempt-2.json").write_text(
+        json.dumps({"src_change": "x", "cause": "y"})
+    )
+    B.require_attempt(17, 2, tmp_path)
+
+
+# -- 3. ledger and bind ------------------------------------------------------------------------
+def test_ledger_deterministic_and_committed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(B, "B1_DIR", tmp_path)
+    monkeypatch.setattr(B, "LEDGER_B1", tmp_path / "seed-ledger-b1.json")
+    B.cmd_ledger()
+    first = (tmp_path / "seed-ledger-b1.json").read_bytes()
+    B.cmd_ledger()
+    assert (tmp_path / "seed-ledger-b1.json").read_bytes() == first
+    committed = ROOT / "validation/results/nuclear/v3-009/b1/seed-ledger-b1.json"
+    assert first.endswith(b"}\n") and committed.read_bytes().endswith(b"}\n")
+
+    def plan(
+        raw: bytes,
+    ) -> list[dict[str, Any]]:  # binding flips status / run_id / record_sha256 only
+        return [
+            {**e, "status": "planned", "run_id": None, "record_sha256": None}
+            for e in json.loads(raw)["entries"]
+        ]
+
+    assert plan(committed.read_bytes()) == plan(first)
+
+
+def _add_hist(gen: Path, case: str, k: int, run: str = "RUN-1") -> Path:
+    f = gen / run / "v3009b1" / "14" / f"par-hist-{case}-attempt-1.json"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    rec = {"row": 14, "cmd": "par-hist", "case": case, "side": None, "control": None,
+           "attempt": 1, "code_sha": "a" * 40, "seeds": [20901400 + k],
+           "verdict": "PASS"}  # fmt: skip
+    f.write_text(json.dumps(rec))
+    return f
+
+
+def _published(tmp_path: Path, argv_ok: bool) -> tuple[Path, Path]:
+    gen = tmp_path / "generated"
+    rec = {"row": 14, "cmd": "par-hist", "case": "he150",
+           "side": None, "control": None, "attempt": 1,
+           "code_sha": "a" * 40, "seeds": [20901401], "wall_s": 1.0, "verdict": "PASS"}  # fmt: skip
+    f = gen / "RUN-1" / "v3009b1" / "14" / "par-hist-he150-attempt-1.json"
+    f.parent.mkdir(parents=True)
+    f.write_text(json.dumps(rec))
+    return gen, tmp_path / "records"
+
+
+def test_bind_flips_only_verified_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    b1 = tmp_path / "b1"
+    b1.mkdir()
+    monkeypatch.setattr(B, "B1_DIR", b1)
+    monkeypatch.setattr(B, "LEDGER_B1", b1 / "seed-ledger-b1.json")
+    B.cmd_ledger()
+    gen, hr = _published(tmp_path, True)
+    monkeypatch.setattr(D, "generated_dir", lambda: gen)
+    monkeypatch.setattr(D, "host_records_dir", lambda: hr)
+    seen: list[list[str]] = []
+    pub = B.sha256_bytes(
+        (gen / "RUN-1" / "v3009b1" / "14" / "par-hist-he150-attempt-1.json").read_bytes()
+    )
+
+    def good(rid: str, g: Path, h: Path, sha: str, argv: list[str]) -> tuple[dict[str, str], str]:
+        seen.append(argv)
+        files = {f"validation/generated/v3009b1/14/{f.name}": B.sha256_bytes(f.read_bytes())
+                 for f in g.glob("RUN-1/v3009b1/14/*.json")}  # fmt: skip
+        assert files["validation/generated/v3009b1/14/par-hist-he150-attempt-1.json"] == pub
+        return files, "h" * 64
+
+    def bad(*a: Any) -> Any:
+        raise SystemExit("refused: host run did not execute the planned command")
+
+    before = (b1 / "seed-ledger-b1.json").read_bytes()
+    monkeypatch.setattr(D, "verify_host_run", bad)
+    with pytest.raises(SystemExit):
+        B.cmd_bind(14, 1)
+    assert (b1 / "seed-ledger-b1.json").read_bytes() == before and not list(b1.glob("par-hist-*"))
+    monkeypatch.setattr(D, "verify_host_run", good)
+    with pytest.raises(SystemExit, match="missing host artifact"):  # c250 / o300 not produced
+        B.cmd_bind(14, 1)
+    for case, k in (("c250", 2), ("o300", 3)):
+        _add_hist(gen, case, 10 * (k - 1) + 1)
+    assert B.cmd_bind(14, 1) == 0
+    assert seen[0] == [D.HOST_PYTHON, B.SELF_REL, "par-hist", "--case", "he150", "--attempt", "1"]
+    led = json.loads((b1 / "seed-ledger-b1.json").read_text())
+    st = {x["seed"]: x["status"] for x in led["entries"]}
+    assert st[20901401] == "consumed" and st[20901411] == "consumed"
+    out = json.loads((b1 / "par-hist-he150-attempt-1.json").read_text())
+    assert (
+        out["run_id"] == "RUN-1"
+        and out["host_record_sha256"] == "h" * 64
+        and out["published_sha256"] == pub == out["content_sha256"]
+    )
+
+
+def _bind_world(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, manifest: bool = True
+) -> tuple[Path, Path]:
+    b1 = tmp_path / "b1"
+    b1.mkdir()
+    monkeypatch.setattr(B, "B1_DIR", b1)
+    monkeypatch.setattr(B, "LEDGER_B1", b1 / "seed-ledger-b1.json")
+    B.cmd_ledger()
+    gen, hr = _published(tmp_path, True)
+    for case, k in (("c250", 2), ("o300", 3)):
+        _add_hist(gen, case, 10 * (k - 1) + 1)
+    monkeypatch.setattr(D, "generated_dir", lambda: gen)
+    monkeypatch.setattr(D, "host_records_dir", lambda: hr)
+
+    def verify(rid: str, g: Path, h: Path, sha: str, argv: list[str]) -> tuple[dict[str, str], str]:
+        files = {}
+        if manifest:
+            for f in g.glob(f"{rid}/v3009b1/*/*.json"):
+                files[f"validation/generated/v3009b1/{f.parent.name}/{f.name}"] = B.sha256_bytes(
+                    f.read_bytes()
+                )
+        return files, "h" * 64
+
+    monkeypatch.setattr(D, "verify_host_run", verify)
+    return gen, b1
+
+
+def test_bind_one_to_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    gen, b1 = _bind_world(tmp_path, monkeypatch)
+    dup = _add_hist(gen, "c250", 11, run="RUN-2")
+    with pytest.raises(SystemExit, match="duplicate host runs; operator decision required"):
+        B.cmd_bind(14, 1)
+    assert not list(b1.glob("par-hist-*"))
+    dup.unlink()
+    assert B.cmd_bind(14, 1) == 0
+    assert len(list(b1.glob("par-hist-*"))) == 3
+    # an existing committed record with different content is never overwritten
+    f = gen / "RUN-1" / "v3009b1" / "14" / "par-hist-c250-attempt-1.json"
+    f.write_text(json.dumps({**json.loads(f.read_text()), "verdict": "FAIL"}))
+    with pytest.raises(SystemExit, match="already committed and differs"):
+        B.cmd_bind(14, 1)
+    assert json.loads((b1 / "par-hist-c250-attempt-1.json").read_text())["verdict"] == "PASS"
+
+
+def test_bind_destination_compared_by_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, b1 = _bind_world(tmp_path, monkeypatch)
+    assert B.cmd_bind(14, 1) == 0
+    first = (b1 / "par-hist-c250-attempt-1.json").read_bytes()
+    assert B.cmd_bind(14, 1) == 0  # identical committed record: idempotent no-op
+    assert (b1 / "par-hist-c250-attempt-1.json").read_bytes() == first
+    tampered = json.loads(first)
+    tampered["verdict"] = "FAIL"  # content_sha256 left as declared
+    (b1 / "par-hist-c250-attempt-1.json").write_text(B.dumps(tampered))
+    with pytest.raises(SystemExit, match="already committed and differs"):
+        B.cmd_bind(14, 1)
+
+
+def test_scientific_fail_exits_zero(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A FAIL verdict is a successfully written record: exit 0 (the signed run must be bindable)."""
+    monkeypatch.setattr(B, "host_gate", lambda: ("a" * 40, "t" * 40))
+    monkeypatch.setattr(B, "require_attempt", lambda *a, **k: None)
+    monkeypatch.setattr(B, "require_planned", lambda *a, **k: None)
+    monkeypatch.setattr(B, "make_eff", lambda *a, **k: object())
+    monkeypatch.setattr(B, "common", lambda *a, **k: {"row": a[1], **k})
+    monkeypatch.setattr(D, "eff_digest", lambda e: "d")
+    written: list[dict[str, Any]] = []
+
+    def wr(row: int, stem: str, rec: dict[str, Any]) -> str:
+        written.append(rec)
+        return stem
+
+    monkeypatch.setattr(B, "write_record", wr)
+    monkeypatch.setattr(B, "measure_par_hist", lambda *a: {"pass": False})
+    assert B.host_par_hist("he150", 1) == 0 and written[-1]["verdict"] == "FAIL"
+    monkeypatch.setattr(B, "par_fn_records", lambda att, make: {"n_rec": 500, "pass": False})
+    assert B.host_par_fn(1) == 0 and written[-1]["verdict"] == "FAIL"
+
+
+def test_bind_requires_published_hash(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, b1 = _bind_world(tmp_path, monkeypatch, manifest=False)
+    with pytest.raises(SystemExit, match="published manifest"):
+        B.cmd_bind(14, 1)
+    assert not list(b1.glob("par-hist-*"))
+
+
+# -- 3b. attempts 2-3: grade-record unlock, ledger attempt N, planned-seed refusal ---------
+@pytest.mark.parametrize(
+    "row,grade",
+    [(15, "par-stat"), (16, "par-stat"), (17, "perf"), (19, "par-stat-b"), (20, "par-stat-b")],
+)
+def test_graded_rows_unlock_via_grade_record(
+    row: int, grade: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(B, "src_tree", lambda rev="HEAD": "tree-new")
+    stem = {15: "par-stat-python", 16: "par-stat-warp", 17: "perf-warp-c400",
+            19: "par-stat-b-python", 20: "par-stat-b-warp"}[row]  # fmt: skip
+    (tmp_path / f"{stem}-attempt-1.json").write_text(
+        json.dumps({"row": row, "verdict": "RECORDED", "src_ionmc_tree": "tree-old"})
+    )
+    with pytest.raises(SystemExit, match="needs a committed attempt-1 FAIL"):
+        B.require_attempt(row, 2, tmp_path)
+    (tmp_path / f"{grade}-grade-attempt-1.json").write_text(json.dumps({"verdict": "PASS"}))
+    with pytest.raises(SystemExit, match="needs a committed attempt-1 FAIL"):
+        B.require_attempt(row, 2, tmp_path)
+    (tmp_path / f"{grade}-grade-attempt-1.json").write_text(json.dumps({"verdict": "FAIL"}))
+    with pytest.raises(SystemExit, match="attempt record"):
+        B.require_attempt(row, 2, tmp_path)
+    (tmp_path / f"attempt-record-row{row}-attempt-2.json").write_text(
+        json.dumps({"src_change": "x", "cause": "y"})
+    )
+    B.require_attempt(row, 2, tmp_path)
+
+
+def test_ledger_attempt_two(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(B, "B1_DIR", tmp_path)
+    monkeypatch.setattr(B, "LEDGER_B1", tmp_path / "seed-ledger-b1.json")
+    B.cmd_ledger()
+    with pytest.raises(SystemExit, match="not planned"):
+        B.cmd_ledger(2)
+    (tmp_path / "perf-grade-attempt-1.json").write_text(json.dumps({"verdict": "FAIL"}))
+    B.cmd_ledger(2)
+    first = (tmp_path / "seed-ledger-b1.json").read_bytes()
+    B.cmd_ledger(2)
+    assert (tmp_path / "seed-ledger-b1.json").read_bytes() == first
+    ents = json.loads(first)["entries"]
+    a2 = [e for e in ents if e["attempt"] == 2]
+    assert len(a2) == len(B.planned_entries(2)) == 18
+    p17 = sorted((e["case"], e["k"]) for e in a2 if e["r"] == 17)
+    assert p17 == [("c400", 14), ("c400", 15), ("c400", 16), ("he220", 4), ("he220", 5),
+                   ("he220", 6), ("o400", 24), ("o400", 25), ("o400", 26)]  # fmt: skip
+    warm = [e for e in ents if e["r"] == 17 and e["k"] == 0]
+    assert len(warm) == 1 and warm[0]["attempt"] == 1
+    B.require_planned(17, 2, [20901700, 20901704, 20901705, 20901706])
+    with pytest.raises(SystemExit, match="not a planned ledger entry"):
+        B.require_planned(17, 3, [20901707])
+    with pytest.raises(SystemExit, match="not a planned ledger entry"):
+        B.require_planned(14, 1, [12345])
+
+
+# -- 4. refusals ------------------------------------------------------------------------------
+def test_host_gate_refusals(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(D, "git_state", lambda: ("a" * 40, True))
+    with pytest.raises(SystemExit, match="dirty"):
+        B.host_gate()
+    monkeypatch.setattr(D, "git_state", lambda: ("zz", False))
+    with pytest.raises(SystemExit, match="40-hex"):
+        B.host_gate()
+    monkeypatch.setattr(D, "git_state", lambda: ("a" * 40, False))
+    monkeypatch.setenv("IONMC_SINGLE_PROCESS", "0")
+    with pytest.raises(SystemExit, match="SINGLE_PROCESS"):
+        B.host_gate()
+
+
+def test_attempt_gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(B, "src_tree", lambda rev="HEAD": "tree-b")
+    B.require_attempt(14, 1, tmp_path)
+    with pytest.raises(SystemExit, match="needs a committed attempt-1 FAIL"):
+        B.require_attempt(14, 2, tmp_path)
+    (tmp_path / "par-hist-he150-attempt-1.json").write_text(
+        json.dumps({"verdict": "FAIL", "src_ionmc_tree": "tree-b"})
+    )
+    with pytest.raises(SystemExit, match="already has an attempt-1"):
+        B.require_attempt(14, 1, tmp_path)
+    with pytest.raises(SystemExit, match="attempt record"):
+        B.require_attempt(14, 2, tmp_path)
+    fix = tmp_path / "attempt-record-row14-attempt-2.json"
+    fix.write_text(json.dumps({"src_change": "fix", "cause": "bug"}))
+    with pytest.raises(SystemExit, match="unchanged"):
+        B.require_attempt(14, 2, tmp_path)
+    monkeypatch.setattr(B, "src_tree", lambda rev="HEAD": "tree-c")
+    B.require_attempt(14, 2, tmp_path)
+    with pytest.raises(SystemExit, match="4th failure"):
+        B.require_attempt(14, 4, tmp_path)
+    (tmp_path / "par-hist-he150-attempt-1.json").write_text(json.dumps({"verdict": "PASS"}))
+    with pytest.raises(SystemExit, match="FAIL"):
+        B.require_attempt(14, 2, tmp_path)
+
+
+# -- 5. par-stat-grade on synthetic per-batch records ---------------------------------------------
+def _record(seed: int, n: int, scale: float = 1.0, zero_family: bool = False) -> dict[str, Any]:
+    rng = np.random.default_rng(seed)
+    nb, nz = 10, 400
+    z = np.arange(nz) + 0.5
+    prof = (
+        np.exp(-(((z - 250.0) / 6.0) ** 2))
+        + 0.3 * (z < 250.0) * (1.0 + z / 250.0)
+        + 0.002 * np.exp(-np.abs(z - 250.0) / 40.0)
+    )
+    sd = 0.02 * np.sqrt(3000.0 / n)
+    idd = scale * prof * (1.0 + sd * rng.standard_normal((nb, nz)))
+    pl = np.arange(200)
+    fz = np.stack(
+        [
+            (zz + 1.0) * (1.0 - 0.003 * pl) * (1.0 + sd * rng.standard_normal((nb, 200)))
+            for zz in range(6)
+        ],
+        axis=1,
+    )
+    if zero_family:
+        fz[:] = 0.0
+    lat = 5.0 + 0.01 * pl[None, None, :] + sd * rng.standard_normal((nb, 2, 200))
+    obs = {"idd": idd.tolist(), "fz_all": fz.tolist(), "lat_m2": lat.tolist(),
+           "total_deposit_mev": idd.sum(axis=1).tolist(),
+           "r80_mm": [250.0 + 0.1 * rng.standard_normal() for _ in range(nb)],
+           "r20_minus_r80_mm": [1.0 + 0.05 * rng.standard_normal() for _ in range(nb)],
+           "r80_fix_own": 250.2}  # fmt: skip
+    counts = {
+        "queue_overflow": int(rng.poisson(100 * n / 3000)),
+        "partition_failure": int(rng.poisson(50 * n / 3000)),
+        "stall": 0,
+    }
+    return {"n": n, "n_batches": nb, "observables": obs,
+            "cons5": {"counts": counts, "within_bounds": True},
+            "cons2": {"n_violations": 0, "n_histories": n}}  # fmt: skip
+
+
+def RB(control: str) -> str:  # the rebuilt digest of the C250 configuration (synthetic)
+    return "ctl" if control == B.CONTROL else "e0"
+
+
+def _stamp(rec: dict[str, Any], eff: str = "e0", **kw: Any) -> dict[str, Any]:
+    base = {"code_sha": "a" * 40, "src_ionmc_tree": "t" * 40, "table_id": "tab",
+            "hardware": {"cpu_model": "cpu0"}, "eff_digest": eff}  # fmt: skip
+    return {**rec, **base, **kw}
+
+
+def test_par_stat_grade_refuses_mixed_provenance() -> None:
+    py, warp = _stamp(_record(1, 3000)), _stamp(_record(2, 30000))
+    ctl = _stamp(_record(3, 30000, scale=1.10), eff="ctl")
+    g = B.par_stat_grade(py, warp, ctl, RB)
+    assert (
+        g["provenance"]["eff_digest_control"] == "ctl" and g["provenance"]["code_sha"] == "a" * 40
+    )
+    with pytest.raises(SystemExit, match="code_sha"):
+        B.par_stat_grade(py, _stamp(_record(2, 30000), code_sha="b" * 40), ctl, RB)
+    with pytest.raises(SystemExit, match="hardware"):
+        B.par_stat_grade(py, warp, _stamp(ctl, hardware={"cpu_model": "cpu1"}), RB)
+    with pytest.raises(SystemExit, match="eff_digest"):
+        B.par_stat_grade(py, _stamp(_record(2, 30000), eff="other"), ctl, RB)
+
+
+def test_par_stat_grade_rebuilds_digests(monkeypatch: pytest.MonkeyPatch) -> None:
+    py, warp = _stamp(_record(1, 3000)), _stamp(_record(2, 30000))
+    ctl = _stamp(_record(3, 30000, scale=1.10), eff="ctl")
+    seen: list[str] = []
+
+    def good(control: str) -> str:
+        seen.append(control)
+        return RB(control)
+
+    B.par_stat_grade(py, warp, ctl, good)
+    assert seen == ["none", "none", B.CONTROL]
+    with pytest.raises(SystemExit, match="warp-control record's eff_digest differs"):
+        B.par_stat_grade(py, warp, ctl, lambda c: "e0")
+    with pytest.raises(SystemExit, match="python record's eff_digest differs"):
+        B.par_stat_grade(py, warp, ctl, lambda c: "zzz")
+    monkeypatch.delenv("IONMC_CACHE_DIR", raising=False)
+    with pytest.raises(SystemExit, match="IONMC_CACHE_DIR is unset"):
+        B.par_stat_grade(py, warp, ctl)
+
+
+def test_par_stat_grade() -> None:
+    py = _stamp(_record(1, 3000))
+    warp = _stamp(_record(2, 30000))
+    ctl = _stamp(_record(3, 30000, scale=1.10), eff="ctl")
+    g = B.par_stat_grade(py, warp, ctl, RB)
+    assert g["verdict"] == "PASS", json.dumps(
+        {k: g["main"]["pair"].get(k) for k in ("families", "scalars", "error")}
+    )
+    assert g["power_control"] == "FAIL-as-required" and "status" not in g
+    # a 10 % shifted IDD fails the main pair
+    shifted = B.par_stat_grade(py, _stamp(_record(2, 30000, scale=1.10)), ctl, RB)
+    assert (
+        shifted["main"]["verdict"] == "FAIL"
+        and shifted["main"]["pair"]["families"]["idd"] != "pass"
+    )
+    # an all-zero family is inconclusive and fails
+    zero = B.par_stat_grade(py, _stamp(_record(2, 30000, zero_family=True)), ctl, RB)
+    assert zero["main"]["verdict"] == "FAIL"
+    # a control pair that passes: STOP
+    stop = B.par_stat_grade(py, warp, _stamp(_record(4, 30000), eff="ctl"), RB)
+    assert stop["status"] == "STOP: PAR-STAT non-discriminating" and stop["verdict"] == "FAIL"
+    # CONS-2 violation fails; CONS-5 out of bounds fails
+    w2 = dict(warp, cons2={"n_violations": 1, "n_histories": 30000})
+    assert B.par_stat_grade(py, w2, ctl, RB)["main"]["verdict"] == "FAIL"
+    w3 = json.loads(json.dumps(warp))
+    w3["cons5"]["within_bounds"] = False
+    assert B.par_stat_grade(py, w3, ctl, RB)["main"]["cons5"]["pass"] is False
+
+
+# -- 6. perf-grade --------------------------------------------------------------------------------
+def _perf(
+    side: str, case: str, hist: float, sha: str = "a" * 40, cpu: str = "cpu0"
+) -> dict[str, Any]:
+    reps = [{"hist_s": hist * 0.9}, {"hist_s": hist}, {"hist_s": hist * 1.3}]
+    return {"code_sha": sha, "hardware": {"cpu_model": cpu}, "repeats": reps}
+
+
+def _all(mp: float, mw: float, **kw: Any) -> dict[tuple[str, str], dict[str, Any]]:
+    return {
+        (s, c): _perf(s, c, mp if s == "python" else mw, **kw)
+        for c in B.PERF_CASES
+        for s in ("python", "warp")
+    }
+
+
+def test_perf_grade_boundaries() -> None:
+    assert (
+        B.perf_grade(_all(2.0, 20.0))["verdict"] == "PASS"
+    )  # ratio exactly 10.0, rate exactly 20.0
+    assert B.perf_grade(_all(2.0, 19.99))["verdict"] == "FAIL"  # rate 19.99 (ratio 9.995 too)
+    assert B.perf_grade(_all(1.0, 19.99))["verdict"] == "FAIL"  # ratio fine, rate 19.99
+    assert B.perf_grade(_all(2.6, 25.0))["verdict"] == "FAIL"  # rate fine, ratio 9.6
+    assert B.perf_grade(_all(2.0, 20.0))["cases"]["c400"]["ratio"] == 10.0
+    recs = _all(2.0, 20.0)
+    recs[("warp", "o400")] = _perf("warp", "o400", 20.0, sha="b" * 40)
+    with pytest.raises(SystemExit, match="different SHAs"):
+        B.perf_grade(recs)
+    recs = _all(2.0, 20.0)
+    recs[("python", "he220")] = _perf("python", "he220", 2.0, cpu="cpu1")
+    with pytest.raises(SystemExit, match="hardware"):
+        B.perf_grade(recs)
+    one = {"repeats": [{"hist_s": 1.0}, {"hist_s": 100.0}, {"hist_s": 3.0}]}
+    assert B.hist_s_median(one) == statistics.median([1.0, 100.0, 3.0]) == 3.0
+
+
+# -- 7. summary, imports, driver -------------------------------------------------------------------
+def test_summary_and_sources() -> None:
+    led = B.ledger_doc()
+    rec = {"row": 14, "case": "he150", "attempt": 1, "seeds": [1], "n": 200, "verdict": "PASS"}
+    recs = {"par-hist-he150-attempt-1.json": {**rec, "wall_s": 7200.0}}
+    a, b = B.render_summary(recs, led), B.render_summary(recs, led)
+    assert (
+        a == b
+        and a.rstrip().endswith("Not a clinical claim.")
+        and "2.000 h" in a
+        and "STOP" not in a
+    )
+    recs["par-fn-attempt-1.json"] = {
+        "coverage": {"pairs_sweep_only": [{"z": 3, "a": 7, "material": "w", "name": "lithium7"}],
+                     "elements_sweep_only": ["3-7:O"]},
+        "n_rec_ladder": [{"n_rec": 20}, {"n_rec": 50}],
+    }  # fmt: skip
+    lim = B.render_summary(recs, led)
+    assert "## Limitations" in lim and "lithium7" in lim and "3-7:O" in lim and "[20, 50]" in lim
+    assert "## Limitations" not in a
+    del recs["par-fn-attempt-1.json"]
+    recs["x-attempt-1.json"] = {"wall_s": 6.0 * 3600.0}
+    assert "STOP: the 6 h" in B.render_summary(recs, led)
+    for name in ("v3009_b1.py", "v3009_b1_parity.py"):
+        src = (SCRIPTS / name).read_text()
+        assert (
+            not re.search(r"^\s*(import|from)\s+tests\b", src, re.M)
+            and src.endswith("\n")
+            and not src.endswith("\n\n")
+        )
+    src = (SCRIPTS / "v3009_b1.py").read_text()
+    assert 'spec_from_file_location("v3009_driver"' in src and 'v3009_driver.py", "w"' not in src
+    r = subprocess.run(
+        ["git", "diff", "--quiet", "HEAD", "--", "validation/scripts/nuclear/v3009_driver.py"],
+        cwd=ROOT,
+        check=False,
+    )
+    assert r.returncode == 0  # the driver is untouched (read-only import)
+
+
+# -- 7b. B1 clarification 3: batch realisation ------------------------------------------------
+def test_batch_table_per_command(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv(
+        "IONMC_CACHE_DIR", str(tmp_path)
+    )  # rebuild_digest refuses an unset cache (CI has none)
+    assert [B.batches_for(n) for n in (20, 300, 3000, 30000)] == [2, 6, 60, 600]
+    got: list[tuple[str, int, int]] = []
+
+    budgets: list[Any] = []
+
+    def fake_make(case: Any, n: int, nb: int, seed: int, **k: Any) -> Any:
+        got.append((case[0], n, nb))
+        budgets.append(k.get("memory_budget"))
+        return types.SimpleNamespace(
+            run=types.SimpleNamespace(memory_budget_bytes=k.get("memory_budget"))
+        )
+
+    monkeypatch.setattr(B, "make_eff", fake_make)
+    monkeypatch.setattr(B, "host_gate", lambda: ("a" * 40, "t" * 40))
+    monkeypatch.setattr(B, "require_attempt", lambda *a, **k: None)
+    monkeypatch.setattr(B, "require_planned", lambda *a, **k: None)
+    monkeypatch.setattr(B, "common", lambda *a, **k: {})
+    monkeypatch.setattr(B, "write_record", lambda *a, **k: "x")
+    monkeypatch.setattr(D, "eff_digest", lambda e: "d")
+    monkeypatch.setattr(
+        B, "measure_par_stat", lambda eff, side, z, n, nb: {"n": n, "n_batches": nb}
+    )
+    for side, n in (("python", 3000), ("warp", 30000)):
+        got.clear()
+        B.host_par_stat(side, 1, None)
+        assert got == [("C", n, n // 50)] and budgets[-1] == 2**33
+    B.host_par_stat("warp", 1, B.CONTROL)
+    assert budgets[-1] == 2**33  # the same on the control side
+    assert B.rebuild_digest("none", 1) == "d" and budgets[-1] == 2**33 and got[-1] == ("C", 100, 2)
+    budgets.clear()
+    monkeypatch.setattr(B, "cold_compile_seconds", lambda *a: {})
+
+    def fake_perf(side: str, make: Any, seeds: Any, n: int, warm: int, sim_run: Any = None) -> Any:
+        for nn in (warm, n, 300):
+            make(nn, 1)
+        return {}
+
+    monkeypatch.setattr(B, "measure_perf", fake_perf)
+    for side, n in (("python", 300), ("warp", 3000)):
+        got.clear()
+        B.host_perf(side, "c400", 1)
+        assert [(x[1], x[2]) for x in got[:-1]] == [(20, 2), (n, n // 50), (300, 6)]
+        assert got[-1][2] == n // 50  # the record's own eff
+        assert set(budgets) == {None}  # PERF keeps the default memory budget
+
+
+def test_t12_uses_super_batch_size_and_unequal_calibration() -> None:
+    py = {**_stamp(_record(1, 3000)), "n_batches": 60, "super_batch_size": 300}
+    wp_ = {**_stamp(_record(2, 30000)), "n_batches": 600, "super_batch_size": 3000}
+    P = B.load_parity()
+    seen: list[int] = []
+    orig = P.t12_from_record
+
+    def spy(rec: Any, r80: Any, hpb: int) -> Any:
+        seen.append(hpb)
+        return orig(rec, r80, hpb)
+
+    P.t12_from_record = spy
+    try:
+        out = P.par_stat_pair(py, wp_)
+    finally:
+        P.t12_from_record = orig
+    assert seen == [300, 3000]  # not n // n_batches (= 50 for both)
+
+    def calibrations(x: Any) -> set[str]:
+        if isinstance(x, dict):
+            own = {x["calibration"]} if isinstance(x.get("calibration"), str) else set()
+            return own.union(*(calibrations(v) for v in x.values()))
+        return set()
+
+    assert calibrations(out["t12"]) == {"studentized_bootstrap_t"}
+    other = {**_stamp(_record(3, 3000)), "n_batches": 60, "super_batch_size": 300}
+    assert calibrations(P.par_stat_pair(py, other)["t12"]) == {"studentized_permutation"}
+
+
+def test_par_stat_super_batches() -> None:
+    """10 super-batches (batch b -> b mod 10), N / 10 histories each; the sums equal the run totals;
+    the 1e-12 self-check against QuantityResult.mean passes; T12 grading input has 10 rows."""
+    P = B.load_parity()
+    with pytest.MonkeyPatch.context() as mp:
+        eff = H.c250(mp, n=100, n_batches=20, diag=False)
+        cap = P.capture(eff, 100, backend="python")
+        res = D._finish(eff, [cap["part"]])
+        obs = P.par_stat_observables(res, 6, 100, 20)
+        grid = {g.name: g for g in res.grids}
+        bidd = np.asarray(grid[P.IDD_GRID].batch_energy_mev, dtype=np.float64)
+        bidd = bidd.reshape(20, -1)
+        idd = np.asarray(obs["idd"])
+        assert idd.shape[0] == 10 and len(obs["fz_all"]) == 10 and len(obs["lat_m2"]) == 10
+        for k in range(10):
+            assert np.array_equal(
+                idd[k], (bidd[k] + bidd[k + 10]) / 2
+            )  # b mod 10 = k; rows per primary
+        e_ref = np.asarray(grid[P.IDD_GRID].energy_mev, dtype=np.float64).reshape(-1)
+        assert np.allclose(idd.mean(axis=0), e_ref, rtol=1e-12, atol=0.0)
+        # planted: the former sum (twice the mean) fails the energy_mev self-check
+        real = grid[P.IDD_GRID]
+        half = bidd.mean(axis=0) / 2.0
+        mp.setattr(type(real), "energy_mev", property(lambda self: half), raising=False)
+        with pytest.raises(SystemExit, match="IDD mean differs from GridResult.energy_mev"):
+            P.par_stat_observables(res, 6, 100, 20)
+        with pytest.raises(SystemExit, match="multiples of 10"):
+            P.par_stat_observables(res, 6, 100, 15)
+        t12 = P.t12_from_record({"observables": obs}, 20.0, 10)
+        assert "idd" in t12.arrays
+
+
+# -- 8. the measurement kernels on the synthetic world (N = 4 / 8) --------------------------------
+def test_measure_kernels_synthetic() -> None:
+    with pytest.MonkeyPatch.context() as mp:
+        ed = H.c250(mp, n=8, n_batches=4, trace=8)
+        ep = H.c250(mp, n=8, n_batches=4, diag=False)
+        hist = B.measure_par_hist(ed, ep, 8)
+        assert hist["pass"], hist["python_vs_warp_diag_off"]
+        assert hist["warp_diag_on_vs_off_bitwise"] == {"edep": True, "counter_rows": True}
+        ep100 = H.c250(mp, n=100, n_batches=20, diag=False)
+        st = B.measure_par_stat(ep100, "python", 6, 100, 20)
+        assert st["cons2"]["n_violations"] == 0 and len(st["observables"]["idd"]) == 10
+        P = B.load_parity()
+        t12 = P.t12_from_record({"observables": st["observables"]}, 20.0, 2)
+        assert (
+            set(t12.arrays) >= {"idd", "fz_r25", "fz_r95", "dist_tail"}
+            and "survival_0p9" in t12.scalars
+        )
+
+        def make(n: int, seed: int) -> Any:
+            return H.c250(mp, n=n, n_batches=2, seed=seed, diag=False)
+
+        seeds = {r: 20901700 + r for r in range(4)}
+        for side in ("python", "warp"):
+            out = B.measure_perf(side, make, seeds, 4, 2)
+            assert len(out["repeats"]) == 3 and out["median_hist_s"] > 0.0
+
+
+# -- 7c. B1 clarification 3 addendum 2: the grader rebuild reproduces the recorded digests ---------
+@pytest.mark.skipif(
+    os.environ.get("IONMC_LV_TIER") != "1", reason="LV tier: real table, validate only"
+)
+def test_rebuild_digest_matches_par_stat_configurations() -> None:
+    """The effective-configuration digest keeps the histories per batch: the N = 100 / 2-batch
+    rebuild equals the python (3000 / 60) and warp (30000 / 600) PAR-STAT digests; N = 20 / 2
+    differs."""
+    assert os.environ.get("IONMC_CACHE_DIR")
+    digest = {
+        (n, nb): D.eff_digest(
+            B.make_eff(B.PC["c250"], n, nb, 1, memory_budget=B.PAR_STAT_MEMORY_BUDGET)
+        )
+        for n, nb in ((20, 2), (100, 2), (3000, 60), (30000, 600))
+    }
+    assert (
+        digest[(100, 2)]
+        == digest[(3000, 60)]
+        == digest[(30000, 600)]
+        == B.rebuild_digest("none", 1)
+    )
+    assert digest[(20, 2)] != digest[(100, 2)]
+    ctl = D.eff_digest(B.make_eff(B.PC["c250"], 30000, 600, 1, control=B.CONTROL,
+                                  memory_budget=B.PAR_STAT_MEMORY_BUDGET))  # fmt: skip
+    assert ctl == B.rebuild_digest(B.CONTROL, 1) and ctl != digest[(100, 2)]
+
+
+# -- 9. A-9: PAR-STAT-B (rows 19 / 20) ------------------------------------------------------------
+def test_par_stat_b_table_argv_and_ledger(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert B.PAR_STAT_B_N == {"python": 12000, "warp": 30000} and B.ROWS_B == (19, 20)
+    assert [B.batches_for(n) for n in (12000, 30000)] == [240, 600]
+    assert B.seed_of(19, B.k_par_stat("python", 1)) == 20901911
+    assert B.seed_of(20, B.k_par_stat("warp", 1)) == 20902011
+    assert B.seed_of(20, B.k_par_stat("warp", 1, True)) == 20902091
+    ents = B.planned_entries_b(1)
+    assert [(e["r"], e["k"], e["side"], e["control"]) for e in ents] == [
+        (19, 11, "python", None), (20, 11, "warp", None), (20, 91, "warp", B.CONTROL)]  # fmt: skip
+    assert all(e["row_use"] == "PAR-STAT-B" and e["status"] == "planned" for e in ents)
+    frozen = {
+        x["seed"]
+        for x in json.loads(
+            (ROOT / "validation/results/nuclear/v3-009/seed-ledger.json").read_text()
+        )["entries"]
+    }
+    old = {e["seed"] for e in B.planned_entries(1)}
+    assert not {e["seed"] for e in ents} & (frozen | old)
+    # argv: variant a is unchanged, variant b adds ``--variant b`` before the control
+    py, s = D.HOST_PYTHON, B.SELF_REL
+    e = {"cmd": "par-stat", "side": "python", "attempt": 1, "control": None, "variant": "b"}
+    assert B.expected_argv_b1(e) == [py, s, "par-stat", "--side", "python", "--attempt", "1",
+                                     "--variant", "b"]  # fmt: skip
+    e = {"cmd": "par-stat", "side": "warp", "attempt": 1, "control": B.CONTROL, "variant": "b"}
+    assert B.expected_argv_b1(e)[-4:] == ["--variant", "b", "--control", B.CONTROL]
+    a = B.build_parser().parse_args(
+        ["par-stat", "--side", "warp", "--attempt", "1", "--variant", "b", "--control", B.CONTROL]
+    )
+    assert a.variant == "b"
+    assert (
+        B.build_parser().parse_args(["par-stat", "--side", "warp", "--attempt", "1"]).variant == "a"
+    )
+    with pytest.raises(SystemExit):
+        B.build_parser().parse_args(
+            ["par-stat", "--side", "warp", "--attempt", "1", "--variant", "c"]
+        )
+    assert B.entry_of({"cmd": "par-stat", "attempt": 1, "side": "warp", "control": None,
+                       "variant": "b"})["variant"] == "b"  # fmt: skip
+    assert "variant" not in B.entry_of({"cmd": "par-stat", "attempt": 1, "side": "warp"})
+    assert B.planned_record_names(19, 1) == ["par-stat-b-python-attempt-1.json"]
+    assert B.planned_record_names(20, 1) == [
+        "par-stat-b-warp-attempt-1.json", "par-stat-b-warp-control-attempt-1.json"]  # fmt: skip
+    assert B.planned_record_names(15, 1) == ["par-stat-python-attempt-1.json"]  # unchanged
+    # ledger: the old 21 entries are untouched and first; the three B entries are appended
+    monkeypatch.setattr(B, "B1_DIR", tmp_path)
+    monkeypatch.setattr(B, "LEDGER_B1", tmp_path / "seed-ledger-b1.json")
+    doc = B.ledger_doc()
+    assert doc["rows"] == [14, 15, 16, 17, 18, 19, 20] and len(doc["entries"]) == 24
+    assert doc["entries"][:21] == B.planned_entries(1) and doc["entries"][21:] == ents
+    assert not any(x["r"] in (19, 20) for x in B.ledger_doc(attempt=1)["entries"][:21])
+    B.cmd_ledger()
+    again = (tmp_path / "seed-ledger-b1.json").read_bytes()
+    B.cmd_ledger()
+    assert (tmp_path / "seed-ledger-b1.json").read_bytes() == again
+    committed = json.loads(
+        (ROOT / "validation/results/nuclear/v3-009/b1/seed-ledger-b1.json").read_text()
+    )
+    assert [(x["seed"], x["r"]) for x in committed["entries"][21:]] == [
+        (e["seed"], e["r"]) for e in ents]  # fmt: skip
+    B.require_planned(19, 1, [20901911])
+    B.require_planned(20, 1, [20902011, 20902091])
+    with pytest.raises(SystemExit, match="not a planned ledger entry"):
+        B.require_planned(19, 1, [20902011])
+
+
+def test_par_stat_b_host_batches_and_records(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    got: list[tuple[str, int, int]] = []
+    budgets: list[Any] = []
+    written: list[tuple[int, str, dict[str, Any]]] = []
+    gated: list[int] = []
+
+    def fake_make(case: Any, n: int, nb: int, seed: int, **k: Any) -> Any:
+        got.append((case[0], n, nb))
+        budgets.append(k.get("memory_budget"))
+        return types.SimpleNamespace(run=types.SimpleNamespace(memory_budget_bytes=2**33))
+
+    monkeypatch.setattr(B, "make_eff", fake_make)
+    monkeypatch.setattr(B, "host_gate", lambda: ("a" * 40, "t" * 40))
+    monkeypatch.setattr(B, "require_attempt", lambda row, *a, **k: gated.append(row))
+    monkeypatch.setattr(B, "require_planned", lambda *a, **k: None)
+    monkeypatch.setattr(B, "common", lambda cmd, row, *a, **k: {"row": row, **k})
+    monkeypatch.setattr(B, "write_record", lambda row, stem, rec: written.append((row, stem, rec)))
+    monkeypatch.setattr(D, "eff_digest", lambda e: "d")
+    monkeypatch.setattr(
+        B,
+        "measure_par_stat",
+        lambda eff, side, z, n, nb: {"n": n, "n_batches": nb,
+                                     "super_batch_size": n // 10, "memory_budget_bytes": 2**33},
+    )  # fmt: skip
+    B.host_par_stat("python", 1, None, "b")
+    B.host_par_stat("warp", 1, None, "b")
+    B.host_par_stat("warp", 1, B.CONTROL, "b")
+    assert got == [("C", 12000, 240), ("C", 30000, 600), ("C", 30000, 600)]
+    assert set(budgets) == {2**33} and gated == [19, 20, 20]
+    assert [(w[0], w[1]) for w in written] == [
+        (19, "par-stat-b-python-attempt-1"),
+        (20, "par-stat-b-warp-attempt-1"),
+        (20, "par-stat-b-warp-control-attempt-1"),
+    ]
+    assert all(w[2]["variant"] == "b" for w in written)
+    assert [w[2]["super_batch_size"] for w in written] == [1200, 3000, 3000]
+    assert all(w[2]["memory_budget_bytes"] == 2**33 for w in written)
+    written.clear()
+    B.host_par_stat("python", 1, None)  # variant a: unchanged names, rows, no variant key
+    assert written[0][:2] == (15, "par-stat-python-attempt-1") and "variant" not in written[0][2]
+    assert got[-1] == ("C", 3000, 60)
+
+
+def test_par_stat_b_grade_and_summary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(B, "B1_DIR", tmp_path)
+    monkeypatch.setattr(B, "rebuild_digest", lambda control, seed: RB(control))
+    P = B.load_parity()
+    recs = {
+        "par-stat-b-python-attempt-1.json": _stamp(_record(1, 12000), row=19, variant="b",
+                                                   n_batches=240, super_batch_size=1200),
+        "par-stat-b-warp-attempt-1.json": _stamp(_record(2, 30000), row=20, variant="b",
+                                                 n_batches=600, super_batch_size=3000),
+        "par-stat-b-warp-control-attempt-1.json": _stamp(_record(3, 30000, scale=1.10), eff="ctl",
+                                                         row=20, variant="b", n_batches=600,
+                                                         super_batch_size=3000),
+    }  # fmt: skip
+    with pytest.raises(SystemExit, match="no committed record par-stat-b-python"):
+        B.cmd_par_stat_grade(1, "b")
+    for name, r in recs.items():
+        (tmp_path / name).write_text(json.dumps(r))
+    seen: list[int] = []
+    orig = P.t12_from_record
+
+    def spy(rec: Any, r80: Any, hpb: int) -> Any:
+        seen.append(hpb)
+        return orig(rec, r80, hpb)
+
+    monkeypatch.setattr(P, "t12_from_record", spy)
+    rc = B.cmd_par_stat_grade(1, "b")
+    assert seen[:2] == [1200, 3000] and set(seen) == {1200, 3000}  # unequal-structure calibration
+    grade = json.loads((tmp_path / "par-stat-b-grade-attempt-1.json").read_text())
+    assert (
+        grade["variant"] == "b"
+        and grade["attempt"] == 1
+        and rc == (0 if grade["verdict"] == "PASS" else 1)
+    )
+    assert not (tmp_path / "par-stat-grade-attempt-1.json").exists()
+    assert grade["provenance"]["eff_digest_control"] == "ctl"
+    # variant a still reads (and writes) the unprefixed names
+    with pytest.raises(SystemExit, match="no committed record par-stat-python"):
+        B.cmd_par_stat_grade(1)
+    # a PASS needs the control to FAIL: a passing control pair is the STOP status
+    (tmp_path / "par-stat-b-warp-control-attempt-1.json").write_text(
+        json.dumps(
+            _stamp(
+                _record(4, 30000),
+                eff="ctl",
+                row=20,
+                variant="b",
+                n_batches=600,
+                super_batch_size=3000,
+            )
+        )  # fmt: skip
+    )
+    B.cmd_par_stat_grade(1, "b")
+    stop = json.loads((tmp_path / "par-stat-b-grade-attempt-1.json").read_text())
+    assert stop["verdict"] == "FAIL" and stop["status"] == "STOP: PAR-STAT non-discriminating"
+    # the summary lists the grade records and the variant of each par-stat record
+    led = B.ledger_doc()
+    text = B.render_summary(
+        {"par-stat-b-python-attempt-1.json": {**recs["par-stat-b-python-attempt-1.json"],
+                                              "cmd": "par-stat"},
+         "par-stat-python-attempt-1.json": {"cmd": "par-stat", "row": 15, "verdict": "RECORDED"}},
+        led,
+        {"par-stat-b-grade-attempt-1.json": stop},
+    )  # fmt: skip
+    assert "## Grade records" in text and "variant b" in text and "variant a" in text
+    assert (
+        "`par-stat-b-grade-attempt-1.json`: attempt 1, variant b, verdict FAIL, status STOP" in text
+    )
+    assert "## Grade records" not in B.render_summary({}, led)
+
+
+def test_bind_planned_names_rows_19_20(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(B, "B1_DIR", tmp_path)
+    monkeypatch.setattr(B, "LEDGER_B1", tmp_path / "seed-ledger-b1.json")
+    B.cmd_ledger()
+    gen = tmp_path / "gen"
+    gen.mkdir()
+    monkeypatch.setattr(D, "generated_dir", lambda: gen)
+    monkeypatch.setattr(D, "host_records_dir", lambda: tmp_path / "hr")
+    expected = {
+        19: ["par-stat-b-python-attempt-1.json"],
+        20: ["par-stat-b-warp-attempt-1.json", "par-stat-b-warp-control-attempt-1.json"],
+    }
+    for row, names in expected.items():
+        with pytest.raises(SystemExit, match=f"missing host artifact {names[0]} \\(row {row}"):
+            B.cmd_bind(row, 1)
+
+
+# -- 9b. LV tier: validate-only builds of the PAR-STAT-B configurations ---------------------------
+@pytest.mark.skipif(
+    os.environ.get("IONMC_LV_TIER") != "1", reason="LV tier: real table, validate only"
+)
+def test_par_stat_b_configurations_validate_and_match_rebuild() -> None:
+    """The python (12000 / 240) and warp (30000 / 600) PAR-STAT-B configurations pass ``validate``
+    (240 batches: accumulators below 2^33 bytes) and carry the digest of the grader's N = 100
+    rebuild; the control carries the control digest."""
+    assert os.environ.get("IONMC_CACHE_DIR")
+    for side in ("python", "warp"):
+        n = B.PAR_STAT_B_N[side]
+        eff = B.make_eff(
+            B.PC["c250"], n, B.batches_for(n), 1, memory_budget=B.PAR_STAT_MEMORY_BUDGET
+        )
+        assert D.eff_digest(eff) == B.rebuild_digest("none", 1)
+    ctl = B.make_eff(B.PC["c250"], 30000, B.batches_for(30000), 1, control=B.CONTROL,
+                     memory_budget=B.PAR_STAT_MEMORY_BUDGET)  # fmt: skip
+    assert D.eff_digest(ctl) == B.rebuild_digest(B.CONTROL, 1)
+
+
+# -- 10. fix round 11: strict JSON, README byte equality, ledger header ---------------------------
+def test_dumps_is_strict_json() -> None:
+    def refuse(tok: str) -> Any:
+        raise ValueError(tok)
+
+    obj = {"a": float("nan"), "b": [1.0, float("inf")], "c": {"d": (float("-inf"), 2.0)}}
+    out = B.dumps(obj)
+    assert out.endswith("}\n") and not out.endswith("\n\n")
+    got = json.loads(out, parse_constant=refuse)  # a strict parser accepts it
+    assert got == {"a": None, "b": [1.0, None], "c": {"d": [None, 2.0]}}
+    npobj = {"x": np.array([1.0, np.nan]), "y": np.float64("nan"), "z": np.float32("inf")}
+    assert json.loads(B.dumps(npobj), parse_constant=refuse) == {
+        "x": [1.0, None],
+        "y": None,
+        "z": None,
+    }
+    # readers turn null back into NaN
+    P = B.load_parity()
+    obs = {"idd": [[1.0, 2.0]], "fz_all": [[[1.0, 2.0]]], "lat_m2": [[[None, 1.0]] * 2]}
+    obs |= {"r80_mm": [1.0], "r20_minus_r80_mm": [1.0], "total_deposit_mev": [1.0]}
+    rec = {"observables": obs}
+    t = P.t12_from_record(rec, 1.0, 1)
+    assert t.arrays["idd"].dtype == np.float64
+    lat = t.scalars["lat_m2_z1_0p5"]  # built from the null-bearing lat_m2 plane
+    assert lat.dtype == np.float64 and np.isnan(lat).all()
+    assert all(t.scalars[k].dtype == np.float64 for k in t.scalars if k.startswith("lat_m2_"))
+
+
+def test_strict_token_count_and_summary_limitation() -> None:
+    assert B._strict_token_count('{"a": [NaN, 1.0, Infinity], "b": -Infinity}') == 3
+    assert B._strict_token_count(B.dumps({"a": float("nan")})) == 0
+    text = B.render_summary({"par-stat-python-attempt-1.json": {"cmd": "par-stat"}}, B.ledger_doc(),
+                            None, {"par-stat-python-attempt-1.json": 11})  # fmt: skip
+    assert (
+        "`par-stat-python-attempt-1.json`: 11 non-standard JSON tokens (NaN) in observables/lat_m2"
+        in text
+    )
+    assert "later records write null" in text and "## Limitations" in text
+
+
+def test_committed_readme_is_the_rendered_summary() -> None:
+    b1 = ROOT / "validation/results/nuclear/v3-009/b1"
+    files = [f for f in sorted(b1.glob("*-attempt-*.json"))
+             if f.name.split("-")[0] in ("par", "perf") and "grade" not in f.name]  # fmt: skip
+    recs = {f.name: json.loads(f.read_text()) for f in files}
+    nonstd = {f.name: B._strict_token_count(f.read_text()) for f in files}
+    grades = {f.name: json.loads(f.read_text()) for f in sorted(b1.glob("*grade-attempt-*.json"))}
+    ledger = json.loads((b1 / "seed-ledger-b1.json").read_text())
+    text = B.render_summary(recs, ledger, grades, nonstd)
+    assert text == B.render_summary(recs, ledger, grades, nonstd)
+    assert (b1 / "README.md").read_bytes() == text.encode()
+
+
+def test_committed_ledger_rows_header() -> None:
+    committed = json.loads(
+        (ROOT / "validation/results/nuclear/v3-009/b1/seed-ledger-b1.json").read_text()
+    )
+    assert committed["rows"] == [14, 15, 16, 17, 18, 19, 20] == B.ledger_doc()["rows"]
+
+
+# -- 11. fix round 13: null-safe observables and bind of a legacy NaN-token record ---------------
+def _null_obs(**over: Any) -> dict[str, Any]:
+    rec = _stamp(_record(1, 3000))
+    rec["observables"] = {**rec["observables"], **over}
+    return rec
+
+
+def test_null_observables_are_nan_not_type_errors() -> None:
+    P = B.load_parity()
+    for key in ("r80_mm", "r20_minus_r80_mm", "total_deposit_mev"):
+        rec = _null_obs(**{key: [1.0, None, 2.0]})
+        t = P.t12_from_record(rec, 250.0, 300)
+        arr = t.scalars[key]
+        assert arr.dtype == np.float64 and np.isnan(arr[1]) and arr[0] == 1.0
+    py = _null_obs(r80_fix_own=None)
+    out = P.par_stat_pair(py, _stamp(_record(2, 30000)))  # fail closed, no TypeError
+    assert out["pass"] is False and "not finite" in out["error"]
+    assert P.par_stat_pair(_null_obs(r80_fix_own=float("nan")), py)["pass"] is False
+
+
+def test_bind_legacy_nan_token_destination(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, b1 = _bind_world(tmp_path, monkeypatch)
+    assert B.cmd_bind(14, 1) == 0
+    dest = b1 / "par-hist-c250-attempt-1.json"
+    doc = json.loads(dest.read_text())
+    doc["legacy_plane"] = None
+    # the reconstructed record (null) equals the legacy file (bare NaN token): re-bind is a no-op
+    orig_dumps = B.dumps
+    monkeypatch.setattr(
+        B,
+        "dumps",
+        lambda o: orig_dumps(
+            {**o, "legacy_plane": None} if "content_sha256" in o and o.get("case") == "c250" else o
+        ),
+    )
+    legacy = orig_dumps(doc).replace('"legacy_plane": null', '"legacy_plane": NaN')
+    assert "NaN" in legacy
+    dest.write_text(legacy)
+    before = dest.read_bytes()
+    assert B.cmd_bind(14, 1) == 0
+    assert dest.read_bytes() == before and b"NaN" in before
+    dest.write_text(legacy.replace('"verdict": "PASS"', '"verdict": "FAIL"'))
+    with pytest.raises(SystemExit, match="already committed and differs"):
+        B.cmd_bind(14, 1)
+
+
+# -- 11. fix round 14: planned-command check independent of option order --------------------------
+def test_executed_argv_accepts_option_order_and_refuses_changes(tmp_path: Path) -> None:
+    planned = B.expected_argv_b1(
+        {"cmd": "par-stat", "side": "python", "attempt": 1, "variant": "b"}
+    )
+    assert planned[-4:] == ["--attempt", "1", "--variant", "b"]
+    swapped = [*planned[:5], "--variant", "b", "--attempt", "1"]
+    hr = tmp_path / "host-run-records"
+    hr.mkdir()
+    (hr / "RUN-x.json").write_text(json.dumps({"argv": swapped}))
+    assert B.executed_argv("RUN-x", hr, planned) == swapped  # same command, options reordered
+    (hr / "RUN-y.json").write_text(json.dumps({"argv": planned}))
+    assert B.executed_argv("RUN-y", hr, planned) == planned
+    for bad in (
+        [*planned[:-1], "a"],  # variant a instead of b
+        [*planned, "--control", "sigma_r_x1p10"],  # an extra option
+        planned[:-2],  # a missing option
+        [*planned[:4], "warp", *planned[5:]],  # another side
+    ):
+        (hr / "RUN-z.json").write_text(json.dumps({"argv": bad}))
+        with pytest.raises(SystemExit, match="did not execute the planned command"):
+            B.executed_argv("RUN-z", hr, planned)
+    assert (
+        B.executed_argv("RUN-none", hr, planned) == planned
+    )  # the driver refuses a missing record
+    with pytest.raises(SystemExit, match="not a host invocation"):
+        B.canonical_argv([*planned, "--dangling"])
+
+
+# -- 12. fix rounds 15/16: the legacy comparison accepts the NaN -> null value-token change only ---
+def test_canonical_bytes_is_nan_to_null_only(tmp_path: Path) -> None:
+    esc = "x" + chr(92) + chr(34) + "NaN y"  # a string with an escaped quote before NaN
+    rec = {"a": [1.0, None, 2.0], "b": {"c": None}, "z": "value is null here", "q": esc}
+    strict = B.dumps(rec)
+    legacy = strict.replace(" null,", " NaN,").replace(" null\n", " NaN\n")  # value tokens only
+    assert legacy.count("NaN") == 3 and legacy != strict
+    f = tmp_path / "legacy.json"
+    f.write_bytes(legacy.encode())
+    assert B._canonical_bytes(f) == strict.encode()  # the only accepted difference
+    f.write_bytes(strict.encode())
+    assert B._canonical_bytes(f) == strict.encode()
+    for altered in (
+        legacy.replace("NaN", "Infinity", 1),  # another non-finite token
+        legacy.replace("NaN", "-Infinity", 1),
+        strict.replace("\n", "", 1),  # formatting
+        strict.replace("\n", "\r\n"),  # line endings are bytes too
+        strict.replace("1.0", "1.00", 1),  # a numeric spelling
+        strict.replace("value is null here", "value is NaN here"),  # inside a string: untouched
+        strict.replace("NaN y", "null y"),  # after an escaped quote, inside the string: untouched
+        B.dumps({"b": {"c": None}, "a": [1.0, None, 2.0]}),
+    ):
+        f.write_bytes(altered.encode())
+        assert B._canonical_bytes(f) != strict.encode(), altered
+    assert B._nan_to_null(b'{"s": "a NaN b", "v": NaN, "w": [NaN,NaN], "t": "NaN"}') == (
+        b'{"s": "a NaN b", "v": null, "w": [null,null], "t": "NaN"}'
+    )
+    assert B._nan_to_null(b"xNaN NaNx [NaN]") == b"xNaN NaNx [null]"  # value positions only

@@ -1,0 +1,32 @@
+{
+ "bitwise_equal": true,
+ "bundle": "v3009c2-11-p13",
+ "campaign": 2,
+ "case": 11,
+ "code_sha": "314e69810a52077f29304c6705f42c76e523ce88",
+ "configuration_id": "c550e57d81e9393390d846639e640bf788e31355ed71ae3495a9423ed52581c0",
+ "frozen_bundle_set_digest": "d5757523d8ff5c209b2e99f6b7713f11f3f2d505dc5f968132ecb383eac684a3",
+ "histories": 1000,
+ "part": 13,
+ "run_id": "REF-c550e57d81e9393390d8-5f2c1aea",
+ "schema": "ionmc-v3009-topas-pa-smoke-1",
+ "scorers": {
+  "z1": {
+   "bitwise_equal": true,
+   "data_rows_identical": true,
+   "n_bins_differing": 0,
+   "values_identical": true
+  }
+ },
+ "seal": {
+  "campaign": 2,
+  "evidence_sha": "7313726ea8cea75e37b55d1eebb72907d7729eaf",
+  "seal_manifest_commit": "59d46ffe5a6b59842d07849765f7dbfdbf12f6c7",
+  "seal_review_head": "e57e92ea0f9e1d7b452e30a80b3b1d8c5c0bb3f2",
+  "seal_review_id": "REVIEW-869174a5e5bc4d1c86324375bf7ee2af",
+  "sealing_head_sha": "5b07a40f94bfaa3645f6630f7437a3232f144da1",
+  "validation_id": "VAL-20261215-044820-7DB69A"
+ },
+ "verdict": "PASS (FluPAZ == FluZ bitwise)",
+ "work_sha256": "5d1fa86787883565712f0b119bd667fa43ff0dab8bc5fc733fe690931e3b4d5d"
+}

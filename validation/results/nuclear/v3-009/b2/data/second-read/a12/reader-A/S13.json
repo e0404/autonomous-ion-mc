@@ -1,0 +1,162 @@
+{
+  "source_id": "S13",
+  "acquisition_id": "f86ac92cabe34ea99a767a0f9c4c0e46",
+  "pdf_sha256": "d68037cc33f49592c0f3226dedd00101a5796ed1b8e98af5eab6edad9ade78ee",
+  "reader": "A",
+  "pages_rendered": [
+    2,
+    3,
+    4,
+    5
+  ],
+  "tables": {
+    "Table 1": {
+      "rows": [
+        {
+          "beam": "12C",
+          "E_MeV_per_nucleon": 362,
+          "total_counts_1e5": 7.903,
+          "fragments_only_1e5": 1.117,
+          "fragment_fraction": 0.1752,
+          "sigma_mb": 176.4,
+          "sigma_err_code": "A",
+          "sigma_CH2_minus_C_mb": 173,
+          "sigma_CH2_minus_C_err_code": "B"
+        },
+        {
+          "beam": "16O",
+          "E_MeV_per_nucleon": 387,
+          "total_counts_1e5": 9.12,
+          "fragments_only_1e5": 1.805,
+          "fragment_fraction": 0.238,
+          "sigma_mb": 233.3,
+          "sigma_err_code": "A",
+          "sigma_CH2_minus_C_mb": 232,
+          "sigma_CH2_minus_C_err_code": "B"
+        }
+      ],
+      "notes": [
+        "Transcribed from a 300 dpi render of PDF page 3 (journal p. 942), bottom. All requested cells read with certainty.",
+        "Column headers as printed: 'Beam Charge', 'Energy^b (MeV nucleon^-1)', 'Total Counts (x10^5)', 'Fragments Only^c (x10^5)', 'Fragment Fraction', 'sigma(mbarn)(E)', 'sigma(mbarn)(E) CH2 - C'. Title: 'TABLE 1 TOTAL CHARGE CHANGING CROSS SECTIONS^a'.",
+        "CH2 - C column printed in parentheses with letter: 12C '(173)(B)', 16O '(232)(B)'; recorded as sigma_CH2_minus_C_mb with its letter in sigma_CH2_minus_C_err_code (field name for the letter added since SPEC asks for 'with its letter').",
+        "Table 1 footnote a defines only codes A, B, C (no D). Table 2 footnote defines B, C, D; Table 3 footnote defines B, C, D, E (see verbatim).",
+        "Total counts recorded as printed: 16O '9.120' (trailing zero not preserved by JSON number; printed string '9.120'); fragment fraction 16O printed '0.2380'."
+      ],
+      "verbatim": {
+        "footnote_a_error_codes": "Errors; A = ±1.5%–2.5%, B = ±2.5%–5%, C = ±5%–10%.",
+        "footnote_b": "At mid-point of target.",
+        "footnote_c": "Not corrected for target out.",
+        "target_sentence": "A liquid H2 chamber containing 1.52 ± 0.01 g cm−2 of H2 was placed between Sφ and S1A.",
+        "acceptance_sentence": "The large acceptance angle of the telescope (14° for the charge module, 7° for the entire telescope) ensures that essentially all fragments made in the target are detected in the telescope (e.g., Webber et al. 1990a)."
+      }
+    },
+    "Table 2": {
+      "rows": [],
+      "notes": [
+        "Transcribed from PDF page 5 (journal p. 944), top. Table 2 ('INDIVIDUAL CHARGE CHANGING CROSS SECTIONS: NEW BEAMS') contains only beams 9Be (353), 11B (353), 15N (371), 22Ne (402). NO 12C or 16O rows are present."
+      ],
+      "verbatim": {
+        "footnote_a_error_codes": "Errors: B = ±3%–5%, C = ±5%–10%, D = ±10%–20%."
+      }
+    },
+    "Table 3": {
+      "rows": [
+        {
+          "E_MeV_per_nucleon": 362,
+          "beam": "12C",
+          "fragment": "B",
+          "events_1e4": 3.004,
+          "NT_events_1e4": 0.149,
+          "fraction": 0.0418,
+          "sigma_mb": 45.3,
+          "err_code": "B",
+          "sigma_CH2_minus_C_mb": 44.2,
+          "err_code_2": "B"
+        },
+        {
+          "E_MeV_per_nucleon": 362,
+          "beam": "12C",
+          "fragment": "Be",
+          "events_1e4": 1.053,
+          "NT_events_1e4": 0.067,
+          "fraction": 0.0148,
+          "sigma_mb": 15.3,
+          "err_code": "C",
+          "sigma_CH2_minus_C_mb": 14.2,
+          "err_code_2": "C"
+        },
+        {
+          "E_MeV_per_nucleon": 362,
+          "beam": "12C",
+          "fragment": "Li",
+          "events_1e4": 1.546,
+          "NT_events_1e4": 0.076,
+          "fraction": 0.0222,
+          "sigma_mb": 22.6,
+          "err_code": "D",
+          "sigma_CH2_minus_C_mb": null,
+          "err_code_2": null
+        },
+        {
+          "E_MeV_per_nucleon": 387,
+          "beam": "16O",
+          "fragment": "N",
+          "events_1e4": 4.664,
+          "NT_events_1e4": 0.192,
+          "fraction": 0.0611,
+          "sigma_mb": 69.3,
+          "err_code": "B",
+          "sigma_CH2_minus_C_mb": 73.7,
+          "err_code_2": "B"
+        },
+        {
+          "E_MeV_per_nucleon": 387,
+          "beam": "16O",
+          "fragment": "C",
+          "events_1e4": 4.784,
+          "NT_events_1e4": 0.186,
+          "fraction": 0.0623,
+          "sigma_mb": 63.8,
+          "err_code": "B",
+          "sigma_CH2_minus_C_mb": 65.5,
+          "err_code_2": "B"
+        },
+        {
+          "E_MeV_per_nucleon": 387,
+          "beam": "16O",
+          "fragment": "B",
+          "events_1e4": 1.956,
+          "NT_events_1e4": 0.082,
+          "fraction": 0.0256,
+          "sigma_mb": 24.5,
+          "err_code": "C",
+          "sigma_CH2_minus_C_mb": 24.3,
+          "err_code_2": "C"
+        },
+        {
+          "E_MeV_per_nucleon": 387,
+          "beam": "16O",
+          "fragment": "Be",
+          "events_1e4": 0.803,
+          "NT_events_1e4": 0.059,
+          "fraction": 0.0124,
+          "sigma_mb": 10.5,
+          "err_code": "D",
+          "sigma_CH2_minus_C_mb": 9.8,
+          "err_code_2": "E"
+        }
+      ],
+      "notes": [
+        "Transcribed from a 300 dpi crop of PDF page 5 (journal p. 944), Table 3 'INDIVIDUAL CHARGE CHANGING CROSS SECTIONS: PREVIOUSLY MEASURED USING CH2 - C SUBTRACTION'. All requested cells read with certainty.",
+        "Energy printed only on the first row of each beam block (362 for 12C, 387 for 16O); repeated on each row here.",
+        "12C -> Li: the CH2 - C column is printed as an ellipsis '...' (no value); recorded as null for sigma_CH2_minus_C_mb and err_code_2.",
+        "16O block prints only fragments N, C, B, Be — NO Li row is printed for 16O.",
+        "Fraction for 16O->N printed '0.0611'; 12C->Li NT events printed '0.076'."
+      ],
+      "verbatim": {
+        "footnote_a_error_codes": "Errors: B = ±3%–5%, C = ±5%–10%, D = ±10%–20%, E = ±20%–30%."
+      }
+    }
+  },
+  "not_a_clinical_claim": true
+}

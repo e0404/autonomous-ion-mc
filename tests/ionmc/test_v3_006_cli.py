@@ -572,6 +572,16 @@ def test_cli3_capabilities_json_equals_capabilities(capsys: pytest.CaptureFixtur
     )
 
 
+def test_cli3_capabilities_nuclear_post_flip(capsys: pytest.CaptureFixture[str]) -> None:
+    from ionmc.transport.warp_ion_nuclear import QUALIFICATION_EVIDENCE_SHA
+
+    code, out, _ = _main(["capabilities", "--nuclear"], capsys)
+    assert code == 0
+    nuc = json.loads(out)["nuclear"]
+    assert nuc["warp_backends"].startswith("warp-cpu float64 only")
+    assert QUALIFICATION_EVIDENCE_SHA in nuc["warp_backends"]
+
+
 def test_cli3_capabilities_child_process() -> None:
     r = _child(["capabilities"])
     assert r.returncode == 0

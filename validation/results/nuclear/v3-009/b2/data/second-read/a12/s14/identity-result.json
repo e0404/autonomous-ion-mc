@@ -1,0 +1,21 @@
+{
+ "schema": "ionmc-v3009-b2-transcription-identity-1",
+ "sources": {
+  "S14": {
+   "identity_rows_a": 4,
+   "identity_rows_b": 4,
+   "excluded_attributed_rows_a": [
+    "{\"target\": \"water\", \"quantity\": \"TCRCS\", \"E_in_MeV_per_u\": 192, \"E_out_MeV_per_u\": 128} -> Schall et al. [9], not this work"
+   ],
+   "excluded_attributed_rows_b": [],
+   "cells_compared": 42,
+   "only_a": [],
+   "only_b": [],
+   "value_mismatches": [],
+   "pdf_sha256_equal": true,
+   "result": "AGREE"
+  }
+ },
+ "result": "AGREE",
+ "not_a_clinical_claim": true
+}
