@@ -13,8 +13,11 @@ default derivation) by two groups of 12C data from EXFOR O1044 (Golovchenko et a
   minus the frozen Delta Z 1-3 water terms (their factors are unchanged).
 
 Same estimator as the frozen one (inverse-variance weighted ratio, here in the absolute form); no
-``dropped`` term in either objective; sigma_R and ``dropped`` stay fixed and the Delta Z = 0 share
-absorbs the change.  The ramp edge ``e_lo`` is per family (water: lowest water point; C: 112
+``dropped`` term in either objective; sigma_R and the NUCFRG2 ``dropped`` share stay fixed
+bitwise and the Delta Z = 0 share absorbs the change; the derived unregistered-channel and
+partition-infeasible shares follow the calibrated channels exactly as in QUAL-7 (so sigma_eff of
+the 12C rows changes; the sidecar block ``dropped_share_change`` records by how much).  The ramp
+edge ``e_lo`` is per family (water: lowest water point; C: 112
 MeV/u).  4He, 16O and every other projectile are untouched.
 
 Isolation: no frozen module is modified.  The candidate is written under its own file namespace
@@ -253,6 +256,68 @@ def derive_calibration_a12(
                           CANDIDATE_A12, e_lo_sym, domains)  # fmt: skip
 
 
+def _default_table_arrays(info: dict[str, Any], cdir: Path) -> tuple[str, dict[str, Any]]:
+    """The default (non-candidate) table of the same cache with the candidate's schema, builder,
+    options and sources.  Fail closed unless there is exactly one."""
+    keys = ("schema", "builder_version", "options", "sources")
+    found = []
+    for js in sorted((cdir / "derived").glob("nuclear-ion-*.json")):
+        if js.name.startswith(FILE_PREFIX):
+            continue
+        other = json.loads(js.read_text(encoding="utf-8"))
+        if "a12_candidate" not in other and all(other.get(k) == info.get(k) for k in keys):
+            found.append((js, other))
+    if len(found) != 1:
+        raise BuildError(
+            f"A-12 candidate build needs exactly one default table (same schema, builder, "
+            f"options, sources) in {cdir / 'derived'} to compute dropped_share_change; "
+            f"found {len(found)}: build the default table first"
+        )
+    js, other = found[0]
+    with np.load(js.with_suffix(".npz")) as z:
+        return str(other["table_id"]), {k: z[k] for k in z.files}
+
+
+def dropped_share_change(
+    k: dict[str, Any], b: dict[str, Any], projectiles: Sequence[tuple[int, int]],
+    elements: Sequence[Any],
+) -> dict[str, Any]:  # fmt: skip
+    """Max over grid nodes of |dropped_K/dropped_B - 1| and |sigma_eff_K/sigma_eff_B - 1| for each
+    12C row and (max over rows and nodes) for every other projectile.  ``dropped`` is the stored
+    ``dropped_sigma_mb`` (NUCFRG2 share + derived unregistered/partition shares);
+    ``dropped_fixed`` is the NUCFRG2 share alone (stored minus the two derived shares)."""
+
+    def rel(x: Any, y: Any) -> float:
+        if np.any((y == 0.0) & (x != 0.0)):
+            return float("inf")
+        m = y != 0.0
+        return float(np.max(np.abs(x[m] / y[m] - 1.0), initial=0.0))
+
+    def fixed(a: dict[str, Any]) -> Any:
+        return a["dropped_sigma_mb"] - a["partition_excluded_mb"] - a["unregistered_dropped_mb"]
+
+    def eff(a: dict[str, Any]) -> Any:
+        return a["sigma_r_mb"] - a["dropped_sigma_mb"]
+
+    def block(ip: Any, it: Any) -> dict[str, float]:
+        return {
+            "dropped": rel(k["dropped_sigma_mb"][ip, it], b["dropped_sigma_mb"][ip, it]),
+            "dropped_fixed": rel(fixed(k)[ip, it], fixed(b)[ip, it]),
+            "sigma_eff": rel(eff(k)[ip, it], eff(b)[ip, it]),
+        }
+
+    i12 = list(projectiles).index((6, 12))
+    syms = [e if isinstance(e, str) else e[0] for e in elements]
+    out: dict[str, Any] = {
+        "12C": {sym: block(i12, syms.index(sym)) for sym in ("H", "O", "C")},
+        "other_projectiles": {},
+    }
+    for i, (z, a) in enumerate(projectiles):
+        if i != i12:
+            out["other_projectiles"][f"{z}-{a}"] = block(i, slice(None))
+    return out
+
+
 def candidate_sidecar_extras(
     meta: dict[str, Any], projectiles: Sequence[tuple[int, int]]
 ) -> dict[str, Any]:
@@ -266,7 +331,10 @@ def candidate_sidecar_extras(
             "data": "exfor-o1044 (Golovchenko 2002, PRC 66 014609) subentry 002 (12C + C total "
             "charge-changing, family C, group tot, Delta Z 1-6) and subentry 004 (12C + water "
             "total, family water, group rem, Delta Z 4-6; Delta Z 1-3 groups frozen); role "
-            "calibration; no dropped term; sigma_R and dropped fixed; Delta Z = 0 absorbs",
+            "calibration; no dropped term; sigma_R fixed; Delta Z = 0 absorbs",
+            "dropped_share": "NUCFRG2 dropped share fixed bitwise; the derived "
+            "unregistered-channel and partition-infeasible shares follow the calibrated channels "
+            "as in QUAL-7; sigma_eff of the 12C rows therefore changes (see dropped_share_change)",
             "e_lo": "per family (water unchanged, C = lowest C point)",
         },
         "calibrated_rows": [
@@ -315,6 +383,11 @@ def build_candidate_a12(
     npz_sha = write_npz_deterministic(tmp, dict(arrays))
     info = ib.sidecar_document(arrays, meta, projectiles, ic.ELEMENTS, opt, npz_sha, sources)
     info.update(candidate_sidecar_extras(meta, projectiles))
+    base_id, base_arrays = _default_table_arrays(info, cdir)
+    info["dropped_share_change"] = {
+        "baseline_table_id": base_id,
+        **dropped_share_change(arrays, base_arrays, projectiles, ic.ELEMENTS),
+    }
     tid = table_id(info)
     info["table_id"] = tid
     npz_path = out_dir / f"{FILE_PREFIX}{tid}.npz"

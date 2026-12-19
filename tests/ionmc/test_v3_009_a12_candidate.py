@@ -26,7 +26,7 @@ from ionmc.nuclear.ion_tables import NuclearIonTable
 from ionmc.nuclear.tables import NuclearTableMissingError, NuclearTableStaleError
 
 DEFAULT_ID = "d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095"
-A12_K_ID = "50b6532d5043282ff09e9b5fac0013665b833f7258b3d2f642ff17c2572bdb62"
+A12_K_ID = "d89fb4213fd1bfdb78f5b6d662fa7b2a5877002ce60c2b75fca3202d95587f8a"
 MINI = Path(__file__).parent / "data" / "v3_009_o1044_subentries_mini.txt"
 LV = os.environ.get("IONMC_LV_TIER") == "1"
 
@@ -279,6 +279,20 @@ def test_lv_candidate_table_inside_checks() -> None:  # pragma: no cover
         return a["dropped_sigma_mb"] - a["partition_excluded_mb"] - a["unregistered_dropped_mb"]
 
     assert np.allclose(fixed_dropped(k), fixed_dropped(b), rtol=0.0, atol=1e-12)  # rounding only
+    dsc = k.info["dropped_share_change"]  # reproduces from the two tables
+    assert dsc["baseline_table_id"] == b.table_id
+    exp = ac.dropped_share_change(k.arrays, b.arrays, k.projectiles, k.elements)
+    for sym, blk in exp["12C"].items():
+        for key, v in blk.items():
+            assert abs(dsc["12C"][sym][key] - v) <= 1e-12, (sym, key)
+    assert dsc["12C"]["C"]["sigma_eff"] > 0.0 and dsc["12C"]["H"]["sigma_eff"] >= 0.0
+    for proj, blk in dsc["other_projectiles"].items():  # unchanged projectiles: zero change
+        assert blk == {"dropped": 0.0, "dropped_fixed": 0.0, "sigma_eff": 0.0}, proj
+    assert set(dsc["other_projectiles"]) == {
+        f"{z}-{a}" for z, a in k.projectiles if (z, a) != (6, 12)
+    }
+    assert "dropped fixed" not in str(k.info["candidate"])
+    assert "NUCFRG2 dropped share fixed bitwise" in k.info["candidate"]["dropped_share"]
     assert np.array_equal(  # every row other than 12C + {H, O, C} bitwise, stored arrays included
         np.delete(k.arrays["dropped_sigma_mb"], k.projectiles.index((6, 12)), axis=0),
         np.delete(b.arrays["dropped_sigma_mb"], k.projectiles.index((6, 12)), axis=0),
@@ -325,9 +339,10 @@ def _patched_partition(tmp: Path) -> Any:
     return mod
 
 
-def _clamp_effect(tmp: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[float, float]:
-    """Worst (Delta Z share change, relative sigma_cc change) when the eq. (15) clamp is removed,
-    on the nodes of the default table (every 6th), 12C/16O/4He on all six targets, uncalibrated."""
+def _clamp_effect(tmp: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[float, float, Any, Any]:
+    """Worst (Delta Z share change, relative sigma_cc change, node of each) when the eq. (15)
+    clamp is removed, on EVERY node of the default table (no subsampling), 12C/16O/4He on all six
+    targets, uncalibrated."""
     _, js = _paths(DEFAULT_ID)
     _need(js)
     info = json.loads(js.read_text(encoding="utf-8"))
@@ -336,7 +351,7 @@ def _clamp_effect(tmp: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[float, fl
 
     ame = load_ame2020(cache.verify("ame2020-mass", cdir).read_text(encoding="ascii"))
     o = info["options"]
-    grid = ib.log_grid(o["e_min_per_u"], o["e_max_per_u"], o["n_grid"])[::6]
+    grid = ib.log_grid(o["e_min_per_u"], o["e_max_per_u"], o["n_grid"])
 
     def shares(zp: int, ap: int, zt: int, at: int, e: float) -> tuple[Any, float]:
         nd = ic.channel_node(zp, ap, zt, at, e, ame)
@@ -348,26 +363,33 @@ def _clamp_effect(tmp: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[float, fl
     ref = {k: shares(*k[0], k[1][1], k[1][2], k[2]) for k in keys}
     monkeypatch.setattr(ic, "nucfrg2_channels", _patched_partition(tmp).nucfrg2_channels)
     worst_share = worst_cc = 0.0
+    node_share = node_cc = None
     for k, (sh0, cc0) in ref.items():
         sh1, cc1 = shares(*k[0], k[1][1], k[1][2], k[2])
-        worst_share = max(worst_share, float(np.max(np.abs(sh1 - sh0))))
-        if cc0 > 0.0:
-            worst_cc = max(worst_cc, abs(cc1 - cc0) / cc0)
-    return worst_share, worst_cc
+        d_share = float(np.max(np.abs(sh1 - sh0)))
+        if d_share > worst_share:
+            worst_share, node_share = d_share, k
+        if cc0 > 0.0 and abs(cc1 - cc0) / cc0 > worst_cc:
+            worst_cc, node_cc = abs(cc1 - cc0) / cc0, k
+    return worst_share, worst_cc, node_share, node_cc
 
 
 @lv
 def test_lv_eq15_clamp_bound_sigma_cc(  # pragma: no cover
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Plan A-12 (1): removing the clamp moves no sigma_cc by more than 0.1 % (measured 0.043 %)."""
+    """Plan A-12 (1): removing the clamp moves no sigma_cc by more than 0.1 %.
+
+    Measured on the full grid, every node: worst 4.294e-4 (0.0429 %), 4He + C at 1000 MeV/u.
+    """
     assert _clamp_effect(tmp_path, monkeypatch)[1] <= 1.0e-3
 
 
 @lv
 @pytest.mark.xfail(
     strict=True,
-    reason="MEASURED 0.0057 > 0.002 (worst: 16O + Ca, 824 MeV/u); plan A-12 (1) share bound "
+    reason="MEASURED 0.005727 > 0.002 (full grid, every node; worst: 16O + Ca, 1000 MeV/u); "
+    "plan A-12 (1) share bound "
     "not met as worded: reported to the orchestrator, bound NOT weakened here",
 )
 def test_lv_eq15_clamp_bound_dz_shares(  # pragma: no cover

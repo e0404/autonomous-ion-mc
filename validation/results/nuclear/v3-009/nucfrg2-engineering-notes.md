@@ -12,8 +12,9 @@ the next `src/ionmc` commit. Not a clinical claim.
   where Delta S = 0. Without the clamp E_S would reach about -2.7 GeV (12C + C) and near-central collisions would be
   booked as Delta A < 0.5 (model-only scratchpad probe of the A-12 planner, no data). The clamp is inactive for every H
   target and for 16O + C; its effect on the shipped tables is measured by the A-12 regression tests (plan A-12 clarification 2): sigma_cc
-  moves by at most 0.043 % (bound 0.1 % holds); a Delta Z share moves by up to 0.0057, which MISSES the 0.002 that
-  A-12 (1) had stated (worst node 16O + Ca, 824 MeV/u; recorded, test kept as strict xfail).
+  moves by at most 0.0429 % (4He + C, 1000 MeV/u; bound 0.1 % holds); a Delta Z share moves by up to 0.005727
+  (16O + Ca, 1000 MeV/u), which MISSES the 0.002 that A-12 (1) had stated (every grid node evaluated; recorded,
+  test kept as strict xfail; A-12 clarification 4).
 - ENG note (same date; unconfirmed by the audit, documented): eq. (19) C_t is set to 0 in the central region with
   r_P > r_T (`ion_partition.py`, line 265 at c53e1fff), where the paper's square root has a negative argument and C_t
   is undefined; no cited alternative exists (the geometric reading C_t = 2 r_T is uncited and is not adopted).
