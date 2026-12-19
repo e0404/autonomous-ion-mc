@@ -1529,3 +1529,8 @@ S12 C@928) all lie outside the calibration domains of the corrected groups (113-
 are UNVALIDATED by construction unless a bounded search finds an independent in-domain `evaluation` source before any
 K value; branch-specific power control; decisions graded once. Enabling K, B1-R and the campaign-3 fresh cases belong
 to a later A-13 (review corrections REVIEW-d2511445, REVIEW-16a6be59). Not a clinical claim.
+
+A-12 clarification 1 (2026-12-19): attribution correction, EXFOR O1044 is Golovchenko et al. 2002 (PRC 66 014609), not
+Toshito 2007 (PRC 75 054606); the calibration-outcome line above ("Toshito 2007, EXFOR O1044") reads as "Toshito 2007
+Table III and EXFOR O1044 (Golovchenko 2002)". In-domain evaluation node N4 from Golovchenko 1999 (NIM B 159 233,
+water, ~168 MeV/u, same-technique label) decides K2; K1 stays UNVALIDATED. Not a clinical claim.
