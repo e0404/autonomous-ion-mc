@@ -42,7 +42,8 @@ def _res(energy: float, arm: str, unint: Any, exptau: Any, total: Any, r80: floa
     return {"energy_mev": energy, "arm": arm, "n": 100 * u.shape[0], "n_batches": u.shape[0],
             "pitch_mm": 2.0, "n_planes": u.shape[1], "r80_mm": r80, "unint": u,
             "exptau": np.asarray(exptau, dtype=float), "total": np.asarray(total, dtype=float),
-            "tau_sum": np.zeros_like(u), "sp_track_above_250_mm": 1.0, **kw}  # fmt: skip
+            "tau_sum": np.zeros_like(u), "sp_track_above_250_mm": 1.0, "valid": True,
+            "counters": dict.fromkeys(B.D5A_COUNTERS, 0), "sp_interactions": 0, **kw}  # fmt: skip
 
 
 def _flat(n_planes: int, value: float, jitter: float, nb: int = 10) -> np.ndarray:
@@ -80,25 +81,48 @@ def test_d5a_check_pass_fail_and_depths() -> None:
         B.d5a_check(tau, _res(100.0, "nuclear", e[:5], e[:5], tot[:5]))
 
 
-def test_d5a_check_300_guard_rows() -> None:
-    npl = 100
+def _guard_pair(npl: int = 100, z250: float = 100.0) -> tuple[dict[str, Any], dict[str, Any]]:
+    """A synthetic 300 MeV pair: planes (2 mm) below 0.90 z250 = 90 mm carry tau = 0."""
     tot = np.zeros((10, npl))
     tot[:, 1:] = 100.0
-    e = tot * 0.95
-    tau = _res(300.0, "tau", e, np.where(tot > 0, tot, 0.0) * 0 + np.where(tot > 0, e, 0.0), tot)
-    tau["exptau"] = tot.copy()  # tau = 0 at the first crossed plane: exptau == total
-    tau["exptau"][:, 20:] *= 0.95
-    nuc = _res(300.0, "nuclear", tau["exptau"].copy(), tau["exptau"], tot)
-    nuc["unint"][:, 1] = tot[:, 1]
+    ex = tot.copy()
+    ex[:, 50:] *= 0.95  # tau > 0 only from plane 50 (100 mm) on
+    kw = {"z250_mm": z250, "sp_track_above_250_mm": z250 * 1000.0}  # N = 1000: z250 per history
+    tau = _res(300.0, "tau", tot, ex, tot, **kw)
+    tau["unint"] = tot.copy()
+    nuc = _res(300.0, "nuclear", ex, ex, tot, event_energy_max_mev=249.0,
+               event_energies_checked=7, **kw)  # fmt: skip
+    nuc["unint"][:, :48] = tot[:, :48]
+    nuc["exptau"] = tot.copy()
+    nuc["sp_interactions"] = 7
+    return tau, nuc
+
+
+def test_d5a_check_300_guard_whole_segment() -> None:
+    tau, nuc = _guard_pair()
     chk = B.d5a_check(tau, nuc)
-    assert chk["guard"]["first_crossed_plane"] == 1 and chk["guard_pass"] and chk["pass"]
-    nuc0 = dict(nuc, sp_track_above_250_mm=0.0)  # no track above 250 MeV: guard row fails
-    assert not B.d5a_check(tau, nuc0)["guard_pass"]
-    tau_bad = dict(tau, tau_sum=np.ones((10, npl)))  # tau accumulated above 250 MeV
-    assert not B.d5a_check(tau_bad, nuc)["guard_pass"]
-    low = B.d5a_check(
-        _res(200.0, "tau", e, tau["exptau"], tot), _res(200.0, "nuclear", e, tau["exptau"], tot)
+    g = chk["guard"]
+    assert (
+        g["z250_mm"] == 100.0
+        and g["planes_checked"] == 45
+        and g["plane_margin_of_z250"] == 0.90
+        and g["events_checked"] == 7
     )
+    assert g["event_energy_max_mev"] == 249.0
+    assert chk["guard_pass"], g
+    bad = dict(nuc, event_energy_max_mev=251.0)  # an interaction above 250 MeV
+    assert not B.d5a_check(tau, bad)["guard_pass"]
+    bad = dict(nuc, event_energies_checked=6)  # event records do not match sp_interactions
+    assert not B.d5a_check(tau, bad)["guard_pass"]
+    bad = dict(tau, tau_sum=np.where(np.arange(100) == 30, 1.0, 0.0) * np.ones((10, 100)))
+    assert not B.d5a_check(bad, nuc)["guard_pass"]  # tau accumulated deep inside the guard
+    nuc_i = dict(nuc, unint=np.asarray(nuc["unint"]) - np.where(np.arange(100) == 30, 1.0, 0.0))
+    assert not B.d5a_check(tau, nuc_i)["guard_pass"]  # an interaction on a guarded plane
+    for r in (dict(tau, sp_track_above_250_mm=1.5e5), dict(tau, sp_track_above_250_mm=0.0)):
+        assert not B.d5a_check(r, nuc)["guard_pass"]  # track length outside [0.9, 1.1] z250
+    assert not B.d5a_check(dict(tau, z250_mm=None), nuc)["guard_pass"]  # fail closed
+    ex, tt = tau["exptau"], tau["total"]
+    low = B.d5a_check(_res(200.0, "tau", ex, ex, tt), _res(200.0, "nuclear", ex, ex, tt))
     assert "guard" not in low  # the guard rows apply only above 250 MeV
 
 
@@ -106,19 +130,52 @@ def test_d5a_all_with_a_fake_runner_and_seeds() -> None:
     seen: list[tuple[float, int, str]] = []
     npl = 60
     e = _flat(npl, 0.9, 0.2)
-    e[:, 0] = 100.0  # tau = 0 on the first crossed plane (the 300 MeV guard row)
     tot = np.full((10, npl), 100.0)
 
     def fake(en: float, n: int, sd: int, arm: str, nb: int) -> dict[str, Any]:
         seen.append((en, sd, arm))
         return _res(en, arm, e, e, tot, sp_track_above_250_mm=1.0)
 
-    out = B.d5a_all(1000, (100.0, 200.0, 300.0), 3.0, 10, runner=fake)
-    assert out["status"] == "PASS"
-    assert [(s[0], s[1]) for s in seen[::2]] == [(100.0, 30092500), (200.0, 30092501),
-                                                 (300.0, 30092502)]  # fmt: skip
-    assert all(seen[i][1] == seen[i + 1][1] for i in (0, 2, 4))  # both arms share the seed
+    def fake300(en: float, n: int, sd: int, arm: str, nb: int) -> dict[str, Any]:
+        t, u = _guard_pair()
+        return t if arm == "tau" else u
+
+    out = B.d5a_all(1000, (300.0,), 3.0, 10, runner=fake300)
+    assert out["status"] == "PASS" and seen == []
+    out = B.d5a_all(1000, (100.0, 200.0), 3.0, 10, runner=fake)
+    assert out["status"] == "PASS" and out["invalid_reasons"] == []
+    assert [(s[0], s[1]) for s in seen[:4:2]] == [(100.0, 30092500), (200.0, 30092501)]
+    assert all(seen[i][1] == seen[i + 1][1] for i in (0, 2))  # both arms share the seed
     assert [s[2] for s in seen[:2]] == ["tau", "nuclear"]
+
+
+def test_d5a_all_requires_valid_arms_and_zero_counters() -> None:
+    npl = 60
+    e = _flat(npl, 0.9, 0.2)
+    tot = np.full((10, npl), 100.0)
+
+    def make(**over: Any) -> Any:
+        def run(en: float, n: int, sd: int, arm: str, nb: int) -> dict[str, Any]:
+            extra = over if arm == "nuclear" else {}
+            return _res(en, arm, e, e, tot, **extra)
+
+        return run
+
+    assert B.d5a_all(1000, (100.0,), 3.0, 10, runner=make())["status"] == "PASS"
+    out = B.d5a_all(1000, (100.0,), 3.0, 10, runner=make(valid=False))
+    assert out["status"] == "FAIL" and "invalid" in out["invalid_reasons"][0]
+    for c in B.D5A_COUNTERS:
+        cnt = dict.fromkeys(B.D5A_COUNTERS, 0) | {c: 2}
+        out = B.d5a_all(1000, (100.0,), 3.0, 10, runner=make(counters=cnt))
+        assert out["status"] == "FAIL" and c in out["invalid_reasons"][0]
+    no_valid = make()
+
+    def run2(en: float, n: int, sd: int, arm: str, nb: int) -> dict[str, Any]:
+        r: dict[str, Any] = dict(no_valid(en, n, sd, arm, nb))
+        r.pop("valid")  # fail closed when the flag is absent
+        return r
+
+    assert B.d5a_all(1000, (100.0,), 3.0, 10, runner=run2)["status"] == "FAIL"
 
 
 def _have_data() -> bool:

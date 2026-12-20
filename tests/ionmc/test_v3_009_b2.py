@@ -478,6 +478,7 @@ def test_triggers_status_rules() -> None:
         B.run_triggers({k: v for k, v in recs.items() if k != "d3a"})
     assert res["summary"] == "incomplete: D5 pending"
     recs["d5"] = dict(base, outcomes={"H5": per("NOT_FIRED")})
+    recs["d5a"] = dict(base, status="PASS")
     assert B.run_triggers(recs)["summary"] == (
         "no trigger fired among the evaluable hypotheses; H1, H2 undetermined"
     )
@@ -1380,6 +1381,14 @@ def _trigger_recs(d5_sha: str, d5_tree: str) -> dict[str, Any]:
             "d5a": dict(base, code_sha=d5_sha, src_ionmc_tree=d5_tree, status="PASS")}  # fmt: skip
 
 
+def test_triggers_invalid_message_on_stderr(capsys: pytest.CaptureFixture[str]) -> None:
+    inv = _trigger_recs("688fb804" + "b" * 32, "T3")
+    inv["d5"] = dict(inv["d5"], status="INVALID")
+    with pytest.raises(SystemExit):
+        B.run_triggers(inv, CHAIN)
+    assert B.D5_INVALID_REFUSAL in capsys.readouterr().err
+
+
 def test_triggers_consume_d5_through_the_chain() -> None:
     recs = _trigger_recs("688fb804" + "b" * 32, "T3")
     res = B.run_triggers(recs, CHAIN)
@@ -1402,24 +1411,19 @@ def test_triggers_consume_d5_through_the_chain() -> None:
     bad["d5a"] = dict(bad["d5a"], status="FAIL")
     with pytest.raises(SystemExit, match="d5a"):
         B.run_triggers(bad, CHAIN)
-    inv = _trigger_recs("688fb804" + "b" * 32, "T3")  # D5 INVALID is ACCEPTED: H5 NOT_EVALUABLE
-    inv["d5"] = dict(
-        inv["d5"],
-        status="INVALID",
-        outcomes={
-            "H5": {
-                p: {"outcome": "NOT_EVALUABLE", "reason": B.INVALID_REASON}
-                for p in ("He", "C", "O")
-            }
-        },
-    )
-    res = B.run_triggers(inv, CHAIN)
-    assert res["hypothesis_status"]["H5"] == "UNDETERMINED"
-    assert res["per_hypothesis_projectile"]["H5"] == {p: "NOT_EVALUABLE" for p in ("He", "C", "O")}
-    assert res["H5_detail"]["He"]["reason"] == B.INVALID_REASON
-    inv["d5"] = dict(inv["d5"], table_id="other")  # provenance gates still refuse
-    with pytest.raises(SystemExit, match="table_id"):
+    inv = _trigger_recs("688fb804" + "b" * 32, "T3")  # D5 INVALID is a DEFECT STOP: refused
+    inv["d5"] = dict(inv["d5"], status="INVALID")
+    with pytest.raises(SystemExit) as exc:
         B.run_triggers(inv, CHAIN)
+    assert exc.value.code == 2
+    assert B.D5_INVALID_REFUSAL == (
+        "DEFECT STOP: D5 INVALID (observable (A) disagreement); an amendment is required "
+        "before H5 can be recorded"
+    )
+    nod5a = _trigger_recs("688fb804" + "b" * 32, "T3")  # d5 without a PASS d5a: refused
+    del nod5a["d5a"]
+    with pytest.raises(SystemExit, match="d5a"):
+        B.run_triggers(nod5a, CHAIN)
     bad = _trigger_recs("688fb804" + "b" * 32, "T3")
     bad["d5"] = dict(bad["d5"], status="DEFECT_STOP")
     with pytest.raises(SystemExit, match="DEFECT"):

@@ -1162,8 +1162,13 @@ def run_triggers(records: Mapping[str, Mapping[str, Any]],
     records) is unchanged."""
     later = {k: v for k, v in records.items() if k in ("d5", "d5a")}
     records = {k: v for k, v in records.items() if k not in later}
+    if "d5" in later and "d5a" not in later:
+        raise SystemExit("refused: d5.json is consumed only with a PASS d5a.json (missing)")
     if "d5a" in later and later["d5a"].get("status") != "PASS":
         raise SystemExit("refused: d5a.json is not PASS (D5a failure is a DEFECT STOP)")
+    if "d5" in later and later["d5"].get("status") == "INVALID":
+        print(D5_INVALID_REFUSAL, file=sys.stderr)  # A-11 (6): D5 INVALID is a DEFECT STOP
+        raise SystemExit(2)
     keys = ("code_sha", "table_id", "rule_text_sha256")
     for k in keys:
         vals = {json.dumps(r.get(k)) for r in records.values()}
@@ -1848,12 +1853,18 @@ D5A_K, D5A_K_SMOKE = 3.0, 4.0
 D5A_N = 20_000
 D5A_DEPTH_MM, D5_PITCH_MM = 600, 2.0
 D5A_E_PER_U = 250.0  # the 12C carrier beam of D5a (its single event is forced at the entrance)
+D5A_COUNTERS = ("nuclear_conservation", "majorant_violation", "nuclear_rejection_limit")
+D5A_Z250_MARGIN = 0.90  # guard planes: depth < 0.90 z250 (range straggling sigma ~ 1 % of the path
+# plus multiple-scattering path lengthening make 0.95 too tight for 60 000 histories; 0.90 z250
+# is ~ 13.6 mm, ~ 9 sigma at 300 MeV)
 D5A_BIRTH_MM = 2.0  # the forced proton must be born within the first 2 mm
 D5_GUARD_MEV = 250.0
 D5B_ROWS = {"he": (1, "He", 220.0), "c": (2, "C", 400.0), "o": (3, "O", 400.0)}
 D5B_ARMS = {"tau": "secondary_proton_tau", "nuclear": "secondary_proton_nuclear"}
 D5B_N, D5B_BATCHES, D5_K = 500, 10, 3.0
 INVALID_REASON = "D5 INVALID (implementation finding; DEFECT STOP handled by amendment)"
+D5_INVALID_REFUSAL = ("DEFECT STOP: D5 INVALID (observable (A) disagreement); an amendment is "
+                      "required before H5 can be recorded")  # fmt: skip
 D5B_BUDGET_S = 3600.0  # (4) host time: exceeding 1 h cumulative stops further D5b jobs
 D5B_ORDER = [(c, a) for c in ("he", "c", "o") for a in ("tau", "nuclear")]
 D5_RULE_MARKERS = ("(4) **D5 host protocol (F2).**", "(5) **Records and scripts.**",
@@ -1956,6 +1967,13 @@ def d5a_run(energy_mev: float, n: int, seed_value: int, arm: str, n_batches: int
     real_outcome = ref.ion_event_outcome
     calls: list[tuple[int, int]] = []  # (history, generation) of the forced events
     born_z: list[float] = []
+    real_event = ref._Reference._event
+    ev_t1: list[tuple[int, float]] = []  # (generation, pre-event energy) of every 0041 event
+
+    def event(self: Any, h: int, batch: int, gid: int, nc: int, rows: Any, u_target: float,
+              t1: float, *a: Any, **k: Any) -> Any:  # fmt: skip
+        ev_t1.append((int(self.generation), float(t1)))
+        return real_event(self, h, batch, gid, nc, rows, u_target, t1, *a, **k)
 
     def nuc_u(self: Any, h: int, gid: int, block: int) -> list[float]:
         if gid == 0 and block == 0:
@@ -1987,7 +2005,8 @@ def d5a_run(energy_mev: float, n: int, seed_value: int, arm: str, n_batches: int
                               TABLE_ID))  # fmt: skip
     with um.patch.object(ref._Reference, "_nuc_u", nuc_u), \
             um.patch.object(IE, "sample_ion_event", sample), \
-            um.patch.object(ref, "ion_event_outcome", outcome):  # fmt: skip
+            um.patch.object(ref, "ion_event_outcome", outcome), \
+            um.patch.object(ref._Reference, "_event", event):  # fmt: skip
         t0 = time.perf_counter()
         part = run_range(eff, 0, n)
         wall = time.perf_counter() - t0
@@ -2006,8 +2025,18 @@ def d5a_run(energy_mev: float, n: int, seed_value: int, arm: str, n_batches: int
     z = O.centres(a["idd__energy"].shape[-1], 1.0)
     curve = O.idd(a["idd__energy"])
     r80, r20, _ = O.r80_r20(z, curve)
+    assert eff.ion_nuclear is not None
+    tab = eff.ion_nuclear.tables[0]  # the run's own PROTON transport tables (water = material 0)
+    z250 = (float(tab.range_g_cm2(0, float(energy_mev))) - float(tab.range_g_cm2(0, D5_GUARD_MEV))
+            ) / float(tab.nominal_density_g_cm3[0]) * 10.0  # fmt: skip
+    cnt = ((D._accounting(res) or {}).get("cons5") or {}).get("counts") or {}
     return {
-        "energy_mev": float(energy_mev), "arm": arm, "control": D5B_ARMS[arm], "n": n,
+        "energy_mev": float(energy_mev), "arm": arm,
+        "counters": {k: int(cnt.get(k, 0)) for k in D5A_COUNTERS},
+        "event_energies_checked": len(ev_t1),
+        "event_energy_max_mev": max((t for _, t in ev_t1), default=None),
+        "event_generations": sorted({g for g, _ in ev_t1}),
+        "z250_mm": z250 if energy_mev > D5_GUARD_MEV else None, "control": D5B_ARMS[arm], "n": n,
         "n_batches": n_batches, "seed": seed_value, "wall_s": wall, "hist_per_s": n / wall,
         "unint": np.asarray(meta["sp_cross_unint"], dtype=np.float64),
         "exptau": np.asarray(meta["sp_cross_exptau"], dtype=np.float64),
@@ -2026,6 +2055,58 @@ def d5a_plane(r80_mm: float, frac: float, pitch_mm: float, n_planes: int) -> int
     """Plane of depth ``frac * r80`` ROUNDED DOWN to the bin (D5 plane k lies at depth k * pitch;
     clarification 3 (7))."""
     return int(min(max(math.floor(frac * r80_mm / pitch_mm), 0), n_planes - 1))
+
+
+def _d5a_guard(tau_res: Mapping[str, Any], nuc_res: Mapping[str, Any]) -> dict[str, Any]:
+    """The 250 MeV guard over the WHOLE guarded segment (clarification 3 (7), reviewed reading).
+    z250 = R_csda(E0) - R_csda(250 MeV) from the run's own proton tables.  Both arms: tau_sum == 0
+    and (unint == total, exptau == total) on every plane with depth < ``D5A_Z250_MARGIN`` z250
+    (0.90: range straggling ~ 1 % of the path plus multiple-scattering path lengthening make 0.95
+    too tight for 60 000 histories; 0.90 z250 ~ 13.6 mm ~ 9 sigma at 300 MeV), and the track
+    above 250 MeV per history within [0.9, 1.1] z250.  Nuclear arm: every proton interaction event
+    (spied at ``_Reference._event``, which only the 0041 proton model reaches) has a pre-event
+    energy <= 250 MeV, and their number equals ``sp_interactions``.  Fail-closed when z250 or the
+    event energies are absent."""
+    z250 = tau_res.get("z250_mm")
+    g: dict[str, Any] = {"z250_mm": z250, "pass": False}
+    if z250 is None or nuc_res.get("z250_mm") is None:
+        g["reason"] = "z250 unavailable"
+        return g
+    pitch = float(tau_res["pitch_mm"])
+    npl = int(tau_res["n_planes"])
+    sel = np.array([k * pitch < D5A_Z250_MARGIN * float(z250) for k in range(npl)])
+    g["plane_margin_of_z250"] = D5A_Z250_MARGIN
+    g["planes_checked"] = int(sel.sum())
+    tot_t, tot_n = np.asarray(tau_res["total"]), np.asarray(nuc_res["total"])
+    g["crossings_checked"] = float(tot_t[:, sel].sum() + tot_n[:, sel].sum())
+    g["tau_arm_tau_sum_max"] = float(np.asarray(tau_res["tau_sum"])[:, sel].max())
+    g["nuclear_arm_tau_sum_max"] = float(np.asarray(nuc_res["tau_sum"])[:, sel].max())
+    g["tau_arm_exptau_equals_total"] = bool(
+        np.array_equal(np.asarray(tau_res["exptau"])[:, sel], tot_t[:, sel])
+        and np.array_equal(np.asarray(tau_res["unint"])[:, sel], tot_t[:, sel])
+    )  # fmt: skip
+    g["nuclear_arm_unint_equals_total"] = bool(
+        np.array_equal(np.asarray(nuc_res["unint"])[:, sel], tot_n[:, sel])
+        and np.array_equal(np.asarray(nuc_res["exptau"])[:, sel], tot_n[:, sel])
+    )  # fmt: skip
+    for arm, r in (("tau", tau_res), ("nuclear", nuc_res)):
+        g[f"track_above_250_per_history_{arm}_mm"] = float(r["sp_track_above_250_mm"]) / float(r["n"])
+    g["track_ratio_to_z250"] = {
+        a: g[f"track_above_250_per_history_{a}_mm"] / float(z250) for a in ("tau", "nuclear")
+    }  # fmt: skip
+    ev_max = nuc_res.get("event_energy_max_mev")
+    g["events_checked"] = int(nuc_res.get("event_energies_checked", -1))
+    g["event_energy_max_mev"] = ev_max
+    g["events_equal_sp_interactions"] = g["events_checked"] == int(nuc_res["sp_interactions"])
+    g["pass"] = bool(
+        g["planes_checked"] > 0 and g["crossings_checked"] > 0
+        and g["tau_arm_tau_sum_max"] == 0.0 and g["nuclear_arm_tau_sum_max"] == 0.0
+        and g["tau_arm_exptau_equals_total"] and g["nuclear_arm_unint_equals_total"]
+        and all(0.9 <= v <= 1.1 for v in g["track_ratio_to_z250"].values())
+        and g["events_equal_sp_interactions"]
+        and (ev_max is None or float(ev_max) <= D5_GUARD_MEV + 1.0e-9)
+    )  # fmt: skip
+    return g
 
 
 def d5a_check(tau_res: Mapping[str, Any], nuc_res: Mapping[str, Any],
@@ -2062,24 +2143,8 @@ def d5a_check(tau_res: Mapping[str, Any], nuc_res: Mapping[str, Any],
                            "points_pass": all(p["pass"] for p in pts)}  # fmt: skip
     guard = True
     if float(tau_res["energy_mev"]) > D5_GUARD_MEV:
-        tot = np.asarray(tau_res["total"]).sum(axis=0)
-        first = int(np.flatnonzero(tot > 0)[0]) if (tot > 0).any() else -1
-        g = {"first_crossed_plane": first,
-             "track_above_250_tau_mm": float(tau_res["sp_track_above_250_mm"]),
-             "track_above_250_nuclear_mm": float(nuc_res["sp_track_above_250_mm"])}  # fmt: skip
-        guard = first >= 0 and g["track_above_250_tau_mm"] > 0 and \
-            g["track_above_250_nuclear_mm"] > 0  # fmt: skip
-        if first >= 0:
-            g["tau_arm_exptau_equals_total"] = bool(
-                np.array_equal(np.asarray(tau_res["exptau"])[:, first],
-                               np.asarray(tau_res["total"])[:, first]))  # fmt: skip
-            g["tau_arm_tau_sum_first_plane"] = float(np.asarray(tau_res["tau_sum"])[:, first].sum())
-            g["nuclear_arm_unint_equals_total"] = bool(
-                np.array_equal(np.asarray(nuc_res["unint"])[:, first],
-                               np.asarray(nuc_res["total"])[:, first]))  # fmt: skip
-            guard = bool(guard and g["tau_arm_exptau_equals_total"]
-                         and g["tau_arm_tau_sum_first_plane"] == 0.0
-                         and g["nuclear_arm_unint_equals_total"])  # fmt: skip
+        g = _d5a_guard(tau_res, nuc_res)
+        guard = bool(g["pass"])
         out["guard"] = g
     out["guard_pass"] = bool(guard)
     out["pass"] = bool(out["points_pass"] and guard)
@@ -2100,7 +2165,16 @@ def d5a_all(n: int = D5A_N, energies: Sequence[float] = D5A_ENERGIES, k: float =
         chk = d5a_check(tau, nuc, k=k)
         per.append({"energy_mev": float(e), "j": j, "seed": sd, "check": chk,
                     "arms": {"tau": tau, "nuclear": nuc}})  # fmt: skip
-    return {"energies": per, "status": "PASS" if all(p["check"]["pass"] for p in per) else "FAIL"}
+    bad: list[str] = []
+    for p in per:
+        for a, r in p["arms"].items():
+            if r.get("valid") is not True:
+                bad.append(f"{p['energy_mev']:g} MeV {a}: transport result invalid")
+            for c in D5A_COUNTERS:
+                if int((r.get("counters") or {}).get(c, 0)) != 0:
+                    bad.append(f"{p['energy_mev']:g} MeV {a}: counter {c} = {r['counters'][c]}")
+    ok = all(p["check"]["pass"] for p in per) and not bad
+    return {"energies": per, "status": "PASS" if ok else "FAIL", "invalid_reasons": bad}
 
 
 def cmd_d5a(out: Path, ledger_dir: Path, n: int, energies: Sequence[float], k: float) -> int:
@@ -2122,6 +2196,7 @@ def cmd_d5a(out: Path, ledger_dir: Path, n: int, energies: Sequence[float], k: f
         "hist_per_s": {str(p["energy_mev"]): {a: p["arms"][a]["hist_per_s"]
                                               for a in ("tau", "nuclear")}
                        for p in body["energies"]},
+        "invalid_reasons": body["invalid_reasons"],
         "status": body["status"]} | {"d5a": body["energies"]}  # fmt: skip
     write_json(out, rec)
     if (ledger_dir / LEDGER_NAME).is_file() and body["status"] == "PASS" and n == D5A_N \
