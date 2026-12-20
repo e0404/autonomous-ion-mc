@@ -1198,6 +1198,241 @@ def test_a12_is_a_recognised_subcommand() -> None:
     assert B.build_parser().parse_args(["a12"]).cmd == "a12"
 
 
+A12R_PLAN = A12_PLAN.replace(
+    "trailer\n",
+    "(2) H3-16O: NO admissible correction. Replication paragraph.\n"
+    "(5) A-12 (2) replication nodes (information). Addendum paragraph.\ntrailer\n")  # fmt: skip
+
+
+def _a12r_docs(
+    x12c: float = 898.0, x12h: float = 284.0, x13: float = 233.3, e12: float = 920.0
+) -> dict[str, Any]:
+    return {
+        "S10": {"tables": {"Table I": {
+            "rows": [
+                {"element": "He", "sigma_mb": 100.0, "stat_mb": 1.0, "sys_mb": 1.0},
+                {"element": "N", "sigma_mb": 117.0, "stat_mb": 6.0, "sys_mb": 4.0},
+                {"element": "C", "sigma_mb": 136.0, "stat_mb": 6.0, "sys_mb": 4.0}],
+            "verbatim": {
+                "effective_energy_sentence": "estimated by MC simulation to be equal to "
+                                             "393 MeV/nucleon at the center of the target",
+                "beam_and_target_sentence": "16O beam at 400 MeV/nucleon on a C target",
+                "acceptance_sentence": "fragments within theta <= 5.7 deg"}}}},
+        "S12": {"tables": {"Table 1": {"rows": [
+            {"isotope": "12C", "E_per_A_MeV": 928, "sigma_cc_C_mb": 764, "sigma_cc_C_err_mb": 5,
+             "sigma_cc_H_mb": 217, "sigma_cc_H_err_mb": 4},
+            {"isotope": "16O", "E_per_A_MeV": e12, "sigma_cc_C_mb": x12c,
+             "sigma_cc_C_err_mb": 7, "sigma_cc_H_mb": x12h, "sigma_cc_H_err_mb": 7}]}}},
+        "S13": {"tables": {"Table 1": {"rows": [
+            {"beam": "12C", "E_MeV_per_nucleon": 362, "sigma_mb": 176.4, "sigma_err_code": "A"},
+            {"beam": "16O", "E_MeV_per_nucleon": 387, "sigma_mb": x13,
+             "sigma_err_code": "A"}]}}},
+    }  # fmt: skip
+
+
+def _a12r_patch(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, tb: Any, docs: dict[str, Any] | None = None
+) -> Path:
+    data = tmp_path / "data"
+    data.mkdir(exist_ok=True)
+    shas = {}
+    for sid, doc in (docs or _a12r_docs()).items():
+        raw = json.dumps(doc).encode()
+        (data / f"{sid}.json").write_bytes(raw)
+        shas[sid] = B.sha256_bytes(raw)
+    plan = tmp_path / "plan.md"
+    plan.write_text(A12R_PLAN, encoding="utf-8")
+    monkeypatch.setattr(B, "A12R_RECORD_SHA256", shas)
+    monkeypatch.setattr(B, "TABLE_ID", "synthetic-b2")
+    monkeypatch.setattr(B, "A12_DEFAULT_PREFIX", "synthetic")
+    monkeypatch.setattr(B, "require_clean_tree", lambda: None)
+    monkeypatch.setattr(B, "load_table", lambda _i: tb)
+    monkeypatch.setattr(B, "code_identity", lambda: {"code_sha": "c" * 40, "src_ionmc_tree": "t"})
+    return plan
+
+
+def _a12r_nodes(tb: Any, docs: dict[str, Any] | None = None) -> dict[str, Any]:
+    res = B.run_a12_replication(tb, docs or _a12r_docs())
+    return {n["node"]: n for n in res["nodes"]}
+
+
+def test_a12r_nodes_and_models() -> None:
+    tb = make_table()
+    nodes = _a12r_nodes(tb)
+    assert list(nodes) == ["R3-S10-Z7", "R3-S10-Z6", "R4-S12-C", "R4-S12-H", "R4-S13-H"]
+    for zf in (7, 6):
+        n = nodes[f"R3-S10-Z{zf}"]
+        assert n["m"] == B.sigma_zf(tb, "O", "C", 393.0, zf)
+        assert n["a"] == 0.50 and n["allowance_kind"] == "thin" and n["target"] == "C"
+    assert nodes["R3-S10-Z7"]["u_rel"] == pytest.approx(math.hypot(6, 4) / 117)
+    assert nodes["R3-S10-Z6"]["u_rel"] == pytest.approx(math.hypot(6, 4) / 136)
+    for key, tg, e, u, x in (("R4-S12-C", "C", 920.0, 7 / 898, 898.0),
+                             ("R4-S12-H", "H", 920.0, 7 / 284, 284.0),
+                             ("R4-S13-H", "H", 387.0, 0.025, 233.3)):  # fmt: skip
+        n = nodes[key]
+        assert n["m"] == list(B.d4_model(tb, "O", tg, e, None)["sigma_cc_interval_mb"])
+        assert n["a"] == 0.06 and n["u_rel"] == pytest.approx(u) and n["x_mb"] == x
+        assert n["energy_mev_u"] == e and n["evaluable"] is True
+    assert nodes["R4-S12-C"]["same_experiment_as"] == "R4-S12-H"
+    assert nodes["R4-S12-H"]["same_experiment_as"] == "R4-S12-C"
+
+
+def test_a12r_s10_label_not_acceptance_matched() -> None:
+    nodes = _a12r_nodes(make_table())
+    for k in ("R3-S10-Z7", "R3-S10-Z6"):
+        n = nodes[k]
+        assert n["acceptance_matched"] is False and n["evaluable"] is False
+        assert n["labels"] == ["not acceptance-matched", "information only"]
+        assert n["reason"] == B.A12R_S10_REASON and n["reason"].startswith("not acceptance-matched")
+        assert n["energy_mev_u"] == 393.0 and n["energy_extraction_mev_u"] == 400.0
+        assert n["acceptance_quote"] == "fragments within theta <= 5.7 deg"
+        for f in ("m", "x_mb", "u_rel", "a", "d", "threshold"):  # information is still computed
+            assert isinstance(n[f], float)
+        assert isinstance(n["deviates"], bool)
+
+
+def test_a12r_interval_and_point_deviation() -> None:
+    tb = make_table()
+    lo, hi = B.d4_model(tb, "O", "C", 920.0, None)["sigma_cc_interval_mb"]
+    n = _a12r_nodes(tb, _a12r_docs(x12c=0.5 * (lo + hi)))["R4-S12-C"]
+    assert n["d"] == 0.0 and n["deviates"] is False
+    zf6 = B.sigma_zf(tb, "O", "C", 393.0, 6)
+    docs = _a12r_docs()
+    docs["S10"]["tables"]["Table I"]["rows"][2]["sigma_mb"] = zf6
+    assert _a12r_nodes(tb, docs)["R3-S10-Z6"]["d"] == 0.0
+    docs["S10"]["tables"]["Table I"]["rows"][2]["sigma_mb"] = zf6 / 2.0  # model is 2x the data
+    n = _a12r_nodes(tb, docs)["R3-S10-Z6"]
+    assert n["d"] == pytest.approx(1.0) and n["deviates"] is True
+
+
+def test_a12r_replication_outcomes_rule() -> None:
+    tb = make_table()
+    mid = {
+        k: 0.5 * sum(B.d4_model(tb, "O", t, e, None)["sigma_cc_interval_mb"])
+        for k, t, e in (("c", "C", 920.0), ("h", "H", 920.0), ("s", "H", 387.0))
+    }
+    for nbad, want in ((0, "NOT_FIRED"), (1, "NOT_FIRED"), (2, "FIRED")):
+        x = {k: v * (3.0 if i < nbad else 1.0) for i, (k, v) in enumerate(mid.items())}
+        res = B.run_a12_replication(tb, _a12r_docs(x["c"], x["h"], x["s"]))
+        assert "outcomes" not in res and "decisions" not in res
+        h4 = res["replication_outcomes"]["H4"]["O"]
+        assert h4["outcome"] == want and h4["n_evaluable"] == 3 and h4["n_deviating"] == nbad
+        assert h4["label"] == "replication"
+        h3 = res["replication_outcomes"]["H3"]["O"]  # D1: the S10 nodes are not evaluable
+        assert h3["outcome"] == "NOT_EVALUABLE" and h3["n_evaluable"] == 0
+
+
+def test_a12r_out_of_grid_is_not_evaluable() -> None:
+    nodes = _a12r_nodes(make_table(), _a12r_docs(e12=1200.0))
+    for k in ("R4-S12-C", "R4-S12-H"):
+        n = nodes[k]
+        assert n["evaluable"] is False and n["reason"] == B.A12R_GRID_REASON
+        assert n["m"] is None and n["d"] is None and n["deviates"] is None
+    assert nodes["R4-S13-H"]["evaluable"] is True
+
+
+def test_a12r_refusals(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    tb = make_table()
+    plan = _a12r_patch(monkeypatch, tmp_path, tb)
+    data = tmp_path / "data"
+    outs = [tmp_path / f"o{i}" for i in range(8)]
+    monkeypatch.setattr(B, "TABLE_ID", "other-default")  # 2: wrong default id
+    with pytest.raises(SystemExit, match="default table id"):
+        B.cmd_a12_replication(outs[0], data, plan)
+    monkeypatch.setattr(B, "TABLE_ID", "synthetic-b2")
+    good = dict(B.A12R_RECORD_SHA256)
+    monkeypatch.setattr(B, "A12R_RECORD_SHA256", good | {"S10": "0" * 64})  # 3: wrong sha
+    with pytest.raises(SystemExit, match="S10.json sha256"):
+        B.cmd_a12_replication(outs[1], data, plan)
+    (data / "S13.json").rename(data / "S13.bak")
+    monkeypatch.setattr(B, "A12R_RECORD_SHA256", good)
+    with pytest.raises(SystemExit, match="S13.json is missing"):  # 3: missing record
+        B.cmd_a12_replication(outs[2], data, plan)
+    (data / "S13.bak").rename(data / "S13.json")
+
+    def refuse(docs: dict[str, Any], match: str, out: Path) -> None:
+        _a12r_patch(monkeypatch, tmp_path, tb, docs)
+        with pytest.raises(SystemExit, match=match):
+            B.cmd_a12_replication(out, data, plan)
+
+    d4 = _a12r_docs()
+    d4["S10"]["tables"]["Table I"]["rows"].pop(1)  # 4: S10 element N absent
+    refuse(d4, "S10 Table I has 0 rows", outs[3])
+    d4 = _a12r_docs()
+    d4["S12"]["tables"]["Table 1"]["rows"].append(dict(d4["S12"]["tables"]["Table 1"]["rows"][1]))
+    refuse(d4, "S12 Table 1 has 2 rows", outs[4])  # 4: duplicated 16O row
+    d5 = _a12r_docs()
+    d5["S10"]["tables"]["Table I"]["verbatim"]["effective_energy_sentence"] = "400 MeV/nucleon"
+    refuse(d5, "energy sentence", outs[5])  # 5
+    d5 = _a12r_docs()
+    d5["S13"]["tables"]["Table 1"]["rows"][1]["sigma_err_code"] = "B"
+    refuse(d5, "error code", outs[6])  # 5
+    _a12r_patch(monkeypatch, tmp_path, tb)
+    plan.write_text(A12R_PLAN.replace("(5) A-12 (2) replication", "(5) gone"), encoding="utf-8")
+    with pytest.raises(SystemExit, match="plan marker"):  # 6
+        B.cmd_a12_replication(outs[7], data, plan)
+    twice = A12R_PLAN + "(2) H3-16O: NO admissible correction. again\n"
+    plan.write_text(twice, encoding="utf-8")
+    with pytest.raises(SystemExit, match="occurs 2 times"):
+        B.cmd_a12_replication(outs[7], data, plan)
+    # 7: a node on a reserved S4 row (O + H at an S4 energy) is refused
+    monkeypatch.setattr(B, "S4_ENERGIES", (387.0,))
+    plan.write_text(A12R_PLAN, encoding="utf-8")
+    with pytest.raises(SystemExit, match="reserved"):
+        B.cmd_a12_replication(outs[7], data, plan)
+    assert not any(o.exists() for o in outs)
+
+
+def test_a12r_cmd_record(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    tb = make_table()
+    plan = _a12r_patch(monkeypatch, tmp_path, tb)
+    out = tmp_path / "out"
+    assert B.cmd_a12_replication(out, tmp_path / "data", plan) == 0
+    rec = json.loads((out / "a12-replication.json").read_text(encoding="utf-8"))
+    assert rec["replication"] is True and rec["seeds"] == [] and rec["status"] == "OK"
+    assert rec["subcommand"] == "a12-replication"
+    assert rec["head_sha"] == rec["code_sha"] == "c" * 40
+    assert rec["not_a_clinical_claim"] is True
+    assert rec["table_ids"] == {"default": "synthetic-b2"}
+    assert rec["plan_sha256"] == B.sha256_bytes(A12R_PLAN.encode())
+    assert rec["a12_replication_rule_text_sha256"] == B.sha256_bytes(
+        b"(2) H3-16O: NO admissible correction. Replication paragraph.\n"
+        b"(5) A-12 (2) replication nodes (information). Addendum paragraph.\n")  # fmt: skip
+    assert rec["a11_rule_text_sha256"] == rec["rule_text_sha256"]
+    assert "outcomes" not in rec and "decisions" not in rec and len(rec["nodes"]) == 5
+    assert set(rec["replication_outcomes"]) == {"H3", "H4"} and "R4-S13-H" in rec["report_only"]
+    assert {a["data_origin"] for a in rec["data_acquisitions"]} == {"S10", "S12", "S13"}
+
+    def keys(x: Any) -> set[str]:
+        if isinstance(x, dict):
+            return set(x) | set().union(*(keys(v) for v in x.values()))
+        if isinstance(x, list):
+            return set().union(*(keys(v) for v in x)) if x else set()
+        return set()
+
+    assert "source" not in keys(rec)
+    assert sorted(p.name for p in out.iterdir()) == ["a12-replication.json"]
+
+
+def test_a12r_is_a_recognised_subcommand() -> None:
+    assert "a12-replication.json" in B.RECORD_NAMES
+    args = B.build_parser().parse_args(["a12-replication"])
+    assert args.cmd == "a12-replication" and args.out == B.ROOT / B.B2_REL
+
+
+def test_a12r_does_not_touch_existing_records(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    plan = _a12r_patch(monkeypatch, tmp_path, make_table())
+    out = tmp_path / "out"
+    out.mkdir()
+    for n in ("a12.json", "triggers.json"):
+        (out / n).write_bytes(b"{}\n")
+    assert B.cmd_a12_replication(out, tmp_path / "data", plan) == 0
+    for n in ("a12.json", "triggers.json"):
+        assert (out / n).read_bytes() == b"{}\n"
+
+
 # --- D5 (A-11 clarification 3): ledger merge, records, triggers ---------------------------------
 def test_seed_ledger_appends_d5a_to_a_committed_ledger(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

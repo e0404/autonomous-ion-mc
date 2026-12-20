@@ -194,7 +194,7 @@ def scripts_tree_sha256() -> str:
 
 
 RECORD_NAMES = ("seed-ledger.json", "d1.json", "d2.json", "d3.json", "d3a.json", "d4.json",
-                "a12.json", "d5a.json", "d5a-2.json", "d5.json", "d5-collect-run.json", "triggers.json")  # fmt: skip
+                "a12.json", "a12-replication.json", "d5a.json", "d5a-2.json", "d5.json", "d5-collect-run.json", "triggers.json")  # fmt: skip
 """A-11 clarification 2 (1): the B2 record set, the only paths a D subcommand tolerates dirty."""
 
 
@@ -2088,6 +2088,173 @@ def cmd_a12(out: Path, data_dir: Path, plan_path: Path | None = None) -> int:
     return 0
 
 
+# --- A-12 (2) 16O replication nodes (information only; plan A-12 (2) and addendum 1 (5)) -------
+A12R_RECORD_SHA256 = {
+    "S10": "0c7d8c2bb36b3344c02494474e3f3d47e11d29843e483c3d2fe2f94e3d617b42",
+    "S12": A12_RECORD_SHA256["S12"],
+    "S13": A12_RECORD_SHA256["S13"],
+}  # fmt: skip
+A12R_PARA_MARKERS = ("(2) H3-16O: NO admissible correction.",
+                     "(5) A-12 (2) replication nodes (information).")  # fmt: skip
+A12R_S13_U_REL = 0.025  # upper end of the S13 error code A (+-1.5 % - 2.5 %), A-12 clarification 5 (c)
+A12R_S10_ENERGY_TEXT = "393 MeV/nucleon"
+A12R_S10_REASON = ("not acceptance-matched: the model sigma(Z_F) is the full angular integral, the "
+                   "data are theta <= 5.7 deg, and the table has no deterministic fragment angular "
+                   "acceptance (A-12 addendum 1 (5))")  # fmt: skip
+A12R_GRID_REASON = "energy outside the table grid; no extrapolation"
+A12R_LABELS = ["replication", "information only", "changes no B2 outcome",
+               "baseline table only, no correction tested"]  # fmt: skip
+
+
+def a12r_rule_text(plan_text: str) -> str:
+    """The A-12 (2) paragraph and the addendum 1 item (5) paragraph, each a single plan line found
+    by its leading marker (exactly once), joined by newlines plus one final newline."""
+    lines = plan_text.splitlines()
+    paras = []
+    for mk in A12R_PARA_MARKERS:
+        hits = [ln for ln in lines if ln.startswith(mk)]
+        if len(hits) != 1:
+            raise SystemExit(f"refused: the plan marker {mk!r} occurs {len(hits)} times")
+        paras.append(hits[0])
+    return "\n".join(paras) + "\n"
+
+
+def a12r_rule_text_sha256(plan_path: Path | None = None) -> str:
+    p = plan_path or ROOT / PLAN_REL
+    return sha256_bytes(a12r_rule_text(p.read_text(encoding="utf-8")).encode("utf-8"))
+
+
+def a12r_load_records(data_dir: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """S10, S12 and S13 records; refused unless each file exists with the committed sha256."""
+    docs: dict[str, Any] = {}
+    acqs = []
+    for sid, want in A12R_RECORD_SHA256.items():
+        path = data_dir / f"{sid}.json"
+        if not path.is_file():
+            raise SystemExit(f"refused: {path.name} is missing")
+        raw = path.read_bytes()
+        got = sha256_bytes(raw)
+        if got != want:
+            raise SystemExit(f"refused: {path.name} sha256 {got} != committed {want}")
+        doc = json.loads(raw)
+        docs[sid] = doc
+        try:
+            rel = str(path.resolve().relative_to(ROOT))
+        except ValueError:
+            rel = str(path)
+        acqs.append({"acquisition_id": doc.get("acquisition_id"), "role": "evaluation",
+                     "data_origin": sid, "file": rel, "transcription_sha256": got,
+                     "pdf_sha256": doc.get("pdf_sha256")})  # fmt: skip
+    return docs, acqs
+
+
+def _a12r_one(rows: Sequence[Mapping[str, Any]], key: str, val: str, what: str) -> Mapping[str, Any]:
+    hits = [r for r in rows if r.get(key) == val]
+    if len(hits) != 1:
+        raise SystemExit(f"refused: {what} has {len(hits)} rows with {key} == {val!r}")
+    return hits[0]
+
+
+def a12r_inputs(docs: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The five replication nodes' data (A-12 (2)): S10 Table I rows N and C (target C, target-
+    centre 393 MeV/u), S12 Table 1 16O (C and H, 920 MeV/u), S13 Table 1 16O (H, 387 MeV/u)."""
+    t10 = docs["S10"]["tables"]["Table I"]
+    verb = t10.get("verbatim", {})
+    if A12R_S10_ENERGY_TEXT not in str(verb.get("effective_energy_sentence", "")):
+        raise SystemExit(f"refused: S10 energy sentence lacks {A12R_S10_ENERGY_TEXT!r}")
+    beam = 400.0 if "400" in str(verb.get("beam_and_target_sentence", "")) else None
+    out: list[dict[str, Any]] = []
+    for zf, el in ((7, "N"), (6, "C")):
+        r = _a12r_one(t10["rows"], "element", el, "S10 Table I")
+        x = float(r["sigma_mb"])
+        out.append({"node": f"R3-S10-Z{zf}", "hypothesis": "H3", "target": "C", "energy": 393.0,
+                    "energy_label": "target_centre", "data_origin": "S10",
+                    "record": f"S10 Table I row {el}", "z_f": zf, "x": x,
+                    "u_rel": math.hypot(float(r["stat_mb"]), float(r["sys_mb"])) / x,
+                    "acceptance_quote": verb.get("acceptance_sentence"),
+                    "energy_extraction_mev_u": beam})  # fmt: skip
+    rows12 = docs["S12"]["tables"]["Table 1"]["rows"]
+    r12 = _a12r_one(rows12, "isotope", "16O", "S12 Table 1")
+    for tg in ("C", "H"):
+        x = float(r12[f"sigma_cc_{tg}_mb"])
+        out.append({"node": f"R4-S12-{tg}", "hypothesis": "H4", "target": tg,
+                    "energy": float(r12["E_per_A_MeV"]), "energy_label": "mid_target",
+                    "data_origin": "S12", "record": "S12 Table 1 16O row", "x": x,
+                    "u_rel": float(r12[f"sigma_cc_{tg}_err_mb"]) / x,
+                    "same_experiment_as": f"R4-S12-{'H' if tg == 'C' else 'C'}"})  # fmt: skip
+    r13 = _a12r_one(docs["S13"]["tables"]["Table 1"]["rows"], "beam", "16O", "S13 Table 1")
+    if r13.get("sigma_err_code") != "A":
+        raise SystemExit(f"refused: S13 16O error code {r13.get('sigma_err_code')!r} != 'A'")
+    out.append({"node": "R4-S13-H", "hypothesis": "H4", "target": "H",
+                "energy": float(r13["E_MeV_per_nucleon"]), "energy_label": "mid_target",
+                "data_origin": "S13", "record": "S13 Table 1 16O row",
+                "x": float(r13["sigma_mb"]), "u_rel": A12R_S13_U_REL})  # fmt: skip
+    return out
+
+
+def run_a12_replication(tab: Any, docs: Mapping[str, Any]) -> dict[str, Any]:
+    """Information only (A-12 (2)): the baseline table against the five 16O replication nodes in
+    the A-11 form.  Table-only and deterministic; changes no B2 outcome."""
+    grid = tab.arrays["grid_e_per_u"]
+    nodes: list[dict[str, Any]] = []
+    report: dict[str, Any] = {}
+    for inp in a12r_inputs(docs):
+        e, tg, h3 = float(inp["energy"]), str(inp["target"]), inp["hypothesis"] == "H3"
+        if _reserved("O", tg, e):
+            raise SystemExit(f"refused: replication node {inp['node']} hits a reserved S4 row")
+        kind, a = _d3_allow("O", int(inp["z_f"])) if h3 else ("att", ATT)
+        in_grid = bool(grid[0] <= e <= grid[-1])
+        node = {k: v for k, v in inp.items() if k not in ("energy", "x")}
+        node |= {"projectile": "O", "energy_mev_u": e, "allowance_kind": kind, "a": a,
+                 "x_mb": inp["x"], "evaluable": in_grid, "reason": None,
+                 "labels": [], "model_function":
+                 "sigma_zf: retained channels with leading fragment Z_F" if h3 else
+                 "d4_model: sigma_cc interval [retained, retained + dropped]"}  # fmt: skip
+        if in_grid:
+            if h3:
+                m: Any = sigma_zf(tab, "O", tg, e, int(inp["z_f"]))
+            else:
+                d4 = d4_model(tab, "O", tg, e, None)
+                m = tuple(d4["sigma_cc_interval_mb"])
+                report[inp["node"]] = {"dz0_share_of_sigma_eff": d4["dz0_share_of_sigma_eff"],
+                                       "sigma_r_mb": d4["sigma_r_mb"]}  # fmt: skip
+            dv = deviation(m, inp["x"], inp["u_rel"], a)
+            node |= {k: dv[k] for k in ("m", "d", "threshold", "deviates")}
+        else:
+            node |= {"m": None, "d": None, "threshold": inp["u_rel"] + a, "deviates": None,
+                     "reason": A12R_GRID_REASON}  # fmt: skip
+        if inp["data_origin"] == "S10":
+            node |= {"acceptance_matched": False, "evaluable": False,
+                     "labels": ["not acceptance-matched", "information only"]}
+            if in_grid:
+                node["reason"] = A12R_S10_REASON
+        nodes.append(node)
+    outs = {h: {"O": outcome([n for n in nodes if n["hypothesis"] == h]) | {"label": "replication"}}
+            for h in ("H3", "H4")}  # fmt: skip
+    return {"replication": True, "labels": list(A12R_LABELS), "nodes": nodes,
+            "replication_outcomes": outs, "report_only": report}
+
+
+def cmd_a12_replication(out: Path, data_dir: Path, plan_path: Path | None = None) -> int:
+    """Table-only A-12 (2) replication on the default table (information only)."""
+    require_clean_tree()
+    tab = load_table(TABLE_ID)
+    if tab.table_id != TABLE_ID or not tab.table_id.startswith(A12_DEFAULT_PREFIX):
+        raise SystemExit(f"refused: default table id {tab.table_id} != {TABLE_ID}")
+    docs, acqs = a12r_load_records(data_dir)
+    plan = plan_path or ROOT / PLAN_REL
+    rule = a12r_rule_text_sha256(plan)
+    body = run_a12_replication(tab, docs)
+    rec = common("a12-replication", TABLE_ID, acqs, [], plan) | body | {
+        "status": "OK", "head_sha": code_identity()["code_sha"],
+        "plan_sha256": sha256_bytes(plan.read_bytes()),
+        "a12_replication_rule_text_sha256": rule,
+        "a11_rule_text_sha256": rule_text_sha256(plan),
+        "table_ids": {"default": tab.table_id}}  # fmt: skip
+    write_json(out / "a12-replication.json", rec)
+    return 0
+
+
 # --- D5 (A-11 (4), clarification 3 (7)-(9)): D5a unit check and D5b host jobs ------------------
 D5_SCHEMA_JOB = "ionmc-v3009-b2-d5b-job-1"
 D5A_FRACTIONS = (0.2, 0.4, 0.6, 0.8, 0.95)
@@ -3956,6 +4123,8 @@ def cmd_run(cmd: str, out: Path, data_dir: Path, table_id: str = TABLE_ID,
         return cmd_seeds(out, consume_failed_d5a)
     if cmd == "a12":
         return cmd_a12(out, data_dir)
+    if cmd == "a12-replication":
+        return cmd_a12_replication(out, data_dir)
     require_clean_tree()
     if cmd == "d3a":
         if repro is None:
@@ -4053,7 +4222,7 @@ def cmd_run(cmd: str, out: Path, data_dir: Path, table_id: str = TABLE_ID,
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="v3009_b2.py", description="V3-009 B2 diagnostics D1-D4")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for c in ("seeds", "d1", "d2", "d3", "d3b", "d3c", "d4", "d3a", "a12", "triggers",
+    for c in ("seeds", "d1", "d2", "d3", "d3b", "d3c", "d4", "d3a", "a12", "a12-replication", "triggers",
               "d5a", "d5b-run", "d5b-collect"):
         p = sub.add_parser(c)
         if c in ("d5a", "d5b-run", "d5b-collect"):
