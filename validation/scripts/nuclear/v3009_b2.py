@@ -1157,7 +1157,7 @@ def h3_combined(d3b: Mapping[str, Mapping[str, Any]], d3a: Mapping[str, Any]) ->
 def run_triggers(records: Mapping[str, Mapping[str, Any]],
                  chain: Mapping[str, Any] | None = None,
                  plan_path: Path | None = None,
-                 ledger: Mapping[str, Any] | None = None) -> dict[str, Any]:  # fmt: skip
+                 out: Path | None = None) -> dict[str, Any]:  # fmt: skip
     """``d5.json`` (and a ``d5a.json`` PASS) are generated at the D5 code SHA, later than the
     d1-d4/d3a records: they may carry a different ``code_sha`` only if their ``src_ionmc_tree`` is
     reached from the records' SHA through the A-7 chain (clarification 3 (8)); the path is
@@ -1173,7 +1173,17 @@ def run_triggers(records: Mapping[str, Mapping[str, Any]],
         why = d5a_frozen_problem(later["d5a"])
         if why is not None:
             raise SystemExit(f"refused: d5a.json is not the frozen D5a evidence: {why}")
+    ledger_bind: dict[str, Any] = {}
     if "d5" in later:
+        led_p = None if out is None else out / LEDGER_NAME  # ONLY the B2 record directory's ledger
+        ledger = json.loads(led_p.read_text(encoding="utf-8")) if led_p and led_p.is_file() \
+            else None  # fmt: skip
+        if led_p is not None and led_p.is_file():
+            try:
+                rel = str(led_p.resolve().relative_to(ROOT))
+            except ValueError:
+                rel = str(led_p)
+            ledger_bind = {"ledger_path": rel, "ledger_sha256": sha256_bytes(led_p.read_bytes())}
         entries = {int(e["seed"]): e for e in (ledger or {}).get("entries", [])}
         for j in range(len(D5A_ENERGIES)):
             e = entries.get(seed(5, j))
@@ -1247,7 +1257,7 @@ def run_triggers(records: Mapping[str, Mapping[str, Any]],
                                           for h, d in per.items()},
             "hypothesis_status": status, "summary": summary,
             "d3a": {k: records["d3a"]["d3a"][k] for k in ("result", "affected_projectiles")},
-            "H3_detail": per["H3"], "d5_chain": chain_used, "H5_detail": per.get("H5"),
+            "H3_detail": per["H3"], "d5_chain": chain_used, "H5_detail": per.get("H5"), **ledger_bind,
             "records": {k: {"rule_text_sha256": v.get("rule_text_sha256")}
                         for k, v in records.items()}}  # fmt: skip
 
@@ -2342,6 +2352,20 @@ def d5a_frozen_problem(rec: Mapping[str, Any]) -> str | None:
                 return f"arm {a} at {e:g} MeV has a different energy / seed"
             if r.get("control") != D5B_ARMS[a]:
                 return f"arm {a} at {e:g} MeV has control {r.get('control')!r}"
+            if r.get("arm") != a:
+                return f"arm label {r.get('arm')!r} differs from {a!r} at {e:g} MeV"
+            ints = ("candidates_checked", "candidates_above_250", "steps_above_250_checked",
+                    "tau_increments_above_250")  # fmt: skip
+            if any(isinstance(r.get(f), bool) or not isinstance(r.get(f), int) for f in ints):
+                return f"arm {a} at {e:g} MeV: a candidate / step diagnostic is missing"
+            if r["candidates_checked"] < 0 or r["candidates_above_250"] != 0 \
+                    or r["tau_increments_above_250"] != 0 or r["steps_above_250_checked"] < 0:  # fmt: skip
+                return f"arm {a} at {e:g} MeV: a candidate or tau increment above 250 MeV"
+            em = r.get("event_energy_max_mev")
+            if em is not None and float(em) > D5_GUARD_MEV + 1.0e-9:
+                return f"arm {a} at {e:g} MeV: an event above 250 MeV"
+            if e > D5_GUARD_MEV and r["steps_above_250_checked"] <= 0:
+                return f"arm {a} at {e:g} MeV: no step above 250 MeV was checked"
             cnt = r.get("counters")
             if not isinstance(cnt, Mapping) or any(
                 isinstance(cnt.get(c), bool) or cnt.get(c) != 0 for c in D5A_COUNTERS
@@ -2354,6 +2378,17 @@ def d5a_frozen_problem(rec: Mapping[str, Any]) -> str | None:
                 return f"arm {a} at {e:g} MeV: proton table id differs from the record's"
         if not (p.get("check") or {}).get("pass"):
             return f"check at {e:g} MeV is not PASS"
+        if e > D5_GUARD_MEV:
+            g = (p.get("check") or {}).get("guard")
+            if not isinstance(g, Mapping) or g.get("pass") is not True \
+                    or g.get("plane_margin_of_z250") != D5A_Z250_MARGIN:  # fmt: skip
+                return f"guard block at {e:g} MeV missing, not pass, or a different margin"
+            try:
+                again = _d5a_guard(arms["tau"], arms["nuclear"])
+            except (KeyError, TypeError, ValueError, IndexError) as exc:
+                return f"guard at {e:g} MeV cannot be recomputed from the stored arms ({exc!r})"
+            if again.get("pass") is not True:
+                return f"guard at {e:g} MeV recomputed from the stored arms is not pass"
     return None
 
 
@@ -2668,7 +2703,7 @@ def _sampler() -> Callable[..., list[Any]]:
 
 
 def cmd_run(cmd: str, out: Path, data_dir: Path, table_id: str = TABLE_ID,
-            repro: Path | None = None, ledger_path: Path | None = None) -> int:  # fmt: skip
+            repro: Path | None = None) -> int:  # fmt: skip
     if cmd == "seeds":
         return cmd_seeds(out)
     if cmd == "a12":
@@ -2694,9 +2729,7 @@ def cmd_run(cmd: str, out: Path, data_dir: Path, table_id: str = TABLE_ID,
                 recs[name] = json.loads(p.read_text(encoding="utf-8"))
         chain_p = ROOT / CHAIN_REL
         chain = json.loads(chain_p.read_text(encoding="utf-8")) if chain_p.is_file() else None
-        led_p = ledger_path if ledger_path is not None else out / LEDGER_NAME
-        led = json.loads(led_p.read_text(encoding="utf-8")) if led_p.is_file() else None
-        body = run_triggers(recs, chain, ledger=led)  # plan = the committed plan of this tree
+        body = run_triggers(recs, chain, out=out)  # plan = the committed plan of this tree
         acqs = [a for r in recs.values() for a in r.get("data_acquisitions", [])]
         uniq = {json.dumps(a, sort_keys=True): a for a in acqs}
         write_json(out / "triggers.json", common(cmd, table_id, list(uniq.values()), []) | body)
@@ -2767,8 +2800,6 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--data-dir", type=Path, default=ROOT / DATA_REL)
         if c == "d3a":
             p.add_argument("--qual6-reproduction", type=Path, required=True)
-        if c == "triggers":
-            p.add_argument("--ledger", type=Path, default=None)
         if c == "d5a":
             p.add_argument("--n", type=int, default=D5A_N)
             p.add_argument("--energies", default=",".join(str(int(e)) for e in D5A_ENERGIES))
@@ -2801,8 +2832,7 @@ def main(argv: list[str]) -> int:
     if a.cmd == "d5b-collect":
         return cmd_d5b_collect(a.inputs, a.out, [x for x in a.host_run_ids.split(",") if x],
                                [x for x in a.log_dirs.split(",") if x])  # fmt: skip
-    return cmd_run(a.cmd, a.out, a.data_dir, repro=getattr(a, "qual6_reproduction", None),
-                   ledger_path=getattr(a, "ledger", None))
+    return cmd_run(a.cmd, a.out, a.data_dir, repro=getattr(a, "qual6_reproduction", None))
 
 
 if __name__ == "__main__":

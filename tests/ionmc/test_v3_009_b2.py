@@ -1384,20 +1384,58 @@ def _ledger(run_id: str | None = RUN_ID, status: str = "consumed") -> dict[str, 
 
 
 def _rt(recs: Any, chain: Any = None, **kw: Any) -> Any:
-    kw.setdefault("ledger", _ledger())
-    return B.run_triggers(recs, chain, **kw)
+    """``run_triggers`` with ``out=`` a temporary record directory holding the ledger (the only
+    place the ledger is read from); ``ledger=None`` writes no ledger file."""
+    import tempfile
+
+    led = kw.pop("ledger", _ledger())
+    out = Path(tempfile.mkdtemp(prefix="b2rec"))
+    if led is not None:
+        (out / "seed-ledger.json").write_text(json.dumps(led), encoding="utf-8")
+    return B.run_triggers(recs, chain, out=out, **kw)
+
+
+def _arms300() -> tuple[dict[str, Any], dict[str, Any]]:
+    """Stored 300 MeV arm data consistent with a passing guard (z250 = 100 mm, 2 mm planes)."""
+    npl, nb = 100, 10
+    tot = np.zeros((nb, npl))
+    tot[:, 1:] = 100.0
+    ex = tot.copy()
+    ex[:, 50:] *= 0.95
+    unint = ex.copy()
+    unint[:, :48] = tot[:, :48]
+    common = {"pitch_mm": 2.0, "n_planes": npl, "z250_mm": 100.0, "n": 20000,
+              "n_batches": nb, "energy_mev": 300.0, "steps_above_250_checked": 5,
+              "tau_increments_above_250": 0, "candidates_checked": 4,
+              "candidates_above_250": 0, "sp_track_above_250_mm": 100.0 * 20000,
+              "total": tot.tolist(), "tau_sum": np.zeros((nb, npl)).tolist()}  # fmt: skip
+    tau = dict(common, arm="tau", unint=tot.tolist(), exptau=ex.tolist(), sp_interactions=0,
+               event_energies_checked=0, event_energy_max_mev=None)  # fmt: skip
+    nuc = dict(common, arm="nuclear", unint=unint.tolist(), exptau=tot.tolist(),
+               sp_interactions=7, event_energies_checked=7, event_energy_max_mev=249.0)  # fmt: skip
+    return tau, nuc
 
 
 def _d5a_frozen(**over: Any) -> dict[str, Any]:
-    """The frozen D5a evidence record (fields consumed by ``d5a_frozen_problem``)."""
+    """The COMPLETE frozen D5a evidence record (every field ``d5a_frozen_problem`` binds)."""
     ctl = B.D5B_ARMS
     per = []
     for j, e in enumerate((100.0, 200.0, 300.0)):
-        arms = {a: {"valid": True, "n": 20000, "n_batches": 10, "energy_mev": e,
+        arms = {a: {"arm": a, "valid": True, "n": 20000, "n_batches": 10, "energy_mev": e,
                     "seed": 30092500 + j, "control": ctl[a], "table_id": PTAB,
-                    "d5_proton_table_id": PTAB, "counters": dict.fromkeys(B.D5A_COUNTERS, 0)}
+                    "d5_proton_table_id": PTAB, "counters": dict.fromkeys(B.D5A_COUNTERS, 0),
+                    "candidates_checked": 4, "candidates_above_250": 0,
+                    "steps_above_250_checked": 0, "tau_increments_above_250": 0,
+                    "event_energy_max_mev": None}
                 for a in ("tau", "nuclear")}  # fmt: skip
-        per.append({"energy_mev": e, "seed": 30092500 + j, "check": {"pass": True}, "arms": arms})
+        check: dict[str, Any] = {"pass": True}
+        if e > 250.0:
+            t3, n3 = _arms300()
+            for a, d in (("tau", t3), ("nuclear", n3)):
+                arms[a].update(d)
+                arms[a]["valid"] = True
+            check["guard"] = dict(B._d5a_guard(t3, n3))
+        per.append({"energy_mev": e, "seed": 30092500 + j, "check": check, "arms": arms})
     return {
         "status": "PASS",
         "evidence": True,
@@ -1616,3 +1654,74 @@ def test_cmd_d5a_consumes_the_ledger_before_writing_the_record(
     assert B.cmd_d5a(out2, led_dir, 1000, (100.0,), 4.0) == 0
     s = json.loads(out2.read_text(encoding="utf-8"))
     assert s["ledger_consumed"] is False and s["evidence"] is False
+
+
+def test_fixture_guard_is_real_and_complete() -> None:
+    rec = _d5a_frozen()
+    g = rec["d5a"][2]["check"]["guard"]
+    assert g["pass"] is True and g["plane_margin_of_z250"] == 0.90
+    assert B.d5a_frozen_problem(rec) is None
+
+
+def test_frozen_d5a_requires_arm_label_diagnostics_and_guard() -> None:
+    def mutate(j: int, which: str, **kw: Any) -> dict[str, Any]:
+        rec = _d5a_frozen()
+        rec["d5a"][j]["arms"][which].update(kw)
+        return rec
+
+    def drop(j: int, arm: str, key: str) -> dict[str, Any]:
+        rec = _d5a_frozen()
+        del rec["d5a"][j]["arms"][arm][key]
+        return rec
+
+    bad = {
+        "arm label missing": drop(0, "tau", "arm"),
+        "arm label swapped": mutate(0, "tau", arm="nuclear"),
+        "candidates_checked missing": drop(1, "nuclear", "candidates_checked"),
+        "steps missing": drop(1, "tau", "steps_above_250_checked"),
+        "candidates above 250": mutate(2, "nuclear", candidates_above_250=1),
+        "tau increments": mutate(0, "nuclear", tau_increments_above_250=2),
+        "event above 250": mutate(2, "nuclear", event_energy_max_mev=251.0),
+        "no step checked at 300": mutate(2, "tau", steps_above_250_checked=0),
+    }
+    for name, rec in bad.items():
+        assert B.d5a_frozen_problem(rec) is not None, name
+    rec = _d5a_frozen()  # guard block missing / not pass / other margin
+    del rec["d5a"][2]["check"]["guard"]
+    assert "guard block" in (B.d5a_frozen_problem(rec) or "")
+    rec = _d5a_frozen()
+    rec["d5a"][2]["check"]["guard"]["plane_margin_of_z250"] = 0.95
+    assert "guard block" in (B.d5a_frozen_problem(rec) or "")
+    # stored guard says pass but the stored arm data does not (tau accumulated on a guarded plane)
+    rec = _d5a_frozen()
+    ts = np.asarray(rec["d5a"][2]["arms"]["tau"]["tau_sum"])
+    ts[:, 10] = 1.0
+    rec["d5a"][2]["arms"]["tau"]["tau_sum"] = ts.tolist()
+    assert "recomputed" in (B.d5a_frozen_problem(rec) or "")
+    rec = _d5a_frozen()  # guard cannot be recomputed (arrays removed)
+    del rec["d5a"][2]["arms"]["nuclear"]["total"]
+    assert "cannot be recomputed" in (B.d5a_frozen_problem(rec) or "")
+
+
+def test_triggers_read_only_the_out_directory_ledger(tmp_path: Path) -> None:
+    d5_sha = "688fb804" + "b" * 32
+    recs = _trigger_recs(d5_sha, "T3")
+    other = tmp_path / "elsewhere"
+    other.mkdir()
+    (other / "seed-ledger.json").write_text(json.dumps(_ledger()), encoding="utf-8")
+    empty = tmp_path / "b2"
+    empty.mkdir()  # the record directory has NO ledger; a good one lies outside it
+    with pytest.raises(SystemExit, match="ledger state"):
+        B.run_triggers(recs, CHAIN, out=empty)
+    with pytest.raises(SystemExit, match="ledger state"):
+        B.run_triggers(recs, CHAIN, out=None)
+    with pytest.raises(TypeError):  # no ledger keyword and no --ledger CLI option
+        B.run_triggers(recs, CHAIN, ledger=_ledger())
+    with pytest.raises(SystemExit):
+        B.build_parser().parse_args(["triggers", "--ledger", str(other / "seed-ledger.json")])
+    good = tmp_path / "b2good"
+    good.mkdir()
+    (good / "seed-ledger.json").write_text(json.dumps(_ledger()), encoding="utf-8")
+    res = B.run_triggers(recs, CHAIN, out=good)
+    assert res["ledger_sha256"] == B.sha256_bytes((good / "seed-ledger.json").read_bytes())
+    assert res["ledger_path"].endswith("seed-ledger.json")
