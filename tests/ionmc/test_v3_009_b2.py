@@ -481,6 +481,7 @@ def test_triggers_status_rules() -> None:
     recs["d5"] = dict(base, outcomes={"H5": per("NOT_FIRED")}, run_id=D5_RUN_ID,
                       **_D5_ALL)  # fmt: skip
     recs["d5a"] = dict(base, d5_rule_text_sha256=H5R, **_d5a_frozen())
+    recs["d5a_fail"] = _d5a_fail_record()
     recs["d5"] = dict(recs["d5"], d5_rule_text_sha256=H5R)
     assert _rt(recs)["summary"] == (
         "no trigger fired among the evaluable hypotheses; H1, H2 undetermined"
@@ -603,9 +604,15 @@ def test_seed_ledger_writer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
         30092500,
         30092501,
         30092502,
+        30092503,
+        30092504,
+        30092505,
     ]
+    assert len(doc["entries"]) == len(B.planned_entries()) == 21
+    assert [("attempt" in e) for e in doc["entries"]] == [False] * 18 + [True] * 3
+    assert [e["attempt"] for e in doc["entries"][-3:]] == [2, 2, 2]  # amendment D5a-1
     assert all(e["status"] == "planned" and e["run_id"] is None for e in doc["entries"])
-    assert [e["purpose"] for e in doc["entries"][-6:]] == ["D5b"] * 3 + ["D5a"] * 3
+    assert [e["purpose"] for e in doc["entries"][-9:]] == ["D5b"] * 3 + ["D5a"] * 6
     assert [e["case_label"] for e in doc["entries"][-3:]] == ["p 100 MeV", "p 200 MeV", "p 300 MeV"]
     # identical entries: kept (statuses preserved); different entries: refused
     doc["entries"][0]["status"] = "consumed"
@@ -1199,14 +1206,14 @@ def test_seed_ledger_appends_d5a_to_a_committed_ledger(
     out = tmp_path / "b2"
     assert B.cmd_run("seeds", out, tmp_path) == 0
     full = json.loads((out / "seed-ledger.json").read_text(encoding="utf-8"))
-    old = dict(full, entries=[dict(e) for e in full["entries"][:-3]])  # the pre-D5a ledger
+    old = dict(full, entries=[dict(e) for e in full["entries"][:-3]])  # the 18-entry ledger
     old["entries"][0].update(status="consumed", run_id="d1.json")  # a consumed entry survives
     B.write_json(out / "seed-ledger.json", old)
     before = (out / "seed-ledger.json").read_bytes()
     assert B.cmd_run("seeds", out, tmp_path) == 0
     new = json.loads((out / "seed-ledger.json").read_text(encoding="utf-8"))
     assert new["entries"][:-3] == old["entries"]  # every existing entry byte-identical
-    assert [e["seed"] for e in new["entries"][-3:]] == [30092500, 30092501, 30092502]
+    assert [e["seed"] for e in new["entries"][-3:]] == [30092503, 30092504, 30092505]
     assert all(e["status"] == "planned" for e in new["entries"][-3:])
     assert (out / "seed-ledger.json").read_bytes() != before
     assert B.cmd_run("seeds", out, tmp_path) == 0  # idempotent
@@ -1394,7 +1401,7 @@ def test_d5_argv_and_seeds() -> None:
     assert B.D5B_ORDER[:3] == [("he", "tau"), ("he", "nuclear"), ("c", "tau")]
     a = B.build_parser().parse_args(["d5b-run", "--case", "o", "--arm", "nuclear", "--out", "x"])
     assert (a.case, a.arm) == ("o", "nuclear")
-    assert {"d5a.json", "d5.json"} <= set(B.RECORD_NAMES)
+    assert {"d5a.json", "d5a-2.json", "d5.json"} <= set(B.RECORD_NAMES)
     c = B.build_parser().parse_args(
         ["d5b-collect", "--out", "o", "--host-run-ids", "R1,R2", "--witness-run-id", "W"]
     )
@@ -1430,6 +1437,8 @@ def test_d5_rule_text_hash(tmp_path: Path) -> None:
         "(4) **D5 host protocol (F2).**\n- Option. x\n\n(5) **Records and scripts.**\n- y\n"
         "**[2026-12-20, A-11 clarification 3 (x)]** (7) D5a ...\n"
         "**[2026-12-20, A-11 clarification 4 (y)]** z\n"
+        "**[2026-12-20, A-11 DEFECT STOP amendment D5a-1 (q)]** v\n"
+        "- **[2026-12-20, D5a attempt 1 FAIL ... amendment D5a-1)]** status entry\n"
     )
     plan.write_text(body, encoding="utf-8")
     h = B.d5_rule_text_sha256(plan)
@@ -1447,8 +1456,22 @@ def test_d5_rule_text_hash(tmp_path: Path) -> None:
     plan.write_text(body.split("**[2026-12-20, A-11 clarification 4")[0], encoding="utf-8")
     with pytest.raises(SystemExit, match="unique"):  # clarification 4 absent
         B.d5_rule_text_sha256(plan)
-    real = B.d5_rule_text((ROOT / B.PLAN_REL).read_text(encoding="utf-8"))
+    amend = "**[2026-12-20, A-11 DEFECT STOP amendment D5a-1"
+    plan.write_text(body.replace(amend, "**[x"), encoding="utf-8")
+    with pytest.raises(SystemExit, match="unique"):  # the fifth marker (amendment D5a-1) absent
+        B.d5_rule_text_sha256(plan)
+    plan.write_text(body.replace("(q)]** v", "(q)]** w"), encoding="utf-8")
+    assert B.d5_rule_text_sha256(plan) != h  # the amendment line is hashed
+    plan.write_text(body.replace("status entry", "other entry"), encoding="utf-8")
+    assert B.d5_rule_text_sha256(plan) == h  # the Status entry (a "- **[" line) is not hashed
+    plan.write_text(body + amend + " dup**\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="unique"):  # not unique at line start
+        B.d5_rule_text_sha256(plan)
+    plan_text = (ROOT / B.PLAN_REL).read_text(encoding="utf-8")
+    real = B.d5_rule_text(plan_text)
     assert "D5a" in real and "clarification 3" in real and "clarification 4" in real
+    assert "D5a-1" in real and "never by relaxation after the fact" in real
+    assert not B.d5_rule_text_sha256().startswith("730b7d6c")  # attempt 1 hash: text changed
 
 
 CHAIN = {"chain": [
@@ -1518,12 +1541,19 @@ def _ledger(
     d5_run_id: str | None = D5_RUN_ID,
     d5b_status: str = "consumed",
     planned_cases: tuple[int, ...] = (),
+    a1_run_id: str | None = B.D5A_ATTEMPT1_RUN_ID,
 ) -> dict[str, Any]:
-    """The COMPLETE b2 ledger: D5a entries consumed under ``run_id``, D5b under ``d5_run_id``."""
+    """The COMPLETE b2 ledger: the D5a attempt-2 entries consumed under ``run_id``, the attempt-1
+    entries under ``a1_run_id``, D5b under ``d5_run_id``."""
     doc = B.ledger_doc()
     for e in doc["entries"]:
         if e["purpose"] == "D5a":
-            e["status"], e["run_id"] = status, run_id
+            if e.get("attempt") == 2:
+                e["status"], e["run_id"] = status, run_id
+            else:
+                e["status"], e["run_id"] = (
+                    ("consumed", a1_run_id) if a1_run_id else ("planned", None)
+                )
         elif e["purpose"] == "D5b":
             e["status"], e["run_id"] = d5b_status, d5_run_id
             if e["case"] in planned_cases:
@@ -1549,6 +1579,12 @@ def _rt(recs: Any, chain: Any = None, **kw: Any) -> Any:
     return B.run_triggers(recs, chain, out=run_out, **kw)
 
 
+_SPY0 = {"guard_planes": 0, "guard_primary_crossings": 0, "guard_primary_tau_nonzero_steps": 0,
+         "guard_primary_unint_mismatch": 0, "guard_spy_malformed": 0,
+         "guard_product_crossings": 0, "guard_product_tau_sum": 0.0, "events_gen1": 0,
+         "event_depth_min_mm": None, "event_depth_min_gen1_mm": None}  # fmt: skip
+
+
 def _arms300() -> tuple[dict[str, Any], dict[str, Any]]:
     """Stored 300 MeV arm data consistent with a passing guard (z250 = 100 mm, 2 mm planes)."""
     npl, nb = 100, 10
@@ -1563,12 +1599,17 @@ def _arms300() -> tuple[dict[str, Any], dict[str, Any]]:
               "tau_increments_above_250": 0,
               "candidates_above_250": 0, "sp_track_above_250_mm": 100.0 * 20000,
               "total": tot.tolist(), "tau_sum": np.zeros((nb, npl)).tolist()}  # fmt: skip
-    tau = dict(common, arm="tau", unint=tot.tolist(), exptau=ex.tolist(), sp_interactions=0,
-               candidates_checked=0, event_energies_checked=0,
+    spy = {**_SPY0, "guard_planes": 45, "guard_primary_crossings": int(tot[:, :45].sum())}
+    for key in ("events_gen1", "event_depth_min_gen1_mm", "event_depth_min_mm"):
+        spy.pop(key)
+    tau = dict(common, **spy, events_gen1=0, event_depth_min_gen1_mm=None,
+               event_depth_min_mm=None, arm="tau", unint=tot.tolist(), exptau=ex.tolist(),
+               sp_interactions=0, candidates_checked=0, event_energies_checked=0,
                event_energy_max_mev=None)  # fmt: skip
-    nuc = dict(common, arm="nuclear", unint=unint.tolist(), exptau=tot.tolist(),
+    nuc = dict(common, **spy, arm="nuclear", unint=unint.tolist(), exptau=tot.tolist(),
                sp_interactions=7, candidates_checked=8, event_energies_checked=7,
-               event_energy_max_mev=249.0)  # fmt: skip
+               event_energy_max_mev=249.0, events_gen1=3, event_depth_min_gen1_mm=95.0,
+               event_depth_min_mm=95.0)  # fmt: skip
     return tau, nuc
 
 
@@ -1578,7 +1619,7 @@ def _d5a_frozen(**over: Any) -> dict[str, Any]:
     per = []
     for j, e in enumerate((100.0, 200.0, 300.0)):
         arms = {a: {"arm": a, "valid": True, "n": 20000, "n_batches": 10, "energy_mev": e,
-                    "seed": 30092500 + j, "control": ctl[a], "table_id": PTAB,
+                    "seed": 30092503 + j, "control": ctl[a], "table_id": PTAB, **_SPY0,
                     "d5_proton_table_id": PTAB, "counters": dict.fromkeys(B.D5A_COUNTERS, 0),
                     "candidates_checked": 0 if a == "tau" else 4,
                     "sp_interactions": 0 if a == "tau" else 3, "candidates_above_250": 0,
@@ -1592,7 +1633,7 @@ def _d5a_frozen(**over: Any) -> dict[str, Any]:
                 arms[a].update(d)
                 arms[a]["valid"] = True
             check["guard"] = dict(B._d5a_guard(t3, n3))
-        per.append({"energy_mev": e, "seed": 30092500 + j, "check": check, "arms": arms})
+        per.append({"energy_mev": e, "seed": 30092503 + j, "check": check, "arms": arms})
     return {
         "status": "PASS",
         "evidence": True,
@@ -1601,12 +1642,31 @@ def _d5a_frozen(**over: Any) -> dict[str, Any]:
         "n_batches": 10,
         "k": 3.0,
         "energies_mev": [100.0, 200.0, 300.0],
-        "seeds": [30092500, 30092501, 30092502],
+        "seeds": [30092503, 30092504, 30092505],
+        "attempt": 2,
+        "supersedes_fail_run_id": B.D5A_ATTEMPT1_RUN_ID,
+        "guard_rule": B.D5A_GUARD_RULE,
         "d5a": per,
         "run_id": RUN_ID,
         "d5_proton_table_id": PTAB,
         "table_id_loaded": PTAB,
     } | over
+
+
+def _d5a_fail_record() -> dict[str, Any]:
+    """A fabricated attempt-1 FAIL record (the real one is pinned by its sha256)."""
+    return {"run_id": B.D5A_ATTEMPT1_RUN_ID, "status": "FAIL", "evidence": True,
+            "ledger_consumed": False, "seeds": B.d5a_seeds(1),
+            "code_sha": B.D5A_ATTEMPT1_CODE + "0" * 32}  # fmt: skip
+
+
+def _write_attempt1(directory: Path, monkeypatch: pytest.MonkeyPatch, **over: Any) -> Path:
+    """Write a fabricated attempt-1 FAIL record into ``directory`` and pin its sha256."""
+    directory.mkdir(parents=True, exist_ok=True)
+    p = directory / "d5a.json"
+    p.write_bytes(json.dumps(_d5a_fail_record() | over).encode())
+    monkeypatch.setattr(B, "D5A_ATTEMPT1_SHA256", B.sha256_bytes(p.read_bytes()))
+    return p
 
 
 def _trigger_recs(d5_sha: str, d5_tree: str) -> dict[str, Any]:
@@ -1624,7 +1684,8 @@ def _trigger_recs(d5_sha: str, d5_tree: str) -> dict[str, Any]:
             "d5": dict(base, code_sha=d5_sha, src_ionmc_tree=d5_tree, d5_rule_text_sha256=H5R,
                        run_id=D5_RUN_ID, outcomes={"H5": per("FIRED")}, **_D5_ALL),
             "d5a": dict(base, code_sha=d5_sha, src_ionmc_tree=d5_tree, d5_rule_text_sha256=H5R,
-                        **_d5a_frozen())}  # fmt: skip
+                        **_d5a_frozen()),
+            "d5a_fail": _d5a_fail_record()}  # fmt: skip
 
 
 def test_triggers_invalid_message_on_stderr(capsys: pytest.CaptureFixture[str]) -> None:
@@ -2189,7 +2250,8 @@ def _e2e(env: _D5bEnv, tmp_path: Path, mp: pytest.MonkeyPatch, spec: Any,
     led = json.loads((led_dir / "seed-ledger.json").read_text(encoding="utf-8"))
     for e in led["entries"]:  # the committed ledger: D5a consumed
         if e["purpose"] == "D5a":
-            e["status"], e["run_id"] = "consumed", RUN_ID
+            e["status"] = "consumed"
+            e["run_id"] = RUN_ID if e.get("attempt") == 2 else B.D5A_ATTEMPT1_RUN_ID
     B.write_json(led_dir / "seed-ledger.json", led)
     mp.setattr(B, "canonical_b2_dir", lambda: led_dir.resolve())
     mp.setattr(B, "code_identity", lambda: {"code_sha": SHA, "src_ionmc_tree": "T"})
@@ -2653,6 +2715,8 @@ def test_cmd_d5a_consumes_the_ledger_before_writing_the_record(
     _ledgers(tmp_path, monkeypatch, [], [])
     led_dir = tmp_path / "b2"
     assert B.cmd_run("seeds", led_dir, tmp_path) == 0
+    _write_attempt1(led_dir, monkeypatch)
+    assert B.cmd_run("seeds", led_dir, tmp_path, consume_failed_d5a=True) == 0
     order: list[str] = []
     real_consume = B.ledger_consume
     real_write = B.write_json
@@ -2678,18 +2742,23 @@ def test_cmd_d5a_consumes_the_ledger_before_writing_the_record(
     monkeypatch.setattr(B, "rule_text_sha256", lambda p=None: "r")
     monkeypatch.setattr(B, "d5_rule_text_sha256", lambda p=None: H5R)
     monkeypatch.setattr(B, "scripts_tree_sha256", lambda: "s")
-    out = tmp_path / "d5a.json"
-    assert B.cmd_d5a(out, led_dir, B.D5A_N, B.D5A_ENERGIES, B.D5A_K) == 0
+    out = tmp_path / "d5a-2.json"
+    assert B.cmd_d5a(out, led_dir, B.D5A_N, B.D5A_ENERGIES, B.D5A_K, 2) == 0
     assert order[:2] == ["ledger", "record"]  # the ledger is consumed first
     rec = json.loads(out.read_text(encoding="utf-8"))
     led = json.loads((led_dir / "seed-ledger.json").read_text(encoding="utf-8"))
-    d5a = [e for e in led["entries"] if e["purpose"] == "D5a"]
+    d5a = [e for e in led["entries"] if e["purpose"] == "D5a" and e.get("attempt") == 2]
     assert rec["ledger_consumed"] is True and rec["evidence"] is True and rec["run_id"]
+    assert rec["attempt"] == 2 and rec["supersedes_fail_run_id"] == B.D5A_ATTEMPT1_RUN_ID
+    assert rec["guard_rule"] == B.D5A_GUARD_RULE and rec["seeds"] == B.d5a_seeds(2)
     assert [e["status"] for e in d5a] == ["consumed"] * 3
     assert {e["run_id"] for e in d5a} == {rec["run_id"]}
+    a1 = [e for e in led["entries"] if e["purpose"] == "D5a" and "attempt" not in e]
+    assert {e["run_id"] for e in a1} == {B.D5A_ATTEMPT1_RUN_ID}
     # a smoke run neither consumes the ledger nor claims evidence
     out2 = tmp_path / "smoke.json"
     assert B.cmd_d5a(out2, led_dir, 1000, (100.0,), 4.0) == 0
+    assert json.loads(out2.read_text(encoding="utf-8"))["seeds"] == [30092503]
     s = json.loads(out2.read_text(encoding="utf-8"))
     assert s["ledger_consumed"] is False and s["evidence"] is False
 
@@ -2767,3 +2836,228 @@ def test_triggers_read_only_the_canonical_ledger(
     res = B.run_triggers(recs, CHAIN, out=canon)
     assert res["ledger_sha256"] == B.sha256_bytes((canon / "seed-ledger.json").read_bytes())
     assert res["ledger_path"].endswith("seed-ledger.json")
+
+
+# --- A-11 DEFECT STOP amendment D5a-1: attempt 1 consumed, attempt 2 ---------------------------
+def _seeded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    _ledgers(tmp_path, monkeypatch, [], [])
+    led_dir = tmp_path / "b2"
+    assert B.cmd_run("seeds", led_dir, tmp_path) == 0
+    return led_dir
+
+
+def _attempt1_consumed(led_dir: Path) -> list[dict[str, Any]]:
+    doc = json.loads((led_dir / "seed-ledger.json").read_text(encoding="utf-8"))
+    return [e for e in doc["entries"] if e["seed"] in B.d5a_seeds(1)]
+
+
+def test_planned_entries_attempt_two_tail_and_seed_helpers() -> None:
+    pe = B.planned_entries()
+    assert len(pe) == 21 and [e["seed"] for e in pe[-3:]] == [30092503, 30092504, 30092505]
+    assert [("attempt" in e) for e in pe] == [False] * 18 + [True] * 3
+    assert B.d5a_seeds(1) == [30092500, 30092501, 30092502]
+    assert B.d5a_seeds(2) == [30092503, 30092504, 30092505]
+    assert B.D5A_RECORD == {1: "d5a.json", 2: "d5a-2.json"}
+    assert len({e["seed"] for e in pe}) == 21  # no collision among the planned seeds
+    assert B.ledger_validate(B.ledger_doc()) is None
+    old = B.ledger_doc()  # the committed 18-entry ledger lacks the tail: invalid until `seeds`
+    old["entries"] = old["entries"][:18]
+    assert "complete planned set" in (B.ledger_validate(old) or "")
+
+
+def test_consume_failed_d5a_happy_path_and_refusals(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    led_dir = _seeded(tmp_path, monkeypatch)
+    with pytest.raises(SystemExit) as exc:  # no attempt-1 record in the directory
+        B.cmd_run("seeds", led_dir, tmp_path, consume_failed_d5a=True)
+    assert exc.value.code == 2
+    p = _write_attempt1(led_dir, monkeypatch)
+    monkeypatch.setattr(B, "D5A_ATTEMPT1_SHA256", "0" * 64)  # a different record than the pinned
+    with pytest.raises(SystemExit) as exc:
+        B.cmd_run("seeds", led_dir, tmp_path, consume_failed_d5a=True)
+    assert exc.value.code == 2 and all(
+        e["status"] == "planned" for e in _attempt1_consumed(led_dir)
+    )
+    for over in ({"status": "PASS"}, {"evidence": False}, {"ledger_consumed": True},
+                 {"run_id": "d5a-other"}, {"seeds": B.d5a_seeds(2)},
+                 {"code_sha": "deadbeef" * 5}):  # fmt: skip
+        _write_attempt1(led_dir, monkeypatch, **over)
+        with pytest.raises(SystemExit) as exc:
+            B.cmd_run("seeds", led_dir, tmp_path, consume_failed_d5a=True)
+        assert exc.value.code == 2, over
+    assert all(e["status"] == "planned" for e in _attempt1_consumed(led_dir))
+    _write_attempt1(led_dir, monkeypatch)
+    before = (led_dir / "seed-ledger.json").read_bytes()
+    assert B.cmd_run("seeds", led_dir, tmp_path, consume_failed_d5a=True) == 0
+    ents = _attempt1_consumed(led_dir)
+    assert [e["status"] for e in ents] == ["consumed"] * 3
+    assert {e["run_id"] for e in ents} == {B.D5A_ATTEMPT1_RUN_ID}
+    after = json.loads((led_dir / "seed-ledger.json").read_text(encoding="utf-8"))
+    assert [e for e in after["entries"] if e["seed"] not in B.d5a_seeds(1)] == [
+        e for e in json.loads(before)["entries"] if e["seed"] not in B.d5a_seeds(1)
+    ]
+    with pytest.raises(SystemExit) as exc:  # a second consumption is refused (never rebound)
+        B.cmd_run("seeds", led_dir, tmp_path, consume_failed_d5a=True)
+    assert exc.value.code == 2 and p.is_file()
+    assert B.cmd_run("seeds", led_dir, tmp_path) == 0  # `seeds` keeps the statuses
+    assert [e["status"] for e in _attempt1_consumed(led_dir)] == ["consumed"] * 3
+
+
+def test_consume_failed_d5a_refuses_the_committed_18_entry_ledger(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    led_dir = _seeded(tmp_path, monkeypatch)
+    doc = json.loads((led_dir / "seed-ledger.json").read_text(encoding="utf-8"))
+    doc["entries"] = doc["entries"][:18]
+    B.write_json(led_dir / "seed-ledger.json", doc)
+    _write_attempt1(led_dir, monkeypatch)
+    with pytest.raises(SystemExit) as exc:  # the missing tail: run `seeds` first
+        B.cmd_run("seeds", led_dir, tmp_path, consume_failed_d5a=True)
+    assert exc.value.code == 2
+    assert B.cmd_run("seeds", led_dir, tmp_path) == 0  # appends the attempt-2 tail
+    assert B.cmd_run("seeds", led_dir, tmp_path, consume_failed_d5a=True) == 0
+
+
+def _fake_all(monkeypatch: pytest.MonkeyPatch, status: str) -> None:
+    per = _d5a_frozen()["d5a"]
+    for p in per:
+        for arm in p["arms"].values():
+            arm.update(wall_s=1.0, hist_per_s=2.0)
+    monkeypatch.setattr(
+        B, "d5a_all", lambda *a, **k: {"energies": per, "status": status, "invalid_reasons": []}
+    )
+    monkeypatch.setattr(B, "code_identity", lambda: {"code_sha": "ab" * 20, "src_ionmc_tree": "T"})
+    monkeypatch.setattr(B, "rule_text_sha256", lambda p=None: "r")
+    monkeypatch.setattr(B, "d5_rule_text_sha256", lambda p=None: H5R)
+    monkeypatch.setattr(B, "scripts_tree_sha256", lambda: "s")
+
+
+def test_cmd_d5a_attempt_two_preconditions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    led_dir = _seeded(tmp_path, monkeypatch)
+    _fake_all(monkeypatch, "PASS")
+    out = tmp_path / "d5a-2.json"
+    args = (led_dir, B.D5A_N, B.D5A_ENERGIES, B.D5A_K)
+    for attempt in (None, 1, 3):  # a full run needs --attempt 2; attempt 1 is final
+        with pytest.raises(SystemExit) as exc:
+            B.cmd_d5a(out, *args, attempt)
+        assert exc.value.code == 2 and not out.exists()
+    with pytest.raises(SystemExit) as exc:  # the attempt-1 record is missing
+        B.cmd_d5a(out, *args, 2)
+    assert exc.value.code == 2 and not out.exists()
+    _write_attempt1(led_dir, monkeypatch)
+    with pytest.raises(SystemExit) as exc:  # attempt-1 seeds not yet consumed
+        B.cmd_d5a(out, *args, 2)
+    assert exc.value.code == 2 and not out.exists()
+    assert B.cmd_run("seeds", led_dir, tmp_path, consume_failed_d5a=True) == 0
+    for bad in (tmp_path / "d5a.json", tmp_path / "x.json"):  # wrong record name
+        with pytest.raises(SystemExit) as exc:
+            B.cmd_d5a(bad, *args, 2)
+        assert exc.value.code == 2 and not bad.exists()
+    out.write_text("{}", encoding="utf-8")  # an existing record is never overwritten
+    with pytest.raises(SystemExit):
+        B.cmd_d5a(out, *args, 2)
+    assert out.read_text(encoding="utf-8") == "{}"
+    out.unlink()
+    monkeypatch.setattr(B, "D5A_ATTEMPT1_SHA256", "1" * 64)  # the pinned record changed
+    with pytest.raises(SystemExit):
+        B.cmd_d5a(out, *args, 2)
+    monkeypatch.setattr(
+        B, "D5A_ATTEMPT1_SHA256", B.sha256_bytes((led_dir / "d5a.json").read_bytes())
+    )
+    assert B.cmd_d5a(out, *args, 2) == 0
+
+
+def test_a_full_run_that_fails_consumes_its_seeds_and_a_rerun_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression (REVIEW-9498baf0): a FAIL full run consumes its seeds under its run_id, and a
+    second full run (attempt-2 seeds) as well as any attempt-1 reuse after the FAIL is refused."""
+    led_dir = _seeded(tmp_path, monkeypatch)
+    _write_attempt1(led_dir, monkeypatch)
+    assert B.cmd_run("seeds", led_dir, tmp_path, consume_failed_d5a=True) == 0
+    _fake_all(monkeypatch, "FAIL")
+    out = tmp_path / "d5a-2.json"
+    args = (led_dir, B.D5A_N, B.D5A_ENERGIES, B.D5A_K)
+    assert B.cmd_d5a(out, *args, 2) == 3  # FAIL: DEFECT STOP
+    rec = json.loads(out.read_text(encoding="utf-8"))
+    assert rec["status"] == "FAIL" and rec["ledger_consumed"] is True and rec["evidence"] is True
+    led = json.loads((led_dir / "seed-ledger.json").read_text(encoding="utf-8"))
+    mine = [e for e in led["entries"] if e["seed"] in B.d5a_seeds(2)]
+    assert [e["status"] for e in mine] == ["consumed"] * 3
+    assert {e["run_id"] for e in mine} == {rec["run_id"]}
+    assert B.d5a_frozen_problem(rec) == "status is not PASS"  # never accepted as evidence
+    out.unlink()
+    with pytest.raises(SystemExit) as exc:  # a second full run reuses consumed attempt-2 seeds
+        B.cmd_d5a(out, *args, 2)
+    assert exc.value.code == 2 and not out.exists()
+    with pytest.raises(SystemExit) as exc:  # attempt-1 seeds after the FAIL: refused
+        B.cmd_d5a(out, *args, 1)
+    assert exc.value.code == 2
+    with pytest.raises(SystemExit) as exc:
+        B.ledger_refuse_consumed(led, B.d5a_seeds(1))
+    assert exc.value.code == 2
+
+
+def test_frozen_d5a_refuses_the_attempt_one_fail_record_and_wrong_attempt() -> None:
+    assert B.d5a_frozen_problem(_d5a_frozen()) is None
+    fail1 = _d5a_fail_record() | {"seeds": B.d5a_seeds(1)}  # the attempt-1 FAIL record shape
+    assert B.d5a_frozen_problem(fail1) is not None
+    for over in ({"attempt": 1}, {"attempt": None}, {"supersedes_fail_run_id": "x"},
+                 {"guard_rule": "A-11 clarification 4"}, {"seeds": B.d5a_seeds(1)},
+                 {"status": "FAIL"}):  # fmt: skip
+        assert B.d5a_frozen_problem(_d5a_frozen(**over)) is not None, over
+    rec = _d5a_frozen()
+    del rec["attempt"]
+    assert "attempt" in (B.d5a_frozen_problem(rec) or "")
+    rec = _d5a_frozen()
+    rec["d5a"][2]["arms"]["nuclear"].pop("guard_primary_crossings")  # a missing spy field
+    assert B.d5a_frozen_problem(rec) is not None
+    rec = _d5a_frozen()
+    rec["d5a"][2]["arms"]["nuclear"]["guard_primary_tau_nonzero_steps"] = 1
+    assert "recomputed" in (B.d5a_frozen_problem(rec) or "")
+    rec = _d5a_frozen()
+    rec["d5a"][0]["arms"]["tau"]["guard_spy_malformed"] = 1
+    assert "spy field" in (B.d5a_frozen_problem(rec) or "")
+    rec = _d5a_frozen()
+    rec["d5a"][1]["seed"] = 30092500  # attempt-1 seed in the energy mapping
+    assert "mapping" in (B.d5a_frozen_problem(rec) or "")
+
+
+def test_triggers_bind_the_pinned_attempt_one_record_and_both_ledger_bindings() -> None:
+    d5_sha = "688fb804" + "b" * 32
+    res = _rt(_trigger_recs(d5_sha, "T3"), CHAIN)
+    assert res["d5a_run_id"] == RUN_ID and res["d5a_attempt1_run_id"] == B.D5A_ATTEMPT1_RUN_ID
+    missing = _trigger_recs(d5_sha, "T3")
+    del missing["d5a_fail"]
+    with pytest.raises(SystemExit, match="pinned attempt-1 FAIL record"):
+        _rt(missing, CHAIN)
+    for over in ({"run_id": "d5a-other"}, {"status": "PASS"}, {"evidence": False},
+                 {"seeds": B.d5a_seeds(2)}):  # fmt: skip
+        bad = _trigger_recs(d5_sha, "T3")
+        bad["d5a_fail"] = dict(bad["d5a_fail"], **over)
+        with pytest.raises(SystemExit, match="pinned attempt-1 FAIL record"):
+            _rt(bad, CHAIN)
+    recs = _trigger_recs(d5_sha, "T3")
+    for led in (_ledger(a1_run_id=None), _ledger(a1_run_id="d5a-other")):  # attempt-1 binding
+        with pytest.raises(SystemExit, match="attempt 1"):
+            _rt(recs, CHAIN, ledger=led)
+    with pytest.raises(SystemExit, match="attempt 2"):  # attempt-2 binding
+        _rt(recs, CHAIN, ledger=_ledger(run_id="d5a-other"))
+    only_fail = _trigger_recs(d5_sha, "T3")  # the FAIL record alone is never D5a evidence
+    only_fail["d5a"] = dict(only_fail["d5a_fail"])
+    with pytest.raises(SystemExit, match="d5a-2"):
+        _rt(only_fail, CHAIN)
+    nod5 = _trigger_recs("x", "y")  # no d5 / d5a-2: the pinned FAIL record alone is accepted
+    del nod5["d5"], nod5["d5a"]
+    assert _rt(nod5, None)["hypothesis_status"]["H5"] == "PENDING_D5"
+
+
+def test_attempt_one_pin_matches_the_committed_record() -> None:
+    p = ROOT / B.B2_REL / "d5a.json"
+    if not p.is_file():
+        pytest.skip("b2/d5a.json not in this tree")
+    assert B.sha256_bytes(p.read_bytes()) == B.D5A_ATTEMPT1_SHA256
+    assert B.d5a_attempt1_problem(p.read_bytes()) is None
+    assert B.build_parser().parse_args(["d5a", "--out", "x", "--attempt", "2"]).attempt == 2
+    assert B.build_parser().parse_args(["seeds", "--consume-failed-d5a"]).consume_failed_d5a

@@ -46,3 +46,28 @@ of one evaluation are generated at one committed code_sha, `seeds` → `d1` → 
 `triggers` (the tree may be dirty only in the B2 record set `seed-ledger.json`, `d1.json`, `d2.json`, `d3.json`,
 `d3a.json`, `d4.json`, `triggers.json`), then committed together in one records commit.
 Not a clinical claim.
+
+## D5a: attempt 1 (FAIL, final) and attempt 2 (A-11 DEFECT STOP amendment D5a-1)
+
+`d5a.json` is the attempt-1 record of the full frozen D5a run (run_id `d5a-94dd21e7-20261220T094312Z`, seeds
+30092500-30092502, status FAIL): committed as produced, never edited and never re-graded; its sha256 is pinned in
+`v3009_b2.py` (`D5A_ATTEMPT1_SHA256`) and it is never accepted as D5a evidence. After the amendment (guard of the
+nuclear-arm depth proxy replaced by (b'1)-(b'4); every other check kept) the attempt-2 sequence, each step a logged
+run at the committed amendment SHA (no step edits a record by hand), is:
+
+1. `seeds --out validation/results/nuclear/v3-009/b2` appends the three planned attempt-2 entries (seeds
+   30092503/30092504/30092505, purpose D5a, `attempt: 2`; the 18 existing entries stay byte-identical, the
+   `attempt` key exists only on the new entries);
+2. `seeds --consume-failed-d5a` binds the attempt-1 seeds 30092500-30092502 to the attempt-1 run_id in the ledger;
+   it checks the pinned sha256 of `d5a.json`, run_id, status FAIL, evidence true, `ledger_consumed` false, the
+   seeds, and that the three entries are still planned with run_id null (refused otherwise);
+3. `d5a --attempt 2 --out validation/results/nuclear/v3-009/b2/d5a-2.json` (full run, LV tier): refused unless
+   step 2 is done, the record name is `d5a-2.json` and absent, and the attempt-2 seeds are unconsumed; every full
+   run consumes its seeds under its run_id whatever its status (before the record is written), so a re-run with
+   consumed seeds is refused; the record carries `attempt` 2, `supersedes_fail_run_id` and the guard rule;
+4. `triggers` takes D5a evidence only from a PASS `d5a-2.json` that is the frozen attempt-2 configuration under
+   the amended guard, requires `d5a.json` to be the pinned attempt-1 FAIL record, the attempt-1 seeds consumed
+   under the attempt-1 run_id and the attempt-2 seeds under the `d5a-2.json` run_id, and writes both run_ids into
+   `triggers.json` (`d5a_attempt1_run_id`, `d5a_run_id`).
+
+`d5a-2.json` is part of the B2 record set. Not a clinical claim.

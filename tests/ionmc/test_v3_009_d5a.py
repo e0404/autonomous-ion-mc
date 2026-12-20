@@ -10,6 +10,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -45,7 +46,11 @@ def _res(energy: float, arm: str, unint: Any, exptau: Any, total: Any, r80: floa
             "tau_sum": np.zeros_like(u), "sp_track_above_250_mm": 1.0, "valid": True,
             "steps_above_250_checked": 5, "tau_increments_above_250": 0,
             "candidates_checked": 0 if arm == "tau" else 4, "candidates_above_250": 0,
-            "counters": dict.fromkeys(B.D5A_COUNTERS, 0), "sp_interactions": 0, **kw}  # fmt: skip
+            "counters": dict.fromkeys(B.D5A_COUNTERS, 0), "sp_interactions": 0,
+            "guard_planes": 0, "guard_primary_crossings": 0, "guard_primary_tau_nonzero_steps": 0,
+            "guard_primary_unint_mismatch": 0, "guard_spy_malformed": 0,
+            "guard_product_crossings": 0, "guard_product_tau_sum": 0.0, "events_gen1": 0,
+            "event_depth_min_mm": None, "event_depth_min_gen1_mm": None, **kw}  # fmt: skip
 
 
 def _flat(n_planes: int, value: float, jitter: float, nb: int = 10) -> np.ndarray:
@@ -83,8 +88,12 @@ def test_d5a_check_pass_fail_and_depths() -> None:
         B.d5a_check(tau, _res(100.0, "nuclear", e[:5], e[:5], tot[:5]))
 
 
-def _guard_pair(npl: int = 100, z250: float = 100.0) -> tuple[dict[str, Any], dict[str, Any]]:
-    """A synthetic 300 MeV pair: planes (2 mm) below 0.90 z250 = 90 mm carry tau = 0."""
+def _guard_pair(npl: int = 100, z250: float = 100.0, products: bool = False
+                ) -> tuple[dict[str, Any], dict[str, Any]]:  # fmt: skip
+    """A synthetic 300 MeV pair: planes (2 mm) below 0.90 z250 = 90 mm carry tau = 0 for every
+    non-interacted crossing.  ``products``: 100 interacted (product) crossings on guarded planes
+    20-29 (total - unint = 1 per batch and plane, tau_sum > 0, exptau between unint and total),
+    as in the attempt-1 record (amendment D5a-1)."""
     tot = np.zeros((10, npl))
     tot[:, 1:] = 100.0
     ex = tot.copy()
@@ -98,6 +107,20 @@ def _guard_pair(npl: int = 100, z250: float = 100.0) -> tuple[dict[str, Any], di
     nuc["exptau"] = tot.copy()
     nuc["sp_interactions"] = 7
     nuc["candidates_checked"] = 8  # the nuclear arm evaluates a candidate at every event (>= 7)
+    sel = np.arange(npl) * 2.0 < 0.9 * z250
+    prim = int(tot[:, sel].sum())
+    tau.update(guard_planes=int(sel.sum()), guard_primary_crossings=prim)
+    nuc.update(guard_planes=int(sel.sum()), guard_primary_crossings=prim, events_gen1=3,
+               event_depth_min_gen1_mm=95.0, event_depth_min_mm=95.0)  # fmt: skip
+    if products:
+        nuc["total"] = np.asarray(nuc["total"]).copy()
+        nuc["total"][:, 20:30] += 1.0
+        nuc["exptau"] = np.asarray(nuc["exptau"]).copy()
+        nuc["exptau"][:, 20:30] = nuc["unint"][:, 20:30] + 0.4
+        nuc["tau_sum"] = np.asarray(nuc["tau_sum"]).copy()
+        nuc["tau_sum"][:, 20:30] = 0.3
+        nuc.update(guard_product_crossings=100, guard_product_tau_sum=30.0,
+                   event_depth_min_mm=10.0)  # fmt: skip
     return tau, nuc
 
 
@@ -146,6 +169,77 @@ def test_d5a_check_300_guard_whole_segment() -> None:
     assert "guard" not in low  # the guard rows apply only above 250 MeV
 
 
+def _g(tau: Mapping[str, Any], nuc: Mapping[str, Any]) -> dict[str, Any]:
+    return B._d5a_guard(tau, nuc)  # type: ignore[no-any-return]
+
+
+def test_d5a_guard_amended_nuclear_proxy_b_prime() -> None:
+    """Amendment D5a-1: the nuclear arm's literal (b) is replaced by (b'1)-(b'4)."""
+    tau, nuc = _guard_pair(products=True)  # product crossings with tau > 0 on guarded planes
+    g = _g(tau, nuc)
+    assert g["pass"], g
+    assert g["nuclear_arm_tau_sum_max"] > 0 and not g["nuclear_arm_unint_equals_total"]  # info
+    assert g["guard_product_crossings"] == 100 and g["guard_product_tau_sum"] == 30.0
+    assert g["event_depth_min_mm"] == 10.0 and g["event_depth_min_gen1_mm"] == 95.0
+    assert g["guard_planes_tau"] == g["planes_checked"] == 45
+    assert _g(*_guard_pair())["pass"]
+    # (b'2) a primary step with tau != 0 / an unint != total mismatch / a malformed spy call
+    for key in ("guard_primary_tau_nonzero_steps", "guard_primary_unint_mismatch",
+                "guard_spy_malformed"):  # fmt: skip
+        assert not _g(tau, dict(nuc, **{key: 1}))["pass"], key
+        assert not _g(dict(tau, **{key: 1}), nuc)["pass"], key
+    assert not _g(tau, dict(nuc, guard_primary_crossings=nuc["guard_primary_crossings"] - 1))[
+        "pass"
+    ]
+    assert not _g(tau, dict(nuc, guard_primary_crossings=0, guard_planes=45))["pass"]
+    assert not _g(dict(tau, guard_planes=44), nuc)["pass"]  # the spy's G differs from the guard's
+    assert not _g(dict(tau, guard_product_crossings=1), nuc)["pass"]  # a tau-arm product
+    # (b'3) product count differs from the tally; the bracket unint <= exptau <= total
+    assert not _g(tau, dict(nuc, guard_product_crossings=99))["pass"]
+    over = np.asarray(nuc["exptau"]).copy()
+    over[0, 21] = over[0, 21] + 1.0  # exptau > total
+    assert not _g(tau, dict(nuc, exptau=over))["pass"]
+    under = np.asarray(nuc["exptau"]).copy()
+    under[0, 21] = np.asarray(nuc["unint"])[0, 21] - 0.5  # exptau < unint
+    assert not _g(tau, dict(nuc, exptau=under))["pass"]
+    # (b'1) the nuclear unint differs from the tau total in one cell
+    u1 = np.asarray(nuc["unint"]).copy()
+    u1[2, 5] -= 1.0
+    assert not _g(tau, dict(nuc, unint=u1))["pass"]
+    # (b'4) a generation-1 event shallower than 0.90 z250 = 90 mm; generation >= 2 depth is info
+    assert not _g(tau, dict(nuc, event_depth_min_gen1_mm=89.9))["pass"]
+    assert _g(tau, dict(nuc, event_depth_min_gen1_mm=90.0))["pass"]
+    assert not _g(tau, dict(nuc, events_gen1=0))["pass"]
+    assert _g(tau, dict(nuc, event_depth_min_mm=1.0))["pass"]
+    # the tau-arm proxy is kept in full; a missing spy field fails closed
+    bad_tau = dict(tau, tau_sum=np.where(np.arange(100) == 30, 1.0, 0.0) * np.ones((10, 100)))
+    assert not _g(bad_tau, nuc)["pass"]
+    for key in (*B.SPY_INT_KEYS, "event_depth_min_gen1_mm"):
+        for arm in ("tau", "nuclear"):
+            if arm == "tau" and key == "event_depth_min_gen1_mm":
+                continue  # the tau arm has no events: the depth field is read from the nuclear arm
+            t2, n2 = dict(tau), dict(nuc)
+            del (t2 if arm == "tau" else n2)[key]
+            assert not _g(t2, n2)["pass"], (arm, key)
+    n3 = dict(nuc)
+    del n3["guard_product_tau_sum"]  # information only: absence does not fail
+    assert _g(tau, n3)["pass"]
+
+
+def test_d5a_depth_filtered_spies_with_positional_arguments() -> None:
+    """The ``_sp_step`` / ``_event`` spies of ``d5a_run`` read (deposit, z0, z1) and ``pos``
+    positionally; checked against the transport signatures, and against a fake step."""
+    import inspect
+
+    from ionmc.transport import reference as ref
+
+    sig = list(inspect.signature(ref._Reference._sp_step).parameters)
+    assert sig[-3:] == ["deposit", "z0", "z1"]
+    esig = list(inspect.signature(ref._Reference._event).parameters)
+    assert esig[esig.index("t1") + 1] == "pos"
+    assert ref.SP_PITCH_MM == B.D5_PITCH_MM
+
+
 def test_d5a_all_with_a_fake_runner_and_seeds() -> None:
     seen: list[tuple[float, int, str]] = []
     npl = 60
@@ -164,7 +258,7 @@ def test_d5a_all_with_a_fake_runner_and_seeds() -> None:
     assert out["status"] == "PASS" and seen == []
     out = B.d5a_all(1000, (100.0, 200.0), 3.0, 10, runner=fake)
     assert out["status"] == "PASS" and out["invalid_reasons"] == []
-    assert [(s[0], s[1]) for s in seen[:4:2]] == [(100.0, 30092500), (200.0, 30092501)]
+    assert [(s[0], s[1]) for s in seen[:4:2]] == [(100.0, 30092503), (200.0, 30092504)]
     assert all(seen[i][1] == seen[i + 1][1] for i in (0, 2))  # both arms share the seed
     assert [s[2] for s in seen[:2]] == ["tau", "nuclear"]
 
@@ -235,10 +329,34 @@ def test_d5a_smoke_100mev() -> None:
     assert chk["pass"], chk
 
 
+def test_d5a_spies_live_at_300mev_reconcile_with_the_tally() -> None:
+    """Small real 300 MeV run (N = 200, not evidence): the depth-filtered step spy and the event
+    spy (positional ``(deposit, z0, z1)`` / ``pos``) are live and reconcile exactly with the
+    tally on the guarded planes (amendment D5a-1 (b'1)-(b'4))."""
+    _require_data()
+    sd = B.seed(5, 2)
+    tau = B.d5a_run(300.0, 200, sd, "tau")
+    nuc = B.d5a_run(300.0, 200, sd, "nuclear")
+    g = B._d5a_guard(tau, nuc)
+    gp = g["planes_checked"]
+    assert gp > 0 and tau["guard_planes"] == nuc["guard_planes"] == gp
+    for r in (tau, nuc):
+        assert r["guard_spy_malformed"] == 0 and r["guard_primary_crossings"] > 0
+        assert r["guard_primary_tau_nonzero_steps"] == 0 and r["guard_primary_unint_mismatch"] == 0
+        assert r["guard_primary_crossings"] == int(r["unint"][:, :gp].sum())
+        assert r["guard_product_crossings"] == int((r["total"] - r["unint"])[:, :gp].sum())
+    assert tau["guard_product_crossings"] == 0 and tau["events_gen1"] == 0
+    assert nuc["events_gen1"] > 0 and nuc["event_depth_min_gen1_mm"] > 0.0
+    assert (nuc["unint"][:, :gp] == tau["total"][:, :gp]).all()
+    assert g["guard_spy_clean"] and g["guard_product_crossings_equal_tally"], g
+    low = B.d5a_run(100.0, 100, B.seed(5, 0), "tau")  # <= 250 MeV: no guarded planes
+    assert low["guard_planes"] == 0 and low["guard_primary_crossings"] == 0
+
+
 @pytest.mark.skipif(not LV, reason="LV tier (IONMC_LV_TIER=1): the full frozen D5a")
 def test_d5a_full() -> None:
     _require_data()
-    out = B.d5a_all(B.D5A_N, B.D5A_ENERGIES, B.D5A_K)
+    out = B.d5a_all(B.D5A_N, B.D5A_ENERGIES, B.D5A_K, attempt=2)
     assert out["status"] == "PASS", [p["check"] for p in out["energies"]]
 
 
