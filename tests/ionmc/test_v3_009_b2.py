@@ -1494,7 +1494,7 @@ def test_chain_path_reachability() -> None:
 
 
 H5R = B.d5_rule_text_sha256()
-RUN_ID = "d5a-0f733d4f-20261220T000000Z"
+RUN_ID = B.D5A_ATTEMPT2_RUN_ID
 PTAB = "p" * 64
 
 
@@ -1533,6 +1533,13 @@ _MP: list[pytest.MonkeyPatch] = []
 @pytest.fixture(autouse=True)
 def _grab_monkeypatch(monkeypatch: pytest.MonkeyPatch) -> None:
     _MP[:] = [monkeypatch]
+    orig = B.run_triggers
+
+    def with_pin(*a: Any, **kw: Any) -> Any:  # the fixtures stand for the pinned attempt-2 bytes
+        kw.setdefault("d5a_sha256", B.D5A_ATTEMPT2_SHA256)
+        return orig(*a, **kw)
+
+    monkeypatch.setattr(B, "run_triggers", with_pin)
 
 
 def _ledger(
@@ -1594,7 +1601,7 @@ def _arms300() -> tuple[dict[str, Any], dict[str, Any]]:
     ex[:, 50:] *= 0.95
     unint = ex.copy()
     unint[:, :48] = tot[:, :48]
-    common = {"pitch_mm": 2.0, "n_planes": npl, "z250_mm": 100.0, "n": 20000,
+    common = {"pitch_mm": 2.0, "n_planes": npl, "z250_mm": 100.0, "r80_mm": 100.0, "n": 20000,
               "n_batches": nb, "energy_mev": 300.0, "steps_above_250_checked": 5,
               "tau_increments_above_250": 0,
               "candidates_above_250": 0, "sp_track_above_250_mm": 100.0 * 20000,
@@ -1626,13 +1633,17 @@ def _d5a_frozen(**over: Any) -> dict[str, Any]:
                     "steps_above_250_checked": 0, "tau_increments_above_250": 0,
                     "event_energy_max_mev": None}
                 for a in ("tau", "nuclear")}  # fmt: skip
-        check: dict[str, Any] = {"pass": True}
         if e > 250.0:
             t3, n3 = _arms300()
             for a, d in (("tau", t3), ("nuclear", n3)):
                 arms[a].update(d)
                 arms[a]["valid"] = True
-            check["guard"] = dict(B._d5a_guard(t3, n3))
+        else:  # real tallies with F == E at every point (unint == exptau)
+            flat = np.full((10, 100), 100.0).tolist()
+            for a in arms:
+                arms[a].update(pitch_mm=2.0, n_planes=100, r80_mm=100.0, total=flat,
+                               unint=flat, exptau=flat)  # fmt: skip
+        check = B.jcanon(B.d5a_check(arms["tau"], arms["nuclear"]))
         per.append({"energy_mev": e, "seed": 30092503 + j, "check": check, "arms": arms})
     return {
         "status": "PASS",
@@ -1855,7 +1866,7 @@ def test_triggers_bind_arms_and_ledger() -> None:
         with pytest.raises(SystemExit, match="frozen D5a evidence"):
             _rt(recs(per), CHAIN)
         assert name
-    with pytest.raises(SystemExit, match="frozen D5a evidence"):
+    with pytest.raises(SystemExit, match="pinned attempt-2 run_id"):
         _rt(recs(run_id=""), CHAIN)
     # the ledger is the authority
     d5a_bad = [
@@ -3167,3 +3178,58 @@ def test_attempt_one_pin_matches_the_committed_record() -> None:
     assert B.d5a_attempt1_problem(p.read_bytes()) is None
     assert B.build_parser().parse_args(["d5a", "--out", "x", "--attempt", "2"]).attempt == 2
     assert B.build_parser().parse_args(["seeds", "--consume-failed-d5a"]).consume_failed_d5a
+
+
+def test_frozen_d5a_recomputes_the_statistic_from_the_stored_tallies() -> None:
+    rec = _d5a_frozen()
+    rec["d5a"][0]["check"]["points"][0]["F"] += 1.0  # stored point altered, pass flags intact
+    assert "differs from the recomputation" in (B.d5a_frozen_problem(rec) or "")
+    rec = _d5a_frozen()
+    rec["d5a"][1]["check"]["points"][0]["diff"] = 50.0
+    assert "differs from the recomputation" in (B.d5a_frozen_problem(rec) or "")
+    rec = _d5a_frozen()
+    del rec["d5a"][0]["check"]["points"]
+    assert "no / wrong point results" in (B.d5a_frozen_problem(rec) or "")
+    rec = _d5a_frozen()
+    del rec["d5a"][0]["arms"]["nuclear"]["unint"]
+    assert "cannot be recomputed" in (B.d5a_frozen_problem(rec) or "")
+    rec = _d5a_frozen()  # a tally altered so the recomputation FAILS, stored check still pass
+    nuc = rec["d5a"][1]["arms"]["nuclear"]
+    nuc["unint"] = (np.asarray(nuc["unint"]) * 0.5).tolist()
+    assert "recomputed from the stored arms is not pass" in (B.d5a_frozen_problem(rec) or "")
+    rec = _d5a_frozen()  # a bare pass flag without the arrays / points is refused
+    rec["d5a"][0]["check"] = {"pass": True}
+    assert B.d5a_frozen_problem(rec) is not None
+
+
+def test_attempt_two_pin_matches_the_committed_record() -> None:
+    p = ROOT / B.B2_REL / "d5a-2.json"
+    if not p.is_file():
+        pytest.skip("committed d5a-2.json absent")
+    raw = p.read_bytes()
+    assert B.sha256_bytes(raw) == B.D5A_ATTEMPT2_SHA256
+    assert B.d5a_attempt2_problem(raw) is None
+    rec = json.loads(raw)
+    assert B.d5a_frozen_problem(rec) is None
+    rec["d5a"][0]["check"]["points"][0]["F"] += 1.0
+    assert B.d5a_frozen_problem(rec) is not None
+    assert "sha256" in (B.d5a_attempt2_problem(raw + b" ") or "")
+    bad = json.loads(raw)
+    bad["status"] = "FAIL"
+    assert B.d5a_attempt2_problem(json.dumps(bad).encode()) is not None
+
+
+def test_triggers_refuse_an_unpinned_attempt_two_record(tmp_path: Path) -> None:
+    _MP[0].setattr(B, "git_status_entries", lambda: [])  # the tree state is not under test
+    recs = _trigger_recs("688fb804" + "b" * 32, "T3")
+    assert _rt(recs, CHAIN)["d5a_sha256"] == B.D5A_ATTEMPT2_SHA256
+    with pytest.raises(SystemExit, match="pinned attempt-2 record"):
+        _rt(recs, CHAIN, d5a_sha256="0" * 64)
+    with pytest.raises(SystemExit, match="pinned attempt-2 record"):
+        _rt(recs, CHAIN, d5a_sha256=None)
+    bad = dict(recs, d5a=dict(recs["d5a"], run_id="d5a-other"))
+    with pytest.raises(SystemExit, match="pinned attempt-2 run_id"):
+        _rt(bad, CHAIN)
+    (tmp_path / "d5a-2.json").write_bytes(json.dumps(recs["d5a"]).encode())  # bytes are not the pin
+    with pytest.raises(SystemExit, match="pinned attempt-2 record"):
+        B.cmd_run("triggers", tmp_path, tmp_path)

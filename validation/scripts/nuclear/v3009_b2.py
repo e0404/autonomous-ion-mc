@@ -1158,7 +1158,7 @@ def h3_combined(d3b: Mapping[str, Mapping[str, Any]], d3a: Mapping[str, Any]) ->
 def run_triggers(records: Mapping[str, Mapping[str, Any]],
                  chain: Mapping[str, Any] | None = None,
                  plan_path: Path | None = None,
-                 out: Path | None = None) -> dict[str, Any]:  # fmt: skip
+                 out: Path | None = None, d5a_sha256: str | None = None) -> dict[str, Any]:  # fmt: skip
     """``d5.json`` (and a ``d5a.json`` PASS) are generated at the D5 code SHA, later than the
     d1-d4/d3a records: they may carry a different ``code_sha`` only if their ``src_ionmc_tree`` is
     reached from the records' SHA through the A-7 chain (clarification 3 (8)); the path is
@@ -1171,6 +1171,10 @@ def run_triggers(records: Mapping[str, Mapping[str, Any]],
         raise SystemExit("refused: d5.json is consumed only with a PASS d5a-2.json (missing)")
     if "d5a" in later and later["d5a"].get("status") != "PASS":
         raise SystemExit("refused: d5a-2.json is not PASS (D5a failure is a DEFECT STOP)")
+    if "d5a" in later and d5a_sha256 != D5A_ATTEMPT2_SHA256:
+        raise SystemExit("refused: d5a-2.json is not the pinned attempt-2 record (sha256)")
+    if "d5a" in later and later["d5a"].get("run_id") != D5A_ATTEMPT2_RUN_ID:
+        raise SystemExit("refused: d5a-2.json run_id is not the pinned attempt-2 run_id")
     if "d5a" in later:
         why = d5a_frozen_problem(later["d5a"])
         if why is not None:
@@ -1328,6 +1332,7 @@ def run_triggers(records: Mapping[str, Mapping[str, Any]],
             "H3_detail": per["H3"], "d5_chain": chain_used, "H5_detail": per.get("H5"), **ledger_bind,
             **closure_bind,
             **({"d5a_run_id": later["d5a"].get("run_id"),
+                "d5a_sha256": d5a_sha256,
                 "d5a_attempt1_run_id": D5A_ATTEMPT1_RUN_ID} if "d5a" in later else {}),
             "records": {k: {"rule_text_sha256": v.get("rule_text_sha256")}
                         for k, v in records.items()}}  # fmt: skip
@@ -1558,6 +1563,9 @@ D5A_ENERGIES = (100.0, 200.0, 300.0)  # proton energies [MeV] of D5a, j = 0, 1, 
 D5A_ATTEMPT1_RUN_ID = "d5a-94dd21e7-20261220T094312Z"
 D5A_ATTEMPT1_SHA256 = "c0af2d0bac8f79ec28faf801ae8ed91faae32e7f2704b3abc824147869c7a4b8"
 D5A_ATTEMPT1_CODE = "94dd21e7"
+D5A_ATTEMPT2_RUN_ID = "d5a-bf6bae35-20261220T113637Z"
+D5A_ATTEMPT2_SHA256 = "7c44c02cca2429ab6ec1c203af4ae74dcb675082c874dfb78c91c30d23540d65"
+D5A_ATTEMPT2_CODE = "bf6bae35"
 D5A_RECORD = {1: "d5a.json", 2: "d5a-2.json"}
 D5A_GUARD_RULE = "A-11 DEFECT STOP amendment D5a-1"
 """Attempt 1 (seeds 30092500-502) is the recorded FAIL ``b2/d5a.json`` (never re-graded, pinned by
@@ -1645,6 +1653,33 @@ def d5a_attempt1_problem(raw: bytes) -> str | None:
         return "d5a.json seeds are not the attempt-1 seeds"
     if not str(rec.get("code_sha", "")).startswith(D5A_ATTEMPT1_CODE):
         return "d5a.json code_sha is not the attempt-1 code"
+    return None
+
+
+def d5a_attempt2_problem(raw: bytes) -> str | None:
+    """None if ``raw`` (the bytes of ``b2/d5a-2.json``) is the pinned attempt-2 PASS record
+    (amendment D5a-1): sha256 pin, run_id, status PASS, evidence true, ledger_consumed true,
+    attempt 2, seeds, code."""
+    if sha256_bytes(raw) != D5A_ATTEMPT2_SHA256:
+        return "d5a-2.json is not the pinned attempt-2 record (sha256 differs)"
+    try:
+        rec = json.loads(raw)
+    except ValueError:
+        return "d5a-2.json is not JSON"
+    if not isinstance(rec, dict):
+        return "d5a-2.json is not an object"
+    if rec.get("run_id") != D5A_ATTEMPT2_RUN_ID:
+        return "d5a-2.json run_id differs from the attempt-2 run_id"
+    if rec.get("status") != "PASS" or rec.get("evidence") is not True:
+        return "d5a-2.json is not an evidence record with status PASS"
+    if rec.get("ledger_consumed") is not True:
+        return "d5a-2.json ledger_consumed is not true"
+    if rec.get("attempt") != 2:
+        return "d5a-2.json attempt is not 2"
+    if list(rec.get("seeds", [])) != d5a_seeds(2):
+        return "d5a-2.json seeds are not the attempt-2 seeds"
+    if not str(rec.get("code_sha", "")).startswith(D5A_ATTEMPT2_CODE):
+        return "d5a-2.json code_sha is not the attempt-2 code"
     return None
 
 
@@ -2665,7 +2700,8 @@ def d5a_frozen_problem(rec: Mapping[str, Any]) -> str | None:
     """None if the d5a record is the full frozen evidence configuration (n = 20 000 per energy and
     arm, B = 10, energies 100/200/300, k = 3, ATTEMPT 2 (amendment D5a-1) with seeds 30092503-505
     mapped to the energies, both arms present and valid, ledger consumed, PASS, guard recomputed
-    under the amended rule), else the reason.  The attempt-1 FAIL record (status FAIL, seeds
+    under the amended rule; observable (A) RECOMPUTED for every energy from the stored arm tallies
+    and required to equal the stored ``check`` and to pass), else the reason.  The attempt-1 FAIL record (status FAIL, seeds
     30092500-502, no attempt key) is refused."""
     if rec.get("status") != "PASS":
         return "status is not PASS"
@@ -2753,6 +2789,18 @@ def d5a_frozen_problem(rec: Mapping[str, Any]) -> str | None:
                 return f"guard at {e:g} MeV cannot be recomputed from the stored arms ({exc!r})"
             if again.get("pass") is not True:
                 return f"guard at {e:g} MeV recomputed from the stored arms is not pass"
+        stored = p.get("check")
+        pts = stored.get("points") if isinstance(stored, Mapping) else None
+        if not isinstance(pts, list) or len(pts) != len(D5A_FRACTIONS):
+            return f"check at {e:g} MeV has no / wrong point results"
+        try:
+            again_all = d5a_check(arms["tau"], arms["nuclear"], k=D5A_K)
+        except (KeyError, TypeError, ValueError, IndexError, AttributeError) as exc:
+            return f"check at {e:g} MeV cannot be recomputed from the stored arms ({exc!r})"
+        if again_all.get("pass") is not True:
+            return f"check at {e:g} MeV recomputed from the stored arms is not pass"
+        if jcanon(again_all) != jcanon(stored):
+            return f"check at {e:g} MeV differs from the recomputation"
     return None
 
 
@@ -3779,8 +3827,14 @@ def cmd_run(cmd: str, out: Path, data_dir: Path, table_id: str = TABLE_ID,
             if p.is_file():
                 recs[name] = json.loads(p.read_text(encoding="utf-8"))
         p = out / D5A_RECORD[2]  # the D5a evidence record is attempt 2 (amendment D5a-1)
+        d5a_sha: str | None = None
         if p.is_file():
-            recs["d5a"] = json.loads(p.read_text(encoding="utf-8"))
+            raw2 = p.read_bytes()
+            why = d5a_attempt2_problem(raw2)
+            if why is not None:
+                raise SystemExit(f"refused: {why}")
+            d5a_sha = sha256_bytes(raw2)
+            recs["d5a"] = json.loads(raw2)
         p = out / D5A_RECORD[1]  # the attempt-1 FAIL record must be the pinned one when present
         if p.is_file():
             why = d5a_attempt1_problem(p.read_bytes())
@@ -3789,7 +3843,7 @@ def cmd_run(cmd: str, out: Path, data_dir: Path, table_id: str = TABLE_ID,
             recs["d5a_fail"] = json.loads(p.read_text(encoding="utf-8"))
         chain_p = ROOT / CHAIN_REL
         chain = json.loads(chain_p.read_text(encoding="utf-8")) if chain_p.is_file() else None
-        body = run_triggers(recs, chain, out=out)  # plan = the committed plan of this tree
+        body = run_triggers(recs, chain, out=out, d5a_sha256=d5a_sha)  # plan = the committed plan of this tree
         acqs = [a for r in recs.values() for a in r.get("data_acquisitions", [])]
         uniq = {json.dumps(a, sort_keys=True): a for a in acqs}
         write_json(out / "triggers.json", common(cmd, table_id, list(uniq.values()), []) | body)
