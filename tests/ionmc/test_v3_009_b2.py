@@ -2217,7 +2217,8 @@ def test_d5b_archive_closure_passes_and_binds(
     env = d5b_env
     recs, part, led_dir = _e2e(env, tmp_path, monkeypatch, SC_BUDGET)
     cl = part["archive_closure"]
-    assert cl["checked_at_collect"] is True and cl["newest_run_id"] == _rid(20)
+    assert cl["newest_run_id"] == _rid(20) and "checked_at_collect" not in cl
+    assert cl["newest_record_sha256"] == env.shas[_rid(20)]
     assert cl["total_runs"] == 2 + 3 + 1
     res = B.run_triggers(recs, CHAIN, out=led_dir)
     assert res["d5_archive_closure"]["newest_run_id"] == _rid(20)
@@ -2226,6 +2227,24 @@ def test_d5b_archive_closure_passes_and_binds(
     res = B.run_triggers(recs, CHAIN, out=led_dir)
     assert res["d5_archive_closure"]["newest_run_id"] == late
     assert res["d5_archive_closure"]["total_runs"] == 2 + 3 + 2
+    # an edited d5.json claiming another closure is refused (the closure is reconstructed)
+    stored = recs["d5"]["archive_closure"]
+    other = {"newest_run_id": late, "newest_record_sha256": env.shas[late],
+             "total_runs": 2 + 3 + 2, "digest": "0" * 64}  # fmt: skip
+    edits = {
+        "newest_run_id": dict(stored, newest_run_id=late),
+        "total_runs": dict(stored, total_runs=stored["total_runs"] + 1),
+        "digest": dict(stored, digest="0" * 64),
+        "newest_record_sha256": dict(stored, newest_record_sha256="0" * 64),
+        "missing newest record": dict(stored, newest_run_id=_rid(9, "20261218")),
+        "coherent but another newest": other,
+        "extra key": dict(stored, checked_at_collect=True),
+    }
+    for name, cl in edits.items():
+        bad = dict(recs, d5=dict(recs["d5"], archive_closure=cl))
+        with pytest.raises(SystemExit, match="archive_closure|newest record|missing"):
+            B.run_triggers(bad, CHAIN, out=led_dir)
+        assert name
     # a D5b retry launched after the collection: triggers refuse
     env.later(RETRY_ARGV, hour=23)
     with pytest.raises(SystemExit, match="outside the collected campaign"):
@@ -2264,11 +2283,12 @@ def test_d5b_archive_closure_refusals(d5b_env: _D5bEnv) -> None:
     with pytest.raises(SystemExit, match="another run_id"):
         B.d5b_archive_closure(att, w)
     wrong.unlink()
-    ghost = _rid(9, "20261218")  # N lists an incomplete run: it must have no materialized record
-    inc = env.later(["python", "u.py"], hour=21, incomplete=[ghost])
-    assert B.d5b_archive_closure(att, w)["newest_run_id"] == inc
+    ghost = _rid(9, "20261218")  # N lists an incomplete run: finality is unproven
+    env.later(["python", "u.py"], hour=21, incomplete=[ghost])
+    with pytest.raises(SystemExit, match=f"incomplete run {ghost} in the newest inventory"):
+        B.d5b_archive_closure(att, w)
     (env.hr / f"{ghost}.json").write_text(json.dumps({"run_id": ghost, "argv": ["python"]}))
-    with pytest.raises(SystemExit, match="does not match the signed inventory"):
+    with pytest.raises(SystemExit, match="incomplete run"):  # incomplete but materialized
         B.d5b_archive_closure(att, w)
 
 
