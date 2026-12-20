@@ -1180,6 +1180,10 @@ def run_triggers(records: Mapping[str, Mapping[str, Any]],
                 or f1.get("evidence") is not True or list(f1.get("seeds", [])) != d5a_seeds(1)):  # fmt: skip
             raise SystemExit("refused: D5a evidence needs the pinned attempt-1 FAIL record "
                              "d5a.json (missing or not the attempt-1 record)")  # fmt: skip
+    if "d5a" in later:  # the frozen D5a rule text is the current plan's, with or without d5
+        h5a_rec = later["d5a"].get("d5_rule_text_sha256")
+        if not isinstance(h5a_rec, str) or h5a_rec != d5_rule_text_sha256(plan_path):
+            raise SystemExit("refused: d5_rule_text_sha256 differs from the current plan text")
     ledger_bind: dict[str, Any] = {}
     closure_bind: dict[str, Any] = {}
     entries: dict[int, Any] = {}

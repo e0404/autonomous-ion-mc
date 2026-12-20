@@ -1806,6 +1806,15 @@ def test_triggers_bind_d5a_ledger_without_d5() -> None:
         _rt(recs(), CHAIN, ledger=_ledger(a1_run_id=None, **pend))
     with pytest.raises(SystemExit, match="D5a ledger state"):  # attempt-2 run_id mismatch
         _rt(recs(), CHAIN, ledger=_ledger(run_id="other", **pend))
+    for bad_hash in (None, "", "y" * 64, 7):  # missing / stale / arbitrary D5a rule hash
+        bad = recs()
+        bad["d5a"] = dict(bad["d5a"], d5_rule_text_sha256=bad_hash)
+        with pytest.raises(SystemExit, match="current plan text"):
+            _rt(bad, CHAIN, ledger=_ledger(**pend))
+    nohash = recs()
+    del nohash["d5a"]["d5_rule_text_sha256"]
+    with pytest.raises(SystemExit, match="current plan text"):
+        _rt(nohash, CHAIN, ledger=_ledger(**pend))
     gone = recs()
     del gone["d5a_fail"]
     with pytest.raises(SystemExit, match="attempt-1 FAIL record"):
