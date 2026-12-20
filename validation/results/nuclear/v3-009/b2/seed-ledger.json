@@ -103,9 +103,9 @@
       "d": 5,
       "j": 10,
       "purpose": "D5b",
-      "run_id": null,
+      "run_id": "d5-e0493b73-20261220T161123Z",
       "seed": 30092510,
-      "status": "planned"
+      "status": "consumed"
     },
     {
       "case": 2,
@@ -113,9 +113,9 @@
       "d": 5,
       "j": 20,
       "purpose": "D5b",
-      "run_id": null,
+      "run_id": "d5-e0493b73-20261220T161123Z",
       "seed": 30092520,
-      "status": "planned"
+      "status": "consumed"
     },
     {
       "case": 3,
@@ -123,9 +123,9 @@
       "d": 5,
       "j": 30,
       "purpose": "D5b",
-      "run_id": null,
+      "run_id": "d5-e0493b73-20261220T161123Z",
       "seed": 30092530,
-      "status": "planned"
+      "status": "consumed"
     },
     {
       "case": 0,
