@@ -29,6 +29,7 @@ Not a clinical claim.
 from __future__ import annotations
 
 import argparse
+import datetime
 import hashlib
 import importlib.util
 import json
@@ -1155,7 +1156,8 @@ def h3_combined(d3b: Mapping[str, Mapping[str, Any]], d3a: Mapping[str, Any]) ->
 
 def run_triggers(records: Mapping[str, Mapping[str, Any]],
                  chain: Mapping[str, Any] | None = None,
-                 plan_path: Path | None = None) -> dict[str, Any]:  # fmt: skip
+                 plan_path: Path | None = None,
+                 ledger: Mapping[str, Any] | None = None) -> dict[str, Any]:  # fmt: skip
     """``d5.json`` (and a ``d5a.json`` PASS) are generated at the D5 code SHA, later than the
     d1-d4/d3a records: they may carry a different ``code_sha`` only if their ``src_ionmc_tree`` is
     reached from the records' SHA through the A-7 chain (clarification 3 (8)); the path is
@@ -1172,6 +1174,13 @@ def run_triggers(records: Mapping[str, Mapping[str, Any]],
         if why is not None:
             raise SystemExit(f"refused: d5a.json is not the frozen D5a evidence: {why}")
     if "d5" in later:
+        entries = {int(e["seed"]): e for e in (ledger or {}).get("entries", [])}
+        for j in range(len(D5A_ENERGIES)):
+            e = entries.get(seed(5, j))
+            if (e is None or e.get("status") != "consumed" or e.get("purpose") != "D5a"
+                    or not later["d5a"].get("run_id") or e.get("run_id") != later["d5a"]["run_id"]):  # fmt: skip
+                raise SystemExit("refused: D5a ledger state not consumed/mismatched "
+                                 f"(seed {seed(5, j)})")  # fmt: skip
         h5a, h5 = later["d5a"].get("d5_rule_text_sha256"), later["d5"].get("d5_rule_text_sha256")
         if not h5a or h5a != h5:
             raise SystemExit("refused: d5a.json and d5.json differ in d5_rule_text_sha256")
@@ -1959,6 +1968,25 @@ def d5a_counters(counters: Mapping[str, Any] | None) -> dict[str, int]:
     return out
 
 
+def d5a_candidate_spy(real: Callable[..., Any], stats: list[int]) -> Callable[..., Any]:
+    """Wrapper of ``_Reference._candidate`` (the single entry of every 0041 candidate, the primary's
+    and the fragment protons'; there is no separate ``_sp_candidate``).  For a fragment proton
+    (``_sp_ctx``, generation >= 1) it counts the candidate (``stats[0]``) and, if either the
+    candidate's energy argument (post-step E1) or the pre-step energy of the step that led to it
+    (``_d5_last_e_pre``, stored by the ``_sp_step`` spy) exceeds 250 MeV, a violation
+    (``stats[1]``): above 250 MeV no candidate may exist."""
+
+    def spy(self: Any, h: int, batch: int, gid: int, nc: int, rows: Any, s_hat: float,
+            energy: float, *a: Any, **k: Any) -> Any:  # fmt: skip
+        if getattr(self, "_sp_ctx", False) and int(self.generation) >= 1:
+            stats[0] += 1
+            e_pre = float(getattr(self, "_d5_last_e_pre", 0.0))
+            stats[1] += int(float(energy) > D5_GUARD_MEV or e_pre > D5_GUARD_MEV)
+        return real(self, h, batch, gid, nc, rows, s_hat, energy, *a, **k)
+
+    return spy
+
+
 def d5a_run(energy_mev: float, n: int, seed_value: int, arm: str, n_batches: int = 10
             ) -> dict[str, Any]:  # fmt: skip
     """One D5a arm: a 12C ion run (python, float64, water box 100 x 100 x 600 mm, 2 mm "flu" pitch,
@@ -1995,11 +2023,13 @@ def d5a_run(energy_mev: float, n: int, seed_value: int, arm: str, n_batches: int
     born_z: list[float] = []
     real_event = ref._Reference._event
     real_step = ref._Reference._sp_step
+    cand_stats = [0, 0]  # [fragment-proton candidates, those above 250 MeV]
     steps_chk = [0, 0]  # [fragment-proton steps with pre-step E > 250 MeV, those that changed tau]
 
     def sp_step(self: Any, batch: int, m: int, rho: float, s_act: float, e_pre: float,
                 *a: Any, **k: Any) -> Any:  # fmt: skip
         tau0 = self._sp_tau
+        self._d5_last_e_pre = float(e_pre)
         res = real_step(self, batch, m, rho, s_act, e_pre, *a, **k)
         if e_pre > D5_GUARD_MEV:
             steps_chk[0] += 1
@@ -2044,7 +2074,9 @@ def d5a_run(energy_mev: float, n: int, seed_value: int, arm: str, n_batches: int
             um.patch.object(IE, "sample_ion_event", sample), \
             um.patch.object(ref, "ion_event_outcome", outcome), \
             um.patch.object(ref._Reference, "_event", event), \
-            um.patch.object(ref._Reference, "_sp_step", sp_step):  # fmt: skip
+            um.patch.object(ref._Reference, "_sp_step", sp_step), \
+            um.patch.object(ref._Reference, "_candidate",
+                            d5a_candidate_spy(ref._Reference._candidate, cand_stats)):  # fmt: skip
         t0 = time.perf_counter()
         part = run_range(eff, 0, n)
         wall = time.perf_counter() - t0
@@ -2072,6 +2104,8 @@ def d5a_run(energy_mev: float, n: int, seed_value: int, arm: str, n_batches: int
         "energy_mev": float(energy_mev), "arm": arm,
         "counters": counters,
         "steps_above_250_checked": steps_chk[0], "tau_increments_above_250": steps_chk[1],
+        "candidates_checked": cand_stats[0], "candidates_above_250": cand_stats[1],
+        "d5_proton_table_id": str(meta["table_id"]),
         "event_energies_checked": len(ev_t1),
         "event_energy_max_mev": max((t for _, t in ev_t1), default=None),
         "event_generations": sorted({g for g, _ in ev_t1}),
@@ -2140,6 +2174,11 @@ def _d5a_guard(tau_res: Mapping[str, Any], nuc_res: Mapping[str, Any]) -> dict[s
     for arm, r in (("tau", tau_res), ("nuclear", nuc_res)):  # whole-trajectory tau guard
         g[f"steps_above_250_checked_{arm}"] = int(r.get("steps_above_250_checked", -1))
         g[f"tau_increments_above_250_{arm}"] = int(r.get("tau_increments_above_250", -1))
+    for arm, r in (("tau", tau_res), ("nuclear", nuc_res)):  # no candidate above 250 MeV
+        g[f"candidates_checked_{arm}"] = int(r.get("candidates_checked", -1))
+        g[f"candidates_above_250_{arm}"] = int(r.get("candidates_above_250", -1))
+    g["candidates_checked"] = g["candidates_checked_tau"] + g["candidates_checked_nuclear"]
+    g["candidates_above_250"] = g["candidates_above_250_tau"] + g["candidates_above_250_nuclear"]
     g["steps_above_250_checked"] = (g["steps_above_250_checked_tau"]
                                     + g["steps_above_250_checked_nuclear"])  # fmt: skip
     g["tau_increments_above_250"] = (g["tau_increments_above_250_tau"]
@@ -2152,6 +2191,8 @@ def _d5a_guard(tau_res: Mapping[str, Any], nuc_res: Mapping[str, Any]) -> dict[s
         and g["events_equal_sp_interactions"]
         and g["steps_above_250_checked_tau"] > 0 and g["steps_above_250_checked_nuclear"] > 0
         and g["tau_increments_above_250_tau"] == 0 and g["tau_increments_above_250_nuclear"] == 0
+        and g["candidates_checked_tau"] >= 0 and g["candidates_checked_nuclear"] >= 0
+        and g["candidates_above_250_tau"] == 0 and g["candidates_above_250_nuclear"] == 0
         and (ev_max is None or float(ev_max) <= D5_GUARD_MEV + 1.0e-9)
     )  # fmt: skip
     return g
@@ -2237,7 +2278,13 @@ def cmd_d5a(out: Path, ledger_dir: Path, n: int, energies: Sequence[float], k: f
     body = d5a_all(n, energies, k)
     full = n == D5A_N and tuple(energies) == D5A_ENERGIES and k == D5A_K
     consume = bool(full and body["status"] == "PASS" and (ledger_dir / LEDGER_NAME).is_file())
+    ident = code_identity()
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    run_id = f"d5a-{ident['code_sha'][:8]}-{stamp}"
+    if consume:  # the ledger is the authority: consumed FIRST, the record written after
+        ledger_consume(ledger_dir, ledger, seeds, run_id)
     rec = common("d5a", TABLE_ID, [], seeds) | {
+        "run_id": run_id,
         "section": "d5a", "d5_rule_text_sha256": d5_rule_text_sha256(), "k": k, "n": n,
         "n_batches": 10, "evidence": full, "ledger_consumed": consume,
         "energies_mev": [float(e) for e in energies], "table_id_loaded": body["energies"][0][
@@ -2254,8 +2301,6 @@ def cmd_d5a(out: Path, ledger_dir: Path, n: int, energies: Sequence[float], k: f
         "invalid_reasons": body["invalid_reasons"],
         "status": body["status"]} | {"d5a": body["energies"]}  # fmt: skip
     write_json(out, rec)
-    if consume:
-        ledger_consume(ledger_dir, ledger, seeds, out.name)
     if body["status"] != "PASS":
         print("D5a FAIL: DEFECT STOP (implementation finding; never re-graded)", file=sys.stderr)
         return 3
@@ -2268,6 +2313,8 @@ def d5a_frozen_problem(rec: Mapping[str, Any]) -> str | None:
     arms present and valid, ledger consumed, PASS), else the reason."""
     if rec.get("status") != "PASS":
         return "status is not PASS"
+    if not rec.get("run_id"):
+        return "run_id missing"
     if rec.get("evidence") is not True or rec.get("ledger_consumed") is not True:
         return "not an evidence record (smoke / subset run: evidence or ledger_consumed false)"
     if rec.get("n") != D5A_N or rec.get("n_batches") != 10:
@@ -2291,6 +2338,20 @@ def d5a_frozen_problem(rec: Mapping[str, Any]) -> str | None:
                 return f"arm {a} missing at {e:g} MeV"
             if r.get("valid") is not True or r.get("n") != D5A_N or r.get("n_batches") != 10:
                 return f"arm {a} at {e:g} MeV is invalid or not 20000 / 10"
+            if float(r.get("energy_mev", -1)) != e or r.get("seed") != seed(5, j):
+                return f"arm {a} at {e:g} MeV has a different energy / seed"
+            if r.get("control") != D5B_ARMS[a]:
+                return f"arm {a} at {e:g} MeV has control {r.get('control')!r}"
+            cnt = r.get("counters")
+            if not isinstance(cnt, Mapping) or any(
+                isinstance(cnt.get(c), bool) or cnt.get(c) != 0 for c in D5A_COUNTERS
+            ):
+                return f"arm {a} at {e:g} MeV: a counter is missing or not 0"
+            if not rec.get("d5_proton_table_id") or not (
+                r.get("table_id") == r.get("d5_proton_table_id") == rec.get("d5_proton_table_id")
+                == rec.get("table_id_loaded")
+            ):
+                return f"arm {a} at {e:g} MeV: proton table id differs from the record's"
         if not (p.get("check") or {}).get("pass"):
             return f"check at {e:g} MeV is not PASS"
     return None
@@ -2607,7 +2668,7 @@ def _sampler() -> Callable[..., list[Any]]:
 
 
 def cmd_run(cmd: str, out: Path, data_dir: Path, table_id: str = TABLE_ID,
-            repro: Path | None = None) -> int:  # fmt: skip
+            repro: Path | None = None, ledger_path: Path | None = None) -> int:  # fmt: skip
     if cmd == "seeds":
         return cmd_seeds(out)
     if cmd == "a12":
@@ -2633,7 +2694,9 @@ def cmd_run(cmd: str, out: Path, data_dir: Path, table_id: str = TABLE_ID,
                 recs[name] = json.loads(p.read_text(encoding="utf-8"))
         chain_p = ROOT / CHAIN_REL
         chain = json.loads(chain_p.read_text(encoding="utf-8")) if chain_p.is_file() else None
-        body = run_triggers(recs, chain)  # plan = the committed plan of this tree
+        led_p = ledger_path if ledger_path is not None else out / LEDGER_NAME
+        led = json.loads(led_p.read_text(encoding="utf-8")) if led_p.is_file() else None
+        body = run_triggers(recs, chain, ledger=led)  # plan = the committed plan of this tree
         acqs = [a for r in recs.values() for a in r.get("data_acquisitions", [])]
         uniq = {json.dumps(a, sort_keys=True): a for a in acqs}
         write_json(out / "triggers.json", common(cmd, table_id, list(uniq.values()), []) | body)
@@ -2704,6 +2767,8 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--data-dir", type=Path, default=ROOT / DATA_REL)
         if c == "d3a":
             p.add_argument("--qual6-reproduction", type=Path, required=True)
+        if c == "triggers":
+            p.add_argument("--ledger", type=Path, default=None)
         if c == "d5a":
             p.add_argument("--n", type=int, default=D5A_N)
             p.add_argument("--energies", default=",".join(str(int(e)) for e in D5A_ENERGIES))
@@ -2736,7 +2801,8 @@ def main(argv: list[str]) -> int:
     if a.cmd == "d5b-collect":
         return cmd_d5b_collect(a.inputs, a.out, [x for x in a.host_run_ids.split(",") if x],
                                [x for x in a.log_dirs.split(",") if x])  # fmt: skip
-    return cmd_run(a.cmd, a.out, a.data_dir, repro=getattr(a, "qual6_reproduction", None))
+    return cmd_run(a.cmd, a.out, a.data_dir, repro=getattr(a, "qual6_reproduction", None),
+                   ledger_path=getattr(a, "ledger", None))
 
 
 if __name__ == "__main__":

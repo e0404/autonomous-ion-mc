@@ -467,7 +467,7 @@ def test_triggers_status_rules() -> None:
             "d4": dict(base, outcomes={"H4": {"He": {"outcome": "NOT_EVALUABLE"},
                                               "C": {"outcome": "NOT_FIRED"},
                                               "O": {"outcome": "NOT_FIRED"}}})}  # fmt: skip
-    res = B.run_triggers(recs)
+    res = _rt(recs)
     st = res["hypothesis_status"]
     # H3: 16O NOT_FIRED (AGREE + D3(b) NOT_FIRED); 12C / 4He NOT_EVALUABLE -> overall NOT_FIRED
     assert res["per_hypothesis_projectile"]["H3"] == {"He": "NOT_EVALUABLE", "C": "NOT_EVALUABLE",
@@ -475,22 +475,22 @@ def test_triggers_status_rules() -> None:
     assert st == {"H1": "UNDETERMINED", "H2": "UNDETERMINED", "H3": "NOT_FIRED",
                   "H4": "NOT_FIRED", "H5": "PENDING_D5"}  # fmt: skip
     with pytest.raises(SystemExit, match="d3a"):
-        B.run_triggers({k: v for k, v in recs.items() if k != "d3a"})
+        _rt({k: v for k, v in recs.items() if k != "d3a"})
     assert res["summary"] == "incomplete: D5 pending"
     recs["d5"] = dict(base, outcomes={"H5": per("NOT_FIRED")})
     recs["d5a"] = dict(base, d5_rule_text_sha256=H5R, **_d5a_frozen())
     recs["d5"] = dict(recs["d5"], d5_rule_text_sha256=H5R)
-    assert B.run_triggers(recs)["summary"] == (
+    assert _rt(recs)["summary"] == (
         "no trigger fired among the evaluable hypotheses; H1, H2 undetermined"
     )
     recs["d3"] = dict(recs["d3"], outcomes={"H3": dict(per("NOT_FIRED"), O={"outcome": "FIRED"})})
-    assert B.run_triggers(recs)["hypothesis_status"]["H3"] == "FIRED"
+    assert _rt(recs)["hypothesis_status"]["H3"] == "FIRED"
     with pytest.raises(SystemExit, match="code_sha"):
-        B.run_triggers(dict(recs, d4=dict(recs["d4"], code_sha="b" * 40)))
+        _rt(dict(recs, d4=dict(recs["d4"], code_sha="b" * 40)))
     with pytest.raises(SystemExit, match="DEFECT"):
-        B.run_triggers(dict(recs, d2=dict(recs["d2"], status="DEFECT_STOP")))
+        _rt(dict(recs, d2=dict(recs["d2"], status="DEFECT_STOP")))
     with pytest.raises(SystemExit, match="D3\\(c\\)"):
-        B.run_triggers(dict(recs, d3=dict(recs["d3"], d3c={})))
+        _rt(dict(recs, d3=dict(recs["d3"], d3c={})))
 
 
 def test_strict_json_writer(tmp_path: Path) -> None:
@@ -1374,14 +1374,30 @@ def test_chain_path_reachability() -> None:
 
 
 H5R = B.d5_rule_text_sha256()
+RUN_ID = "d5a-0f733d4f-20261220T000000Z"
+PTAB = "p" * 64
+
+
+def _ledger(run_id: str | None = RUN_ID, status: str = "consumed") -> dict[str, Any]:
+    return {"entries": [{"seed": 30092500 + j, "purpose": "D5a", "status": status,
+                         "run_id": run_id} for j in range(3)]}  # fmt: skip
+
+
+def _rt(recs: Any, chain: Any = None, **kw: Any) -> Any:
+    kw.setdefault("ledger", _ledger())
+    return B.run_triggers(recs, chain, **kw)
 
 
 def _d5a_frozen(**over: Any) -> dict[str, Any]:
     """The frozen D5a evidence record (fields consumed by ``d5a_frozen_problem``)."""
-    arm = {"valid": True, "n": 20000, "n_batches": 10}
-    per = [{"energy_mev": e, "seed": 30092500 + j, "check": {"pass": True},
-            "arms": {"tau": dict(arm), "nuclear": dict(arm)}}
-           for j, e in enumerate((100.0, 200.0, 300.0))]  # fmt: skip
+    ctl = B.D5B_ARMS
+    per = []
+    for j, e in enumerate((100.0, 200.0, 300.0)):
+        arms = {a: {"valid": True, "n": 20000, "n_batches": 10, "energy_mev": e,
+                    "seed": 30092500 + j, "control": ctl[a], "table_id": PTAB,
+                    "d5_proton_table_id": PTAB, "counters": dict.fromkeys(B.D5A_COUNTERS, 0)}
+                for a in ("tau", "nuclear")}  # fmt: skip
+        per.append({"energy_mev": e, "seed": 30092500 + j, "check": {"pass": True}, "arms": arms})
     return {
         "status": "PASS",
         "evidence": True,
@@ -1392,6 +1408,9 @@ def _d5a_frozen(**over: Any) -> dict[str, Any]:
         "energies_mev": [100.0, 200.0, 300.0],
         "seeds": [30092500, 30092501, 30092502],
         "d5a": per,
+        "run_id": RUN_ID,
+        "d5_proton_table_id": PTAB,
+        "table_id_loaded": PTAB,
     } | over
 
 
@@ -1417,36 +1436,36 @@ def test_triggers_invalid_message_on_stderr(capsys: pytest.CaptureFixture[str]) 
     inv = _trigger_recs("688fb804" + "b" * 32, "T3")
     inv["d5"] = dict(inv["d5"], status="INVALID")
     with pytest.raises(SystemExit):
-        B.run_triggers(inv, CHAIN)
+        _rt(inv, CHAIN)
     assert B.D5_INVALID_REFUSAL in capsys.readouterr().err
 
 
 def test_triggers_consume_d5_through_the_chain() -> None:
     recs = _trigger_recs("688fb804" + "b" * 32, "T3")
-    res = B.run_triggers(recs, CHAIN)
+    res = _rt(recs, CHAIN)
     assert res["hypothesis_status"]["H5"] == "FIRED" and res["d5_chain"]["d5"]["chain_path"] == [
         {"from_sha": "0f733d4f", "to_sha": "688fb804"}]  # fmt: skip
     assert res["d5_chain"]["d5a"]["same_code_sha"] is False
     assert "d5a" not in res["records"]
     with pytest.raises(SystemExit, match="A-7 chain"):  # not reachable / no chain given
-        B.run_triggers(_trigger_recs("688fb804" + "b" * 32, "T9"), CHAIN)
+        _rt(_trigger_recs("688fb804" + "b" * 32, "T9"), CHAIN)
     with pytest.raises(SystemExit, match="A-7 chain"):
-        B.run_triggers(recs, None)
+        _rt(recs, None)
     same = _trigger_recs("0f733d4f" + "a" * 32, "T0")  # same code_sha: no chain needed
-    assert B.run_triggers(same, None)["d5_chain"]["d5"] == {"same_code_sha": True}
+    assert _rt(same, None)["d5_chain"]["d5"] == {"same_code_sha": True}
     for k in ("table_id", "rule_text_sha256"):  # the other gates are unchanged
         bad = _trigger_recs("688fb804" + "b" * 32, "T3")
         bad["d5"] = dict(bad["d5"], **{k: "other"})
         with pytest.raises(SystemExit, match=k):
-            B.run_triggers(bad, CHAIN)
+            _rt(bad, CHAIN)
     bad = _trigger_recs("688fb804" + "b" * 32, "T3")
     bad["d5a"] = dict(bad["d5a"], status="FAIL")
     with pytest.raises(SystemExit, match="d5a"):
-        B.run_triggers(bad, CHAIN)
+        _rt(bad, CHAIN)
     inv = _trigger_recs("688fb804" + "b" * 32, "T3")  # D5 INVALID is a DEFECT STOP: refused
     inv["d5"] = dict(inv["d5"], status="INVALID")
     with pytest.raises(SystemExit) as exc:
-        B.run_triggers(inv, CHAIN)
+        _rt(inv, CHAIN)
     assert exc.value.code == 2
     assert B.D5_INVALID_REFUSAL == (
         "DEFECT STOP: D5 INVALID (observable (A) disagreement); an amendment is required "
@@ -1455,19 +1474,19 @@ def test_triggers_consume_d5_through_the_chain() -> None:
     nod5a = _trigger_recs("688fb804" + "b" * 32, "T3")  # d5 without a PASS d5a: refused
     del nod5a["d5a"]
     with pytest.raises(SystemExit, match="d5a"):
-        B.run_triggers(nod5a, CHAIN)
+        _rt(nod5a, CHAIN)
     bad = _trigger_recs("688fb804" + "b" * 32, "T3")
     bad["d5"] = dict(bad["d5"], status="DEFECT_STOP")
     with pytest.raises(SystemExit, match="DEFECT"):
-        B.run_triggers(bad, CHAIN)
+        _rt(bad, CHAIN)
     nod5 = _trigger_recs("x", "y")
     del nod5["d5"], nod5["d5a"]
-    assert B.run_triggers(nod5, None)["hypothesis_status"]["H5"] == "PENDING_D5"
+    assert _rt(nod5, None)["hypothesis_status"]["H5"] == "PENDING_D5"
 
 
 def test_triggers_require_frozen_d5a_and_rule_binding() -> None:
     d5_sha = "688fb804" + "b" * 32
-    assert B.run_triggers(_trigger_recs(d5_sha, "T3"), CHAIN)["hypothesis_status"]["H5"] == "FIRED"
+    assert _rt(_trigger_recs(d5_sha, "T3"), CHAIN)["hypothesis_status"]["H5"] == "FIRED"
 
     def with_d5a(**over: Any) -> dict[str, Any]:
         r = _trigger_recs(d5_sha, "T3")
@@ -1491,14 +1510,109 @@ def test_triggers_require_frozen_d5a_and_rule_binding() -> None:
     }
     for name, over in cases.items():
         with pytest.raises(SystemExit, match="frozen D5a evidence"):
-            B.run_triggers(with_d5a(**over), CHAIN)
+            _rt(with_d5a(**over), CHAIN)
         assert name
     r = _trigger_recs(d5_sha, "T3")  # rule-hash binding
     r["d5"] = dict(r["d5"], d5_rule_text_sha256="x" * 64)
     with pytest.raises(SystemExit, match="differ in d5_rule_text_sha256"):
-        B.run_triggers(r, CHAIN)
+        _rt(r, CHAIN)
     r = _trigger_recs(d5_sha, "T3")
     for k in ("d5", "d5a"):  # equal between the records but not the current plan's
         r[k] = dict(r[k], d5_rule_text_sha256="y" * 64)
     with pytest.raises(SystemExit, match="current plan"):
-        B.run_triggers(r, CHAIN)
+        _rt(r, CHAIN)
+
+
+def test_triggers_bind_arms_and_ledger() -> None:
+    d5_sha = "688fb804" + "b" * 32
+
+    def recs(per: Any = None, **over: Any) -> dict[str, Any]:
+        r = _trigger_recs(d5_sha, "T3")
+        rec = dict(r["d5a"], **over)
+        if per is not None:
+            rec["d5a"] = per
+        r["d5a"] = rec
+        return r
+
+    assert _rt(recs(), CHAIN)["hypothesis_status"]["H5"] == "FIRED"
+
+    def per_with(j: int, arm: str, **kw: Any) -> Any:
+        per = _d5a_frozen()["d5a"]
+        per[j]["arms"][arm].update(kw)
+        return per
+
+    bad_arms = {
+        "copied energy": per_with(1, "tau", energy_mev=100.0),
+        "wrong seed": per_with(0, "nuclear", seed=30092501),
+        "wrong control": per_with(2, "tau", control="secondary_proton_nuclear"),
+        "counter nonzero": per_with(0, "tau", counters=dict.fromkeys(B.D5A_COUNTERS, 1)),
+        "counter missing": per_with(0, "tau", counters={}),
+        "table id": per_with(1, "nuclear", table_id="z" * 64),
+    }
+    for name, per in bad_arms.items():
+        with pytest.raises(SystemExit, match="frozen D5a evidence"):
+            _rt(recs(per), CHAIN)
+        assert name
+    with pytest.raises(SystemExit, match="frozen D5a evidence"):
+        _rt(recs(run_id=""), CHAIN)
+    # the ledger is the authority
+    for led in (
+        None,
+        _ledger(status="planned"),
+        _ledger(run_id="other"),
+        _ledger(run_id=None),
+        {"entries": _ledger()["entries"][:2]},
+    ):
+        with pytest.raises(SystemExit, match="D5a ledger state not consumed/mismatched"):
+            _rt(recs(), CHAIN, ledger=led)
+    led = _ledger()
+    led["entries"][2]["purpose"] = "D5b"
+    with pytest.raises(SystemExit, match="ledger state"):
+        _rt(recs(), CHAIN, ledger=led)
+
+
+def test_cmd_d5a_consumes_the_ledger_before_writing_the_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _ledgers(tmp_path, monkeypatch, [], [])
+    led_dir = tmp_path / "b2"
+    assert B.cmd_run("seeds", led_dir, tmp_path) == 0
+    order: list[str] = []
+    real_consume = B.ledger_consume
+    real_write = B.write_json
+
+    def consume(*a: Any) -> None:
+        order.append("ledger")
+        real_consume(*a)
+
+    def write(p: Path, o: Any) -> Path:
+        order.append("record")
+        return real_write(p, o)  # type: ignore[no-any-return]
+
+    monkeypatch.setattr(B, "ledger_consume", consume)
+    monkeypatch.setattr(B, "write_json", write)
+    per = _d5a_frozen()["d5a"]
+    for p in per:
+        for arm in p["arms"].values():
+            arm.update(wall_s=1.0, hist_per_s=2.0)
+    monkeypatch.setattr(
+        B, "d5a_all", lambda *a, **k: {"energies": per, "status": "PASS", "invalid_reasons": []}
+    )
+    monkeypatch.setattr(B, "code_identity", lambda: {"code_sha": "ab" * 20, "src_ionmc_tree": "T"})
+    monkeypatch.setattr(B, "rule_text_sha256", lambda p=None: "r")
+    monkeypatch.setattr(B, "d5_rule_text_sha256", lambda p=None: H5R)
+    monkeypatch.setattr(B, "scripts_tree_sha256", lambda: "s")
+    out = tmp_path / "d5a.json"
+    assert B.cmd_d5a(out, led_dir, B.D5A_N, B.D5A_ENERGIES, B.D5A_K) == 0
+    assert order[:2] == ["ledger", "record"]  # the ledger is consumed first
+    rec = json.loads(out.read_text(encoding="utf-8"))
+    led = json.loads((led_dir / "seed-ledger.json").read_text(encoding="utf-8"))
+    d5a = [e for e in led["entries"] if e["purpose"] == "D5a"]
+    assert rec["ledger_consumed"] is True and rec["evidence"] is True and rec["run_id"]
+    assert [e["status"] for e in d5a] == ["consumed"] * 3
+    assert {e["run_id"] for e in d5a} == {rec["run_id"]}
+    # a smoke run neither consumes the ledger nor claims evidence
+    out2 = tmp_path / "smoke.json"
+    assert B.cmd_d5a(out2, led_dir, 1000, (100.0,), 4.0) == 0
+    s = json.loads(out2.read_text(encoding="utf-8"))
+    assert s["ledger_consumed"] is False and s["evidence"] is False

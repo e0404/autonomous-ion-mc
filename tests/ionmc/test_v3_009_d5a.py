@@ -44,6 +44,7 @@ def _res(energy: float, arm: str, unint: Any, exptau: Any, total: Any, r80: floa
             "exptau": np.asarray(exptau, dtype=float), "total": np.asarray(total, dtype=float),
             "tau_sum": np.zeros_like(u), "sp_track_above_250_mm": 1.0, "valid": True,
             "steps_above_250_checked": 5, "tau_increments_above_250": 0,
+            "candidates_checked": 4, "candidates_above_250": 0,
             "counters": dict.fromkeys(B.D5A_COUNTERS, 0), "sp_interactions": 0, **kw}  # fmt: skip
 
 
@@ -117,6 +118,10 @@ def test_d5a_check_300_guard_whole_segment() -> None:
         assert not B.d5a_check(tau, dict(nuc, **{key: val}))["guard_pass"]  # whole-trajectory tau
         assert not B.d5a_check(dict(tau, **{key: val}), nuc)["guard_pass"]
     assert chk["guard"]["tau_increments_above_250"] == 0
+    assert chk["guard"]["candidates_checked"] == 8 and chk["guard"]["candidates_above_250"] == 0
+    for r in (dict(nuc, candidates_above_250=1), dict(nuc, candidates_checked=-1)):
+        assert not B.d5a_check(tau, r)["guard_pass"]
+    assert not B.d5a_check(dict(tau, candidates_above_250=2), nuc)["guard_pass"]
     assert chk["guard"]["steps_above_250_checked"] == 10
     bad = dict(nuc, event_energies_checked=6)  # event records do not match sp_interactions
     assert not B.d5a_check(tau, bad)["guard_pass"]
@@ -254,3 +259,32 @@ def test_d5a_all_missing_counters_fail() -> None:
         out = B.d5a_all(1000, (100.0,), 3.0, 10, runner=run)
         assert out["status"] == "FAIL"
         assert any("missing counter" in x for x in out["invalid_reasons"])
+
+
+def test_candidate_spy_injected_candidate_above_250_fails_the_guard() -> None:
+    from types import SimpleNamespace
+
+    calls: list[float] = []
+
+    def real(self: Any, h: int, batch: int, gid: int, nc: int, rows: Any, s_hat: float,
+             energy: float, *a: Any) -> tuple[int, float, bool]:  # fmt: skip
+        calls.append(energy)
+        return nc + 1, 0.0, False
+
+    stats = [0, 0]
+    spy = B.d5a_candidate_spy(real, stats)
+    frag = SimpleNamespace(_sp_ctx=True, generation=1, _d5_last_e_pre=0.0)
+    primary = SimpleNamespace(_sp_ctx=False, generation=0)
+    assert spy(frag, 0, 0, 5, 1, None, 1.0, 200.0) == (2, 0.0, False)  # below 250: counted only
+    spy(primary, 0, 0, 0, 1, None, 1.0, 900.0)  # not a fragment proton: ignored
+    assert stats == [1, 0] and calls == [200.0, 900.0]
+    spy(frag, 0, 0, 5, 1, None, 1.0, 260.0)  # injected: candidate energy above 250 MeV
+    assert stats == [2, 1]
+    frag2 = SimpleNamespace(_sp_ctx=True, generation=2, _d5_last_e_pre=251.0)
+    spy(frag2, 0, 0, 6, 1, None, 1.0, 249.0)  # the step began above 250 MeV
+    assert stats == [3, 2]
+    # the guard of a result carrying that count FAILS
+    tau, nuc = _guard_pair()
+    assert B.d5a_check(tau, dict(nuc, candidates_checked=stats[0],
+                                 candidates_above_250=stats[1]))["guard_pass"] is False  # fmt: skip
+    assert B.d5a_check(tau, dict(nuc, candidates_checked=3, candidates_above_250=0))["guard_pass"]
