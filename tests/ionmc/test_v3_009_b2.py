@@ -1779,6 +1779,43 @@ def test_triggers_require_frozen_d5a_and_rule_binding() -> None:
         _rt(r, CHAIN)
 
 
+def test_triggers_bind_d5a_ledger_without_d5() -> None:
+    """Regression (REVIEW-c5bba3f0): a PASS d5a-2.json is bound to the canonical ledger and to
+    the pinned attempt-1 record even when there is no d5.json."""
+    d5_sha = "688fb804" + "b" * 32
+
+    def recs() -> dict[str, Any]:
+        r = _trigger_recs(d5_sha, "T3")
+        del r["d5"]
+        return r
+
+    pend = {"d5b_status": "planned", "d5_run_id": None}
+    res = _rt(recs(), CHAIN, ledger=_ledger(**pend))
+    assert res["hypothesis_status"]["H5"] == "PENDING_D5"
+    assert res["d5a_run_id"] == RUN_ID and res["d5a_attempt1_run_id"] == B.D5A_ATTEMPT1_RUN_ID
+    assert res["ledger_sha256"]
+    with pytest.raises(SystemExit, match="canonical B2 record directory"):
+        _rt(recs(), CHAIN, ledger=_ledger(**pend), out=Path("/nonexistent-b2"))
+    with pytest.raises(SystemExit, match="canonical ledger.*missing"):
+        _rt(recs(), CHAIN, ledger=None)
+    led = _ledger(**pend)
+    led["entries"] = led["entries"][:3]
+    with pytest.raises(SystemExit, match="invalid"):
+        _rt(recs(), CHAIN, ledger=led)
+    with pytest.raises(SystemExit, match="D5a ledger state"):  # attempt 1 not consumed
+        _rt(recs(), CHAIN, ledger=_ledger(a1_run_id=None, **pend))
+    with pytest.raises(SystemExit, match="D5a ledger state"):  # attempt-2 run_id mismatch
+        _rt(recs(), CHAIN, ledger=_ledger(run_id="other", **pend))
+    gone = recs()
+    del gone["d5a_fail"]
+    with pytest.raises(SystemExit, match="attempt-1 FAIL record"):
+        _rt(gone, CHAIN, ledger=_ledger(**pend))
+    alt = recs()
+    alt["d5a_fail"] = dict(alt["d5a_fail"], status="PASS")
+    with pytest.raises(SystemExit, match="attempt-1 FAIL record"):
+        _rt(alt, CHAIN, ledger=_ledger(**pend))
+
+
 def test_triggers_bind_arms_and_ledger() -> None:
     d5_sha = "688fb804" + "b" * 32
 
@@ -2997,6 +3034,66 @@ def test_a_full_run_that_fails_consumes_its_seeds_and_a_rerun_is_refused(
     with pytest.raises(SystemExit) as exc:
         B.ledger_refuse_consumed(led, B.d5a_seeds(1))
     assert exc.value.code == 2
+
+
+def test_a_full_run_that_aborts_keeps_its_seeds_reserved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression (REVIEW-c5bba3f0): the seeds are reserved under the run_id BEFORE the first
+    history is transported, so a run that raises leaves them consumed and no record."""
+    led_dir = _seeded(tmp_path, monkeypatch)
+    _write_attempt1(led_dir, monkeypatch)
+    assert B.cmd_run("seeds", led_dir, tmp_path, consume_failed_d5a=True) == 0
+    _fake_all(monkeypatch, "PASS")
+
+    def boom(*a: Any, **k: Any) -> Any:
+        raise SystemExit("DEFECT STOP: injection invariant")
+
+    monkeypatch.setattr(B, "d5a_all", boom)
+    out = tmp_path / "d5a-2.json"
+    args = (led_dir, B.D5A_N, B.D5A_ENERGIES, B.D5A_K)
+    with pytest.raises(SystemExit, match="injection invariant"):
+        B.cmd_d5a(out, *args, 2)
+    assert not out.exists()
+    led = json.loads((led_dir / "seed-ledger.json").read_text(encoding="utf-8"))
+    mine = [e for e in led["entries"] if e["seed"] in B.d5a_seeds(2)]
+    assert [e["status"] for e in mine] == ["consumed"] * 3
+    run_ids = {e["run_id"] for e in mine}
+    assert len(run_ids) == 1 and next(iter(run_ids)).startswith("d5a-" + "ab" * 4 + "-")
+    _fake_all(monkeypatch, "PASS")  # a runner that would now succeed: still refused
+    with pytest.raises(SystemExit) as exc:
+        B.cmd_d5a(out, *args, 2)
+    assert exc.value.code == 2 and not out.exists()
+
+
+def test_a_full_run_record_carries_the_reserved_run_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for status in ("PASS", "FAIL"):
+        sub = tmp_path / status
+        sub.mkdir()
+        led_dir = _seeded(sub, monkeypatch)
+        _write_attempt1(led_dir, monkeypatch)
+        assert B.cmd_run("seeds", led_dir, sub, consume_failed_d5a=True) == 0
+        _fake_all(monkeypatch, status)
+        seen: list[Any] = []
+        real = B.d5a_all
+
+        def spy(*a: Any, _real: Any = real, _led: Path = led_dir, _s: Any = seen, **k: Any) -> Any:
+            doc = json.loads((_led / "seed-ledger.json").read_text(encoding="utf-8"))
+            mine = [e["status"] for e in doc["entries"] if e["seed"] in B.d5a_seeds(2)]
+            _s.append(mine)
+            return _real(*a, **k)
+
+        monkeypatch.setattr(B, "d5a_all", spy)
+        out = sub / "d5a-2.json"
+        B.cmd_d5a(out, led_dir, B.D5A_N, B.D5A_ENERGIES, B.D5A_K, 2)
+        assert seen == [["consumed"] * 3]  # reserved before the transport started
+        rec = json.loads(out.read_text(encoding="utf-8"))
+        led = json.loads((led_dir / "seed-ledger.json").read_text(encoding="utf-8"))
+        mine = [e for e in led["entries"] if e["seed"] in B.d5a_seeds(2)]
+        assert rec["ledger_consumed"] is True and rec["status"] == status
+        assert {e["run_id"] for e in mine} == {rec["run_id"]}
 
 
 def test_frozen_d5a_refuses_the_attempt_one_fail_record_and_wrong_attempt() -> None:

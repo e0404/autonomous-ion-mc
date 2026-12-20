@@ -1182,7 +1182,8 @@ def run_triggers(records: Mapping[str, Mapping[str, Any]],
                              "d5a.json (missing or not the attempt-1 record)")  # fmt: skip
     ledger_bind: dict[str, Any] = {}
     closure_bind: dict[str, Any] = {}
-    if "d5" in later:
+    entries: dict[int, Any] = {}
+    if "d5a" in later:  # D5a seed binding whenever D5a evidence is present (with or without d5)
         if out is None or out.resolve() != canonical_b2_dir():
             raise SystemExit("refused: d5.json is consumed only from the canonical B2 record "
                              f"directory {B2_REL} (ledger authority)")  # fmt: skip
@@ -1206,6 +1207,7 @@ def run_triggers(records: Mapping[str, Mapping[str, Any]],
                         or not rid or e.get("run_id") != rid):  # fmt: skip
                     raise SystemExit("refused: D5a ledger state not consumed/mismatched "
                                      f"(attempt {attempt}, seed {sd})")  # fmt: skip
+    if "d5" in later:
         d5 = later["d5"]
         d5_rid = d5.get("run_id")
         present, missing = d5.get("cases_present"), d5.get("cases_missing")
@@ -2622,13 +2624,14 @@ def cmd_d5a(out: Path, ledger_dir: Path, n: int, energies: Sequence[float], k: f
     if full:  # the frozen evidence run is made once: consumed seeds are never re-consumed
         d5a_require_attempt1_consumed(ledger_dir, ledger)
         ledger_refuse_consumed(ledger, seeds)
-    body = d5a_all(n, energies, k, attempt=2)
     consume = bool(full and (ledger_dir / LEDGER_NAME).is_file())  # whatever the status
     ident = code_identity()
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     run_id = f"d5a-{ident['code_sha'][:8]}-{stamp}"
-    if consume:  # the ledger is the authority: consumed FIRST (PASS or FAIL), the record after
+    if consume:  # the ledger is the authority: reserved BEFORE the first history is transported,
+        # so an aborted or crashed full run can never be repeated with the same seeds
         ledger_consume(ledger_dir, ledger, seeds, run_id)
+    body = d5a_all(n, energies, k, attempt=2)
     rec = common("d5a", TABLE_ID, [], seeds) | {
         "run_id": run_id, "attempt": 2, "supersedes_fail_run_id": D5A_ATTEMPT1_RUN_ID,
         "guard_rule": D5A_GUARD_RULE,
