@@ -70,4 +70,12 @@ run at the committed amendment SHA (no step edits a record by hand), is:
    under the attempt-1 run_id and the attempt-2 seeds under the `d5a-2.json` run_id, and writes both run_ids into
    `triggers.json` (`d5a_attempt1_run_id`, `d5a_run_id`).
 
-`d5a-2.json` is part of the B2 record set. Not a clinical claim.
+`d5a-2.json` is the attempt-2 record (run_id `d5a-bf6bae35-20261220T113637Z`, seeds 30092503-30092505, status
+PASS, `evidence` true, `ledger_consumed` true, `supersedes_fail_run_id` = the attempt-1 run_id), generated at
+bf6bae35 by step 3 (logged run 20261220T113637Z-d5a2-full, exit 0, wall 7429 s) and committed as produced in
+a44f5167; steps 1 and 2 were the logged runs 20261220T113625Z-d5a2-seeds and 20261220T113625Z-d5a2-consume-failed
+at the same SHA. The amended nuclear-arm guard (b'1)-(b'4), every exact check and the unchanged tau-arm proxy
+passed (details in the plan's Status entry of 2026-12-20, "D5a attempt 2 PASS recorded"). Step 4 (`triggers`)
+runs only after the D5b record exists; until then H5 stays PENDING_D5.
+
+Both `d5a.json` (FAIL, final) and `d5a-2.json` (PASS) are part of the B2 record set. Not a clinical claim.
