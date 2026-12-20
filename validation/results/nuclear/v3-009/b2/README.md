@@ -90,3 +90,32 @@ published outputs of the attempts to `.ionmc-cache/v3009-d5b-generated/` (record
 file is still verified against the signed `output_manifest_sha256`); the collection host job runs at the later
 collection SHA C (`collect_code_sha` in `d5.json`, `collect_sha` in `d5-collect-run.json`, same `src/ionmc` tree)
 while the attempts and the witness stay at 942e4d7f. Not a clinical claim.
+
+## D5b campaign, collection records and triggers with D5
+
+D5b ran at the campaign SHA 942e4d7f (2026-12-20) as six host attempts in the frozen order (he/tau, he/nuclear,
+c/tau, c/nuclear, o/tau, o/nuclear; n 500, B 10, seeds 30092510/520/530), cumulative wall 2363.6 s of the 3600 s
+budget, no time-out; witness RUN-20261220T151417Z-bdde82d6. After the void collection attempt described above,
+the collection run RUN-20261220T161042Z-3bfcce5e at the collection SHA e0493b73 (exit 0) read the input snapshot
+`.ionmc-cache/v3009-d5b-generated`. Not a clinical claim.
+
+Records written by `d5b-seal --collect-run-id RUN-20261220T161042Z-3bfcce5e` (logged 20261220T161143Z-d5b-seal,
+exit 0) and committed as produced in 27ea6821:
+
+- `d5.json`: run_id `d5-e0493b73-20261220T161123Z`, status OK, `code_sha` 942e4d7f, `collect_code_sha`
+  e0493b73, cases present c/he/o, `ledger_complete` true, `void_collections` = [RUN-20261220T151615Z-d0c389ef];
+- `seed-ledger.json`: the D5b entries 30092510/520/530 are now consumed under the `d5.json` run_id;
+- `d5-collect-run.json`: the collection run record (output manifest eeba0193…, inventory 347 runs including the
+  void collection).
+
+`triggers.json` was regenerated with D5 (logged 20261220T161223Z-triggers, exit 0) and committed in 93ff06aa.
+Hypothesis status: H1 UNDETERMINED and H2 UNDETERMINED (NOT_EVALUABLE per ion), H3 FIRED (C, He, O), H4 FIRED
+(C, O; He NOT_EVALUABLE), H5 FIRED (C, He, O). H5 detail: r_k resolved (> 3 SE) at 4 planes for C and He and at 3
+planes for O, observable (A) agreeing everywhere; the per-ion distal dose ratio on/off (He 0.9687 +- 0.0603, C
+1.0010 +- 0.0593, O 1.0014 +- 0.0262) are information rows, not graded. `d5a_sha256` is 7c44c02c… (attempt-2
+record); the d5 archive closure holds 348 records, newest the collection run. Summary: "trigger fired: draft A-12
+for H3, H4, H5". Not a clinical claim.
+
+FIRED means only that the prospectively frozen D5 discriminator resolved; under A-11 it requires an A-12
+amendment draft. It is not a model correction by itself, H5 is graded once and nothing is re-graded. Not a
+clinical claim.
