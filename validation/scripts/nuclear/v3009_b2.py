@@ -2770,10 +2770,13 @@ D5_RECON_KEYS = ("status", "invalid_ions", "invalid_reason", "outcomes", "per_io
                  "host_jobs")  # fmt: skip
 
 
-def d5b_archive_closure(attempts: Sequence[Mapping[str, Any]], witness: Mapping[str, Any]
-                        ) -> dict[str, Any]:  # fmt: skip
+def d5b_archive_closure(attempts: Sequence[Mapping[str, Any]], witness: Mapping[str, Any],
+                        collect: bool = False) -> dict[str, Any]:  # fmt: skip
     """Finality: the materialized host archive (proved complete by the newest record's signed
-    inventory) holds no D5b command outside the collected attempts and the witness."""
+    inventory) holds no D5b command outside the collected attempts and the witness.  At
+    collection (``collect=True``) the witness MUST be the newest record (the anchor); later (the
+    current archive) a later newest record must list the witness and every attempt with their
+    record digests (a chain to the anchor)."""
     trust = D.pinned_trust()
     _attest, hrr, _r2 = D._host_modules()
     recdir = d5b_host_records_dir()
@@ -2796,6 +2799,10 @@ def d5b_archive_closure(attempts: Sequence[Mapping[str, Any]], witness: Mapping[
     if len(order) > 1 and _rid_stamp(order[-1]) == _rid_stamp(order[-2]):
         raise SystemExit(f"refused: the newest host runs {order[-2]}, {order[-1]} tie")
     newest = order[-1]
+    wid0 = str(witness.get("host_run_id"))
+    if collect and newest != wid0:
+        raise SystemExit(f"refused: collect immediately after the witness: the newest "
+                         f"materialized V3-009 record is {newest}, not the witness {wid0}")  # fmt: skip
     n_rec = recs[newest]
     digest, _files = _d5b_published(newest)
     status, why = hrr.verify_run_record(n_rec, "V3-009", n_rec.get("sha"), newest, trust,
@@ -2808,12 +2815,19 @@ def d5b_archive_closure(attempts: Sequence[Mapping[str, Any]], witness: Mapping[
         if d is None:  # no record / argv: could be an in-flight or post-witness D5b retry
             raise SystemExit(f"refused: archive closure: incomplete run {r} in the newest "
                              "inventory (finality unproven)")  # fmt: skip
+    wid = wid0
+    if newest != wid:  # the chain to the anchor: the newest record lists the witness and attempts
+        if inv_n.get(wid) != witness.get("record_sha256"):
+            raise SystemExit("refused: the current newest record does not list the witness")
+        for t in attempts:
+            if inv_n.get(str(t["host_run_id"])) != t["record_sha256"]:
+                raise SystemExit("refused: the current newest record does not list attempt "
+                                 f"{t['host_run_id']}")  # fmt: skip
     ok, why = hrr.check_archive_inventory(n_rec, entries)
     if not ok:
         raise SystemExit(f"refused: the materialized archive does not match the signed inventory "
                          f"of {newest}: {why}")  # fmt: skip
     ids = {str(t["host_run_id"]) for t in attempts}
-    wid = str(witness.get("host_run_id"))
     for rid, rec in recs.items():
         argv = rec.get("argv")
         head = argv[:3] if isinstance(argv, list) else []
@@ -2823,26 +2837,30 @@ def d5b_archive_closure(attempts: Sequence[Mapping[str, Any]], witness: Mapping[
     if not (ids | {wid}) <= set(recs):
         raise SystemExit("refused: an attempt or the witness has no materialized record")
     allv = {r: sha256_bytes(raws[r]) for r in recs}
-    return {"newest_run_id": newest, "newest_record_sha256": allv[newest],
+    return {"anchor": "witness" if newest == wid else "chain-to-witness",
+            "newest_run_id": newest, "newest_record_sha256": allv[newest],
             "total_runs": len(recs), "digest": hrr.archive_digest(allv)}  # fmt: skip
 
 
 def d5b_historical_closure(attempts: Sequence[Mapping[str, Any]], witness: Mapping[str, Any],
                            stored: Mapping[str, Any]) -> None:
-    """``triggers``: reconstruct the closure stored at collection from the signed newest record it
-    names (its digest, verification, inventory without incomplete runs, run count and archive
-    digest), require every attempt and the witness in that inventory, and every D5b command among
-    its runs to be a submitted attempt / the witness."""
+    """``triggers``: reconstruct the closure stored at collection ONLY from the verified witness
+    record (the anchor: the newest archived run at collection): its digest, verification,
+    inventory without incomplete runs, run count and archive digest; require every attempt in
+    that inventory and every D5b command among its runs to be a submitted attempt / the
+    witness."""
     trust = D.pinned_trust()
     _attest, hrr, _r2 = D._host_modules()
     recdir = d5b_host_records_dir()
-    nid = str(stored.get("newest_run_id"))
+    nid = str(witness.get("host_run_id"))
     _rid_stamp(nid)
     f = recdir / f"{nid}.json"
     if not f.is_file():
-        raise SystemExit(f"refused: the newest record {nid} named by archive_closure is missing")
+        raise SystemExit(f"refused: the witness record {nid} is missing")
     raw = f.read_bytes()
     nsha = sha256_bytes(raw)
+    if nsha != witness.get("record_sha256"):
+        raise SystemExit("refused: the witness record differs from the stored witness digest")
     rec = json.loads(raw)
     digest, _files = _d5b_published(nid)
     status, why = hrr.verify_run_record(rec, "V3-009", rec.get("sha"), nid, trust,
@@ -2855,19 +2873,16 @@ def d5b_historical_closure(attempts: Sequence[Mapping[str, Any]], witness: Mappi
             raise SystemExit(f"refused: archive closure: incomplete run {r} in the newest "
                              "inventory (finality unproven)")  # fmt: skip
     full = {**inv, nid: nsha}
-    want = {"newest_run_id": nid, "newest_record_sha256": nsha, "total_runs": len(full),
-            "digest": hrr.archive_digest(full)}  # fmt: skip
+    want = {"anchor": "witness", "newest_run_id": nid, "newest_record_sha256": nsha,
+            "total_runs": len(full), "digest": hrr.archive_digest(full)}  # fmt: skip
     if {k: stored.get(k) for k in want} != want or set(stored) != set(want):
-        raise SystemExit("refused: stored archive_closure does not match its signed newest record")
-    wid = str(witness.get("host_run_id"))
+        raise SystemExit("refused: stored archive_closure does not match its signed witness record")
+    wid = nid
     for t in attempts:
         if inv.get(str(t["host_run_id"])) != t["record_sha256"]:
-            raise SystemExit(f"refused: the newest inventory lacks attempt {t['host_run_id']}")
-    if nid == wid:
-        if nsha != witness.get("record_sha256"):
-            raise SystemExit("refused: the newest record is not the stored witness")
-    elif inv.get(wid) != witness.get("record_sha256"):
-        raise SystemExit("refused: the newest inventory lacks the witness")
+            raise SystemExit(f"refused: the witness inventory lacks attempt {t['host_run_id']}")
+    if nid != wid:
+        raise SystemExit("refused: the anchor of archive_closure is not the witness")
     ids = {str(t["host_run_id"]) for t in attempts}
     for rid, want_sha in [*inv.items(), (nid, nsha)]:
         rf = recdir / f"{rid}.json"
@@ -3223,7 +3238,7 @@ def cmd_d5b_collect(run_ids: Sequence[str], out: Path, log_dirs: Sequence[str],
     attempts, jobs = _d5b_derive(run_ids)
     sha = str(attempts[0]["sha"])
     witness = d5b_check_witness(witness_run_id, attempts, sha)
-    closure = d5b_archive_closure(attempts, witness)
+    closure = d5b_archive_closure(attempts, witness, collect=True)
     body = run_d5(jobs, attempts, log_dirs)
     tree = src_tree_of(sha)
     if body["src_ionmc_tree_jobs"] and body["src_ionmc_tree_jobs"] != tree:

@@ -1967,7 +1967,8 @@ class _D5bEnv:
         self.unrelated[rid] = self._write_plain(rid, argv)
 
     def later(self, argv: list[str], hour: int = 22, *, stamp: str = "20261220",
-              suffix: int | None = None, incomplete: list[str] | None = None) -> str:  # fmt: skip
+              suffix: int | None = None, incomplete: list[str] | None = None,
+              drop: list[str] | None = None) -> str:  # fmt: skip
         """A signed V3-009 run launched after everything now in the archive (its inventory lists
         every materialized record)."""
         rid = _rid(hour, stamp)
@@ -1975,6 +1976,8 @@ class _D5bEnv:
             rid = f"RUN-{stamp}T{hour:02d}0000Z-{suffix:08x}"
         inv: dict[str, str | None] = {**self.unrelated, **self.shas}
         inv |= dict.fromkeys(incomplete or [])
+        for r in drop or []:
+            inv.pop(r)
         self._record(rid, argv, inv, outcome="completed", dur=2.0, hour=hour, digest=None,
                      sign=True, signer=None, over=None)  # fmt: skip
         return rid
@@ -2205,10 +2208,18 @@ def test_d5b_archive_closure_at_collect_and_trigger(
     d5b_env: _D5bEnv, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     env = d5b_env
-    # a retry launched after the witness: the collection is refused
-    with pytest.raises(SystemExit, match="outside the collected campaign"):
+    # a retry launched after the witness: the witness is not the newest record
+    with pytest.raises(SystemExit, match="collect immediately after the witness"):
         _e2e(env, tmp_path, monkeypatch, SC_FULL[:2],
              after_witness=lambda e: e.later(RETRY_ARGV))  # fmt: skip
+
+
+def test_d5b_collect_refused_after_a_later_unrelated_run(
+    d5b_env: _D5bEnv, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with pytest.raises(SystemExit, match="not the witness"):
+        _e2e(d5b_env, tmp_path, monkeypatch, SC_FULL[:2],
+             after_witness=lambda e: e.later(["python", "unrelated.py"]))  # fmt: skip
 
 
 def test_d5b_archive_closure_passes_and_binds(
@@ -2217,7 +2228,8 @@ def test_d5b_archive_closure_passes_and_binds(
     env = d5b_env
     recs, part, led_dir = _e2e(env, tmp_path, monkeypatch, SC_BUDGET)
     cl = part["archive_closure"]
-    assert cl["newest_run_id"] == _rid(20) and "checked_at_collect" not in cl
+    assert cl["newest_run_id"] == _rid(20) and cl["anchor"] == "witness"
+    assert "checked_at_collect" not in cl
     assert cl["newest_record_sha256"] == env.shas[_rid(20)]
     assert cl["total_runs"] == 2 + 3 + 1
     res = B.run_triggers(recs, CHAIN, out=led_dir)
@@ -2229,15 +2241,18 @@ def test_d5b_archive_closure_passes_and_binds(
     assert res["d5_archive_closure"]["total_runs"] == 2 + 3 + 2
     # an edited d5.json claiming another closure is refused (the closure is reconstructed)
     stored = recs["d5"]["archive_closure"]
-    other = {"newest_run_id": late, "newest_record_sha256": env.shas[late],
-             "total_runs": 2 + 3 + 2, "digest": "0" * 64}  # fmt: skip
+    inv_late = json.loads((env.hr / f"{late}.json").read_bytes())["archive_inventory"]
+    full = {r: d for r, d in inv_late["records"]} | {late: env.shas[late]}
+    other = {"anchor": "witness", "newest_run_id": late, "newest_record_sha256": env.shas[late],
+             "total_runs": len(full), "digest": env.hrr.archive_digest(full)}  # fmt: skip
     edits = {
         "newest_run_id": dict(stored, newest_run_id=late),
         "total_runs": dict(stored, total_runs=stored["total_runs"] + 1),
         "digest": dict(stored, digest="0" * 64),
         "newest_record_sha256": dict(stored, newest_record_sha256="0" * 64),
         "missing newest record": dict(stored, newest_run_id=_rid(9, "20261218")),
-        "coherent but another newest": other,
+        "coherent closure anchored at a later run": other,
+        "other anchor label": dict(stored, anchor="chain-to-witness"),
         "extra key": dict(stored, checked_at_collect=True),
     }
     for name, cl in edits.items():
@@ -2283,6 +2298,11 @@ def test_d5b_archive_closure_refusals(d5b_env: _D5bEnv) -> None:
     with pytest.raises(SystemExit, match="another run_id"):
         B.d5b_archive_closure(att, w)
     wrong.unlink()
+    nowit = env.later(["python", "nw.py"], hour=23, drop=[w["host_run_id"]])  # chain broken
+    with pytest.raises(SystemExit, match="does not list the witness"):
+        B.d5b_archive_closure(att, w)
+    (env.hr / f"{nowit}.json").unlink()
+    del env.shas[nowit]
     ghost = _rid(9, "20261218")  # N lists an incomplete run: finality is unproven
     env.later(["python", "u.py"], hour=21, incomplete=[ghost])
     with pytest.raises(SystemExit, match=f"incomplete run {ghost} in the newest inventory"):
