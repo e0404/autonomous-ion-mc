@@ -119,3 +119,13 @@ for H3, H4, H5". Not a clinical claim.
 FIRED means only that the prospectively frozen D5 discriminator resolved; under A-11 it requires an A-12
 amendment draft. It is not a model correction by itself, H5 is graded once and nothing is re-graded. Not a
 clinical claim.
+
+## B2 close-out after D5 (A-12 addendum 1)
+
+H5 is DEFERRED by the A-11 (6) joint rule: H5 FIRED (C, He, O) and H2 is NOT_EVALUABLE for every projectile, so no one-sided Z = 1 change is made (no model, option-default or src/ionmc change). D5b resolved the expected not-yet-interacted fragment-proton reduction at 0.95 R80 of 0.125 +- 0.006 (He 220), 0.051 +- 0.001 (C 400) and 0.033 +- 0.002 (O 400 MeV/u) at N = 500 per arm; the total Z = 1 fluence ratio and the distal dose ratio on/off are consistent with 1 within 1 SE (information rows, not graded). Not covered: fragment protons above 250 MeV (the C and O values are lower bounds of the omitted attenuation), deuterons and tritons, and any comparison with data or TOPAS. FIRED is the frozen materiality criterion at campaign-scale statistics, not a measured dose bias. Not a clinical claim.
+
+H4-16O stays FIRED and uncorrected: the only calibration-candidate 16O data are hydrogen-target rows, while the fired nodes are carbon-target, so a 16O factor would be uncited and pattern-motivated; the 16O rows stay uncalibrated, a documented limitation. Not a clinical claim.
+
+The A-12 (2) 16O replication nodes are computed once, as information, by a new `a12-replication` subcommand into `b2/a12-replication.json`; that record is not yet present, and it changes no B2 outcome and calibrates nothing. Not a clinical claim.
+
+One request under the externally-held-data category is raised at this close-out: it informs the operator of the H5 deferral and asks whether access to the Dudouet energy-resolved spectra behind the hadrontherapy-data.in2p3.fr login (or supplementary material) can be provided. If declined or unanswered, H1 and H2 stay UNDETERMINED, H5 stays deferred, and this is a final limitation of V3-009. Not a clinical claim.
