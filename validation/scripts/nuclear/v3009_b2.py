@@ -2542,6 +2542,14 @@ def d5b_host_records_dir() -> Path:
     return D.host_records_dir()  # type: ignore[no-any-return]
 
 
+def manifest_digest(entries: Mapping[str, str]) -> str:
+    """The host runner's output-manifest digest of ``entries`` ({``<root>/<path relative to the
+    published run directory>``: file sha256}): sha256 over the sorted lines
+    ``f"{rel}\\0{sha256}\\n"`` (``r2_io.published_manifest``)."""
+    lines = "".join(f"{rel}\0{entries[rel]}\n" for rel in sorted(entries))
+    return hashlib.sha256(lines.encode("utf-8")).hexdigest()
+
+
 def _d5b_published(rid: str) -> tuple[str | None, dict[str, str]]:
     """(manifest digest, {path: sha256}) of the published outputs of ``rid``; (None, {}) when the
     published directory does not exist or is unreadable."""
@@ -3010,19 +3018,19 @@ def d5b_check_campaign(d5: Mapping[str, Any]) -> dict[str, Any]:
     sealed = {"d5_sha256": sha256_bytes(d5_raw), "ledger_sha256": sha256_bytes(led_raw)}
     if {k: cr.get(k) for k in sealed} != sealed or not d5_raw or not led_raw:
         raise SystemExit(f"refused: the record directory files differ from {D5_COLLECT_RUN_NAME}")
-    pdigest, pfiles = _d5b_published(cid)
-    if pdigest is not None:
-        ok = (pfiles.get(D5_COLLECT_EVIDENCE_REL) == sealed["d5_sha256"]
-              and pfiles.get(D5_LEDGER_EVIDENCE_REL) == sealed["ledger_sha256"]
-              and pdigest == cr.get("published_manifest_sha256"))  # fmt: skip
-    else:  # published directory absent: the stored digest must equal the signed manifest digest
-        ok = bool(cr.get("published_manifest_sha256")) and (
-            cr.get("published_manifest_sha256") == rec.get("output_manifest_sha256"))  # fmt: skip
-    if not ok:
-        raise SystemExit("refused: b2/d5.json or the ledger differs from the collection run's "
-                         "signed output manifest")  # fmt: skip
-    if rec.get("output_manifest_sha256") != cr.get("published_manifest_sha256"):
-        raise SystemExit("refused: published_manifest_sha256 differs from the signed record")
+    # The manifest of the two canonical files is ALWAYS recomputed and compared with the SIGNED
+    # output manifest of the collect run (it covers every byte of d5.json and of the ledger, so no
+    # separate per-key check of the stored file is needed); the ledger must not change after the
+    # seal.  A published directory that still exists must give the same digest.
+    mdig = manifest_digest({D5_COLLECT_EVIDENCE_REL: sealed["d5_sha256"],
+                            D5_LEDGER_EVIDENCE_REL: sealed["ledger_sha256"]})  # fmt: skip
+    pdigest, _pfiles = _d5b_published(cid)
+    if (mdig != rec.get("output_manifest_sha256") or mdig != cr.get("published_manifest_sha256")
+            or (pdigest is not None and pdigest != mdig)):  # fmt: skip
+        raise SystemExit("refused: record-directory d5.json / ledger are not the collect run's "
+                         "published outputs")  # fmt: skip
+    # d5 (the record handed to triggers) must be the sealed file: this guards a caller-edited dict
+    # (in the CLI it is that file, in tests it may be edited)
     file_doc = json.loads(d5_raw)
     for k in D5_SEALED_KEYS:
         if jcanon(file_doc.get(k)) != jcanon(d5.get(k)):
@@ -3410,6 +3418,10 @@ def cmd_d5b_seal(collect_run_id: str, out: Path) -> int:
     if pfiles.get(D5_COLLECT_EVIDENCE_REL) != sha256_bytes(d5_raw) or pfiles.get(
             D5_LEDGER_EVIDENCE_REL) != sha256_bytes(led_raw):  # fmt: skip
         raise SystemExit("refused: the published d5.json / ledger differ from the signed manifest")
+    if manifest_digest({D5_COLLECT_EVIDENCE_REL: sha256_bytes(d5_raw),
+                        D5_LEDGER_EVIDENCE_REL: sha256_bytes(led_raw)}) != rec.get(
+            "output_manifest_sha256"):  # fmt: skip
+        raise SystemExit("refused: the published outputs are not exactly d5.json and the ledger")
     committed = json.loads((out / LEDGER_NAME).read_text(encoding="utf-8"))
     seeds = [d5b_seed(c) for c in d5["cases_present"]]
     ledger_refuse_consumed(committed, seeds)

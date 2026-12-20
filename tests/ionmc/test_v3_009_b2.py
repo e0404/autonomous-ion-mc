@@ -2405,7 +2405,7 @@ def test_d5b_triggers_collection_refusals(
     refused("differ from d5-collect-run.json")
     # ... even when d5-collect-run.json is edited to match: the signed manifest disagrees
     cr_path.write_text(json.dumps(dict(crd, d5_sha256=B.sha256_bytes(d5_raw + b" "))))
-    refused("signed output manifest")
+    refused("published outputs")
     d5_path.write_bytes(d5_raw)
     cr_path.write_bytes(cr)
     led_path.write_bytes(led_raw + b" ")
@@ -2414,7 +2414,7 @@ def test_d5b_triggers_collection_refusals(
     cr_path.write_text(json.dumps(dict(crd, record_sha256="0" * 64)))  # tampered collect-run
     refused("differs from its recorded digest")
     cr_path.write_text(json.dumps(dict(crd, published_manifest_sha256="0" * 64)))
-    refused("signed output manifest|signed record")
+    refused("published outputs")
     cr_path.unlink()
     refused("d5-collect-run.json is missing")
     cr_path.write_bytes(cr)
@@ -2431,10 +2431,31 @@ def test_d5b_triggers_collection_refusals(
 
     pub = tmp_path / "validation/generated" / cid
     shutil.move(str(pub), str(tmp_path / "pub-away"))
-    assert B.run_triggers(recs, CHAIN, out=led_dir)["d5_archive_closure"]
+    assert B.run_triggers(recs, CHAIN, out=led_dir)["d5_archive_closure"]  # untouched: passes
     cr_path.write_text(json.dumps(dict(crd, published_manifest_sha256="0" * 64)))
-    refused("signed output manifest")
+    refused("published outputs")
     cr_path.write_bytes(cr)
+    # the published directory removed: an edited record-directory file whose digest is "updated"
+    # in d5-collect-run.json is refused by the recomputed manifest (also a changed ledger)
+    for key, val in (("budget_s", 1.0), ("scripts_tree_sha256", "forged"),
+                     ("input_sha256", {"x": "y"})):  # fmt: skip
+        edited = json.loads(d5_raw)
+        edited[key] = val
+        raw2 = json.dumps(edited).encode()
+        d5_path.write_bytes(raw2)
+        cr_path.write_text(json.dumps(dict(crd, d5_sha256=B.sha256_bytes(raw2))))
+        refused("published outputs")
+        d5_path.write_bytes(d5_raw)
+        cr_path.write_bytes(cr)
+    led2 = json.loads(led_raw)
+    led2["footer"] = "edited"
+    raw3 = json.dumps(led2).encode()
+    led_path.write_bytes(raw3)
+    cr_path.write_text(json.dumps(dict(crd, ledger_sha256=B.sha256_bytes(raw3))))
+    refused("published outputs")
+    led_path.write_bytes(led_raw)
+    cr_path.write_bytes(cr)
+    assert B.run_triggers(recs, CHAIN, out=led_dir)["d5_archive_closure"]
     shutil.move(str(tmp_path / "pub-away"), str(pub))
     # the collection record missing at trigger time
     keep = (env.hr / f"{cid}.json").read_bytes()
@@ -2451,6 +2472,19 @@ def test_d5b_triggers_collection_refusals(
     # a D5b retry materialized after the collection: the current closure refuses
     env.later(RETRY_ARGV, hour=23)
     refused("omitted D5b attempt")
+
+
+def test_manifest_digest_matches_published_manifest(d5b_env: _D5bEnv, tmp_path: Path) -> None:
+    rid = "RUN-20261220T000000Z-0000abcd"
+    top = tmp_path / "validation/generated" / rid / "v3009/evidence"
+    top.mkdir(parents=True)
+    (top / "d5.json").write_text('{"a": 1}')
+    (top / "seed-ledger.json").write_text('{"b": 2}')
+    digest, files = d5b_env.r2.published_manifest(tmp_path, rid)
+    assert B.manifest_digest(files) == digest
+    assert B.manifest_digest({
+        B.D5_COLLECT_EVIDENCE_REL: B.sha256_bytes(b'{"a": 1}'),
+        B.D5_LEDGER_EVIDENCE_REL: B.sha256_bytes(b'{"b": 2}')}) == digest  # fmt: skip
 
 
 def test_d5b_unmaterialized_post_collection_retry_is_the_stated_boundary(
