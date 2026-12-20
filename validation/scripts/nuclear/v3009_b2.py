@@ -1197,14 +1197,29 @@ def run_triggers(records: Mapping[str, Mapping[str, Any]],
                     or not later["d5a"].get("run_id") or e.get("run_id") != later["d5a"]["run_id"]):  # fmt: skip
                 raise SystemExit("refused: D5a ledger state not consumed/mismatched "
                                  f"(seed {seed(5, j)})")  # fmt: skip
-        d5_rid = later["d5"].get("run_id")
-        for c in D5B_CASES:
-            e = entries.get(seed(5, 10 * c))
-            if (e is None or e.get("status") != "consumed" or e.get("purpose") != "D5b"
-                    or not d5_rid or e.get("run_id") != d5_rid
-                    or later["d5"].get("ledger_consumed") is not True):  # fmt: skip
+        d5 = later["d5"]
+        d5_rid = d5.get("run_id")
+        present, missing = d5.get("cases_present"), d5.get("cases_missing")
+        d5_consumed = d5.get("ledger_consumed")
+        if (not isinstance(present, list) or not isinstance(missing, list)
+                or not isinstance(d5_consumed, list)
+                or sorted([*present, *missing]) != sorted(D5B_ROWS)):  # fmt: skip
+            raise SystemExit("refused: d5.json cases_present / cases_missing / ledger_consumed "
+                             "do not partition the D5b cases")  # fmt: skip
+        for key, (c, name, _en) in D5B_ROWS.items():
+            sd = seed(5, 10 * c)
+            e = entries.get(sd)
+            if key in present:
+                ok = (e is not None and e.get("status") == "consumed"
+                      and e.get("purpose") == "D5b" and bool(d5_rid)
+                      and e.get("run_id") == d5_rid and sd in d5_consumed)  # fmt: skip
+            else:
+                outcome = ((d5.get("outcomes") or {}).get("H5") or {}).get(name, {}).get("outcome")
+                ok = (e is not None and e.get("status") == "planned" and e.get("run_id") is None
+                      and sd not in d5_consumed and outcome == "NOT_EVALUABLE")  # fmt: skip
+            if not ok:
                 raise SystemExit("refused: D5b ledger state not consumed/mismatched "
-                                 f"(seed {seed(5, 10 * c)})")  # fmt: skip
+                                 f"(seed {sd}, case {key})")  # fmt: skip
         h5a, h5 = later["d5a"].get("d5_rule_text_sha256"), later["d5"].get("d5_rule_text_sha256")
         if not h5a or h5a != h5:
             raise SystemExit("refused: d5a.json and d5.json differ in d5_rule_text_sha256")
@@ -1619,6 +1634,19 @@ def ledger_require(out: Path, seeds: Sequence[int]) -> dict[str, Any]:
             print(f"refused: seed {sd} is not planned / consumed in {path}", file=sys.stderr)
             raise SystemExit(2)
     return doc
+
+
+def ledger_refuse_consumed(doc: Mapping[str, Any], seeds: Sequence[int]) -> None:
+    """Exit 2 if any of ``seeds`` is already consumed: a consumed seed is never re-consumed and its
+    run_id never rebound (A-11 R1 / R4; a second D5a or d5b-collect pass is refused)."""
+    want = set(seeds)
+    used = [e for e in doc.get("entries", [])
+            if int(e["seed"]) in want and e.get("status") == "consumed"]  # fmt: skip
+    if used:
+        print("refused: already consumed (never re-consumed / rebound):",
+              *[f"seed {e['seed']} run_id {e.get('run_id')}" for e in used],
+              sep="\n  ", file=sys.stderr)  # fmt: skip
+        raise SystemExit(2)
 
 
 def ledger_consume(out: Path, doc: dict[str, Any], seeds: Sequence[int], run_id: str) -> None:
@@ -2340,8 +2368,10 @@ def cmd_d5a(out: Path, ledger_dir: Path, n: int, energies: Sequence[float], k: f
     seeds = [seed(5, D5A_ENERGIES.index(e)) for e in energies]
     collision_guard(seeds)
     ledger = ledger_require(ledger_dir, seeds)
-    body = d5a_all(n, energies, k)
     full = n == D5A_N and tuple(energies) == D5A_ENERGIES and k == D5A_K
+    if full:  # the frozen evidence run is made once: consumed seeds are never re-consumed
+        ledger_refuse_consumed(ledger, seeds)
+    body = d5a_all(n, energies, k)
     consume = bool(full and body["status"] == "PASS" and (ledger_dir / LEDGER_NAME).is_file())
     ident = code_identity()
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -2676,6 +2706,8 @@ def run_d5(jobs: Sequence[Mapping[str, Any]], host_run_ids: Sequence[str] = (),
         "src_ionmc_tree_jobs": first["src_ionmc_tree"] if first else None,
         "seeds": sorted({d5b_seed(c) for c in D5B_ROWS}),
         "complete": all(k in by for k in D5B_ORDER),
+        "cases_present": sorted({c for c, _a in by}),
+        "cases_missing": sorted(set(D5B_ROWS) - {c for c, _a in by}),
         "status": "INVALID" if invalid else "OK",
         **({"invalid_reason": "observable (A) disagrees at >= 1 plane of: " + ", ".join(invalid)}
            if invalid else {}),
@@ -2692,14 +2724,17 @@ def cmd_d5b_collect(inputs: Sequence[Path], out: Path, host_run_ids: Sequence[st
     ledger = ledger_require(ledger_dir, d5b_seeds)
     jobs = [json.loads(p.read_text(encoding="utf-8")) for p in inputs]
     body = run_d5(jobs, host_run_ids, log_dirs)
-    consume = bool(body["complete"] and body["status"] == "OK")
+    consume_seeds = [d5b_seed(c) for c in body["cases_present"]]  # any job ran: seed used
+    ledger_refuse_consumed(ledger, consume_seeds)  # a second collect never rebinds a run_id
     ident = code_identity()
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     run_id = f"d5-{ident['code_sha'][:8]}-{stamp}"
-    if consume:  # consumed FIRST, the record written after (an INVALID d5 consumes nothing)
-        ledger_consume(ledger_dir, ledger, d5b_seeds, run_id)
+    if consume_seeds:  # consumed FIRST, the record written after (OK or INVALID alike)
+        ledger_consume(ledger_dir, ledger, consume_seeds, run_id)
     rec = common("d5b-collect", TABLE_ID, [], body["seeds"])
-    rec |= {"run_id": run_id, "ledger_consumed": consume,
+    rec |= {"run_id": run_id, "ledger_consumed": consume_seeds,
+            "ledger_complete": len(consume_seeds) == len(D5B_ROWS),
+            "cases_present": body["cases_present"], "cases_missing": body["cases_missing"],
             "collect_code_sha": rec["code_sha"], "d5_rule_text_sha256": d5_rule_text_sha256(),
             "input_sha256": {p.name: sha256_bytes(p.read_bytes()) for p in inputs}}  # fmt: skip
     if body["code_sha_jobs"]:  # the record's identity is that of the jobs (the D5 code SHA)

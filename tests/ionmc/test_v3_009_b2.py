@@ -478,7 +478,7 @@ def test_triggers_status_rules() -> None:
         _rt({k: v for k, v in recs.items() if k != "d3a"})
     assert res["summary"] == "incomplete: D5 pending"
     recs["d5"] = dict(base, outcomes={"H5": per("NOT_FIRED")}, run_id=D5_RUN_ID,
-                      ledger_consumed=True)  # fmt: skip
+                      **_D5_ALL)  # fmt: skip
     recs["d5a"] = dict(base, d5_rule_text_sha256=H5R, **_d5a_frozen())
     recs["d5"] = dict(recs["d5"], d5_rule_text_sha256=H5R)
     assert _rt(recs)["summary"] == (
@@ -1382,6 +1382,18 @@ PTAB = "p" * 64
 
 
 D5_RUN_ID = "d5-688fb804-20261221T000000Z"
+_D5_ALL = {
+    "cases_present": ["c", "he", "o"],
+    "cases_missing": [],
+    "ledger_consumed": [30092510, 30092520, 30092530],
+    "ledger_complete": True,
+}
+_D5_PARTIAL = {
+    "cases_present": ["c", "he"],
+    "cases_missing": ["o"],
+    "ledger_consumed": [30092510, 30092520],
+    "ledger_complete": False,
+}
 _MP: list[pytest.MonkeyPatch] = []
 
 
@@ -1395,6 +1407,7 @@ def _ledger(
     status: str = "consumed",
     d5_run_id: str | None = D5_RUN_ID,
     d5b_status: str = "consumed",
+    planned_cases: tuple[int, ...] = (),
 ) -> dict[str, Any]:
     """The COMPLETE b2 ledger: D5a entries consumed under ``run_id``, D5b under ``d5_run_id``."""
     doc = B.ledger_doc()
@@ -1403,6 +1416,8 @@ def _ledger(
             e["status"], e["run_id"] = status, run_id
         elif e["purpose"] == "D5b":
             e["status"], e["run_id"] = d5b_status, d5_run_id
+            if e["case"] in planned_cases:
+                e["status"], e["run_id"] = "planned", None
     return doc
 
 
@@ -1495,7 +1510,7 @@ def _trigger_recs(d5_sha: str, d5_tree: str) -> dict[str, Any]:
             "d3a": dict(base, d3a={"result": "AGREE", "affected_projectiles": []}),
             "d4": dict(base, outcomes={"H4": per("NOT_FIRED")}),
             "d5": dict(base, code_sha=d5_sha, src_ionmc_tree=d5_tree, d5_rule_text_sha256=H5R,
-                       run_id=D5_RUN_ID, ledger_consumed=True, outcomes={"H5": per("FIRED")}),
+                       run_id=D5_RUN_ID, outcomes={"H5": per("FIRED")}, **_D5_ALL),
             "d5a": dict(base, code_sha=d5_sha, src_ionmc_tree=d5_tree, d5_rule_text_sha256=H5R,
                         **_d5a_frozen())}  # fmt: skip
 
@@ -1666,8 +1681,11 @@ def test_triggers_ledger_authority() -> None:
     with pytest.raises(SystemExit, match="D5b ledger state"):  # run_id mismatch
         _rt(recs, CHAIN, ledger=_ledger(d5_run_id="d5-other"))
     bad = _trigger_recs(d5_sha, "T3")
-    bad["d5"] = dict(bad["d5"], ledger_consumed=False)
+    bad["d5"] = dict(bad["d5"], ledger_consumed=[])  # a present case not in ledger_consumed
     with pytest.raises(SystemExit, match="D5b ledger state"):
+        _rt(bad, CHAIN)
+    bad["d5"] = dict(bad["d5"], cases_missing=["o"])  # not a partition
+    with pytest.raises(SystemExit, match="partition"):
         _rt(bad, CHAIN)
     assert B.ledger_validate(_ledger()) is None
     assert B.ledger_validate(B.ledger_doc()) is None
@@ -1678,6 +1696,28 @@ def test_triggers_ledger_authority() -> None:
     odd = B.ledger_doc()
     odd["entries"][0].update(status="consumed", run_id="")
     assert "run_id" in (B.ledger_validate(odd) or "")
+
+
+def test_triggers_partial_d5b_campaign() -> None:
+    """A budget-stopped D5b (O has no job): He and C consumed, O planned and NOT_EVALUABLE."""
+    d5_sha = "688fb804" + "b" * 32
+
+    def recs(d5_over: dict[str, Any] | None = None, o_outcome: str = "NOT_EVALUABLE") -> Any:
+        r = _trigger_recs(d5_sha, "T3")
+        h5 = {p: {"outcome": "FIRED"} for p in ("He", "C")} | {"O": {"outcome": o_outcome}}
+        r["d5"] = dict(r["d5"], outcomes={"H5": h5}, **(_D5_PARTIAL | (d5_over or {})))
+        return r
+
+    led = _ledger(planned_cases=(3,))
+    assert _rt(recs(), CHAIN, ledger=led)["hypothesis_status"]["H5"] == "FIRED"
+    with pytest.raises(SystemExit, match="D5b ledger state"):  # O consumed although missing
+        _rt(recs(), CHAIN, ledger=_ledger())
+    with pytest.raises(SystemExit, match="D5b ledger state"):  # O outcome not NOT_EVALUABLE
+        _rt(recs(o_outcome="NOT_FIRED"), CHAIN, ledger=led)
+    with pytest.raises(SystemExit, match="D5b ledger state"):  # He present but planned
+        _rt(recs(), CHAIN, ledger=_ledger(planned_cases=(1, 3)))
+    with pytest.raises(SystemExit, match="D5b ledger state"):  # O seed listed but planned
+        _rt(recs({"ledger_consumed": [30092510, 30092520, 30092530]}), CHAIN, ledger=led)
 
 
 def test_ledger_require_refuses_a_malformed_ledger(tmp_path: Path) -> None:
@@ -1726,16 +1766,36 @@ def test_cmd_d5b_collect_consumes_the_d5b_ledger_first(
         led = json.loads((led_dir / "seed-ledger.json").read_text(encoding="utf-8"))
         return [e for e in led["entries"] if e["purpose"] == "D5b"]
 
-    part = collect(_d5_all(surv=0.5)[:-1], "partial")  # incomplete: nothing consumed
-    assert part["ledger_consumed"] is False and part["run_id"].startswith("d5-abababab-")
-    assert [e["status"] for e in d5b()] == ["planned"] * 3 and order == ["record"]
-    order.clear()
-    inv = collect(_d5_all(surv=1.0, nuc_shift=-0.3), "invalid")  # INVALID consumes nothing
-    assert inv["status"] == "INVALID" and inv["ledger_consumed"] is False
-    assert [e["status"] for e in d5b()] == ["planned"] * 3
-    order.clear()
+    def reset() -> None:
+        real_write(led_dir / "seed-ledger.json", B.ledger_doc())
+        order.clear()
+
+    part = collect(_d5_all(surv=0.5)[:4], "partial")  # He and C ran, O has no job
+    assert part["cases_present"] == ["c", "he"] and part["cases_missing"] == ["o"]
+    assert sorted(part["ledger_consumed"]) == [30092510, 30092520]
+    assert part["ledger_complete"] is False and part["run_id"].startswith("d5-abababab-")
+    assert [(e["case"], e["status"]) for e in d5b()] == [(1, "consumed"), (2, "consumed"),
+                                                         (3, "planned")]  # fmt: skip
+    assert [e["run_id"] for e in d5b()] == [part["run_id"], part["run_id"], None]
+    assert order[0] == "ledger" and order[-1] == "record"
+    before = (led_dir / "seed-ledger.json").read_bytes()
+    with pytest.raises(SystemExit) as exc:  # a second collect of a consumed case: refused
+        collect(_d5_all(surv=0.5)[:4], "partial-again")
+    assert exc.value.code == 2 and (led_dir / "seed-ledger.json").read_bytes() == before
+    assert not (tmp_path / "partial-again.json").exists()
+    B.ledger_refuse_consumed(json.loads(before), [30092530])  # a planned seed passes
+    reset()
+    inv = collect(_d5_all(surv=1.0, nuc_shift=-0.3)[:4], "invalid")  # INVALID: seeds still used
+    assert inv["status"] == "INVALID" and sorted(inv["ledger_consumed"]) == [30092510, 30092520]
+    assert [e["status"] for e in d5b()] == ["consumed", "consumed", "planned"]
+    assert order[:2] == ["ledger", "record"]
+    reset()
+    none = collect([], "none")  # no job at all: nothing consumed
+    assert none["ledger_consumed"] == [] and [e["status"] for e in d5b()] == ["planned"] * 3
+    reset()
     full = collect(_d5_all(surv=0.5), "full")
-    assert full["status"] == "OK" and full["complete"] is True and full["ledger_consumed"] is True
+    assert full["status"] == "OK" and full["complete"] is True and full["ledger_complete"] is True
+    assert sorted(full["ledger_consumed"]) == [30092510, 30092520, 30092530]
     assert order[:2] == ["ledger", "record"]
     assert [e["status"] for e in d5b()] == ["consumed"] * 3
     assert {e["run_id"] for e in d5b()} == {full["run_id"]}
