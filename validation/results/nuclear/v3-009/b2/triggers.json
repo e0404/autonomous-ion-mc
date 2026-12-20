@@ -13,7 +13,21 @@
       "sub_class": "transcription"
     }
   },
-  "code_sha": "c53e1fff790b8a4d89d74ed256897714b5e9cf08",
+  "H5_detail": {
+    "C": {
+      "outcome": "FIRED",
+      "reason": "r_k resolved (> 3 SE) at 4 planes, (A) agrees everywhere"
+    },
+    "He": {
+      "outcome": "FIRED",
+      "reason": "r_k resolved (> 3 SE) at 4 planes, (A) agrees everywhere"
+    },
+    "O": {
+      "outcome": "FIRED",
+      "reason": "r_k resolved (> 3 SE) at 3 planes, (A) agrees everywhere"
+    }
+  },
+  "code_sha": "27ea6821980d790ee56bd4a18d817703dbab929c",
   "d3a": {
     "affected_projectiles": [
       "C",
@@ -22,6 +36,71 @@
     ],
     "result": "DISCREPANCY"
   },
+  "d5_archive_closure": {
+    "digest": "77fe425c1afc09d6a7477bbf28db6d6da30fbd9d229575f40981b57280a0e1bd",
+    "newest_record_sha256": "292fe54c11d94033efa2a227b7fc1b77b705874da09dc551a9f5c516d81d49e8",
+    "newest_run_id": "RUN-20261220T161042Z-3bfcce5e",
+    "total_runs": 348
+  },
+  "d5_chain": {
+    "d5": {
+      "chain_path": [
+        {
+          "from_sha": "914f1a856d8f98b254ea8e9753e9cd9fa5551d03",
+          "to_sha": "d291b5a9ff840ca14f4b48ab570f5d5023a52dbb"
+        },
+        {
+          "from_sha": "d291b5a9ff840ca14f4b48ab570f5d5023a52dbb",
+          "to_sha": "d4269621370d8604bb5b904178cadf46207fb518"
+        },
+        {
+          "from_sha": "d4269621370d8604bb5b904178cadf46207fb518",
+          "to_sha": "7182203085cacbfc0fc79b63de0bbd52c292f0a3"
+        },
+        {
+          "from_sha": "7182203085cacbfc0fc79b63de0bbd52c292f0a3",
+          "to_sha": "0f733d4f64dcf4e7d0851c95f40e8fb4e69adf23"
+        },
+        {
+          "from_sha": "0f733d4f",
+          "to_sha": "688fb804887d64ef9b8acf57ba193c2da7b34b58"
+        }
+      ],
+      "later_code_sha": "942e4d7f0be1787dc78a9f47cc5347d22fe9236c",
+      "records_code_sha": "c53e1fff790b8a4d89d74ed256897714b5e9cf08",
+      "same_code_sha": false
+    },
+    "d5a": {
+      "chain_path": [
+        {
+          "from_sha": "914f1a856d8f98b254ea8e9753e9cd9fa5551d03",
+          "to_sha": "d291b5a9ff840ca14f4b48ab570f5d5023a52dbb"
+        },
+        {
+          "from_sha": "d291b5a9ff840ca14f4b48ab570f5d5023a52dbb",
+          "to_sha": "d4269621370d8604bb5b904178cadf46207fb518"
+        },
+        {
+          "from_sha": "d4269621370d8604bb5b904178cadf46207fb518",
+          "to_sha": "7182203085cacbfc0fc79b63de0bbd52c292f0a3"
+        },
+        {
+          "from_sha": "7182203085cacbfc0fc79b63de0bbd52c292f0a3",
+          "to_sha": "0f733d4f64dcf4e7d0851c95f40e8fb4e69adf23"
+        },
+        {
+          "from_sha": "0f733d4f",
+          "to_sha": "688fb804887d64ef9b8acf57ba193c2da7b34b58"
+        }
+      ],
+      "later_code_sha": "bf6bae35633b9a1b9273f06f7b29b638699e468a",
+      "records_code_sha": "c53e1fff790b8a4d89d74ed256897714b5e9cf08",
+      "same_code_sha": false
+    }
+  },
+  "d5a_attempt1_run_id": "d5a-94dd21e7-20261220T094312Z",
+  "d5a_run_id": "d5a-bf6bae35-20261220T113637Z",
+  "d5a_sha256": "7c44c02cca2429ab6ec1c203af4ae74dcb675082c874dfb78c91c30d23540d65",
   "data_acquisitions": [
     {
       "acquisition_id": "8d231400cb694a10b4f28c92d8069310",
@@ -61,8 +140,10 @@
     "H2": "UNDETERMINED",
     "H3": "FIRED",
     "H4": "FIRED",
-    "H5": "PENDING_D5"
+    "H5": "FIRED"
   },
+  "ledger_path": "validation/results/nuclear/v3-009/b2/seed-ledger.json",
+  "ledger_sha256": "637a49a912f3048524998076bc21fe2777ec30e02198b4cecc853dde7824a2f4",
   "not_a_clinical_claim": true,
   "per_hypothesis_projectile": {
     "H1": {
@@ -84,6 +165,11 @@
       "C": "FIRED",
       "He": "NOT_EVALUABLE",
       "O": "FIRED"
+    },
+    "H5": {
+      "C": "FIRED",
+      "He": "FIRED",
+      "O": "FIRED"
     }
   },
   "records": {
@@ -101,15 +187,18 @@
     },
     "d4": {
       "rule_text_sha256": "9cafc6253498818653128e2db87727e8abc4e1e608685f8a002dd43941305cac"
+    },
+    "d5": {
+      "rule_text_sha256": "9cafc6253498818653128e2db87727e8abc4e1e608685f8a002dd43941305cac"
     }
   },
   "rule_text_sha256": "9cafc6253498818653128e2db87727e8abc4e1e608685f8a002dd43941305cac",
   "schema": "ionmc-v3009-b2-diag-1",
-  "scripts_tree_sha256": "c94c6029bf5f9a6560dac4cee3956c4bf37a99e564c997b1cb4d810147f30763",
+  "scripts_tree_sha256": "670b5dd9d309989430078a83fbc02d2e6900212bf5828321bbc87a212f629de5",
   "seed_family": "b2diag",
   "seeds": [],
-  "src_ionmc_tree": "0124d919c045cddeded6bf9bcb99bdbac8fabb43",
+  "src_ionmc_tree": "43f0af5b53bfea02a79a0c966abf82751bd3b735",
   "subcommand": "triggers",
-  "summary": "incomplete: D5 pending",
+  "summary": "trigger fired: draft A-12 for H3, H4, H5",
   "table_id": "d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095"
 }
