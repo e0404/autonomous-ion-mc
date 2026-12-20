@@ -35,6 +35,7 @@ import importlib.util
 import json
 import math
 import os
+import re
 import subprocess
 import sys
 import types
@@ -1226,7 +1227,7 @@ def run_triggers(records: Mapping[str, Mapping[str, Any]],
                         want is not None and o.get("reason") != want):  # fmt: skip
                     raise SystemExit(f"refused: d5.json H5 outcome of {nm} differs from the "
                                      "reconstruction from its attempts")  # fmt: skip
-        d5b_verify_attempts(att)  # the signed host-run records, re-verified
+        d5b_check_campaign(d5)  # signed records, chain, witness, identity, rebuilt result
         for key, (c, name, _en) in D5B_ROWS.items():
             sd = seed(5, 10 * c)
             e = entries.get(sd)
@@ -2560,6 +2561,7 @@ def _d5b_derive(run_ids: Sequence[str], sha: str | None = None
     planned = {tuple(expected_argv_d5b(c, a, d5b_out_rel(c, a))): (c, a) for c, a in D5B_ORDER}
     attempts: list[dict[str, Any]] = []
     jobs: list[dict[str, Any]] = []
+    recs: list[dict[str, Any]] = []
     for rid in run_ids:
         f = d5b_host_records_dir() / f"{rid}.json"
         if not f.is_file():
@@ -2568,6 +2570,7 @@ def _d5b_derive(run_ids: Sequence[str], sha: str | None = None
         rec = json.loads(raw)
         if not isinstance(rec, dict):
             raise SystemExit(f"refused: host-run record {rid} is not an object")
+        recs.append(rec)
         sha = sha or str(rec.get("sha"))
         if rec.get("sha") != sha or rec.get("sha_after") != sha:
             raise SystemExit(f"refused: host run {rid} is not on the campaign SHA {sha[:12]}")
@@ -2615,7 +2618,117 @@ def _d5b_derive(run_ids: Sequence[str], sha: str | None = None
                          "started_at": rec.get("started_at"),
                          "finished_at": rec.get("finished_at")})  # fmt: skip
     _d5_attempt_checks(attempts)
+    _d5b_chain(attempts, recs)
     return attempts, jobs
+
+
+def _iso(ts: Any, what: str) -> datetime.datetime:
+    try:
+        return datetime.datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+    except ValueError:
+        raise SystemExit(f"refused: {what} has no parseable timestamp ({ts!r})") from None
+
+
+def _rid_stamp(rid: str) -> str:
+    m = re.fullmatch(r"RUN-(\d{8}T\d{6}Z)-[0-9a-f]{8}", rid)
+    if m is None:
+        raise SystemExit(f"refused: {rid} is not a host-runner run id")
+    return m.group(1)
+
+
+def _inv_entries(rec: Mapping[str, Any], rid: str) -> dict[str, str | None]:
+    _attest, hrr, _r2 = D._host_modules()
+    try:
+        return hrr.inventory_entries(dict(rec))  # type: ignore[no-any-return]
+    except Exception as exc:  # noqa: BLE001  (ArchiveInventoryError)
+        raise SystemExit(f"refused: host run {rid} has no valid archive inventory: {exc}") from exc
+
+
+def _d5b_chain(attempts: list[dict[str, Any]], recs: Sequence[Mapping[str, Any]]) -> None:
+    """Order chain: attempt i's signed archive inventory lists every earlier attempt with its
+    record digest and no attempt j >= i; run-id stamps strictly increase; a run starts after the
+    previous one finished."""
+    ids = [t["host_run_id"] for t in attempts]
+    for i, (t, rec) in enumerate(zip(attempts, recs, strict=True)):
+        inv = _inv_entries(rec, t["host_run_id"])
+        for j in range(len(attempts)):
+            if j < i and inv.get(ids[j]) != attempts[j]["record_sha256"]:
+                raise SystemExit(f"refused: host run {ids[i]} does not list the earlier attempt "
+                                 f"{ids[j]} in its archive inventory (order chain)")  # fmt: skip
+            if j >= i and ids[j] in inv:
+                raise SystemExit(f"refused: host run {ids[i]} lists the later attempt {ids[j]} "
+                                 "in its archive inventory (order chain)")  # fmt: skip
+        if i:
+            if _rid_stamp(ids[i]) <= _rid_stamp(ids[i - 1]):
+                raise SystemExit(f"refused: run ids {ids[i - 1]}, {ids[i]} are not increasing")
+            if _iso(rec.get("started_at"), ids[i]) <= _iso(recs[i - 1].get("finished_at"),
+                                                           ids[i - 1]):  # fmt: skip
+                raise SystemExit(f"refused: {ids[i]} did not start after {ids[i - 1]} finished")
+        t["inventory_chain_ok"] = True
+
+
+def d5b_check_witness(witness_rid: str, attempts: Sequence[Mapping[str, Any]], sha: str
+                      ) -> dict[str, Any]:  # fmt: skip
+    """The completeness witness: a signed, clean ``d5b-witness`` host run after the last attempt
+    whose archive inventory lists every attempt (digest-checked), no incomplete run and not
+    itself; every run in the inventory is materialized and digest-checked, and no D5b command
+    outside ``attempts`` (a retry, a post-cutoff run, another witness) exists."""
+    trust = D.pinned_trust()
+    _attest, hrr, _r2 = D._host_modules()
+    recdir = d5b_host_records_dir()
+    f = recdir / f"{witness_rid}.json"
+    if not f.is_file():
+        raise SystemExit(f"refused: no host-run record for the witness {witness_rid}")
+    raw = f.read_bytes()
+    rec = json.loads(raw)
+    digest, _files = _d5b_published(witness_rid)
+    status, why = hrr.verify_run_record(rec, "V3-009", sha, witness_rid, trust,
+                                        expected_output_manifest_sha256=digest)  # fmt: skip
+    if status != "verified":
+        raise SystemExit(f"refused: witness record {witness_rid} is {status}: {why}")
+    if rec.get("argv") != [D.HOST_PYTHON, SELF_REL, "d5b-witness"]:
+        raise SystemExit(f"refused: host run {witness_rid} is not the d5b-witness command")
+    if not (rec.get("sha") == sha and rec.get("sha_after") == sha and rec.get("succeeded") is True
+            and rec.get("exit_code") == 0 and rec.get("timed_out") is False
+            and rec.get("dirty_before") is False and rec.get("dirty_after") is False
+            and rec.get("committed_state_unchanged") is True):  # fmt: skip
+        raise SystemExit(f"refused: the witness {witness_rid} did not succeed cleanly on {sha[:12]}")
+    last = attempts[-1]
+    if _rid_stamp(witness_rid) <= _rid_stamp(str(last["host_run_id"])) or _iso(
+            rec.get("started_at"), witness_rid) <= _iso(
+            last.get("finished_at"), str(last["host_run_id"])):  # fmt: skip
+        raise SystemExit("refused: the witness did not run after the last attempt")
+    inv = _inv_entries(rec, witness_rid)
+    if witness_rid in inv:
+        raise SystemExit("refused: the witness lists itself in its archive inventory")
+    if any(d is None for d in inv.values()):
+        raise SystemExit("refused: the witness inventory has an incomplete run: "
+                         + ", ".join(sorted(r for r, d in inv.items() if d is None)))  # fmt: skip
+    for t in attempts:
+        if inv.get(str(t["host_run_id"])) != t["record_sha256"]:
+            raise SystemExit(f"refused: the witness inventory lacks attempt {t['host_run_id']}")
+    built: dict[str, str | None] = {}
+    ids = {str(t["host_run_id"]) for t in attempts}
+    for rid, want in inv.items():
+        rf = recdir / f"{rid}.json"
+        if not rf.is_file() or sha256_bytes(rf.read_bytes()) != want:
+            raise SystemExit(f"refused: the materialized record of {rid} is missing or differs "
+                             "from the witness inventory")  # fmt: skip
+        built[rid] = want
+        other = json.loads(rf.read_bytes())
+        argv = other.get("argv")
+        head = argv[:3] if isinstance(argv, list) else []
+        if head == [D.HOST_PYTHON, SELF_REL, "d5b-run"] and rid not in ids:
+            raise SystemExit(f"refused: omitted D5b attempt {rid}")
+        if head == [D.HOST_PYTHON, SELF_REL, "d5b-witness"]:
+            raise SystemExit(f"refused: a second d5b-witness run {rid}: one witness only")
+    ok, why = hrr.check_archive_inventory(rec, built)
+    if not ok:
+        raise SystemExit(f"refused: the witness inventory does not match the archive: {why}")
+    blk = rec["archive_inventory"]
+    return {"host_run_id": witness_rid, "record_sha256": sha256_bytes(raw), "sha": sha,
+            "started_at": rec.get("started_at"), "inventory_total_runs": blk["total_runs"],
+            "inventory_digest": blk["digest"]}  # fmt: skip
 
 
 def d5b_attempts_from_records(run_ids: Sequence[str], sha: str | None = None
@@ -2624,14 +2737,63 @@ def d5b_attempts_from_records(run_ids: Sequence[str], sha: str | None = None
     return _d5b_derive(run_ids, sha)[0]
 
 
-def d5b_verify_attempts(attempts: Sequence[Mapping[str, Any]]) -> None:
-    """``triggers``: the recorded attempts must equal those re-derived from the host records."""
+def d5b_verify_attempts(attempts: Sequence[Mapping[str, Any]]
+                        ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:  # fmt: skip
+    """``triggers``: the recorded attempts must equal those re-derived from the host records;
+    returns (attempts, the jobs loaded from the verified published files)."""
     if not attempts or not isinstance(attempts[0], Mapping):
         raise SystemExit("refused: d5.json attempts are malformed")
-    derived = d5b_attempts_from_records([str(t.get("host_run_id")) for t in attempts],
-                                        sha=str(attempts[0].get("sha")))  # fmt: skip
+    derived, jobs = _d5b_derive([str(t.get("host_run_id")) for t in attempts],
+                                sha=str(attempts[0].get("sha")))  # fmt: skip
     if derived != [dict(t) for t in attempts]:
         raise SystemExit("refused: d5.json attempts differ from the verified host-run records")
+    return derived, jobs
+
+
+def src_tree_of(sha: str) -> str:
+    """``git rev-parse <sha>:src/ionmc`` (refuses when the commit is unavailable)."""
+    return _git("rev-parse", f"{sha}:src/ionmc").strip()
+
+
+def _jnorm(x: Any) -> Any:
+    return json.loads(json.dumps(x, default=lambda o: o.tolist() if hasattr(o, "tolist")
+                                 else str(o)))  # fmt: skip
+
+
+D5_RECON_KEYS = ("status", "invalid_ions", "invalid_reason", "outcomes", "per_ion",
+                 "cumulative_wall_s", "budget_cutoff_index", "timed_out", "cases_present",
+                 "cases_missing", "complete", "seeds", "code_sha_jobs", "src_ionmc_tree_jobs",
+                 "host_jobs")  # fmt: skip
+
+
+def d5b_check_campaign(d5: Mapping[str, Any]) -> None:
+    """``triggers``: re-verify the signed records, the order chain and the witness, bind the
+    record identity to the campaign SHA, and rebuild the complete D5 result from the verified
+    published jobs; any difference with ``d5`` is refused."""
+    att = d5["attempts"]
+    attempts, jobs = d5b_verify_attempts(att)
+    sha = attempts[0]["sha"]
+    w = d5.get("witness")
+    if not isinstance(w, Mapping) or not w.get("host_run_id"):
+        raise SystemExit("refused: d5.json carries no completeness witness")
+    if d5b_check_witness(str(w["host_run_id"]), attempts, sha) != dict(w):
+        raise SystemExit("refused: d5.json witness differs from the verified witness run")
+    if any(t["sha"] != d5.get("code_sha") for t in attempts):
+        raise SystemExit("refused: d5.json code_sha differs from the signed attempt SHA")
+    if src_tree_of(sha) != d5.get("src_ionmc_tree"):
+        raise SystemExit("refused: d5.json src_ionmc_tree differs from the campaign commit's")
+    want = run_d5(jobs, attempts)
+    strip = lambda hj: [{k: v for k, v in h.items() if k != "log_dir"} for h in hj]  # noqa: E731
+    diff = []
+    for k in D5_RECON_KEYS:
+        a, b = want.get(k), d5.get(k)
+        if k == "host_jobs":
+            a, b = strip(a), strip(b or [])
+        if _jnorm(a) != _jnorm(b):
+            diff.append(k)
+    if diff:
+        raise SystemExit("refused: d5.json differs from the result reconstructed from the "
+                         "verified host jobs: " + ", ".join(diff))
 
 
 def d5b_seed(case: str) -> int:
@@ -2932,13 +3094,19 @@ def run_d5(jobs: Sequence[Mapping[str, Any]], attempts: Sequence[Mapping[str, An
     }  # fmt: skip
 
 
-def cmd_d5b_collect(run_ids: Sequence[str], out: Path, log_dirs: Sequence[str]) -> int:
+def cmd_d5b_collect(run_ids: Sequence[str], out: Path, log_dirs: Sequence[str],
+                    witness_run_id: str) -> int:  # fmt: skip
     require_clean_tree()
     ledger_dir = canonical_b2_dir()  # the ledger authority: only the canonical B2 directory
     d5b_seeds = [seed(5, 10 * c) for c in D5B_CASES]
     ledger = ledger_require(ledger_dir, d5b_seeds)
     attempts, jobs = _d5b_derive(run_ids)
+    sha = str(attempts[0]["sha"])
+    witness = d5b_check_witness(witness_run_id, attempts, sha)
     body = run_d5(jobs, attempts, log_dirs)
+    tree = src_tree_of(sha)
+    if body["src_ionmc_tree_jobs"] and body["src_ionmc_tree_jobs"] != tree:
+        raise SystemExit("refused: a job's src_ionmc_tree differs from the campaign commit's")
     consume_seeds = [d5b_seed(c) for c in body["cases_present"]]  # any job ran: seed used
     ledger_refuse_consumed(ledger, consume_seeds)  # a second collect never rebinds a run_id
     ident = code_identity()
@@ -2953,8 +3121,8 @@ def cmd_d5b_collect(run_ids: Sequence[str], out: Path, log_dirs: Sequence[str]) 
             "collect_code_sha": rec["code_sha"], "d5_rule_text_sha256": d5_rule_text_sha256(),
             "input_sha256": {f"d5b-{t['case']}-{t['arm']}.json": t["input_sha256"]
                              for t in attempts if t["input_sha256"]}}  # fmt: skip
-    if body["code_sha_jobs"]:  # the record's identity is that of the jobs (the D5 code SHA)
-        rec["code_sha"], rec["src_ionmc_tree"] = body["code_sha_jobs"], body["src_ionmc_tree_jobs"]
+    rec["code_sha"], rec["src_ionmc_tree"] = sha, tree  # the common signed attempt SHA
+    rec["witness"] = witness
     write_json(out, rec | body)
     if body["status"] != "OK":
         print(f"D5 INVALID: {body['invalid_reason']} (H5 NOT_EVALUABLE; an implementation "
@@ -3140,6 +3308,8 @@ def build_parser() -> argparse.ArgumentParser:
             p.add_argument("--host-run-ids", required=True,
                            help="host run ids in execution order, comma separated")
             p.add_argument("--log-dirs", default="")
+            p.add_argument("--witness-run-id", required=True)
+    sub.add_parser("d5b-witness")  # no --out: the completeness witness host run
     return ap
 
 
@@ -3149,6 +3319,9 @@ def main(argv: list[str]) -> int:
         sys.path.remove(src)
     sys.path.insert(0, src)
     a = build_parser().parse_args(argv)
+    if a.cmd == "d5b-witness":
+        print("d5b-witness")
+        return 0
     if a.cmd == "d5a":
         es = tuple(float(x) for x in a.energies.split(","))
         if any(e not in D5A_ENERGIES for e in es):
@@ -3158,7 +3331,7 @@ def main(argv: list[str]) -> int:
         return cmd_d5b_run(a.case, a.arm, a.out, a.n)
     if a.cmd == "d5b-collect":
         return cmd_d5b_collect([x for x in a.host_run_ids.split(",") if x], a.out,
-                               [x for x in a.log_dirs.split(",") if x])  # fmt: skip
+                               [x for x in a.log_dirs.split(",") if x], a.witness_run_id)  # fmt: skip
     return cmd_run(a.cmd, a.out, a.data_dir, repro=getattr(a, "qual6_reproduction", None))
 
 
