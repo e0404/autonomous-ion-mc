@@ -1254,9 +1254,33 @@ def _d5_all(**kw: Any) -> list[dict[str, Any]]:
     return [_d5_job(c, a, **kw) for c, a in B.D5B_ORDER]
 
 
+def _att(spec: list[tuple[str, str, str, float]] | None = None) -> list[dict[str, Any]]:
+    """An attempt manifest from (case, arm, outcome, wall_s); default: six completed 100 s."""
+    if spec is None:
+        spec = [(c, a, "completed", 100.0) for c, a in B.D5B_ORDER]
+    return [{"case": c, "arm": a, "host_run_id": f"RUN-{i}", "outcome": o, "wall_s": w}
+            for i, (c, a, o, w) in enumerate(spec)]  # fmt: skip
+
+
+def _att_of(jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Completed attempts matching ``jobs`` (their own wall_s)."""
+    return _att([(j["case"], j["arm"], "completed", float(j["wall_s"])) for j in jobs])
+
+
+def _run(jobs: list[dict[str, Any]], attempts: Any = None, logs: Any = ()) -> dict[str, Any]:
+    return B.run_d5(jobs, _att_of(jobs) if attempts is None else attempts, logs)
+
+
+def _budget_jobs(**kw: Any) -> list[dict[str, Any]]:
+    """He 1500 + 1000 s, C 600 + 600 s: cumulative 3700 s > 1 h before O (budget stop)."""
+    walls = {("he", "tau"): 1500.0, ("he", "nuclear"): 1000.0, ("c", "tau"): 600.0,
+             ("c", "nuclear"): 600.0}  # fmt: skip
+    return [_d5_job(c, a, wall_s=w, **kw) for (c, a), w in walls.items()]
+
+
 def test_d5_plane_selection_and_decision_matrix() -> None:
     # NOT_FIRED: survival 1 everywhere (r_k = 0), (A) agrees
-    rec = B.run_d5(_d5_all(surv=1.0))
+    rec = _run(_d5_all(surv=1.0))
     assert [rec["outcomes"]["H5"][n]["outcome"] for n in ("He", "C", "O")] == ["NOT_FIRED"] * 3
     c = rec["per_ion"]["C"]
     assert [p["plane"] for p in c["planes"]] == [
@@ -1264,19 +1288,19 @@ def test_d5_plane_selection_and_decision_matrix() -> None:
     ]  # plane_index of the tau arm's own R80
     assert rec["status"] == "OK" and not rec["invalid_ions"]
     # FIRED: survival 0.9 at the end; r_k resolved at >= 2 planes and (A) agrees
-    rec = B.run_d5(_d5_all(surv=0.5))
+    rec = _run(_d5_all(surv=0.5))
     assert [rec["outcomes"]["H5"][n]["outcome"] for n in ("He", "C", "O")] == ["FIRED"] * 3
     assert rec["per_ion"]["He"]["n_planes_resolved"] >= 2
     # INVALID: the nuclear arm deviates (A) -> NOT_EVALUABLE and a DEFECT STOP record
     jobs = [_d5_job(c, a, surv=0.5, nuc_shift=0.2 if (c, a) == ("c", "nuclear") else 0.0)
             for c, a in B.D5B_ORDER]  # fmt: skip
-    rec = B.run_d5(jobs)
+    rec = _run(jobs)
     assert rec["per_ion"]["C"]["invalid"] and rec["invalid_ions"] == ["C"]
     assert rec["status"] == "INVALID" and "(A)" in rec["invalid_reason"]
     for n in ("He", "C", "O"):  # H5 NOT_EVALUABLE for EVERY ion, with the frozen reason
         assert rec["outcomes"]["H5"][n] == {"outcome": "NOT_EVALUABLE", "reason": B.INVALID_REASON}
     # (B): the fz1 plane-fluence ratio with the delta-method SE; the proton crossing ratio is extra
-    pl = B.run_d5(_d5_all())["per_ion"]["He"]["planes"][0]
+    pl = _run(_d5_all())["per_ion"]["He"]["planes"][0]
     i = pl["plane"]
     off, on = float(np.linspace(1.0, 0.8, 40)[i]), 0.9 * float(np.linspace(1.0, 0.8, 40)[i])
     assert abs(pl["B_fz1_ratio_on_over_off"] - 0.9) < 1e-12
@@ -1284,39 +1308,81 @@ def test_d5_plane_selection_and_decision_matrix() -> None:
     assert abs(pl["B_fz1_ratio_se"] - se) < 1e-12
     assert pl["b_fragment_proton_crossings"] == 1.0 and "B_total_crossings_on_over_off" not in pl
     # NOT_EVALUABLE: a missing input (the O nuclear job)
-    rec = B.run_d5(_d5_all(surv=0.5)[:-1])
+    rec = _run(
+        _d5_all(surv=0.5)[:-1],
+        _att([(c, a, "completed", 100.0) for c, a in B.D5B_ORDER[:5]]
+             + [("o", "nuclear", "timed_out", 1200.0)]),
+    )  # fmt: skip
     assert rec["outcomes"]["H5"]["O"]["outcome"] == "NOT_EVALUABLE"
-    assert "nuclear" in rec["per_ion"]["O"]["reason"] and rec["status"] == "OK"
+    assert "timed out" in rec["per_ion"]["O"]["reason"] and rec["status"] == "OK"
     assert rec["outcomes"]["H5"]["He"]["outcome"] == "FIRED"
     # the distal dose ratio of the synthetic curves is 0.98 and is reported (report-only)
-    assert (
-        abs(B.run_d5(_d5_all())["per_ion"]["He"]["C_distal_dose_ratio_on_over_off"] - 0.98) < 0.01
-    )
+    assert abs(_run(_d5_all())["per_ion"]["He"]["C_distal_dose_ratio_on_over_off"] - 0.98) < 0.01
 
 
 def test_d5_budget_and_refusals() -> None:
-    jobs = [_d5_job(c, a, wall_s=1500.0) for c, a in B.D5B_ORDER]
-    rec = B.run_d5(jobs)
-    assert rec["budget_exceeded"] and rec["cumulative_wall_s"] > B.D5B_BUDGET_S
-    assert rec["outcomes"]["H5"]["O"]["outcome"] == "NOT_EVALUABLE"  # after the 1 h stop
+    # a real budget stop: cum 3700 s > 3600 s before C nuclear is permitted -> C nuclear, O absent
+    jobs3 = [_d5_job(c, a, wall_s=w) for (c, a), w in zip(
+        B.D5B_ORDER, (1500.0, 1500.0, 700.0), strict=False)]  # fmt: skip
+    rec = _run(jobs3)
+    assert rec["budget_exceeded"] and rec["cumulative_wall_s"] == 3700.0
+    assert rec["budget_cutoff_index"] == 3
+    assert rec["cases_present"] == ["c", "he"] and rec["cases_missing"] == ["o"]
     assert rec["outcomes"]["H5"]["He"]["outcome"] != "NOT_EVALUABLE"
+    for n in ("C", "O"):
+        assert rec["outcomes"]["H5"][n]["outcome"] == "NOT_EVALUABLE"
+        assert rec["outcomes"]["H5"][n]["reason"].startswith("budget exceeded")
+    # C nuclear present after the cutoff: refused
+    with pytest.raises(SystemExit, match="after the budget cutoff"):
+        _run([*jobs3, _d5_job("c", "nuclear", wall_s=100.0)])
+    # a time-out: C tau timed out (charged 1200 s), C nuclear completed, O evaluated
+    jobs_t = [j for j in _d5_all() if (j["case"], j["arm"]) != ("c", "tau")]
+    spec = [(c, a, "timed_out" if (c, a) == ("c", "tau") else "completed", 100.0)
+            for c, a in B.D5B_ORDER]  # fmt: skip
+    spec[2] = ("c", "tau", "timed_out", 1200.0)
+    rec = _run(jobs_t, _att(spec))
+    assert rec["cumulative_wall_s"] == 1200.0 + 500.0 and not rec["budget_exceeded"]
+    assert rec["outcomes"]["H5"]["C"]["outcome"] == "NOT_EVALUABLE"
+    assert rec["outcomes"]["H5"]["C"]["reason"].startswith("timed out: host_run_id RUN-2")
+    assert rec["outcomes"]["H5"]["O"]["outcome"] != "NOT_EVALUABLE"
+    assert rec["timed_out"] == [["c", "tau", "RUN-2"]] and rec["cases_missing"] == []
+    # an orphan arm: He nuclear neither run nor timed out nor after a cutoff
+    with pytest.raises(SystemExit, match="not a legitimate stop"):
+        _run(_d5_all()[:1])
+    # a job whose arm is missing with no attempt in the middle: attempts not a prefix
+    with pytest.raises(SystemExit, match="prefix"):
+        _run([_d5_all()[0], _d5_all()[2]])
     ok = _d5_all()
+    with pytest.raises(SystemExit, match="prefix"):  # out-of-order attempts
+        B.run_d5(ok, _att_of(ok)[::-1])
+    bad_wall = _att_of(ok)
+    bad_wall[1]["wall_s"] = 150.0
+    with pytest.raises(SystemExit, match="wall_s differs"):
+        B.run_d5(ok, bad_wall)
+    dup = _att_of(ok)
+    dup[1]["host_run_id"] = dup[0]["host_run_id"]
+    with pytest.raises(SystemExit, match="host_run_id"):
+        B.run_d5(ok, dup)
+    with pytest.raises(SystemExit, match="differ"):  # a present input without a completed attempt
+        B.run_d5(ok, _att([(c, a, "timed_out" if (c, a) == ("o", "nuclear") else "completed",
+                            100.0) for c, a in B.D5B_ORDER]))  # fmt: skip
     with pytest.raises(SystemExit, match="duplicate"):
-        B.run_d5([*ok, ok[0]])
+        _run([*ok, ok[0]])
     with pytest.raises(SystemExit, match="seed"):
-        B.run_d5([dict(ok[0], seed=1), *ok[1:]])
+        _run([dict(ok[0], seed=1), *ok[1:]])
     with pytest.raises(SystemExit, match="control"):
-        B.run_d5([dict(ok[0], control="secondary_proton_nuclear"), *ok[1:]])
+        _run([dict(ok[0], control="secondary_proton_nuclear"), *ok[1:]])
     with pytest.raises(SystemExit, match="code_sha"):
-        B.run_d5([dict(ok[0], code_sha="d" * 40), *ok[1:]])
+        _run([dict(ok[0], code_sha="d" * 40), *ok[1:]])
     with pytest.raises(SystemExit, match="table"):
-        B.run_d5([dict(ok[0], table_id="x"), *ok[1:]])
+        _run([dict(ok[0], table_id="x"), *ok[1:]])
     with pytest.raises(SystemExit, match="d5b job"):
-        B.run_d5([dict(ok[0], schema="other"), *ok[1:]])
-    ids = [f"RUN-{i}" for i in range(6)]
-    rec = B.run_d5(ok, ids, [f"/log/{i}" for i in range(6)])
-    assert [h["host_run_id"] for h in rec["host_jobs"]] == ids
+        _run([dict(ok[0], schema="other"), *ok[1:]])
+    rec = _run(ok, None, [f"/log/{i}" for i in range(6)])
+    assert [h["host_run_id"] for h in rec["host_jobs"]] == [f"RUN-{i}" for i in range(6)]
+    assert [h["log_dir"] for h in rec["host_jobs"]] == [f"/log/{i}" for i in range(6)]
     assert rec["host_jobs"][0]["argv"][2:5] == ["d5b-run", "--case", "he"]
+    assert rec["complete"] and rec["budget_cutoff_index"] is None
 
 
 def test_d5_argv_and_seeds() -> None:
@@ -1328,6 +1394,12 @@ def test_d5_argv_and_seeds() -> None:
     a = B.build_parser().parse_args(["d5b-run", "--case", "o", "--arm", "nuclear", "--out", "x"])
     assert (a.case, a.arm) == ("o", "nuclear")
     assert {"d5a.json", "d5.json"} <= set(B.RECORD_NAMES)
+    c = B.build_parser().parse_args(
+        ["d5b-collect", "--out", "o", "--inputs", "a", "b", "--attempts", "t.json"]
+    )
+    assert c.attempts == Path("t.json") and not hasattr(c, "host_run_ids")
+    with pytest.raises(SystemExit):  # the attempts manifest is required
+        B.build_parser().parse_args(["d5b-collect", "--out", "o", "--inputs", "a"])
 
 
 def test_d5_rule_text_hash(tmp_path: Path) -> None:
@@ -1383,12 +1455,23 @@ PTAB = "p" * 64
 
 D5_RUN_ID = "d5-688fb804-20261221T000000Z"
 _D5_ALL = {
+    "attempts": _att(),
+    "cumulative_wall_s": 600.0,
     "cases_present": ["c", "he", "o"],
     "cases_missing": [],
     "ledger_consumed": [30092510, 30092520, 30092530],
     "ledger_complete": True,
 }
 _D5_PARTIAL = {
+    "attempts": _att(
+        [
+            ("he", "tau", "completed", 1500.0),
+            ("he", "nuclear", "completed", 1000.0),
+            ("c", "tau", "completed", 600.0),
+            ("c", "nuclear", "completed", 600.0),
+        ]
+    ),
+    "cumulative_wall_s": 3700.0,
     "cases_present": ["c", "he"],
     "cases_missing": ["o"],
     "ledger_consumed": [30092510, 30092520],
@@ -1704,7 +1787,9 @@ def test_triggers_partial_d5b_campaign() -> None:
 
     def recs(d5_over: dict[str, Any] | None = None, o_outcome: str = "NOT_EVALUABLE") -> Any:
         r = _trigger_recs(d5_sha, "T3")
-        h5 = {p: {"outcome": "FIRED"} for p in ("He", "C")} | {"O": {"outcome": o_outcome}}
+        h5 = {p: {"outcome": "FIRED"} for p in ("He", "C")} | {
+            "O": {"outcome": o_outcome, "reason": "budget exceeded: no further D5b jobs"}
+        }
         r["d5"] = dict(r["d5"], outcomes={"H5": h5}, **(_D5_PARTIAL | (d5_over or {})))
         return r
 
@@ -1718,6 +1803,21 @@ def test_triggers_partial_d5b_campaign() -> None:
         _rt(recs(), CHAIN, ledger=_ledger(planned_cases=(1, 3)))
     with pytest.raises(SystemExit, match="D5b ledger state"):  # O seed listed but planned
         _rt(recs({"ledger_consumed": [30092510, 30092520, 30092530]}), CHAIN, ledger=led)
+    r = recs()
+    r["d5"]["outcomes"]["H5"]["O"]["reason"] = "missing D5b input(s)"  # not a proven stop
+    with pytest.raises(SystemExit, match="D5b ledger state"):
+        _rt(r, CHAIN, ledger=led)
+    with pytest.raises(SystemExit, match="cumulative_wall_s differs"):
+        _rt(recs({"cumulative_wall_s": 100.0}), CHAIN, ledger=led)
+    with pytest.raises(SystemExit, match="no attempts"):
+        _rt(recs({"attempts": []}), CHAIN, ledger=led)
+    with pytest.raises(SystemExit, match="cases_present differs"):
+        _rt(recs({"attempts": _D5_PARTIAL["attempts"][:2], "cumulative_wall_s": 2500.0}), CHAIN,
+            ledger=led)  # fmt: skip
+    r = recs()  # a present case NOT_EVALUABLE without a time-out / budget reason
+    r["d5"]["outcomes"]["H5"]["C"] = {"outcome": "NOT_EVALUABLE", "reason": "missing"}
+    with pytest.raises(SystemExit, match="D5b ledger state"):
+        _rt(r, CHAIN, ledger=led)
 
 
 def test_ledger_require_refuses_a_malformed_ledger(tmp_path: Path) -> None:
@@ -1754,12 +1854,13 @@ def test_cmd_d5b_collect_consumes_the_d5b_ledger_first(
     monkeypatch.setattr(B, "d5_rule_text_sha256", lambda p=None: H5R)
     monkeypatch.setattr(B, "scripts_tree_sha256", lambda: "s")
 
-    def collect(jobs: list[dict[str, Any]], name: str) -> dict[str, Any]:
+    def collect(jobs: list[dict[str, Any]], name: str, att: Any = None) -> dict[str, Any]:
         ins = []
         for i, j in enumerate(jobs):
             ins.append(real_write(tmp_path / f"{name}-in{i}.json", j))
+        ap = real_write(tmp_path / f"{name}-att.json", _att_of(jobs) if att is None else att)
         out = tmp_path / f"{name}.json"
-        B.cmd_d5b_collect(ins, out, [], [])
+        B.cmd_d5b_collect(ins, out, ap, [])
         return json.loads(out.read_text(encoding="utf-8"))  # type: ignore[no-any-return]
 
     def d5b() -> list[dict[str, Any]]:
@@ -1770,7 +1871,7 @@ def test_cmd_d5b_collect_consumes_the_d5b_ledger_first(
         real_write(led_dir / "seed-ledger.json", B.ledger_doc())
         order.clear()
 
-    part = collect(_d5_all(surv=0.5)[:4], "partial")  # He and C ran, O has no job
+    part = collect(_budget_jobs(surv=0.5), "partial")  # budget stop: He and C ran, O has no attempt
     assert part["cases_present"] == ["c", "he"] and part["cases_missing"] == ["o"]
     assert sorted(part["ledger_consumed"]) == [30092510, 30092520]
     assert part["ledger_complete"] is False and part["run_id"].startswith("d5-abababab-")
@@ -1778,20 +1879,50 @@ def test_cmd_d5b_collect_consumes_the_d5b_ledger_first(
                                                          (3, "planned")]  # fmt: skip
     assert [e["run_id"] for e in d5b()] == [part["run_id"], part["run_id"], None]
     assert order[0] == "ledger" and order[-1] == "record"
+    # end to end: the written d5.json passes `triggers` (D5a consumed, O NOT_EVALUABLE)
+    sha = "688fb804" + "b" * 32
+    led = json.loads((led_dir / "seed-ledger.json").read_text(encoding="utf-8"))
+    for e in led["entries"]:
+        if e["purpose"] == "D5a":
+            e["status"], e["run_id"] = "consumed", RUN_ID
+    keys = ("outcomes", "run_id", "ledger_consumed", "ledger_complete", "cases_present",
+            "cases_missing", "attempts", "cumulative_wall_s", "status")  # fmt: skip
+    r = _trigger_recs(sha, "T3")
+    r["d5"] = dict(r["d5"], **{k: part[k] for k in keys})
+    saved = (led_dir / "seed-ledger.json").read_bytes()
+    real_write(led_dir / "seed-ledger.json", led)
+    res = B.run_triggers(r, CHAIN, out=led_dir)
+    h5 = res["H5_detail"]
+    assert h5["O"]["outcome"] == "NOT_EVALUABLE" and h5["O"]["reason"].startswith("budget exceeded")
+    assert h5["He"]["outcome"] != "NOT_EVALUABLE" and h5["C"]["outcome"] != "NOT_EVALUABLE"
+    tam = json.loads(json.dumps(led))  # tamper: O's entry consumed although it has no attempt
+    for e in tam["entries"]:
+        if e["purpose"] == "D5b" and e["case"] == 3:
+            e["status"], e["run_id"] = "consumed", part["run_id"]
+    real_write(led_dir / "seed-ledger.json", tam)
+    with pytest.raises(SystemExit, match="D5b ledger state"):
+        B.run_triggers(r, CHAIN, out=led_dir)
+    real_write(led_dir / "seed-ledger.json", led)
+    bad = json.loads(json.dumps(r))
+    bad["d5"]["outcomes"]["H5"]["O"]["reason"] = "timed out: host_run_id x"
+    with pytest.raises(SystemExit, match="D5b ledger state"):
+        B.run_triggers(bad, CHAIN, out=led_dir)
+    (led_dir / "seed-ledger.json").write_bytes(saved)
     before = (led_dir / "seed-ledger.json").read_bytes()
     with pytest.raises(SystemExit) as exc:  # a second collect of a consumed case: refused
-        collect(_d5_all(surv=0.5)[:4], "partial-again")
+        collect(_budget_jobs(surv=0.5), "partial-again")
     assert exc.value.code == 2 and (led_dir / "seed-ledger.json").read_bytes() == before
     assert not (tmp_path / "partial-again.json").exists()
     B.ledger_refuse_consumed(json.loads(before), [30092530])  # a planned seed passes
     reset()
-    inv = collect(_d5_all(surv=1.0, nuc_shift=-0.3)[:4], "invalid")  # INVALID: seeds still used
+    inv = collect(_budget_jobs(surv=1.0, nuc_shift=-0.3), "invalid")  # INVALID: seeds still used
     assert inv["status"] == "INVALID" and sorted(inv["ledger_consumed"]) == [30092510, 30092520]
     assert [e["status"] for e in d5b()] == ["consumed", "consumed", "planned"]
     assert order[:2] == ["ledger", "record"]
     reset()
-    none = collect([], "none")  # no job at all: nothing consumed
-    assert none["ledger_consumed"] == [] and [e["status"] for e in d5b()] == ["planned"] * 3
+    with pytest.raises(SystemExit, match="not a legitimate stop"):  # no attempt at all
+        collect([], "none")
+    assert [e["status"] for e in d5b()] == ["planned"] * 3
     reset()
     full = collect(_d5_all(surv=0.5), "full")
     assert full["status"] == "OK" and full["complete"] is True and full["ledger_complete"] is True

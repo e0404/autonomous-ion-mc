@@ -1206,17 +1206,37 @@ def run_triggers(records: Mapping[str, Mapping[str, Any]],
                 or sorted([*present, *missing]) != sorted(D5B_ROWS)):  # fmt: skip
             raise SystemExit("refused: d5.json cases_present / cases_missing / ledger_consumed "
                              "do not partition the D5b cases")  # fmt: skip
+        att = d5.get("attempts")
+        if not isinstance(att, list) or not att:
+            raise SystemExit("refused: d5.json carries no attempts manifest")
+        try:
+            cum = sum(float(t["wall_s"]) for t in att)
+            att_cases = sorted({str(t["case"]) for t in att})
+        except (KeyError, TypeError, ValueError):
+            raise SystemExit("refused: d5.json attempts manifest is malformed") from None
+        cum_rec = d5.get("cumulative_wall_s")
+        if isinstance(cum_rec, bool) or not isinstance(cum_rec, (int, float)) \
+                or abs(cum - float(cum_rec)) > 1.0e-6:  # fmt: skip
+            raise SystemExit("refused: d5.json cumulative_wall_s differs from its attempts")
+        if att_cases != sorted(present):
+            raise SystemExit("refused: d5.json cases_present differs from its attempts")
         for key, (c, name, _en) in D5B_ROWS.items():
             sd = seed(5, 10 * c)
             e = entries.get(sd)
+            outcome_d = ((d5.get("outcomes") or {}).get("H5") or {}).get(name, {})
+            reason = str(outcome_d.get("reason") or "")
             if key in present:
                 ok = (e is not None and e.get("status") == "consumed"
                       and e.get("purpose") == "D5b" and bool(d5_rid)
                       and e.get("run_id") == d5_rid and sd in d5_consumed)  # fmt: skip
             else:
-                outcome = ((d5.get("outcomes") or {}).get("H5") or {}).get(name, {}).get("outcome")
                 ok = (e is not None and e.get("status") == "planned" and e.get("run_id") is None
-                      and sd not in d5_consumed and outcome == "NOT_EVALUABLE")  # fmt: skip
+                      and sd not in d5_consumed and outcome_d.get("outcome") == "NOT_EVALUABLE"
+                      and reason.startswith("budget exceeded"))  # fmt: skip
+            if (key in present and outcome_d.get("outcome") == "NOT_EVALUABLE"
+                    and d5.get("status") != "INVALID"
+                    and not reason.startswith(("timed out", "budget exceeded"))):  # fmt: skip
+                ok = False
             if not ok:
                 raise SystemExit("refused: D5b ledger state not consumed/mismatched "
                                  f"(seed {sd}, case {key})")  # fmt: skip
@@ -2666,48 +2686,101 @@ def _d5_job_checks(jobs: Sequence[Mapping[str, Any]]) -> dict[tuple[str, str], M
     return by
 
 
-def run_d5(jobs: Sequence[Mapping[str, Any]], host_run_ids: Sequence[str] = (),
+def _d5_attempt_checks(attempts: Sequence[Mapping[str, Any]]
+                       ) -> dict[tuple[str, str], Mapping[str, Any]]:  # fmt: skip
+    """The attempt manifest: every host attempt in execution order.  Refused unless it is a prefix
+    of ``D5B_ORDER`` (one attempt per (case, arm), canonical order), each with a non-empty unique
+    ``host_run_id``, an outcome completed / timed_out and a finite non-negative ``wall_s``."""
+    if not isinstance(attempts, (list, tuple)):
+        raise SystemExit("refused: the D5b attempts manifest is not a list")
+    keys = [(str(t.get("case")), str(t.get("arm"))) for t in attempts]
+    if keys != D5B_ORDER[:len(keys)]:
+        raise SystemExit("refused: the D5b attempts are not a prefix of the frozen order "
+                         "(one attempt per case / arm, He tau, He nuclear, C tau, ...)")  # fmt: skip
+    ids = [t.get("host_run_id") for t in attempts]
+    if any(not isinstance(i, str) or not i for i in ids) or len(set(ids)) != len(ids):
+        raise SystemExit("refused: an attempt lacks a host_run_id or host_run_ids are duplicated")
+    for t in attempts:
+        w = t.get("wall_s")
+        if t.get("outcome") not in ("completed", "timed_out") or isinstance(w, bool) \
+                or not isinstance(w, (int, float)) or not math.isfinite(float(w)) or w < 0:  # fmt: skip
+            raise SystemExit(f"refused: attempt {t.get('case')}/{t.get('arm')} has a bad outcome "
+                             "or wall_s")  # fmt: skip
+    return dict(zip(keys, attempts, strict=True))
+
+
+def run_d5(jobs: Sequence[Mapping[str, Any]], attempts: Sequence[Mapping[str, Any]],
            log_dirs: Sequence[str] = ()) -> dict[str, Any]:  # fmt: skip
-    """The ``d5`` section: per ion (He, C, O) the H5 outcome; missing jobs -> NOT_EVALUABLE."""
+    """The ``d5`` section: per ion (He, C, O) the H5 outcome.  Host time is accounted over the
+    attempt manifest in the frozen order (a timed-out attempt is charged its ``wall_s``); once the
+    cumulative time exceeds ``D5B_BUDGET_S`` no further attempt is permitted.  A missing job is a
+    legitimate stop only after that cutoff or as a timed-out attempt; anything else is refused."""
     by = _d5_job_checks(jobs)
-    per: dict[str, Any] = {}
+    att = _d5_attempt_checks(attempts)
+    done = {k for k, t in att.items() if t["outcome"] == "completed"}
+    if done != set(by):
+        raise SystemExit("refused: the present job inputs and the completed attempts differ")
     cum = 0.0
-    budget_hit = False
+    cutoff: int | None = None
+    for i, key in enumerate(D5B_ORDER):
+        hit = cum > D5B_BUDGET_S
+        if hit and cutoff is None:
+            cutoff = i
+        t = att.get(key)
+        if t is None:
+            if not hit:
+                raise SystemExit(f"refused: D5b job {key} missing without a timed-out attempt or "
+                                 "budget stop: not a legitimate stop")  # fmt: skip
+            continue
+        if hit:
+            raise SystemExit(f"refused: D5b attempt {key} is a job after the budget cutoff")
+        if key in by and abs(float(by[key]["wall_s"]) - float(t["wall_s"])) > 1.0:
+            raise SystemExit(f"refused: D5b job {key} wall_s differs from its attempt")
+        cum += float(t["wall_s"])
+    budget_hit = cum > D5B_BUDGET_S
+    if budget_hit and cutoff is None:
+        cutoff = len(D5B_ORDER)
+    per: dict[str, Any] = {}
     for case in ("he", "c", "o"):
         name = D5B_ROWS[case][1]
         have = {a: by[(case, a)] for a in ("tau", "nuclear") if (case, a) in by}
-        if len(have) < 2 or budget_hit:
-            per[name] = {"outcome": "NOT_EVALUABLE", "invalid": False,
-                         "reason": "budget exceeded: no further D5b jobs" if budget_hit
-                         else "missing D5b input(s): " + ", ".join(
-                             a for a in ("tau", "nuclear") if a not in have)}  # fmt: skip
+        if len(have) < 2:
+            why = []
+            for a in ("tau", "nuclear"):
+                if a in have:
+                    continue
+                t = att.get((case, a))
+                why.append(f"timed out: host_run_id {t['host_run_id']} ({a})" if t is not None
+                           else f"budget exceeded: no further D5b jobs ({a} not run)")
+            why.sort(key=lambda w: not w.startswith("timed out"))
+            per[name] = {"outcome": "NOT_EVALUABLE", "invalid": False, "reason": "; ".join(why)}
             continue
         per[name] = d5_case(have)
-        cum += sum(float(j["wall_s"]) for j in have.values())
-        budget_hit = cum > D5B_BUDGET_S
     invalid = [n for n, v in per.items() if v.get("invalid")]
     if invalid:  # A-11 (4)/(6): (A) fails anywhere -> D5 INVALID, H5 NOT_EVALUABLE for every ion
         for n, v in per.items():
             v["outcome"] = "NOT_EVALUABLE"
             v["reason"] = INVALID_REASON
     first = next(iter(by.values()), None)
-    ids = list(host_run_ids)
     return {
         "section": "d5", "outcomes": {"H5": {n: {"outcome": v["outcome"], "reason": v.get("reason")}
                             for n, v in per.items()}},
         "per_ion": per, "cumulative_wall_s": cum, "budget_s": D5B_BUDGET_S,
+        "attempts": [dict(t) for t in attempts], "budget_cutoff_index": cutoff,
+        "timed_out": [[c, a, t["host_run_id"]] for (c, a), t in att.items()
+                      if t["outcome"] == "timed_out"],
         "budget_exceeded": budget_hit, "invalid_ions": invalid,
         "host_jobs": [{"case": c, "arm": a, "argv": by[(c, a)]["argv"],
                        "wall_s": by[(c, a)]["wall_s"],
-                       "host_run_id": ids[i] if i < len(ids) else None,
+                       "host_run_id": att[(c, a)]["host_run_id"],
                        "log_dir": list(log_dirs)[i] if i < len(list(log_dirs)) else None}
-                      for i, (c, a) in enumerate(D5B_ORDER) if (c, a) in by],
+                      for i, (c, a) in enumerate(k for k in D5B_ORDER if k in by)],
         "code_sha_jobs": first["code_sha"] if first else None,
         "src_ionmc_tree_jobs": first["src_ionmc_tree"] if first else None,
         "seeds": sorted({d5b_seed(c) for c in D5B_ROWS}),
         "complete": all(k in by for k in D5B_ORDER),
-        "cases_present": sorted({c for c, _a in by}),
-        "cases_missing": sorted(set(D5B_ROWS) - {c for c, _a in by}),
+        "cases_present": sorted({c for c, _a in att}),  # any attempt: the host drew the seed
+        "cases_missing": sorted(set(D5B_ROWS) - {c for c, _a in att}),
         "status": "INVALID" if invalid else "OK",
         **({"invalid_reason": "observable (A) disagrees at >= 1 plane of: " + ", ".join(invalid)}
            if invalid else {}),
@@ -2716,14 +2789,15 @@ def run_d5(jobs: Sequence[Mapping[str, Any]], host_run_ids: Sequence[str] = (),
     }  # fmt: skip
 
 
-def cmd_d5b_collect(inputs: Sequence[Path], out: Path, host_run_ids: Sequence[str],
+def cmd_d5b_collect(inputs: Sequence[Path], out: Path, attempts_path: Path,
                     log_dirs: Sequence[str]) -> int:  # fmt: skip
     require_clean_tree()
     ledger_dir = canonical_b2_dir()  # the ledger authority: only the canonical B2 directory
     d5b_seeds = [seed(5, 10 * c) for c in D5B_CASES]
     ledger = ledger_require(ledger_dir, d5b_seeds)
     jobs = [json.loads(p.read_text(encoding="utf-8")) for p in inputs]
-    body = run_d5(jobs, host_run_ids, log_dirs)
+    attempts = json.loads(attempts_path.read_text(encoding="utf-8"))
+    body = run_d5(jobs, attempts, log_dirs)
     consume_seeds = [d5b_seed(c) for c in body["cases_present"]]  # any job ran: seed used
     ledger_refuse_consumed(ledger, consume_seeds)  # a second collect never rebinds a run_id
     ident = code_identity()
@@ -2736,7 +2810,8 @@ def cmd_d5b_collect(inputs: Sequence[Path], out: Path, host_run_ids: Sequence[st
             "ledger_complete": len(consume_seeds) == len(D5B_ROWS),
             "cases_present": body["cases_present"], "cases_missing": body["cases_missing"],
             "collect_code_sha": rec["code_sha"], "d5_rule_text_sha256": d5_rule_text_sha256(),
-            "input_sha256": {p.name: sha256_bytes(p.read_bytes()) for p in inputs}}  # fmt: skip
+            "input_sha256": {p.name: sha256_bytes(p.read_bytes()) for p in inputs},
+            "attempts_sha256": sha256_bytes(attempts_path.read_bytes())}  # fmt: skip
     if body["code_sha_jobs"]:  # the record's identity is that of the jobs (the D5 code SHA)
         rec["code_sha"], rec["src_ionmc_tree"] = body["code_sha_jobs"], body["src_ionmc_tree_jobs"]
     write_json(out, rec | body)
@@ -2922,7 +2997,7 @@ def build_parser() -> argparse.ArgumentParser:
             p.add_argument("--n", type=int, default=D5B_N, help=argparse.SUPPRESS)
         if c == "d5b-collect":
             p.add_argument("--inputs", type=Path, nargs="+", required=True)
-            p.add_argument("--host-run-ids", default="")
+            p.add_argument("--attempts", type=Path, required=True)
             p.add_argument("--log-dirs", default="")
     return ap
 
@@ -2941,7 +3016,7 @@ def main(argv: list[str]) -> int:
     if a.cmd == "d5b-run":
         return cmd_d5b_run(a.case, a.arm, a.out, a.n)
     if a.cmd == "d5b-collect":
-        return cmd_d5b_collect(a.inputs, a.out, [x for x in a.host_run_ids.split(",") if x],
+        return cmd_d5b_collect(a.inputs, a.out, a.attempts,
                                [x for x in a.log_dirs.split(",") if x])  # fmt: skip
     return cmd_run(a.cmd, a.out, a.data_dir, repro=getattr(a, "qual6_reproduction", None))
 
