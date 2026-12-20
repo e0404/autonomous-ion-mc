@@ -62,13 +62,16 @@ from typing import Any
 
 import numpy as np
 
+from ionmc._validate import choice
 from ionmc.config import (
     BEAMLET_LABEL_PATTERN,
+    NUCLEAR_ION_CANDIDATES,
     DiagnosticsOptions,
     InfluenceOptions,
     PhysicsOptions,
     RunOptions,
     SimulationConfig,
+    check_ion_candidate_pairing,
 )
 from ionmc.data import cache
 from ionmc.errors import UnsupportedCombinationError
@@ -1297,6 +1300,13 @@ def _dataset_ids(
     opt-in loader (sidecar ``nuclear-ion-a12cand-<id>``); every other value takes the unchanged
     proton-table probe."""
     del stopping_model
+    # [2026-12-20, V3-009 A-13, REVIEW-ccd8158d] the selector value and the selector/table pairing
+    # are refused (the single-sourced rule) BEFORE any dataset probe, so an invalid combination is
+    # never masked as a "missing dataset"; the default ("none" + default table) path is unchanged.
+    if nuclear:
+        check_ion_candidate_pairing(nuclear_ion_candidate, nuclear_table_id)
+    else:
+        choice("nuclear_ion_candidate", nuclear_ion_candidate, NUCLEAR_ION_CANDIDATES)
     cdir = cache.resolve_cache_dir(cache_dir)
     ids: list[str] = []
 

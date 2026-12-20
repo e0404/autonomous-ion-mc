@@ -1347,6 +1347,25 @@ A13_CANDIDATE_RECORD: Mapping[str, Any] = MappingProxyType(
 )
 
 
+def check_ion_candidate_pairing(nuclear_ion_candidate: str, nuclear_table_id: str | None) -> None:
+    """The single source of the selector value and the selector/table pairing rules (rule
+    ``ion-nuclear-candidate-explicit``; V3-009 A-13, review REVIEW-ccd8158d).
+
+    Called by ``validate`` and by the TOML loader BEFORE any dataset probe, so an invalid
+    combination is the actionable refusal and never a "missing dataset" error."""
+    choice("nuclear_ion_candidate", nuclear_ion_candidate, NUCLEAR_ION_CANDIDATES)
+    if nuclear_ion_candidate == "a12-k" and nuclear_table_id != A13_CANDIDATE_TABLE_ID:
+        raise fail(
+            f"nuclear_ion_candidate='a12-k' requires nuclear_table_id={A13_CANDIDATE_TABLE_ID!r} "
+            f"(rule ion-nuclear-candidate-explicit; got {nuclear_table_id!r})"
+        )
+    if nuclear_ion_candidate == "none" and nuclear_table_id == A13_CANDIDATE_TABLE_ID:
+        raise fail(  # every backend and the proton path alike, before any loader call
+            f"nuclear_table_id {A13_CANDIDATE_TABLE_ID} is the A-13 candidate table: select it "
+            "only with physics.nuclear_ion_candidate='a12-k' (rule ion-nuclear-candidate-explicit)"
+        )
+
+
 def a13_candidate_record() -> dict[str, Any]:
     """A fresh JSON-ready copy of ``A13_CANDIDATE_RECORD`` (``effective.nuclear.ion_candidate``)."""
     return {**A13_CANDIDATE_RECORD, "labels": list(A13_CANDIDATE_RECORD["labels"])}
@@ -2029,16 +2048,7 @@ def validate(config: SimulationConfig, *, purpose: str = "run") -> EffectiveConf
             f"nuclear_ion_candidate={ph.nuclear_ion_candidate!r} selects an ion (Z >= 2) + nuclear "
             "table (rule ion-nuclear-candidate-ion-only): refused for z < 2 or nuclear=False"
         )
-    if ph.nuclear_ion_candidate == "a12-k" and ph.nuclear_table_id != A13_CANDIDATE_TABLE_ID:
-        raise fail(
-            f"nuclear_ion_candidate='a12-k' requires nuclear_table_id={A13_CANDIDATE_TABLE_ID!r} "
-            f"(rule ion-nuclear-candidate-explicit; got {ph.nuclear_table_id!r})"
-        )
-    if ph.nuclear_ion_candidate == "none" and ph.nuclear_table_id == A13_CANDIDATE_TABLE_ID:
-        raise fail(  # every backend and the proton path alike, before any loader call
-            f"nuclear_table_id {A13_CANDIDATE_TABLE_ID} is the A-13 candidate table: select it "
-            "only with physics.nuclear_ion_candidate='a12-k' (rule ion-nuclear-candidate-explicit)"
-        )
+    check_ion_candidate_pairing(ph.nuclear_ion_candidate, ph.nuclear_table_id)
     if ph.nuclear_ion_candidate != "none" and (
         run.backend not in ("python", "warp-cpu") or run.precision != "float64"
     ):

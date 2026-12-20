@@ -474,7 +474,7 @@ RULES: list[tuple[str, str | None, Make, type[Exception]]] = [
     ),
     (
         "ion-nuclear-candidate-explicit-table",
-        "requires nuclear_table_id=",
+        None,  # [2026-12-20, REVIEW-ccd8158d] site moved to check_ion_candidate_pairing
         lambda bad: _cfg(ALPHA, 400.0, physics={"nuclear": True, "nuclear_ion_candidate": "a12-k"})
         if bad
         else _cfg(),
@@ -482,7 +482,7 @@ RULES: list[tuple[str, str | None, Make, type[Exception]]] = [
     ),
     (
         "ion-nuclear-candidate-explicit-selector",
-        "is the A-13 candidate table",
+        None,  # [2026-12-20, REVIEW-ccd8158d] site moved to check_ion_candidate_pairing
         lambda bad: _cfg(physics={"nuclear_table_id": A13_ID}) if bad else _cfg(),
         U,
     ),
@@ -761,9 +761,10 @@ def test_cap1c_checklist_covers_every_validate_raise_site_in_source_order() -> N
     n_raise = sum(1 for s in sites if s.startswith("raise"))
     print("CAP-1c validate sites", len(sites), "(raise sites:", n_raise, ") checklist", len(RULES))
     assert (
-        n_raise == 33 and len(sites) == 36
+        n_raise == 31 and len(sites) == 34
     )  # [2026-12-20, V3-009 D5: nuclear-control-python-only; was 28 / 31]
-    # [2026-12-20, V3-009 A-13 selector: +4]
+    # [2026-12-20, V3-009 A-13 selector: +4; REVIEW-ccd8158d: the 2 explicit-pairing raises moved
+    # to config.check_ion_candidate_pairing, so 33 / 36 became 31 / 34]
     # a new rule must be added to the checklist
     assert len(listed) == len(sites)
     for (rid, needle), site in zip(listed, sites, strict=True):

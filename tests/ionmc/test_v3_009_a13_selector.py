@@ -508,11 +508,13 @@ def test_dataset_ids_takes_the_candidate_branch_only_for_a12_k(
     ids = configio._dataset_ids("bethe-ionmc-v3", (), True, CAND_ID, tmp_path, "a12-k")
     assert calls == [(tmp_path, CAND_ID, True)]
     assert ids == (f"{ac.FILE_PREFIX}{CAND_ID}",)
-    for kw in ({}, {"nuclear_ion_candidate": "none"}):  # old branch: the proton sidecar probe
+    for kw in ({}, {"nuclear_ion_candidate": "none"}):  # [REVIEW-ccd8158d] refused BEFORE the probe
         calls.clear()
-        with pytest.raises(DatasetError, match="nuclear table"):
+        with pytest.raises(UnsupportedCombinationError, match="ion-nuclear-candidate-explicit"):
             configio._dataset_ids("bethe-ionmc-v3", (), True, CAND_ID, tmp_path, **kw)
         assert calls == []
+    with pytest.raises(DatasetError, match="nuclear table"):  # the default path: the proton probe
+        configio._dataset_ids("bethe-ionmc-v3", (), True, DEFAULT_ID, tmp_path, "none")
     assert configio._dataset_ids("bethe-ionmc-v3", (), False, None, tmp_path, "a12-k") == ()
 
     def boom(*_a: Any, **_k: Any) -> None:
@@ -602,6 +604,98 @@ def test_lv_toml_and_cli_check_load_the_candidate_arm(  # pragma: no cover
     assert main(["check", str(toml)]) == 0
     summary = json.loads(capsys.readouterr().out)
     assert summary["nuclear"]["ion_candidate"] == RECORD_LITERAL
+
+
+# -- selector semantics are validated BEFORE any dataset probe (review REVIEW-ccd8158d) -----------
+
+
+def _sel_toml(tmp_path: Path, table_id: str, selector: str | None, name: str = "sel.toml") -> Path:
+    lines = _lv_toml(tmp_path).read_text(encoding="utf-8").splitlines()
+    out = [ln for ln in lines if not ln.startswith(("nuclear_table_id", "nuclear_ion_candidate"))]
+    at = out.index("[physics]") + 1
+    extra = [f'nuclear_table_id = "{table_id}"']
+    if selector is not None:
+        extra.append(f'nuclear_ion_candidate = "{selector}"')
+    toml = tmp_path / name
+    toml.write_text("\n".join([*out[:at], *extra, *out[at:], ""]), encoding="utf-8")
+    return toml
+
+
+INVALID_PAIRINGS = (
+    pytest.param(DEFAULT_ID, "a12-k", id="a12-k+default-id"),
+    pytest.param(CAND_ID, "none", id="candidate-id+none"),
+    pytest.param(CAND_ID, None, id="candidate-id+absent"),
+    pytest.param(DEFAULT_ID, "bogus", id="unknown-selector"),
+)
+
+
+@pytest.fixture
+def empty_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """An empty cache: any dataset probe would be a DatasetError, so a rule refusal proves that
+    the validation ran first."""
+    cdir = tmp_path / "empty-cache"
+    cdir.mkdir()
+    monkeypatch.setenv(cache.CACHE_ENV, str(cdir))
+    return cdir
+
+
+@pytest.mark.parametrize(("table_id", "selector"), INVALID_PAIRINGS)
+def test_invalid_pairing_is_the_rule_refusal_through_the_loader(
+    tmp_path: Path, empty_cache: Path, table_id: str, selector: str | None
+) -> None:
+    toml = _sel_toml(tmp_path, table_id, selector)
+    with pytest.raises(UnsupportedCombinationError) as ei:
+        configio.load_toml_full(toml)
+    assert not isinstance(ei.value, configio.DatasetError)
+    msg = str(ei.value)
+    assert "ion-nuclear-candidate-explicit" in msg or "nuclear_ion_candidate" in msg
+    assert "bogus" in msg or "ion-nuclear-candidate-explicit" in msg
+
+
+@pytest.mark.parametrize(("table_id", "selector"), INVALID_PAIRINGS)
+def test_invalid_pairing_is_the_rule_refusal_through_cli_check(
+    tmp_path: Path,
+    empty_cache: Path,
+    capsys: pytest.CaptureFixture[str],
+    table_id: str,
+    selector: str | None,
+) -> None:
+    from ionmc.cli import main
+
+    toml = _sel_toml(tmp_path, table_id, selector)
+    assert main(["check", str(toml)]) != 0
+    err = capsys.readouterr().err
+    assert "ion-nuclear-candidate-explicit" in err or "bogus" in err
+    assert "missing dataset" not in err and "cache object" not in err
+
+
+def test_pairing_helper_is_the_single_source_with_validate(base: Any) -> None:
+    with pytest.raises(UnsupportedCombinationError, match="ion-nuclear-candidate-explicit"):
+        cfg.check_ion_candidate_pairing("a12-k", DEFAULT_ID)
+    with pytest.raises(UnsupportedCombinationError, match="ion-nuclear-candidate-explicit"):
+        cfg.check_ion_candidate_pairing("none", CAND_ID)
+    with pytest.raises(UnsupportedCombinationError, match="nuclear_ion_candidate"):
+        cfg.check_ion_candidate_pairing("bogus", None)
+    cfg.check_ion_candidate_pairing("a12-k", CAND_ID)
+    cfg.check_ion_candidate_pairing("none", DEFAULT_ID)
+    cfg.check_ion_candidate_pairing("none", None)
+
+
+def test_valid_default_toml_path_calls_dataset_ids_as_before(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[tuple[Any, ...]] = []
+
+    def spy(*args: Any, **kwargs: Any) -> tuple[str, ...]:
+        calls.append((args, kwargs))
+        return ()
+
+    monkeypatch.setattr(configio, "_dataset_ids", spy)
+    configio.load_toml_full(_sel_toml(tmp_path, DEFAULT_ID, None, "default.toml"))
+    assert calls == [(("bethe-ionmc-v1", (), True, DEFAULT_ID, None, "none"), {})]
+    calls.clear()
+    configio.load_toml_full(_sel_toml(tmp_path, CAND_ID, "a12-k", "cand.toml"))
+    assert calls == [(("bethe-ionmc-v1", (), True, CAND_ID, None, "a12-k"), {})]
 
 
 if __name__ == "__main__":
