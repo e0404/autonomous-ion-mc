@@ -1214,6 +1214,10 @@ ALLOWLIST: dict[Event, tuple[str, int]] = {
     # [2026-12-02, V3-009 S6b-1: 1 new reader, all envelope]: the Z-key expansion set of a reloaded
     # lookup file reads the projectile species only (common to every beamlet of a set)
     ("configio.py", "InputManifest.verify", _PROJ): (ENV, 1),
+    # 2026-12-20 V3-009 A-13 (7f48f4e3): verify_datasets passes the projectile Z to dataset
+    # verification
+    ("configio.py", "verify_datasets", "<root>:config.source"): (PER, 1),
+    ("configio.py", "verify_datasets", _PROJ): (ENV, 1),
     ("configio.py", "load_toml_full", "<bare>"): (PER, 2),  # 2 occurrences
     ("configio.py", "load_toml_full", "<root>:config.source"): (PER, 2),  # 2 occurrences
     ("configio.py", "spots_items", "<param>:spots_items.source"): (PER, 1),
@@ -1396,7 +1400,8 @@ def test_beam2_inventory_size_is_pinned() -> None:
     # [2026-12-15, V3-009 B1 phase 3A: build_ion_ctl (7 keys) + build_ion_chan_ext (2 keys),
     #  +9 occurrences]
     # [2026-12-16, CAP-B1 flip: _ion_nuclear_setup_checks isinstance refusal, +1 key, +1 occ.]
-    assert got == (261, 411)
+    # 2026-12-20 V3-009 A-13 (7f48f4e3): verify_datasets, +2 keys, +2 occurrences
+    assert got == (263, 413)
 
 
 def test_beam2_a_duplicate_occurrence_in_the_repository_fails_naming_the_scope() -> None:
