@@ -596,9 +596,13 @@ def test_seed_ledger_writer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
         30092510,
         30092520,
         30092530,
+        30092500,
+        30092501,
+        30092502,
     ]
     assert all(e["status"] == "planned" and e["run_id"] is None for e in doc["entries"])
-    assert [e["purpose"] for e in doc["entries"][-3:]] == ["D5b"] * 3
+    assert [e["purpose"] for e in doc["entries"][-6:]] == ["D5b"] * 3 + ["D5a"] * 3
+    assert [e["case_label"] for e in doc["entries"][-3:]] == ["p 100 MeV", "p 200 MeV", "p 300 MeV"]
     # identical entries: kept (statuses preserved); different entries: refused
     doc["entries"][0]["status"] = "consumed"
     B.write_json(out / "seed-ledger.json", doc)
@@ -1179,3 +1183,247 @@ def test_a12_refusals(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 def test_a12_is_a_recognised_subcommand() -> None:
     assert "a12.json" in B.RECORD_NAMES
     assert B.build_parser().parse_args(["a12"]).cmd == "a12"
+
+
+# --- D5 (A-11 clarification 3): ledger merge, records, triggers ---------------------------------
+def test_seed_ledger_appends_d5a_to_a_committed_ledger(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _ledgers(tmp_path, monkeypatch, [], [])
+    out = tmp_path / "b2"
+    assert B.cmd_run("seeds", out, tmp_path) == 0
+    full = json.loads((out / "seed-ledger.json").read_text(encoding="utf-8"))
+    old = dict(full, entries=[dict(e) for e in full["entries"][:-3]])  # the pre-D5a ledger
+    old["entries"][0].update(status="consumed", run_id="d1.json")  # a consumed entry survives
+    B.write_json(out / "seed-ledger.json", old)
+    before = (out / "seed-ledger.json").read_bytes()
+    assert B.cmd_run("seeds", out, tmp_path) == 0
+    new = json.loads((out / "seed-ledger.json").read_text(encoding="utf-8"))
+    assert new["entries"][:-3] == old["entries"]  # every existing entry byte-identical
+    assert [e["seed"] for e in new["entries"][-3:]] == [30092500, 30092501, 30092502]
+    assert all(e["status"] == "planned" for e in new["entries"][-3:])
+    assert (out / "seed-ledger.json").read_bytes() != before
+    assert B.cmd_run("seeds", out, tmp_path) == 0  # idempotent
+    bad = dict(old, entries=[dict(old["entries"][0], purpose="x"), *old["entries"][1:]])
+    B.write_json(out / "seed-ledger.json", bad)
+    with pytest.raises(SystemExit) as exc:
+        B.cmd_run("seeds", out, tmp_path)
+    assert exc.value.code == 2
+
+
+def _d5_job(case: str, arm: str, *, surv: float = 0.9, noise: float = 0.002,
+            nuc_shift: float = 0.0, **kw: Any) -> dict[str, Any]:  # fmt: skip
+    """A synthetic D5b job: 40 planes of 2 mm, N = 500 in 10 batches of 50; the tau arm's survival
+    per plane falls to ``surv``; the nuclear arm's non-interacted crossings equal it up to
+    ``nuc_shift`` (relative)."""
+    rng = np.random.default_rng(3 if arm == "tau" else 4)
+    nb, npl = B.D5B_BATCHES, 40
+    tot = np.full((nb, npl), 50.0)
+    tot[:, 0] = 0.0
+    s = np.linspace(1.0, surv, npl)
+    if arm == "tau":
+        ex = tot * s * (1.0 + noise * rng.standard_normal((nb, npl)))
+        unint = tot.copy()
+    else:
+        unint = tot * s * (1.0 + nuc_shift) * (1.0 + noise * rng.standard_normal((nb, npl)))
+        ex = tot.copy()
+    z = np.arange(100) + 0.5
+    idd = np.exp(-0.5 * ((z - 60.0) / 8.0) ** 2) * (1.0 if arm == "tau" else 0.98)
+    idd_b = np.tile(idd, (nb, 1)) * (1.0 + 0.001 * rng.standard_normal((nb, 1)))
+    j: dict[str, Any] = {
+        "schema": B.D5_SCHEMA_JOB, "subcommand": "d5b-run", "code_sha": "c" * 40,
+        "src_ionmc_tree": "t" * 40, "case": case, "arm": arm, "control": B.D5B_ARMS[arm],
+        "seed": B.d5b_seed(case), "n": B.D5B_N, "n_batches": nb, "table_id": B.TABLE_ID,
+        "argv": B.expected_argv_d5b(case, arm, "o.json"), "wall_s": 100.0, "hist_per_s": 5.0,
+        "valid": True, "d5_pitch_mm": 2.0, "d5_n_planes": npl,
+        "d5": {"sp_cross_total": tot.tolist(), "sp_cross_unint": unint.tolist(),
+               "sp_cross_exptau": ex.tolist()},
+        "idd_batch_energy_mev": idd_b.tolist(), "r80_mm": 62.0, "sr1": {"kappa_z1": 1.0},
+        "flu_fz1_mean": (np.linspace(1.0, 0.8, npl) * (0.9 if arm == "nuclear" else 1.0)).tolist(),
+        "flu_fz1_std": np.full(npl, 0.01).tolist(),
+    }  # fmt: skip
+    return j | kw
+
+
+def _d5_all(**kw: Any) -> list[dict[str, Any]]:
+    return [_d5_job(c, a, **kw) for c, a in B.D5B_ORDER]
+
+
+def test_d5_plane_selection_and_decision_matrix() -> None:
+    # NOT_FIRED: survival 1 everywhere (r_k = 0), (A) agrees
+    rec = B.run_d5(_d5_all(surv=1.0))
+    assert [rec["outcomes"]["H5"][n]["outcome"] for n in ("He", "C", "O")] == ["NOT_FIRED"] * 3
+    c = rec["per_ion"]["C"]
+    assert [p["plane"] for p in c["planes"]] == [
+        int(np.clip(round(f * 62.0 / 2.0 - 0.5), 0, 39)) for f in (0.25, 0.5, 0.75, 0.95)
+    ]  # plane_index of the tau arm's own R80
+    assert rec["status"] == "OK" and not rec["invalid_ions"]
+    # FIRED: survival 0.9 at the end; r_k resolved at >= 2 planes and (A) agrees
+    rec = B.run_d5(_d5_all(surv=0.5))
+    assert [rec["outcomes"]["H5"][n]["outcome"] for n in ("He", "C", "O")] == ["FIRED"] * 3
+    assert rec["per_ion"]["He"]["n_planes_resolved"] >= 2
+    # INVALID: the nuclear arm deviates (A) -> NOT_EVALUABLE and a DEFECT STOP record
+    jobs = [_d5_job(c, a, surv=0.5, nuc_shift=0.2 if (c, a) == ("c", "nuclear") else 0.0)
+            for c, a in B.D5B_ORDER]  # fmt: skip
+    rec = B.run_d5(jobs)
+    assert rec["per_ion"]["C"]["invalid"] and rec["invalid_ions"] == ["C"]
+    assert rec["status"] == "INVALID" and "(A)" in rec["invalid_reason"]
+    for n in ("He", "C", "O"):  # H5 NOT_EVALUABLE for EVERY ion, with the frozen reason
+        assert rec["outcomes"]["H5"][n] == {"outcome": "NOT_EVALUABLE", "reason": B.INVALID_REASON}
+    # (B): the fz1 plane-fluence ratio with the delta-method SE; the proton crossing ratio is extra
+    pl = B.run_d5(_d5_all())["per_ion"]["He"]["planes"][0]
+    i = pl["plane"]
+    off, on = float(np.linspace(1.0, 0.8, 40)[i]), 0.9 * float(np.linspace(1.0, 0.8, 40)[i])
+    assert abs(pl["B_fz1_ratio_on_over_off"] - 0.9) < 1e-12
+    se = np.sqrt((0.01 / off) ** 2 + (on * 0.01 / off**2) ** 2)
+    assert abs(pl["B_fz1_ratio_se"] - se) < 1e-12
+    assert pl["b_fragment_proton_crossings"] == 1.0 and "B_total_crossings_on_over_off" not in pl
+    # NOT_EVALUABLE: a missing input (the O nuclear job)
+    rec = B.run_d5(_d5_all(surv=0.5)[:-1])
+    assert rec["outcomes"]["H5"]["O"]["outcome"] == "NOT_EVALUABLE"
+    assert "nuclear" in rec["per_ion"]["O"]["reason"] and rec["status"] == "OK"
+    assert rec["outcomes"]["H5"]["He"]["outcome"] == "FIRED"
+    # the distal dose ratio of the synthetic curves is 0.98 and is reported (report-only)
+    assert (
+        abs(B.run_d5(_d5_all())["per_ion"]["He"]["C_distal_dose_ratio_on_over_off"] - 0.98) < 0.01
+    )
+
+
+def test_d5_budget_and_refusals() -> None:
+    jobs = [_d5_job(c, a, wall_s=1500.0) for c, a in B.D5B_ORDER]
+    rec = B.run_d5(jobs)
+    assert rec["budget_exceeded"] and rec["cumulative_wall_s"] > B.D5B_BUDGET_S
+    assert rec["outcomes"]["H5"]["O"]["outcome"] == "NOT_EVALUABLE"  # after the 1 h stop
+    assert rec["outcomes"]["H5"]["He"]["outcome"] != "NOT_EVALUABLE"
+    ok = _d5_all()
+    with pytest.raises(SystemExit, match="duplicate"):
+        B.run_d5([*ok, ok[0]])
+    with pytest.raises(SystemExit, match="seed"):
+        B.run_d5([dict(ok[0], seed=1), *ok[1:]])
+    with pytest.raises(SystemExit, match="control"):
+        B.run_d5([dict(ok[0], control="secondary_proton_nuclear"), *ok[1:]])
+    with pytest.raises(SystemExit, match="code_sha"):
+        B.run_d5([dict(ok[0], code_sha="d" * 40), *ok[1:]])
+    with pytest.raises(SystemExit, match="table"):
+        B.run_d5([dict(ok[0], table_id="x"), *ok[1:]])
+    with pytest.raises(SystemExit, match="d5b job"):
+        B.run_d5([dict(ok[0], schema="other"), *ok[1:]])
+    ids = [f"RUN-{i}" for i in range(6)]
+    rec = B.run_d5(ok, ids, [f"/log/{i}" for i in range(6)])
+    assert [h["host_run_id"] for h in rec["host_jobs"]] == ids
+    assert rec["host_jobs"][0]["argv"][2:5] == ["d5b-run", "--case", "he"]
+
+
+def test_d5_argv_and_seeds() -> None:
+    assert B.expected_argv_d5b("c", "tau", "x.json") == [
+        "python", "validation/scripts/nuclear/v3009_b2.py", "d5b-run", "--case", "c", "--arm",
+        "tau", "--out", "x.json"]  # fmt: skip
+    assert [B.d5b_seed(c) for c in ("he", "c", "o")] == [30092510, 30092520, 30092530]
+    assert B.D5B_ORDER[:3] == [("he", "tau"), ("he", "nuclear"), ("c", "tau")]
+    a = B.build_parser().parse_args(["d5b-run", "--case", "o", "--arm", "nuclear", "--out", "x"])
+    assert (a.case, a.arm) == ("o", "nuclear")
+    assert {"d5a.json", "d5.json"} <= set(B.RECORD_NAMES)
+
+
+def test_d5_rule_text_hash(tmp_path: Path) -> None:
+    plan = tmp_path / "plan.md"
+    body = (
+        "(4) **D5 host protocol (F2).**\n- Option. x\n\n(5) **Records and scripts.**\n- y\n"
+        "**[2026-12-20, A-11 clarification 3 (x)]** (7) D5a ...\n"
+    )
+    plan.write_text(body, encoding="utf-8")
+    h = B.d5_rule_text_sha256(plan)
+    assert h == B.sha256_bytes(B.d5_rule_text(body).encode())
+    assert "Records and scripts" not in B.d5_rule_text(body) and "(7) D5a" in B.d5_rule_text(body)
+    plan.write_text(body.replace("Option. x", "Option. z"), encoding="utf-8")
+    assert B.d5_rule_text_sha256(plan) != h
+    plan.write_text(body + body, encoding="utf-8")
+    with pytest.raises(SystemExit, match="unique"):
+        B.d5_rule_text_sha256(plan)
+    real = B.d5_rule_text((ROOT / B.PLAN_REL).read_text(encoding="utf-8"))
+    assert "D5a" in real and "clarification 3" in real
+
+
+CHAIN = {"chain": [
+    {"from_sha": "aaaa1111", "to_sha": "bbbb2222", "to_src_ionmc_tree": "T1"},
+    {"from_sha": "bbbb2222cafe", "to_sha": "cccc3333", "to_src_ionmc_tree": "T2",
+     "from_src_ionmc_tree": "T1"},
+    {"from_sha": "0f733d4f", "to_sha": "688fb804", "from_src_ionmc_tree": "T0",
+     "to_src_ionmc_tree": "T3"},
+]}  # fmt: skip
+
+
+def test_chain_path_reachability() -> None:
+    p = B.chain_path(CHAIN, "aaaa1111" + "0" * 32, "T0x", "T2")
+    got = [(x["from_sha"], x["to_sha"]) for x in p or []]
+    assert got == [("aaaa1111", "bbbb2222"), ("bbbb2222cafe", "cccc3333")]
+    p = B.chain_path(CHAIN, "deadbeef" * 5, "T0", "T3")  # reached through the tree of the records
+    assert p is not None and p[0]["to_sha"] == "688fb804"
+    assert B.chain_path(CHAIN, "aaaa1111", "T0x", "T9") is None
+    assert B.chain_path(CHAIN, "zzzz", "Tz", "T3") is None
+
+
+def _trigger_recs(d5_sha: str, d5_tree: str) -> dict[str, Any]:
+    base = {"code_sha": "0f733d4f" + "a" * 32, "table_id": "t", "rule_text_sha256": "r",
+            "status": "OK", "src_ionmc_tree": "T0"}  # fmt: skip
+
+    def per(o: str) -> dict[str, Any]:
+        return {p: {"outcome": o} for p in ("He", "C", "O")}
+
+    return {"d1": dict(base, outcomes={"H1": per("NOT_EVALUABLE")}),
+            "d2": dict(base, outcomes={"H2": per("NOT_EVALUABLE")}),
+            "d3": dict(base, outcomes={"H3": per("NOT_FIRED")}, d3c={"pass": True}),
+            "d3a": dict(base, d3a={"result": "AGREE", "affected_projectiles": []}),
+            "d4": dict(base, outcomes={"H4": per("NOT_FIRED")}),
+            "d5": dict(base, code_sha=d5_sha, src_ionmc_tree=d5_tree,
+                       outcomes={"H5": per("FIRED")}),
+            "d5a": dict(base, code_sha=d5_sha, src_ionmc_tree=d5_tree, status="PASS")}  # fmt: skip
+
+
+def test_triggers_consume_d5_through_the_chain() -> None:
+    recs = _trigger_recs("688fb804" + "b" * 32, "T3")
+    res = B.run_triggers(recs, CHAIN)
+    assert res["hypothesis_status"]["H5"] == "FIRED" and res["d5_chain"]["d5"]["chain_path"] == [
+        {"from_sha": "0f733d4f", "to_sha": "688fb804"}]  # fmt: skip
+    assert res["d5_chain"]["d5a"]["same_code_sha"] is False
+    assert "d5a" not in res["records"]
+    with pytest.raises(SystemExit, match="A-7 chain"):  # not reachable / no chain given
+        B.run_triggers(_trigger_recs("688fb804" + "b" * 32, "T9"), CHAIN)
+    with pytest.raises(SystemExit, match="A-7 chain"):
+        B.run_triggers(recs, None)
+    same = _trigger_recs("0f733d4f" + "a" * 32, "T0")  # same code_sha: no chain needed
+    assert B.run_triggers(same, None)["d5_chain"]["d5"] == {"same_code_sha": True}
+    for k in ("table_id", "rule_text_sha256"):  # the other gates are unchanged
+        bad = _trigger_recs("688fb804" + "b" * 32, "T3")
+        bad["d5"] = dict(bad["d5"], **{k: "other"})
+        with pytest.raises(SystemExit, match=k):
+            B.run_triggers(bad, CHAIN)
+    bad = _trigger_recs("688fb804" + "b" * 32, "T3")
+    bad["d5a"] = dict(bad["d5a"], status="FAIL")
+    with pytest.raises(SystemExit, match="d5a"):
+        B.run_triggers(bad, CHAIN)
+    inv = _trigger_recs("688fb804" + "b" * 32, "T3")  # D5 INVALID is ACCEPTED: H5 NOT_EVALUABLE
+    inv["d5"] = dict(
+        inv["d5"],
+        status="INVALID",
+        outcomes={
+            "H5": {
+                p: {"outcome": "NOT_EVALUABLE", "reason": B.INVALID_REASON}
+                for p in ("He", "C", "O")
+            }
+        },
+    )
+    res = B.run_triggers(inv, CHAIN)
+    assert res["hypothesis_status"]["H5"] == "UNDETERMINED"
+    assert res["per_hypothesis_projectile"]["H5"] == {p: "NOT_EVALUABLE" for p in ("He", "C", "O")}
+    assert res["H5_detail"]["He"]["reason"] == B.INVALID_REASON
+    inv["d5"] = dict(inv["d5"], table_id="other")  # provenance gates still refuse
+    with pytest.raises(SystemExit, match="table_id"):
+        B.run_triggers(inv, CHAIN)
+    bad = _trigger_recs("688fb804" + "b" * 32, "T3")
+    bad["d5"] = dict(bad["d5"], status="DEFECT_STOP")
+    with pytest.raises(SystemExit, match="DEFECT"):
+        B.run_triggers(bad, CHAIN)
+    nod5 = _trigger_recs("x", "y")
+    del nod5["d5"], nod5["d5a"]
+    assert B.run_triggers(nod5, None)["hypothesis_status"]["H5"] == "PENDING_D5"

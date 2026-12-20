@@ -192,7 +192,7 @@ def scripts_tree_sha256() -> str:
 
 
 RECORD_NAMES = ("seed-ledger.json", "d1.json", "d2.json", "d3.json", "d3a.json", "d4.json",
-                "a12.json", "triggers.json")  # fmt: skip
+                "a12.json", "d5a.json", "d5.json", "triggers.json")  # fmt: skip
 """A-11 clarification 2 (1): the B2 record set, the only paths a D subcommand tolerates dirty."""
 
 
@@ -1153,12 +1153,41 @@ def h3_combined(d3b: Mapping[str, Mapping[str, Any]], d3a: Mapping[str, Any]) ->
     return out
 
 
-def run_triggers(records: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+def run_triggers(records: Mapping[str, Mapping[str, Any]],
+                 chain: Mapping[str, Any] | None = None) -> dict[str, Any]:  # fmt: skip
+    """``d5.json`` (and a ``d5a.json`` PASS) are generated at the D5 code SHA, later than the
+    d1-d4/d3a records: they may carry a different ``code_sha`` only if their ``src_ionmc_tree`` is
+    reached from the records' SHA through the A-7 chain (clarification 3 (8)); the path is
+    recorded.  Every other gate (table_id, rule_text_sha256, the common code_sha of the other
+    records) is unchanged."""
+    later = {k: v for k, v in records.items() if k in ("d5", "d5a")}
+    records = {k: v for k, v in records.items() if k not in later}
+    if "d5a" in later and later["d5a"].get("status") != "PASS":
+        raise SystemExit("refused: d5a.json is not PASS (D5a failure is a DEFECT STOP)")
     keys = ("code_sha", "table_id", "rule_text_sha256")
     for k in keys:
         vals = {json.dumps(r.get(k)) for r in records.values()}
         if len(vals) != 1:
             raise SystemExit(f"refused: the D-records differ in {k}")
+    chain_used: dict[str, Any] = {}
+    base = next(iter(records.values()))
+    for name, r in later.items():
+        for k in ("table_id", "rule_text_sha256"):
+            if r.get(k) != base.get(k):
+                raise SystemExit(f"refused: {name}.json differs from the D-records in {k}")
+        if r.get("code_sha") == base.get("code_sha"):
+            chain_used[name] = {"same_code_sha": True}
+            continue
+        path = None if chain is None else chain_path(
+            chain, str(base.get("code_sha")), str(base.get("src_ionmc_tree")),
+            str(r.get("src_ionmc_tree")))  # fmt: skip
+        if path is None:
+            raise SystemExit(f"refused: {name}.json src_ionmc_tree is not reached from the "
+                             "records' SHA through the A-7 chain (clarification 3 (8))")  # fmt: skip
+        chain_used[name] = {"same_code_sha": False, "records_code_sha": base.get("code_sha"),
+                            "later_code_sha": r.get("code_sha"), "chain_path": path}  # fmt: skip
+    if "d5" in later:
+        records = {**records, "d5": later["d5"]}
     for name, r in records.items():
         if r.get("status") == "DEFECT_STOP":
             raise SystemExit(f"refused: {name} is a DEFECT STOP (an implementation finding)")
@@ -1193,7 +1222,7 @@ def run_triggers(records: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
                                           for h, d in per.items()},
             "hypothesis_status": status, "summary": summary,
             "d3a": {k: records["d3a"]["d3a"][k] for k in ("result", "affected_projectiles")},
-            "H3_detail": per["H3"],
+            "H3_detail": per["H3"], "d5_chain": chain_used, "H5_detail": per.get("H5"),
             "records": {k: {"rule_text_sha256": v.get("rule_text_sha256")}
                         for k, v in records.items()}}  # fmt: skip
 
@@ -1419,17 +1448,20 @@ PERFCAL_LEDGER = ROOT / "benchmarks/results/perf-calibration-1/seed-ledger.json"
 TOPAS_RANGE = (20907000, 20909999)  # TOPAS bases 20907000 + 100 part + case
 N_D1_NODES, N_D2_NODES = 9, 3
 D5B_CASES = {1: "He 220", 2: "C 400", 3: "O 400"}
+D5A_ENERGIES = (100.0, 200.0, 300.0)  # proton energies [MeV] of D5a, j = 0, 1, 2 (seed(5, j))
 
 
 def planned_entries() -> list[dict[str, Any]]:
     """Every b2diag seed the d1 / d2 subcommands draw plus the D5b host seeds 30092500 + 10 case
-    (= seed(5, 10 case))."""
+    (= seed(5, 10 case)) and, appended last, the D5a seeds 30092500 + j (clarification 3 (7))."""
     out = [{"seed": seed(1, j), "d": 1, "j": j, "purpose": f"D1(d) MC check node j={j}"}
            for j in range(N_D1_NODES)]  # fmt: skip
     out += [{"seed": seed(2, j), "d": 2, "j": j, "purpose": f"D2(ii) samples node j={j}"}
             for j in range(N_D2_NODES)]  # fmt: skip
     out += [{"seed": seed(5, 10 * c), "d": 5, "j": 10 * c, "purpose": "D5b", "case": c,
              "case_label": D5B_CASES[c]} for c in D5B_CASES]  # fmt: skip
+    out += [{"seed": seed(5, j), "d": 5, "j": j, "purpose": "D5a", "case": j,
+             "case_label": f"p {int(en)} MeV"} for j, en in enumerate(D5A_ENERGIES)]  # fmt: skip
     for e in out:
         e.update(status="planned", run_id=None)
     return out
@@ -1477,12 +1509,16 @@ def cmd_seeds(out: Path) -> int:
     path = out / LEDGER_NAME
     if path.is_file():
         old = json.loads(path.read_text(encoding="utf-8"))
-        if _strip(old.get("entries", [])) != _strip(doc["entries"]) or \
+        old_e, new_e = old.get("entries", []), doc["entries"]
+        if _strip(old_e) != _strip(new_e)[:len(old_e)] or \
                 {k: old.get(k) for k in ("schema", "family", "base")} != \
                 {k: doc[k] for k in ("schema", "family", "base")}:  # fmt: skip
             print(f"refused: {path} exists with different entries", file=sys.stderr)
             raise SystemExit(2)
-        return 0  # identical: kept as is (statuses preserved)
+        if len(old_e) < len(new_e):  # a planned tail the committed ledger lacks (D5a): appended,
+            old["entries"] = [*old_e, *new_e[len(old_e):]]  # every existing entry byte-identical
+            write_json(path, old)
+        return 0  # otherwise kept as is (statuses preserved)
     write_json(path, doc)
     return 0
 
@@ -1805,6 +1841,570 @@ def cmd_a12(out: Path, data_dir: Path, plan_path: Path | None = None) -> int:
     return 0
 
 
+# --- D5 (A-11 (4), clarification 3 (7)-(9)): D5a unit check and D5b host jobs ------------------
+D5_SCHEMA_JOB = "ionmc-v3009-b2-d5b-job-1"
+D5A_FRACTIONS = (0.2, 0.4, 0.6, 0.8, 0.95)
+D5A_K, D5A_K_SMOKE = 3.0, 4.0
+D5A_N = 20_000
+D5A_DEPTH_MM, D5_PITCH_MM = 600, 2.0
+D5A_E_PER_U = 250.0  # the 12C carrier beam of D5a (its single event is forced at the entrance)
+D5A_BIRTH_MM = 2.0  # the forced proton must be born within the first 2 mm
+D5_GUARD_MEV = 250.0
+D5B_ROWS = {"he": (1, "He", 220.0), "c": (2, "C", 400.0), "o": (3, "O", 400.0)}
+D5B_ARMS = {"tau": "secondary_proton_tau", "nuclear": "secondary_proton_nuclear"}
+D5B_N, D5B_BATCHES, D5_K = 500, 10, 3.0
+INVALID_REASON = "D5 INVALID (implementation finding; DEFECT STOP handled by amendment)"
+D5B_BUDGET_S = 3600.0  # (4) host time: exceeding 1 h cumulative stops further D5b jobs
+D5B_ORDER = [(c, a) for c in ("he", "c", "o") for a in ("tau", "nuclear")]
+D5_RULE_MARKERS = ("(4) **D5 host protocol (F2).**", "(5) **Records and scripts.**",
+                   "**[2026-12-20, A-11 clarification 3")  # fmt: skip
+CHAIN_REL = "validation/results/nuclear/v3-009/cap-probe-rebinding.json"
+
+
+def _obs() -> Any:
+    if "v3009_observables" in sys.modules:
+        return sys.modules["v3009_observables"]
+    spec = importlib.util.spec_from_file_location("v3009_observables",
+                                                  HERE / "v3009_observables.py")
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["v3009_observables"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def d5_rule_text(plan_text: str) -> str:
+    """The A-11 (4) D5 host protocol (from its header line to the line before item (5)) followed
+    by the A-11 clarification 3 paragraph (its line)."""
+    lines = plan_text.splitlines()
+    a = [i for i, ln in enumerate(lines) if ln.startswith(D5_RULE_MARKERS[0])]
+    b = [i for i, ln in enumerate(lines) if ln.startswith(D5_RULE_MARKERS[1])]
+    c = [i for i, ln in enumerate(lines) if ln.startswith(D5_RULE_MARKERS[2])]
+    if len(a) != 1 or len(b) != 1 or len(c) != 1 or not a[0] < b[0]:
+        raise SystemExit("refused: the D5 rule text (A-11 (4) / clarification 3) is not unique")
+    return "\n".join([*lines[a[0]:b[0]], lines[c[0]]]) + "\n"
+
+
+def d5_rule_text_sha256(plan_path: Path | None = None) -> str:
+    p = plan_path or ROOT / PLAN_REL
+    return sha256_bytes(d5_rule_text(p.read_text(encoding="utf-8")).encode("utf-8"))
+
+
+def _d5_config(carrier: Mapping[str, Any], control: str, n: int, n_batches: int, sd: int,
+               depth_mm: int, table_id: str) -> Any:  # fmt: skip
+    """Pencil beam at z = -5 mm into a 100 x 100 x ``depth_mm`` water box; grids and tallies as the
+    driver's ``build_config``: it is called for the standard campaign box and its box and grids are
+    replaced when ``depth_mm`` differs (D5a)."""
+    import dataclasses
+
+    from ionmc.geometry import BoxPhantom
+    from ionmc.materials import WATER
+    from ionmc.scoring import ScoringGrid
+
+    p = {"ion": carrier["ion"], "e_per_u": carrier["e_per_u"], "thin": False, "nuclear": True,
+         "control": control}  # fmt: skip
+    c = D.build_config(p, n, n_batches, sd, table_id, None)
+    if depth_mm == 400:
+        return c
+    grids = (ScoringGrid((-50.0, -50.0, 0.0), (100.0, 100.0, 1.0), (1, 1, depth_mm), "idd"),
+             ScoringGrid((-50.0, -50.0, 0.0), (100.0, 100.0, D5_PITCH_MM),
+                         (1, 1, depth_mm // 2), "flu"))  # fmt: skip
+    tallies = tuple(t for t in c.tallies if t.grid == "idd" and t.name in ("dose",))
+    return dataclasses.replace(
+        c, geometry=BoxPhantom((-50.0, -50.0, 0.0), (100.0, 100.0, float(depth_mm)), WATER),
+        scoring=grids, tallies=tallies)  # fmt: skip
+
+
+def _d5_meta(part: Any) -> dict[str, Any]:
+    d = part.meta.get("secondary_proton_d5")
+    if d is None:
+        raise SystemExit("refused: the run exposes no secondary_proton_d5 (control not D5?)")
+    return dict(d)
+
+
+def d5a_run(energy_mev: float, n: int, seed_value: int, arm: str, n_batches: int = 10
+            ) -> dict[str, Any]:  # fmt: skip
+    """One D5a arm: a 12C ion run (python, float64, water box 100 x 100 x 600 mm, 2 mm "flu" pitch,
+    idd 1 mm, one worker) whose FIRST ion event of every primary is forced at the box entrance
+    and emits exactly ONE proton of kinetic energy ``energy_mev`` along +z (script-level seam,
+    no src change):
+
+    - ``_Reference._nuc_u`` is patched for gid 0 only: block 0 -> u = 1 - 1e-12 (birth optical
+      depth -ln u ~ 1e-12, so the candidate sits at the first step) and block 1 -> zeros (the
+      candidate is accepted); every other (gid, block) calls the original;
+    - ``ionmc.nuclear.ion_events.sample_ion_event`` returns, for a 12C projectile, a hand-built
+      ``IonEvent``: one proton product (species_id 0) of ``energy_mev`` along +z, no residual, no
+      excitation, Q = T1 - T_p so that the event energy bookkeeping closes exactly
+      (``nuclear_binding`` carries the 12C energy: an artefact of the forcing, not physics).  The
+      12C is consumed by the event, so it is the only event of the history.
+    The run is REFUSED (SystemExit) unless every history has exactly one forced event, born within
+    the first 2 mm of the box, and the fragment-proton tally saw exactly one gen-1 proton each."""
+    import time
+    import unittest.mock as um
+
+    from ionmc.config import validate
+    from ionmc.nuclear import ion_events as IE
+    from ionmc.transport import reference as ref
+    from ionmc.transport.run import run_range
+
+    if arm not in D5B_ARMS:
+        raise ValueError(f"d5a arm {arm!r} is not one of {sorted(D5B_ARMS)}")
+    if n % n_batches:
+        raise ValueError("d5a: n must be a multiple of n_batches")
+    O = _obs()  # noqa: N806
+    real_u = ref._Reference._nuc_u
+    real_outcome = ref.ion_event_outcome
+    calls: list[tuple[int, int]] = []  # (history, generation) of the forced events
+    born_z: list[float] = []
+
+    def nuc_u(self: Any, h: int, gid: int, block: int) -> list[float]:
+        if gid == 0 and block == 0:
+            return [1.0 - 1.0e-12, 0.0, 0.0, 0.0]
+        if gid == 0 and block == 1:
+            return [0.0, 0.0, 0.0, 0.0]
+        return real_u(self, h, gid, block)
+
+    def sample(table: Any, zp: int, ap: int, element: str, target: Any, t_lab: float,
+               direction: Any, uni: Any, kin: Any, *a: Any, **k: Any) -> Any:  # fmt: skip
+        if (zp, ap) != (6, 12):
+            raise SystemExit(f"refused: D5a forced an ion event of ({zp}, {ap}), not 12C")
+        d = np.array([0.0, 0.0, 1.0])
+        mass = float(IE.registry_mass_mev(1, 1))
+        pr = IE.IonProduct(0, 1, 1, mass, float(energy_mev),
+                           np.array([0.0, 0.0, math.sqrt((energy_mev + mass) ** 2 - mass ** 2)]),
+                           d)  # fmt: skip
+        return IE.IonEvent("ok", (0, 0), (0, 1, 0, 0, 0, 0), (pr,), np.zeros(4), np.zeros(4),
+                           0.0, 0.0, 0.0, float(t_lab) - float(energy_mev), 0, -1, 0.0, 0.0, 0.0,
+                           0.0, 0.0, 0.0, 11, (0.0, 0.0, 0.0))  # fmt: skip
+
+    def outcome(ctx: Any, req: Any, rows: Any, block: Any) -> Any:
+        calls.append((int(req.history), int(req.generation)))
+        born_z.append(float(req.pos[2]))
+        return real_outcome(ctx, req, rows, block)
+
+    carrier = {"ion": "C", "e_per_u": D5A_E_PER_U}
+    eff = validate(_d5_config(carrier, D5B_ARMS[arm], n, n_batches, seed_value, D5A_DEPTH_MM,
+                              TABLE_ID))  # fmt: skip
+    with um.patch.object(ref._Reference, "_nuc_u", nuc_u), \
+            um.patch.object(IE, "sample_ion_event", sample), \
+            um.patch.object(ref, "ion_event_outcome", outcome):  # fmt: skip
+        t0 = time.perf_counter()
+        part = run_range(eff, 0, n)
+        wall = time.perf_counter() - t0
+    res = D._finish(eff, [part])
+    meta = _d5_meta(part)
+    z_lo = 0.0  # the box entrance (the water box starts at z = 0)
+    ok = (len(calls) == n and sorted(h for h, _ in calls) == list(range(n))
+          and all(g == 0 for _, g in calls) and max(born_z) - z_lo < D5A_BIRTH_MM
+          and min(born_z) >= z_lo - 1e-9)  # fmt: skip
+    if not ok:
+        raise SystemExit(
+            f"refused: D5a injection invariant violated (events {len(calls)} for {n} histories, "
+            f"birth depth max {max(born_z) if born_z else None} mm): not exactly one forced "
+            "12C event per history within the first 2 mm")  # fmt: skip
+    a = D.arrays_of(res)
+    z = O.centres(a["idd__energy"].shape[-1], 1.0)
+    curve = O.idd(a["idd__energy"])
+    r80, r20, _ = O.r80_r20(z, curve)
+    return {
+        "energy_mev": float(energy_mev), "arm": arm, "control": D5B_ARMS[arm], "n": n,
+        "n_batches": n_batches, "seed": seed_value, "wall_s": wall, "hist_per_s": n / wall,
+        "unint": np.asarray(meta["sp_cross_unint"], dtype=np.float64),
+        "exptau": np.asarray(meta["sp_cross_exptau"], dtype=np.float64),
+        "total": np.asarray(meta["sp_cross_total"], dtype=np.float64),
+        "tau_sum": np.asarray(meta["sp_tau_sum"], dtype=np.float64),
+        "sp_interactions": int(np.sum(meta["sp_interactions"])),
+        "sp_track_above_250_mm": float(np.sum(meta["sp_track_above_250_mm"])),
+        "pitch_mm": float(meta["pitch_mm"]), "n_planes": int(meta["n_planes"]),
+        "r80_mm": r80, "r20_mm": r20, "idd_mev_per_primary_1mm": curve,
+        "forced_events": len(calls), "birth_depth_max_mm": max(born_z),
+        "table_id": str(meta["table_id"]), "valid": bool(res.valid),
+    }  # fmt: skip
+
+
+def d5a_plane(r80_mm: float, frac: float, pitch_mm: float, n_planes: int) -> int:
+    """Plane of depth ``frac * r80`` ROUNDED DOWN to the bin (D5 plane k lies at depth k * pitch;
+    clarification 3 (7))."""
+    return int(min(max(math.floor(frac * r80_mm / pitch_mm), 0), n_planes - 1))
+
+
+def d5a_check(tau_res: Mapping[str, Any], nuc_res: Mapping[str, Any],
+              fractions: Sequence[float] = D5A_FRACTIONS, k: float = D5A_K) -> dict[str, Any]:  # fmt: skip
+    """The D5a statistic: at the depths ``fractions`` x R80 (the tau arm's own idd R80, rounded down
+    to the 2 mm bin) F_k (non-interacted crossings per history, nuclear arm) must agree with E_k
+    (exp(-tau)-weighted crossings per history, tau arm): ``|F - E| <= k sqrt(SE_F^2 + SE_E^2)``,
+    batch SE over the B batches.  For E > 250 MeV additionally (clarification 3 (7), reading
+    documented here): ``sp_track_above_250_mm`` > 0 in both arms, and on the first plane any
+    proton crosses (born within 2 mm, still above 250 MeV) the tally has tau = 0: exptau == total
+    in the tau arm, unint == total with zero interactions in the nuclear arm."""
+    O = _obs()  # noqa: N806
+    nb = int(nuc_res["n_batches"])
+    nbh = float(nuc_res["n"]) / nb
+    if int(tau_res["n_batches"]) != nb or float(tau_res["n"]) != float(nuc_res["n"]):
+        raise ValueError("d5a_check: the arms differ in n or n_batches")
+    pitch, npl = float(tau_res["pitch_mm"]), int(tau_res["n_planes"])
+    r80 = float(tau_res["r80_mm"])
+    f_rows = np.asarray(nuc_res["unint"], dtype=np.float64) / nbh
+    e_rows = np.asarray(tau_res["exptau"], dtype=np.float64) / nbh
+    pts = []
+    for f in fractions:
+        i = d5a_plane(r80, f, pitch, npl)
+        fm, em = float(f_rows[:, i].mean()), float(e_rows[:, i].mean())
+        sef, see = float(O.batch_se(f_rows[:, i])), float(O.batch_se(e_rows[:, i]))
+        comb = math.sqrt(sef * sef + see * see)
+        diff = fm - em
+        ok = bool(abs(diff) <= k * comb) if math.isfinite(comb) else False
+        pts.append({"fraction": float(f), "plane": i, "depth_mm": i * pitch, "F": fm, "E": em,
+                    "SE_F": sef, "SE_E": see, "diff": diff, "d": abs(diff) / comb if comb > 0
+                    else (0.0 if diff == 0.0 else float("inf")), "pass": ok})  # fmt: skip
+    out: dict[str, Any] = {"energy_mev": float(tau_res["energy_mev"]), "k": float(k),
+                           "r80_tau_mm": r80, "points": pts,
+                           "points_pass": all(p["pass"] for p in pts)}  # fmt: skip
+    guard = True
+    if float(tau_res["energy_mev"]) > D5_GUARD_MEV:
+        tot = np.asarray(tau_res["total"]).sum(axis=0)
+        first = int(np.flatnonzero(tot > 0)[0]) if (tot > 0).any() else -1
+        g = {"first_crossed_plane": first,
+             "track_above_250_tau_mm": float(tau_res["sp_track_above_250_mm"]),
+             "track_above_250_nuclear_mm": float(nuc_res["sp_track_above_250_mm"])}  # fmt: skip
+        guard = first >= 0 and g["track_above_250_tau_mm"] > 0 and \
+            g["track_above_250_nuclear_mm"] > 0  # fmt: skip
+        if first >= 0:
+            g["tau_arm_exptau_equals_total"] = bool(
+                np.array_equal(np.asarray(tau_res["exptau"])[:, first],
+                               np.asarray(tau_res["total"])[:, first]))  # fmt: skip
+            g["tau_arm_tau_sum_first_plane"] = float(np.asarray(tau_res["tau_sum"])[:, first].sum())
+            g["nuclear_arm_unint_equals_total"] = bool(
+                np.array_equal(np.asarray(nuc_res["unint"])[:, first],
+                               np.asarray(nuc_res["total"])[:, first]))  # fmt: skip
+            guard = bool(guard and g["tau_arm_exptau_equals_total"]
+                         and g["tau_arm_tau_sum_first_plane"] == 0.0
+                         and g["nuclear_arm_unint_equals_total"])  # fmt: skip
+        out["guard"] = g
+    out["guard_pass"] = bool(guard)
+    out["pass"] = bool(out["points_pass"] and guard)
+    return out
+
+
+def d5a_all(n: int = D5A_N, energies: Sequence[float] = D5A_ENERGIES, k: float = D5A_K,
+            n_batches: int = 10, runner: Callable[..., dict[str, Any]] | None = None
+            ) -> dict[str, Any]:  # fmt: skip
+    """Both arms of every energy (seed 30092500 + j, j = index in ``D5A_ENERGIES``)."""
+    run = runner or d5a_run
+    per: list[dict[str, Any]] = []
+    for e in energies:
+        j = D5A_ENERGIES.index(e) if e in D5A_ENERGIES else len(per)
+        sd = seed(5, j)
+        tau = run(e, n, sd, "tau", n_batches)
+        nuc = run(e, n, sd, "nuclear", n_batches)
+        chk = d5a_check(tau, nuc, k=k)
+        per.append({"energy_mev": float(e), "j": j, "seed": sd, "check": chk,
+                    "arms": {"tau": tau, "nuclear": nuc}})  # fmt: skip
+    return {"energies": per, "status": "PASS" if all(p["check"]["pass"] for p in per) else "FAIL"}
+
+
+def cmd_d5a(out: Path, ledger_dir: Path, n: int, energies: Sequence[float], k: float) -> int:
+    require_clean_tree()
+    seeds = [seed(5, D5A_ENERGIES.index(e)) for e in energies]
+    collision_guard(seeds)
+    ledger = ledger_require(ledger_dir, seeds)
+    body = d5a_all(n, energies, k)
+    rec = common("d5a", TABLE_ID, [], seeds) | {
+        "section": "d5a", "d5_rule_text_sha256": d5_rule_text_sha256(), "k": k, "n": n,
+        "energies_mev": [float(e) for e in energies], "table_id_loaded": body["energies"][0][
+            "arms"]["tau"]["table_id"], "d5_proton_table_id": _d5_proton_table_id(),
+        "carrier": {"ion": "C", "e_per_u": D5A_E_PER_U, "box_mm": [100, 100, D5A_DEPTH_MM],
+                    "pitch_mm": D5_PITCH_MM},
+        "injection": "script-level: _Reference._nuc_u (gid 0 blocks 0/1) + ion_events.sample_ion_event "
+                     "(one proton of the case energy along +z); no src seam",
+        "wall_s": {str(p["energy_mev"]): {a: p["arms"][a]["wall_s"] for a in ("tau", "nuclear")}
+                   for p in body["energies"]},
+        "hist_per_s": {str(p["energy_mev"]): {a: p["arms"][a]["hist_per_s"]
+                                              for a in ("tau", "nuclear")}
+                       for p in body["energies"]},
+        "status": body["status"]} | {"d5a": body["energies"]}  # fmt: skip
+    write_json(out, rec)
+    if (ledger_dir / LEDGER_NAME).is_file() and body["status"] == "PASS" and n == D5A_N \
+            and tuple(energies) == D5A_ENERGIES:  # fmt: skip
+        ledger_consume(ledger_dir, ledger, seeds, out.name)
+    if body["status"] != "PASS":
+        print("D5a FAIL: DEFECT STOP (implementation finding; never re-graded)", file=sys.stderr)
+        return 3
+    return 0
+
+
+def _d5_proton_table_id() -> str:
+    from ionmc import nuclear_controls as nc
+
+    return str(nc.D5_PROTON_TABLE_ID)
+
+
+def expected_argv_d5b(case: str, arm: str, out: str) -> list[str]:
+    """The canonical host invocation of a D5b job (stored in the job record)."""
+    return [D.HOST_PYTHON, SELF_REL, "d5b-run", "--case", case, "--arm", arm, "--out", out]
+
+
+def d5b_seed(case: str) -> int:
+    return seed(5, 10 * D5B_ROWS[case][0])
+
+
+def d5b_job(case: str, arm: str, out: str, n: int = D5B_N, n_batches: int = D5B_BATCHES
+            ) -> dict[str, Any]:  # fmt: skip
+    """Run one D5b job (python, campaign configuration of the driver, control = the arm's)."""
+    import time
+
+    from ionmc.config import validate
+    from ionmc.transport.run import run_range
+
+    cid, ion, e_per_u = D5B_ROWS[case]
+    O = _obs()  # noqa: N806
+    sd = d5b_seed(case)
+    p = {"ion": ion, "e_per_u": e_per_u, "thin": False, "nuclear": True,
+         "control": D5B_ARMS[arm]}  # fmt: skip
+    eff = validate(D.build_config(p, n, n_batches, sd, TABLE_ID, D.EVIDENCE_PHYSICS_EXTRA))
+    print(f"d5b-run {case} {arm}: n={n} B={n_batches} seed={sd}", flush=True)
+    t0 = time.perf_counter()
+    part = run_range(eff, 0, n)
+    wall = time.perf_counter() - t0
+    print(f"d5b-run {case} {arm}: {wall:.1f} s ({n / wall:.3f} hist/s)", flush=True)
+    res = D._finish(eff, [part])
+    a = D.arrays_of(res)
+    meta = _d5_meta(part)
+    z = O.centres(a["idd__energy"].shape[-1], 1.0)
+    be = a["idd__batch_energy"]
+    rows = be.reshape(be.shape[0], -1, be.shape[-1]).sum(axis=1)
+    r80, r20, _ = O.r80_r20(z, O.idd(a["idd__energy"]))
+    acc = D._accounting(res) or {}
+    diag = meta.get("nuclear_diagnostics") or {}
+    return {
+        "schema": D5_SCHEMA_JOB, "subcommand": "d5b-run", **code_identity(),
+        "argv": expected_argv_d5b(case, arm, out), "case": case, "arm": arm,
+        "control": D5B_ARMS[arm], "seed": sd, "n": n, "n_batches": n_batches,
+        "table_id": TABLE_ID, "d5_proton_table_id": str(meta["table_id"]),
+        "wall_s": wall, "hist_per_s": n / wall, "valid": bool(res.valid),
+        "d5": {k: np.asarray(meta[k]).tolist() for k in (
+            "sp_cross_total", "sp_cross_unint", "sp_cross_exptau", "sp_tau_sum",
+            "sp_interactions", "sp_track_above_250_mm")},
+        "d5_pitch_mm": float(meta["pitch_mm"]), "d5_n_planes": int(meta["n_planes"]),
+        "d5_mode": str(meta["mode"]),
+        "sp_interaction_events": int(sum(v["events"] for v in diag.values())),
+        "idd_batch_energy_mev": rows.tolist(),
+        "flu_fz1_mean": np.asarray(a["flu__q__fz1__mean"]).ravel().tolist(),
+        "flu_fz1_std": np.asarray(a["flu__q__fz1__std"]).ravel().tolist(),
+        "r80_mm": r80, "r20_mm": r20,
+        "sr1": {k: acc.get(k) for k in ("kappa_z1", "M_p_estimate", "M_d_estimate",
+                                        "M_t_estimate", "M_estimate")},
+        "not_a_clinical_claim": True,
+    }  # fmt: skip
+
+
+def cmd_d5b_run(case: str, arm: str, out: Path, n: int = D5B_N) -> int:
+    rec = d5b_job(case, arm, str(out), n=n)
+    write_json(out, rec)
+    return 0
+
+
+def _se_rows(x: np.ndarray) -> np.ndarray:
+    return np.asarray(_obs().batch_se(x))
+
+
+def d5_case(jobs: Mapping[str, Mapping[str, Any]], k: float = D5_K) -> dict[str, Any]:
+    """Per-case D5 evaluation from the tau (off, expectation) and nuclear (on) jobs:
+    (A) per BUILD-Z plane (plane_index of the tau arm's own R80 at 0.25/0.5/0.75/0.95): on-arm
+    non-interacted crossings per history F vs off-arm exp(-tau)-weighted crossings E, agreement
+    ``|F - E| <= k sqrt(SE_F^2 + SE_E^2)`` (batch SE); (B) the on/off total Z = 1 plane fluence
+    ratio (tally ``fz1``: p + d + t, all generations; ratio of the stored ``flu__q__fz1__mean``
+    at the plane; the stored std is ``sqrt(variance_of_mean)``, i.e. already the standard error
+    of the mean over the batches, so SE = std and the ratio SE is the delta method; report-only),
+    with the fragment-proton crossing ratio (``sp_cross_total``) as the information row
+    ``b_fragment_proton_crossings``; (C) distal dose ratio on/off over
+    R80 + 0..10 cm of the tau arm's R80 (the ten 1 cm tail bins of ``tail_fractions``), the batch
+    means of the idd energies with delta-method SE; r_k = 1 - <exp(-tau)>_k (off arm; per-batch
+    exptau / total, NaN where nothing crosses) with batch SE; H5 FIRED iff r_k > 3 SE at >= 2
+    planes AND (A) agrees at every plane; (A) failing at a plane -> INVALID (H5 NOT_EVALUABLE)."""
+    O = _obs()  # noqa: N806
+    tau, nuc = jobs["tau"], jobs["nuclear"]
+    nb = int(tau["n_batches"])
+    nbh = float(tau["n"]) / nb
+    pitch, npl = float(tau["d5_pitch_mm"]), int(tau["d5_n_planes"])
+    r80 = float(tau["r80_mm"])
+    tt = {kk: np.asarray(tau["d5"][kk], dtype=np.float64) for kk in ("sp_cross_total",
+          "sp_cross_unint", "sp_cross_exptau")}  # fmt: skip
+    nn = {kk: np.asarray(nuc["d5"][kk], dtype=np.float64) for kk in ("sp_cross_total",
+          "sp_cross_unint", "sp_cross_exptau")}  # fmt: skip
+    planes: list[dict[str, Any]] = []
+    for f in O.PLANE_FRACTIONS:
+        i = O.plane_index(r80, f, pitch, npl)
+        fr, er = nn["sp_cross_unint"][:, i] / nbh, tt["sp_cross_exptau"][:, i] / nbh
+        sef, see = float(O.batch_se(fr)), float(O.batch_se(er))
+        comb = math.sqrt(sef * sef + see * see)
+        diff = float(fr.mean() - er.mean())
+        agree = bool(abs(diff) <= k * comb) if math.isfinite(comb) else False
+        with np.errstate(invalid="ignore", divide="ignore"):
+            ratio = np.where(tt["sp_cross_total"][:, i] > 0,
+                             tt["sp_cross_exptau"][:, i] / tt["sp_cross_total"][:, i], np.nan)
+        surv = float(np.nanmean(ratio)) if np.isfinite(ratio).any() else float("nan")
+        se_r = float(O.batch_se(ratio))
+        rk = 1.0 - surv
+        fl_on = float(nn["sp_cross_total"][:, i].sum())
+        fl_off = float(tt["sp_cross_total"][:, i].sum())
+        b_on, b_off = float(nuc["flu_fz1_mean"][i]), float(tau["flu_fz1_mean"][i])
+        s_on, s_off = float(nuc["flu_fz1_std"][i]), float(tau["flu_fz1_std"][i])
+        b_ratio = b_on / b_off if b_off > 0 else None
+        b_se = (math.sqrt((s_on / b_off) ** 2 + (b_on * s_off / b_off**2) ** 2)
+                if b_ratio is not None else None)  # fmt: skip
+        planes.append({
+            "fraction": float(f), "plane": i, "depth_mm": i * pitch,
+            "A_F_on_unint": float(fr.mean()), "A_E_off_exptau": float(er.mean()),
+            "A_SE_F": sef, "A_SE_E": see, "A_diff": diff, "A_agree": agree,
+            "B_fz1_on": b_on, "B_fz1_off": b_off, "B_fz1_ratio_on_over_off": b_ratio,
+            "B_fz1_ratio_se": b_se,
+            "b_fragment_proton_crossings": fl_on / fl_off if fl_off > 0 else None,
+            "r_k": rk, "r_k_se": se_r,
+            "r_k_resolved": bool(math.isfinite(se_r) and se_r > 0 and rk > 3.0 * se_r),
+        })  # fmt: skip
+    z = O.centres(len(tau["idd_batch_energy_mev"][0]), 1.0)
+    sel = (z >= r80) & (z < r80 + 100.0)
+    on = np.asarray(nuc["idd_batch_energy_mev"], dtype=np.float64)[:, sel].sum(axis=1)
+    off = np.asarray(tau["idd_batch_energy_mev"], dtype=np.float64)[:, sel].sum(axis=1)
+    mo, mf = float(on.mean()), float(off.mean())
+    c_ratio = mo / mf if mf > 0 else None
+    c_se = None
+    if c_ratio is not None and nb > 1:
+        c_se = float(math.sqrt((float(O.batch_se(on)) / mf) ** 2
+                               + (mo * float(O.batch_se(off)) / mf ** 2) ** 2))  # fmt: skip
+    agree_all = all(p["A_agree"] for p in planes)
+    n_res = sum(1 for p in planes if p["r_k_resolved"])
+    if not agree_all:
+        outcome_s, why = "NOT_EVALUABLE", "D5 INVALID: observable (A) disagrees at >= 1 plane"
+    elif n_res >= 2:
+        outcome_s, why = "FIRED", f"r_k resolved (> 3 SE) at {n_res} planes, (A) agrees everywhere"
+    else:
+        outcome_s, why = "NOT_FIRED", f"r_k resolved at {n_res} < 2 planes, (A) agrees everywhere"
+    return {"outcome": outcome_s, "reason": why, "invalid": not agree_all, "k": k,
+            "n_planes_resolved": n_res, "r80_tau_mm": r80, "planes": planes,
+            "C_distal_dose_ratio_on_over_off": c_ratio, "C_se": c_se,
+            "C_window_mm": [r80, r80 + 100.0],
+            "wall_s": {a: float(jobs[a]["wall_s"]) for a in jobs},
+            "hist_per_s": {a: float(jobs[a]["hist_per_s"]) for a in jobs},
+            "sr1_information": {a: jobs[a].get("sr1") for a in jobs}}  # fmt: skip
+
+
+def _d5_job_checks(jobs: Sequence[Mapping[str, Any]]) -> dict[tuple[str, str], Mapping[str, Any]]:
+    by: dict[tuple[str, str], Mapping[str, Any]] = {}
+    for j in jobs:
+        if j.get("schema") != D5_SCHEMA_JOB:
+            raise SystemExit("refused: an input is not a d5b job record")
+        key = (str(j["case"]), str(j["arm"]))
+        if key not in D5B_ORDER or key in by:
+            raise SystemExit(f"refused: unknown or duplicate D5b job {key}")
+        if j["seed"] != d5b_seed(key[0]) or j["control"] != D5B_ARMS[key[1]] \
+                or j["n"] != D5B_N or j["n_batches"] != D5B_BATCHES \
+                or list(j["argv"][:7]) != expected_argv_d5b(key[0], key[1], "")[:7]:  # fmt: skip
+            raise SystemExit(f"refused: D5b job {key} differs from the frozen seed / control / "
+                             "N / B / argv")  # fmt: skip
+        if j["table_id"] != TABLE_ID or not j.get("valid", False):
+            raise SystemExit(f"refused: D5b job {key} table id or validity differs")
+        by[key] = j
+    for field in ("code_sha", "src_ionmc_tree"):
+        if len({j[field] for j in by.values()}) > 1:
+            raise SystemExit(f"refused: the D5b jobs differ in {field}")
+    return by
+
+
+def run_d5(jobs: Sequence[Mapping[str, Any]], host_run_ids: Sequence[str] = (),
+           log_dirs: Sequence[str] = ()) -> dict[str, Any]:  # fmt: skip
+    """The ``d5`` section: per ion (He, C, O) the H5 outcome; missing jobs -> NOT_EVALUABLE."""
+    by = _d5_job_checks(jobs)
+    per: dict[str, Any] = {}
+    cum = 0.0
+    budget_hit = False
+    for case in ("he", "c", "o"):
+        name = D5B_ROWS[case][1]
+        have = {a: by[(case, a)] for a in ("tau", "nuclear") if (case, a) in by}
+        if len(have) < 2 or budget_hit:
+            per[name] = {"outcome": "NOT_EVALUABLE", "invalid": False,
+                         "reason": "budget exceeded: no further D5b jobs" if budget_hit
+                         else "missing D5b input(s): " + ", ".join(
+                             a for a in ("tau", "nuclear") if a not in have)}  # fmt: skip
+            continue
+        per[name] = d5_case(have)
+        cum += sum(float(j["wall_s"]) for j in have.values())
+        budget_hit = cum > D5B_BUDGET_S
+    invalid = [n for n, v in per.items() if v.get("invalid")]
+    if invalid:  # A-11 (4)/(6): (A) fails anywhere -> D5 INVALID, H5 NOT_EVALUABLE for every ion
+        for n, v in per.items():
+            v["outcome"] = "NOT_EVALUABLE"
+            v["reason"] = INVALID_REASON
+    first = next(iter(by.values()), None)
+    ids = list(host_run_ids)
+    return {
+        "section": "d5", "outcomes": {"H5": {n: {"outcome": v["outcome"], "reason": v.get("reason")}
+                            for n, v in per.items()}},
+        "per_ion": per, "cumulative_wall_s": cum, "budget_s": D5B_BUDGET_S,
+        "budget_exceeded": budget_hit, "invalid_ions": invalid,
+        "host_jobs": [{"case": c, "arm": a, "argv": by[(c, a)]["argv"],
+                       "wall_s": by[(c, a)]["wall_s"],
+                       "host_run_id": ids[i] if i < len(ids) else None,
+                       "log_dir": list(log_dirs)[i] if i < len(list(log_dirs)) else None}
+                      for i, (c, a) in enumerate(D5B_ORDER) if (c, a) in by],
+        "code_sha_jobs": first["code_sha"] if first else None,
+        "src_ionmc_tree_jobs": first["src_ionmc_tree"] if first else None,
+        "seeds": sorted({d5b_seed(c) for c in D5B_ROWS}),
+        "status": "INVALID" if invalid else "OK",
+        **({"invalid_reason": "observable (A) disagrees at >= 1 plane of: " + ", ".join(invalid)}
+           if invalid else {}),
+        "information_rows": "sr1 (kappa_z1, M_estimate) of each job next to the 0041 tau "
+                            "(clarification 3 (9)); H5 uses the 0041 tau",
+    }  # fmt: skip
+
+
+def cmd_d5b_collect(inputs: Sequence[Path], out: Path, host_run_ids: Sequence[str],
+                    log_dirs: Sequence[str]) -> int:  # fmt: skip
+    require_clean_tree()
+    jobs = [json.loads(p.read_text(encoding="utf-8")) for p in inputs]
+    body = run_d5(jobs, host_run_ids, log_dirs)
+    rec = common("d5b-collect", TABLE_ID, [], body["seeds"])
+    rec |= {"collect_code_sha": rec["code_sha"], "d5_rule_text_sha256": d5_rule_text_sha256(),
+            "input_sha256": {p.name: sha256_bytes(p.read_bytes()) for p in inputs}}  # fmt: skip
+    if body["code_sha_jobs"]:  # the record's identity is that of the jobs (the D5 code SHA)
+        rec["code_sha"], rec["src_ionmc_tree"] = body["code_sha_jobs"], body["src_ionmc_tree_jobs"]
+    write_json(out, rec | body)
+    if body["status"] != "OK":
+        print(f"D5 INVALID: {body['invalid_reason']} (H5 NOT_EVALUABLE; an implementation "
+              "finding)", file=sys.stderr)  # fmt: skip
+        return 3
+    return 0
+
+
+def chain_path(chain: Mapping[str, Any], from_sha: str, from_tree: str, to_tree: str
+               ) -> list[dict[str, str]] | None:  # fmt: skip
+    """The A-7 chain links leading from the records' SHA (prefix match, or a link whose
+    ``from_src_ionmc_tree`` equals ``from_tree``) to a link with ``to_src_ionmc_tree == to_tree``
+    (breadth-first over ``to_sha`` -> ``from_sha`` prefix matches); None if unreachable."""
+    links = list(chain.get("chain", []))
+
+    def same(a: str, b: str) -> bool:
+        return bool(a) and bool(b) and (a.startswith(b) or b.startswith(a))
+
+    queue: list[list[int]] = [[i] for i, lk in enumerate(links)
+                              if same(str(lk.get("from_sha", "")), from_sha)
+                              or (from_tree and lk.get("from_src_ionmc_tree") == from_tree)]  # fmt: skip
+    seen: set[int] = set()
+    while queue:
+        path = queue.pop(0)
+        last = links[path[-1]]
+        if last.get("to_src_ionmc_tree") == to_tree:
+            return [{"from_sha": str(links[i]["from_sha"]), "to_sha": str(links[i]["to_sha"])}
+                    for i in path]  # fmt: skip
+        if path[-1] in seen:
+            continue
+        seen.add(path[-1])
+        queue += [[*path, j] for j, lk in enumerate(links) if j not in path
+                  and same(str(lk.get("from_sha", "")), str(last["to_sha"]))]  # fmt: skip
+    return None
+
+
 # --- records and CLI ---------------------------------------------------------------------------
 def common(cmd: str, table_id: str, acqs: Sequence[Mapping[str, Any]], seeds: Sequence[int],
            plan_path: Path | None = None) -> dict[str, Any]:  # fmt: skip
@@ -1864,11 +2464,13 @@ def cmd_run(cmd: str, out: Path, data_dir: Path, table_id: str = TABLE_ID,
         ledger = ledger_require(out, run_seeds)
     if cmd == "triggers":
         recs = {}
-        for name in ("d1", "d2", "d3", "d3a", "d4", "d5"):
+        for name in ("d1", "d2", "d3", "d3a", "d4", "d5", "d5a"):
             p = out / f"{name}.json"
             if p.is_file():
                 recs[name] = json.loads(p.read_text(encoding="utf-8"))
-        body = run_triggers(recs)
+        chain_p = ROOT / CHAIN_REL
+        chain = json.loads(chain_p.read_text(encoding="utf-8")) if chain_p.is_file() else None
+        body = run_triggers(recs, chain)
         acqs = [a for r in recs.values() for a in r.get("data_acquisitions", [])]
         uniq = {json.dumps(a, sort_keys=True): a for a in acqs}
         write_json(out / "triggers.json", common(cmd, table_id, list(uniq.values()), []) | body)
@@ -1929,12 +2531,29 @@ def cmd_run(cmd: str, out: Path, data_dir: Path, table_id: str = TABLE_ID,
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="v3009_b2.py", description="V3-009 B2 diagnostics D1-D4")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for c in ("seeds", "d1", "d2", "d3", "d3b", "d3c", "d4", "d3a", "a12", "triggers"):
+    for c in ("seeds", "d1", "d2", "d3", "d3b", "d3c", "d4", "d3a", "a12", "triggers",
+              "d5a", "d5b-run", "d5b-collect"):
         p = sub.add_parser(c)
-        p.add_argument("--out", type=Path, default=ROOT / B2_REL)
+        if c in ("d5a", "d5b-run", "d5b-collect"):
+            p.add_argument("--out", type=Path, required=True)
+        else:
+            p.add_argument("--out", type=Path, default=ROOT / B2_REL)
         p.add_argument("--data-dir", type=Path, default=ROOT / DATA_REL)
         if c == "d3a":
             p.add_argument("--qual6-reproduction", type=Path, required=True)
+        if c == "d5a":
+            p.add_argument("--n", type=int, default=D5A_N)
+            p.add_argument("--energies", default=",".join(str(int(e)) for e in D5A_ENERGIES))
+            p.add_argument("--k", type=float, default=D5A_K)
+            p.add_argument("--ledger-dir", type=Path, default=ROOT / B2_REL)
+        if c == "d5b-run":
+            p.add_argument("--case", choices=sorted(D5B_ROWS), required=True)
+            p.add_argument("--arm", choices=sorted(D5B_ARMS), required=True)
+            p.add_argument("--n", type=int, default=D5B_N, help=argparse.SUPPRESS)
+        if c == "d5b-collect":
+            p.add_argument("--inputs", type=Path, nargs="+", required=True)
+            p.add_argument("--host-run-ids", default="")
+            p.add_argument("--log-dirs", default="")
     return ap
 
 
@@ -1944,6 +2563,16 @@ def main(argv: list[str]) -> int:
         sys.path.remove(src)
     sys.path.insert(0, src)
     a = build_parser().parse_args(argv)
+    if a.cmd == "d5a":
+        es = tuple(float(x) for x in a.energies.split(","))
+        if any(e not in D5A_ENERGIES for e in es):
+            raise SystemExit("refused: D5a energies must be a subset of 100,200,300")
+        return cmd_d5a(a.out, a.ledger_dir, a.n, es, a.k)
+    if a.cmd == "d5b-run":
+        return cmd_d5b_run(a.case, a.arm, a.out, a.n)
+    if a.cmd == "d5b-collect":
+        return cmd_d5b_collect(a.inputs, a.out, [x for x in a.host_run_ids.split(",") if x],
+                               [x for x in a.log_dirs.split(",") if x])  # fmt: skip
     return cmd_run(a.cmd, a.out, a.data_dir, repro=getattr(a, "qual6_reproduction", None))
 
 
