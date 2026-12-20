@@ -223,6 +223,7 @@ PHYSICS_FIELDS: Schema = {
     "truncated_hinge_diagnostic": (_bool, False),
     "e_cut_deuteron_mev": (_float, False),
     "nuclear_control": (_str, False),
+    "nuclear_ion_candidate": (_str, False),  # [2026-12-20, V3-009 A-13] absent = "none"
     "nuclear_table_id": (_opt(_str), False),
     "e_cut_ion_mev_per_u": (_float, False),
     "mcs_mapping_eval": (_str, False),
@@ -592,6 +593,8 @@ def _physics_dict(ph: PhysicsOptions) -> dict[str, Any]:
     out = _fields_dict(ph, PHYSICS_FIELDS)
     if ph.nuclear_control == "none":  # absent = the default: every existing record is unchanged
         del out["nuclear_control"]
+    if ph.nuclear_ion_candidate == "none":  # absent = the default (A-13): records are unchanged
+        del out["nuclear_ion_candidate"]
     if ph.stopping is not None:
         sel = ph.selection
         out["stopping"] = {

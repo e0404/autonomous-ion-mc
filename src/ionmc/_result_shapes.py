@@ -223,7 +223,18 @@ ION_NUCLEAR = (
             "nuclear_control_rule": "str",
             "persisted": "bool",
             "producible": lst(rec({"species": "str", "generation": "any"})),
-        }
+            # [2026-12-20, V3-009 A-13] only with the explicit candidate arm "a12-k"
+            "ion_candidate": rec(
+                {
+                    "name": "str",
+                    "table_id": "str",
+                    "labels": lst("str"),
+                    "k1_status": "str",
+                    "evidence_class": "str",
+                }
+            ),
+        },
+        ("ion_candidate",),
     )
 )
 NUCLEAR_ANY = ("or", NUCLEAR, ION_NUCLEAR)  # proton nuclear or ion + nuclear (schema 1.2)

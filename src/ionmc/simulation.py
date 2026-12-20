@@ -551,7 +551,7 @@ E_CUT_DEUTERON_DEFAULT_MEV = 4.0  # PhysicsOptions.e_cut_deuteron_mev (checked b
 def _ion_nuclear_capabilities() -> dict[str, Any]:
     """The ion-source counterpart of the proton nuclear fields (decision 0047); every value is
     read from the constant the validation or the engine reads it from."""
-    from ionmc.config import PhysicsOptions
+    from ionmc.config import A13_CANDIDATE_TABLE_ID, PhysicsOptions
     from ionmc.nuclear.ion_build import BUILDER_VERSION, SCHEMA
     from ionmc.physics.stopping_models import BETHE_V3_ID
     from ionmc.transport.ion_path_terms import PATH_TERMS_RULE, generation_cap
@@ -562,6 +562,16 @@ def _ion_nuclear_capabilities() -> dict[str, Any]:
         "sources": [p.name for p in ION_PROJECTILES],
         "backends": _nuclear_backends(ION_PROJECTILES[0]),
         "backend_qualification": BACKEND_QUALIFICATION,
+        # [2026-12-20, V3-009 A-13] the explicit candidate arm; selected only by
+        # physics.nuclear_ion_candidate="a12-k", never a default
+        "candidates": [
+            {
+                "name": "a12-k",
+                "table_id": A13_CANDIDATE_TABLE_ID,
+                "labels": ["single-node", "same-technique"],
+                "default": False,
+            }
+        ],
         "table_family": "nuclear-ion",
         "table": "derived nuclear-ion table by id (NuclearIonTable: loaded, re-hashed, "
         "source pins and qualification checked)",

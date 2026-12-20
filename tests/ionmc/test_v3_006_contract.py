@@ -422,6 +422,9 @@ def _alpha(bad: bool, **kw: Any) -> SimulationConfig:
     return _cfg(ALPHA, 400.0, **kw)
 
 
+# the A-13 candidate table id (config.A13_CANDIDATE_TABLE_ID), spelled out here on purpose
+A13_ID = "d89fb4213fd1bfdb78f5b6d662fa7b2a5877002ce60c2b75fca3202d95587f8a"  # noqa: E501
+
 RULES: list[tuple[str, str | None, Make, type[Exception]]] = [
     # --- the sites of validate, in source order (raise fail / raise BackendUnavailableError)
     (
@@ -461,6 +464,43 @@ RULES: list[tuple[str, str | None, Make, type[Exception]]] = [
         "nuclear-control-ion-nuclear-only",
         "is a diagnostic of an ion",
         lambda bad: _cfg(physics={"nuclear_control": "zero_widths" if bad else "none"}),
+        U,
+    ),
+    (  # [2026-12-20, V3-009 A-13 selector: +4] the explicit candidate arm, in source order
+        "ion-nuclear-candidate-ion-only",
+        "selects an ion (Z >= 2) + nuclear",
+        lambda bad: _cfg(physics={"nuclear_ion_candidate": "a12-k" if bad else "none"}),
+        U,
+    ),
+    (
+        "ion-nuclear-candidate-explicit-table",
+        "requires nuclear_table_id=",
+        lambda bad: _cfg(ALPHA, 400.0, physics={"nuclear": True, "nuclear_ion_candidate": "a12-k"})
+        if bad
+        else _cfg(),
+        U,
+    ),
+    (
+        "ion-nuclear-candidate-explicit-selector",
+        "is the A-13 candidate table",
+        lambda bad: _cfg(physics={"nuclear_table_id": A13_ID}) if bad else _cfg(),
+        U,
+    ),
+    (
+        "ion-nuclear-candidate-backends",
+        "runs on backend 'python' or 'warp-cpu'",
+        lambda bad: _cfg(
+            ALPHA,
+            400.0,
+            physics={
+                "nuclear": True,
+                "nuclear_ion_candidate": "a12-k",
+                "nuclear_table_id": A13_ID,
+            },
+            run={"backend": "warp-cuda"},
+        )
+        if bad
+        else _cfg(),
         U,
     ),
     (
@@ -721,8 +761,9 @@ def test_cap1c_checklist_covers_every_validate_raise_site_in_source_order() -> N
     n_raise = sum(1 for s in sites if s.startswith("raise"))
     print("CAP-1c validate sites", len(sites), "(raise sites:", n_raise, ") checklist", len(RULES))
     assert (
-        n_raise == 29 and len(sites) == 32
+        n_raise == 33 and len(sites) == 36
     )  # [2026-12-20, V3-009 D5: nuclear-control-python-only; was 28 / 31]
+    # [2026-12-20, V3-009 A-13 selector: +4]
     # a new rule must be added to the checklist
     assert len(listed) == len(sites)
     for (rid, needle), site in zip(listed, sites, strict=True):

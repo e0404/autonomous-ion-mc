@@ -671,6 +671,12 @@ def _row_physics(c: _Ctx, z: int) -> None:
             c.equal("physics.nuclear_control", rph.get("nuclear_control", "none"),
                     "/nuclear/nuclear_control")  # fmt: skip
             ptrs.append("/nuclear/nuclear_control")
+            cand = rph.get("nuclear_ion_candidate", "none")  # [2026-12-20, V3-009 A-13]
+            if cand != "none":
+                c.equal("physics.nuclear_ion_candidate", cand, "/nuclear/ion_candidate/name")
+                ptrs.append("/nuclear/ion_candidate/name")
+            elif pointer_resolves(eff, "/nuclear/ion_candidate"):
+                raise _differ("physics.nuclear_ion_candidate", "none", "an ion_candidate block")
         if rph["nuclear_table_id"] is not None:
             c.equal("physics.nuclear_table_id", rph["nuclear_table_id"], "/nuclear/table_id")
             ptrs.append("/nuclear/table_id")

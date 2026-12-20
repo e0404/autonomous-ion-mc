@@ -62,6 +62,11 @@ ION_NUCLEAR_ACCOUNTING_KEYS = (
 # one of ``NUCLEAR_CONTROLS``; "none" for every evidence run) records the diagnostic-only control of
 # the run; bound to ``requested.physics.nuclear_control`` (absent = "none").  No evidence bundle
 # exists yet, so no frozen record is invalidated.
+# [2026-12-20, V3-009 A-13: candidate selector] ``effective.nuclear.ion_candidate`` (record
+# {name, table_id, labels, k1_status, evidence_class}) is present ONLY when the explicit candidate
+# arm ``requested.physics.nuclear_ion_candidate == "a12-k"`` is selected (absent = "none"; every
+# default record is unchanged); the record equals ``config.a13_candidate_record()`` and its
+# ``table_id`` equals ``effective.nuclear.table_id``.  No evidence bundle is invalidated.
 NUCLEAR_CONTROLS = (
     "none", "sigma_r_x1p10", "fragments_local", "zero_widths", "partial_zpm1_x1p5",
 )  # fmt: skip

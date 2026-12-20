@@ -14,8 +14,9 @@ from __future__ import annotations
 import hashlib
 import math
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
+from types import MappingProxyType
 from typing import Any, Literal
 
 import numpy as np
@@ -93,6 +94,7 @@ MCS_MAPPING_EVALS = ("table", "root")
 ``"table"`` the bilinear ``pv_eq/pv`` tabulation (default), ``"root"`` the per-step root solve."""
 DELTA_ELECTRON_MODELS = ("local",)
 NUCLEAR_CONTROLS = _nuclear_controls.CONTROLS
+NUCLEAR_ION_CANDIDATES = ("none", "a12-k")  # V3-009 A-13: the explicit candidate selector
 BACKENDS = ("python", "warp-cpu", "warp-cuda")
 PRECISIONS = ("float32", "float64")
 MAX_REJECTION_ATTEMPTS = 64
@@ -193,6 +195,11 @@ class PhysicsOptions:
     the run is an ion (Z >= 2) + nuclear run on the python backend or the qualified warp-cpu
     float64 ion path (the Warp runner applies the same controls), recorded in
     ``effective.nuclear.nuclear_control`` and never a default.
+    ``nuclear_ion_candidate`` (default ``"none"``; V3-009 A-13) is the explicit candidate arm
+    ``"a12-k"``: it loads the A-12 candidate table ``A13_CANDIDATE_TABLE_ID`` (labels
+    single-node / same-technique, K1 UNVALIDATED), is never a default, needs that table id, an ion
+    (Z >= 2) + nuclear run on python or warp-cpu float64, and is recorded in
+    ``effective.nuclear.ion_candidate`` (absent for ``"none"``).
     ``truncated_hinge_diagnostic`` (default off, a diagnostic for the T14 negative control, not a
     physics model) is "truncate-first": the planned step ends at the first
     plane the straight line reaches, the angle is sampled for that length, leg 2 is not cut again
@@ -242,6 +249,7 @@ class PhysicsOptions:
     end_of_range_model: str = "default"
     stopping_model: str | None = None
     nuclear_control: str = "none"
+    nuclear_ion_candidate: str = "none"  # A-13 explicit candidate arm; LAST field (positional use)
 
     def __post_init__(self) -> None:
         for name in ("nuclear", "straggling", "multiple_scattering", "truncated_hinge_diagnostic"):
@@ -260,6 +268,9 @@ class PhysicsOptions:
         if not isinstance(self.nuclear_control, str):
             raise fail("nuclear_control must be a string")
         choice("nuclear_control", self.nuclear_control, NUCLEAR_CONTROLS)
+        if not isinstance(self.nuclear_ion_candidate, str):
+            raise fail("nuclear_ion_candidate must be a string")
+        choice("nuclear_ion_candidate", self.nuclear_ion_candidate, NUCLEAR_ION_CANDIDATES)
         choice("end_of_range_model", self.end_of_range_model, END_OF_RANGE_MODELS)
         if self.stopping is not None and not (
             hasattr(self.stopping, "table") and hasattr(self.stopping, "name")
@@ -1251,6 +1262,7 @@ class IonNuclearSetup:
     producible: frozenset[tuple[str, str]]
     evidence_class: str
     nuclear_control: str = "none"  # diagnostic-only control (ionmc.nuclear_controls), default none
+    ion_candidate: str = "none"  # A-13 explicit candidate arm; summary key absent for "none"
     d5_proton: Any = None  # D5ProtonSetup of the two secondary_proton_* controls, else None
 
     @property
@@ -1278,6 +1290,7 @@ class IonNuclearSetup:
                 if self.d5_proton is None
                 else {"d5_proton_table_id": self.d5_proton.table.table_id}
             ),  # only under the two D5 controls: every other summary is unchanged
+            **({} if self.ion_candidate == "none" else {"ion_candidate": a13_candidate_record()}),
         }
 
 
@@ -1320,6 +1333,25 @@ def _ion_targets(table: Any) -> dict[str, Any]:
 
 SEALED_CAMPAIGN1_TABLE_ID = "ca653279b480d10806985603705784b31a602298be45d8557dd56238bbc74706"
 SEALED_CAMPAIGN1_BUILDER = "ionmc-nuclear-ion-builder-3"
+# V3-009 A-13 (2026-12-20): the A-12 candidate table K, selectable ONLY by
+# physics.nuclear_ion_candidate="a12-k"; never a default, never the sealed or the default table.
+A13_CANDIDATE_TABLE_ID = "d89fb4213fd1bfdb78f5b6d662fa7b2a5877002ce60c2b75fca3202d95587f8a"
+A13_CANDIDATE_RECORD: Mapping[str, Any] = MappingProxyType(
+    {
+        "name": "a12-k",
+        "table_id": A13_CANDIDATE_TABLE_ID,
+        "labels": ("single-node", "same-technique"),
+        "k1_status": "UNVALIDATED",
+        "evidence_class": "a13-candidate",
+    }
+)
+
+
+def a13_candidate_record() -> dict[str, Any]:
+    """A fresh JSON-ready copy of ``A13_CANDIDATE_RECORD`` (``effective.nuclear.ion_candidate``)."""
+    return {**A13_CANDIDATE_RECORD, "labels": list(A13_CANDIDATE_RECORD["labels"])}
+
+
 VALIDATE_PURPOSES = ("run", "verify-sealed")
 
 
@@ -1384,9 +1416,14 @@ def _ion_nuclear_setup_checks(
         )
     if ph.nuclear_table_id is None:
         raise fail("nuclear=True needs PhysicsOptions.nuclear_table_id (the derived nuclear table)")
-    table = NuclearIonTable.load(
-        ph.nuclear_table_id, legacy_builders=(SEALED_CAMPAIGN1_BUILDER,) if sealed else ()
-    )
+    if ph.nuclear_ion_candidate == "a12-k":  # A-13: the explicit candidate arm (opt-in loader)
+        from ionmc.nuclear.ion_a12_candidate import load_candidate_a12
+
+        table = load_candidate_a12(None, A13_CANDIDATE_TABLE_ID, allow_a12_candidate=True)
+    else:
+        table = NuclearIonTable.load(
+            ph.nuclear_table_id, legacy_builders=(SEALED_CAMPAIGN1_BUILDER,) if sealed else ()
+        )
     if (src.projectile.z, src.projectile.a) not in table.projectiles:
         raise fail(f"the nuclear-ion table has no projectile {src.projectile.name!r}")
     for m in geometry.materials:
@@ -1468,6 +1505,7 @@ def _ion_nuclear_tables(
         producible=producible(src.projectile, True),
         evidence_class="evidence" if water_only else "theory-only",
         nuclear_control=ctl["control"],
+        ion_candidate=ph.nuclear_ion_candidate,
         d5_proton=(
             _d5_proton_setup(geometry)
             if _nuclear_controls.secondary_proton_mode(ph.nuclear_control) is not None
@@ -1985,6 +2023,29 @@ def validate(config: SimulationConfig, *, purpose: str = "run") -> EffectiveConf
         raise fail(
             f"nuclear_control={ph.nuclear_control!r} is a diagnostic of an ion (Z >= 2) + nuclear "
             "run (nuclear=True, python or warp-cpu); it is refused otherwise"
+        )
+    if ph.nuclear_ion_candidate != "none" and not (ph.nuclear and is_ion):
+        raise fail(
+            f"nuclear_ion_candidate={ph.nuclear_ion_candidate!r} selects an ion (Z >= 2) + nuclear "
+            "table (rule ion-nuclear-candidate-ion-only): refused for z < 2 or nuclear=False"
+        )
+    if ph.nuclear_ion_candidate == "a12-k" and ph.nuclear_table_id != A13_CANDIDATE_TABLE_ID:
+        raise fail(
+            f"nuclear_ion_candidate='a12-k' requires nuclear_table_id={A13_CANDIDATE_TABLE_ID!r} "
+            f"(rule ion-nuclear-candidate-explicit; got {ph.nuclear_table_id!r})"
+        )
+    if ph.nuclear_ion_candidate == "none" and ph.nuclear_table_id == A13_CANDIDATE_TABLE_ID:
+        raise fail(  # every backend and the proton path alike, before any loader call
+            f"nuclear_table_id {A13_CANDIDATE_TABLE_ID} is the A-13 candidate table: select it "
+            "only with physics.nuclear_ion_candidate='a12-k' (rule ion-nuclear-candidate-explicit)"
+        )
+    if ph.nuclear_ion_candidate != "none" and (
+        run.backend not in ("python", "warp-cpu") or run.precision != "float64"
+    ):
+        raise fail(
+            "nuclear_ion_candidate='a12-k' runs on backend 'python' or 'warp-cpu' float64 only "
+            f"(rule ion-nuclear-candidate-backends; got {run.backend}/{run.precision}; warp-cuda "
+            "and float32 are refused)"
         )
     if ph.nuclear and is_ion:  # ion + nuclear (V3-009, decision 0047 section 14)
         ion_table = _ion_nuclear_setup_checks(config, geometry, purpose)

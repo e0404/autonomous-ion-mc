@@ -54,7 +54,7 @@ from ionmc import _result_shapes as shapes
 from ionmc import contract
 from ionmc import provenance as prov
 from ionmc import report as report_mod
-from ionmc.config import SimulationConfig, validate
+from ionmc.config import SimulationConfig, a13_candidate_record, validate
 from ionmc.configio import (
     SPOTS_ROLE,
     ConfigError,
@@ -2310,6 +2310,17 @@ def _check_effective_binding(doc: dict[str, Any]) -> None:
                 f"effective.nuclear.nuclear_control {ctl!r} is not one of the frozen controls",
             )
             _bind(ctl == rph.get("nuclear_control", "none"), "effective.nuclear.nuclear_control")
+        cand = eff["nuclear"].get("ion_candidate")  # [2026-12-20, V3-009 A-13] explicit K arm
+        _bind(
+            (cand is None) == (rph.get("nuclear_ion_candidate", "none") == "none"),
+            "effective.nuclear.ion_candidate presence",
+        )
+        if cand is not None:
+            _need(
+                cand == a13_candidate_record(),
+                "effective.nuclear.ion_candidate is not the frozen A-13 candidate record",
+            )
+            _bind(eff["nuclear"]["table_id"] == cand["table_id"], "ion_candidate table_id")
     smid = rph["stopping_model"]
     if isinstance(smid, str):
         _bind(eff["stopping"]["model_id_requested"] == smid, "effective.stopping model id")
