@@ -1293,12 +1293,15 @@ def _dataset_ids(
     nuclear_table_id: str | None,
     cache_dir: str | Path | None,
     nuclear_ion_candidate: str = "none",
+    projectile_z: int = 1,
 ) -> tuple[str, ...]:
     """Verify every cache object the stopping pins and the nuclear table need (``DatasetError``).
 
     ``nuclear_ion_candidate == "a12-k"`` (V3-009 A-13) verifies the candidate ion table through its
-    opt-in loader (sidecar ``nuclear-ion-a12cand-<id>``); every other value takes the unchanged
-    proton-table probe."""
+    opt-in loader (sidecar ``nuclear-ion-a12cand-<id>``). Otherwise the table is chosen by the
+    projectile charge number: ``projectile_z == 1`` takes the unchanged proton-table probe, and
+    ``projectile_z >= 2`` (an ion run; [2026-12-20, V3-009, REVIEW-e696cf3e]) verifies the ion table
+    ``derived/nuclear-ion-<id>.*`` through ``NuclearIonTable.load``, as ``validate`` loads it."""
     del stopping_model
     # [2026-12-20, V3-009 A-13, REVIEW-ccd8158d] the selector value and the selector/table pairing
     # are refused (the single-sourced rule) BEFORE any dataset probe, so an invalid combination is
@@ -1329,6 +1332,14 @@ def _dataset_ids(
         except Exception as exc:  # the frozen loader's refusals (stale/missing/unreadable table)
             raise DatasetError(f"nuclear table {nuclear_table_id!r} in {cdir}: {exc}") from exc
         ids.append(f"{ion_a12_candidate.FILE_PREFIX}{nuclear_table_id}")
+    elif nuclear and nuclear_table_id is not None and projectile_z >= 2:
+        from ionmc.nuclear.ion_tables import NuclearIonTable  # noqa: PLC0415
+
+        try:  # the same call as config._ion_nuclear_setup_checks (the loader re-hashes the table)
+            NuclearIonTable.load(nuclear_table_id, cdir)
+        except Exception as exc:  # the loader's refusals (missing/stale/pin/builder/unreadable)
+            raise DatasetError(f"nuclear table {nuclear_table_id!r} in {cdir}: {exc}") from exc
+        ids.append(f"nuclear-ion-{nuclear_table_id}")
     elif nuclear and nuclear_table_id is not None:
         from ionmc.nuclear.tables import NuclearTable, NuclearTableError  # noqa: PLC0415
 
@@ -1365,10 +1376,11 @@ def verify_datasets(
         ph.nuclear_table_id,
         cache_dir,
         ph.nuclear_ion_candidate,
+        projectile_z=config.source.projectile.z,
     )
 
 
-def _physics_from(v: Any) -> PhysicsOptions:
+def _physics_from(v: Any, projectile_z: int = 1) -> PhysicsOptions:
     kp = "physics"
     t = _table(v, kp)
     if "stopping" in t:
@@ -1394,6 +1406,7 @@ def _physics_from(v: Any) -> PhysicsOptions:
         kw.get("nuclear_table_id"),
         None,
         kw.get("nuclear_ion_candidate", "none"),
+        projectile_z=projectile_z,
     )
     return _construct(PhysicsOptions, kp, kw, dataset=True)  # type: ignore[no-any-return]
 
@@ -1663,7 +1676,7 @@ def _from_dict(
         _construct(ScoringGrid, f"scoring[{i}]", _read(t, f"scoring[{i}]", SCORING_FIELDS))
         for i, t in enumerate(_table_list(top["scoring"], "scoring"))
     )
-    physics = _physics_from(top["physics"])
+    physics = _physics_from(top["physics"], source.projectile.z)
     run_tbl = dict(_table(top["run"], "run"))
     if isinstance(source, BeamletSet):  # [run] n_histories is optional: derived = sum of n_j
         total = source.n_histories_total

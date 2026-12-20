@@ -530,7 +530,7 @@ def test_physics_from_and_verify_datasets_pass_the_selector(
 ) -> None:
     seen: list[Any] = []
 
-    def spy(*a: Any) -> tuple[str, ...]:
+    def spy(*a: Any, **k: Any) -> tuple[str, ...]:  # [REVIEW-e696cf3e] + projectile_z keyword
         seen.append(a[5])
         return ()
 
@@ -692,10 +692,87 @@ def test_valid_default_toml_path_calls_dataset_ids_as_before(
 
     monkeypatch.setattr(configio, "_dataset_ids", spy)
     configio.load_toml_full(_sel_toml(tmp_path, DEFAULT_ID, None, "default.toml"))
-    assert calls == [(("bethe-ionmc-v1", (), True, DEFAULT_ID, None, "none"), {})]
+    # [2026-12-20, REVIEW-e696cf3e] the parsed projectile Z (carbon12 = 6) reaches the check
+    kw = {"projectile_z": 6}
+    assert calls == [(("bethe-ionmc-v1", (), True, DEFAULT_ID, None, "none"), kw)]
     calls.clear()
     configio.load_toml_full(_sel_toml(tmp_path, CAND_ID, "a12-k", "cand.toml"))
-    assert calls == [(("bethe-ionmc-v1", (), True, CAND_ID, None, "a12-k"), {})]
+    assert calls == [(("bethe-ionmc-v1", (), True, CAND_ID, None, "a12-k"), kw)]
+
+
+# -- ordinary ion + nuclear configurations verify the ION table (review REVIEW-e696cf3e) ----------
+
+
+def test_ion_toml_with_selector_none_dispatches_to_the_ion_loader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Unpatched ``_dataset_ids``: only the ion loader is spied; a Z >= 2 TOML never probes the
+    proton sidecar (the empty cache would make that a DatasetError)."""
+    cdir = tmp_path / "cache"
+    cdir.mkdir()
+    monkeypatch.setenv(cache.CACHE_ENV, str(cdir))
+    calls: list[tuple[Any, ...]] = []
+
+    def fake(table_id: str, cache_dir: Any = None, **kw: Any) -> None:
+        calls.append((table_id, Path(cache_dir), kw))
+
+    monkeypatch.setattr(NuclearIonTable, "load", staticmethod(fake))
+    loaded = configio.load_toml_full(_sel_toml(tmp_path, DEFAULT_ID, None, "ion.toml"))
+    assert calls == [(DEFAULT_ID, cdir, {})]
+    assert configio.verify_datasets(loaded.config)[-1] == f"nuclear-ion-{DEFAULT_ID}"
+    assert calls[-1] == (DEFAULT_ID, cdir, {}) and len(calls) == 2
+
+
+def test_ion_toml_loader_refusal_is_a_dataset_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cdir = tmp_path / "cache"
+    cdir.mkdir()
+    monkeypatch.setenv(cache.CACHE_ENV, str(cdir))
+    toml = _sel_toml(tmp_path, DEFAULT_ID, None, "ion.toml")
+    with pytest.raises(configio.DatasetError, match="nuclear table .*is not in"):
+        configio.load_toml_full(toml)
+
+
+def test_proton_nuclear_dispatch_is_the_unchanged_proton_probe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ionmc.nuclear import tables as ptables
+
+    (tmp_path / "derived").mkdir()
+    (tmp_path / "derived" / f"nuclear-proton-{DEFAULT_ID}.json").write_text('{"sources": []}')
+    calls: list[tuple[Any, ...]] = []
+    monkeypatch.setattr(
+        ptables.NuclearTable, "load", staticmethod(lambda c, t: calls.append((Path(c), t)))
+    )
+
+    def no_ion(*_a: Any, **_k: Any) -> None:
+        raise AssertionError("the ion loader must not run for a proton run")
+
+    monkeypatch.setattr(NuclearIonTable, "load", staticmethod(no_ion))
+    for kw in ({}, {"projectile_z": 1}):
+        ids = configio._dataset_ids("bethe-ionmc-v3", (), True, DEFAULT_ID, tmp_path, "none", **kw)
+        assert ids == (f"nuclear-proton-{DEFAULT_ID}",)
+    assert calls == [(tmp_path, DEFAULT_ID)] * 2
+
+
+@lv
+@pytest.mark.parametrize("projectile", ["carbon12", "oxygen16"])
+def test_lv_default_table_toml_and_cli_check_load_for_ions(  # pragma: no cover
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], projectile: str
+) -> None:
+    from ionmc.cli import main
+
+    _need(_real_paths()[1])
+    toml = _sel_toml(tmp_path, DEFAULT_ID, None, f"{projectile}.toml")
+    toml.write_text(
+        toml.read_text(encoding="utf-8").replace("carbon12", projectile), encoding="utf-8"
+    )
+    loaded = configio.load_toml_full(toml)
+    assert loaded.config.physics.nuclear_ion_candidate == "none"
+    assert configio.verify_datasets(loaded.config)[-1] == f"nuclear-ion-{DEFAULT_ID}"
+    assert main(["check", str(toml)]) == 0
+    capsys.readouterr()
 
 
 if __name__ == "__main__":
