@@ -477,7 +477,8 @@ def test_triggers_status_rules() -> None:
     with pytest.raises(SystemExit, match="d3a"):
         _rt({k: v for k, v in recs.items() if k != "d3a"})
     assert res["summary"] == "incomplete: D5 pending"
-    recs["d5"] = dict(base, outcomes={"H5": per("NOT_FIRED")})
+    recs["d5"] = dict(base, outcomes={"H5": per("NOT_FIRED")}, run_id=D5_RUN_ID,
+                      ledger_consumed=True)  # fmt: skip
     recs["d5a"] = dict(base, d5_rule_text_sha256=H5R, **_d5a_frozen())
     recs["d5"] = dict(recs["d5"], d5_rule_text_sha256=H5R)
     assert _rt(recs)["summary"] == (
@@ -657,6 +658,8 @@ def test_d1_d2_ledger_refusal_and_consume(tmp_path: Path, monkeypatch: pytest.Mo
     with pytest.raises(SystemExit) as exc:
         B.cmd_run("d2", out, tmp_path)
     assert exc.value.code == 2
+    doc["entries"][9]["status"] = "planned"  # restored: the ledger is valid again
+    B.write_json(out / "seed-ledger.json", doc)
     led = B.ledger_require(out, [B.seed(1, j) for j in range(9)])
     B.ledger_consume(out, led, [B.seed(1, j) for j in range(9)], "d1.json")
     back = json.loads((out / "seed-ledger.json").read_text(encoding="utf-8"))
@@ -1378,21 +1381,45 @@ RUN_ID = "d5a-0f733d4f-20261220T000000Z"
 PTAB = "p" * 64
 
 
-def _ledger(run_id: str | None = RUN_ID, status: str = "consumed") -> dict[str, Any]:
-    return {"entries": [{"seed": 30092500 + j, "purpose": "D5a", "status": status,
-                         "run_id": run_id} for j in range(3)]}  # fmt: skip
+D5_RUN_ID = "d5-688fb804-20261221T000000Z"
+_MP: list[pytest.MonkeyPatch] = []
+
+
+@pytest.fixture(autouse=True)
+def _grab_monkeypatch(monkeypatch: pytest.MonkeyPatch) -> None:
+    _MP[:] = [monkeypatch]
+
+
+def _ledger(
+    run_id: str | None = RUN_ID,
+    status: str = "consumed",
+    d5_run_id: str | None = D5_RUN_ID,
+    d5b_status: str = "consumed",
+) -> dict[str, Any]:
+    """The COMPLETE b2 ledger: D5a entries consumed under ``run_id``, D5b under ``d5_run_id``."""
+    doc = B.ledger_doc()
+    for e in doc["entries"]:
+        if e["purpose"] == "D5a":
+            e["status"], e["run_id"] = status, run_id
+        elif e["purpose"] == "D5b":
+            e["status"], e["run_id"] = d5b_status, d5_run_id
+    return doc
 
 
 def _rt(recs: Any, chain: Any = None, **kw: Any) -> Any:
-    """``run_triggers`` with ``out=`` a temporary record directory holding the ledger (the only
-    place the ledger is read from); ``ledger=None`` writes no ledger file."""
+    """``run_triggers`` with ``out=`` a temporary directory that ``canonical_b2_dir()`` is patched
+    to (the only place the ledger is read from); ``ledger=None`` writes no ledger file; ``out=``
+    overrides the directory passed to ``run_triggers``."""
     import tempfile
 
     led = kw.pop("ledger", _ledger())
     out = Path(tempfile.mkdtemp(prefix="b2rec"))
+    _MP[0].setattr(B, "canonical_b2_dir", lambda: out.resolve())
     if led is not None:
         (out / "seed-ledger.json").write_text(json.dumps(led), encoding="utf-8")
-    return B.run_triggers(recs, chain, out=out, **kw)
+    kw.setdefault("plan_path", None)
+    run_out = kw.pop("out", out)
+    return B.run_triggers(recs, chain, out=run_out, **kw)
 
 
 def _arms300() -> tuple[dict[str, Any], dict[str, Any]]:
@@ -1406,13 +1433,15 @@ def _arms300() -> tuple[dict[str, Any], dict[str, Any]]:
     unint[:, :48] = tot[:, :48]
     common = {"pitch_mm": 2.0, "n_planes": npl, "z250_mm": 100.0, "n": 20000,
               "n_batches": nb, "energy_mev": 300.0, "steps_above_250_checked": 5,
-              "tau_increments_above_250": 0, "candidates_checked": 4,
+              "tau_increments_above_250": 0,
               "candidates_above_250": 0, "sp_track_above_250_mm": 100.0 * 20000,
               "total": tot.tolist(), "tau_sum": np.zeros((nb, npl)).tolist()}  # fmt: skip
     tau = dict(common, arm="tau", unint=tot.tolist(), exptau=ex.tolist(), sp_interactions=0,
-               event_energies_checked=0, event_energy_max_mev=None)  # fmt: skip
+               candidates_checked=0, event_energies_checked=0,
+               event_energy_max_mev=None)  # fmt: skip
     nuc = dict(common, arm="nuclear", unint=unint.tolist(), exptau=tot.tolist(),
-               sp_interactions=7, event_energies_checked=7, event_energy_max_mev=249.0)  # fmt: skip
+               sp_interactions=7, candidates_checked=8, event_energies_checked=7,
+               event_energy_max_mev=249.0)  # fmt: skip
     return tau, nuc
 
 
@@ -1424,7 +1453,8 @@ def _d5a_frozen(**over: Any) -> dict[str, Any]:
         arms = {a: {"arm": a, "valid": True, "n": 20000, "n_batches": 10, "energy_mev": e,
                     "seed": 30092500 + j, "control": ctl[a], "table_id": PTAB,
                     "d5_proton_table_id": PTAB, "counters": dict.fromkeys(B.D5A_COUNTERS, 0),
-                    "candidates_checked": 4, "candidates_above_250": 0,
+                    "candidates_checked": 0 if a == "tau" else 4,
+                    "sp_interactions": 0 if a == "tau" else 3, "candidates_above_250": 0,
                     "steps_above_250_checked": 0, "tau_increments_above_250": 0,
                     "event_energy_max_mev": None}
                 for a in ("tau", "nuclear")}  # fmt: skip
@@ -1465,7 +1495,7 @@ def _trigger_recs(d5_sha: str, d5_tree: str) -> dict[str, Any]:
             "d3a": dict(base, d3a={"result": "AGREE", "affected_projectiles": []}),
             "d4": dict(base, outcomes={"H4": per("NOT_FIRED")}),
             "d5": dict(base, code_sha=d5_sha, src_ionmc_tree=d5_tree, d5_rule_text_sha256=H5R,
-                       outcomes={"H5": per("FIRED")}),
+                       run_id=D5_RUN_ID, ledger_consumed=True, outcomes={"H5": per("FIRED")}),
             "d5a": dict(base, code_sha=d5_sha, src_ionmc_tree=d5_tree, d5_rule_text_sha256=H5R,
                         **_d5a_frozen())}  # fmt: skip
 
@@ -1594,19 +1624,121 @@ def test_triggers_bind_arms_and_ledger() -> None:
     with pytest.raises(SystemExit, match="frozen D5a evidence"):
         _rt(recs(run_id=""), CHAIN)
     # the ledger is the authority
-    for led in (
-        None,
-        _ledger(status="planned"),
+    d5a_bad = [
+        _ledger(status="planned", run_id=None),
         _ledger(run_id="other"),
-        _ledger(run_id=None),
-        {"entries": _ledger()["entries"][:2]},
-    ):
+    ]
+    for led in d5a_bad:
         with pytest.raises(SystemExit, match="D5a ledger state not consumed/mismatched"):
             _rt(recs(), CHAIN, ledger=led)
+    with pytest.raises(SystemExit, match="canonical ledger.*missing"):
+        _rt(recs(), CHAIN, ledger=None)
     led = _ledger()
-    led["entries"][2]["purpose"] = "D5b"
-    with pytest.raises(SystemExit, match="ledger state"):
+    led["entries"] = [e for e in led["entries"] if not (e["purpose"] == "D5a" and e["j"] == 2)]
+    with pytest.raises(SystemExit, match="invalid"):
         _rt(recs(), CHAIN, ledger=led)
+    led = _ledger()
+    led["entries"][-1]["purpose"] = "D5b"
+    with pytest.raises(SystemExit, match="invalid"):  # no longer the planned set
+        _rt(recs(), CHAIN, ledger=led)
+
+
+def test_triggers_ledger_authority() -> None:
+    d5_sha = "688fb804" + "b" * 32
+    recs = _trigger_recs(d5_sha, "T3")
+    assert _rt(recs, CHAIN)["ledger_sha256"]
+    with pytest.raises(SystemExit, match="canonical"):  # a caller-chosen directory
+        _rt(recs, CHAIN, out=Path("/nonexistent-b2"))
+    with pytest.raises(SystemExit, match="canonical"):
+        _rt(recs, CHAIN, out=None)
+    three = {"entries": _ledger()["entries"][:3]}  # only three fabricated entries
+    with pytest.raises(SystemExit, match="invalid: .*header"):
+        _rt(recs, CHAIN, ledger=three)
+    three = dict(_ledger(), entries=_ledger()["entries"][:3])
+    with pytest.raises(SystemExit, match="complete planned set"):
+        _rt(recs, CHAIN, ledger=three)
+    led = _ledger()
+    led["entries"][0]["run_id"] = "x"  # a planned entry carrying a run_id
+    with pytest.raises(SystemExit, match="planned entry"):
+        _rt(recs, CHAIN, ledger=led)
+    with pytest.raises(SystemExit, match="D5b ledger state"):  # D5b planned, not consumed
+        _rt(recs, CHAIN, ledger=_ledger(d5_run_id=None, d5b_status="planned"))
+    with pytest.raises(SystemExit, match="D5b ledger state"):  # run_id mismatch
+        _rt(recs, CHAIN, ledger=_ledger(d5_run_id="d5-other"))
+    bad = _trigger_recs(d5_sha, "T3")
+    bad["d5"] = dict(bad["d5"], ledger_consumed=False)
+    with pytest.raises(SystemExit, match="D5b ledger state"):
+        _rt(bad, CHAIN)
+    assert B.ledger_validate(_ledger()) is None
+    assert B.ledger_validate(B.ledger_doc()) is None
+    assert B.ledger_validate(dict(B.ledger_doc(), base=1)) is not None
+    odd = B.ledger_doc()
+    odd["entries"][0]["status"] = "weird"
+    assert "status" in (B.ledger_validate(odd) or "")
+    odd = B.ledger_doc()
+    odd["entries"][0].update(status="consumed", run_id="")
+    assert "run_id" in (B.ledger_validate(odd) or "")
+
+
+def test_ledger_require_refuses_a_malformed_ledger(tmp_path: Path) -> None:
+    (tmp_path / "seed-ledger.json").write_text(
+        json.dumps({"schema": 1, "family": "b2diag", "base": 30092000,
+                    "entries": B.planned_entries()[:3]}), encoding="utf-8")  # fmt: skip
+    with pytest.raises(SystemExit) as exc:
+        B.ledger_require(tmp_path, [30092100])
+    assert exc.value.code == 2
+
+
+def test_cmd_d5b_collect_consumes_the_d5b_ledger_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _ledgers(tmp_path, monkeypatch, [], [])
+    led_dir = tmp_path / "b2"
+    assert B.cmd_run("seeds", led_dir, tmp_path) == 0
+    monkeypatch.setattr(B, "canonical_b2_dir", lambda: led_dir.resolve())
+    order: list[str] = []
+    real_consume, real_write = B.ledger_consume, B.write_json
+
+    def consume(*a: Any) -> None:
+        order.append("ledger")
+        real_consume(*a)
+
+    def write(p: Path, o: Any) -> Path:
+        order.append("record")
+        return real_write(p, o)  # type: ignore[no-any-return]
+
+    monkeypatch.setattr(B, "ledger_consume", consume)
+    monkeypatch.setattr(B, "write_json", write)
+    monkeypatch.setattr(B, "code_identity", lambda: {"code_sha": "ab" * 20, "src_ionmc_tree": "T"})
+    monkeypatch.setattr(B, "rule_text_sha256", lambda p=None: "r")
+    monkeypatch.setattr(B, "d5_rule_text_sha256", lambda p=None: H5R)
+    monkeypatch.setattr(B, "scripts_tree_sha256", lambda: "s")
+
+    def collect(jobs: list[dict[str, Any]], name: str) -> dict[str, Any]:
+        ins = []
+        for i, j in enumerate(jobs):
+            ins.append(real_write(tmp_path / f"{name}-in{i}.json", j))
+        out = tmp_path / f"{name}.json"
+        B.cmd_d5b_collect(ins, out, [], [])
+        return json.loads(out.read_text(encoding="utf-8"))  # type: ignore[no-any-return]
+
+    def d5b() -> list[dict[str, Any]]:
+        led = json.loads((led_dir / "seed-ledger.json").read_text(encoding="utf-8"))
+        return [e for e in led["entries"] if e["purpose"] == "D5b"]
+
+    part = collect(_d5_all(surv=0.5)[:-1], "partial")  # incomplete: nothing consumed
+    assert part["ledger_consumed"] is False and part["run_id"].startswith("d5-abababab-")
+    assert [e["status"] for e in d5b()] == ["planned"] * 3 and order == ["record"]
+    order.clear()
+    inv = collect(_d5_all(surv=1.0, nuc_shift=-0.3), "invalid")  # INVALID consumes nothing
+    assert inv["status"] == "INVALID" and inv["ledger_consumed"] is False
+    assert [e["status"] for e in d5b()] == ["planned"] * 3
+    order.clear()
+    full = collect(_d5_all(surv=0.5), "full")
+    assert full["status"] == "OK" and full["complete"] is True and full["ledger_consumed"] is True
+    assert order[:2] == ["ledger", "record"]
+    assert [e["status"] for e in d5b()] == ["consumed"] * 3
+    assert {e["run_id"] for e in d5b()} == {full["run_id"]}
 
 
 def test_cmd_d5a_consumes_the_ledger_before_writing_the_record(
@@ -1703,25 +1835,28 @@ def test_frozen_d5a_requires_arm_label_diagnostics_and_guard() -> None:
     assert "cannot be recomputed" in (B.d5a_frozen_problem(rec) or "")
 
 
-def test_triggers_read_only_the_out_directory_ledger(tmp_path: Path) -> None:
+def test_triggers_read_only_the_canonical_ledger(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     d5_sha = "688fb804" + "b" * 32
     recs = _trigger_recs(d5_sha, "T3")
     other = tmp_path / "elsewhere"
     other.mkdir()
     (other / "seed-ledger.json").write_text(json.dumps(_ledger()), encoding="utf-8")
-    empty = tmp_path / "b2"
-    empty.mkdir()  # the record directory has NO ledger; a good one lies outside it
-    with pytest.raises(SystemExit, match="ledger state"):
-        B.run_triggers(recs, CHAIN, out=empty)
-    with pytest.raises(SystemExit, match="ledger state"):
+    canon = tmp_path / "b2"
+    canon.mkdir()  # the canonical record directory has NO ledger; a good one lies outside it
+    monkeypatch.setattr(B, "canonical_b2_dir", lambda: canon.resolve())
+    with pytest.raises(SystemExit, match="canonical"):
+        B.run_triggers(recs, CHAIN, out=other)
+    with pytest.raises(SystemExit, match="canonical"):
         B.run_triggers(recs, CHAIN, out=None)
+    with pytest.raises(SystemExit, match="missing"):
+        B.run_triggers(recs, CHAIN, out=canon)
     with pytest.raises(TypeError):  # no ledger keyword and no --ledger CLI option
         B.run_triggers(recs, CHAIN, ledger=_ledger())
     with pytest.raises(SystemExit):
         B.build_parser().parse_args(["triggers", "--ledger", str(other / "seed-ledger.json")])
-    good = tmp_path / "b2good"
-    good.mkdir()
-    (good / "seed-ledger.json").write_text(json.dumps(_ledger()), encoding="utf-8")
-    res = B.run_triggers(recs, CHAIN, out=good)
-    assert res["ledger_sha256"] == B.sha256_bytes((good / "seed-ledger.json").read_bytes())
+    (canon / "seed-ledger.json").write_text(json.dumps(_ledger()), encoding="utf-8")
+    res = B.run_triggers(recs, CHAIN, out=canon)
+    assert res["ledger_sha256"] == B.sha256_bytes((canon / "seed-ledger.json").read_bytes())
     assert res["ledger_path"].endswith("seed-ledger.json")

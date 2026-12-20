@@ -44,7 +44,7 @@ def _res(energy: float, arm: str, unint: Any, exptau: Any, total: Any, r80: floa
             "exptau": np.asarray(exptau, dtype=float), "total": np.asarray(total, dtype=float),
             "tau_sum": np.zeros_like(u), "sp_track_above_250_mm": 1.0, "valid": True,
             "steps_above_250_checked": 5, "tau_increments_above_250": 0,
-            "candidates_checked": 4, "candidates_above_250": 0,
+            "candidates_checked": 0 if arm == "tau" else 4, "candidates_above_250": 0,
             "counters": dict.fromkeys(B.D5A_COUNTERS, 0), "sp_interactions": 0, **kw}  # fmt: skip
 
 
@@ -97,6 +97,7 @@ def _guard_pair(npl: int = 100, z250: float = 100.0) -> tuple[dict[str, Any], di
     nuc["unint"][:, :48] = tot[:, :48]
     nuc["exptau"] = tot.copy()
     nuc["sp_interactions"] = 7
+    nuc["candidates_checked"] = 8  # the nuclear arm evaluates a candidate at every event (>= 7)
     return tau, nuc
 
 
@@ -119,8 +120,16 @@ def test_d5a_check_300_guard_whole_segment() -> None:
         assert not B.d5a_check(dict(tau, **{key: val}), nuc)["guard_pass"]
     assert chk["guard"]["tau_increments_above_250"] == 0
     assert chk["guard"]["candidates_checked"] == 8 and chk["guard"]["candidates_above_250"] == 0
-    for r in (dict(nuc, candidates_above_250=1), dict(nuc, candidates_checked=-1)):
-        assert not B.d5a_check(tau, r)["guard_pass"]
+    for r in (dict(nuc, candidates_above_250=1), dict(nuc, candidates_checked=-1),
+              dict(nuc, candidates_checked=0), dict(nuc, candidates_checked=6)):  # fmt: skip
+        assert not B.d5a_check(tau, r)["guard_pass"]  # dead spy / fewer candidates than events
+    g7 = B.d5a_check(tau, dict(nuc, candidates_checked=7))["guard"]
+    assert g7["pass"] and g7["candidate_spy_live"] and g7["tau_arm_candidates_zero"]
+    assert g7["nuclear_candidates_cover_events"]
+    g_t = B.d5a_check(dict(tau, candidates_checked=1), nuc)["guard"]  # tau arm saw a candidate
+    assert not g_t["pass"] and not g_t["tau_arm_candidates_zero"] and not g_t["candidate_spy_live"]
+    assert not B.d5a_check(tau, dict(nuc, candidates_checked=0))["guard"][
+        "nuclear_candidates_cover_events"]  # fmt: skip
     assert not B.d5a_check(dict(tau, candidates_above_250=2), nuc)["guard_pass"]
     assert chk["guard"]["steps_above_250_checked"] == 10
     bad = dict(nuc, event_energies_checked=6)  # event records do not match sp_interactions
@@ -287,4 +296,6 @@ def test_candidate_spy_injected_candidate_above_250_fails_the_guard() -> None:
     tau, nuc = _guard_pair()
     assert B.d5a_check(tau, dict(nuc, candidates_checked=stats[0],
                                  candidates_above_250=stats[1]))["guard_pass"] is False  # fmt: skip
-    assert B.d5a_check(tau, dict(nuc, candidates_checked=3, candidates_above_250=0))["guard_pass"]
+    assert not B.d5a_check(tau, dict(nuc, candidates_checked=3, candidates_above_250=0))[
+        "guard_pass"]  # fewer candidates than the 7 events: spy not live  # fmt: skip
+    assert B.d5a_check(tau, dict(nuc, candidates_checked=7, candidates_above_250=0))["guard_pass"]

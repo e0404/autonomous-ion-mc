@@ -1175,22 +1175,36 @@ def run_triggers(records: Mapping[str, Mapping[str, Any]],
             raise SystemExit(f"refused: d5a.json is not the frozen D5a evidence: {why}")
     ledger_bind: dict[str, Any] = {}
     if "d5" in later:
-        led_p = None if out is None else out / LEDGER_NAME  # ONLY the B2 record directory's ledger
-        ledger = json.loads(led_p.read_text(encoding="utf-8")) if led_p and led_p.is_file() \
-            else None  # fmt: skip
-        if led_p is not None and led_p.is_file():
-            try:
-                rel = str(led_p.resolve().relative_to(ROOT))
-            except ValueError:
-                rel = str(led_p)
-            ledger_bind = {"ledger_path": rel, "ledger_sha256": sha256_bytes(led_p.read_bytes())}
-        entries = {int(e["seed"]): e for e in (ledger or {}).get("entries", [])}
+        if out is None or out.resolve() != canonical_b2_dir():
+            raise SystemExit("refused: d5.json is consumed only from the canonical B2 record "
+                             f"directory {B2_REL} (ledger authority)")  # fmt: skip
+        led_p = canonical_b2_dir() / LEDGER_NAME
+        if not led_p.is_file():
+            raise SystemExit(f"refused: the canonical ledger {B2_REL}/{LEDGER_NAME} is missing")
+        ledger = json.loads(led_p.read_text(encoding="utf-8"))
+        why = ledger_validate(ledger)
+        if why is not None:
+            raise SystemExit(f"refused: the canonical ledger is invalid: {why}")
+        try:
+            rel = str(led_p.resolve().relative_to(ROOT.resolve()))
+        except ValueError:
+            rel = str(led_p)
+        ledger_bind = {"ledger_path": rel, "ledger_sha256": sha256_bytes(led_p.read_bytes())}
+        entries = {int(e["seed"]): e for e in ledger["entries"]}
         for j in range(len(D5A_ENERGIES)):
             e = entries.get(seed(5, j))
             if (e is None or e.get("status") != "consumed" or e.get("purpose") != "D5a"
                     or not later["d5a"].get("run_id") or e.get("run_id") != later["d5a"]["run_id"]):  # fmt: skip
                 raise SystemExit("refused: D5a ledger state not consumed/mismatched "
                                  f"(seed {seed(5, j)})")  # fmt: skip
+        d5_rid = later["d5"].get("run_id")
+        for c in D5B_CASES:
+            e = entries.get(seed(5, 10 * c))
+            if (e is None or e.get("status") != "consumed" or e.get("purpose") != "D5b"
+                    or not d5_rid or e.get("run_id") != d5_rid
+                    or later["d5"].get("ledger_consumed") is not True):  # fmt: skip
+                raise SystemExit("refused: D5b ledger state not consumed/mismatched "
+                                 f"(seed {seed(5, 10 * c)})")  # fmt: skip
         h5a, h5 = later["d5a"].get("d5_rule_text_sha256"), later["d5"].get("d5_rule_text_sha256")
         if not h5a or h5a != h5:
             raise SystemExit("refused: d5a.json and d5.json differ in d5_rule_text_sha256")
@@ -1558,17 +1572,48 @@ def cmd_seeds(out: Path) -> int:
     return 0
 
 
+def canonical_b2_dir() -> Path:
+    return (ROOT / B2_REL).resolve()
+
+
+def ledger_validate(doc: Mapping[str, Any]) -> str | None:
+    """None if ``doc`` is a well-formed b2 ledger, else the reason: the schema / family / base
+    header, the COMPLETE planned entry set (same order, identical apart from status and run_id),
+    every status planned or consumed, a consumed entry with a non-empty string run_id and a planned
+    entry with run_id None."""
+    if doc.get("schema") != 1 or doc.get("family") != SEED_FAMILY or doc.get("base") != SEED_BASE:
+        return "ledger header (schema / family / base) differs from the b2diag ledger"
+    entries = doc.get("entries")
+    if not isinstance(entries, list) or not all(isinstance(e, Mapping) for e in entries):
+        return "ledger entries missing or malformed"
+    if _strip(entries) != _strip(planned_entries()):
+        return "ledger entries differ from the complete planned set"
+    for e in entries:
+        st, rid = e.get("status"), e.get("run_id")
+        if st == "consumed":
+            if not isinstance(rid, str) or not rid:
+                return f"consumed entry (seed {e.get('seed')}) lacks a run_id"
+        elif st == "planned":
+            if rid is not None:
+                return f"planned entry (seed {e.get('seed')}) carries a run_id"
+        else:
+            return f"entry (seed {e.get('seed')}) has status {st!r}"
+    return None
+
+
 def ledger_require(out: Path, seeds: Sequence[int]) -> dict[str, Any]:
-    """The b2 ledger must exist and list every seed as planned or consumed (exit 2 otherwise)."""
+    """The b2 ledger must exist, be valid (``ledger_validate``) and list every seed as planned or
+    consumed (exit 2 otherwise)."""
     path = out / LEDGER_NAME
     if not path.is_file():
         print(f"refused: {path} missing (run the seeds subcommand and commit it)", file=sys.stderr)
         raise SystemExit(2)
     doc: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
-    have = {int(e["seed"]): e for e in doc.get("entries", [])}
-    if doc.get("family") != SEED_FAMILY:
-        print("refused: the b2 ledger is not the b2diag family", file=sys.stderr)
+    why = ledger_validate(doc)
+    if why is not None:
+        print(f"refused: the b2 ledger {path} is invalid: {why}", file=sys.stderr)
         raise SystemExit(2)
+    have = {int(e["seed"]): e for e in doc.get("entries", [])}
     for sd in seeds:
         if sd not in have or have[sd].get("status") not in ("planned", "consumed"):
             print(f"refused: seed {sd} is not planned / consumed in {path}", file=sys.stderr)
@@ -2148,8 +2193,10 @@ def _d5a_guard(tau_res: Mapping[str, Any], nuc_res: Mapping[str, Any]) -> dict[s
     too tight for 60 000 histories; 0.90 z250 ~ 13.6 mm ~ 9 sigma at 300 MeV), and the track
     above 250 MeV per history within [0.9, 1.1] z250.  Nuclear arm: every proton interaction event
     (spied at ``_Reference._event``, which only the 0041 proton model reaches) has a pre-event
-    energy <= 250 MeV, and their number equals ``sp_interactions``.  Fail-closed when z250 or the
-    event energies are absent."""
+    energy <= 250 MeV, and their number equals ``sp_interactions``.  Candidate-spy liveness: the tau
+    arm never reaches ``_Reference._candidate`` for a fragment proton (``candidates_checked`` == 0),
+    the nuclear arm does at every interaction (``candidates_checked`` > 0 and >=
+    ``sp_interactions``).  Fail-closed when z250 or the event energies are absent."""
     z250 = tau_res.get("z250_mm")
     g: dict[str, Any] = {"z250_mm": z250, "pass": False}
     if z250 is None or nuc_res.get("z250_mm") is None:
@@ -2188,6 +2235,14 @@ def _d5a_guard(tau_res: Mapping[str, Any], nuc_res: Mapping[str, Any]) -> dict[s
         g[f"candidates_checked_{arm}"] = int(r.get("candidates_checked", -1))
         g[f"candidates_above_250_{arm}"] = int(r.get("candidates_above_250", -1))
     g["candidates_checked"] = g["candidates_checked_tau"] + g["candidates_checked_nuclear"]
+    g["tau_arm_candidates_zero"] = g["candidates_checked_tau"] == 0
+    g["nuclear_candidates_cover_events"] = bool(
+        g["candidates_checked_nuclear"] > 0
+        and g["candidates_checked_nuclear"] >= int(nuc_res["sp_interactions"])
+    )  # fmt: skip
+    g["candidate_spy_live"] = bool(
+        g["tau_arm_candidates_zero"] and g["nuclear_candidates_cover_events"]
+    )  # fmt: skip
     g["candidates_above_250"] = g["candidates_above_250_tau"] + g["candidates_above_250_nuclear"]
     g["steps_above_250_checked"] = (g["steps_above_250_checked_tau"]
                                     + g["steps_above_250_checked_nuclear"])  # fmt: skip
@@ -2201,7 +2256,7 @@ def _d5a_guard(tau_res: Mapping[str, Any], nuc_res: Mapping[str, Any]) -> dict[s
         and g["events_equal_sp_interactions"]
         and g["steps_above_250_checked_tau"] > 0 and g["steps_above_250_checked_nuclear"] > 0
         and g["tau_increments_above_250_tau"] == 0 and g["tau_increments_above_250_nuclear"] == 0
-        and g["candidates_checked_tau"] >= 0 and g["candidates_checked_nuclear"] >= 0
+        and g["candidate_spy_live"]
         and g["candidates_above_250_tau"] == 0 and g["candidates_above_250_nuclear"] == 0
         and (ev_max is None or float(ev_max) <= D5_GUARD_MEV + 1.0e-9)
     )  # fmt: skip
@@ -2355,9 +2410,19 @@ def d5a_frozen_problem(rec: Mapping[str, Any]) -> str | None:
             if r.get("arm") != a:
                 return f"arm label {r.get('arm')!r} differs from {a!r} at {e:g} MeV"
             ints = ("candidates_checked", "candidates_above_250", "steps_above_250_checked",
-                    "tau_increments_above_250")  # fmt: skip
+                    "tau_increments_above_250", "sp_interactions")  # fmt: skip
             if any(isinstance(r.get(f), bool) or not isinstance(r.get(f), int) for f in ints):
                 return f"arm {a} at {e:g} MeV: a candidate / step diagnostic is missing"
+            if r["sp_interactions"] < 0:
+                return f"arm {a} at {e:g} MeV: sp_interactions is negative"
+            if a == "tau" and (r["candidates_checked"] != 0 or r["sp_interactions"] != 0):
+                return (f"arm tau at {e:g} MeV: candidate spy not dead in the tau arm "
+                        "(candidates_checked / sp_interactions must be 0)")  # fmt: skip
+            if a == "nuclear" and (r["candidates_checked"] <= 0 or r["sp_interactions"] <= 0):
+                return (f"arm nuclear at {e:g} MeV: candidate spy not live "
+                        "(candidates_checked and sp_interactions must be > 0)")  # fmt: skip
+            if a == "nuclear" and r["candidates_checked"] < r["sp_interactions"]:
+                return (f"arm nuclear at {e:g} MeV: candidates_checked < sp_interactions")
             if r["candidates_checked"] < 0 or r["candidates_above_250"] != 0 \
                     or r["tau_increments_above_250"] != 0 or r["steps_above_250_checked"] < 0:  # fmt: skip
                 return f"arm {a} at {e:g} MeV: a candidate or tau increment above 250 MeV"
@@ -2610,6 +2675,7 @@ def run_d5(jobs: Sequence[Mapping[str, Any]], host_run_ids: Sequence[str] = (),
         "code_sha_jobs": first["code_sha"] if first else None,
         "src_ionmc_tree_jobs": first["src_ionmc_tree"] if first else None,
         "seeds": sorted({d5b_seed(c) for c in D5B_ROWS}),
+        "complete": all(k in by for k in D5B_ORDER),
         "status": "INVALID" if invalid else "OK",
         **({"invalid_reason": "observable (A) disagrees at >= 1 plane of: " + ", ".join(invalid)}
            if invalid else {}),
@@ -2621,10 +2687,20 @@ def run_d5(jobs: Sequence[Mapping[str, Any]], host_run_ids: Sequence[str] = (),
 def cmd_d5b_collect(inputs: Sequence[Path], out: Path, host_run_ids: Sequence[str],
                     log_dirs: Sequence[str]) -> int:  # fmt: skip
     require_clean_tree()
+    ledger_dir = canonical_b2_dir()  # the ledger authority: only the canonical B2 directory
+    d5b_seeds = [seed(5, 10 * c) for c in D5B_CASES]
+    ledger = ledger_require(ledger_dir, d5b_seeds)
     jobs = [json.loads(p.read_text(encoding="utf-8")) for p in inputs]
     body = run_d5(jobs, host_run_ids, log_dirs)
+    consume = bool(body["complete"] and body["status"] == "OK")
+    ident = code_identity()
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    run_id = f"d5-{ident['code_sha'][:8]}-{stamp}"
+    if consume:  # consumed FIRST, the record written after (an INVALID d5 consumes nothing)
+        ledger_consume(ledger_dir, ledger, d5b_seeds, run_id)
     rec = common("d5b-collect", TABLE_ID, [], body["seeds"])
-    rec |= {"collect_code_sha": rec["code_sha"], "d5_rule_text_sha256": d5_rule_text_sha256(),
+    rec |= {"run_id": run_id, "ledger_consumed": consume,
+            "collect_code_sha": rec["code_sha"], "d5_rule_text_sha256": d5_rule_text_sha256(),
             "input_sha256": {p.name: sha256_bytes(p.read_bytes()) for p in inputs}}  # fmt: skip
     if body["code_sha_jobs"]:  # the record's identity is that of the jobs (the D5 code SHA)
         rec["code_sha"], rec["src_ionmc_tree"] = body["code_sha_jobs"], body["src_ionmc_tree_jobs"]

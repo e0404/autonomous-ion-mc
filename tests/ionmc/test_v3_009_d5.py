@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import dataclasses
 import importlib.util
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -44,6 +45,21 @@ OLD = ("none", "sigma_r_x1p10", "fragments_local", "zero_widths", "partial_zpm1_
 @pytest.fixture(scope="module")
 def world() -> Any:
     return P.world_module().get_world()
+
+
+@pytest.fixture(scope="module")
+def d5_table() -> str:
+    """The real decision-0041 proton table the D5 option binds; without it the transport tests
+    are skipped (failed under IONMC_REQUIRE_DATA=1 / IONMC_LV_TIER=1, the LV-gated runs)."""
+    from ionmc.nuclear.tables import NuclearTable, NuclearTableError
+
+    try:
+        NuclearTable.load(None, NC.D5_PROTON_TABLE_ID)
+    except (NuclearTableError, FileNotFoundError, OSError) as exc:
+        if "1" in (os.environ.get("IONMC_REQUIRE_DATA"), os.environ.get("IONMC_LV_TIER")):
+            pytest.fail(f"D5: the 0041 proton table is not in the data cache: {exc}")
+        pytest.skip("0041 proton table not in the data cache (IONMC_CACHE_DIR)")
+    return NC.D5_PROTON_TABLE_ID
 
 
 def _run(
@@ -119,7 +135,7 @@ def test_frozen_result_schema_is_not_extended() -> None:
     assert not set(D5) & set(schema.NUCLEAR_CONTROLS)
 
 
-def test_setup_binds_the_0041_table_only_for_d5(world: Any) -> None:
+def test_setup_binds_the_0041_table_only_for_d5(world: Any, d5_table: str) -> None:
     for control in ("none", *D5):
         with pytest.MonkeyPatch.context() as mp:
             eff = P._eff(world, mp, proj="carbon12", n=4, nuclear_control=control)
@@ -134,7 +150,7 @@ def test_setup_binds_the_0041_table_only_for_d5(world: Any) -> None:
             assert eff.ion_nuclear.summary()["d5_proton_table_id"] == NC.D5_PROTON_TABLE_ID
 
 
-def test_tau_value_is_bitwise_neutral(world: Any) -> None:
+def test_tau_value_is_bitwise_neutral(world: Any, d5_table: str) -> None:
     r0, p0, c0 = _run(world, "none")
     r1, p1, c1 = _run(world, "secondary_proton_tau")
     assert c0 == c1  # every tally / counter / grid / diagnostics digest of the transport
@@ -156,7 +172,7 @@ def test_tau_value_is_bitwise_neutral(world: Any) -> None:
     assert mean_tau[-1] > 0.0
 
 
-def test_nuclear_value_invariants(world: Any) -> None:
+def test_nuclear_value_invariants(world: Any, d5_table: str) -> None:
     r0, p0, _ = _run(world, "none", n=40)
     r1, p1, _ = _run(world, "secondary_proton_nuclear", n=40)
     d = p1.meta["secondary_proton_d5"]
@@ -175,7 +191,7 @@ def test_nuclear_value_invariants(world: Any) -> None:
         assert cnt[bad] == 0
 
 
-def test_energy_guard_above_250_mev(world: Any) -> None:
+def test_energy_guard_above_250_mev(world: Any, d5_table: str) -> None:
     for control in D5:
         with pytest.MonkeyPatch.context() as mp:
             eff = P._eff(world, mp, proj="carbon12", n=4, nuclear_control=control)
