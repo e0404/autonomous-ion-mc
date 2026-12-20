@@ -1164,13 +1164,27 @@ def _b1r_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, cause: bool = 
         (tmp_path / f"{name}-attempt-1.json").write_text(
             json.dumps({"row": row, "verdict": "PASS", "src_ionmc_tree": TREE_OLD})
         )
+    for g in ("perf-grade-attempt-1.json", "par-stat-b-grade-attempt-1.json"):
+        (tmp_path / g).write_text(
+            json.dumps({"verdict": "PASS"})
+        )  # PERF / PAR-STAT-B grade records
     if cause:
-        (tmp_path / "b1r-cause-attempt-2.json").write_text(
-            json.dumps({"phase": "B1-R", "amendment": "A-13 (12)", "src_change": "x..y",
-                        "cause": "c",
-                        "src_ionmc_tree": TREE_NEW, "attempt1_trees": [TREE_OLD]})
-        )  # fmt: skip
+        _write_cause(tmp_path)
     return tmp_path
+
+
+def _cause_doc(**over: Any) -> dict[str, Any]:
+    doc: dict[str, Any] = {
+        "phase": "B1-R", "amendment": "A-13 (12)", "attempt": 2, "src_change": B.B1R_SRC_CHANGE,
+        "cause": B.B1R_CAUSE, "src_ionmc_tree": TREE_NEW,
+        "attempt1_trees": {str(r): TREE_OLD for r in B.B1R_ROWS},
+    }  # fmt: skip
+    doc.update(over)
+    return doc
+
+
+def _write_cause(root: Path, **over: Any) -> None:
+    (root / "b1r-cause-attempt-2.json").write_text(json.dumps(_cause_doc(**over)))
 
 
 def test_b1r_argv_round_trip_and_none_is_unchanged() -> None:
@@ -1270,10 +1284,7 @@ def test_b1r_attempt_gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     for row in B.B1R_ROWS:  # no cause file
         with pytest.raises(SystemExit, match="b1r-cause-attempt-2"):
             B.require_attempt(row, 2, root, candidate=CAND)
-    (root / "b1r-cause-attempt-2.json").write_text(
-        json.dumps({"phase": "B1-R", "amendment": "A-13 (12)", "src_change": "x..y", "cause": "c",
-                    "src_ionmc_tree": TREE_NEW, "attempt1_trees": [TREE_OLD]})
-    )  # fmt: skip
+    _write_cause(root)
     monkeypatch.setattr(B, "B1R_SRC_TREE", TREE_NEW)
     for row in B.B1R_ROWS:  # attempt-1 PASS rows are admitted
         B.require_attempt(row, 2, root, candidate=CAND)
@@ -1309,28 +1320,130 @@ def test_b1r_attempt_gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
         B.require_attempt(14, 2, root, candidate=CAND)
     (root / "par-hist-he150-attempt-2.json").unlink()
     (root / "b1r-cause-attempt-2.json").write_text(json.dumps({"phase": "B1-R"}))
-    with pytest.raises(SystemExit, match="must carry"):
+    with pytest.raises(SystemExit, match="amendment"):
         B.require_attempt(14, 2, root, candidate=CAND)
-    # attempt 3 after a B1-R FAIL follows the existing FAIL + attempt-record path
-    (root / "b1r-cause-attempt-2.json").unlink()
-    (root / "par-hist-he150-attempt-2.json").write_text(
-        json.dumps(
-            {
-                "row": 14,
-                "verdict": "FAIL",
-                "src_ionmc_tree": TREE_NEW,
-                "ion_candidate": {"name": CAND},
-            }
-        )
+    with pytest.raises(SystemExit, match="4th failure"):
+        B.require_attempt(14, 4, root, candidate=CAND)
+
+
+@pytest.mark.parametrize(
+    ("field", "over"),
+    [
+        ("phase", {"phase": "B1"}),
+        ("amendment", {"amendment": "A-13 (11)"}),
+        ("attempt", {"attempt": 3}),
+        ("src_change", {"src_change": "x..y"}),
+        ("cause", {"cause": "c"}),
+        ("src_ionmc_tree", {"src_ionmc_tree": TREE_OLD}),
+        ("attempt1_trees", {"attempt1_trees": {str(r): TREE_OLD for r in (14, 17, 18, 19)}}),
+        ("attempt1_trees", {"attempt1_trees": [TREE_OLD]}),
+        (
+            "attempt1_trees",
+            {"attempt1_trees": {**{str(r): TREE_OLD for r in B.B1R_ROWS}, "14": "z"}},
+        ),
+    ],
+)
+def test_b1r_cause_record_tampering_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, field: str, over: dict[str, Any]
+) -> None:
+    root = _b1r_root(tmp_path, monkeypatch, cause=False)
+    monkeypatch.setattr(B, "B1R_SRC_TREE", TREE_NEW)
+    _write_cause(root, **over)
+    for row in B.B1R_ROWS:
+        with pytest.raises(SystemExit, match=field):
+            B.require_attempt(row, 2, root, candidate=CAND)
+
+
+def test_b1r_cause_record_requires_pass_attempt1_records(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _b1r_root(tmp_path, monkeypatch)
+    monkeypatch.setattr(B, "B1R_SRC_TREE", TREE_NEW)
+    B.require_attempt(14, 2, root, candidate=CAND)
+    (root / "par-fn-attempt-1.json").write_text(  # host-record verdict (row 18)
+        json.dumps({"row": 18, "verdict": "FAIL", "src_ionmc_tree": TREE_OLD})
     )
-    with pytest.raises(SystemExit, match="attempt record"):
+    with pytest.raises(SystemExit, match="attempt1_trees"):
+        B.require_attempt(14, 2, root, candidate=CAND)
+    (root / "par-fn-attempt-1.json").write_text(
+        json.dumps({"row": 18, "verdict": "PASS", "src_ionmc_tree": TREE_OLD})
+    )
+    (root / "perf-grade-attempt-1.json").write_text(
+        json.dumps({"verdict": "FAIL"})
+    )  # grade verdict
+    with pytest.raises(SystemExit, match="attempt1_trees"):
+        B.require_attempt(14, 2, root, candidate=CAND)
+
+
+def _b1r_attempt2_failed(
+    root: Path, monkeypatch: pytest.MonkeyPatch, failed: tuple[int, ...]
+) -> None:
+    """Attempt-2 a12-k records on TREE_NEW: rows in ``failed`` FAIL, the others PASS."""
+    names = {14: "par-hist-he150", 18: "par-fn", 17: "perf-warp-c400", 19: "par-stat-b-python",
+             20: "par-stat-b-warp"}  # fmt: skip
+    for row, name in names.items():
+        verdict = "FAIL" if row in failed else "PASS"
+        rec = {"row": row, "verdict": verdict, "src_ionmc_tree": TREE_NEW}
+        rec["ion_candidate"] = {"name": CAND}
+        (root / f"{name}-attempt-2.json").write_text(json.dumps(rec))
+    (root / "perf-grade-attempt-2.json").write_text(
+        json.dumps({"verdict": "FAIL" if 17 in failed else "PASS"})
+    )
+    (root / "par-stat-b-grade-attempt-2.json").write_text(
+        json.dumps({"verdict": "FAIL" if {19, 20} & set(failed) else "PASS"})
+    )
+
+
+def test_b1r_attempt3_is_failure_only_and_needs_no_attempt3_cause(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _b1r_root(tmp_path, monkeypatch)  # attempt-2 cause file present
+    monkeypatch.setattr(B, "B1_DIR", root)
+    monkeypatch.setattr(B, "LEDGER_B1", root / "seed-ledger-b1.json")
+    tree3 = "n" * 40
+    monkeypatch.setattr(B, "src_tree", lambda rev="HEAD": tree3)
+    monkeypatch.setattr(B, "B1R_SRC_TREE", tree3)
+    # without any attempt-2 FAIL record: both refuse (no attempt-3 cause file exists)
+    for row in B.B1R_ROWS:
+        with pytest.raises(SystemExit, match="FAIL record"):
+            B.require_attempt(row, 3, root, candidate=CAND)
+    with pytest.raises(SystemExit, match="FAIL record"):
+        B.ledger_doc(None, 3, root, b1r=True)
+    # attempt 2 all PASS: still refused
+    _b1r_attempt2_failed(root, monkeypatch, ())
+    with pytest.raises(SystemExit, match="FAIL record"):
         B.require_attempt(14, 3, root, candidate=CAND)
-    monkeypatch.setattr(B, "src_tree", lambda rev="HEAD": "tree-next")
-    monkeypatch.setattr(B, "B1R_SRC_TREE", "tree-next")
-    (root / "attempt-record-row14-attempt-3.json").write_text(
-        json.dumps({"src_change": "f", "cause": "c"})
-    )
+    with pytest.raises(SystemExit, match="FAIL record"):
+        B.ledger_doc(None, 3, root, b1r=True)
+    # attempt-2 FAIL of rows 14 and 18 only
+    _b1r_attempt2_failed(root, monkeypatch, (14, 18))
+    assert not (root / "b1r-cause-attempt-3.json").exists()
     B.require_attempt(14, 3, root, candidate=CAND)
+    B.require_attempt(18, 3, root, candidate=CAND)
+    for row in (17, 19, 20):  # PASSED at attempt 2
+        with pytest.raises(SystemExit, match="FAIL record"):
+            B.require_attempt(row, 3, root, candidate=CAND)
+    doc = B.ledger_doc(None, 3, root, b1r=True)
+    new = [e for e in doc["entries"] if e["attempt"] == 3]
+    assert {e["r"] for e in new} == {14, 18}
+    assert sorted(e["seed"] for e in new) == sorted(
+        [20901403, 20901413, 20901423, 20901803, 20901813, 20901823]
+    )
+    # unchanged tree vs the failed attempt, a tree other than the pin, an existing attempt-3 record
+    monkeypatch.setattr(B, "src_tree", lambda rev="HEAD": TREE_NEW)
+    monkeypatch.setattr(B, "B1R_SRC_TREE", TREE_NEW)
+    with pytest.raises(SystemExit, match="unchanged"):
+        B.require_attempt(14, 3, root, candidate=CAND)
+    monkeypatch.setattr(B, "src_tree", lambda rev="HEAD": tree3)
+    monkeypatch.setattr(B, "B1R_SRC_TREE", TREE_OLD)
+    with pytest.raises(SystemExit, match="not the B1-R tree"):
+        B.require_attempt(14, 3, root, candidate=CAND)
+    monkeypatch.setattr(B, "B1R_SRC_TREE", tree3)
+    (root / "par-hist-he150-attempt-3.json").write_text(json.dumps({"row": 14, "verdict": "FAIL"}))
+    with pytest.raises(SystemExit, match="already has an attempt-3"):
+        B.require_attempt(14, 3, root, candidate=CAND)
+    with pytest.raises(SystemExit, match="already have an attempt-3"):
+        B.ledger_doc(None, 3, root, b1r=True)
     with pytest.raises(SystemExit, match="4th failure"):
         B.require_attempt(14, 4, root, candidate=CAND)
 
@@ -1346,7 +1459,7 @@ def test_b1r_ledger_plans_exactly_five_rows(
         B.cmd_ledger(2, b1r=True)
     with pytest.raises(SystemExit, match="start at attempt 2"):
         B.ledger_doc(None, 1, tmp_path, b1r=True)
-    (tmp_path / "b1r-cause-attempt-2.json").write_text("{}")
+    _write_cause(tmp_path)
     with pytest.raises(
         SystemExit, match="--b1r"
     ):  # the plain attempt-2 ledger is refused once B1-R is on
@@ -1463,7 +1576,7 @@ def test_b1r_cause_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
     )  # own output only: tolerated
     monkeypatch.setattr(B, "ROOT", root)
     state["porcelain"] = "?? b1r-cause-attempt-2.json\n"
-    with pytest.raises(SystemExit, match="outside|B1-R attempt must"):
+    with pytest.raises(SystemExit, match="B1-R attempt must"):
         B.cmd_b1r_cause(1, root)
     B.cmd_b1r_cause(2, root)
     doc = json.loads((root / "b1r-cause-attempt-2.json").read_text())
@@ -1472,7 +1585,11 @@ def test_b1r_cause_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
         and doc["amendment"] == "A-13 (12)"
         and doc["src_change"] == "ea14b449..5a0435ad"
     )
-    assert doc["src_ionmc_tree"] == TREE_NEW and doc["attempt1_trees"] == [TREE_OLD]
+    assert (
+        doc["src_ionmc_tree"] == TREE_NEW
+        and doc["attempt1_trees"] == {str(r): TREE_OLD for r in B.B1R_ROWS}
+        and doc["attempt"] == 2
+    )
     assert (
         doc["cause"] == "A-13 selector commit, A-8 (d) condition (1)"
         and doc["code_sha"] == "c" * 40

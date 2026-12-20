@@ -216,17 +216,24 @@ def cause_path(attempt: int, root: Path) -> Path:
 def ledger_doc(existing: dict[str, Any] | None = None, attempt: int = 1,
                root: Path | None = None, b1r: bool = False) -> dict[str, Any]:  # fmt: skip
     """Appends the planned entries of ``attempt`` (idempotent).  Attempt A > 1 only when the committed
-    records show a FAIL of attempt A - 1 for at least one row.  ``b1r`` (A-13 item (12)) instead needs the
-    committed cause record and plans rows 14, 17, 18, 19, 20 only (never the superseded rows 15/16)."""
+    records show a FAIL of attempt A - 1 for at least one row.  ``b1r`` (A-13 item (12)) plans rows 14, 17,
+    18, 19, 20 only (never the superseded rows 15/16): attempt 2 needs the committed cause record
+    ``b1r-cause-attempt-2.json``; attempt A >= 3 (the failure-only gate, unchanged) needs that attempt-2 cause
+    file and plans exactly the rows whose attempt-(A-1) a12-k record FAILED (rows that PASSED are not re-planned),
+    none of which may have an attempt-A record."""
     root = B1_DIR if root is None else root
     if not 1 <= attempt <= MAX_ATTEMPT:
         raise SystemExit(f"refused: attempt {attempt} is outside 1..{MAX_ATTEMPT}")
     if b1r:
         if attempt < 2:
             raise SystemExit("refused: B1-R seeds start at attempt 2")
-        if not cause_path(attempt, root).is_file():
-            raise SystemExit(f"refused: no committed {cause_path(attempt, root).name}; B1-R seeds are not planned")
-        new = [x for x in planned_entries(attempt) if x["r"] in B1R_ROWS] + planned_entries_b(attempt)
+        if attempt == 2:
+            if not cause_path(attempt, root).is_file():
+                raise SystemExit(f"refused: no committed {cause_path(attempt, root).name}; B1-R seeds are not planned")
+            rows = set(B1R_ROWS)
+        else:
+            rows = _b1r_retry_rows(attempt, root)
+        new = [x for x in [*planned_entries(attempt), *planned_entries_b(attempt)] if x["r"] in rows]
     else:
         if attempt > 1 and cause_path(attempt, root).is_file():
             raise SystemExit(f"refused: {cause_path(attempt, root).name} exists; plan the seeds with --b1r")
@@ -310,31 +317,83 @@ def attempt_failed(row: int, attempt: int, root: Path) -> bool:
     return any(r.get("verdict") == "FAIL" for r in _records_of(row, attempt, root))
 
 
+def attempt_passed(row: int, attempt: int, root: Path) -> bool:
+    """PASS of ``row`` at ``attempt``, read where ``attempt_failed`` reads the FAIL: the committed grade record
+    for the rows in GRADE_FILES, else every host record of the row."""
+    recs = _records_of(row, attempt, root)
+    if not recs:
+        return False
+    if row in GRADE_FILES:
+        g = root / GRADE_FILES[row].format(a=attempt)
+        return g.is_file() and json.loads(g.read_text()).get("verdict") == "PASS"
+    return all(r.get("verdict") == "PASS" for r in recs)
+
+
+def _b1r_retry_rows(attempt: int, root: Path) -> set[int]:
+    """B1-R attempt A >= 3 (clarification 3 (d): failure-only gate): the rows to plan are those whose
+    attempt-(A-1) a12-k record FAILED; the attempt-2 cause file must exist; no planned row may already have an
+    attempt-A record."""
+    cf = cause_path(2, root)
+    if not cf.is_file():
+        raise SystemExit(f"refused: no committed {cf.name}; B1-R attempt {attempt} is not planned")
+    if json.loads(cf.read_text()).get("phase") != "B1-R":
+        raise SystemExit(f"refused: {cf.name} field phase is not B1-R")
+    rows = {r for r in B1R_ROWS if _records_of(r, attempt - 1, root) and attempt_failed(r, attempt - 1, root)
+            and all(arm_name(x) == "a12-k" for x in _records_of(r, attempt - 1, root))}  # fmt: skip
+    if not rows:
+        raise SystemExit(f"refused: no committed B1-R attempt-{attempt - 1} FAIL record of rows {B1R_ROWS}; "
+                         f"attempt {attempt} seeds are not planned")  # fmt: skip
+    done = sorted(r for r in rows if _records_of(r, attempt, root))
+    if done:
+        raise SystemExit(f"refused: rows {done} already have an attempt-{attempt} record")
+    return rows
+
+
 def _check_ion_candidate(candidate: str) -> None:
     if candidate not in ION_CANDIDATES:
         raise SystemExit(f"refused: --ion-candidate must be one of {ION_CANDIDATES}, got {candidate!r}")
 
 
+def _validate_b1r_cause(doc: dict[str, Any], attempt: int, root: Path, name: str) -> None:
+    """Exact validation of a B1-R attempt-2 cause record; every refusal names the offending field."""
+    tree = src_tree()
+    checks = (("phase", "B1-R"), ("amendment", "A-13 (12)"), ("attempt", attempt),
+              ("src_change", B1R_SRC_CHANGE), ("cause", B1R_CAUSE))  # fmt: skip
+    for key, want in checks:
+        if doc.get(key) != want:
+            raise SystemExit(f"refused: {name} field {key} is {doc.get(key)!r}, expected {want!r}")
+    if doc.get("src_ionmc_tree") != tree or tree != B1R_SRC_TREE:
+        raise SystemExit(f"refused: src/ionmc tree {tree} is not the B1-R tree {B1R_SRC_TREE}; "
+                         f"{name} field src_ionmc_tree is {doc.get('src_ionmc_tree')!r}")  # fmt: skip
+    for row in B1R_ROWS:
+        if any(r.get("src_ionmc_tree") == tree for r in _records_of(row, attempt - 1, root)):
+            raise SystemExit("refused: src/ionmc is unchanged since the attempt-(A-1) records (no re-run on an "
+                             "unchanged tree)")  # fmt: skip
+    trees = doc.get("attempt1_trees")
+    if not isinstance(trees, dict) or sorted(trees) != sorted(str(r) for r in B1R_ROWS):
+        raise SystemExit(f"refused: {name} field attempt1_trees must have exactly the keys "
+                         f"{[str(r) for r in B1R_ROWS]}")  # fmt: skip
+    for row in B1R_ROWS:
+        recs = _records_of(row, attempt - 1, root)
+        if not recs or not attempt_passed(row, attempt - 1, root):
+            raise SystemExit(f"refused: {name} requires a PASS attempt-{attempt - 1} record of row {row} "
+                             f"(attempt1_trees)")  # fmt: skip
+        if {r.get("src_ionmc_tree") for r in recs} != {trees[str(row)]}:
+            raise SystemExit(f"refused: {name} field attempt1_trees[{row}] is not the src/ionmc tree of the "
+                             f"attempt-{attempt - 1} record(s) of row {row}")  # fmt: skip
+
+
 def _require_b1r_cause(row: int, attempt: int, root: Path) -> None:
-    """A-8 (d) conditions (1)-(3) of the B1-R re-qualification re-run of a row that has attempt-(A-1)
-    records (PASS or FAIL): a committed cause record, the current src/ionmc tree equal to the cause's and to
-    the tree of 5a0435ad and different from every attempt-(A-1) record's tree, no attempt-A record."""
-    prev = _records_of(row, attempt - 1, root)
-    if not prev:
+    """A-8 (d) conditions (1)-(3) of the B1-R re-qualification re-run (attempt 2) of a row that has
+    attempt-(A-1) records: the committed cause record validated exactly (``_validate_b1r_cause``: phase,
+    amendment, attempt, src_change, cause text, src_ionmc_tree == current tree == B1R_SRC_TREE, attempt1_trees
+    equal to the trees of the PASS attempt-1 records of rows 14, 17, 18, 19, 20), no attempt-A record."""
+    if not _records_of(row, attempt - 1, root):
         raise SystemExit(f"refused: row {row} has no attempt-{attempt - 1} record to re-qualify")
     cf = cause_path(attempt, root)
     if not cf.is_file():
         raise SystemExit(f"refused: no committed cause record {cf.name} (B1-R re-qualification of row {row})")
-    doc = json.loads(cf.read_text())
-    if not (doc.get("phase") == "B1-R" and doc.get("src_change") and doc.get("cause")
-            and doc.get("src_ionmc_tree")):  # fmt: skip
-        raise SystemExit(f"refused: {cf.name} must carry phase B1-R, src_change, src_ionmc_tree and cause")
-    tree = src_tree()
-    if tree != doc["src_ionmc_tree"] or tree != B1R_SRC_TREE:
-        raise SystemExit(f"refused: src/ionmc tree {tree} is not the B1-R tree {B1R_SRC_TREE} of {cf.name}")
-    if any(r.get("src_ionmc_tree") == tree for r in prev) or tree in doc.get("attempt1_trees", []):
-        raise SystemExit("refused: src/ionmc is unchanged since the attempt-(A-1) records (no re-run on an "
-                         "unchanged tree)")  # fmt: skip
+    _validate_b1r_cause(json.loads(cf.read_text()), attempt, root, cf.name)
     if _records_of(row, attempt, root):
         raise SystemExit(f"refused: row {row} already has an attempt-{attempt} record")
 
@@ -342,7 +401,10 @@ def _require_b1r_cause(row: int, attempt: int, root: Path) -> None:
 def require_attempt(row: int, attempt: int, root: Path | None = None, candidate: str = "none") -> None:
     """Rule (d), per ROW (clarification 1, point 3).  ``candidate`` = "a12-k" is the B1-R arm (A-13 item
     (12), clarification 3 (d)): only rows 14, 17, 18, 19, 20 and attempts >= 2; attempt 2 is admitted by the
-    committed cause record, later attempts by the FAIL + attempt-record path below.  The arm "none" is
+    committed, exactly validated cause record; attempt A >= 3 is the unchanged failure-only gate: the row's
+    attempt-(A-1) a12-k record FAILED, the src/ionmc tree differs from the failed attempt's and equals
+    B1R_SRC_TREE (which is re-pinned only by a dated amendment, as clarification 3 (d) requires for a retry),
+    and no attempt-A record exists; no attempt-A cause file is needed.  The arm "none" is
     refused at an attempt whose B1-R cause record exists."""
     root = B1_DIR if root is None else root
     _check_ion_candidate(candidate)
@@ -357,16 +419,24 @@ def require_attempt(row: int, attempt: int, root: Path | None = None, candidate:
             raise SystemExit(f"refused: row {row} is not a B1-R row (rows {B1R_ROWS}; PAR-STAT rows 15/16 are superseded)")
         if attempt == 1:
             raise SystemExit("refused: the a12-k arm is B1-R only (attempt >= 2)")
-        prev = _records_of(row, attempt - 1, root)
-        has_cause = cause_path(attempt, root).is_file()
-        if not has_cause and (attempt == 2 or not (prev and attempt_failed(row, attempt - 1, root))
-                              or any(arm_name(r) != "a12-k" for r in prev)):  # fmt: skip
-            raise SystemExit(f"refused: B1-R attempt {attempt} of row {row} needs the committed "
-                             f"{cause_path(attempt, root).name} (attempt 2) or a committed B1-R attempt-"
-                             f"{attempt - 1} FAIL (later attempts)")  # fmt: skip
-        if has_cause:
+        if attempt == 2:
             _require_b1r_cause(row, attempt, root)
             return
+        prev = _records_of(row, attempt - 1, root)
+        if not (prev and attempt_failed(row, attempt - 1, root)) or any(arm_name(r) != "a12-k" for r in prev):
+            raise SystemExit(f"refused: B1-R attempt {attempt} of row {row} needs a committed B1-R (a12-k) "
+                             f"attempt-{attempt - 1} FAIL record of that row")  # fmt: skip
+        if not cause_path(2, root).is_file():
+            raise SystemExit(f"refused: no committed {cause_path(2, root).name}; B1-R attempt {attempt} refused")
+        tree = src_tree()
+        if any(r.get("src_ionmc_tree") == tree for r in prev):
+            raise SystemExit("refused: src/ionmc is unchanged since the failed attempt (no re-run on an "
+                             "unchanged tree)")  # fmt: skip
+        if tree != B1R_SRC_TREE:
+            raise SystemExit(f"refused: src/ionmc tree {tree} is not the B1-R tree {B1R_SRC_TREE}")
+        if _records_of(row, attempt, root):
+            raise SystemExit(f"refused: row {row} already has an attempt-{attempt} record")
+        return
     elif attempt >= 2 and cause_path(attempt, root).is_file():
         raise SystemExit(f"refused: {cause_path(attempt, root).name} exists: attempt {attempt} is a B1-R attempt "
                          "and needs --ion-candidate a12-k")  # fmt: skip
@@ -1034,8 +1104,8 @@ def cmd_b1r_cause(attempt: int, root: Path | None = None) -> int:
     admits the B1-R re-qualification re-run (A-8 (d) condition (1); A-13 item (12), clarification 3 (d)).
     Refuses a dirty tree other than its own output, an unchanged tree and a tree other than 5a0435ad's."""
     root = B1_DIR if root is None else root
-    if not 2 <= attempt <= MAX_ATTEMPT:
-        raise SystemExit(f"refused: B1-R attempt must be in 2..{MAX_ATTEMPT}")
+    if attempt != 2:
+        raise SystemExit("refused: B1-R attempt must be 2 (the cause record admits only the re-qualification re-run)")
     dest = cause_path(attempt, root)
     if dest.exists():
         raise SystemExit(f"refused: {dest.name} already exists")
@@ -1047,16 +1117,20 @@ def cmd_b1r_cause(attempt: int, root: Path | None = None) -> int:
     tree = src_tree()
     if tree != B1R_SRC_TREE:
         raise SystemExit(f"refused: src/ionmc tree {tree} is not the B1-R tree {B1R_SRC_TREE}")
-    trees = sorted({r["src_ionmc_tree"] for row in B1R_ROWS for r in _records_of(row, attempt - 1, root)
-                    if r.get("src_ionmc_tree")})  # fmt: skip
-    if not trees:
+    trees = {str(row): sorted({r["src_ionmc_tree"] for r in _records_of(row, attempt - 1, root)
+                               if r.get("src_ionmc_tree")}) for row in B1R_ROWS}  # fmt: skip
+    if not any(trees.values()):
         raise SystemExit(f"refused: no committed attempt-{attempt - 1} record of rows {B1R_ROWS}")
-    if tree in trees:
+    if any(tree in v for v in trees.values()):
         raise SystemExit("refused: src/ionmc is unchanged since the attempt-(A-1) records")
+    for row in B1R_ROWS:
+        if len(trees[str(row)]) != 1:
+            raise SystemExit(f"refused: row {row} needs one attempt-{attempt - 1} src/ionmc tree, got {trees[str(row)]}")
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True, check=False)
     doc = {"phase": "B1-R", "amendment": "A-13 (12)", "attempt": attempt, "src_change": B1R_SRC_CHANGE,
-           "src_ionmc_tree": tree, "attempt1_trees": trees, "cause": B1R_CAUSE,
+           "src_ionmc_tree": tree, "attempt1_trees": {k: v[0] for k, v in trees.items()}, "cause": B1R_CAUSE,
            "code_sha": head.stdout.strip(), "footer": FOOTER}  # fmt: skip
+    _validate_b1r_cause(doc, attempt, root, dest.name)
     root.mkdir(parents=True, exist_ok=True)
     dest.write_text(dumps(doc))
     print(f"wrote {dest.name}")
