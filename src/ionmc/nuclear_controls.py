@@ -30,6 +30,13 @@ reference and the Warp runner); ``ionmc.nuclear.*`` is untouched.
                           sigma_eff-preserving renormalisation.)
 ========================  =====================================================================
 
+``secondary_proton_nuclear`` / ``secondary_proton_tau`` (V3-009 A-11 clarification 3) are the two
+D5 diagnostics of the fragment-born (generation >= 1) protons of an ion run: the first gives them
+the decision-0041 proton nuclear model (table ``D5_PROTON_TABLE_ID``), the second only accumulates
+the optical depth tau and a depth-crossing tally; both are python-backend only
+(``WARP_REFUSED_CONTROLS``, rule ``nuclear-control-python-only``), have no table transform here
+and are never persisted as result bundles.
+
 Not a clinical claim.
 """
 
@@ -47,6 +54,8 @@ CONTROLS: tuple[str, ...] = (
     "fragments_local",
     "zero_widths",
     "partial_zpm1_x1p5",
+    "secondary_proton_nuclear",
+    "secondary_proton_tau",
 )
 CONTROL_RULES: dict[str, str] = {
     "none": "the frozen model",
@@ -57,13 +66,31 @@ CONTROL_RULES: dict[str, str] = {
     "partial_zpm1_x1p5": "weights of the Z_P - 1 channels x 1.5, the other channels scaled by "
     "(1 - 1.5 f)/(1 - f); sigma_eff (the retained total) is unchanged (sigma_eff-preserving "
     "renormalisation); chan_cdf rebuilt",
+    "secondary_proton_nuclear": "D5 diagnostic (python backend only): fragment-born protons "
+    "(species p, generation >= 1) undergo nuclear interactions with the decision-0041 proton "
+    "model and table; d, t and every Z >= 2 species unchanged; no interaction above 250 MeV",
+    "secondary_proton_tau": "D5 diagnostic (python backend only): transport identical to none; "
+    "every fragment proton accumulates tau = int Sigma_0041(E) dl (kappa = 1; no increment above "
+    "250 MeV) and a depth-crossing tally scores exp(-tau); draws nothing",
 }
+# D5 secondary-proton diagnostic (V3-009 A-11 clarification 3): the decision-0041 proton table
+# (the V3-005 ``steps_v5.py`` TABLE_ID; builder 5 / schema 3), loaded IN ADDITION to the ion table
+# only when one of the two values is set; both values are python-only (never on warp).
+D5_PROTON_TABLE_ID = "00e8031d5f67704f256e904ebab89b0c2a75845bcf1887c29e1518bffaafe5fb"
+WARP_REFUSED_CONTROLS: tuple[str, ...] = ("secondary_proton_nuclear", "secondary_proton_tau")
 SIGMA_R_FACTOR = 1.10
 ABSOLUTE_SIGMA_ARRAYS = (
     "sigma_r_mb", "sigma_eff_mb", "dropped_sigma_mb", "unregistered_dropped_mb",
     "partition_excluded_mb", "chan_sigma_mb",
 )  # fmt: skip
 PARTIAL_FACTOR = 1.5
+
+
+def secondary_proton_mode(control: str) -> str | None:
+    """``"nuclear"`` / ``"tau"`` for the two D5 values, else ``None`` (the five other values)."""
+    if control not in CONTROLS:
+        raise ValueError(f"nuclear_control must be one of {CONTROLS}, got {control!r}")
+    return {"secondary_proton_nuclear": "nuclear", "secondary_proton_tau": "tau"}.get(control)
 
 
 def control_parts(control: str) -> tuple[str, ...]:

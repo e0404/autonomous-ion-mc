@@ -1251,6 +1251,7 @@ class IonNuclearSetup:
     producible: frozenset[tuple[str, str]]
     evidence_class: str
     nuclear_control: str = "none"  # diagnostic-only control (ionmc.nuclear_controls), default none
+    d5_proton: Any = None  # D5ProtonSetup of the two secondary_proton_* controls, else None
 
     @property
     def z_of(self) -> dict[int, int]:
@@ -1272,7 +1273,30 @@ class IonNuclearSetup:
             "nuclear_control": self.nuclear_control,  # [2026-12-05, V3-009 S7a: control provenance]
             "persisted": True,
             "producible": [{"species": n, "generation": g} for n, g in sorted(self.producible)],
+            **(
+                {}
+                if self.d5_proton is None
+                else {"d5_proton_table_id": self.d5_proton.table.table_id}
+            ),  # only under the two D5 controls: every other summary is unchanged
         }
+
+
+@dataclass(frozen=True, eq=False)
+class D5ProtonSetup:
+    """The decision-0041 proton table and its per-material rows (``IonNuclearSetup.d5_proton``;
+    the two ``secondary_proton_*`` controls only, V3-009 A-11 clarification 3 (2))."""
+
+    table: Any
+    rows: tuple[Any, ...]
+
+
+def _d5_proton_setup(geometry: VoxelGeometry) -> D5ProtonSetup:
+    """Load the 0041 table ``D5_PROTON_TABLE_ID`` and its rows of the geometry materials (the
+    loader and ``material_rows`` fail closed: missing / stale table, element without an entry)."""
+    from ionmc.nuclear.tables import NuclearTable  # lazy: heavy and only for the D5 controls
+
+    table = NuclearTable.load(None, _nuclear_controls.D5_PROTON_TABLE_ID)
+    return D5ProtonSetup(table, tuple(table.material_rows(m) for m in geometry.materials))
 
 
 def _ion_targets(table: Any) -> dict[str, Any]:
@@ -1444,6 +1468,11 @@ def _ion_nuclear_tables(
         producible=producible(src.projectile, True),
         evidence_class="evidence" if water_only else "theory-only",
         nuclear_control=ctl["control"],
+        d5_proton=(
+            _d5_proton_setup(geometry)
+            if _nuclear_controls.secondary_proton_mode(ph.nuclear_control) is not None
+            else None
+        ),
     )
 
 
@@ -1947,6 +1976,11 @@ def validate(config: SimulationConfig, *, purpose: str = "run") -> EffectiveConf
     nuc_table = None
     nuc_rows: tuple[Any, ...] = ()
     ion_table = None
+    if ph.nuclear_control in _nuclear_controls.WARP_REFUSED_CONTROLS and run.backend != "python":
+        raise fail(
+            f"nuclear_control={ph.nuclear_control!r} is a python-backend diagnostic (rule "
+            f"nuclear-control-python-only): backend {run.backend!r} is refused"
+        )
     if ph.nuclear_control != "none" and not (ph.nuclear and is_ion):
         raise fail(
             f"nuclear_control={ph.nuclear_control!r} is a diagnostic of an ion (Z >= 2) + nuclear "

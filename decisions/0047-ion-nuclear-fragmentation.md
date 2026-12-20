@@ -1537,5 +1537,5 @@ water, ~168 MeV/u, same-technique label) decides K2; K1 stays UNVALIDATED. Not a
 
 A-12 results (2026-12-20, recorded at 147f3825, `b2/a12.json`): K2 ACCEPTED_SINGLE_NODE on the Golovchenko 1999 water
 node (B deviates d = 0.108, K d = 0.015, over-applied N d = 0.153; labels single-node, same-technique); K1 UNVALIDATED
-(no in-domain node; the 12C + C row stays about 13 % above S12 at 928 MeV/u with or without K1). K stays a candidate;
+(no in-domain node; the 12C + C row stays 18.1 % above S12 at 928 MeV/u in the baseline and 13.4 % even with K1). K stays a candidate;
 enabling it is an A-13 matter (campaign-3 fresh cases, B1-R). Not a clinical claim.
