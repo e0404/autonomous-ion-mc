@@ -72,6 +72,7 @@ from ionmc.config import (
     RunOptions,
     SimulationConfig,
     check_ion_candidate_pairing,
+    check_ion_candidate_projectile,
 )
 from ionmc.data import cache
 from ionmc.errors import UnsupportedCombinationError
@@ -1308,6 +1309,8 @@ def _dataset_ids(
     # never masked as a "missing dataset"; the default ("none" + default table) path is unchanged.
     if nuclear:
         check_ion_candidate_pairing(nuclear_ion_candidate, nuclear_table_id)
+        # [2026-12-20, REVIEW-7e20b836] the ion-only rule too, before the candidate loader
+        check_ion_candidate_projectile(nuclear_ion_candidate, projectile_z, nuclear)
     else:
         choice("nuclear_ion_candidate", nuclear_ion_candidate, NUCLEAR_ION_CANDIDATES)
     cdir = cache.resolve_cache_dir(cache_dir)

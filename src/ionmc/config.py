@@ -1366,6 +1366,21 @@ def check_ion_candidate_pairing(nuclear_ion_candidate: str, nuclear_table_id: st
         )
 
 
+def check_ion_candidate_projectile(
+    nuclear_ion_candidate: str, projectile_z: int, nuclear: bool
+) -> None:
+    """The single source of the ion-only rule (rule ``ion-nuclear-candidate-ion-only``; V3-009
+    A-13, REVIEW-7e20b836): a selected candidate needs an ion (Z >= 2) + nuclear run.
+
+    Called by ``validate`` and by the TOML loader (after the pairing check, before the candidate
+    loader), so a proton or nuclear-off candidate request is this refusal, never a dataset error."""
+    if nuclear_ion_candidate != "none" and not (nuclear and projectile_z >= 2):
+        raise fail(
+            f"nuclear_ion_candidate={nuclear_ion_candidate!r} selects an ion (Z >= 2) + nuclear "
+            "table (rule ion-nuclear-candidate-ion-only): refused for z < 2 or nuclear=False"
+        )
+
+
 def a13_candidate_record() -> dict[str, Any]:
     """A fresh JSON-ready copy of ``A13_CANDIDATE_RECORD`` (``effective.nuclear.ion_candidate``)."""
     return {**A13_CANDIDATE_RECORD, "labels": list(A13_CANDIDATE_RECORD["labels"])}
@@ -2007,7 +2022,8 @@ def validate(config: SimulationConfig, *, purpose: str = "run") -> EffectiveConf
             f"exactly the canonical proton {PROTON!r} and the ions "
             f"{[p.name for p in ION_PROJECTILES]} (He-3 and every other ion fail closed)"
         )
-    is_ion = src.projectile.z >= 2
+    proj_z = src.projectile.z
+    is_ion = proj_z >= 2
     if is_ion:
         if ph.e_cut_mev != PhysicsOptions.__dataclass_fields__["e_cut_mev"].default:
             raise fail(
@@ -2043,11 +2059,7 @@ def validate(config: SimulationConfig, *, purpose: str = "run") -> EffectiveConf
             f"nuclear_control={ph.nuclear_control!r} is a diagnostic of an ion (Z >= 2) + nuclear "
             "run (nuclear=True, python or warp-cpu); it is refused otherwise"
         )
-    if ph.nuclear_ion_candidate != "none" and not (ph.nuclear and is_ion):
-        raise fail(
-            f"nuclear_ion_candidate={ph.nuclear_ion_candidate!r} selects an ion (Z >= 2) + nuclear "
-            "table (rule ion-nuclear-candidate-ion-only): refused for z < 2 or nuclear=False"
-        )
+    check_ion_candidate_projectile(ph.nuclear_ion_candidate, proj_z, ph.nuclear)
     check_ion_candidate_pairing(ph.nuclear_ion_candidate, ph.nuclear_table_id)
     if ph.nuclear_ion_candidate != "none" and (
         run.backend not in ("python", "warp-cpu") or run.precision != "float64"

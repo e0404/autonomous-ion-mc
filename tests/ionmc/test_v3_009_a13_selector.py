@@ -540,7 +540,9 @@ def test_dataset_ids_takes_the_candidate_branch_only_for_a12_k(
         calls.append((Path(cdir), tid, allow_a12_candidate))
 
     monkeypatch.setattr(ac, "load_candidate_a12", fake)
-    ids = configio._dataset_ids("bethe-ionmc-v3", (), True, CAND_ID, tmp_path, "a12-k")
+    ids = configio._dataset_ids(
+        "bethe-ionmc-v3", (), True, CAND_ID, tmp_path, "a12-k", projectile_z=6
+    )
     assert calls == [(tmp_path, CAND_ID, True)]
     assert ids == (f"{ac.FILE_PREFIX}{CAND_ID}",)
     for kw in ({}, {"nuclear_ion_candidate": "none"}):  # [REVIEW-ccd8158d] refused BEFORE the probe
@@ -557,7 +559,9 @@ def test_dataset_ids_takes_the_candidate_branch_only_for_a12_k(
 
     monkeypatch.setattr(ac, "load_candidate_a12", boom)
     with pytest.raises(DatasetError, match="stale"):
-        configio._dataset_ids("bethe-ionmc-v3", (), True, CAND_ID, tmp_path, "a12-k")
+        configio._dataset_ids(
+            "bethe-ionmc-v3", (), True, CAND_ID, tmp_path, "a12-k", projectile_z=6
+        )
 
 
 def test_physics_from_and_verify_datasets_pass_the_selector(
@@ -714,6 +718,51 @@ def test_pairing_helper_is_the_single_source_with_validate(base: Any) -> None:
     cfg.check_ion_candidate_pairing("a12-k", CAND_ID)
     cfg.check_ion_candidate_pairing("none", DEFAULT_ID)
     cfg.check_ion_candidate_pairing("none", None)
+
+
+def _proton_a12k_toml(tmp_path: Path) -> Path:
+    text = _lv_toml(tmp_path).read_text(encoding="utf-8")
+    text = text.replace('projectile = "carbon12"', 'projectile = "proton"')
+    text = text.replace("kinetic_energy_mev = 3000.0", "kinetic_energy_mev = 150.0")
+    toml = tmp_path / "proton_a12k.toml"
+    toml.write_text(text, encoding="utf-8")
+    return toml
+
+
+def test_proton_candidate_toml_is_the_ion_only_refusal_through_the_loader(
+    tmp_path: Path, empty_cache: Path
+) -> None:
+    # [REVIEW-7e20b836] unpatched _dataset_ids, empty cache: the rule, not a DatasetError
+    toml = _proton_a12k_toml(tmp_path)
+    with pytest.raises(UnsupportedCombinationError, match="ion-nuclear-candidate-ion-only") as ei:
+        configio.load_toml_full(toml)
+    assert not isinstance(ei.value, configio.DatasetError)
+
+
+def test_proton_candidate_toml_is_the_ion_only_refusal_through_cli_check(
+    tmp_path: Path, empty_cache: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from ionmc.cli import main
+
+    assert main(["check", str(_proton_a12k_toml(tmp_path))]) != 0
+    err = capsys.readouterr().err
+    assert "ion-nuclear-candidate-ion-only" in err
+    assert "missing dataset" not in err and "cache object" not in err
+
+
+def test_ion_only_helper_equals_validate_refusal(base: Any) -> None:
+    proton = species_by_name("proton").projectile
+    psrc = dataclasses.replace(base.source, projectile=proton, kinetic_energy_mev=150.0)
+    pc = dataclasses.replace(_cand(base), source=psrc, tallies=(), lookups=())
+    with pytest.raises(UnsupportedCombinationError) as ev:
+        cfg.validate(pc)
+    with pytest.raises(UnsupportedCombinationError) as eh:
+        cfg.check_ion_candidate_projectile("a12-k", 1, True)
+    assert str(ev.value) == str(eh.value)
+    with pytest.raises(UnsupportedCombinationError, match="ion-nuclear-candidate-ion-only"):
+        cfg.check_ion_candidate_projectile("a12-k", 6, False)
+    cfg.check_ion_candidate_projectile("a12-k", 6, True)
+    cfg.check_ion_candidate_projectile("none", 1, False)
 
 
 def test_valid_default_toml_path_calls_dataset_ids_as_before(
