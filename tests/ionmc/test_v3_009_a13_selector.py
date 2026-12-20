@@ -244,12 +244,47 @@ def test_none_leaves_requested_summary_and_digest_unchanged(base: Any) -> None:
     assert read["nuclear_ion_candidate"] == "a12-k"
 
 
-def test_default_c250_eff_digest_is_the_pre_a13_literal() -> None:
+@lv
+def test_default_c250_eff_digest_is_the_pre_a13_literal() -> None:  # pragma: no cover
+    """Host pin (E040-PC011; see the LV-gated run): the digest covers runtime-generated table
+    content; CI run 50678719308 produced aba19119... on the GitHub runner (Python 3.12, numpy
+    2.5.3), so the literal is enforced on the host that took it. REVIEW-499a1553 / CI 50678719308.
+    """
+    for p in _real_paths():
+        _need(p)
     PH = _flip()._par_hist()
     drv = _flip().PIN.driver_module()
     with pytest.MonkeyPatch.context() as mp:
         eff = PH._c250(_world(), mp)
         assert drv.eff_digest(eff) == PRE_A13_EFF_DIGEST_C250
+
+
+SUMMARY_KEYS_C250 = HERE / "data" / "v3_009_a13_default_c250_summary_keys.json"
+
+
+def test_default_c250_effective_summary_carries_no_candidate_trace() -> None:
+    PH = _flip()._par_hist()
+    with pytest.MonkeyPatch.context() as mp:
+        eff = PH._c250(_world(), mp)
+    summ = eff.summary()
+    text = json.dumps(summ, default=str)
+    assert "ion_candidate" not in text
+    assert "a12-k" not in text
+    assert eff.ion_nuclear.ion_candidate == "none"
+    pre = json.loads(SUMMARY_KEYS_C250.read_text())
+    assert sorted(summ) == pre["top_level_keys"]
+    assert _key_paths(summ) == pre["key_paths"]
+
+
+def _key_paths(obj: Any, prefix: str = "") -> list[str]:
+    """Recursive key paths of nested dicts (no values; lists are not descended)."""
+    out: list[str] = []
+    if isinstance(obj, dict):
+        for k in sorted(obj):
+            path = f"{prefix}/{k}" if prefix else str(k)
+            out.append(path)
+            out.extend(_key_paths(obj[k], path))
+    return sorted(out)
 
 
 # -- test 5: capability report, pre/post -----------------------------------------------------------
@@ -773,6 +808,46 @@ def test_lv_default_table_toml_and_cli_check_load_for_ions(  # pragma: no cover
     assert configio.verify_datasets(loaded.config)[-1] == f"nuclear-ion-{DEFAULT_ID}"
     assert main(["check", str(toml)]) == 0
     capsys.readouterr()
+
+
+def _unpatched_run(tmp_path: Path, table_id: str, selector: str | None) -> dict[str, Any]:
+    """``ionmc run`` on a 12C nuclear TOML with the real ``_dataset_ids`` (no monkeypatch)."""
+    from ionmc.cli import main
+
+    toml = _sel_toml(tmp_path, table_id, selector, "run.toml")
+    toml.write_text(
+        toml.read_text(encoding="utf-8").replace("seed = 5", "seed = 20901802"),
+        encoding="utf-8",
+    )  # outside every campaign seed range (adjacent to the PY-REF P9 seed 20901801)
+    out = tmp_path / "bundle"
+    assert main(["run", str(toml), "--out", str(out)]) == 0
+    result = out / "result.json"
+    assert result.is_file()
+    return json.loads(result.read_text(encoding="utf-8"))["effective"]["nuclear"]  # type: ignore[no-any-return]
+
+
+@lv
+def test_lv_unpatched_run_default_table_has_no_candidate_block(  # pragma: no cover
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """REVIEW-499a1553 minor: unpatched run path (default ion table, no candidate key)."""
+    _need(_real_paths()[1])
+    nuc = _unpatched_run(tmp_path, DEFAULT_ID, None)
+    capsys.readouterr()
+    assert nuc["table_id"] == DEFAULT_ID
+    assert "ion_candidate" not in nuc
+
+
+@lv
+def test_lv_unpatched_run_candidate_arm_carries_the_candidate_block(  # pragma: no cover
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """REVIEW-499a1553 minor: unpatched run path (candidate arm "a12-k")."""
+    _need(_real_paths()[0])
+    nuc = _unpatched_run(tmp_path, cfg.A13_CANDIDATE_TABLE_ID, "a12-k")
+    capsys.readouterr()
+    assert nuc["table_id"] == CAND_ID
+    assert nuc["ion_candidate"]["name"] == "a12-k"
 
 
 if __name__ == "__main__":
