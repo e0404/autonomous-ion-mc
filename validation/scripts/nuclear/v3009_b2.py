@@ -2236,7 +2236,12 @@ def run_a12_replication(tab: Any, docs: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def cmd_a12_replication(out: Path, data_dir: Path, plan_path: Path | None = None) -> int:
-    """Table-only A-12 (2) replication on the default table (information only)."""
+    """Table-only A-12 (2) replication on the default table (information only; computed and
+    graded ONCE, A-12 addendum 1 (5): an existing record is never overwritten)."""
+    target = out / "a12-replication.json"
+    if target.exists():
+        raise SystemExit(f"refused: {target} already exists (the A-12 (2) replication is computed "
+                         "and graded once, A-12 addendum 1 (5); it is never overwritten)")  # fmt: skip
     require_clean_tree()
     tab = load_table(TABLE_ID)
     if tab.table_id != TABLE_ID or not tab.table_id.startswith(A12_DEFAULT_PREFIX):
@@ -2251,7 +2256,7 @@ def cmd_a12_replication(out: Path, data_dir: Path, plan_path: Path | None = None
         "a12_replication_rule_text_sha256": rule,
         "a11_rule_text_sha256": rule_text_sha256(plan),
         "table_ids": {"default": tab.table_id}}  # fmt: skip
-    write_json(out / "a12-replication.json", rec)
+    write_json(target, rec)
     return 0
 
 

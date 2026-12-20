@@ -1433,6 +1433,26 @@ def test_a12r_does_not_touch_existing_records(
         assert (out / n).read_bytes() == b"{}\n"
 
 
+def test_a12r_refuses_to_overwrite_an_existing_record(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """REVIEW-af558da0: computed and graded once; a second run never replaces the record."""
+    plan = _a12r_patch(monkeypatch, tmp_path, make_table())
+    out = tmp_path / "out"
+    assert B.cmd_a12_replication(out, tmp_path / "data", plan) == 0
+    first = (out / "a12-replication.json").read_bytes()
+    with pytest.raises(SystemExit, match="already exists"):
+        B.cmd_a12_replication(out, tmp_path / "data", plan)
+    assert (out / "a12-replication.json").read_bytes() == first
+    # the real records directory holds the committed record: the subcommand refuses it too
+    real = tmp_path / "real"
+    real.mkdir()
+    (real / "a12-replication.json").write_bytes(b"{}\n")
+    with pytest.raises(SystemExit, match="already exists"):
+        B.cmd_a12_replication(real, tmp_path / "data", plan)
+    assert (real / "a12-replication.json").read_bytes() == b"{}\n"
+
+
 # --- D5 (A-11 clarification 3): ledger merge, records, triggers ---------------------------------
 def test_seed_ledger_appends_d5a_to_a_committed_ledger(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
