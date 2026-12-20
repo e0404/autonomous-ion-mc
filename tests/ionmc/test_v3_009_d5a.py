@@ -43,6 +43,7 @@ def _res(energy: float, arm: str, unint: Any, exptau: Any, total: Any, r80: floa
             "pitch_mm": 2.0, "n_planes": u.shape[1], "r80_mm": r80, "unint": u,
             "exptau": np.asarray(exptau, dtype=float), "total": np.asarray(total, dtype=float),
             "tau_sum": np.zeros_like(u), "sp_track_above_250_mm": 1.0, "valid": True,
+            "steps_above_250_checked": 5, "tau_increments_above_250": 0,
             "counters": dict.fromkeys(B.D5A_COUNTERS, 0), "sp_interactions": 0, **kw}  # fmt: skip
 
 
@@ -112,6 +113,11 @@ def test_d5a_check_300_guard_whole_segment() -> None:
     assert chk["guard_pass"], g
     bad = dict(nuc, event_energy_max_mev=251.0)  # an interaction above 250 MeV
     assert not B.d5a_check(tau, bad)["guard_pass"]
+    for key, val in (("tau_increments_above_250", 1), ("steps_above_250_checked", 0)):
+        assert not B.d5a_check(tau, dict(nuc, **{key: val}))["guard_pass"]  # whole-trajectory tau
+        assert not B.d5a_check(dict(tau, **{key: val}), nuc)["guard_pass"]
+    assert chk["guard"]["tau_increments_above_250"] == 0
+    assert chk["guard"]["steps_above_250_checked"] == 10
     bad = dict(nuc, event_energies_checked=6)  # event records do not match sp_interactions
     assert not B.d5a_check(tau, bad)["guard_pass"]
     bad = dict(tau, tau_sum=np.where(np.arange(100) == 30, 1.0, 0.0) * np.ones((10, 100)))
@@ -220,3 +226,31 @@ def test_d5a_full() -> None:
     _require_data()
     out = B.d5a_all(B.D5A_N, B.D5A_ENERGIES, B.D5A_K)
     assert out["status"] == "PASS", [p["check"] for p in out["energies"]]
+
+
+def test_d5a_counters_fail_closed() -> None:
+    ok = {**dict.fromkeys(B.D5A_COUNTERS, 0), "other": 3}
+    assert B.d5a_counters(ok) == dict.fromkeys(B.D5A_COUNTERS, 0)
+    missing_key = {"nuclear_conservation": 0, "majorant_violation": 0}
+    for blk in (None, {}, missing_key):
+        with pytest.raises(SystemExit, match="missing counter"):
+            B.d5a_counters(blk)
+    with pytest.raises(SystemExit, match="missing counter nuclear_conservation"):
+        B.d5a_counters({"nuclear_conservation": True})  # not an integer
+
+
+def test_d5a_all_missing_counters_fail() -> None:
+    npl = 60
+    e = _flat(npl, 0.9, 0.2)
+    tot = np.full((10, npl), 100.0)
+    for bad in (None, {"nuclear_conservation": 0, "majorant_violation": 0}):
+
+        def run(en: float, n: int, sd: int, arm: str, nb: int, bad: Any = bad) -> dict[str, Any]:
+            r = _res(en, arm, e, e, tot)
+            if arm == "nuclear":
+                r["counters"] = bad
+            return r
+
+        out = B.d5a_all(1000, (100.0,), 3.0, 10, runner=run)
+        assert out["status"] == "FAIL"
+        assert any("missing counter" in x for x in out["invalid_reasons"])

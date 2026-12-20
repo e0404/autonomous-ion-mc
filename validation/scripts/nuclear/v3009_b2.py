@@ -1154,7 +1154,8 @@ def h3_combined(d3b: Mapping[str, Mapping[str, Any]], d3a: Mapping[str, Any]) ->
 
 
 def run_triggers(records: Mapping[str, Mapping[str, Any]],
-                 chain: Mapping[str, Any] | None = None) -> dict[str, Any]:  # fmt: skip
+                 chain: Mapping[str, Any] | None = None,
+                 plan_path: Path | None = None) -> dict[str, Any]:  # fmt: skip
     """``d5.json`` (and a ``d5a.json`` PASS) are generated at the D5 code SHA, later than the
     d1-d4/d3a records: they may carry a different ``code_sha`` only if their ``src_ionmc_tree`` is
     reached from the records' SHA through the A-7 chain (clarification 3 (8)); the path is
@@ -1166,6 +1167,16 @@ def run_triggers(records: Mapping[str, Mapping[str, Any]],
         raise SystemExit("refused: d5.json is consumed only with a PASS d5a.json (missing)")
     if "d5a" in later and later["d5a"].get("status") != "PASS":
         raise SystemExit("refused: d5a.json is not PASS (D5a failure is a DEFECT STOP)")
+    if "d5a" in later:
+        why = d5a_frozen_problem(later["d5a"])
+        if why is not None:
+            raise SystemExit(f"refused: d5a.json is not the frozen D5a evidence: {why}")
+    if "d5" in later:
+        h5a, h5 = later["d5a"].get("d5_rule_text_sha256"), later["d5"].get("d5_rule_text_sha256")
+        if not h5a or h5a != h5:
+            raise SystemExit("refused: d5a.json and d5.json differ in d5_rule_text_sha256")
+        if h5 != d5_rule_text_sha256(plan_path):
+            raise SystemExit("refused: d5_rule_text_sha256 differs from the current plan text")
     if "d5" in later and later["d5"].get("status") == "INVALID":
         print(D5_INVALID_REFUSAL, file=sys.stderr)  # A-11 (6): D5 INVALID is a DEFECT STOP
         raise SystemExit(2)
@@ -1868,7 +1879,8 @@ D5_INVALID_REFUSAL = ("DEFECT STOP: D5 INVALID (observable (A) disagreement); an
 D5B_BUDGET_S = 3600.0  # (4) host time: exceeding 1 h cumulative stops further D5b jobs
 D5B_ORDER = [(c, a) for c in ("he", "c", "o") for a in ("tau", "nuclear")]
 D5_RULE_MARKERS = ("(4) **D5 host protocol (F2).**", "(5) **Records and scripts.**",
-                   "**[2026-12-20, A-11 clarification 3")  # fmt: skip
+                   "**[2026-12-20, A-11 clarification 3",
+                   "**[2026-12-20, A-11 clarification 4")  # fmt: skip
 CHAIN_REL = "validation/results/nuclear/v3-009/cap-probe-rebinding.json"
 
 
@@ -1886,14 +1898,15 @@ def _obs() -> Any:
 
 def d5_rule_text(plan_text: str) -> str:
     """The A-11 (4) D5 host protocol (from its header line to the line before item (5)) followed
-    by the A-11 clarification 3 paragraph (its line)."""
+    by the A-11 clarification 3 and clarification 4 paragraphs (their lines)."""
     lines = plan_text.splitlines()
     a = [i for i, ln in enumerate(lines) if ln.startswith(D5_RULE_MARKERS[0])]
     b = [i for i, ln in enumerate(lines) if ln.startswith(D5_RULE_MARKERS[1])]
     c = [i for i, ln in enumerate(lines) if ln.startswith(D5_RULE_MARKERS[2])]
-    if len(a) != 1 or len(b) != 1 or len(c) != 1 or not a[0] < b[0]:
-        raise SystemExit("refused: the D5 rule text (A-11 (4) / clarification 3) is not unique")
-    return "\n".join([*lines[a[0]:b[0]], lines[c[0]]]) + "\n"
+    d = [i for i, ln in enumerate(lines) if ln.startswith(D5_RULE_MARKERS[3])]
+    if len(a) != 1 or len(b) != 1 or len(c) != 1 or len(d) != 1 or not a[0] < b[0]:
+        raise SystemExit("refused: the D5 rule text (A-11 (4) / clarifications 3, 4) is not unique")
+    return "\n".join([*lines[a[0]:b[0]], lines[c[0]], lines[d[0]]]) + "\n"
 
 
 def d5_rule_text_sha256(plan_path: Path | None = None) -> str:
@@ -1933,6 +1946,19 @@ def _d5_meta(part: Any) -> dict[str, Any]:
     return dict(d)
 
 
+def d5a_counters(counters: Mapping[str, Any] | None) -> dict[str, int]:
+    """The explicit integer counters ``D5A_COUNTERS`` of the run's counter block
+    (``Result.counters.as_dict()``; ``cons5`` / ``counts`` of the accounting does not carry them);
+    a missing block or key is REFUSED, never read as 0."""
+    out: dict[str, int] = {}
+    for name in D5A_COUNTERS:
+        v = counters.get(name) if isinstance(counters, Mapping) else None
+        if isinstance(v, bool) or not isinstance(v, (int, np.integer)):
+            raise SystemExit(f"refused: missing counter {name} in the run's counter block")
+        out[name] = int(v)
+    return out
+
+
 def d5a_run(energy_mev: float, n: int, seed_value: int, arm: str, n_batches: int = 10
             ) -> dict[str, Any]:  # fmt: skip
     """One D5a arm: a 12C ion run (python, float64, water box 100 x 100 x 600 mm, 2 mm "flu" pitch,
@@ -1968,6 +1994,17 @@ def d5a_run(energy_mev: float, n: int, seed_value: int, arm: str, n_batches: int
     calls: list[tuple[int, int]] = []  # (history, generation) of the forced events
     born_z: list[float] = []
     real_event = ref._Reference._event
+    real_step = ref._Reference._sp_step
+    steps_chk = [0, 0]  # [fragment-proton steps with pre-step E > 250 MeV, those that changed tau]
+
+    def sp_step(self: Any, batch: int, m: int, rho: float, s_act: float, e_pre: float,
+                *a: Any, **k: Any) -> Any:  # fmt: skip
+        tau0 = self._sp_tau
+        res = real_step(self, batch, m, rho, s_act, e_pre, *a, **k)
+        if e_pre > D5_GUARD_MEV:
+            steps_chk[0] += 1
+            steps_chk[1] += int(self._sp_tau != tau0)
+        return res
     ev_t1: list[tuple[int, float]] = []  # (generation, pre-event energy) of every 0041 event
 
     def event(self: Any, h: int, batch: int, gid: int, nc: int, rows: Any, u_target: float,
@@ -2006,7 +2043,8 @@ def d5a_run(energy_mev: float, n: int, seed_value: int, arm: str, n_batches: int
     with um.patch.object(ref._Reference, "_nuc_u", nuc_u), \
             um.patch.object(IE, "sample_ion_event", sample), \
             um.patch.object(ref, "ion_event_outcome", outcome), \
-            um.patch.object(ref._Reference, "_event", event):  # fmt: skip
+            um.patch.object(ref._Reference, "_event", event), \
+            um.patch.object(ref._Reference, "_sp_step", sp_step):  # fmt: skip
         t0 = time.perf_counter()
         part = run_range(eff, 0, n)
         wall = time.perf_counter() - t0
@@ -2029,10 +2067,11 @@ def d5a_run(energy_mev: float, n: int, seed_value: int, arm: str, n_batches: int
     tab = eff.ion_nuclear.tables[0]  # the run's own PROTON transport tables (water = material 0)
     z250 = (float(tab.range_g_cm2(0, float(energy_mev))) - float(tab.range_g_cm2(0, D5_GUARD_MEV))
             ) / float(tab.nominal_density_g_cm3[0]) * 10.0  # fmt: skip
-    cnt = ((D._accounting(res) or {}).get("cons5") or {}).get("counts") or {}
+    counters = d5a_counters(res.counters.as_dict())
     return {
         "energy_mev": float(energy_mev), "arm": arm,
-        "counters": {k: int(cnt.get(k, 0)) for k in D5A_COUNTERS},
+        "counters": counters,
+        "steps_above_250_checked": steps_chk[0], "tau_increments_above_250": steps_chk[1],
         "event_energies_checked": len(ev_t1),
         "event_energy_max_mev": max((t for _, t in ev_t1), default=None),
         "event_generations": sorted({g for g, _ in ev_t1}),
@@ -2098,12 +2137,21 @@ def _d5a_guard(tau_res: Mapping[str, Any], nuc_res: Mapping[str, Any]) -> dict[s
     g["events_checked"] = int(nuc_res.get("event_energies_checked", -1))
     g["event_energy_max_mev"] = ev_max
     g["events_equal_sp_interactions"] = g["events_checked"] == int(nuc_res["sp_interactions"])
+    for arm, r in (("tau", tau_res), ("nuclear", nuc_res)):  # whole-trajectory tau guard
+        g[f"steps_above_250_checked_{arm}"] = int(r.get("steps_above_250_checked", -1))
+        g[f"tau_increments_above_250_{arm}"] = int(r.get("tau_increments_above_250", -1))
+    g["steps_above_250_checked"] = (g["steps_above_250_checked_tau"]
+                                    + g["steps_above_250_checked_nuclear"])  # fmt: skip
+    g["tau_increments_above_250"] = (g["tau_increments_above_250_tau"]
+                                     + g["tau_increments_above_250_nuclear"])  # fmt: skip
     g["pass"] = bool(
         g["planes_checked"] > 0 and g["crossings_checked"] > 0
         and g["tau_arm_tau_sum_max"] == 0.0 and g["nuclear_arm_tau_sum_max"] == 0.0
         and g["tau_arm_exptau_equals_total"] and g["nuclear_arm_unint_equals_total"]
         and all(0.9 <= v <= 1.1 for v in g["track_ratio_to_z250"].values())
         and g["events_equal_sp_interactions"]
+        and g["steps_above_250_checked_tau"] > 0 and g["steps_above_250_checked_nuclear"] > 0
+        and g["tau_increments_above_250_tau"] == 0 and g["tau_increments_above_250_nuclear"] == 0
         and (ev_max is None or float(ev_max) <= D5_GUARD_MEV + 1.0e-9)
     )  # fmt: skip
     return g
@@ -2170,9 +2218,13 @@ def d5a_all(n: int = D5A_N, energies: Sequence[float] = D5A_ENERGIES, k: float =
         for a, r in p["arms"].items():
             if r.get("valid") is not True:
                 bad.append(f"{p['energy_mev']:g} MeV {a}: transport result invalid")
+            cnt = r.get("counters")
             for c in D5A_COUNTERS:
-                if int((r.get("counters") or {}).get(c, 0)) != 0:
-                    bad.append(f"{p['energy_mev']:g} MeV {a}: counter {c} = {r['counters'][c]}")
+                v = cnt.get(c) if isinstance(cnt, Mapping) else None
+                if isinstance(v, bool) or not isinstance(v, int):
+                    bad.append(f"{p['energy_mev']:g} MeV {a}: missing counter {c}")
+                elif v != 0:
+                    bad.append(f"{p['energy_mev']:g} MeV {a}: counter {c} = {v}")
     ok = all(p["check"]["pass"] for p in per) and not bad
     return {"energies": per, "status": "PASS" if ok else "FAIL", "invalid_reasons": bad}
 
@@ -2183,8 +2235,11 @@ def cmd_d5a(out: Path, ledger_dir: Path, n: int, energies: Sequence[float], k: f
     collision_guard(seeds)
     ledger = ledger_require(ledger_dir, seeds)
     body = d5a_all(n, energies, k)
+    full = n == D5A_N and tuple(energies) == D5A_ENERGIES and k == D5A_K
+    consume = bool(full and body["status"] == "PASS" and (ledger_dir / LEDGER_NAME).is_file())
     rec = common("d5a", TABLE_ID, [], seeds) | {
         "section": "d5a", "d5_rule_text_sha256": d5_rule_text_sha256(), "k": k, "n": n,
+        "n_batches": 10, "evidence": full, "ledger_consumed": consume,
         "energies_mev": [float(e) for e in energies], "table_id_loaded": body["energies"][0][
             "arms"]["tau"]["table_id"], "d5_proton_table_id": _d5_proton_table_id(),
         "carrier": {"ion": "C", "e_per_u": D5A_E_PER_U, "box_mm": [100, 100, D5A_DEPTH_MM],
@@ -2199,13 +2254,46 @@ def cmd_d5a(out: Path, ledger_dir: Path, n: int, energies: Sequence[float], k: f
         "invalid_reasons": body["invalid_reasons"],
         "status": body["status"]} | {"d5a": body["energies"]}  # fmt: skip
     write_json(out, rec)
-    if (ledger_dir / LEDGER_NAME).is_file() and body["status"] == "PASS" and n == D5A_N \
-            and tuple(energies) == D5A_ENERGIES:  # fmt: skip
+    if consume:
         ledger_consume(ledger_dir, ledger, seeds, out.name)
     if body["status"] != "PASS":
         print("D5a FAIL: DEFECT STOP (implementation finding; never re-graded)", file=sys.stderr)
         return 3
     return 0
+
+
+def d5a_frozen_problem(rec: Mapping[str, Any]) -> str | None:
+    """None if the d5a record is the full frozen evidence configuration (n = 20 000 per energy and
+    arm, B = 10, energies 100/200/300, k = 3, seeds 30092500-502 mapped to the energies, both
+    arms present and valid, ledger consumed, PASS), else the reason."""
+    if rec.get("status") != "PASS":
+        return "status is not PASS"
+    if rec.get("evidence") is not True or rec.get("ledger_consumed") is not True:
+        return "not an evidence record (smoke / subset run: evidence or ledger_consumed false)"
+    if rec.get("n") != D5A_N or rec.get("n_batches") != 10:
+        return "n / n_batches differ from the frozen 20000 / 10"
+    if rec.get("k") != D5A_K:
+        return f"k differs from the frozen {D5A_K}"
+    if [float(e) for e in rec.get("energies_mev", [])] != [float(e) for e in D5A_ENERGIES]:
+        return "energies differ from the frozen 100, 200, 300 MeV"
+    if list(rec.get("seeds", [])) != [seed(5, j) for j in range(len(D5A_ENERGIES))]:
+        return "seeds differ from the frozen 30092500, 30092501, 30092502"
+    per = rec.get("d5a")
+    if not isinstance(per, list) or len(per) != len(D5A_ENERGIES):
+        return "per-energy results missing"
+    for j, (e, p) in enumerate(zip(D5A_ENERGIES, per, strict=True)):
+        if float(p.get("energy_mev", -1)) != e or p.get("seed") != seed(5, j):
+            return f"energy / seed mapping differs at {e:g} MeV"
+        arms = p.get("arms") or {}
+        for a in ("tau", "nuclear"):
+            r = arms.get(a)
+            if r is None:
+                return f"arm {a} missing at {e:g} MeV"
+            if r.get("valid") is not True or r.get("n") != D5A_N or r.get("n_batches") != 10:
+                return f"arm {a} at {e:g} MeV is invalid or not 20000 / 10"
+        if not (p.get("check") or {}).get("pass"):
+            return f"check at {e:g} MeV is not PASS"
+    return None
 
 
 def _d5_proton_table_id() -> str:
@@ -2545,7 +2633,7 @@ def cmd_run(cmd: str, out: Path, data_dir: Path, table_id: str = TABLE_ID,
                 recs[name] = json.loads(p.read_text(encoding="utf-8"))
         chain_p = ROOT / CHAIN_REL
         chain = json.loads(chain_p.read_text(encoding="utf-8")) if chain_p.is_file() else None
-        body = run_triggers(recs, chain)
+        body = run_triggers(recs, chain)  # plan = the committed plan of this tree
         acqs = [a for r in recs.values() for a in r.get("data_acquisitions", [])]
         uniq = {json.dumps(a, sort_keys=True): a for a in acqs}
         write_json(out / "triggers.json", common(cmd, table_id, list(uniq.values()), []) | body)
