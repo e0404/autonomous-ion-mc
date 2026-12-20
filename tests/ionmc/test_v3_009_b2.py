@@ -2357,10 +2357,20 @@ def _e2e(env: _D5bEnv, tmp_path: Path, mp: pytest.MonkeyPatch, spec: Any,
         collect_over = {"sha": csha, "sha_after": csha, **(collect_over or {})}
     mp.setenv(B.D5B_INVENTORY_ENV, str(inv_path))
     gen = tmp_path / "validation/generated" / cid / "v3009/evidence"
+    # the runner's host job sees a fresh EMPTY generated directory: hide the originals meanwhile
+    hidden = tmp_path / "generated-hidden"
+    genroot = tmp_path / "validation/generated"
+    if genroot.is_dir():
+        genroot.rename(hidden)
     try:
         B.cmd_d5b_collect(rids, gen / "d5.json", [], wit)
     finally:
         mp.delenv(B.D5B_INVENTORY_ENV)  # seal / triggers run in the sandbox
+        if hidden.is_dir():  # restore the published directories (the collect output is kept)
+            import shutil
+
+            shutil.copytree(hidden, genroot, dirs_exist_ok=True)
+            shutil.rmtree(hidden)
     if between is not None:
         between(gen)
     env.collect_record(cid, rids, wit, inv_path, over=collect_over, blk_over=blk_over)
@@ -2490,6 +2500,26 @@ def test_d5b_host_job_reads_the_input_snapshot_not_the_generated_dir(
     d5b_env.snapshot_copy()
     monkeypatch.setenv(B.D5B_INVENTORY_ENV, "x")
     assert B._d5b_published(_rid(0))[0] is not None  # the copy is verified like the original
+    # copy present, runner-like empty generated dir: the attempts verify from the copy alone
+    import shutil
+
+    shutil.rmtree(tmp_path / "validation/generated")
+    (tmp_path / "validation/generated").mkdir()
+    assert B.d5b_attempts_from_records([_rid(0)])[0]["input_sha256"]
+    # a job file deleted inside the copy is refused (manifest / missing job file)
+    snap = tmp_path / B.D5B_INPUT_SNAPSHOT_REL / "validation/generated" / _rid(0)
+    jf = next(f for f in snap.rglob("*") if f.is_file())
+    keep = jf.read_bytes()
+    jf.unlink()
+    with pytest.raises(
+        SystemExit, match=r"RUN-\S+ (are missing|is not verified)|job file|manifest"
+    ):
+        B.d5b_attempts_from_records([_rid(0)])
+    jf.write_bytes(keep)
+    # no copy and an empty generated dir: nothing to read
+    shutil.rmtree(tmp_path / B.D5B_INPUT_SNAPSHOT_REL)
+    with pytest.raises(SystemExit, match=r"published outputs of RUN-\S+ are missing"):
+        B.d5b_attempts_from_records([_rid(0)])
     monkeypatch.delenv(B.D5B_INVENTORY_ENV)
     assert B._d5b_published(_rid(0)) == B._d5b_published(_rid(0))
 

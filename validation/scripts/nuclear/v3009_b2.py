@@ -2914,7 +2914,8 @@ def _d5b_derive(run_ids: Sequence[str], sha: str | None = None
         elif clean and rec.get("timed_out") is False:
             outcome = "completed"
             rel = d5b_out_rel(*key)
-            jp = d5b_generated_dir() / rid / rel.removeprefix("validation/generated/")
+            jp = d5b_published_root() / "validation" / "generated" / rid / rel.removeprefix(
+                "validation/generated/")  # fmt: skip
             if not jp.is_file():
                 raise SystemExit(f"refused: the published job file of {rid} is missing")
             in_sha = sha256_bytes(jp.read_bytes())
