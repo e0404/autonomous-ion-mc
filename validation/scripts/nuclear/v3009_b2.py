@@ -1175,6 +1175,7 @@ def run_triggers(records: Mapping[str, Mapping[str, Any]],
         if why is not None:
             raise SystemExit(f"refused: d5a.json is not the frozen D5a evidence: {why}")
     ledger_bind: dict[str, Any] = {}
+    closure_bind: dict[str, Any] = {}
     if "d5" in later:
         if out is None or out.resolve() != canonical_b2_dir():
             raise SystemExit("refused: d5.json is consumed only from the canonical B2 record "
@@ -1216,7 +1217,7 @@ def run_triggers(records: Mapping[str, Mapping[str, Any]],
                 or abs(plan["cumulative_wall_s"] - float(cum_rec)) > 1.0e-6:  # fmt: skip
             raise SystemExit("refused: d5.json cumulative_wall_s differs from its attempts")
         for fld in ("budget_cutoff_index", "timed_out", "cases_present", "cases_missing"):
-            if d5.get(fld) != plan[fld]:
+            if jcanon(d5.get(fld)) != jcanon(plan[fld]):
                 raise SystemExit(f"refused: d5.json {fld} differs from the reconstruction from "
                                  "its attempts")  # fmt: skip
         if d5.get("status") != "INVALID":
@@ -1227,7 +1228,8 @@ def run_triggers(records: Mapping[str, Mapping[str, Any]],
                         want is not None and o.get("reason") != want):  # fmt: skip
                     raise SystemExit(f"refused: d5.json H5 outcome of {nm} differs from the "
                                      "reconstruction from its attempts")  # fmt: skip
-        d5b_check_campaign(d5)  # signed records, chain, witness, identity, rebuilt result
+        closure_bind = {"d5_archive_closure": d5b_check_campaign(d5)}  # records, chain, witness,
+        # identity, rebuilt result, and the current archive closure
         for key, (c, name, _en) in D5B_ROWS.items():
             sd = seed(5, 10 * c)
             e = entries.get(sd)
@@ -1311,6 +1313,7 @@ def run_triggers(records: Mapping[str, Mapping[str, Any]],
             "hypothesis_status": status, "summary": summary,
             "d3a": {k: records["d3a"]["d3a"][k] for k in ("result", "affected_projectiles")},
             "H3_detail": per["H3"], "d5_chain": chain_used, "H5_detail": per.get("H5"), **ledger_bind,
+            **closure_bind,
             "records": {k: {"rule_text_sha256": v.get("rule_text_sha256")}
                         for k, v in records.items()}}  # fmt: skip
 
@@ -2745,7 +2748,7 @@ def d5b_verify_attempts(attempts: Sequence[Mapping[str, Any]]
         raise SystemExit("refused: d5.json attempts are malformed")
     derived, jobs = _d5b_derive([str(t.get("host_run_id")) for t in attempts],
                                 sha=str(attempts[0].get("sha")))  # fmt: skip
-    if derived != [dict(t) for t in attempts]:
+    if jcanon(derived) != jcanon([dict(t) for t in attempts]):
         raise SystemExit("refused: d5.json attempts differ from the verified host-run records")
     return derived, jobs
 
@@ -2755,9 +2758,10 @@ def src_tree_of(sha: str) -> str:
     return _git("rev-parse", f"{sha}:src/ionmc").strip()
 
 
-def _jnorm(x: Any) -> Any:
-    return json.loads(json.dumps(x, default=lambda o: o.tolist() if hasattr(o, "tolist")
-                                 else str(o)))  # fmt: skip
+def jcanon(obj: Any) -> Any:
+    """The canonical form of a value as ``write_json`` stores it (NaN / inf -> null, numpy values
+    converted, keys as strings): compare stored records with recomputed values through this."""
+    return json.loads(dumps(obj))
 
 
 D5_RECON_KEYS = ("status", "invalid_ions", "invalid_reason", "outcomes", "per_ion",
@@ -2766,7 +2770,62 @@ D5_RECON_KEYS = ("status", "invalid_ions", "invalid_reason", "outcomes", "per_io
                  "host_jobs")  # fmt: skip
 
 
-def d5b_check_campaign(d5: Mapping[str, Any]) -> None:
+def d5b_archive_closure(attempts: Sequence[Mapping[str, Any]], witness: Mapping[str, Any]
+                        ) -> dict[str, Any]:  # fmt: skip
+    """Finality: the materialized host archive (proved complete by the newest record's signed
+    inventory) holds no D5b command outside the collected attempts and the witness."""
+    trust = D.pinned_trust()
+    _attest, hrr, _r2 = D._host_modules()
+    recdir = d5b_host_records_dir()
+    recs: dict[str, dict[str, Any]] = {}
+    raws: dict[str, bytes] = {}
+    for f in sorted(recdir.glob("RUN-*.json")):
+        rid = f.stem
+        _rid_stamp(rid)  # malformed names are refused
+        raw = f.read_bytes()
+        try:
+            rec = json.loads(raw)
+        except ValueError:
+            raise SystemExit(f"refused: the materialized record {f.name} is unreadable") from None
+        if not isinstance(rec, dict) or rec.get("run_id") != rid:
+            raise SystemExit(f"refused: the materialized record {f.name} has another run_id")
+        recs[rid], raws[rid] = rec, raw
+    if not recs:
+        raise SystemExit("refused: no materialized host-run records")
+    order = sorted(recs, key=_rid_stamp)
+    if len(order) > 1 and _rid_stamp(order[-1]) == _rid_stamp(order[-2]):
+        raise SystemExit(f"refused: the newest host runs {order[-2]}, {order[-1]} tie")
+    newest = order[-1]
+    n_rec = recs[newest]
+    digest, _files = _d5b_published(newest)
+    status, why = hrr.verify_run_record(n_rec, "V3-009", n_rec.get("sha"), newest, trust,
+                                        expected_output_manifest_sha256=digest)  # fmt: skip
+    if status != "verified":
+        raise SystemExit(f"refused: newest host-run record {newest} is {status}: {why}")
+    entries: dict[str, str | None] = {r: sha256_bytes(raws[r]) for r in recs if r != newest}
+    for r, d in _inv_entries(n_rec, newest).items():
+        if d is None and r not in entries:
+            entries[r] = None  # an incomplete run listed by the newest record
+    ok, why = hrr.check_archive_inventory(n_rec, entries)
+    if not ok:
+        raise SystemExit(f"refused: the materialized archive does not match the signed inventory "
+                         f"of {newest}: {why}")  # fmt: skip
+    ids = {str(t["host_run_id"]) for t in attempts}
+    wid = str(witness.get("host_run_id"))
+    for rid, rec in recs.items():
+        argv = rec.get("argv")
+        head = argv[:3] if isinstance(argv, list) else []
+        if (head == [D.HOST_PYTHON, SELF_REL, "d5b-run"] and rid not in ids) or (
+                head == [D.HOST_PYTHON, SELF_REL, "d5b-witness"] and rid != wid):  # fmt: skip
+            raise SystemExit(f"refused: D5b run outside the collected campaign: {rid}")
+    if not (ids | {wid}) <= set(recs):
+        raise SystemExit("refused: an attempt or the witness has no materialized record")
+    allv = {r: sha256_bytes(raws[r]) for r in recs}
+    return {"newest_run_id": newest, "total_runs": len(recs),
+            "digest": hrr.archive_digest(allv), "checked_at_collect": True}  # fmt: skip
+
+
+def d5b_check_campaign(d5: Mapping[str, Any]) -> dict[str, Any]:
     """``triggers``: re-verify the signed records, the order chain and the witness, bind the
     record identity to the campaign SHA, and rebuild the complete D5 result from the verified
     published jobs; any difference with ``d5`` is refused."""
@@ -2776,7 +2835,7 @@ def d5b_check_campaign(d5: Mapping[str, Any]) -> None:
     w = d5.get("witness")
     if not isinstance(w, Mapping) or not w.get("host_run_id"):
         raise SystemExit("refused: d5.json carries no completeness witness")
-    if d5b_check_witness(str(w["host_run_id"]), attempts, sha) != dict(w):
+    if jcanon(d5b_check_witness(str(w["host_run_id"]), attempts, sha)) != jcanon(dict(w)):
         raise SystemExit("refused: d5.json witness differs from the verified witness run")
     if any(t["sha"] != d5.get("code_sha") for t in attempts):
         raise SystemExit("refused: d5.json code_sha differs from the signed attempt SHA")
@@ -2789,11 +2848,15 @@ def d5b_check_campaign(d5: Mapping[str, Any]) -> None:
         a, b = want.get(k), d5.get(k)
         if k == "host_jobs":
             a, b = strip(a), strip(b or [])
-        if _jnorm(a) != _jnorm(b):
+        if jcanon(a) != jcanon(b):
             diff.append(k)
     if diff:
         raise SystemExit("refused: d5.json differs from the result reconstructed from the "
                          "verified host jobs: " + ", ".join(diff))
+    stored = d5.get("archive_closure")
+    if not isinstance(stored, Mapping) or stored.get("checked_at_collect") is not True:
+        raise SystemExit("refused: d5.json carries no archive_closure from the collection")
+    return d5b_archive_closure(attempts, w)  # the CURRENT archive must still be closed
 
 
 def d5b_seed(case: str) -> int:
@@ -3103,6 +3166,7 @@ def cmd_d5b_collect(run_ids: Sequence[str], out: Path, log_dirs: Sequence[str],
     attempts, jobs = _d5b_derive(run_ids)
     sha = str(attempts[0]["sha"])
     witness = d5b_check_witness(witness_run_id, attempts, sha)
+    closure = d5b_archive_closure(attempts, witness)
     body = run_d5(jobs, attempts, log_dirs)
     tree = src_tree_of(sha)
     if body["src_ionmc_tree_jobs"] and body["src_ionmc_tree_jobs"] != tree:
@@ -3122,7 +3186,7 @@ def cmd_d5b_collect(run_ids: Sequence[str], out: Path, log_dirs: Sequence[str],
             "input_sha256": {f"d5b-{t['case']}-{t['arm']}.json": t["input_sha256"]
                              for t in attempts if t["input_sha256"]}}  # fmt: skip
     rec["code_sha"], rec["src_ionmc_tree"] = sha, tree  # the common signed attempt SHA
-    rec["witness"] = witness
+    rec["witness"], rec["archive_closure"] = witness, closure
     write_json(out, rec | body)
     if body["status"] != "OK":
         print(f"D5 INVALID: {body['invalid_reason']} (H5 NOT_EVALUABLE; an implementation "

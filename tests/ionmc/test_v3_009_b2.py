@@ -1966,6 +1966,19 @@ class _D5bEnv:
         """An unsigned archived record of another run (listed by the witness)."""
         self.unrelated[rid] = self._write_plain(rid, argv)
 
+    def later(self, argv: list[str], hour: int = 22, *, stamp: str = "20261220",
+              suffix: int | None = None, incomplete: list[str] | None = None) -> str:  # fmt: skip
+        """A signed V3-009 run launched after everything now in the archive (its inventory lists
+        every materialized record)."""
+        rid = _rid(hour, stamp)
+        if suffix is not None:
+            rid = f"RUN-{stamp}T{hour:02d}0000Z-{suffix:08x}"
+        inv: dict[str, str | None] = {**self.unrelated, **self.shas}
+        inv |= dict.fromkeys(incomplete or [])
+        self._record(rid, argv, inv, outcome="completed", dur=2.0, hour=hour, digest=None,
+                     sign=True, signer=None, over=None)  # fmt: skip
+        return rid
+
     def witness(self, rids: list[str], *, hour: int = 20, sign: bool = True, signer: Any = None,
                 over: dict[str, Any] | None = None, drop: list[str] | None = None,
                 incomplete: list[str] | None = None,
@@ -2119,6 +2132,7 @@ def test_d5b_witness_refusals(d5b_env: _D5bEnv) -> None:
 
 
 def _e2e(env: _D5bEnv, tmp_path: Path, mp: pytest.MonkeyPatch, spec: Any,
+         after_witness: Any = None,
          **build_kw: Any) -> tuple[dict[str, Any], dict[str, Any], Path]:  # fmt: skip
     """``cmd_d5b_collect`` on the signed records of ``spec`` (+ witness) into the canonical dir,
     then the ``triggers`` inputs (the d5.json written + the d1-d4 / d5a fixtures)."""
@@ -2133,6 +2147,8 @@ def _e2e(env: _D5bEnv, tmp_path: Path, mp: pytest.MonkeyPatch, spec: Any,
     mp.setattr(B, "scripts_tree_sha256", lambda: "s")
     rids = env.build(spec, **build_kw)
     wit = env.witness(rids)
+    if after_witness is not None:
+        after_witness(env)
     out = tmp_path / "d5.json"
     B.cmd_d5b_collect(rids, out, [], wit)
     part = json.loads(out.read_text(encoding="utf-8"))
@@ -2145,7 +2161,7 @@ def _e2e(env: _D5bEnv, tmp_path: Path, mp: pytest.MonkeyPatch, spec: Any,
             "cases_missing", "attempts", "cumulative_wall_s", "budget_cutoff_index",
             "timed_out", "status", "per_ion", "invalid_ions", "complete", "seeds",
             "code_sha_jobs", "src_ionmc_tree_jobs", "host_jobs", "witness", "code_sha",
-            "src_ionmc_tree")  # fmt: skip
+            "src_ionmc_tree", "archive_closure")  # fmt: skip
     keys += ("invalid_reason",) if "invalid_reason" in part else ()
     recs = _trigger_recs("688fb804" + "b" * 32, "T3")
     recs["d5"] = dict(recs["d5"], **{k: part[k] for k in keys})
@@ -2180,6 +2196,102 @@ def test_d5b_collect_to_triggers_scenarios(
     # F3: identity
     refused(with_d5(code_sha="ee" * 20), "code_sha differs|chain")
     refused(with_d5(src_ionmc_tree="T9"), "src_ionmc_tree|A-7 chain")
+
+
+RETRY_ARGV = B.expected_argv_d5b("c", "nuclear", B.d5b_out_rel("c", "nuclear"))
+
+
+def test_d5b_archive_closure_at_collect_and_trigger(
+    d5b_env: _D5bEnv, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = d5b_env
+    # a retry launched after the witness: the collection is refused
+    with pytest.raises(SystemExit, match="outside the collected campaign"):
+        _e2e(env, tmp_path, monkeypatch, SC_FULL[:2],
+             after_witness=lambda e: e.later(RETRY_ARGV))  # fmt: skip
+
+
+def test_d5b_archive_closure_passes_and_binds(
+    d5b_env: _D5bEnv, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = d5b_env
+    recs, part, led_dir = _e2e(env, tmp_path, monkeypatch, SC_BUDGET)
+    cl = part["archive_closure"]
+    assert cl["checked_at_collect"] is True and cl["newest_run_id"] == _rid(20)
+    assert cl["total_runs"] == 2 + 3 + 1
+    res = B.run_triggers(recs, CHAIN, out=led_dir)
+    assert res["d5_archive_closure"]["newest_run_id"] == _rid(20)
+    # a later unrelated V3-009 run becomes the newest record: still closed
+    late = env.later(["python", "unrelated.py"])
+    res = B.run_triggers(recs, CHAIN, out=led_dir)
+    assert res["d5_archive_closure"]["newest_run_id"] == late
+    assert res["d5_archive_closure"]["total_runs"] == 2 + 3 + 2
+    # a D5b retry launched after the collection: triggers refuse
+    env.later(RETRY_ARGV, hour=23)
+    with pytest.raises(SystemExit, match="outside the collected campaign"):
+        B.run_triggers(recs, CHAIN, out=led_dir)
+
+
+def test_d5b_archive_closure_refusals(d5b_env: _D5bEnv) -> None:
+    env = d5b_env
+    rids = env.build(SC_FULL[:3])
+    att = B.d5b_attempts_from_records(rids)
+    w = B.d5b_check_witness(env.witness(rids), att, SHA)
+    assert B.d5b_archive_closure(att, w)["newest_run_id"] == _rid(20)
+    extra = env.hr / f"{_rid(3, '20261218')}.json"  # a materialized file missing from N's inventory
+    extra.write_text(json.dumps({"run_id": _rid(3, "20261218"), "argv": ["python", "z"]}))
+    with pytest.raises(SystemExit, match="does not match the signed inventory"):
+        B.d5b_archive_closure(att, w)
+    extra.unlink()
+    gone = env.hr / f"{_rid(1, '20261219')}.json"  # a record of N's inventory missing from the dir
+    keep = gone.read_bytes()
+    gone.unlink()
+    with pytest.raises(SystemExit, match="does not match the signed inventory"):
+        B.d5b_archive_closure(att, w)
+    gone.write_bytes(keep)
+    bad = env.hr / "RUN-bad.json"  # a malformed file name
+    bad.write_text("{}")
+    with pytest.raises(SystemExit, match="not a host-runner run id"):
+        B.d5b_archive_closure(att, w)
+    bad.unlink()
+    tie = env.hr / f"{_rid(20)[:-8]}abcdef01.json"  # a tie with the newest run id timestamp
+    tie.write_text(json.dumps({"run_id": tie.stem}))
+    with pytest.raises(SystemExit, match="tie"):
+        B.d5b_archive_closure(att, w)
+    tie.unlink()
+    wrong = env.hr / f"{_rid(4, '20261218')}.json"  # a file whose run_id differs from its name
+    wrong.write_text(json.dumps({"run_id": "other"}))
+    with pytest.raises(SystemExit, match="another run_id"):
+        B.d5b_archive_closure(att, w)
+    wrong.unlink()
+    ghost = _rid(9, "20261218")  # N lists an incomplete run: it must have no materialized record
+    inc = env.later(["python", "u.py"], hour=21, incomplete=[ghost])
+    assert B.d5b_archive_closure(att, w)["newest_run_id"] == inc
+    (env.hr / f"{ghost}.json").write_text(json.dumps({"run_id": ghost, "argv": ["python"]}))
+    with pytest.raises(SystemExit, match="does not match the signed inventory"):
+        B.d5b_archive_closure(att, w)
+
+
+def test_d5b_nan_round_trip(
+    d5b_env: _D5bEnv, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert B.jcanon({"a": float("nan"), "b": [float("inf"), np.float64(1.5)]}) == {
+        "a": None, "b": [None, 1.5]}  # fmt: skip
+    real = B.run_d5
+
+    def with_nan(jobs: Any, att: Any, logs: Any = ()) -> dict[str, Any]:
+        body = real(jobs, att, logs)
+        body["per_ion"]["He"]["planes"][0]["B_fz1_ratio_se"] = float("nan")  # a sparse plane
+        return body
+
+    monkeypatch.setattr(B, "run_d5", with_nan)
+    recs, part, led_dir = _e2e(d5b_env, tmp_path, monkeypatch, SC_FULL)
+    assert part["per_ion"]["He"]["planes"][0]["B_fz1_ratio_se"] is None  # stored as null
+    assert B.run_triggers(recs, CHAIN, out=led_dir)["hypothesis_status"]["H5"]
+    per = json.loads(json.dumps(recs["d5"]["per_ion"]))
+    per["He"]["planes"][0]["B_fz1_ratio_on_over_off"] += 0.5  # a genuine change still refuses
+    with pytest.raises(SystemExit, match="reconstructed from the verified host jobs: .*per_ion"):
+        B.run_triggers(dict(recs, d5=dict(recs["d5"], per_ion=per)), CHAIN, out=led_dir)
 
 
 def test_d5b_invalid_result_cannot_be_edited_to_ok(
