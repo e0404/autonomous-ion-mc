@@ -1396,8 +1396,23 @@ def test_d5_argv_and_seeds() -> None:
     assert (a.case, a.arm) == ("o", "nuclear")
     assert {"d5a.json", "d5.json"} <= set(B.RECORD_NAMES)
     c = B.build_parser().parse_args(
-        ["d5b-collect", "--out", "o", "--host-run-ids", "R1,R2", "--witness-run-id", "W"]
+        [
+            "d5b-collect",
+            "--out",
+            "o",
+            "--host-run-ids",
+            "R1,R2",
+            "--witness-run-id",
+            "W",
+            "--archive-listing",
+            "L.json",
+        ]
     )
+    assert c.archive_listing == Path("L.json") and "d5-archive-listing.json" in B.RECORD_NAMES
+    with pytest.raises(SystemExit):  # the archive listing is required
+        B.build_parser().parse_args(
+            ["d5b-collect", "--out", "o", "--host-run-ids", "R1", "--witness-run-id", "W"]
+        )
     assert c.host_run_ids == "R1,R2" and not hasattr(c, "attempts") and not hasattr(c, "inputs")
     with pytest.raises(SystemExit):  # the host run ids are required
         B.build_parser().parse_args(["d5b-collect", "--out", "o"])
@@ -2134,8 +2149,19 @@ def test_d5b_witness_refusals(d5b_env: _D5bEnv) -> None:
         check(w)
 
 
+def listing_of(env: _D5bEnv, captured_at: str | None = None) -> dict[str, Any]:
+    """The host-runner API listing of every materialized V3-009 run of the fixture archive."""
+    recs = []
+    for f in sorted(env.hr.glob("RUN-*.json")):
+        raw = f.read_bytes()
+        recs.append({"run_id": f.stem, "record_available": True, "sha": SHA, "bytes": len(raw),
+                     "sha256": B.sha256_bytes(raw), "attestation_present": True})  # fmt: skip
+    return {"task_id": "V3-009", "total_runs": len(recs),
+            "captured_at_utc": captured_at or _iso_at(23), "records": recs}  # fmt: skip
+
+
 def _e2e(env: _D5bEnv, tmp_path: Path, mp: pytest.MonkeyPatch, spec: Any,
-         after_witness: Any = None,
+         after_witness: Any = None, listing_mod: Any = None,
          **build_kw: Any) -> tuple[dict[str, Any], dict[str, Any], Path]:  # fmt: skip
     """``cmd_d5b_collect`` on the signed records of ``spec`` (+ witness) into the canonical dir,
     then the ``triggers`` inputs (the d5.json written + the d1-d4 / d5a fixtures)."""
@@ -2153,7 +2179,12 @@ def _e2e(env: _D5bEnv, tmp_path: Path, mp: pytest.MonkeyPatch, spec: Any,
     if after_witness is not None:
         after_witness(env)
     out = tmp_path / "d5.json"
-    B.cmd_d5b_collect(rids, out, [], wit)
+    doc = listing_of(env)
+    if listing_mod is not None:
+        doc = listing_mod(doc)
+    lpath = tmp_path / "listing.json"
+    lpath.write_text(json.dumps(doc))
+    B.cmd_d5b_collect(rids, out, [], wit, lpath)
     part = json.loads(out.read_text(encoding="utf-8"))
     led = json.loads((led_dir / "seed-ledger.json").read_text(encoding="utf-8"))
     for e in led["entries"]:
@@ -2164,7 +2195,7 @@ def _e2e(env: _D5bEnv, tmp_path: Path, mp: pytest.MonkeyPatch, spec: Any,
             "cases_missing", "attempts", "cumulative_wall_s", "budget_cutoff_index",
             "timed_out", "status", "per_ion", "invalid_ions", "complete", "seeds",
             "code_sha_jobs", "src_ionmc_tree_jobs", "host_jobs", "witness", "code_sha",
-            "src_ionmc_tree", "archive_closure")  # fmt: skip
+            "src_ionmc_tree", "archive_closure", "archive_listing")  # fmt: skip
     keys += ("invalid_reason",) if "invalid_reason" in part else ()
     recs = _trigger_recs("688fb804" + "b" * 32, "T3")
     recs["d5"] = dict(recs["d5"], **{k: part[k] for k in keys})
@@ -2312,6 +2343,100 @@ def test_d5b_archive_closure_refusals(d5b_env: _D5bEnv) -> None:
         B.d5b_archive_closure(att, w)
 
 
+def test_d5b_listing_validation(d5b_env: _D5bEnv) -> None:
+    env = d5b_env
+    rids = env.build(SC_FULL[:3])
+    att = B.d5b_attempts_from_records(rids)
+    w = B.d5b_check_witness(env.witness(rids), att, SHA)
+
+    def check(doc: dict[str, Any], collect: bool = True) -> dict[str, Any]:
+        return B.d5b_check_listing(json.dumps(doc).encode(), w, collect)
+
+    good = listing_of(env)
+    res = check(good)
+    assert res["newest_run_id"] == w["host_run_id"] and res["total_runs"] == 2 + 3 + 1
+
+    def mut(fn: Any) -> dict[str, Any]:
+        d = json.loads(json.dumps(good))
+        fn(d)
+        return d
+
+    ghost = {"run_id": _rid(23), "record_available": True, "sha": SHA, "bytes": 3,
+             "sha256": "0" * 64, "attestation_present": True}  # fmt: skip
+
+    def add_ghost(d: dict[str, Any]) -> None:
+        d["records"].append(ghost)
+        d["total_runs"] += 1
+
+    def drop_unrelated(d: dict[str, Any]) -> None:
+        d["records"] = [r for r in d["records"] if r["run_id"] != _rid(1, "20261219")]
+        d["total_runs"] -= 1
+
+    def flag(key: str) -> Any:
+        return lambda d: d["records"][0].__setitem__(key, False)
+
+    cases = {
+        "extra later run, not materialized": (mut(add_ghost), "listed run not materialized"),
+        "a materialized run missing": (mut(drop_unrelated), "not in the listing"),
+        "wrong task": (mut(lambda d: d.update(task_id="V3-008")), "not a V3-009 listing"),
+        "wrong total": (mut(lambda d: d.update(total_runs=99)), "total_runs differs"),
+        "unavailable": (mut(flag("record_available")), "incomplete run"),
+        "no attestation": (mut(flag("attestation_present")), "incomplete run"),
+        "sha mismatch": (mut(lambda d: d["records"][0].update(sha256="1" * 64)), "sha256 / bytes"),
+        "bytes mismatch": (mut(lambda d: d["records"][0].update(bytes=1)), "sha256 / bytes"),
+        "captured before the witness finished": (
+            mut(lambda d: d.update(captured_at_utc=_iso_at(20, 1))), "captured before"),
+        "duplicate": (mut(lambda d: d["records"].append(d["records"][0])), "total_runs differs"),
+        "no timestamp": (mut(lambda d: d.pop("captured_at_utc")), "timestamp"),
+    }  # fmt: skip
+    for name, (doc, rx) in cases.items():
+        with pytest.raises(SystemExit, match=rx):
+            check(doc)
+        assert name
+    late = env.later(["python", "unrelated.py"])  # newest listed is a later unrelated run
+    with pytest.raises(SystemExit, match="newest listed run is not the witness"):
+        check(listing_of(env))
+    # at trigger time a materialized superset is fine; the listing must not name a later newest
+    assert check(good, collect=False)["total_runs"] == 6
+    assert late
+
+
+def test_d5b_listing_at_trigger_time(
+    d5b_env: _D5bEnv, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = d5b_env
+    recs, part, led_dir = _e2e(env, tmp_path, monkeypatch, SC_BUDGET)
+    lp = led_dir / "d5-archive-listing.json"
+    assert part["archive_listing"]["path"].endswith("b2/d5-archive-listing.json")
+    assert part["archive_listing"]["sha256"] == B.sha256_bytes(lp.read_bytes())
+    assert B.run_triggers(recs, CHAIN, out=led_dir)["hypothesis_status"]["H5"]
+    raw = lp.read_bytes()
+
+    def refused(rx: str, d5: dict[str, Any] | None = None) -> None:
+        with pytest.raises(SystemExit, match=rx):
+            B.run_triggers(dict(recs, d5=d5 or recs["d5"]), CHAIN, out=led_dir)
+
+    sl = recs["d5"]["archive_listing"]
+    refused("recorded sha256", dict(recs["d5"], archive_listing=dict(sl, sha256="0" * 64)))
+    refused("listing is missing", {k: v for k, v in recs["d5"].items() if k != "archive_listing"})
+    lp.write_bytes(raw + b" ")  # a tampered listing file
+    refused("recorded sha256")
+    # a listing with a different run set (consistent with the stored hash and its own summary)
+    doc = json.loads(raw)
+    doc["records"] = [r for r in doc["records"] if r["run_id"] != _rid(1, "20261219")]
+    doc["total_runs"] -= 1
+    new = json.dumps(doc).encode()
+    lp.write_bytes(new)
+    sl2 = dict(sl, sha256=B.sha256_bytes(new), total_runs=doc["total_runs"])
+    refused("run set differs", dict(recs["d5"], archive_listing=sl2))
+    lp.write_bytes(raw)
+    refused("summary differs", dict(recs["d5"], archive_listing=dict(sl, newest_run_id="x")))
+    lp.unlink()  # the listing file missing
+    refused("listing is missing")
+    lp.write_bytes(raw)
+    assert B.run_triggers(recs, CHAIN, out=led_dir)["hypothesis_status"]["H5"]
+
+
 def test_d5b_nan_round_trip(
     d5b_env: _D5bEnv, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2439,7 +2564,7 @@ def test_d5b_collect_ledger_rules(
     before = (led_dir / "seed-ledger.json").read_bytes()
     rids, wit = d5b_env.last
     with pytest.raises(SystemExit) as exc:  # a second collect of consumed cases: refused
-        B.cmd_d5b_collect(rids, tmp_path / "x.json", [], wit)
+        B.cmd_d5b_collect(rids, tmp_path / "x.json", [], wit, tmp_path / "listing.json")
     assert exc.value.code == 2 and (led_dir / "seed-ledger.json").read_bytes() == before
     assert not (tmp_path / "x.json").exists()
     B.ledger_refuse_consumed(json.loads(before), [30092530])  # a planned seed passes
@@ -2447,7 +2572,7 @@ def test_d5b_collect_ledger_rules(
     B.write_json(led_dir / "seed-ledger.json", B.ledger_doc())
     monkeypatch.setattr(B, "src_tree_of", lambda sha: "T-other")
     with pytest.raises(SystemExit, match="src_ionmc_tree differs"):
-        B.cmd_d5b_collect(rids, tmp_path / "y.json", [], wit)
+        B.cmd_d5b_collect(rids, tmp_path / "y.json", [], wit, tmp_path / "listing.json")
     led = json.loads((led_dir / "seed-ledger.json").read_text(encoding="utf-8"))
     assert {e["status"] for e in led["entries"] if e["purpose"] == "D5b"} == {"planned"}
 
