@@ -1396,23 +1396,20 @@ def test_d5_argv_and_seeds() -> None:
     assert (a.case, a.arm) == ("o", "nuclear")
     assert {"d5a.json", "d5.json"} <= set(B.RECORD_NAMES)
     c = B.build_parser().parse_args(
-        [
-            "d5b-collect",
-            "--out",
-            "o",
-            "--host-run-ids",
-            "R1,R2",
-            "--witness-run-id",
-            "W",
-            "--archive-listing",
-            "L.json",
-        ]
+        ["d5b-collect", "--out", "o", "--host-run-ids", "R1,R2", "--witness-run-id", "W"]
     )
-    assert c.archive_listing == Path("L.json") and "d5-archive-listing.json" in B.RECORD_NAMES
-    with pytest.raises(SystemExit):  # the archive listing is required
+    assert "d5-archive-listing.json" not in B.RECORD_NAMES
+    assert "d5-collect-run.json" in B.RECORD_NAMES
+    with pytest.raises(SystemExit):  # the unauthenticated listing option is gone
         B.build_parser().parse_args(
-            ["d5b-collect", "--out", "o", "--host-run-ids", "R1", "--witness-run-id", "W"]
-        )
+            ["d5b-collect", "--out", "o", "--host-run-ids", "R1", "--witness-run-id", "W",
+             "--archive-listing", "L.json"])  # fmt: skip
+    sealed = B.build_parser().parse_args(["d5b-seal", "--collect-run-id", "C", "--out", "b2"])
+    assert sealed.collect_run_id == "C" and sealed.out == Path("b2")
+    assert B.expected_argv_d5b_collect(["R1", "R2"], "W") == [
+        "python", "validation/scripts/nuclear/v3009_b2.py", "d5b-collect", "--host-run-ids",
+        "R1,R2", "--witness-run-id", "W", "--out",
+        "validation/generated/v3009/evidence/d5.json"]  # fmt: skip
     assert c.host_run_ids == "R1,R2" and not hasattr(c, "attempts") and not hasattr(c, "inputs")
     with pytest.raises(SystemExit):  # the host run ids are required
         B.build_parser().parse_args(["d5b-collect", "--out", "o"])
@@ -1925,7 +1922,8 @@ class _D5bEnv:
 
     def _record(self, rid: str, argv: list[str], inv: dict[str, str | None], *, outcome: str,
                 dur: float, hour: int, digest: str | None, sign: bool, signer: Any,
-                over: dict[str, Any] | None) -> None:  # fmt: skip
+                over: dict[str, Any] | None,
+                blk_over: dict[str, Any] | None = None) -> None:  # fmt: skip
         rec: dict[str, Any] = {
             "schema_version": 1, "run_id": rid, "task_id": "V3-009", "sha": SHA,
             "sha_after": SHA, "succeeded": outcome != "timed_out",
@@ -1934,7 +1932,7 @@ class _D5bEnv:
             "committed_state_unchanged": True, "output_manifest_sha256": digest,
             "duration_seconds": dur, "started_at": _iso_at(hour),
             "finished_at": _iso_at(hour, dur), "argv": argv,
-            "archive_inventory": self.block(inv),
+            "archive_inventory": self.block(inv) | (blk_over or {}),
         }  # fmt: skip
         rec.update(over or {})
         if sign:
@@ -1976,6 +1974,33 @@ class _D5bEnv:
                 (self.hr / f"{rid}.json").unlink()
             rids.append(rid)
         return rids
+
+    def inventory(self, cid: str, mod: Any = None, *, sign: bool = True,
+                  signer: Any = None) -> Path:  # fmt: skip
+        """The host runner's signed pre-launch inventory file of the collection run ``cid``
+        (every materialized record; ``mod`` edits the entries)."""
+        files = sorted(self.hr.glob("RUN-*.json"))
+        entries: dict[str, str | None] = {f.stem: B.sha256_bytes(f.read_bytes()) for f in files}
+        if mod is not None:
+            mod(entries)
+        doc: dict[str, Any] = {"task_id": "V3-009", "run_id": cid,
+                               "generated_at_utc": _iso_at(21), **self.block(entries)}  # fmt: skip
+        if sign:
+            doc = self.attest.sign_record(doc, signer or self.key, "host-runner")
+        path = self.tmp / "inventory.json"
+        path.write_text(json.dumps(doc))
+        self.inv_entries = entries
+        return path
+
+    def collect_record(self, cid: str, rids: list[str], wid: str, inv_path: Path, *,
+                       over: dict[str, Any] | None = None,
+                       blk_over: dict[str, Any] | None = None) -> None:  # fmt: skip
+        """The signed record of the collection host run (after its outputs were published)."""
+        digest, _ = self.r2.published_manifest(self.tmp, cid)
+        blk = {"file_sha256": B.sha256_bytes(inv_path.read_bytes())} | (blk_over or {})
+        self._record(cid, B.expected_argv_d5b_collect(rids, wid), self.inv_entries,
+                     outcome="completed", dur=5.0, hour=21, digest=digest, sign=True, signer=None,
+                     over=over, blk_over=blk)  # fmt: skip
 
     def extra(self, rid: str, argv: list[str]) -> None:
         """An unsigned archived record of another run (listed by the witness)."""
@@ -2149,25 +2174,23 @@ def test_d5b_witness_refusals(d5b_env: _D5bEnv) -> None:
         check(w)
 
 
-def listing_of(env: _D5bEnv, captured_at: str | None = None) -> dict[str, Any]:
-    """The host-runner API listing of every materialized V3-009 run of the fixture archive."""
-    recs = []
-    for f in sorted(env.hr.glob("RUN-*.json")):
-        raw = f.read_bytes()
-        recs.append({"run_id": f.stem, "record_available": True, "sha": SHA, "bytes": len(raw),
-                     "sha256": B.sha256_bytes(raw), "attestation_present": True})  # fmt: skip
-    return {"task_id": "V3-009", "total_runs": len(recs),
-            "captured_at_utc": captured_at or _iso_at(23), "records": recs}  # fmt: skip
-
-
 def _e2e(env: _D5bEnv, tmp_path: Path, mp: pytest.MonkeyPatch, spec: Any,
-         after_witness: Any = None, listing_mod: Any = None,
+         after_witness: Any = None, inv_mod: Any = None, inv_kw: dict[str, Any] | None = None,
+         between: Any = None, collect_over: dict[str, Any] | None = None,
+         blk_over: dict[str, Any] | None = None, seal: bool = True,
          **build_kw: Any) -> tuple[dict[str, Any], dict[str, Any], Path]:  # fmt: skip
-    """``cmd_d5b_collect`` on the signed records of ``spec`` (+ witness) into the canonical dir,
-    then the ``triggers`` inputs (the d5.json written + the d1-d4 / d5a fixtures)."""
+    """The whole pipeline: attempts + witness, ``cmd_d5b_collect`` as a simulated HOST job (the
+    signed inventory mounted through the environment, outputs under the generated dir), the
+    collection run's signed record, ``d5b-seal`` into the canonical dir, then the ``triggers``
+    inputs (the sealed d5.json + the d1-d4 / d5a fixtures)."""
     _ledgers(tmp_path, mp, [], [])
     led_dir = tmp_path / "b2"
     assert B.cmd_run("seeds", led_dir, tmp_path) == 0
+    led = json.loads((led_dir / "seed-ledger.json").read_text(encoding="utf-8"))
+    for e in led["entries"]:  # the committed ledger: D5a consumed
+        if e["purpose"] == "D5a":
+            e["status"], e["run_id"] = "consumed", RUN_ID
+    B.write_json(led_dir / "seed-ledger.json", led)
     mp.setattr(B, "canonical_b2_dir", lambda: led_dir.resolve())
     mp.setattr(B, "code_identity", lambda: {"code_sha": SHA, "src_ionmc_tree": "T"})
     mp.setattr(B, "src_tree_of", lambda sha: "T3")
@@ -2178,24 +2201,22 @@ def _e2e(env: _D5bEnv, tmp_path: Path, mp: pytest.MonkeyPatch, spec: Any,
     wit = env.witness(rids)
     if after_witness is not None:
         after_witness(env)
-    out = tmp_path / "d5.json"
-    doc = listing_of(env)
-    if listing_mod is not None:
-        doc = listing_mod(doc)
-    lpath = tmp_path / "listing.json"
-    lpath.write_text(json.dumps(doc))
-    B.cmd_d5b_collect(rids, out, [], wit, lpath)
-    part = json.loads(out.read_text(encoding="utf-8"))
-    led = json.loads((led_dir / "seed-ledger.json").read_text(encoding="utf-8"))
-    for e in led["entries"]:
-        if e["purpose"] == "D5a":
-            e["status"], e["run_id"] = "consumed", RUN_ID
-    B.write_json(led_dir / "seed-ledger.json", led)
+    cid = _rid(21)
+    inv_path = env.inventory(cid, inv_mod, **(inv_kw or {}))
+    mp.setenv(B.D5B_INVENTORY_ENV, str(inv_path))
+    gen = tmp_path / "validation/generated" / cid / "v3009/evidence"
+    B.cmd_d5b_collect(rids, gen / "d5.json", [], wit)
+    if between is not None:
+        between(gen)
+    env.collect_record(cid, rids, wit, inv_path, over=collect_over, blk_over=blk_over)
+    if seal:
+        assert B.cmd_d5b_seal(cid, led_dir) == 0
+    part = json.loads(((led_dir if seal else gen) / "d5.json").read_text(encoding="utf-8"))
     keys = ("outcomes", "run_id", "ledger_consumed", "ledger_complete", "cases_present",
             "cases_missing", "attempts", "cumulative_wall_s", "budget_cutoff_index",
             "timed_out", "status", "per_ion", "invalid_ions", "complete", "seeds",
             "code_sha_jobs", "src_ionmc_tree_jobs", "host_jobs", "witness", "code_sha",
-            "src_ionmc_tree", "archive_closure", "archive_listing")  # fmt: skip
+            "src_ionmc_tree", "collection")  # fmt: skip
     keys += ("invalid_reason",) if "invalid_reason" in part else ()
     recs = _trigger_recs("688fb804" + "b" * 32, "T3")
     recs["d5"] = dict(recs["d5"], **{k: part[k] for k in keys})
@@ -2208,8 +2229,14 @@ def test_d5b_collect_to_triggers_scenarios(
     recs, part, led_dir = _e2e(d5b_env, tmp_path, monkeypatch, SC_FULL)
     assert part["status"] == "OK" and part["complete"] and part["ledger_complete"] is True
     assert part["code_sha"] == SHA and part["witness"]["host_run_id"] == _rid(20)
+    col = part["collection"]
+    assert col["collect_run_id"] == _rid(21) and col["newest_run_id"] == _rid(20)
+    assert col["inventory_total_runs"] == 2 + 6 + 1
+    cr = json.loads((led_dir / "d5-collect-run.json").read_text(encoding="utf-8"))
+    assert cr["collect_run_id"] == _rid(21) and cr["inventory_sha256"] == col["inventory_sha256"]
     res = B.run_triggers(recs, CHAIN, out=led_dir)
     assert res["hypothesis_status"]["H5"] in ("FIRED", "NOT_FIRED")
+    assert res["d5_archive_closure"]["newest_run_id"] == _rid(21)
 
     def refused(r: dict[str, Any], rx: str) -> None:
         with pytest.raises(SystemExit, match=rx):
@@ -2233,207 +2260,205 @@ def test_d5b_collect_to_triggers_scenarios(
 
 
 RETRY_ARGV = B.expected_argv_d5b("c", "nuclear", B.d5b_out_rel("c", "nuclear"))
+COLLECT_ARGV = B.expected_argv_d5b_collect(["RUN-x"], "RUN-y")
 
 
-def test_d5b_archive_closure_at_collect_and_trigger(
-    d5b_env: _D5bEnv, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def _inv_plain(env: _D5bEnv, rid: str, argv: list[str]) -> Any:
+    return lambda e: e.update({rid: env._write_plain(rid, argv)})
+
+
+@pytest.mark.parametrize(
+    "name,rx",
+    [
+        ("unsigned", "unverified"),
+        ("untrusted signer", "not trusted"),
+        ("incomplete entry", "incomplete run"),
+        ("missing attempt", "lacks attempt"),
+        ("missing witness", "lacks the witness"),
+        ("witness not newest", "not the newest run"),
+        ("unlisted materialized record", "is not in the snapshot"),
+        ("listed record not materialized", "not materialized"),
+        ("second collect run", "previous collection run exists"),
+        ("d5b-run retry", "omitted D5b attempt"),
+        ("second witness", "one witness only"),
+    ],
+)
+def test_d5b_collect_snapshot_refusals(
+    name: str, rx: str, d5b_env: _D5bEnv, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     env = d5b_env
-    # a retry launched after the witness: the witness is not the newest record
-    with pytest.raises(SystemExit, match="collect immediately after the witness"):
-        _e2e(env, tmp_path, monkeypatch, SC_FULL[:2],
-             after_witness=lambda e: e.later(RETRY_ARGV))  # fmt: skip
+    ghost, old = _rid(9, "20261218"), _rid(1, "20261219")
+    kw: dict[str, Any] = {"seal": False}
+    if name == "unsigned":
+        kw["inv_kw"] = {"sign": False}
+    elif name == "untrusted signer":
+        kw["inv_kw"] = {"signer": env.other}
+    elif name == "incomplete entry":
+        kw["inv_mod"] = lambda e: e.update({ghost: None})
+    elif name == "missing attempt":
+        kw["inv_mod"] = lambda e: e.pop(_rid(1))
+    elif name == "missing witness":
+        kw["inv_mod"] = lambda e: e.pop(_rid(20))
+    elif name == "witness not newest":
+        kw["after_witness"] = lambda e: e.later(["python", "unrelated.py"])
+    elif name == "unlisted materialized record":
+        kw["inv_mod"] = lambda e: e.pop(old)
+    elif name == "listed record not materialized":
+        kw["inv_mod"] = lambda e: e.update({ghost: "0" * 64})
+    elif name == "second collect run":
+        kw["after_witness"] = lambda e: e.extra(_rid(15, "20261218"), COLLECT_ARGV)
+    elif name == "d5b-run retry":
+        kw["after_witness"] = lambda e: e.extra(_rid(15, "20261218"), RETRY_ARGV)
+    elif name == "second witness":
+        kw["after_witness"] = lambda e: e.extra(
+            _rid(15, "20261218"), [B.D.HOST_PYTHON, B.SELF_REL, "d5b-witness"]
+        )
+    with pytest.raises(SystemExit, match=rx):
+        _e2e(env, tmp_path, monkeypatch, SC_FULL[:2], **kw)
+    assert not (tmp_path / "b2" / "d5.json").exists()
+    led = json.loads((tmp_path / "b2" / "seed-ledger.json").read_text(encoding="utf-8"))
+    assert {e["status"] for e in led["entries"] if e["purpose"] == "D5b"} == {"planned"}
 
 
-def test_d5b_collect_refused_after_a_later_unrelated_run(
+def test_d5b_collect_must_run_as_a_host_job(
     d5b_env: _D5bEnv, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    with pytest.raises(SystemExit, match="not the witness"):
-        _e2e(d5b_env, tmp_path, monkeypatch, SC_FULL[:2],
-             after_witness=lambda e: e.later(["python", "unrelated.py"]))  # fmt: skip
+    monkeypatch.setattr(B, "git_status_entries", lambda: [])
+    monkeypatch.delenv(B.D5B_INVENTORY_ENV, raising=False)
+    with pytest.raises(SystemExit, match="collect must run as a host job"):
+        B.cmd_d5b_collect(["RUN-x"], tmp_path / "d5.json", [], "RUN-y")
+    monkeypatch.setenv(B.D5B_INVENTORY_ENV, str(tmp_path / "nonexistent.json"))
+    with pytest.raises(SystemExit, match="collect must run as a host job"):
+        B.cmd_d5b_collect(["RUN-x"], tmp_path / "d5.json", [], "RUN-y")
 
 
-def test_d5b_archive_closure_passes_and_binds(
+def _cid() -> str:
+    return _rid(21)
+
+
+@pytest.mark.parametrize(
+    "name,rx",
+    [
+        ("wrong argv", "planned collection command"),
+        ("failed run", "did not succeed cleanly"),
+        ("inventory sha mismatch", "inventory block differs"),
+        ("inventory total mismatch", "inventory block differs"),
+        ("tampered published d5", "mismatch|invalid"),
+        ("tampered published ledger", "mismatch|invalid"),
+        ("ledger consumed differently", "exactly the D5b entries"),
+        ("d5 already present", "already exists"),
+    ],
+)
+def test_d5b_seal_refusals(
+    name: str, rx: str, d5b_env: _D5bEnv, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kw: dict[str, Any] = {"seal": False}
+    if name == "wrong argv":
+        kw["collect_over"] = {"argv": ["python", "x.py"]}
+    elif name == "failed run":
+        kw["collect_over"] = {"succeeded": False, "exit_code": 1}
+    elif name == "inventory sha mismatch":
+        kw["blk_over"] = {"file_sha256": "0" * 64}
+    elif name == "inventory total mismatch":
+        kw["blk_over"] = {"total_runs": 99}
+    elif name == "ledger consumed differently":
+
+        def mod(gen: Path) -> None:  # consumed ledger edited BEFORE the manifest is signed
+            doc = json.loads((gen / "seed-ledger.json").read_text())
+            for e in doc["entries"]:
+                if e["purpose"] == "D5b" and e["case"] == 3:
+                    e["status"], e["run_id"] = "consumed", "d5-x"
+            B.write_json(gen / "seed-ledger.json", doc)
+
+        kw["between"] = mod
+    _, _, led_dir = _e2e(d5b_env, tmp_path, monkeypatch, SC_BUDGET, **kw)
+    gen = tmp_path / "validation/generated" / _cid() / "v3009/evidence"
+    if name == "tampered published d5":
+        (gen / "d5.json").write_text("{}")
+    if name == "tampered published ledger":
+        (gen / "seed-ledger.json").write_text("{}")
+    if name == "d5 already present":
+        (led_dir / "d5.json").write_text("{}")
+    with pytest.raises(SystemExit, match=rx):
+        B.cmd_d5b_seal(_cid(), led_dir)
+    assert not (led_dir / B.D5_COLLECT_RUN_NAME).exists()
+
+
+def test_d5b_triggers_collection_refusals(
     d5b_env: _D5bEnv, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     env = d5b_env
     recs, part, led_dir = _e2e(env, tmp_path, monkeypatch, SC_BUDGET)
-    cl = part["archive_closure"]
-    assert cl["newest_run_id"] == _rid(20) and cl["anchor"] == "witness"
-    assert "checked_at_collect" not in cl
-    assert cl["newest_record_sha256"] == env.shas[_rid(20)]
-    assert cl["total_runs"] == 2 + 3 + 1
-    res = B.run_triggers(recs, CHAIN, out=led_dir)
-    assert res["d5_archive_closure"]["newest_run_id"] == _rid(20)
-    # a later unrelated V3-009 run becomes the newest record: still closed
-    late = env.later(["python", "unrelated.py"])
-    res = B.run_triggers(recs, CHAIN, out=led_dir)
-    assert res["d5_archive_closure"]["newest_run_id"] == late
-    assert res["d5_archive_closure"]["total_runs"] == 2 + 3 + 2
-    # an edited d5.json claiming another closure is refused (the closure is reconstructed)
-    stored = recs["d5"]["archive_closure"]
-    inv_late = json.loads((env.hr / f"{late}.json").read_bytes())["archive_inventory"]
-    full = {r: d for r, d in inv_late["records"]} | {late: env.shas[late]}
-    other = {"anchor": "witness", "newest_run_id": late, "newest_record_sha256": env.shas[late],
-             "total_runs": len(full), "digest": env.hrr.archive_digest(full)}  # fmt: skip
-    edits = {
-        "newest_run_id": dict(stored, newest_run_id=late),
-        "total_runs": dict(stored, total_runs=stored["total_runs"] + 1),
-        "digest": dict(stored, digest="0" * 64),
-        "newest_record_sha256": dict(stored, newest_record_sha256="0" * 64),
-        "missing newest record": dict(stored, newest_run_id=_rid(9, "20261218")),
-        "coherent closure anchored at a later run": other,
-        "other anchor label": dict(stored, anchor="chain-to-witness"),
-        "extra key": dict(stored, checked_at_collect=True),
-    }
-    for name, cl in edits.items():
-        bad = dict(recs, d5=dict(recs["d5"], archive_closure=cl))
-        with pytest.raises(SystemExit, match="archive_closure|newest record|missing"):
-            B.run_triggers(bad, CHAIN, out=led_dir)
-        assert name
-    # a D5b retry launched after the collection: triggers refuse
+    cid = _cid()
+    cr_path = led_dir / B.D5_COLLECT_RUN_NAME
+    d5_path, led_path = led_dir / "d5.json", led_dir / "seed-ledger.json"
+    assert B.run_triggers(recs, CHAIN, out=led_dir)["d5_archive_closure"]["newest_run_id"] == cid
+
+    def refused(rx: str, r: dict[str, Any] | None = None) -> None:
+        with pytest.raises(SystemExit, match=rx):
+            B.run_triggers(r or recs, CHAIN, out=led_dir)
+
+    cr, d5_raw, led_raw = cr_path.read_bytes(), d5_path.read_bytes(), led_path.read_bytes()
+    crd = json.loads(cr)
+    # tampered record-directory files (hash mismatch with d5-collect-run.json)
+    d5_path.write_bytes(d5_raw + b" ")
+    refused("differ from d5-collect-run.json")
+    # ... even when d5-collect-run.json is edited to match: the signed manifest disagrees
+    cr_path.write_text(json.dumps(dict(crd, d5_sha256=B.sha256_bytes(d5_raw + b" "))))
+    refused("signed output manifest")
+    d5_path.write_bytes(d5_raw)
+    cr_path.write_bytes(cr)
+    led_path.write_bytes(led_raw + b" ")
+    refused("differ from d5-collect-run.json")
+    led_path.write_bytes(led_raw)
+    cr_path.write_text(json.dumps(dict(crd, record_sha256="0" * 64)))  # tampered collect-run
+    refused("differs from its recorded digest")
+    cr_path.write_text(json.dumps(dict(crd, published_manifest_sha256="0" * 64)))
+    refused("signed output manifest|signed record")
+    cr_path.unlink()
+    refused("d5-collect-run.json is missing")
+    cr_path.write_bytes(cr)
+    # the d5.json collection summary must equal the signed inventory block
+    col = recs["d5"]["collection"]
+    for k in ("inventory_sha256", "inventory_total_runs", "inventory_digest", "collect_run_id"):
+        bad = dict(
+            recs["d5"],
+            collection=dict(col, **{k: "x" if "sha" in k or k == "collect_run_id" else 99}),
+        )
+        refused("inventory block differs|collection record|no host-run record", dict(recs, d5=bad))
+    # the published directory absent: the stored manifest digest must equal the signed one
+    import shutil
+
+    pub = tmp_path / "validation/generated" / cid
+    shutil.move(str(pub), str(tmp_path / "pub-away"))
+    assert B.run_triggers(recs, CHAIN, out=led_dir)["d5_archive_closure"]
+    cr_path.write_text(json.dumps(dict(crd, published_manifest_sha256="0" * 64)))
+    refused("signed output manifest")
+    cr_path.write_bytes(cr)
+    shutil.move(str(tmp_path / "pub-away"), str(pub))
+    # the collection record missing at trigger time
+    keep = (env.hr / f"{cid}.json").read_bytes()
+    (env.hr / f"{cid}.json").unlink()
+    refused("no host-run record for the collection run")
+    (env.hr / f"{cid}.json").write_bytes(keep)
+    # a later unrelated run as the current newest still passes (it lists the chain)
+    late = env.later(["python", "unrelated.py"], hour=22)
+    assert B.run_triggers(recs, CHAIN, out=led_dir)["d5_archive_closure"]["newest_run_id"] == late
+    nolist = env.later(["python", "nl.py"], hour=23, drop=[cid])  # newest does not list the collect
+    refused("does not list")
+    (env.hr / f"{nolist}.json").unlink()
+    del env.shas[nolist]
+    # a D5b retry materialized after the collection: the current closure refuses
     env.later(RETRY_ARGV, hour=23)
-    with pytest.raises(SystemExit, match="outside the collected campaign"):
-        B.run_triggers(recs, CHAIN, out=led_dir)
+    refused("omitted D5b attempt")
 
 
-def test_d5b_archive_closure_refusals(d5b_env: _D5bEnv) -> None:
-    env = d5b_env
-    rids = env.build(SC_FULL[:3])
-    att = B.d5b_attempts_from_records(rids)
-    w = B.d5b_check_witness(env.witness(rids), att, SHA)
-    assert B.d5b_archive_closure(att, w)["newest_run_id"] == _rid(20)
-    extra = env.hr / f"{_rid(3, '20261218')}.json"  # a materialized file missing from N's inventory
-    extra.write_text(json.dumps({"run_id": _rid(3, "20261218"), "argv": ["python", "z"]}))
-    with pytest.raises(SystemExit, match="does not match the signed inventory"):
-        B.d5b_archive_closure(att, w)
-    extra.unlink()
-    gone = env.hr / f"{_rid(1, '20261219')}.json"  # a record of N's inventory missing from the dir
-    keep = gone.read_bytes()
-    gone.unlink()
-    with pytest.raises(SystemExit, match="does not match the signed inventory"):
-        B.d5b_archive_closure(att, w)
-    gone.write_bytes(keep)
-    bad = env.hr / "RUN-bad.json"  # a malformed file name
-    bad.write_text("{}")
-    with pytest.raises(SystemExit, match="not a host-runner run id"):
-        B.d5b_archive_closure(att, w)
-    bad.unlink()
-    tie = env.hr / f"{_rid(20)[:-8]}abcdef01.json"  # a tie with the newest run id timestamp
-    tie.write_text(json.dumps({"run_id": tie.stem}))
-    with pytest.raises(SystemExit, match="tie"):
-        B.d5b_archive_closure(att, w)
-    tie.unlink()
-    wrong = env.hr / f"{_rid(4, '20261218')}.json"  # a file whose run_id differs from its name
-    wrong.write_text(json.dumps({"run_id": "other"}))
-    with pytest.raises(SystemExit, match="another run_id"):
-        B.d5b_archive_closure(att, w)
-    wrong.unlink()
-    nowit = env.later(["python", "nw.py"], hour=23, drop=[w["host_run_id"]])  # chain broken
-    with pytest.raises(SystemExit, match="does not list the witness"):
-        B.d5b_archive_closure(att, w)
-    (env.hr / f"{nowit}.json").unlink()
-    del env.shas[nowit]
-    ghost = _rid(9, "20261218")  # N lists an incomplete run: finality is unproven
-    env.later(["python", "u.py"], hour=21, incomplete=[ghost])
-    with pytest.raises(SystemExit, match=f"incomplete run {ghost} in the newest inventory"):
-        B.d5b_archive_closure(att, w)
-    (env.hr / f"{ghost}.json").write_text(json.dumps({"run_id": ghost, "argv": ["python"]}))
-    with pytest.raises(SystemExit, match="incomplete run"):  # incomplete but materialized
-        B.d5b_archive_closure(att, w)
-
-
-def test_d5b_listing_validation(d5b_env: _D5bEnv) -> None:
-    env = d5b_env
-    rids = env.build(SC_FULL[:3])
-    att = B.d5b_attempts_from_records(rids)
-    w = B.d5b_check_witness(env.witness(rids), att, SHA)
-
-    def check(doc: dict[str, Any], collect: bool = True) -> dict[str, Any]:
-        return B.d5b_check_listing(json.dumps(doc).encode(), w, collect)
-
-    good = listing_of(env)
-    res = check(good)
-    assert res["newest_run_id"] == w["host_run_id"] and res["total_runs"] == 2 + 3 + 1
-
-    def mut(fn: Any) -> dict[str, Any]:
-        d = json.loads(json.dumps(good))
-        fn(d)
-        return d
-
-    ghost = {"run_id": _rid(23), "record_available": True, "sha": SHA, "bytes": 3,
-             "sha256": "0" * 64, "attestation_present": True}  # fmt: skip
-
-    def add_ghost(d: dict[str, Any]) -> None:
-        d["records"].append(ghost)
-        d["total_runs"] += 1
-
-    def drop_unrelated(d: dict[str, Any]) -> None:
-        d["records"] = [r for r in d["records"] if r["run_id"] != _rid(1, "20261219")]
-        d["total_runs"] -= 1
-
-    def flag(key: str) -> Any:
-        return lambda d: d["records"][0].__setitem__(key, False)
-
-    cases = {
-        "extra later run, not materialized": (mut(add_ghost), "listed run not materialized"),
-        "a materialized run missing": (mut(drop_unrelated), "not in the listing"),
-        "wrong task": (mut(lambda d: d.update(task_id="V3-008")), "not a V3-009 listing"),
-        "wrong total": (mut(lambda d: d.update(total_runs=99)), "total_runs differs"),
-        "unavailable": (mut(flag("record_available")), "incomplete run"),
-        "no attestation": (mut(flag("attestation_present")), "incomplete run"),
-        "sha mismatch": (mut(lambda d: d["records"][0].update(sha256="1" * 64)), "sha256 / bytes"),
-        "bytes mismatch": (mut(lambda d: d["records"][0].update(bytes=1)), "sha256 / bytes"),
-        "captured before the witness finished": (
-            mut(lambda d: d.update(captured_at_utc=_iso_at(20, 1))), "captured before"),
-        "duplicate": (mut(lambda d: d["records"].append(d["records"][0])), "total_runs differs"),
-        "no timestamp": (mut(lambda d: d.pop("captured_at_utc")), "timestamp"),
-    }  # fmt: skip
-    for name, (doc, rx) in cases.items():
-        with pytest.raises(SystemExit, match=rx):
-            check(doc)
-        assert name
-    late = env.later(["python", "unrelated.py"])  # newest listed is a later unrelated run
-    with pytest.raises(SystemExit, match="newest listed run is not the witness"):
-        check(listing_of(env))
-    # at trigger time a materialized superset is fine; the listing must not name a later newest
-    assert check(good, collect=False)["total_runs"] == 6
-    assert late
-
-
-def test_d5b_listing_at_trigger_time(
+def test_d5b_unmaterialized_post_collection_retry_is_the_stated_boundary(
     d5b_env: _D5bEnv, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    env = d5b_env
-    recs, part, led_dir = _e2e(env, tmp_path, monkeypatch, SC_BUDGET)
-    lp = led_dir / "d5-archive-listing.json"
-    assert part["archive_listing"]["path"].endswith("b2/d5-archive-listing.json")
-    assert part["archive_listing"]["sha256"] == B.sha256_bytes(lp.read_bytes())
-    assert B.run_triggers(recs, CHAIN, out=led_dir)["hypothesis_status"]["H5"]
-    raw = lp.read_bytes()
-
-    def refused(rx: str, d5: dict[str, Any] | None = None) -> None:
-        with pytest.raises(SystemExit, match=rx):
-            B.run_triggers(dict(recs, d5=d5 or recs["d5"]), CHAIN, out=led_dir)
-
-    sl = recs["d5"]["archive_listing"]
-    refused("recorded sha256", dict(recs["d5"], archive_listing=dict(sl, sha256="0" * 64)))
-    refused("listing is missing", {k: v for k, v in recs["d5"].items() if k != "archive_listing"})
-    lp.write_bytes(raw + b" ")  # a tampered listing file
-    refused("recorded sha256")
-    # a listing with a different run set (consistent with the stored hash and its own summary)
-    doc = json.loads(raw)
-    doc["records"] = [r for r in doc["records"] if r["run_id"] != _rid(1, "20261219")]
-    doc["total_runs"] -= 1
-    new = json.dumps(doc).encode()
-    lp.write_bytes(new)
-    sl2 = dict(sl, sha256=B.sha256_bytes(new), total_runs=doc["total_runs"])
-    refused("run set differs", dict(recs["d5"], archive_listing=sl2))
-    lp.write_bytes(raw)
-    refused("summary differs", dict(recs["d5"], archive_listing=dict(sl, newest_run_id="x")))
-    lp.unlink()  # the listing file missing
-    refused("listing is missing")
-    lp.write_bytes(raw)
+    # A host run after the signed collection snapshot that is NOT materialized locally cannot be
+    # seen: it is after the recorded evidence and can neither add to nor change it (R1).
+    recs, _part, led_dir = _e2e(d5b_env, tmp_path, monkeypatch, SC_BUDGET)
     assert B.run_triggers(recs, CHAIN, out=led_dir)["hypothesis_status"]["H5"]
 
 
@@ -2501,10 +2526,11 @@ def test_d5b_budget_stop_end_to_end(
     d5b_env: _D5bEnv, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     seen: list[bool] = []
+    out_dir = tmp_path / "validation/generated" / _rid(21) / "v3009/evidence"
     real_consume = B.ledger_consume
 
     def consume(*a: Any) -> None:
-        seen.append((tmp_path / "d5.json").exists())  # the record is written AFTER the ledger
+        seen.append((out_dir / "d5.json").exists())  # the record is written AFTER the ledger
         real_consume(*a)
 
     monkeypatch.setattr(B, "ledger_consume", consume)
@@ -2561,20 +2587,30 @@ def test_d5b_collect_ledger_rules(
     d5b_env: _D5bEnv, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     recs, part, led_dir = _e2e(d5b_env, tmp_path, monkeypatch, SC_BUDGET)
-    before = (led_dir / "seed-ledger.json").read_bytes()
+    sealed = json.loads((led_dir / "seed-ledger.json").read_text(encoding="utf-8"))
+    d5b = [(e["case"], e["status"]) for e in sealed["entries"] if e["purpose"] == "D5b"]
+    assert d5b == [(1, "consumed"), (2, "consumed"), (3, "planned")]  # the sealed ledger
+    assert {e["run_id"] for e in sealed["entries"] if e["purpose"] == "D5b" and e["case"] < 3} == {
+        part["run_id"]}  # fmt: skip
     rids, wit = d5b_env.last
-    with pytest.raises(SystemExit) as exc:  # a second collect of consumed cases: refused
-        B.cmd_d5b_collect(rids, tmp_path / "x.json", [], wit, tmp_path / "listing.json")
-    assert exc.value.code == 2 and (led_dir / "seed-ledger.json").read_bytes() == before
-    assert not (tmp_path / "x.json").exists()
-    B.ledger_refuse_consumed(json.loads(before), [30092530])  # a planned seed passes
-    # a job whose src_ionmc_tree differs from the campaign commit's is refused, nothing consumed
-    B.write_json(led_dir / "seed-ledger.json", B.ledger_doc())
-    monkeypatch.setattr(B, "src_tree_of", lambda sha: "T-other")
+    # a second collection (the sealed ledger consumed, the first collection run archived): refused
+    out2 = tmp_path / "again" / "d5.json"
+    with pytest.raises(SystemExit):
+        B.cmd_d5b_collect(rids, out2, [], wit)
+    assert not out2.exists() and not (out2.parent / "seed-ledger.json").exists()
+    with pytest.raises(SystemExit) as exc:  # the committed ledger guard itself
+        B.ledger_refuse_consumed(sealed, [30092510])
+    assert exc.value.code == 2
+    B.ledger_refuse_consumed(sealed, [30092530])  # a planned seed passes
+
+
+def test_d5b_collect_refuses_a_job_from_another_tree(
+    d5b_env: _D5bEnv, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    over = {i: {"src_ionmc_tree": "Tx"} for i in range(len(SC_FULL))}
     with pytest.raises(SystemExit, match="src_ionmc_tree differs"):
-        B.cmd_d5b_collect(rids, tmp_path / "y.json", [], wit, tmp_path / "listing.json")
-    led = json.loads((led_dir / "seed-ledger.json").read_text(encoding="utf-8"))
-    assert {e["status"] for e in led["entries"] if e["purpose"] == "D5b"} == {"planned"}
+        _e2e(d5b_env, tmp_path, monkeypatch, SC_FULL, job_over=over, seal=False)
+    assert not (tmp_path / "b2" / "d5.json").exists()
 
 
 def test_cmd_d5a_consumes_the_ledger_before_writing_the_record(
