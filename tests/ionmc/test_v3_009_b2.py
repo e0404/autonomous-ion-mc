@@ -1356,8 +1356,8 @@ def test_d5_budget_and_refusals() -> None:
     with pytest.raises(SystemExit, match="prefix"):  # out-of-order attempts
         B.run_d5(ok, _att_of(ok)[::-1])
     bad_wall = _att_of(ok)
-    bad_wall[1]["wall_s"] = 150.0
-    with pytest.raises(SystemExit, match="wall_s differs"):
+    bad_wall[1]["wall_s"] = 50.0  # the job's own wall_s (100) exceeds the host time
+    with pytest.raises(SystemExit, match="wall_s exceeds"):
         B.run_d5(ok, bad_wall)
     dup = _att_of(ok)
     dup[1]["host_run_id"] = dup[0]["host_run_id"]
@@ -1394,12 +1394,16 @@ def test_d5_argv_and_seeds() -> None:
     a = B.build_parser().parse_args(["d5b-run", "--case", "o", "--arm", "nuclear", "--out", "x"])
     assert (a.case, a.arm) == ("o", "nuclear")
     assert {"d5a.json", "d5.json"} <= set(B.RECORD_NAMES)
-    c = B.build_parser().parse_args(
-        ["d5b-collect", "--out", "o", "--inputs", "a", "b", "--attempts", "t.json"]
-    )
-    assert c.attempts == Path("t.json") and not hasattr(c, "host_run_ids")
-    with pytest.raises(SystemExit):  # the attempts manifest is required
-        B.build_parser().parse_args(["d5b-collect", "--out", "o", "--inputs", "a"])
+    c = B.build_parser().parse_args(["d5b-collect", "--out", "o", "--host-run-ids", "R1,R2"])
+    assert c.host_run_ids == "R1,R2" and not hasattr(c, "attempts") and not hasattr(c, "inputs")
+    with pytest.raises(SystemExit):  # the host run ids are required
+        B.build_parser().parse_args(["d5b-collect", "--out", "o"])
+    for old in ("--attempts", "--inputs"):
+        with pytest.raises(SystemExit):
+            B.build_parser().parse_args(
+                ["d5b-collect", "--out", "o", "--host-run-ids", "R", old, "x"]
+            )
+    assert B.d5b_out_rel("he", "tau") == "validation/generated/v3009/evidence/d5b-he-tau.json"
 
 
 def test_d5_rule_text_hash(tmp_path: Path) -> None:
@@ -1457,6 +1461,8 @@ D5_RUN_ID = "d5-688fb804-20261221T000000Z"
 _D5_ALL = {
     "attempts": _att(),
     "cumulative_wall_s": 600.0,
+    "budget_cutoff_index": None,
+    "timed_out": [],
     "cases_present": ["c", "he", "o"],
     "cases_missing": [],
     "ledger_consumed": [30092510, 30092520, 30092530],
@@ -1472,11 +1478,14 @@ _D5_PARTIAL = {
         ]
     ),
     "cumulative_wall_s": 3700.0,
+    "budget_cutoff_index": 4,
+    "timed_out": [],
     "cases_present": ["c", "he"],
     "cases_missing": ["o"],
     "ledger_consumed": [30092510, 30092520],
     "ledger_complete": False,
 }
+_PARTIAL_PLAN = B.d5_stop_plan(_D5_PARTIAL["attempts"])
 _MP: list[pytest.MonkeyPatch] = []
 
 
@@ -1516,6 +1525,8 @@ def _rt(recs: Any, chain: Any = None, **kw: Any) -> Any:
     if led is not None:
         (out / "seed-ledger.json").write_text(json.dumps(led), encoding="utf-8")
     kw.setdefault("plan_path", None)
+    if not kw.pop("verify", False):  # the host records are exercised by the d5b_env tests
+        _MP[0].setattr(B, "d5b_verify_attempts", lambda att: None)
     run_out = kw.pop("out", out)
     return B.run_triggers(recs, chain, out=run_out, **kw)
 
@@ -1788,7 +1799,7 @@ def test_triggers_partial_d5b_campaign() -> None:
     def recs(d5_over: dict[str, Any] | None = None, o_outcome: str = "NOT_EVALUABLE") -> Any:
         r = _trigger_recs(d5_sha, "T3")
         h5 = {p: {"outcome": "FIRED"} for p in ("He", "C")} | {
-            "O": {"outcome": o_outcome, "reason": "budget exceeded: no further D5b jobs"}
+            "O": {"outcome": o_outcome, "reason": _PARTIAL_PLAN["per_ion_not_evaluable"]["O"]}
         }
         r["d5"] = dict(r["d5"], outcomes={"H5": h5}, **(_D5_PARTIAL | (d5_over or {})))
         return r
@@ -1797,7 +1808,7 @@ def test_triggers_partial_d5b_campaign() -> None:
     assert _rt(recs(), CHAIN, ledger=led)["hypothesis_status"]["H5"] == "FIRED"
     with pytest.raises(SystemExit, match="D5b ledger state"):  # O consumed although missing
         _rt(recs(), CHAIN, ledger=_ledger())
-    with pytest.raises(SystemExit, match="D5b ledger state"):  # O outcome not NOT_EVALUABLE
+    with pytest.raises(SystemExit, match="reconstruction"):  # O outcome not NOT_EVALUABLE
         _rt(recs(o_outcome="NOT_FIRED"), CHAIN, ledger=led)
     with pytest.raises(SystemExit, match="D5b ledger state"):  # He present but planned
         _rt(recs(), CHAIN, ledger=_ledger(planned_cases=(1, 3)))
@@ -1805,18 +1816,27 @@ def test_triggers_partial_d5b_campaign() -> None:
         _rt(recs({"ledger_consumed": [30092510, 30092520, 30092530]}), CHAIN, ledger=led)
     r = recs()
     r["d5"]["outcomes"]["H5"]["O"]["reason"] = "missing D5b input(s)"  # not a proven stop
-    with pytest.raises(SystemExit, match="D5b ledger state"):
+    with pytest.raises(SystemExit, match="reconstruction"):
         _rt(r, CHAIN, ledger=led)
     with pytest.raises(SystemExit, match="cumulative_wall_s differs"):
         _rt(recs({"cumulative_wall_s": 100.0}), CHAIN, ledger=led)
-    with pytest.raises(SystemExit, match="no attempts"):
-        _rt(recs({"attempts": []}), CHAIN, ledger=led)
+    with pytest.raises(SystemExit, match="budget_cutoff_index differs"):
+        _rt(recs({"budget_cutoff_index": None}), CHAIN, ledger=led)
     with pytest.raises(SystemExit, match="cases_present differs"):
+        _rt(recs({"cases_present": ["c", "o"], "cases_missing": ["he"]}), CHAIN, ledger=led)
+    with pytest.raises(SystemExit, match="no \\(well-formed\\) attempts"):
+        _rt(recs({"attempts": []}), CHAIN, ledger=led)
+    with pytest.raises(SystemExit, match="legitimate stop"):  # C neither run nor stopped
         _rt(recs({"attempts": _D5_PARTIAL["attempts"][:2], "cumulative_wall_s": 2500.0}), CHAIN,
             ledger=led)  # fmt: skip
+    # the false record of REVIEW-9e23efa4: four 100 s attempts, O absent, "budget exceeded"
+    false = recs({"attempts": _att([(c, a, "completed", 100.0) for c, a in B.D5B_ORDER[:4]]),
+                  "cumulative_wall_s": 400.0})  # fmt: skip
+    with pytest.raises(SystemExit, match="legitimate stop"):
+        _rt(false, CHAIN, ledger=led)
     r = recs()  # a present case NOT_EVALUABLE without a time-out / budget reason
     r["d5"]["outcomes"]["H5"]["C"] = {"outcome": "NOT_EVALUABLE", "reason": "missing"}
-    with pytest.raises(SystemExit, match="D5b ledger state"):
+    with pytest.raises(SystemExit, match="reconstruction"):
         _rt(r, CHAIN, ledger=led)
 
 
@@ -1829,107 +1849,263 @@ def test_ledger_require_refuses_a_malformed_ledger(tmp_path: Path) -> None:
     assert exc.value.code == 2
 
 
-def test_cmd_d5b_collect_consumes_the_d5b_ledger_first(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _ledgers(tmp_path, monkeypatch, [], [])
+SHA = "ab" * 20
+SC_FULL = [(c, a, "completed", 100.0) for c, a in B.D5B_ORDER]
+SC_BUDGET = [("he", "tau", "completed", 1500.0), ("he", "nuclear", "completed", 1500.0),
+             ("c", "tau", "completed", 700.0)]  # fmt: skip
+SC_TIMEOUT = [(c, a, "completed", 100.0) for c, a in B.D5B_ORDER]
+SC_TIMEOUT[2] = ("c", "tau", "timed_out", 1200.0)
+
+
+class _D5bEnv:
+    """Signed host-run records and published D5b job files under a tmp worktree."""
+
+    def __init__(self, tmp: Path, mp: pytest.MonkeyPatch) -> None:
+        self.attest = B.D._host_modules()[0]
+        self.r2 = B.D._host_modules()[2]
+        self.key, self.other = self.attest.generate_keypair(), self.attest.generate_keypair()
+        trust = json.dumps(
+            {"host-runner": [{"key_id": self.key.key_id, "public_key": self.key.public_key.hex()}]}
+        ).encode()
+        real = B.D._git_show
+        mp.setattr(B.D, "_git_show", lambda rel: trust if rel == B.D.TRUST_REL else real(rel))
+        mp.setattr(B.D, "ROOT", tmp)
+        self.tmp = tmp
+        self.hr = tmp / ".ionmc-cache" / "host-run-records"
+        self.hr.mkdir(parents=True)
+
+    def build(self, spec: list[tuple[str, str, str, float]], *, sign: bool = True,
+              signer: Any = None, over: dict[int, dict[str, Any]] | None = None,
+              job_over: dict[int, dict[str, Any]] | None = None,
+              tamper: int | None = None, skip_record: int | None = None,
+              prefix: str = "RUN-d5") -> list[str]:  # fmt: skip
+        over, job_over = over or {}, job_over or {}
+        rids = []
+        for i, (c, a, outcome, dur) in enumerate(spec):
+            rid = f"{prefix}-{i}"
+            rids.append(rid)
+            digest = None
+            if outcome == "completed":
+                rel = B.d5b_out_rel(c, a)
+                argv = B.expected_argv_d5b(c, a, rel)
+                job = _d5_job(c, a, surv=0.5, wall_s=dur - 1.0, code_sha=SHA, argv=argv)
+                job |= job_over.get(i, {})
+                jp = self.tmp / "validation/generated" / rid / rel.removeprefix(
+                    "validation/generated/")  # fmt: skip
+                jp.parent.mkdir(parents=True, exist_ok=True)
+                jp.write_text(json.dumps(job))
+                digest, _ = self.r2.published_manifest(self.tmp, rid)
+                if tamper == i:
+                    jp.write_text(json.dumps(job | {"hist_per_s": 99.0}))
+            rec: dict[str, Any] = {
+                "schema_version": 1, "run_id": rid, "task_id": "V3-009", "sha": SHA,
+                "sha_after": SHA, "succeeded": outcome == "completed",
+                "exit_code": 0 if outcome == "completed" else 124,
+                "timed_out": outcome == "timed_out", "dirty_before": False,
+                "dirty_after": False, "committed_state_unchanged": True,
+                "output_manifest_sha256": digest, "duration_seconds": dur,
+                "started_at": "2026-12-20T00:00:00Z", "finished_at": "2026-12-20T01:00:00Z",
+                "argv": B.expected_argv_d5b(c, a, B.d5b_out_rel(c, a)),
+            }  # fmt: skip
+            rec.update(over.get(i, {}))
+            if sign:
+                rec = self.attest.sign_record(rec, signer or self.key, "host-runner")
+            if skip_record != i:
+                (self.hr / f"{rid}.json").write_text(json.dumps(rec))
+        return rids
+
+
+@pytest.fixture
+def d5b_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _D5bEnv:
+    return _D5bEnv(tmp_path, monkeypatch)
+
+
+def test_d5b_attempts_are_derived_from_signed_records(d5b_env: _D5bEnv) -> None:
+    rids = d5b_env.build(SC_TIMEOUT)
+    att = B.d5b_attempts_from_records(rids)
+    assert [(t["case"], t["arm"], t["outcome"]) for t in att] == [
+        (c, a, o) for c, a, o, _ in SC_TIMEOUT]  # fmt: skip
+    assert att[2]["wall_s"] == 1200.0 and att[2]["input_sha256"] is None
+    assert att[0]["input_sha256"] and len(att[0]["record_sha256"]) == 64 and att[0]["sha"] == SHA
+    plan = B.d5_stop_plan(att)
+    assert plan["timed_out"] == [["c", "tau", "RUN-d5-2"]]
+    assert plan["cumulative_wall_s"] == 1200.0 + 500.0
+    assert plan["per_ion_not_evaluable"]["C"].startswith("timed out: host_run_id RUN-d5-2")
+    assert B.d5b_attempts_from_records(rids, sha=SHA) == att
+
+
+def test_d5b_records_refusals(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def fresh() -> _D5bEnv:
+        import shutil
+
+        shutil.rmtree(tmp_path / ".ionmc-cache", ignore_errors=True)
+        shutil.rmtree(tmp_path / "validation", ignore_errors=True)
+        return _D5bEnv(tmp_path, monkeypatch)
+
+    spec = SC_FULL[:3]
+    cases: dict[str, tuple[dict[str, Any], str]] = {
+        "unsigned": ({"sign": False}, "unverified"),
+        "untrusted key": ({"signer": "other"}, "not trusted"),
+        "wrong task": ({"over": {0: {"task_id": "V3-008"}}}, "mismatch"),
+        "wrong sha": ({"over": {1: {"sha": "cd" * 20, "sha_after": "cd" * 20}}}, "mismatch|SHA"),
+        "argv not planned": ({"over": {0: {"argv": ["python", "x.py"]}}}, "planned D5b command"),
+        "failed run": ({"over": {1: {"succeeded": False, "exit_code": 1}}}, "not a frozen outcome"),
+        "dirty": ({"over": {1: {"dirty_after": True}}}, "not a frozen outcome"),
+        "manifest tampered": ({"tamper": 1}, "manifest|mismatch"),
+        "job other sha": ({"job_over": {0: {"code_sha": "cd" * 40}}}, "differs from its host run"),
+        "job wall > duration": ({"job_over": {0: {"wall_s": 500.0}}}, "exceeds the host time"),
+        "duration zero": ({"over": {0: {"duration_seconds": 0.0}}}, "duration"),
+        "record missing": ({"skip_record": 1}, "no host-run record"),
+    }
+    for name, (kw, rx) in cases.items():
+        env = fresh()
+        if kw.get("signer") == "other":
+            kw = dict(kw, signer=env.other)
+        rids = env.build(spec, **kw)
+        with pytest.raises(SystemExit, match=rx):
+            B.d5b_attempts_from_records(rids)
+        assert name
+    env = fresh()
+    rids = env.build(SC_FULL[:3])
+    with pytest.raises(SystemExit, match="prefix"):  # out of order
+        B.d5b_attempts_from_records([rids[1], rids[0], rids[2]])
+    with pytest.raises(SystemExit, match="prefix"):  # a duplicated run id (same case / arm twice)
+        B.d5b_attempts_from_records([rids[0], rids[0]])
+    with pytest.raises(SystemExit, match="execution order"):
+        B.d5b_attempts_from_records([])
+
+
+def _e2e(env: _D5bEnv, tmp_path: Path, mp: pytest.MonkeyPatch, spec: Any,
+         **build_kw: Any) -> tuple[dict[str, Any], dict[str, Any], Path]:  # fmt: skip
+    """``cmd_d5b_collect`` on the signed records of ``spec`` into the canonical dir, then the
+    ``triggers`` inputs (the d5.json written + the d1-d4 / d5a fixtures)."""
+    _ledgers(tmp_path, mp, [], [])
     led_dir = tmp_path / "b2"
     assert B.cmd_run("seeds", led_dir, tmp_path) == 0
-    monkeypatch.setattr(B, "canonical_b2_dir", lambda: led_dir.resolve())
-    order: list[str] = []
-    real_consume, real_write = B.ledger_consume, B.write_json
-
-    def consume(*a: Any) -> None:
-        order.append("ledger")
-        real_consume(*a)
-
-    def write(p: Path, o: Any) -> Path:
-        order.append("record")
-        return real_write(p, o)  # type: ignore[no-any-return]
-
-    monkeypatch.setattr(B, "ledger_consume", consume)
-    monkeypatch.setattr(B, "write_json", write)
-    monkeypatch.setattr(B, "code_identity", lambda: {"code_sha": "ab" * 20, "src_ionmc_tree": "T"})
-    monkeypatch.setattr(B, "rule_text_sha256", lambda p=None: "r")
-    monkeypatch.setattr(B, "d5_rule_text_sha256", lambda p=None: H5R)
-    monkeypatch.setattr(B, "scripts_tree_sha256", lambda: "s")
-
-    def collect(jobs: list[dict[str, Any]], name: str, att: Any = None) -> dict[str, Any]:
-        ins = []
-        for i, j in enumerate(jobs):
-            ins.append(real_write(tmp_path / f"{name}-in{i}.json", j))
-        ap = real_write(tmp_path / f"{name}-att.json", _att_of(jobs) if att is None else att)
-        out = tmp_path / f"{name}.json"
-        B.cmd_d5b_collect(ins, out, ap, [])
-        return json.loads(out.read_text(encoding="utf-8"))  # type: ignore[no-any-return]
-
-    def d5b() -> list[dict[str, Any]]:
-        led = json.loads((led_dir / "seed-ledger.json").read_text(encoding="utf-8"))
-        return [e for e in led["entries"] if e["purpose"] == "D5b"]
-
-    def reset() -> None:
-        real_write(led_dir / "seed-ledger.json", B.ledger_doc())
-        order.clear()
-
-    part = collect(_budget_jobs(surv=0.5), "partial")  # budget stop: He and C ran, O has no attempt
-    assert part["cases_present"] == ["c", "he"] and part["cases_missing"] == ["o"]
-    assert sorted(part["ledger_consumed"]) == [30092510, 30092520]
-    assert part["ledger_complete"] is False and part["run_id"].startswith("d5-abababab-")
-    assert [(e["case"], e["status"]) for e in d5b()] == [(1, "consumed"), (2, "consumed"),
-                                                         (3, "planned")]  # fmt: skip
-    assert [e["run_id"] for e in d5b()] == [part["run_id"], part["run_id"], None]
-    assert order[0] == "ledger" and order[-1] == "record"
-    # end to end: the written d5.json passes `triggers` (D5a consumed, O NOT_EVALUABLE)
-    sha = "688fb804" + "b" * 32
+    mp.setattr(B, "canonical_b2_dir", lambda: led_dir.resolve())
+    mp.setattr(B, "code_identity", lambda: {"code_sha": SHA, "src_ionmc_tree": "T"})
+    mp.setattr(B, "rule_text_sha256", lambda p=None: "r")
+    mp.setattr(B, "d5_rule_text_sha256", lambda p=None: H5R)
+    mp.setattr(B, "scripts_tree_sha256", lambda: "s")
+    rids = env.build(spec, **build_kw)
+    out = tmp_path / "d5.json"
+    B.cmd_d5b_collect(rids, out, [])
+    part = json.loads(out.read_text(encoding="utf-8"))
     led = json.loads((led_dir / "seed-ledger.json").read_text(encoding="utf-8"))
     for e in led["entries"]:
         if e["purpose"] == "D5a":
             e["status"], e["run_id"] = "consumed", RUN_ID
+    B.write_json(led_dir / "seed-ledger.json", led)
     keys = ("outcomes", "run_id", "ledger_consumed", "ledger_complete", "cases_present",
-            "cases_missing", "attempts", "cumulative_wall_s", "status")  # fmt: skip
-    r = _trigger_recs(sha, "T3")
-    r["d5"] = dict(r["d5"], **{k: part[k] for k in keys})
-    saved = (led_dir / "seed-ledger.json").read_bytes()
-    real_write(led_dir / "seed-ledger.json", led)
-    res = B.run_triggers(r, CHAIN, out=led_dir)
-    h5 = res["H5_detail"]
-    assert h5["O"]["outcome"] == "NOT_EVALUABLE" and h5["O"]["reason"].startswith("budget exceeded")
-    assert h5["He"]["outcome"] != "NOT_EVALUABLE" and h5["C"]["outcome"] != "NOT_EVALUABLE"
-    tam = json.loads(json.dumps(led))  # tamper: O's entry consumed although it has no attempt
-    for e in tam["entries"]:
-        if e["purpose"] == "D5b" and e["case"] == 3:
-            e["status"], e["run_id"] = "consumed", part["run_id"]
-    real_write(led_dir / "seed-ledger.json", tam)
-    with pytest.raises(SystemExit, match="D5b ledger state"):
-        B.run_triggers(r, CHAIN, out=led_dir)
-    real_write(led_dir / "seed-ledger.json", led)
-    bad = json.loads(json.dumps(r))
-    bad["d5"]["outcomes"]["H5"]["O"]["reason"] = "timed out: host_run_id x"
-    with pytest.raises(SystemExit, match="D5b ledger state"):
-        B.run_triggers(bad, CHAIN, out=led_dir)
-    (led_dir / "seed-ledger.json").write_bytes(saved)
+            "cases_missing", "attempts", "cumulative_wall_s", "budget_cutoff_index",
+            "timed_out", "status")  # fmt: skip
+    recs = _trigger_recs("688fb804" + "b" * 32, "T3")
+    recs["d5"] = dict(recs["d5"], **{k: part[k] for k in keys})
+    return recs, part, led_dir
+
+
+def test_d5b_collect_to_triggers_scenarios(
+    d5b_env: _D5bEnv, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recs, part, led_dir = _e2e(d5b_env, tmp_path, monkeypatch, SC_FULL)
+    assert part["status"] == "OK" and part["complete"] and part["ledger_complete"] is True
+    res = B.run_triggers(recs, CHAIN, out=led_dir)
+    assert res["hypothesis_status"]["H5"] in ("FIRED", "NOT_FIRED")
+
+
+def test_d5b_budget_stop_end_to_end(
+    d5b_env: _D5bEnv, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[bool] = []
+    real_consume = B.ledger_consume
+
+    def consume(*a: Any) -> None:
+        seen.append((tmp_path / "d5.json").exists())  # the record is written AFTER the ledger
+        real_consume(*a)
+
+    monkeypatch.setattr(B, "ledger_consume", consume)
+    recs, part, led_dir = _e2e(d5b_env, tmp_path, monkeypatch, SC_BUDGET)
+    assert seen == [False]
+    assert part["cases_present"] == ["c", "he"] and part["cases_missing"] == ["o"]
+    assert part["cumulative_wall_s"] == 3700.0 and part["budget_cutoff_index"] == 3
+    assert part["ledger_complete"] is False and sorted(part["ledger_consumed"]) == [
+        30092510,
+        30092520,
+    ]
+    h5 = part["outcomes"]["H5"]
+    assert h5["C"]["reason"].startswith("budget exceeded") and h5["O"]["outcome"] == "NOT_EVALUABLE"
+    assert h5["He"]["outcome"] != "NOT_EVALUABLE"
+    led = json.loads((led_dir / "seed-ledger.json").read_text(encoding="utf-8"))
+    d5b = [(e["case"], e["status"]) for e in led["entries"] if e["purpose"] == "D5b"]
+    assert d5b == [(1, "consumed"), (2, "consumed"), (3, "planned")]
+    assert B.run_triggers(recs, CHAIN, out=led_dir)["H5_detail"]["O"]["outcome"] == "NOT_EVALUABLE"
+
+    def refused(r: dict[str, Any], rx: str) -> None:
+        with pytest.raises(SystemExit, match=rx):
+            B.run_triggers(r, CHAIN, out=led_dir)
+
+    def with_d5(**over: Any) -> dict[str, Any]:
+        return dict(recs, d5=dict(recs["d5"], **over))
+
+    refused(with_d5(cumulative_wall_s=3000.0), "cumulative_wall_s differs")
+    h5x = json.loads(json.dumps(recs["d5"]["outcomes"]))
+    h5x["H5"]["O"]["reason"] = "budget exceeded: other"
+    refused(with_d5(outcomes=h5x), "reconstruction")
+    # the false partial record: four 100 s attempts, O absent, reason "budget exceeded"
+    false = _att([(c, a, "completed", 100.0) for c, a in B.D5B_ORDER[:4]])
+    refused(with_d5(attempts=false, cumulative_wall_s=400.0), "legitimate stop")
+    # attempts edited: a record digest / content that differs from the signed record
+    edited = json.loads(json.dumps(recs["d5"]["attempts"]))
+    edited[0]["record_sha256"] = "0" * 64
+    refused(with_d5(attempts=edited), "differ from the verified host-run records")
+    edited = json.loads(json.dumps(recs["d5"]["attempts"]))
+    edited[1]["wall_s"] = 1400.0  # a charged time not in the signed record
+    refused(with_d5(attempts=edited, cumulative_wall_s=3600.0, budget_cutoff_index=None),
+            "differ|reconstruction|legitimate")  # fmt: skip
+    (d5b_env.hr / f"{edited[2]['host_run_id']}.json").unlink()  # a record missing at trigger time
+    refused(recs, "no host-run record")
+
+
+def test_d5b_timeout_end_to_end(
+    d5b_env: _D5bEnv, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recs, part, led_dir = _e2e(d5b_env, tmp_path, monkeypatch, SC_TIMEOUT)
+    assert part["timed_out"] == [["c", "tau", "RUN-d5-2"]] and part["ledger_complete"] is True
+    assert part["outcomes"]["H5"]["C"]["reason"].startswith("timed out")
+    assert part["outcomes"]["H5"]["O"]["outcome"] != "NOT_EVALUABLE"
+    assert B.run_triggers(recs, CHAIN, out=led_dir)["H5_detail"]["C"]["outcome"] == "NOT_EVALUABLE"
+
+
+def test_d5b_collect_ledger_rules(
+    d5b_env: _D5bEnv, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recs, part, led_dir = _e2e(d5b_env, tmp_path, monkeypatch, SC_BUDGET)
     before = (led_dir / "seed-ledger.json").read_bytes()
-    with pytest.raises(SystemExit) as exc:  # a second collect of a consumed case: refused
-        collect(_budget_jobs(surv=0.5), "partial-again")
+    with pytest.raises(SystemExit) as exc:  # a second collect of consumed cases: refused
+        B.cmd_d5b_collect(d5b_env.build(SC_BUDGET, prefix="RUN-again"), tmp_path / "x.json", [])
     assert exc.value.code == 2 and (led_dir / "seed-ledger.json").read_bytes() == before
-    assert not (tmp_path / "partial-again.json").exists()
+    assert not (tmp_path / "x.json").exists()
     B.ledger_refuse_consumed(json.loads(before), [30092530])  # a planned seed passes
-    reset()
-    inv = collect(_budget_jobs(surv=1.0, nuc_shift=-0.3), "invalid")  # INVALID: seeds still used
-    assert inv["status"] == "INVALID" and sorted(inv["ledger_consumed"]) == [30092510, 30092520]
-    assert [e["status"] for e in d5b()] == ["consumed", "consumed", "planned"]
-    assert order[:2] == ["ledger", "record"]
-    reset()
-    with pytest.raises(SystemExit, match="not a legitimate stop"):  # no attempt at all
-        collect([], "none")
-    assert [e["status"] for e in d5b()] == ["planned"] * 3
-    reset()
-    full = collect(_d5_all(surv=0.5), "full")
-    assert full["status"] == "OK" and full["complete"] is True and full["ledger_complete"] is True
-    assert sorted(full["ledger_consumed"]) == [30092510, 30092520, 30092530]
-    assert order[:2] == ["ledger", "record"]
-    assert [e["status"] for e in d5b()] == ["consumed"] * 3
-    assert {e["run_id"] for e in d5b()} == {full["run_id"]}
+    # a failed (non-timeout) host run is refused and consumes nothing
+    B.write_json(led_dir / "seed-ledger.json", B.ledger_doc())
+    rids = d5b_env.build(SC_FULL[:2], over={1: {"succeeded": False, "exit_code": 1}})
+    with pytest.raises(SystemExit, match="not a frozen outcome"):
+        B.cmd_d5b_collect(rids, tmp_path / "y.json", [])
+    led = json.loads((led_dir / "seed-ledger.json").read_text(encoding="utf-8"))
+    assert {e["status"] for e in led["entries"] if e["purpose"] == "D5b"} == {"planned"}
+    # an INVALID run still consumes the seeds of the cases that ran
+    inv = [("he", "tau", "completed", 1500.0), ("he", "nuclear", "completed", 1500.0),
+           ("c", "tau", "completed", 700.0)]  # fmt: skip
+    bad = {i: {"d5": _d5_job(c, a, surv=1.0, nuc_shift=-0.3)["d5"]}
+           for i, (c, a, _o, _w) in enumerate(inv)}  # fmt: skip
+    B.write_json(led_dir / "seed-ledger.json", B.ledger_doc())
+    rids = d5b_env.build(inv, job_over=bad, prefix="RUN-inv")
+    assert B.cmd_d5b_collect(rids, tmp_path / "z.json", []) == 3
+    z = json.loads((tmp_path / "z.json").read_text(encoding="utf-8"))
+    assert z["status"] == "INVALID" and sorted(z["ledger_consumed"]) == [30092510, 30092520]
+    led = json.loads((led_dir / "seed-ledger.json").read_text(encoding="utf-8"))
+    assert [e["status"] for e in led["entries"] if e["purpose"] == "D5b"] == [
+        "consumed", "consumed", "planned"]  # fmt: skip
 
 
 def test_cmd_d5a_consumes_the_ledger_before_writing_the_record(
@@ -2037,6 +2213,7 @@ def test_triggers_read_only_the_canonical_ledger(
     canon = tmp_path / "b2"
     canon.mkdir()  # the canonical record directory has NO ledger; a good one lies outside it
     monkeypatch.setattr(B, "canonical_b2_dir", lambda: canon.resolve())
+    monkeypatch.setattr(B, "d5b_verify_attempts", lambda att: None)
     with pytest.raises(SystemExit, match="canonical"):
         B.run_triggers(recs, CHAIN, out=other)
     with pytest.raises(SystemExit, match="canonical"):
