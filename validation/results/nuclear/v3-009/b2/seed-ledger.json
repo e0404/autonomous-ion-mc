@@ -126,6 +126,36 @@
       "run_id": null,
       "seed": 30092530,
       "status": "planned"
+    },
+    {
+      "case": 0,
+      "case_label": "p 100 MeV",
+      "d": 5,
+      "j": 0,
+      "purpose": "D5a",
+      "run_id": null,
+      "seed": 30092500,
+      "status": "planned"
+    },
+    {
+      "case": 1,
+      "case_label": "p 200 MeV",
+      "d": 5,
+      "j": 1,
+      "purpose": "D5a",
+      "run_id": null,
+      "seed": 30092501,
+      "status": "planned"
+    },
+    {
+      "case": 2,
+      "case_label": "p 300 MeV",
+      "d": 5,
+      "j": 2,
+      "purpose": "D5a",
+      "run_id": null,
+      "seed": 30092502,
+      "status": "planned"
     }
   ],
   "family": "b2diag",
