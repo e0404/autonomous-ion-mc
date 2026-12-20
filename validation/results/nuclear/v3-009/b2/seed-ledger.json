@@ -133,9 +133,9 @@
       "d": 5,
       "j": 0,
       "purpose": "D5a",
-      "run_id": null,
+      "run_id": "d5a-94dd21e7-20261220T094312Z",
       "seed": 30092500,
-      "status": "planned"
+      "status": "consumed"
     },
     {
       "case": 1,
@@ -143,9 +143,9 @@
       "d": 5,
       "j": 1,
       "purpose": "D5a",
-      "run_id": null,
+      "run_id": "d5a-94dd21e7-20261220T094312Z",
       "seed": 30092501,
-      "status": "planned"
+      "status": "consumed"
     },
     {
       "case": 2,
@@ -153,9 +153,42 @@
       "d": 5,
       "j": 2,
       "purpose": "D5a",
-      "run_id": null,
+      "run_id": "d5a-94dd21e7-20261220T094312Z",
       "seed": 30092502,
-      "status": "planned"
+      "status": "consumed"
+    },
+    {
+      "attempt": 2,
+      "case": 0,
+      "case_label": "p 100 MeV",
+      "d": 5,
+      "j": 3,
+      "purpose": "D5a",
+      "run_id": "d5a-bf6bae35-20261220T113637Z",
+      "seed": 30092503,
+      "status": "consumed"
+    },
+    {
+      "attempt": 2,
+      "case": 1,
+      "case_label": "p 200 MeV",
+      "d": 5,
+      "j": 4,
+      "purpose": "D5a",
+      "run_id": "d5a-bf6bae35-20261220T113637Z",
+      "seed": 30092504,
+      "status": "consumed"
+    },
+    {
+      "attempt": 2,
+      "case": 2,
+      "case_label": "p 300 MeV",
+      "d": 5,
+      "j": 5,
+      "purpose": "D5a",
+      "run_id": "d5a-bf6bae35-20261220T113637Z",
+      "seed": 30092505,
+      "status": "consumed"
     }
   ],
   "family": "b2diag",
