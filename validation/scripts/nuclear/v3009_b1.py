@@ -78,6 +78,13 @@ PERF_RATIO_MIN, PERF_RATE_MIN = 10.0, 20.0
 CAMPAIGN2_PYTHON_H = 11.56
 CAP_HOURS = 6.0
 MAX_ATTEMPT = 3
+# A-13 item (12) / clarification 3: B1-R re-qualification of the rows that PASSED at attempt 1 on the M_K arm.
+ION_CANDIDATES = ("none", "a12-k")
+B1R_ROWS = (14, 17, 18, 19, 20)  # rows 15/16 (superseded PAR-STAT) are not re-run
+B1R_SRC_TREE = "f272f9f96a68b1c45bab835561b75fe80cb76a0c"  # git rev-parse 5a0435ad:src/ionmc (clarification 3 (a))
+B1R_SRC_CHANGE = "ea14b449..5a0435ad"
+B1R_CAUSE = "A-13 selector commit, A-8 (d) condition (1)"
+B1R_BUDGET_H = 4.0
 
 
 def load_driver() -> Any:
@@ -202,28 +209,43 @@ def planned_entries_b(attempt: int) -> list[dict[str, Any]]:
             e(20, k_par_stat("warp", attempt, True), "warp", CONTROL)]  # fmt: skip
 
 
+def cause_path(attempt: int, root: Path) -> Path:
+    return root / f"b1r-cause-attempt-{attempt}.json"
+
+
 def ledger_doc(existing: dict[str, Any] | None = None, attempt: int = 1,
-               root: Path | None = None) -> dict[str, Any]:  # fmt: skip
+               root: Path | None = None, b1r: bool = False) -> dict[str, Any]:  # fmt: skip
     """Appends the planned entries of ``attempt`` (idempotent).  Attempt A > 1 only when the committed
-    records show a FAIL of attempt A - 1 for at least one row."""
+    records show a FAIL of attempt A - 1 for at least one row.  ``b1r`` (A-13 item (12)) instead needs the
+    committed cause record and plans rows 14, 17, 18, 19, 20 only (never the superseded rows 15/16)."""
     root = B1_DIR if root is None else root
     if not 1 <= attempt <= MAX_ATTEMPT:
         raise SystemExit(f"refused: attempt {attempt} is outside 1..{MAX_ATTEMPT}")
-    if attempt > 1 and not any(attempt_failed(r, attempt - 1, root) for r in ROWS):
-        raise SystemExit(f"refused: no committed attempt-{attempt - 1} FAIL record of any row; "
-                         f"attempt {attempt} seeds are not planned")  # fmt: skip
+    if b1r:
+        if attempt < 2:
+            raise SystemExit("refused: B1-R seeds start at attempt 2")
+        if not cause_path(attempt, root).is_file():
+            raise SystemExit(f"refused: no committed {cause_path(attempt, root).name}; B1-R seeds are not planned")
+        new = [x for x in planned_entries(attempt) if x["r"] in B1R_ROWS] + planned_entries_b(attempt)
+    else:
+        if attempt > 1 and cause_path(attempt, root).is_file():
+            raise SystemExit(f"refused: {cause_path(attempt, root).name} exists; plan the seeds with --b1r")
+        if attempt > 1 and not any(attempt_failed(r, attempt - 1, root) for r in ROWS):
+            raise SystemExit(f"refused: no committed attempt-{attempt - 1} FAIL record of any row; "
+                             f"attempt {attempt} seeds are not planned")  # fmt: skip
+        new = [*planned_entries(attempt), *(planned_entries_b(attempt) if attempt == 1 else [])]
     entries = list(existing["entries"]) if existing else []
     have = {(x["seed"], x["attempt"]) for x in entries}
-    for x in [*planned_entries(attempt), *(planned_entries_b(attempt) if attempt == 1 else [])]:
+    for x in new:
         if (x["seed"], x["attempt"]) not in have:
             entries.append(x)
     return {"schema": 1, "family": "frag9", "base": BASE, "rows": [*ROWS, *ROWS_B], "entries": entries}
 
 
-def cmd_ledger(attempt: int = 1) -> int:
+def cmd_ledger(attempt: int = 1, b1r: bool = False) -> int:
     ex = json.loads(LEDGER_B1.read_text()) if LEDGER_B1.is_file() else None
     B1_DIR.mkdir(parents=True, exist_ok=True)
-    LEDGER_B1.write_text(dumps(ledger_doc(ex, attempt)))
+    LEDGER_B1.write_text(dumps(ledger_doc(ex, attempt, B1_DIR, b1r)))
     print(f"wrote {B1_REL}/seed-ledger-b1.json (attempt {attempt})")
     return 0
 
@@ -247,17 +269,18 @@ def expected_argv_b1(entry: dict[str, Any]) -> list[str]:
     """The canonical host invocation signed in the host-run record."""
     cmd, a = entry["cmd"], str(entry["attempt"])
     base = [D.HOST_PYTHON, SELF_REL, cmd]
+    cand = ["--ion-candidate", str(entry["ion_candidate"])] if entry.get("ion_candidate") else []
     if cmd == "par-fn-record":
-        return [*base, "--attempt", a]
+        return [*base, "--attempt", a, *cand]
     if cmd == "par-hist":
-        return [*base, "--case", entry["case"], "--attempt", a]
+        return [*base, "--case", entry["case"], "--attempt", a, *cand]
     if cmd == "par-stat":
         tail = ["--control", CONTROL] if entry.get("control") else []
         if entry.get("variant") == "b":
             tail = ["--variant", "b", *tail]
-        return [*base, "--side", entry["side"], "--attempt", a, *tail]
+        return [*base, "--side", entry["side"], "--attempt", a, *tail, *cand]
     if cmd == "perf":
-        return [*base, "--side", entry["side"], "--case", entry["case"], "--attempt", a]
+        return [*base, "--side", entry["side"], "--case", entry["case"], "--attempt", a, *cand]
     raise SystemExit(f"refused: {cmd!r} is not a host subcommand")
 
 
@@ -287,15 +310,66 @@ def attempt_failed(row: int, attempt: int, root: Path) -> bool:
     return any(r.get("verdict") == "FAIL" for r in _records_of(row, attempt, root))
 
 
-def require_attempt(row: int, attempt: int, root: Path | None = None) -> None:
-    """Rule (d), per ROW (clarification 1, point 3)."""
+def _check_ion_candidate(candidate: str) -> None:
+    if candidate not in ION_CANDIDATES:
+        raise SystemExit(f"refused: --ion-candidate must be one of {ION_CANDIDATES}, got {candidate!r}")
+
+
+def _require_b1r_cause(row: int, attempt: int, root: Path) -> None:
+    """A-8 (d) conditions (1)-(3) of the B1-R re-qualification re-run of a row that has attempt-(A-1)
+    records (PASS or FAIL): a committed cause record, the current src/ionmc tree equal to the cause's and to
+    the tree of 5a0435ad and different from every attempt-(A-1) record's tree, no attempt-A record."""
+    prev = _records_of(row, attempt - 1, root)
+    if not prev:
+        raise SystemExit(f"refused: row {row} has no attempt-{attempt - 1} record to re-qualify")
+    cf = cause_path(attempt, root)
+    if not cf.is_file():
+        raise SystemExit(f"refused: no committed cause record {cf.name} (B1-R re-qualification of row {row})")
+    doc = json.loads(cf.read_text())
+    if not (doc.get("phase") == "B1-R" and doc.get("src_change") and doc.get("cause")
+            and doc.get("src_ionmc_tree")):  # fmt: skip
+        raise SystemExit(f"refused: {cf.name} must carry phase B1-R, src_change, src_ionmc_tree and cause")
+    tree = src_tree()
+    if tree != doc["src_ionmc_tree"] or tree != B1R_SRC_TREE:
+        raise SystemExit(f"refused: src/ionmc tree {tree} is not the B1-R tree {B1R_SRC_TREE} of {cf.name}")
+    if any(r.get("src_ionmc_tree") == tree for r in prev) or tree in doc.get("attempt1_trees", []):
+        raise SystemExit("refused: src/ionmc is unchanged since the attempt-(A-1) records (no re-run on an "
+                         "unchanged tree)")  # fmt: skip
+    if _records_of(row, attempt, root):
+        raise SystemExit(f"refused: row {row} already has an attempt-{attempt} record")
+
+
+def require_attempt(row: int, attempt: int, root: Path | None = None, candidate: str = "none") -> None:
+    """Rule (d), per ROW (clarification 1, point 3).  ``candidate`` = "a12-k" is the B1-R arm (A-13 item
+    (12), clarification 3 (d)): only rows 14, 17, 18, 19, 20 and attempts >= 2; attempt 2 is admitted by the
+    committed cause record, later attempts by the FAIL + attempt-record path below.  The arm "none" is
+    refused at an attempt whose B1-R cause record exists."""
     root = B1_DIR if root is None else root
+    _check_ion_candidate(candidate)
     if row not in ROW_FILES:
         raise SystemExit(f"refused: row {row} is not a B1 row")
     if attempt < 1:
         raise SystemExit("refused: attempt must be >= 1")
     if attempt > MAX_ATTEMPT:
         raise SystemExit(f"STOP (4th failure): row {row} has no further attempt")
+    if candidate == "a12-k":
+        if row not in B1R_ROWS:
+            raise SystemExit(f"refused: row {row} is not a B1-R row (rows {B1R_ROWS}; PAR-STAT rows 15/16 are superseded)")
+        if attempt == 1:
+            raise SystemExit("refused: the a12-k arm is B1-R only (attempt >= 2)")
+        prev = _records_of(row, attempt - 1, root)
+        has_cause = cause_path(attempt, root).is_file()
+        if not has_cause and (attempt == 2 or not (prev and attempt_failed(row, attempt - 1, root))
+                              or any(arm_name(r) != "a12-k" for r in prev)):  # fmt: skip
+            raise SystemExit(f"refused: B1-R attempt {attempt} of row {row} needs the committed "
+                             f"{cause_path(attempt, root).name} (attempt 2) or a committed B1-R attempt-"
+                             f"{attempt - 1} FAIL (later attempts)")  # fmt: skip
+        if has_cause:
+            _require_b1r_cause(row, attempt, root)
+            return
+    elif attempt >= 2 and cause_path(attempt, root).is_file():
+        raise SystemExit(f"refused: {cause_path(attempt, root).name} exists: attempt {attempt} is a B1-R attempt "
+                         "and needs --ion-candidate a12-k")  # fmt: skip
     if attempt == 1:
         if _records_of(row, 1, root):
             raise SystemExit(f"refused: row {row} already has an attempt-1 record")
@@ -352,14 +426,26 @@ def host_gate() -> tuple[str, str]:
     return sha, src_tree()
 
 
-def common(cmd: str, row: int, sha: str, tree: str, attempt: int, **kw: Any) -> dict[str, Any]:
+def arm_fields(eff: Any, candidate: str) -> dict[str, Any]:
+    """Provenance of the B1-R arm (empty for "none", so attempt-1 records keep their keys): the effective
+    ``nuclear.ion_candidate`` block, the table's ``npz_sha256`` and ``phase`` "B1-R"."""
+    if candidate == "none":
+        return {}
+    s = eff.ion_nuclear.summary()
+    return {"ion_candidate": s["ion_candidate"], "npz_sha256": s["npz_sha256"], "phase": "B1-R"}
+
+
+def common(cmd: str, row: int, sha: str, tree: str, attempt: int, *, eff: Any = None,
+           candidate: str = "none", **kw: Any) -> dict[str, Any]:  # fmt: skip
     probe = D.thread_probe()
+    table_id = D.EVIDENCE_TABLE_ID if eff is None else eff.ion_nuclear.table.table_id
     return {"schema": SCHEMA, "row": row, "cmd": cmd, "attempt": attempt, "code_sha": sha,
-            "dirty": False, "src_ionmc_tree": tree, "table_id": D.EVIDENCE_TABLE_ID,
+            "dirty": False, "src_ionmc_tree": tree, "table_id": table_id,
             "host_env": D.observed_host_env(), "host_env_before_numpy": ENV_BEFORE_NUMPY,
             "thread_probe": probe, "versions": versions(), "hardware": hardware(),
             "precision": "float64", "device": "cpu", "cpu_workers": 1,
-            "backend_qualification": "b1-unqualified", "footer": FOOTER, **kw}  # fmt: skip
+            "backend_qualification": "b1-unqualified", "footer": FOOTER,
+            **(arm_fields(eff, candidate) if eff is not None else {}), **kw}  # fmt: skip
 
 
 def write_record(row: int, stem: str, rec: dict[str, Any]) -> Path:
@@ -380,15 +466,28 @@ def batches_for(n: int) -> int:
     return 2 if n == PERF_WARM_N else int(D.campaign2_batches(n))
 
 
-def make_eff(case: tuple[str, float, int], n: int, n_batches: int, seed: int, *, control: str = "none",
-             diag: bool = False, trace: int = 0, memory_budget: int | None = None) -> Any:  # fmt: skip
-    """``validate(build_config(...))`` of the campaign main geometry (backend python); diagnostics
-    on request."""
+def arm_of(candidate: str) -> tuple[str, dict[str, Any]]:
+    """``(table_id, physics_extra)`` of the arm.  "none" is the campaign-2 evidence arm (attempt 1);
+    "a12-k" is M_K (A-13 clarification 3 (b)): the A-12 candidate table id and ``nuclear_ion_candidate``
+    passed through the frozen driver's ``physics_extra``."""
+    _check_ion_candidate(candidate)
+    if candidate == "none":
+        return D.EVIDENCE_TABLE_ID, D.EVIDENCE_PHYSICS_EXTRA
     from ionmc import config as cfg
 
+    return cfg.A13_CANDIDATE_TABLE_ID, {**D.EVIDENCE_PHYSICS_EXTRA, "nuclear_ion_candidate": "a12-k"}
+
+
+def make_eff(case: tuple[str, float, int], n: int, n_batches: int, seed: int, *, control: str = "none",
+             diag: bool = False, trace: int = 0, memory_budget: int | None = None,
+             candidate: str = "none") -> Any:  # fmt: skip
+    """``validate(build_config(...))`` of the campaign main geometry (backend python); diagnostics
+    on request; ``candidate`` selects the arm (``arm_of``)."""
+    from ionmc import config as cfg
+
+    table_id, extra = arm_of(candidate)
     c = D.build_config({"ion": case[0], "e_per_u": case[1], "thin": False, "nuclear": True,
-                        "control": control}, n, n_batches, seed, D.EVIDENCE_TABLE_ID,
-                       D.EVIDENCE_PHYSICS_EXTRA)  # fmt: skip
+                        "control": control}, n, n_batches, seed, table_id, extra)  # fmt: skip
     if memory_budget is not None:  # PAR-STAT only: the per-batch accumulators of the super-batches
         c = dataclasses.replace(c, run=dataclasses.replace(c.run, memory_budget_bytes=memory_budget))
     if diag:
@@ -484,42 +583,88 @@ def par_fn_records(attempt: int, make: dict[str, Any]) -> dict[str, Any]:
     return load_parity().par_fn_ladder(make)  # type: ignore[no-any-return]
 
 
+def candidate_provenance(eff: Any, load_candidate: Any = None, load_default: Any = None) -> dict[str, Any]:
+    """A-13 clarification 3 (f): the table behind the PAR-FN host pack is the candidate (id and npz sha256
+    equal to ``load_candidate_a12``'s) and its 12C (6, 12) per-projectile arrays equal the candidate's
+    bitwise and differ from the default table's (non-vacuity: the pack came from K, not from B)."""
+    import numpy as np
+
+    from ionmc import config as cfg
+    from ionmc.nuclear.ion_a12_candidate import load_candidate_a12
+    from ionmc.nuclear.ion_tables import NuclearIonTable
+
+    cand = (load_candidate or (lambda: load_candidate_a12(None, cfg.A13_CANDIDATE_TABLE_ID,
+                                                          allow_a12_candidate=True)))()  # fmt: skip
+    base = (load_default or (lambda: NuclearIonTable.load(D.EVIDENCE_TABLE_ID)))()
+    tab = eff.ion_nuclear.table
+    out: dict[str, Any] = {"table_id": tab.table_id, "npz_sha256": tab.info["npz_sha256"],
+                           "candidate_table_id": cand.table_id, "candidate_npz_sha256": cand.info["npz_sha256"],
+                           "default_table_id": base.table_id}  # fmt: skip
+    out["id_and_sha_equal_candidate"] = bool(tab.table_id == cand.table_id == cfg.A13_CANDIDATE_TABLE_ID
+                                             and out["npz_sha256"] == out["candidate_npz_sha256"])  # fmt: skip
+    ip, ib = tab.projectiles.index((6, 12)), base.projectiles.index((6, 12))
+    ic = cand.projectiles.index((6, 12))
+    n_p, equal, differ, names = len(tab.projectiles), [], [], []
+    for name in sorted(tab.arrays):
+        a = tab.arrays[name]
+        if a.ndim < 2 or a.shape[0] != n_p:
+            continue
+        names.append(name)
+        equal.append(bool(np.array_equal(a[ip], cand.arrays[name][ic])))
+        b = base.arrays.get(name)
+        differ.append(b is None or b[ib].shape != a[ip].shape or not np.array_equal(a[ip], b[ib]))
+    out["c12_arrays"] = names
+    out["c12_equal_candidate_bitwise"] = bool(names and all(equal))
+    out["c12_differs_from_default"] = bool(any(differ))
+    out["pass"] = bool(out["id_and_sha_equal_candidate"] and out["c12_equal_candidate_bitwise"]
+                       and out["c12_differs_from_default"])  # fmt: skip
+    return out
+
+
 # -- host commands -------------------------------------------------------------------------------
-def host_par_fn(attempt: int) -> int:
+def host_par_fn(attempt: int, candidate: str = "none") -> int:
     sha, tree = host_gate()
-    require_attempt(18, attempt)
+    require_attempt(18, attempt, candidate=candidate)
     require_planned(18, attempt, [seed_of(18, k_par_fn(i, attempt)) for _, _, i in PC.values()])
     t0 = time.perf_counter()
     seeds = {c: seed_of(18, k_par_fn(PC[c][2], attempt)) for c in PC}
-    body = par_fn_records(attempt, {c: (lambda n, c=c: make_eff(PC[c], n, 10, seeds[c])) for c in PC})
-    cases = {c: make_eff(PC[c], body["n_rec"], 10, seeds[c]) for c in PC}
-    rec = common("par-fn-record", 18, sha, tree, attempt, seeds=seeds, n=body["n_rec"], n_batches=10,
-                 eff_digest={c: D.eff_digest(e) for c, e in cases.items()}, wall_s=time.perf_counter() - t0,
-                 verdict="PASS" if body["pass"] else "FAIL", **body)  # fmt: skip
+    body = par_fn_records(attempt, {c: (lambda n, c=c: make_eff(PC[c], n, 10, seeds[c], candidate=candidate))
+                                    for c in PC})  # fmt: skip
+    cases = {c: make_eff(PC[c], body["n_rec"], 10, seeds[c], candidate=candidate) for c in PC}
+    extra: dict[str, Any] = {}
+    ok = bool(body["pass"])
+    if candidate != "none":
+        prov = {c: candidate_provenance(e) for c, e in cases.items()}
+        extra["candidate_provenance"] = prov
+        ok = ok and all(p["pass"] for p in prov.values())
+    rec = common("par-fn-record", 18, sha, tree, attempt, eff=cases["he150"], candidate=candidate, seeds=seeds,
+                 n=body["n_rec"], n_batches=10, eff_digest={c: D.eff_digest(e) for c, e in cases.items()},
+                 wall_s=time.perf_counter() - t0, verdict="PASS" if ok else "FAIL", **extra, **body)  # fmt: skip
     print(write_record(18, f"par-fn-attempt-{attempt}", rec), rec["verdict"])
     return 0  # a scientific FAIL is a successfully written record (verdict in the JSON), exit 0
 
 
-def host_par_hist(case: str, attempt: int) -> int:
+def host_par_hist(case: str, attempt: int, candidate: str = "none") -> int:
     sha, tree = host_gate()
-    require_attempt(14, attempt)
+    require_attempt(14, attempt, candidate=candidate)
     seed = seed_of(14, k_par_hist(PC[case][2], attempt))
     require_planned(14, attempt, [seed])
     t0 = time.perf_counter()
-    ed = make_eff(PC[case], PAR_HIST_N, PAR_HIST_B, seed, diag=True, trace=PAR_HIST_N)
-    ep = make_eff(PC[case], PAR_HIST_N, PAR_HIST_B, seed)
+    ed = make_eff(PC[case], PAR_HIST_N, PAR_HIST_B, seed, diag=True, trace=PAR_HIST_N, candidate=candidate)
+    ep = make_eff(PC[case], PAR_HIST_N, PAR_HIST_B, seed, candidate=candidate)
     body = measure_par_hist(ed, ep, PAR_HIST_N)
-    rec = common("par-hist", 14, sha, tree, attempt, case=case, seeds=[seed], n_batches=PAR_HIST_B,
+    rec = common("par-hist", 14, sha, tree, attempt, eff=ed, candidate=candidate, case=case, seeds=[seed], n_batches=PAR_HIST_B,
                  eff_digest=D.eff_digest(ed), wall_s=time.perf_counter() - t0,
                  verdict="PASS" if body["pass"] else "FAIL", **body)  # fmt: skip
     print(write_record(14, f"par-hist-{case}-attempt-{attempt}", rec), rec["verdict"])
     return 0  # a scientific FAIL is a successfully written record (verdict in the JSON), exit 0
 
 
-def host_par_stat(side: str, attempt: int, control: str | None, variant: str = "a") -> int:
+def host_par_stat(side: str, attempt: int, control: str | None, variant: str = "a",
+                  candidate: str = "none") -> int:  # fmt: skip
     sha, tree = host_gate()
     row = (16 if side == "warp" else 15) + (4 if variant == "b" else 0)
-    require_attempt(row, attempt)
+    require_attempt(row, attempt, candidate=candidate)
     if control and side != "warp":
         raise SystemExit("refused: --control is valid only with --side warp")
     k = k_par_stat(side, attempt, bool(control))
@@ -528,25 +673,28 @@ def host_par_stat(side: str, attempt: int, control: str | None, variant: str = "
     t0 = time.perf_counter()
     n = (PAR_STAT_B_N if variant == "b" else PAR_STAT_N)[side]
     nb = batches_for(n)
-    eff = make_eff(PC["c250"], n, nb, seed, control=control or "none", memory_budget=PAR_STAT_MEMORY_BUDGET)
+    eff = make_eff(PC["c250"], n, nb, seed, control=control or "none", memory_budget=PAR_STAT_MEMORY_BUDGET,
+                   candidate=candidate)  # fmt: skip
     z_p = 6
     body = measure_par_stat(eff, side, z_p, n, nb)
     stem = f"par-stat-{'b-' if variant == 'b' else ''}{side}{'-control' if control else ''}-attempt-{attempt}"
     extra = {"variant": "b"} if variant == "b" else {}
-    rec = common("par-stat", row, sha, tree, attempt, case="c250", side=side, control=control, seeds=[seed],
+    rec = common("par-stat", row, sha, tree, attempt, eff=eff, candidate=candidate, case="c250", side=side, control=control, seeds=[seed],
                  eff_digest=D.eff_digest(eff), wall_s=time.perf_counter() - t0, verdict="RECORDED",
                  **extra, **body)  # fmt: skip
     print(write_record(row, stem, rec))
     return 0
 
 
-def cold_compile_seconds(case: str, seed: int) -> dict[str, Any]:
+def cold_compile_seconds(case: str, seed: int, candidate: str = "none") -> dict[str, Any]:
     """Report-only: compile of the no-diag kernel with an EMPTY temporary Warp kernel cache (subprocess)."""
     import tempfile
 
     with tempfile.TemporaryDirectory() as tmp:
         r = subprocess.run([sys.executable, str(HERE / Path(SELF_REL).name), "cold-compile", "--case", case,
-                            "--seed", str(seed), "--cache", tmp], capture_output=True, text=True,
+                            "--seed", str(seed), "--cache", tmp,
+                            *(["--ion-candidate", candidate] if candidate != "none" else [])],
+                           capture_output=True, text=True,
                            check=False, cwd=ROOT)  # fmt: skip
     try:
         return {"compile_cold_s": float(json.loads(r.stdout.strip().splitlines()[-1])["compile_s"])}
@@ -554,35 +702,36 @@ def cold_compile_seconds(case: str, seed: int) -> dict[str, Any]:
         return {"compile_cold_error": (r.stderr or r.stdout)[-300:]}
 
 
-def host_cold_compile(case: str, seed: int, cache: str) -> int:
+def host_cold_compile(case: str, seed: int, cache: str, candidate: str = "none") -> int:
     import warp as wp
 
     wp.config.kernel_cache_dir = cache
     from ionmc.transport import warp_ion_nuclear as WN
 
-    eff = make_eff(PERF_CASES[case], PERF_WARM_N, batches_for(PERF_WARM_N), seed)
+    eff = make_eff(PERF_CASES[case], PERF_WARM_N, batches_for(PERF_WARM_N), seed, candidate=candidate)
     print(json.dumps({"compile_s": WN.IonNuclearWarpRunner(eff).compile_s}))
     return 0
 
 
-def host_perf(side: str, case: str, attempt: int) -> int:
+def host_perf(side: str, case: str, attempt: int, candidate: str = "none") -> int:
     sha, tree = host_gate()
-    require_attempt(17, attempt)
+    require_attempt(17, attempt, candidate=candidate)
     ion, e, i = PERF_CASES[case]
     seeds = {r: seed_of(17, k_perf(i, attempt, r)) for r in range(0, PERF_REPEATS + 1)}
     require_planned(17, attempt, list(seeds.values()))
     t0 = time.perf_counter()
     n = PERF_N[side]
-    cold = cold_compile_seconds(case, seeds[0]) if side == "warp" else {}
+    cold = cold_compile_seconds(case, seeds[0], candidate) if side == "warp" else {}
 
     def make(nn: int, seed: int) -> Any:
-        return make_eff(PERF_CASES[case], nn, batches_for(nn), seed)
+        return make_eff(PERF_CASES[case], nn, batches_for(nn), seed, candidate=candidate)
 
     def sim_run() -> float:
         from ionmc.simulation import Simulation
 
+        table_id, extra = arm_of(candidate)
         cfg = D.build_config({"ion": ion, "e_per_u": e, "thin": False, "nuclear": True, "control": "none"},
-                             300, batches_for(300), seeds[1], D.EVIDENCE_TABLE_ID, D.EVIDENCE_PHYSICS_EXTRA)  # fmt: skip
+                             300, batches_for(300), seeds[1], table_id, extra)  # fmt: skip
         t = time.perf_counter()
         Simulation(cfg).run()
         return time.perf_counter() - t
@@ -590,7 +739,7 @@ def host_perf(side: str, case: str, attempt: int) -> int:
     body = measure_perf(side, make, seeds, n, PERF_WARM_N, sim_run if side == "python" else None)
     body.update(cold)
     eff = make(n, seeds[1])
-    rec = common("perf", 17, sha, tree, attempt, case=case, side=side, n=n, n_batches=batches_for(n),
+    rec = common("perf", 17, sha, tree, attempt, eff=eff, candidate=candidate, case=case, side=side, n=n, n_batches=batches_for(n),
                  seeds=[{"r": r, "k": k_perf(i, attempt, r), "seed": s} for r, s in seeds.items()],
                  eff_digest=D.eff_digest(eff), wall_s=time.perf_counter() - t0, verdict="RECORDED",
                  gating_threads={"device": "cpu", "cpu_workers": 1, "single_process": True}, **body)  # fmt: skip
@@ -602,14 +751,28 @@ def host_perf(side: str, case: str, attempt: int) -> int:
 PROVENANCE_KEYS = ("code_sha", "src_ionmc_tree", "table_id")
 
 
-def rebuild_digest(control: str, seed: int) -> str:
+def arm_name(rec: dict[str, Any]) -> str:
+    """The arm a record was produced on: ``ion_candidate.name`` (B1-R) or "none" (attempt 1)."""
+    ic = rec.get("ion_candidate")
+    return str(ic["name"]) if isinstance(ic, dict) else "none"
+
+
+def require_same_arm(recs: dict[str, dict[str, Any]]) -> str:
+    arms = {n: (arm_name(r), r.get("table_id")) for n, r in recs.items()}
+    if len(set(arms.values())) != 1:
+        raise SystemExit(f"refused: records mix arms (ion_candidate, table_id): {arms}")
+    return next(iter(arms.values()))[0]
+
+
+def rebuild_digest(control: str, seed: int, candidate: str = "none") -> str:
     """``eff_digest(validate(build_config(C250 nominal / control)))`` at grading time (the digest excludes
     seed, n_histories and n_batches but keeps the histories per batch, hence ``REBUILD_N`` = 100 with
     ``batches_for(100)`` = 2, i.e. the 50 per batch of every PAR-STAT record).  Needs the LV cache."""
     if not os.environ.get("IONMC_CACHE_DIR"):
         raise SystemExit("refused: IONMC_CACHE_DIR is unset; the grader rebuilds the effective configuration")
     return str(D.eff_digest(make_eff(PC["c250"], REBUILD_N, batches_for(REBUILD_N), seed, control=control,
-                                 memory_budget=PAR_STAT_MEMORY_BUDGET)))
+                                 memory_budget=PAR_STAT_MEMORY_BUDGET,
+                                     candidate=candidate)))
 
 
 def par_stat_grade(py: dict[str, Any], warp: dict[str, Any], ctl: dict[str, Any],
@@ -618,6 +781,7 @@ def par_stat_grade(py: dict[str, Any], warp: dict[str, Any], ctl: dict[str, Any]
     fingerprint, and python/warp share ``eff_digest`` (the control's digest differs by the control only;
     it is recorded)."""
     recs = {"python": py, "warp": warp, "warp-control": ctl}
+    arm = require_same_arm(recs)
     for key in PROVENANCE_KEYS:
         vals = {n: r.get(key) for n, r in recs.items()}
         if len(set(map(str, vals.values()))) != 1 or None in vals.values():
@@ -626,7 +790,8 @@ def par_stat_grade(py: dict[str, Any], warp: dict[str, Any], ctl: dict[str, Any]
         raise SystemExit("refused: PAR-STAT records come from different hardware fingerprints")
     if py.get("eff_digest") is None or py.get("eff_digest") != warp.get("eff_digest"):
         raise SystemExit("refused: PAR-STAT python and warp records have different eff_digest")
-    rb = rebuild if rebuild is not None else (lambda control: rebuild_digest(control, int(py.get("seeds", [1])[0])))
+    rb = rebuild if rebuild is not None else (lambda control: rebuild_digest(control, int(py.get("seeds", [1])[0]),
+                                                           *([arm] if arm != "none" else [])))  # fmt: skip
     for name, rec, control in (("python", py, "none"), ("warp", warp, "none"), ("warp-control", ctl, CONTROL)):
         if rec["eff_digest"] != rb(control):
             raise SystemExit(f"refused: the {name} record's eff_digest differs from the rebuilt "
@@ -646,7 +811,8 @@ def par_stat_grade(py: dict[str, Any], warp: dict[str, Any], ctl: dict[str, Any]
         "power_control": "FAIL-as-required" if not control["pass"] else "PASS",
         "control_pair": control, "footer": FOOTER,
         "provenance": {**{k: py[k] for k in PROVENANCE_KEYS}, "eff_digest": py["eff_digest"],
-                       "eff_digest_control": ctl.get("eff_digest")},
+                       "eff_digest_control": ctl.get("eff_digest"),
+                       **({} if arm == "none" else {"ion_candidate": arm})},
     }  # fmt: skip
     if control["pass"]:
         out["status"] = "STOP: PAR-STAT non-discriminating"
@@ -670,6 +836,7 @@ def perf_grade(recs: dict[tuple[str, str], dict[str, Any]]) -> dict[str, Any]:
     hw = {json.dumps(r["hardware"], sort_keys=True) for r in recs.values()}
     if len(shas) != 1 or len(hw) != 1:
         raise SystemExit("refused: perf records come from different SHAs or hardware fingerprints")
+    require_same_arm({f"{s}-{c}": r for (s, c), r in recs.items()})
     cases: dict[str, Any] = {}
     ok = True
     for c in PERF_CASES:
@@ -697,17 +864,23 @@ def _load_b1(name: str) -> dict[str, Any]:
 def cmd_par_stat_grade(attempt: int, variant: str = "a") -> int:
     pre = "par-stat-b-" if variant == "b" else "par-stat-"
     py, w, c = (_load_b1(f"{pre}{s}-attempt-{attempt}.json") for s in ("python", "warp", "warp-control"))
+    dest = B1_DIR / f"{pre}grade-attempt-{attempt}.json"
+    if attempt >= 2 and dest.exists():
+        raise SystemExit(f"refused: {dest.name} already exists (no overwrite of a grade at attempt >= 2)")
     out = par_stat_grade(py, w, c)
     extra = {"variant": "b"} if variant == "b" else {}
-    (B1_DIR / f"{pre}grade-attempt-{attempt}.json").write_text(dumps({"attempt": attempt, **extra, **out}))
+    dest.write_text(dumps({"attempt": attempt, **extra, **out}))
     print(out["verdict"], out.get("status", ""))
     return 0 if out["verdict"] == "PASS" else 1
 
 
 def cmd_perf_grade(attempt: int) -> int:
     recs = {(s, c): _load_b1(f"perf-{s}-{c}-attempt-{attempt}.json") for c in PERF_CASES for s in ("python", "warp")}
+    dest = B1_DIR / f"perf-grade-attempt-{attempt}.json"
+    if attempt >= 2 and dest.exists():
+        raise SystemExit(f"refused: {dest.name} already exists (no overwrite of a grade at attempt >= 2)")
     out = perf_grade(recs)
-    (B1_DIR / f"perf-grade-attempt-{attempt}.json").write_text(dumps({"attempt": attempt, **out}))
+    dest.write_text(dumps({"attempt": attempt, **out}))
     print(out["verdict"])
     return 0 if out["verdict"] == "PASS" else 1
 
@@ -718,6 +891,8 @@ def entry_of(rec: dict[str, Any]) -> dict[str, Any]:
            "side": rec.get("side"), "control": rec.get("control")}  # fmt: skip
     if rec.get("variant"):
         out["variant"] = rec["variant"]
+    if arm_name(rec) != "none":
+        out["ion_candidate"] = arm_name(rec)
     return out
 
 
@@ -853,6 +1028,41 @@ def cmd_bind(row: int, attempt: int) -> int:
     return 0
 
 
+# -- B1-R cause record (sandbox) ----------------------------------------------------------------
+def cmd_b1r_cause(attempt: int, root: Path | None = None) -> int:
+    """Writes ``b1r-cause-attempt-<A>.json`` once (refuses if present): the committed cause record that
+    admits the B1-R re-qualification re-run (A-8 (d) condition (1); A-13 item (12), clarification 3 (d)).
+    Refuses a dirty tree other than its own output, an unchanged tree and a tree other than 5a0435ad's."""
+    root = B1_DIR if root is None else root
+    if not 2 <= attempt <= MAX_ATTEMPT:
+        raise SystemExit(f"refused: B1-R attempt must be in 2..{MAX_ATTEMPT}")
+    dest = cause_path(attempt, root)
+    if dest.exists():
+        raise SystemExit(f"refused: {dest.name} already exists")
+    st = subprocess.run(["git", "status", "--porcelain"], cwd=ROOT, capture_output=True, text=True, check=False)
+    own = str(dest.relative_to(ROOT)) if dest.is_relative_to(ROOT) else dest.name
+    dirty = [ln for ln in st.stdout.splitlines() if ln[3:].strip() != own]
+    if st.returncode != 0 or dirty:
+        raise SystemExit(f"refused: the working tree is dirty ({len(dirty)} path(s)) or git failed")
+    tree = src_tree()
+    if tree != B1R_SRC_TREE:
+        raise SystemExit(f"refused: src/ionmc tree {tree} is not the B1-R tree {B1R_SRC_TREE}")
+    trees = sorted({r["src_ionmc_tree"] for row in B1R_ROWS for r in _records_of(row, attempt - 1, root)
+                    if r.get("src_ionmc_tree")})  # fmt: skip
+    if not trees:
+        raise SystemExit(f"refused: no committed attempt-{attempt - 1} record of rows {B1R_ROWS}")
+    if tree in trees:
+        raise SystemExit("refused: src/ionmc is unchanged since the attempt-(A-1) records")
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True, check=False)
+    doc = {"phase": "B1-R", "amendment": "A-13 (12)", "attempt": attempt, "src_change": B1R_SRC_CHANGE,
+           "src_ionmc_tree": tree, "attempt1_trees": trees, "cause": B1R_CAUSE,
+           "code_sha": head.stdout.strip(), "footer": FOOTER}  # fmt: skip
+    root.mkdir(parents=True, exist_ok=True)
+    dest.write_text(dumps(doc))
+    print(f"wrote {dest.name}")
+    return 0
+
+
 # -- summary (sandbox) -------------------------------------------------------------------------
 def render_summary(recs: dict[str, dict[str, Any]], ledger: dict[str, Any],
                    grades: dict[str, dict[str, Any]] | None = None,
@@ -860,6 +1070,7 @@ def render_summary(recs: dict[str, dict[str, Any]], ledger: dict[str, Any],
     """Deterministic README of the committed B1 JSON only."""
     lines = ["# V3-009 B1 host qualification (committed records)", ""]
     walls = 0.0
+    walls_r = 0.0
     for name in sorted(recs):
         r = recs[name]
         v = r.get("verdict", "")
@@ -868,13 +1079,22 @@ def render_summary(recs: dict[str, dict[str, Any]], ledger: dict[str, Any],
                      f"attempt {r.get('attempt', '')}, seeds {json.dumps(seeds, sort_keys=True)}, "
                      f"N {r.get('n', '')}, verdict {v}"
                      + (f", variant {r.get('variant', 'a')}" if r.get("cmd") == "par-stat" else ""))  # fmt: skip
-        walls += float(r.get("wall_s", 0.0) or 0.0)
+        if r.get("phase") == "B1-R":  # B1-R walls never count against the B1 cap
+            walls_r += float(r.get("wall_s", 0.0) or 0.0)
+        else:
+            walls += float(r.get("wall_s", 0.0) or 0.0)
     cons = [x for x in ledger["entries"] if x["status"] == "consumed"]
     hours = walls / 3600.0
     lines += ["", f"Seeds: {len(ledger['entries'])} planned, {len(cons)} consumed.",
               f"Cumulative B1 host wall of the bound records: {hours:.3f} h of the {CAP_HOURS:.0f} h cap."]  # fmt: skip
     if hours > CAP_HOURS:
         lines.append("STOP: the 6 h B1 host-time cap is exceeded.")
+    if any(r.get("phase") == "B1-R" for r in recs.values()):
+        hours_r = walls_r / 3600.0
+        lines.append(f"Cumulative B1-R host wall of the bound records: {hours_r:.3f} h of the "
+                     f"{B1R_BUDGET_H:.1f} h phase budget (logged host-run elapsed is counted by the orchestrator).")  # fmt: skip
+        if hours_r > B1R_BUDGET_H:
+            lines.append("STOP: the 4.0 h B1-R host-time budget is exceeded.")
     lim: list[str] = []
     for name in sorted(recs):
         n_tok = (nonstd or {}).get(name, 0)
@@ -920,12 +1140,16 @@ def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="v3009_b1.py", description="V3-009 B1 host qualification driver")
     sub = ap.add_subparsers(dest="cmd", required=True)
     att: dict[str, Any] = {"type": int, "required": True}
+    cand: dict[str, Any] = {"choices": ION_CANDIDATES, "default": "none"}
     p = sub.add_parser("par-fn-record")
     p.add_argument("--attempt", **att)
+    p.add_argument("--ion-candidate", **cand)
     p = sub.add_parser("par-hist")
     p.add_argument("--case", choices=sorted(PC), required=True)
     p.add_argument("--attempt", **att)
+    p.add_argument("--ion-candidate", **cand)
     p = sub.add_parser("par-stat")
+    p.add_argument("--ion-candidate", **cand)
     p.add_argument("--side", choices=("python", "warp"), required=True)
     p.add_argument("--attempt", **att)
     p.add_argument("--control", choices=(CONTROL,))
@@ -934,8 +1158,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--side", choices=("python", "warp"), required=True)
     p.add_argument("--case", choices=sorted(PERF_CASES), required=True)
     p.add_argument("--attempt", **att)
+    p.add_argument("--ion-candidate", **cand)
     p = sub.add_parser("ledger")
     p.add_argument("--attempt", type=int, default=1)
+    p.add_argument("--b1r", action="store_true")
+    p = sub.add_parser("b1r-cause")
+    p.add_argument("--attempt", **att)
     p = sub.add_parser("bind")
     p.add_argument("--row", type=int, required=True)
     p.add_argument("--attempt", **att)
@@ -949,6 +1177,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--case", choices=sorted(PERF_CASES), required=True)
     p.add_argument("--seed", type=int, required=True)
     p.add_argument("--cache", required=True)
+    p.add_argument("--ion-candidate", **cand)
     return ap
 
 
@@ -964,17 +1193,19 @@ def main(argv: list[str]) -> int:
     if a.cmd == "par-stat" and a.control and a.side != "warp":
         raise SystemExit("refused: --control is valid only with --side warp")
     if a.cmd == "par-fn-record":
-        return host_par_fn(a.attempt)
+        return host_par_fn(a.attempt, a.ion_candidate)
     if a.cmd == "par-hist":
-        return host_par_hist(a.case, a.attempt)
+        return host_par_hist(a.case, a.attempt, a.ion_candidate)
     if a.cmd == "par-stat":
-        return host_par_stat(a.side, a.attempt, a.control, a.variant)
+        return host_par_stat(a.side, a.attempt, a.control, a.variant, a.ion_candidate)
     if a.cmd == "perf":
-        return host_perf(a.side, a.case, a.attempt)
+        return host_perf(a.side, a.case, a.attempt, a.ion_candidate)
     if a.cmd == "cold-compile":
-        return host_cold_compile(a.case, a.seed, a.cache)
+        return host_cold_compile(a.case, a.seed, a.cache, a.ion_candidate)
     if a.cmd == "ledger":
-        return cmd_ledger(a.attempt)
+        return cmd_ledger(a.attempt, a.b1r)
+    if a.cmd == "b1r-cause":
+        return cmd_b1r_cause(a.attempt)
     if a.cmd == "bind":
         return cmd_bind(a.row, a.attempt)
     if a.cmd == "par-stat-grade":

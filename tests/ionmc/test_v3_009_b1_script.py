@@ -1147,3 +1147,471 @@ def test_canonical_bytes_is_nan_to_null_only(tmp_path: Path) -> None:
         b'{"s": "a NaN b", "v": null, "w": [null,null], "t": "NaN"}'
     )
     assert B._nan_to_null(b"xNaN NaNx [NaN]") == b"xNaN NaNx [null]"  # value positions only
+
+
+# -- 11. A-13 item (12) / clarification 3: B1-R support (synthetic; no host job, no real table) --
+CAND = "a12-k"
+TREE_OLD, TREE_NEW = "t" * 40, "f272f9f96a68b1c45bab835561b75fe80cb76a0c"
+
+
+def _b1r_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, cause: bool = True) -> Path:
+    """Attempt-1 records of every B1-R row (PASS) on the old tree; the cause record on request."""
+    monkeypatch.setattr(B, "src_tree", lambda rev="HEAD": TREE_NEW)
+    for name, row in (
+        ("par-hist-he150", 14), ("perf-warp-c400", 17), ("par-fn", 18),
+        ("par-stat-b-python", 19), ("par-stat-b-warp", 20), ("par-stat-warp", 16),
+    ):  # fmt: skip
+        (tmp_path / f"{name}-attempt-1.json").write_text(
+            json.dumps({"row": row, "verdict": "PASS", "src_ionmc_tree": TREE_OLD})
+        )
+    if cause:
+        (tmp_path / "b1r-cause-attempt-2.json").write_text(
+            json.dumps({"phase": "B1-R", "amendment": "A-13 (12)", "src_change": "x..y",
+                        "cause": "c",
+                        "src_ionmc_tree": TREE_NEW, "attempt1_trees": [TREE_OLD]})
+        )  # fmt: skip
+    return tmp_path
+
+
+def test_b1r_argv_round_trip_and_none_is_unchanged() -> None:
+    p, py, s = B.build_parser(), D.HOST_PYTHON, B.SELF_REL
+    ent = [
+        ({"cmd": "par-fn-record", "attempt": 2}, ["par-fn-record", "--attempt", "2"]),
+        ({"cmd": "par-hist", "case": "c250", "attempt": 2},
+         ["par-hist", "--case", "c250", "--attempt", "2"]),
+        ({"cmd": "par-stat", "side": "warp", "attempt": 2, "variant": "b", "control": B.CONTROL},
+         ["par-stat", "--side", "warp", "--attempt", "2", "--variant", "b",
+          "--control", B.CONTROL]),
+        ({"cmd": "perf", "side": "python", "case": "o400", "attempt": 2},
+         ["perf", "--side", "python", "--case", "o400", "--attempt", "2"]),
+    ]  # fmt: skip
+    for entry, tail in ent:
+        none = B.expected_argv_b1(entry)
+        assert none == [py, s, *tail] and "--ion-candidate" not in none
+        k = B.expected_argv_b1({**entry, "ion_candidate": CAND})
+        assert k == [*none, "--ion-candidate", CAND]
+        ns = p.parse_args(k[2:])
+        assert ns.ion_candidate == CAND and p.parse_args(none[2:]).ion_candidate == "none"
+        assert ("--ion-candidate", CAND) == tuple(
+            B.canonical_argv(k)[3 + 2 * sorted(x for x in k[3::2]).index("--ion-candidate") :][:2]
+        )
+    with pytest.raises(SystemExit):
+        p.parse_args(
+            ["perf", "--side", "warp", "--case", "he220", "--attempt", "2", "--ion-candidate", "x"]
+        )
+    cc = p.parse_args(
+        ["cold-compile", "--case", "c400", "--seed", "1", "--cache", "x", "--ion-candidate", CAND]
+    )
+    assert cc.ion_candidate == CAND
+    assert (
+        B.entry_of({"cmd": "perf", "attempt": 2, "case": "c400", "side": "warp"}).get(
+            "ion_candidate"
+        )
+        is None
+    )
+    rec = {
+        "cmd": "perf",
+        "attempt": 2,
+        "case": "c400",
+        "side": "warp",
+        "ion_candidate": {"name": CAND},
+    }
+    assert B.entry_of(rec)["ion_candidate"] == CAND
+    assert B.expected_argv_b1(B.entry_of(rec))[-2:] == ["--ion-candidate", CAND]
+
+
+def test_make_eff_candidate_path_passes_table_and_extra(monkeypatch: pytest.MonkeyPatch) -> None:
+    from ionmc import config as cfg
+
+    seen: list[tuple[Any, ...]] = []
+
+    class Stop(Exception):
+        pass
+
+    def spy(*args: Any) -> Any:
+        seen.append(args)
+        raise Stop
+
+    monkeypatch.setattr(D, "build_config", spy)
+    for cand in ("none", CAND):
+        with pytest.raises(Stop):
+            B.make_eff(B.PC["c250"], 20, 2, 7, candidate=cand)
+    assert seen[0][4:] == (D.EVIDENCE_TABLE_ID, D.EVIDENCE_PHYSICS_EXTRA)
+    assert seen[1][4] == cfg.A13_CANDIDATE_TABLE_ID
+    assert seen[1][5] == {**D.EVIDENCE_PHYSICS_EXTRA, "nuclear_ion_candidate": CAND}
+    with pytest.raises(SystemExit, match="ion-candidate"):
+        B.make_eff(B.PC["c250"], 20, 2, 7, candidate="other")
+
+
+def test_b1r_common_fields(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(D, "thread_probe", lambda: {})
+    monkeypatch.setattr(D, "observed_host_env", lambda: {})
+    monkeypatch.setattr(B, "versions", lambda: {})
+    monkeypatch.setattr(B, "hardware", lambda: {})
+    cand = {"name": CAND, "table_id": "K"}
+    eff = types.SimpleNamespace(ion_nuclear=types.SimpleNamespace(
+        table=types.SimpleNamespace(table_id="K"),
+        summary=lambda: {"ion_candidate": cand, "npz_sha256": "n" * 64}))  # fmt: skip
+    base = B.common("perf", 17, "a" * 40, "t", 1)
+    assert (
+        base["table_id"] == D.EVIDENCE_TABLE_ID
+        and "ion_candidate" not in base
+        and "phase" not in base
+    )
+    assert B.common("perf", 17, "a" * 40, "t", 1, eff=eff)["table_id"] == "K"
+    r = B.common("perf", 17, "a" * 40, "t", 2, eff=eff, candidate=CAND)
+    assert r["ion_candidate"] == cand and r["npz_sha256"] == "n" * 64 and r["phase"] == "B1-R"
+    assert set(r) - set(base) == {"ion_candidate", "npz_sha256", "phase"}
+    assert "source" not in r
+
+
+def test_b1r_attempt_gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _b1r_root(tmp_path, monkeypatch, cause=False)
+    for row in B.B1R_ROWS:  # no cause file
+        with pytest.raises(SystemExit, match="b1r-cause-attempt-2"):
+            B.require_attempt(row, 2, root, candidate=CAND)
+    (root / "b1r-cause-attempt-2.json").write_text(
+        json.dumps({"phase": "B1-R", "amendment": "A-13 (12)", "src_change": "x..y", "cause": "c",
+                    "src_ionmc_tree": TREE_NEW, "attempt1_trees": [TREE_OLD]})
+    )  # fmt: skip
+    monkeypatch.setattr(B, "B1R_SRC_TREE", TREE_NEW)
+    for row in B.B1R_ROWS:  # attempt-1 PASS rows are admitted
+        B.require_attempt(row, 2, root, candidate=CAND)
+    for row in (15, 16):
+        with pytest.raises(SystemExit, match="not a B1-R row"):
+            B.require_attempt(row, 2, root, candidate=CAND)
+    with pytest.raises(SystemExit, match="B1-R only"):
+        B.require_attempt(14, 1, root, candidate=CAND)
+    with pytest.raises(SystemExit, match="needs --ion-candidate a12-k"):
+        B.require_attempt(14, 2, root)  # "none" is refused where the cause record exists
+    with pytest.raises(SystemExit, match="ion-candidate"):
+        B.require_attempt(14, 2, root, candidate="other")
+    monkeypatch.setattr(
+        B, "src_tree", lambda rev="HEAD": TREE_OLD
+    )  # tree == attempt-1 tree / not the cause tree
+    with pytest.raises(SystemExit, match="not the B1-R tree"):
+        B.require_attempt(14, 2, root, candidate=CAND)
+    monkeypatch.setattr(B, "src_tree", lambda rev="HEAD": TREE_NEW)
+    monkeypatch.setattr(B, "B1R_SRC_TREE", TREE_OLD)  # a tree other than 5a0435ad's
+    with pytest.raises(SystemExit, match="not the B1-R tree"):
+        B.require_attempt(14, 2, root, candidate=CAND)
+    monkeypatch.setattr(B, "B1R_SRC_TREE", TREE_NEW)
+    for f in root.glob("*-attempt-1.json"):  # attempt-1 record on the SAME tree
+        d = json.loads(f.read_text())
+        f.write_text(json.dumps({**d, "src_ionmc_tree": TREE_NEW}))
+    with pytest.raises(SystemExit, match="unchanged"):
+        B.require_attempt(14, 2, root, candidate=CAND)
+    for f in root.glob("*-attempt-1.json"):
+        d = json.loads(f.read_text())
+        f.write_text(json.dumps({**d, "src_ionmc_tree": TREE_OLD}))
+    (root / "par-hist-he150-attempt-2.json").write_text(json.dumps({"row": 14, "verdict": "PASS"}))
+    with pytest.raises(SystemExit, match="already has an attempt-2"):
+        B.require_attempt(14, 2, root, candidate=CAND)
+    (root / "par-hist-he150-attempt-2.json").unlink()
+    (root / "b1r-cause-attempt-2.json").write_text(json.dumps({"phase": "B1-R"}))
+    with pytest.raises(SystemExit, match="must carry"):
+        B.require_attempt(14, 2, root, candidate=CAND)
+    # attempt 3 after a B1-R FAIL follows the existing FAIL + attempt-record path
+    (root / "b1r-cause-attempt-2.json").unlink()
+    (root / "par-hist-he150-attempt-2.json").write_text(
+        json.dumps(
+            {
+                "row": 14,
+                "verdict": "FAIL",
+                "src_ionmc_tree": TREE_NEW,
+                "ion_candidate": {"name": CAND},
+            }
+        )
+    )
+    with pytest.raises(SystemExit, match="attempt record"):
+        B.require_attempt(14, 3, root, candidate=CAND)
+    monkeypatch.setattr(B, "src_tree", lambda rev="HEAD": "tree-next")
+    monkeypatch.setattr(B, "B1R_SRC_TREE", "tree-next")
+    (root / "attempt-record-row14-attempt-3.json").write_text(
+        json.dumps({"src_change": "f", "cause": "c"})
+    )
+    B.require_attempt(14, 3, root, candidate=CAND)
+    with pytest.raises(SystemExit, match="4th failure"):
+        B.require_attempt(14, 4, root, candidate=CAND)
+
+
+def test_b1r_ledger_plans_exactly_five_rows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(B, "B1_DIR", tmp_path)
+    monkeypatch.setattr(B, "LEDGER_B1", tmp_path / "seed-ledger-b1.json")
+    B.cmd_ledger()
+    before = json.loads((tmp_path / "seed-ledger-b1.json").read_text())["entries"]
+    with pytest.raises(SystemExit, match="b1r-cause-attempt-2"):
+        B.cmd_ledger(2, b1r=True)
+    with pytest.raises(SystemExit, match="start at attempt 2"):
+        B.ledger_doc(None, 1, tmp_path, b1r=True)
+    (tmp_path / "b1r-cause-attempt-2.json").write_text("{}")
+    with pytest.raises(
+        SystemExit, match="--b1r"
+    ):  # the plain attempt-2 ledger is refused once B1-R is on
+        B.cmd_ledger(2)
+    B.cmd_ledger(2, b1r=True)
+    first = (tmp_path / "seed-ledger-b1.json").read_bytes()
+    B.cmd_ledger(2, b1r=True)
+    assert (tmp_path / "seed-ledger-b1.json").read_bytes() == first  # idempotent
+    ents = json.loads(first)["entries"]
+    new = [e for e in ents if e["attempt"] == 2]
+    assert len(ents) == len(before) + 18 == len(new) + len(before)
+    assert {e["r"] for e in new} == {14, 17, 18, 19, 20}
+    got = sorted(e["seed"] for e in new)
+    want = sorted(
+        [20901402, 20901412, 20901422]  # PAR-HIST row 14
+        + [20901802, 20901812, 20901822]  # PAR-FN row 18
+        + [20901912, 20902012, 20902092]  # PAR-STAT-B: python, warp, control
+        + [20901704, 20901705, 20901706, 20901714, 20901715, 20901716,
+           20901724, 20901725, 20901726]  # PERF timed (warm-up 0/10/20 is shared, not re-added)
+    )  # fmt: skip
+    assert got == want and len(set(got)) == 18
+    ctl = [e for e in new if e["control"]]
+    assert [(e["r"], e["k"]) for e in ctl] == [(20, 92)]
+    B.require_planned(18, 2, [20901802, 20901812, 20901822])
+    B.require_planned(17, 2, [20901700, 20901704, 20901705, 20901706])
+
+
+def test_b1r_grades_refuse_mixed_arms_and_overwrite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    k = {"ion_candidate": {"name": CAND}, "table_id": "tab"}
+    py, warp = _stamp(_record(1, 3000), **k), _stamp(_record(2, 30000), **k)
+    ctl = _stamp(_record(3, 30000, scale=1.10), eff="ctl", **k)
+    out = B.par_stat_grade(py, warp, ctl, RB)
+    assert out["provenance"]["ion_candidate"] == CAND
+    with pytest.raises(SystemExit, match="mix arms"):
+        B.par_stat_grade(py, {**warp, "ion_candidate": None}, ctl, RB)
+    with pytest.raises(SystemExit, match="mix arms"):
+        B.par_stat_grade(py, warp, {**ctl, "table_id": "other"}, RB)
+    seen: list[str] = []
+    monkeypatch.setattr(
+        B, "rebuild_digest", lambda control, seed, cand="none": (seen.append(cand), RB(control))[1]
+    )
+    B.par_stat_grade(py, warp, ctl)
+    assert seen == [CAND] * 3  # the grader rebuild uses the records' arm
+    base = {"code_sha": "a" * 40, "hardware": {"c": 1}, "table_id": "tab"}
+    hs = lambda s: [{"hist_s": 1.0 if s == "python" else 50.0}]  # noqa: E731
+    recs = {(s, c): {**base, "ion_candidate": {"name": CAND}, "repeats": hs(s)}
+            for c in B.PERF_CASES for s in ("python", "warp")}  # fmt: skip
+    assert B.perf_grade(recs)["verdict"] == "PASS"
+    recs[("warp", "c400")] = {**recs[("warp", "c400")], "ion_candidate": None}
+    with pytest.raises(SystemExit, match="mix arms"):
+        B.perf_grade(recs)
+    # grade files are never overwritten at attempt >= 2
+    monkeypatch.setattr(B, "B1_DIR", tmp_path)
+    for s in ("python", "warp", "warp-control"):
+        (tmp_path / f"par-stat-b-{s}-attempt-2.json").write_text(json.dumps(py))
+    for c in B.PERF_CASES:
+        for s in ("python", "warp"):
+            (tmp_path / f"perf-{s}-{c}-attempt-2.json").write_text(json.dumps(py))
+    (tmp_path / "par-stat-b-grade-attempt-2.json").write_text("{}")
+    (tmp_path / "perf-grade-attempt-2.json").write_text("{}")
+    with pytest.raises(SystemExit, match="already exists"):
+        B.cmd_par_stat_grade(2, "b")
+    with pytest.raises(SystemExit, match="already exists"):
+        B.cmd_perf_grade(2)
+
+
+def test_b1r_summary_accounting_split() -> None:
+    led = B.ledger_doc()
+    b1 = {
+        "row": 14,
+        "case": "he150",
+        "attempt": 1,
+        "seeds": [1],
+        "n": 200,
+        "verdict": "PASS",
+        "wall_s": 7200.0,
+    }
+    r = {**b1, "attempt": 2, "phase": "B1-R", "wall_s": 3600.0 * 3.0}
+    recs = {"par-hist-he150-attempt-1.json": b1}
+    plain = B.render_summary(recs, led)
+    assert "B1-R" not in plain  # no B1-R record: the README is unchanged
+    recs["par-hist-he150-attempt-2.json"] = r
+    s = B.render_summary(recs, led)
+    assert (
+        "2.000 h of the 6 h cap" in s
+        and "3.000 h of the 4.0 h phase budget" in s
+        and "STOP" not in s
+    )
+    recs["par-hist-c250-attempt-2.json"] = {**r, "wall_s": 3600.0 * 1.5}
+    s = B.render_summary(recs, led)
+    assert (
+        "2.000 h of the 6 h cap" in s and "STOP: the 4.0 h B1-R" in s and "STOP: the 6 h" not in s
+    )
+
+
+def test_b1r_cause_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(B, "B1_DIR", tmp_path)
+    root = _b1r_root(tmp_path, monkeypatch, cause=False)
+    monkeypatch.setattr(B, "B1R_SRC_TREE", TREE_NEW)
+    state = {"porcelain": ""}
+
+    def fake_run(argv: list[str], **kw: Any) -> Any:
+        out = state["porcelain"] if argv[1] == "status" else "c" * 40 + "\n"
+        return subprocess.CompletedProcess(argv, 0, out, "")
+
+    monkeypatch.setattr(B.subprocess, "run", fake_run)
+    state["porcelain"] = " M src/x.py\n"
+    with pytest.raises(SystemExit, match="dirty"):
+        B.cmd_b1r_cause(2, root)
+    state["porcelain"] = (
+        "?? " + str(root / "b1r-cause-attempt-2.json") + "\n"
+    )  # own output only: tolerated
+    monkeypatch.setattr(B, "ROOT", root)
+    state["porcelain"] = "?? b1r-cause-attempt-2.json\n"
+    with pytest.raises(SystemExit, match="outside|B1-R attempt must"):
+        B.cmd_b1r_cause(1, root)
+    B.cmd_b1r_cause(2, root)
+    doc = json.loads((root / "b1r-cause-attempt-2.json").read_text())
+    assert (
+        doc["phase"] == "B1-R"
+        and doc["amendment"] == "A-13 (12)"
+        and doc["src_change"] == "ea14b449..5a0435ad"
+    )
+    assert doc["src_ionmc_tree"] == TREE_NEW and doc["attempt1_trees"] == [TREE_OLD]
+    assert (
+        doc["cause"] == "A-13 selector commit, A-8 (d) condition (1)"
+        and doc["code_sha"] == "c" * 40
+    )
+    assert "source" not in doc
+    for row in B.B1R_ROWS:  # the written record admits the re-run
+        B.require_attempt(row, 2, root, candidate=CAND)
+    with pytest.raises(SystemExit, match="already exists"):
+        B.cmd_b1r_cause(2, root)
+    (root / "b1r-cause-attempt-2.json").unlink()
+    monkeypatch.setattr(B, "B1R_SRC_TREE", "other")
+    with pytest.raises(SystemExit, match="not the B1-R tree"):
+        B.cmd_b1r_cause(2, root)
+    monkeypatch.setattr(B, "B1R_SRC_TREE", TREE_NEW)
+    for f in root.glob("*-attempt-1.json"):
+        f.write_text(json.dumps({"row": 14, "src_ionmc_tree": TREE_NEW}))
+    with pytest.raises(SystemExit, match="unchanged"):
+        B.cmd_b1r_cause(2, root)
+    for f in root.glob("*-attempt-1.json"):
+        f.unlink()
+    with pytest.raises(SystemExit, match="no committed attempt-1 record"):
+        B.cmd_b1r_cause(2, root)
+
+
+def _fake_table(tid: str, sig: float, other: float = 1.0) -> Any:
+    arrays = {"grid_e_per_u": np.arange(5.0),  # not per-projectile
+              "sigma_eff_mb": np.full((2, 3, 4), 1.0) * np.array([other, sig])[:, None, None],
+              "chan_cdf": np.ones((2, 3))}  # fmt: skip
+    return types.SimpleNamespace(table_id=tid, info={"npz_sha256": "sha-" + tid},
+                                 projectiles=[(1, 1), (6, 12)],
+                                 arrays=arrays)  # fmt: skip
+
+
+def test_candidate_provenance_pass_and_failures() -> None:
+    from ionmc import config as cfg
+
+    kid = cfg.A13_CANDIDATE_TABLE_ID
+    cand, base = _fake_table(kid, 2.0), _fake_table(D.EVIDENCE_TABLE_ID, 3.0)
+    eff = types.SimpleNamespace(ion_nuclear=types.SimpleNamespace(table=_fake_table(kid, 2.0)))
+    ok = B.candidate_provenance(eff, lambda: cand, lambda: base)
+    assert ok["pass"] and ok["c12_equal_candidate_bitwise"] and ok["c12_differs_from_default"]
+    assert ok["c12_arrays"] == ["chan_cdf", "sigma_eff_mb"]
+    # the pack's table is B (default arrays): not equal to K
+    eff_b = types.SimpleNamespace(
+        ion_nuclear=types.SimpleNamespace(table=_fake_table(D.EVIDENCE_TABLE_ID, 3.0))
+    )
+    bad = B.candidate_provenance(eff_b, lambda: cand, lambda: base)
+    assert (
+        not bad["pass"]
+        and not bad["id_and_sha_equal_candidate"]
+        and not bad["c12_equal_candidate_bitwise"]
+    )
+    # K arrays identical to the default: the non-vacuity check fails
+    same = B.candidate_provenance(eff, lambda: cand, lambda: _fake_table(D.EVIDENCE_TABLE_ID, 2.0))
+    assert not same["pass"] and not same["c12_differs_from_default"]
+    # same id, one 12C element changed
+    t = _fake_table(kid, 2.0)
+    t.arrays["sigma_eff_mb"] = t.arrays["sigma_eff_mb"].copy()
+    t.arrays["sigma_eff_mb"][1, 0, 0] = 2.0 + 1e-15
+    odd = B.candidate_provenance(types.SimpleNamespace(ion_nuclear=types.SimpleNamespace(table=t)),
+                                 lambda: cand, lambda: base)  # fmt: skip
+    assert not odd["c12_equal_candidate_bitwise"] and not odd["pass"]
+
+
+def test_host_par_fn_candidate_provenance_sets_verdict(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A False provenance sets verdict FAIL; the candidate is threaded to make_eff and common."""
+    seen: list[Any] = []
+    eff = types.SimpleNamespace(ion_nuclear=types.SimpleNamespace(
+        table=types.SimpleNamespace(table_id="K"),
+        summary=lambda: {"ion_candidate": {"name": CAND}, "npz_sha256": "n"}))  # fmt: skip
+    monkeypatch.setattr(B, "host_gate", lambda: ("a" * 40, TREE_NEW))
+    monkeypatch.setattr(B, "require_attempt", lambda *a, **k: seen.append(k.get("candidate")))
+    monkeypatch.setattr(B, "require_planned", lambda *a: None)
+    monkeypatch.setattr(B, "make_eff", lambda *a, **k: (seen.append(k.get("candidate")), eff)[1])
+    monkeypatch.setattr(
+        B, "par_fn_records", lambda attempt, make: {"n_rec": 20, "pass": True, "cases": {}}
+    )
+    monkeypatch.setattr(D, "eff_digest", lambda e: "d")
+    monkeypatch.setattr(D, "thread_probe", lambda: {})
+    monkeypatch.setattr(D, "observed_host_env", lambda: {})
+    monkeypatch.setattr(B, "versions", lambda: {})
+    monkeypatch.setattr(B, "hardware", lambda: {})
+    monkeypatch.setattr(B, "ROOT", tmp_path)
+    for good in (True, False):
+        monkeypatch.setattr(B, "candidate_provenance", lambda e, good=good: {"pass": good})
+        B.host_par_fn(2, CAND)
+        rec = json.loads((tmp_path / B.GEN_REL / "18" / "par-fn-attempt-2.json").read_text())
+        assert rec["verdict"] == ("PASS" if good else "FAIL") and rec["phase"] == "B1-R"
+        assert set(rec["candidate_provenance"]) == set(B.PC)
+        (tmp_path / B.GEN_REL / "18" / "par-fn-attempt-2.json").unlink()
+    assert set(seen) == {CAND}
+
+
+@pytest.mark.skipif(
+    os.environ.get("IONMC_LV_TIER") != "1", reason="LV tier: real tables, validate only"
+)
+def test_lv_b1r_candidate_configurations_validate_and_digests() -> None:
+    """Every B1-R job's K-arm configuration validates (also sigma_r_x1p10 + a12-k at memory 2^33);
+    the K-arm eff_digest at N = 100 / 2 equals that at 30000 / 600 (A-9 addendum 2 binding for K)
+    and differs from the B-arm digest.  Validate-only; nothing is transported."""
+    assert os.environ.get("IONMC_CACHE_DIR")
+    from ionmc import config as cfg
+
+    for case in B.PC.values():  # PAR-HIST (diag on/off) and PAR-FN
+        e = B.make_eff(
+            case,
+            B.PAR_HIST_N,
+            B.PAR_HIST_B,
+            20901402,
+            diag=True,
+            trace=B.PAR_HIST_N,
+            candidate=CAND,
+        )
+        assert e.ion_nuclear.table.table_id == cfg.A13_CANDIDATE_TABLE_ID
+        assert B.make_eff(case, B.PAR_HIST_N, B.PAR_HIST_B, 20901402, candidate=CAND) is not None
+        assert B.make_eff(case, 20, 10, 20901802, candidate=CAND) is not None
+    for case in B.PERF_CASES.values():  # PERF warm-up and timed configurations
+        for n in B.PERF_N.values():
+            assert B.make_eff(case, n, B.batches_for(n), 20901704, candidate=CAND) is not None
+        assert (
+            B.make_eff(case, B.PERF_WARM_N, B.batches_for(B.PERF_WARM_N), 20901700, candidate=CAND)
+            is not None
+        )
+    dig: dict[tuple[str, int, int], str] = {}
+    for control in ("none", B.CONTROL):
+        for n, nb in ((100, 2), (12000, B.batches_for(12000)), (30000, 600)):
+            e = B.make_eff(B.PC["c250"], n, nb, 20902012, control=control, candidate=CAND,
+                           memory_budget=B.PAR_STAT_MEMORY_BUDGET)  # fmt: skip
+            dig[(control, n, nb)] = D.eff_digest(e)
+        assert (
+            dig[(control, 100, 2)]
+            == dig[(control, 30000, 600)]
+            == dig[(control, 12000, B.batches_for(12000))]
+        )
+        assert dig[(control, 100, 2)] == B.rebuild_digest(control, 1, CAND)
+    b_digest = D.eff_digest(
+        B.make_eff(B.PC["c250"], 100, 2, 1, memory_budget=B.PAR_STAT_MEMORY_BUDGET)
+    )
+    assert dig[("none", 100, 2)] != b_digest
+    assert dig[(B.CONTROL, 100, 2)] != dig[("none", 100, 2)]
