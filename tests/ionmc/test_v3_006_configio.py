@@ -399,6 +399,9 @@ def test_cfg1_every_field_of_every_config_dataclass_is_generated_and_round_trips
         dataclasses.replace(  # [2026-12-05, V3-009 S7a] the diagnostic nuclear_control field
             ALPHA_BOX, physics=dataclasses.replace(ALPHA_BOX.physics, nuclear_control="zero_widths")
         ),
+        dataclasses.replace(  # [2026-12-20, V3-009 A-13] the explicit candidate selector field
+            ALPHA_BOX, physics=dataclasses.replace(ALPHA_BOX.physics, nuclear_ion_candidate="a12-k")
+        ),
     ]
     expected_classes = {
         "SimulationConfig",

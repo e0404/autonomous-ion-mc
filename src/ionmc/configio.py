@@ -1289,8 +1289,13 @@ def _dataset_ids(
     nuclear: bool,
     nuclear_table_id: str | None,
     cache_dir: str | Path | None,
+    nuclear_ion_candidate: str = "none",
 ) -> tuple[str, ...]:
-    """Verify every cache object the stopping pins and the nuclear table need (``DatasetError``)."""
+    """Verify every cache object the stopping pins and the nuclear table need (``DatasetError``).
+
+    ``nuclear_ion_candidate == "a12-k"`` (V3-009 A-13) verifies the candidate ion table through its
+    opt-in loader (sidecar ``nuclear-ion-a12cand-<id>``); every other value takes the unchanged
+    proton-table probe."""
     del stopping_model
     cdir = cache.resolve_cache_dir(cache_dir)
     ids: list[str] = []
@@ -1306,7 +1311,15 @@ def _dataset_ids(
     for pin in pins:
         if pin.use_role == "construction-permitted":
             verify(pin.dataset_id)
-    if nuclear and nuclear_table_id is not None:
+    if nuclear and nuclear_table_id is not None and nuclear_ion_candidate == "a12-k":
+        from ionmc.nuclear import ion_a12_candidate  # noqa: PLC0415
+
+        try:
+            ion_a12_candidate.load_candidate_a12(cdir, nuclear_table_id, allow_a12_candidate=True)
+        except Exception as exc:  # the frozen loader's refusals (stale/missing/unreadable table)
+            raise DatasetError(f"nuclear table {nuclear_table_id!r} in {cdir}: {exc}") from exc
+        ids.append(f"{ion_a12_candidate.FILE_PREFIX}{nuclear_table_id}")
+    elif nuclear and nuclear_table_id is not None:
         from ionmc.nuclear.tables import NuclearTable, NuclearTableError  # noqa: PLC0415
 
         sidecar = cdir / "derived" / f"nuclear-proton-{nuclear_table_id}.json"
@@ -1335,7 +1348,14 @@ def verify_datasets(
     stopping and nuclear loaders do (environment variable, then the default).
     """
     ph = config.physics
-    return _dataset_ids(None, ph.selection.spec.data, ph.nuclear, ph.nuclear_table_id, cache_dir)
+    return _dataset_ids(
+        None,
+        ph.selection.spec.data,
+        ph.nuclear,
+        ph.nuclear_table_id,
+        cache_dir,
+        ph.nuclear_ion_candidate,
+    )
 
 
 def _physics_from(v: Any) -> PhysicsOptions:
@@ -1357,7 +1377,14 @@ def _physics_from(v: Any) -> PhysicsOptions:
     kw = _read(t, kp, PHYSICS_FIELDS)
     _check_stopping_model(kw)  # before PhysicsOptions is built
     spec = stopping_models.STOPPING_MODELS[kw["stopping_model"]]
-    _dataset_ids(kw["stopping_model"], spec.data, kw["nuclear"], kw.get("nuclear_table_id"), None)
+    _dataset_ids(
+        kw["stopping_model"],
+        spec.data,
+        kw["nuclear"],
+        kw.get("nuclear_table_id"),
+        None,
+        kw.get("nuclear_ion_candidate", "none"),
+    )
     return _construct(PhysicsOptions, kp, kw, dataset=True)  # type: ignore[no-any-return]
 
 

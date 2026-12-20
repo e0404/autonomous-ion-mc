@@ -492,6 +492,118 @@ def test_lv_candidate_path_pin() -> None:  # pragma: no cover
     assert got["digest"] == pin["digest"]
 
 
+# -- configio dataset verification is candidate-aware (review REVIEW-076d80e2, F1) ----------------
+
+
+def test_dataset_ids_takes_the_candidate_branch_only_for_a12_k(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    DatasetError = configio.DatasetError
+    calls: list[tuple[Any, ...]] = []
+
+    def fake(cdir: Any, tid: str, *, allow_a12_candidate: bool) -> None:
+        calls.append((Path(cdir), tid, allow_a12_candidate))
+
+    monkeypatch.setattr(ac, "load_candidate_a12", fake)
+    ids = configio._dataset_ids("bethe-ionmc-v3", (), True, CAND_ID, tmp_path, "a12-k")
+    assert calls == [(tmp_path, CAND_ID, True)]
+    assert ids == (f"{ac.FILE_PREFIX}{CAND_ID}",)
+    for kw in ({}, {"nuclear_ion_candidate": "none"}):  # old branch: the proton sidecar probe
+        calls.clear()
+        with pytest.raises(DatasetError, match="nuclear table"):
+            configio._dataset_ids("bethe-ionmc-v3", (), True, CAND_ID, tmp_path, **kw)
+        assert calls == []
+    assert configio._dataset_ids("bethe-ionmc-v3", (), False, None, tmp_path, "a12-k") == ()
+
+    def boom(*_a: Any, **_k: Any) -> None:
+        raise ac.NuclearTableStaleError("stale")
+
+    monkeypatch.setattr(ac, "load_candidate_a12", boom)
+    with pytest.raises(DatasetError, match="stale"):
+        configio._dataset_ids("bethe-ionmc-v3", (), True, CAND_ID, tmp_path, "a12-k")
+
+
+def test_physics_from_and_verify_datasets_pass_the_selector(
+    base: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[Any] = []
+
+    def spy(*a: Any) -> tuple[str, ...]:
+        seen.append(a[5])
+        return ()
+
+    monkeypatch.setattr(configio, "_dataset_ids", spy)
+    for value in ("a12-k", "none"):
+        configio._physics_from(
+            {
+                "nuclear": True,
+                "nuclear_table_id": CAND_ID if value == "a12-k" else DEFAULT_ID,
+                "stopping_model": "bethe-ionmc-v1",
+                "nuclear_ion_candidate": value,
+            }
+        )
+    configio._physics_from({"nuclear": False, "stopping_model": "bethe-ionmc-v1"})
+    configio.verify_datasets(_cand(base))
+    assert seen == ["a12-k", "none", "none", "a12-k"]
+
+
+def _lv_toml(tmp_path: Path) -> Path:
+    toml = tmp_path / "cand_c12.toml"
+    toml.write_text(
+        "\n".join(
+            [
+                'schema = "ionmc.config"',
+                'schema_version = "1.0"',
+                "[source]",
+                'projectile = "carbon12"',
+                "position_mm = [0.0, 0.0, -5.0]",
+                "direction = [0.0, 0.0, 1.0]",
+                "kinetic_energy_mev = 3000.0",
+                "[geometry]",
+                'type = "box"',
+                "lower_mm = [-10.0, -10.0, 0.0]",
+                "size_mm = [20.0, 20.0, 200.0]",
+                'material = "water"',
+                "[[scoring]]",
+                'name = "dose"',
+                "origin_mm = [-10.0, -10.0, 0.0]",
+                "spacing_mm = [10.0, 10.0, 10.0]",
+                "shape = [2, 2, 20]",
+                "[physics]",
+                "nuclear = true",
+                f'nuclear_table_id = "{CAND_ID}"',
+                'nuclear_ion_candidate = "a12-k"',
+                'stopping_model = "bethe-ionmc-v1"',
+                "[run]",
+                'backend = "python"',
+                'precision = "float64"',
+                "seed = 5",
+                "n_histories = 4",
+                "n_batches = 2",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    return toml
+
+
+@lv
+def test_lv_toml_and_cli_check_load_the_candidate_arm(  # pragma: no cover
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from ionmc.cli import main
+
+    _need(_real_paths()[0])
+    toml = _lv_toml(tmp_path)
+    loaded = configio.load_toml_full(toml)
+    assert loaded.config.physics.nuclear_ion_candidate == "a12-k"
+    assert configio.verify_datasets(loaded.config)[-1] == f"{ac.FILE_PREFIX}{CAND_ID}"
+    assert main(["check", str(toml)]) == 0
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["nuclear"]["ion_candidate"] == RECORD_LITERAL
+
+
 if __name__ == "__main__":
     if sys.argv[1:] != ["--write-pin"]:
         raise SystemExit("usage: test_v3_009_a13_selector.py --write-pin")

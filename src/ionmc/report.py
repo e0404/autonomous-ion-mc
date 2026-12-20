@@ -534,6 +534,12 @@ def _evidence(rec: Mapping[str, Any]) -> list[str]:
     return out
 
 
+CANDIDATE_NOTE = (
+    "- Candidate arm selected explicitly (A-13); not a default; TOPAS agreement is not data "
+    "validation. Not a clinical claim."
+)
+
+
 def _physics(doc: Doc) -> list[str]:
     ph, models = doc["effective"]["physics"], doc["provenance"]["models"]
     st = doc["effective"].get("stopping") or {}
@@ -555,6 +561,14 @@ def _physics(doc: Doc) -> list[str]:
         f"electrons: {_f(models['delta_electrons'])}; nuclear table: "
         f"{_f(models['nuclear_table_id'])}"
     )
+    cand = (doc["effective"].get("nuclear") or {}).get("ion_candidate")
+    if cand:  # A-13 explicit candidate arm; absent for every default run (report unchanged)
+        out.append(
+            f"- ion-nuclear candidate arm: {_txt(cand['name'])}; table_id "
+            f"{_txt(cand['table_id'])}; labels {', '.join(_txt(x) for x in cand['labels'])}; "
+            f"k1_status {_txt(cand['k1_status'])}; evidence_class {_txt(cand['evidence_class'])}"
+        )
+        out.append(CANDIDATE_NOTE)
     out += [
         "",
         "Stopping-evidence records at run time (verbatim, as persisted; never recomputed):",
