@@ -79,3 +79,14 @@ passed (details in the plan's Status entry of 2026-12-20, "D5a attempt 2 PASS re
 runs only after the D5b record exists; until then H5 stays PENDING_D5.
 
 Both `d5a.json` (FAIL, final) and `d5a-2.json` (PASS) are part of the B2 record set. Not a clinical claim.
+
+D5b collection (A-11 clarification 5): the host runner binds fresh, empty `validation/generated` and
+`benchmarks/generated` directories into every host job, so the first collection host job
+RUN-20261220T151615Z-d0c389ef (campaign SHA 942e4d7f) refused with "published outputs of
+RUN-20261220T143101Z-7a4f404c are missing" (exit 1, no output manifest, nothing written). That run is a void
+collection attempt: it is listed in `d5.json` `void_collections` (run id, record digest, SHA, exit code, stderr
+sha256, start time) and re-verified by `d5b-seal` and `triggers`. Before the real collection the sandbox copies the
+published outputs of the attempts to `.ionmc-cache/v3009-d5b-generated/` (recorded as `published_input_root`; every
+file is still verified against the signed `output_manifest_sha256`); the collection host job runs at the later
+collection SHA C (`collect_code_sha` in `d5.json`, `collect_sha` in `d5-collect-run.json`, same `src/ionmc` tree)
+while the attempts and the witness stay at 942e4d7f. Not a clinical claim.

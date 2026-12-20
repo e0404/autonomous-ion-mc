@@ -1986,6 +1986,7 @@ def test_ledger_require_refuses_a_malformed_ledger(tmp_path: Path) -> None:
 
 
 SHA = "ab" * 20
+RULE_HASH = "ef58740347a79c6d9a4049280aafe07c83bb7bcb13f368f9813c98e6cd6de230"
 SC_FULL = [(c, a, "completed", 100.0) for c, a in B.D5B_ORDER]
 SC_BUDGET = [("he", "tau", "completed", 1500.0), ("he", "nuclear", "completed", 1500.0),
              ("c", "tau", "completed", 700.0)]  # fmt: skip
@@ -2000,6 +2001,9 @@ def _rid(i: int, stamp: str = "20261220") -> str:
 def _iso_at(hour: int, plus_s: float = 0.0) -> str:
     t = datetime.datetime(2026, 12, 20, hour, tzinfo=datetime.UTC)
     return (t + datetime.timedelta(seconds=plus_s)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+VOID_RID = "RUN-20261220T203000Z-0000d0c3"
 
 
 class _D5bEnv:
@@ -2048,7 +2052,8 @@ class _D5bEnv:
             "exit_code": 124 if outcome == "timed_out" else 0,
             "timed_out": outcome == "timed_out", "dirty_before": False, "dirty_after": False,
             "committed_state_unchanged": True, "output_manifest_sha256": digest,
-            "duration_seconds": dur, "started_at": _iso_at(hour),
+            "input_manifest_sha256": "cd" * 32, "duration_seconds": dur,
+            "started_at": _iso_at(hour),
             "finished_at": _iso_at(hour, dur), "argv": argv,
             "archive_inventory": self.block(inv) | (blk_over or {}),
         }  # fmt: skip
@@ -2119,6 +2124,26 @@ class _D5bEnv:
         self._record(cid, B.expected_argv_d5b_collect(rids, wid), self.inv_entries,
                      outcome="completed", dur=5.0, hour=21, digest=digest, sign=True, signer=None,
                      over=over, blk_over=blk)  # fmt: skip
+
+    def snapshot_copy(self) -> None:
+        """The sandbox step before the collection: copy the published outputs byte for byte to
+        the input snapshot a host job reads (``.ionmc-cache/v3009-d5b-generated``)."""
+        import shutil
+
+        if not (self.tmp / "validation/generated").is_dir():
+            return
+        shutil.copytree(self.tmp / "validation/generated",
+                        self.tmp / B.D5B_INPUT_SNAPSHOT_REL / "validation/generated",
+                        dirs_exist_ok=True)  # fmt: skip
+
+    def void(self, rid: str = VOID_RID, *, over: dict[str, Any] | None = None,
+             sign: bool = True) -> str:  # fmt: skip
+        """A signed d5b-collect host run refused before it wrote anything (exit 1)."""
+        inv: dict[str, str | None] = {**self.unrelated, **self.shas}
+        o = {"succeeded": False, "exit_code": 1, "stderr_sha256": "ee" * 32} | (over or {})
+        self._record(rid, list(COLLECT_ARGV), inv, outcome="completed", dur=2.0, hour=20,
+                     digest=None, sign=sign, signer=None, over=o)  # fmt: skip
+        return rid
 
     def extra(self, rid: str, argv: list[str]) -> None:
         """An unsigned archived record of another run (listed by the witness)."""
@@ -2295,7 +2320,8 @@ def test_d5b_witness_refusals(d5b_env: _D5bEnv) -> None:
 def _e2e(env: _D5bEnv, tmp_path: Path, mp: pytest.MonkeyPatch, spec: Any,
          after_witness: Any = None, inv_mod: Any = None, inv_kw: dict[str, Any] | None = None,
          between: Any = None, collect_over: dict[str, Any] | None = None,
-         blk_over: dict[str, Any] | None = None, seal: bool = True,
+         blk_over: dict[str, Any] | None = None, seal: bool = True, copy: bool = True,
+         csha: str | None = None, ancestor: bool = True, tree: str = "T3",
          **build_kw: Any) -> tuple[dict[str, Any], dict[str, Any], Path]:  # fmt: skip
     """The whole pipeline: attempts + witness, ``cmd_d5b_collect`` as a simulated HOST job (the
     signed inventory mounted through the environment, outputs under the generated dir), the
@@ -2322,9 +2348,19 @@ def _e2e(env: _D5bEnv, tmp_path: Path, mp: pytest.MonkeyPatch, spec: Any,
         after_witness(env)
     cid = _rid(21)
     inv_path = env.inventory(cid, inv_mod, **(inv_kw or {}))
+    if copy:
+        env.snapshot_copy()
+    if csha is not None:  # the collection host job runs at a later commit C
+        mp.setattr(B, "code_identity", lambda: {"code_sha": csha, "src_ionmc_tree": "T"})
+        mp.setattr(B, "is_ancestor", lambda a, b: ancestor)
+        mp.setattr(B, "src_tree_of", lambda sha: tree if sha == csha else "T3")
+        collect_over = {"sha": csha, "sha_after": csha, **(collect_over or {})}
     mp.setenv(B.D5B_INVENTORY_ENV, str(inv_path))
     gen = tmp_path / "validation/generated" / cid / "v3009/evidence"
-    B.cmd_d5b_collect(rids, gen / "d5.json", [], wit)
+    try:
+        B.cmd_d5b_collect(rids, gen / "d5.json", [], wit)
+    finally:
+        mp.delenv(B.D5B_INVENTORY_ENV)  # seal / triggers run in the sandbox
     if between is not None:
         between(gen)
     env.collect_record(cid, rids, wit, inv_path, over=collect_over, blk_over=blk_over)
@@ -2335,7 +2371,8 @@ def _e2e(env: _D5bEnv, tmp_path: Path, mp: pytest.MonkeyPatch, spec: Any,
             "cases_missing", "attempts", "cumulative_wall_s", "budget_cutoff_index",
             "timed_out", "status", "per_ion", "invalid_ions", "complete", "seeds",
             "code_sha_jobs", "src_ionmc_tree_jobs", "host_jobs", "witness", "code_sha",
-            "src_ionmc_tree", "collection")  # fmt: skip
+            "src_ionmc_tree", "collection", "collect_code_sha", "void_collections",
+            "published_input_root")  # fmt: skip
     keys += ("invalid_reason",) if "invalid_reason" in part else ()
     recs = _trigger_recs("688fb804" + "b" * 32, "T3")
     recs["d5"] = dict(recs["d5"], **{k: part[k] for k in keys})
@@ -2437,6 +2474,154 @@ def test_d5b_collect_snapshot_refusals(
     assert not (tmp_path / "b2" / "d5.json").exists()
     led = json.loads((tmp_path / "b2" / "seed-ledger.json").read_text(encoding="utf-8"))
     assert {e["status"] for e in led["entries"] if e["purpose"] == "D5b"} == {"planned"}
+
+
+def test_d5b_host_job_reads_the_input_snapshot_not_the_generated_dir(
+    d5b_env: _D5bEnv, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert B.d5b_published_root() == tmp_path  # sandbox: the published directories
+    with pytest.raises(SystemExit, match=r"published outputs of RUN-\S+ are missing"):
+        _e2e(d5b_env, tmp_path, monkeypatch, SC_FULL[:2], copy=False, seal=False)
+    monkeypatch.setenv(B.D5B_INVENTORY_ENV, "x")
+    assert B.d5b_published_root() == tmp_path / B.D5B_INPUT_SNAPSHOT_REL
+    assert B._d5b_published(_rid(0)) == (None, {})  # only under validation/generated
+    monkeypatch.delenv(B.D5B_INVENTORY_ENV)
+    assert B._d5b_published(_rid(0))[0] is not None
+    d5b_env.snapshot_copy()
+    monkeypatch.setenv(B.D5B_INVENTORY_ENV, "x")
+    assert B._d5b_published(_rid(0))[0] is not None  # the copy is verified like the original
+    monkeypatch.delenv(B.D5B_INVENTORY_ENV)
+    assert B._d5b_published(_rid(0)) == B._d5b_published(_rid(0))
+
+
+def test_d5_rule_text_hash_is_unchanged() -> None:
+    assert B.d5_rule_text_sha256() == RULE_HASH
+
+
+def test_d5b_void_collection_is_accepted_and_rederived(
+    d5b_env: _D5bEnv, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = d5b_env
+    recs, part, led_dir = _e2e(env, tmp_path, monkeypatch, SC_FULL,
+                               after_witness=lambda e: e.void())  # fmt: skip
+    (v,) = part["void_collections"]
+    assert v["host_run_id"] == VOID_RID and v["exit_code"] == 1 and v["sha"] == SHA
+    assert v["record_sha256"] == env.shas[VOID_RID] and v["stderr_sha256"] == "ee" * 32
+    assert v["started_at"] == _iso_at(20)
+    col = part["collection"]
+    assert col["newest_run_id"] == _rid(20) and col["newest_listed_run_id"] == VOID_RID
+    assert part["published_input_root"] == B.D5B_INPUT_SNAPSHOT_REL
+    cr = json.loads((led_dir / "d5-collect-run.json").read_text(encoding="utf-8"))
+    assert cr["collect_sha"] == SHA and cr["input_manifest_sha256"] == "cd" * 32
+    assert B.run_triggers(recs, CHAIN, out=led_dir)["d5_archive_closure"]["newest_run_id"] == _rid(
+        21
+    )
+
+    def refused(vc: Any, rx: str = "void_collections differ") -> None:
+        with pytest.raises(SystemExit, match=rx):
+            B.run_triggers(dict(recs, d5=dict(recs["d5"], void_collections=vc)), CHAIN,
+                           out=led_dir)  # fmt: skip
+
+    refused([])  # a void of the archive is omitted
+    refused([v, dict(v, host_run_id="RUN-20261220T203100Z-0000d0c4")])  # one that is not there
+    refused([dict(v, exit_code=2)])  # an altered summary
+    refused([dict(v, stderr_sha256="00" * 32)])
+    # a void materialized after the collection run is an extra collection record
+    env.void("RUN-20261220T220000Z-0000d0c5")
+    refused([v])
+    # the d5.json file itself must carry the same keys (sealed record check)
+    for k in ("void_collections", "collect_code_sha", "published_input_root"):
+        assert k in B.D5_SEALED_KEYS
+
+
+@pytest.mark.parametrize(
+    "name,rid,over,sign",
+    [
+        (
+            "exit 0 with outputs",
+            VOID_RID,
+            {"succeeded": True, "exit_code": 0, "output_manifest_sha256": "0" * 64},
+            True,
+        ),
+        (
+            "exit 3 with outputs",
+            VOID_RID,
+            {"exit_code": 3, "output_manifest_sha256": "0" * 64},
+            True,
+        ),
+        ("before the witness", "RUN-20261220T193000Z-0000d0c3", None, True),
+        ("manifest set", VOID_RID, {"output_manifest_sha256": "0" * 64}, True),
+        ("dirty tree", VOID_RID, {"dirty_after": True}, True),
+        ("other sha", VOID_RID, {"sha": "cd" * 20, "sha_after": "cd" * 20}, True),
+        ("timed out", VOID_RID, {"timed_out": True}, True),
+        ("committed state changed", VOID_RID, {"committed_state_unchanged": False}, True),
+        ("unsigned", VOID_RID, None, False),
+    ],
+)
+def test_d5b_non_void_collection_runs_are_refused(
+    name: str, rid: str, over: dict[str, Any] | None, sign: bool, d5b_env: _D5bEnv,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:  # fmt: skip
+    with pytest.raises(SystemExit, match="previous collection run exists"):
+        _e2e(d5b_env, tmp_path, monkeypatch, SC_FULL[:2], seal=False,
+             after_witness=lambda e: e.void(rid, over=over, sign=sign))  # fmt: skip
+    assert not (tmp_path / "b2" / "d5.json").exists()
+    assert name
+
+
+def test_d5b_collection_sha_descendant_with_the_same_src_tree(
+    d5b_env: _D5bEnv, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    csha = "cd" * 20
+    recs, part, led_dir = _e2e(d5b_env, tmp_path, monkeypatch, SC_FULL, csha=csha)
+    assert part["code_sha"] == SHA and part["collect_code_sha"] == csha
+    cr = json.loads((led_dir / "d5-collect-run.json").read_text(encoding="utf-8"))
+    assert cr["collect_sha"] == csha and cr["input_manifest_sha256"] == "cd" * 32
+    assert B.run_triggers(recs, CHAIN, out=led_dir)["d5_archive_closure"]
+    # not an ancestor / a different src tree: refused by triggers
+    monkeypatch.setattr(B, "is_ancestor", lambda a, b: False)
+    with pytest.raises(SystemExit, match="not an ancestor"):
+        B.run_triggers(recs, CHAIN, out=led_dir)
+    monkeypatch.setattr(B, "is_ancestor", lambda a, b: True)
+    monkeypatch.setattr(B, "src_tree_of", lambda sha: "TX" if sha == csha else "T3")
+    with pytest.raises(SystemExit, match="changes src/ionmc"):
+        B.run_triggers(recs, CHAIN, out=led_dir)
+    monkeypatch.setattr(B, "src_tree_of", lambda sha: "T3")
+    bad = dict(recs["d5"], collect_code_sha=SHA)  # the record is on C, not on S
+    with pytest.raises(SystemExit, match="did not succeed cleanly"):
+        B.run_triggers(dict(recs, d5=bad), CHAIN, out=led_dir)
+    cr_path = led_dir / "d5-collect-run.json"
+    cr_path.write_text(json.dumps(dict(cr, collect_sha=SHA)))
+    with pytest.raises(SystemExit, match="collect_sha"):
+        B.run_triggers(recs, CHAIN, out=led_dir)
+    cr_path.write_text(json.dumps(dict(cr, input_manifest_sha256="0" * 64)))
+    with pytest.raises(SystemExit, match="input_manifest_sha256"):
+        B.run_triggers(recs, CHAIN, out=led_dir)
+
+
+@pytest.mark.parametrize(
+    "kw,rx", [({"ancestor": False}, "not an ancestor"), ({"tree": "TX"}, "changes src/ionmc")]
+)
+def test_d5b_collection_sha_refusals_in_collect_and_seal(
+    kw: dict[str, Any], rx: str, d5b_env: _D5bEnv, tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch
+) -> None:  # fmt: skip
+    csha = "cd" * 20
+    with pytest.raises(SystemExit, match=rx):
+        _e2e(d5b_env, tmp_path, monkeypatch, SC_FULL[:2], csha=csha, seal=False, **kw)
+    assert not (tmp_path / "b2" / "d5.json").exists()
+
+
+def test_d5b_seal_refuses_a_collection_record_on_another_sha(
+    d5b_env: _D5bEnv, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    csha = "cd" * 20
+    _e2e(d5b_env, tmp_path, monkeypatch, SC_FULL, csha=csha, seal=False)
+    monkeypatch.setattr(B, "is_ancestor", lambda a, b: False)
+    led_dir = tmp_path / "b2"
+    with pytest.raises(SystemExit, match="not an ancestor"):
+        B.cmd_d5b_seal(_cid(), led_dir)
+    assert not (led_dir / "d5.json").exists()
 
 
 def test_d5b_collect_must_run_as_a_host_job(

@@ -39,7 +39,7 @@ import re
 import subprocess
 import sys
 import types
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -2840,12 +2840,28 @@ def manifest_digest(entries: Mapping[str, str]) -> str:
     return hashlib.sha256(lines.encode("utf-8")).hexdigest()
 
 
+D5B_INPUT_SNAPSHOT_REL = ".ionmc-cache/v3009-d5b-generated"
+
+
+def d5b_published_root() -> Path:
+    """The root holding ``validation/generated/<run id>`` (and ``benchmarks/generated/<run id>``)
+    of the attempts' published outputs.  A host job (``D5B_INVENTORY_ENV`` set) gets fresh, empty
+    generated directories, so it reads the byte-for-byte copy captured with ``.ionmc-cache`` in
+    its signed input snapshot (``D5B_INPUT_SNAPSHOT_REL``); the sandbox reads the real published
+    directories.  Either way every file set is verified against the signed
+    ``output_manifest_sha256`` of its run record, so the evidence binding is unchanged."""
+    if os.environ.get(D5B_INVENTORY_ENV):
+        return D.ROOT / D5B_INPUT_SNAPSHOT_REL  # type: ignore[no-any-return]
+    return D.ROOT  # type: ignore[no-any-return]
+
+
 def _d5b_published(rid: str) -> tuple[str | None, dict[str, str]]:
-    """(manifest digest, {path: sha256}) of the published outputs of ``rid``; (None, {}) when the
-    published directory does not exist or is unreadable."""
+    """(manifest digest, {path: sha256}) of the published outputs of ``rid`` (under
+    ``d5b_published_root()``); (None, {}) when the published directory does not exist or is
+    unreadable."""
     _attest, _hrr, r2_io = D._host_modules()
     try:
-        d, files = r2_io.published_manifest(d5b_generated_dir().parent.parent, rid)
+        d, files = r2_io.published_manifest(d5b_published_root(), rid)
     except Exception:  # noqa: BLE001  (RecordError of the reproducer)
         return None, {}
     return str(d), dict(files)
@@ -3074,7 +3090,8 @@ D5_COLLECT_EVIDENCE_REL = f"{D5B_OUT_REL}/d5.json"
 D5_LEDGER_EVIDENCE_REL = f"{D5B_OUT_REL}/seed-ledger.json"
 D5_SEALED_KEYS = (*D5_RECON_KEYS, "run_id", "ledger_consumed", "ledger_complete", "cases_present",
                   "cases_missing", "attempts", "witness", "collection", "code_sha",
-                  "src_ionmc_tree")  # fmt: skip
+                  "src_ionmc_tree", "collect_code_sha", "void_collections",
+                  "published_input_root")  # fmt: skip
 
 
 def expected_argv_d5b_collect(run_ids: Sequence[str], witness_run_id: str) -> list[str]:
@@ -3084,26 +3101,110 @@ def expected_argv_d5b_collect(run_ids: Sequence[str], witness_run_id: str) -> li
             "--witness-run-id", witness_run_id, "--out", D5_COLLECT_EVIDENCE_REL]  # fmt: skip
 
 
-def _head_check(rid: str, rec: Mapping[str, Any], ids: set[str], wid: str,
-                cid: str | None) -> None:  # fmt: skip
+def is_ancestor(a: str, b: str) -> bool:
+    """``git merge-base --is-ancestor a b`` at the repository root (False on any error)."""
+    try:
+        subprocess.run(["git", "merge-base", "--is-ancestor", a, b], cwd=D.ROOT, check=True,
+                       capture_output=True)  # fmt: skip
+    except (subprocess.SubprocessError, OSError):
+        return False
+    return True
+
+
+def d5b_check_collect_sha(sha: str, csha: str) -> None:
+    """The collection SHA C is the campaign SHA S or a descendant with the same ``src/ionmc``
+    tree (A-11 clarification 5 (4))."""
+    if csha == sha:
+        return
+    if not is_ancestor(sha, csha):
+        raise SystemExit(f"refused: the campaign SHA {sha[:12]} is not an ancestor of the "
+                         f"collection SHA {csha[:12]}")  # fmt: skip
+    if src_tree_of(csha) != src_tree_of(sha):
+        raise SystemExit(f"refused: the collection SHA {csha[:12]} changes src/ionmc against the "
+                         f"campaign SHA {sha[:12]}")  # fmt: skip
+
+
+def d5b_void_problem(rid: str, rec: Mapping[str, Any], allowed_shas: Collection[str],
+                     wid: str) -> str | None:  # fmt: skip
+    """None when ``rid`` is a void collection attempt: a signed ``d5b-collect`` host run refused
+    before it wrote anything (non-zero exit, no output manifest, no published file, clean tree,
+    SHA in ``allowed_shas``, started after the witness ``wid``); else the reason it is not."""
+    argv = rec.get("argv")
+    if not (isinstance(argv, list) and argv[:3] == [D.HOST_PYTHON, SELF_REL, "d5b-collect"]):
+        return "not a d5b-collect command"
+    code = rec.get("exit_code")
+    if not isinstance(code, int) or isinstance(code, bool) or code == 0:
+        return "exit code is not a non-zero integer"
+    if rec.get("succeeded") is not False or rec.get("timed_out") is not False:
+        return "the run succeeded or timed out"
+    if rec.get("output_manifest_sha256") is not None:
+        return "the run has an output manifest"
+    if _d5b_published(rid)[0] is not None:
+        return "a published output exists"
+    if (rec.get("dirty_before") is not False or rec.get("dirty_after") is not False
+            or rec.get("committed_state_unchanged") is not True):  # fmt: skip
+        return "the tree was dirty or the committed state changed"
+    sha = rec.get("sha")
+    if not isinstance(sha, str) or sha != rec.get("sha_after") or sha not in allowed_shas:
+        return "the SHA is not the campaign or collection SHA"
+    if _rid_stamp(rid) <= _rid_stamp(wid):
+        return "the run is not after the witness"
+    _attest, hrr, _r2 = D._host_modules()
+    status, why = hrr.verify_run_record(dict(rec), "V3-009", sha, rid, D.pinned_trust(),
+                                        expected_output_manifest_sha256=None)  # fmt: skip
+    return None if status == "verified" else f"the signed record is {status}: {why}"
+
+
+def d5b_collect_voids(rids: Iterable[str], wid: str, allowed_shas: Collection[str],
+                      exclude: str | None = None) -> list[dict[str, Any]]:  # fmt: skip
+    """The void collection attempts among the materialized records of ``rids`` (summaries sorted
+    by run id stamp); any other ``d5b-collect`` run except ``exclude`` is a refusal."""
+    out: list[dict[str, Any]] = []
+    for rid in rids:
+        f = d5b_host_records_dir() / f"{rid}.json"
+        if rid == exclude or not f.is_file():
+            continue
+        try:
+            raw = f.read_bytes()
+            rec = json.loads(raw)
+        except (OSError, ValueError):
+            continue
+        argv = rec.get("argv") if isinstance(rec, dict) else None
+        if not (isinstance(argv, list) and argv[:3] == [D.HOST_PYTHON, SELF_REL, "d5b-collect"]):
+            continue
+        why = d5b_void_problem(rid, rec, allowed_shas, wid)
+        if why is not None:
+            raise SystemExit(f"refused: a previous collection run exists: {rid} (one collection "
+                             f"only; not a void collection: {why})")  # fmt: skip
+        out.append({"host_run_id": rid, "record_sha256": sha256_bytes(raw), "sha": rec["sha"],
+                    "exit_code": rec["exit_code"], "stderr_sha256": rec.get("stderr_sha256"),
+                    "started_at": rec.get("started_at")})  # fmt: skip
+    return sorted(out, key=lambda v: _rid_stamp(v["host_run_id"]))
+
+
+def _head_check(rid: str, rec: Mapping[str, Any], ids: set[str], wid: str, cid: str | None,
+                voids: Collection[str] = ()) -> None:  # fmt: skip
     """No D5b command outside the collected campaign: d5b-run must be an attempt, d5b-witness the
-    witness, d5b-collect the one collection run ``cid`` (None: none may exist yet)."""
+    witness, d5b-collect the one collection run ``cid`` (None: none may exist yet) or a void
+    collection attempt of ``voids``."""
     argv = rec.get("argv")
     head = argv[:3] if isinstance(argv, list) else []
     if head == [D.HOST_PYTHON, SELF_REL, "d5b-run"] and rid not in ids:
         raise SystemExit(f"refused: omitted D5b attempt {rid}")
     if head == [D.HOST_PYTHON, SELF_REL, "d5b-witness"] and rid != wid:
         raise SystemExit(f"refused: a second d5b-witness run {rid}: one witness only")
-    if head == [D.HOST_PYTHON, SELF_REL, "d5b-collect"] and rid != cid:
+    if head == [D.HOST_PYTHON, SELF_REL, "d5b-collect"] and rid != cid and rid not in voids:
         raise SystemExit(f"refused: a previous collection run exists: {rid} (one collection only)")
 
 
 def d5b_check_snapshot(entries: Mapping[str, str | None], attempts: Sequence[Mapping[str, Any]],
-                       witness: Mapping[str, Any], exact: bool) -> None:  # fmt: skip
+                       witness: Mapping[str, Any], exact: bool,
+                       voids: Collection[str] = ()) -> None:  # fmt: skip
     """The signed pre-launch archive snapshot of the collection run: no incomplete run, every
-    attempt and the witness listed with their record digests, every listed record materialized
-    with its digest (and, ``exact``, nothing else materialized), the witness the newest listed
-    run, and no D5b command outside the campaign (no earlier collection either)."""
+    attempt, the witness and every void collection attempt listed with their record digests, every
+    listed record materialized with its digest (and, ``exact``, nothing else materialized), the
+    witness the newest listed run that is not a void collection, and no D5b command outside the
+    campaign (no earlier collection other than a void one)."""
     recdir = d5b_host_records_dir()
     for r, d in entries.items():
         if d is None:
@@ -3114,6 +3215,9 @@ def d5b_check_snapshot(entries: Mapping[str, str | None], attempts: Sequence[Map
     wid = str(witness.get("host_run_id"))
     if entries.get(wid) != witness.get("record_sha256"):
         raise SystemExit("refused: the archive snapshot lacks the witness")
+    for v in voids:
+        if v not in entries:
+            raise SystemExit(f"refused: the archive snapshot lacks the void collection {v}")
     ids = {str(t["host_run_id"]) for t in attempts}
     for rid, want in entries.items():
         _rid_stamp(rid)
@@ -3121,12 +3225,12 @@ def d5b_check_snapshot(entries: Mapping[str, str | None], attempts: Sequence[Map
         if not f.is_file() or sha256_bytes(f.read_bytes()) != want:
             raise SystemExit(f"refused: the listed record of {rid} is not materialized or "
                              "differs from the snapshot")  # fmt: skip
-        _head_check(rid, json.loads(f.read_bytes()), ids, wid, None)
+        _head_check(rid, json.loads(f.read_bytes()), ids, wid, None, voids)
     if exact:
         extra = sorted({f.stem for f in recdir.glob("RUN-*.json")} - set(entries))
         if extra:
             raise SystemExit(f"refused: materialized record {extra[0]} is not in the snapshot")
-    order = sorted(entries, key=_rid_stamp)
+    order = sorted((r for r in entries if r not in voids), key=_rid_stamp)
     if order[-1] != wid or (len(order) > 1 and _rid_stamp(order[-1]) == _rid_stamp(order[-2])):
         raise SystemExit(f"refused: the witness {wid} is not the newest run of the snapshot")
 
@@ -3151,18 +3255,22 @@ def d5b_read_mounted_inventory() -> tuple[dict[str, Any], bytes]:
     return doc, raw
 
 
-def d5b_collection_snapshot(doc: Mapping[str, Any], raw: bytes) -> dict[str, Any]:
-    """The collection summary stored in ``d5.json`` (from the signed inventory file)."""
+def d5b_collection_snapshot(doc: Mapping[str, Any], raw: bytes,
+                            voids: Collection[str] = ()) -> dict[str, Any]:  # fmt: skip
+    """The collection summary stored in ``d5.json`` (from the signed inventory file);
+    ``newest_run_id`` is the newest listed run that is not a void collection."""
+    listed = dict(doc.get("records") or [])
     return {"collect_run_id": doc.get("run_id"), "inventory_sha256": sha256_bytes(raw),
             "inventory_total_runs": doc.get("total_runs"), "inventory_digest": doc.get("digest"),
-            "newest_run_id": max(dict(doc.get("records") or []), key=_rid_stamp)}  # fmt: skip
+            "newest_run_id": max((r for r in listed if r not in voids), key=_rid_stamp),
+            "newest_listed_run_id": max(listed, key=_rid_stamp)}  # fmt: skip
 
 
 def d5b_current_closure(attempts: Sequence[Mapping[str, Any]], witness: Mapping[str, Any],
-                        collect_run_id: str) -> dict[str, Any]:  # fmt: skip
+                        collect_run_id: str, voids: Collection[str] = ()) -> dict[str, Any]:
     """The CURRENT materialized archive: proved complete by the newest record's signed
-    inventory (which must list the witness, every attempt and the collection run), no D5b command
-    outside the campaign, exactly one collection run."""
+    inventory (which must list the witness, every attempt, every void collection attempt and the
+    collection run), no D5b command outside the campaign, exactly one collection run."""
     trust = D.pinned_trust()
     _attest, hrr, _r2 = D._host_modules()
     recdir = d5b_host_records_dir()
@@ -3201,6 +3309,11 @@ def d5b_current_closure(attempts: Sequence[Mapping[str, Any]], witness: Mapping[
              **{str(t["host_run_id"]): t["record_sha256"] for t in attempts}}
     if newest != collect_run_id:
         chain[collect_run_id] = sha256_bytes(raws[collect_run_id])
+    for v in voids:
+        if v not in raws:
+            raise SystemExit(f"refused: the void collection {v} is not materialized")
+        if v != newest:
+            chain[v] = sha256_bytes(raws[v])
     for r, d in chain.items():
         if inv_n.get(r) != d:
             raise SystemExit(f"refused: the current newest record does not list {r}")
@@ -3211,7 +3324,7 @@ def d5b_current_closure(attempts: Sequence[Mapping[str, Any]], witness: Mapping[
                          f"inventory of {newest}: {why}")  # fmt: skip
     ids = {str(t["host_run_id"]) for t in attempts}
     for rid, rec in recs.items():
-        _head_check(rid, rec, ids, wid, collect_run_id)
+        _head_check(rid, rec, ids, wid, collect_run_id, voids)
     allv = {r: sha256_bytes(raws[r]) for r in recs}
     return {"newest_run_id": newest, "newest_record_sha256": allv[newest],
             "total_runs": len(recs), "digest": hrr.archive_digest(allv)}  # fmt: skip
@@ -3220,7 +3333,8 @@ def d5b_current_closure(attempts: Sequence[Mapping[str, Any]], witness: Mapping[
 def _collect_record_checks(d5: Mapping[str, Any], attempts: Sequence[Mapping[str, Any]],
                            witness: Mapping[str, Any], cid: str, rec_sha: str | None = None
                            ) -> tuple[dict[str, Any], bytes]:  # fmt: skip
-    """The signed collection-run record: identity, command, clean success, campaign SHA and the
+    """The signed collection-run record: identity, command, clean success on the collection SHA
+    (the campaign SHA or a descendant with the same ``src/ionmc`` tree) and the
     archive-inventory block against ``d5['collection']``; returns (record, record bytes)."""
     trust = D.pinned_trust()
     _attest, hrr, _r2 = D._host_modules()
@@ -3241,11 +3355,16 @@ def _collect_record_checks(d5: Mapping[str, Any], attempts: Sequence[Mapping[str
     if rec.get("argv") != expected_argv_d5b_collect(ids, wid):
         raise SystemExit(f"refused: host run {cid} did not execute the planned collection command")
     sha = attempts[0]["sha"]
-    if not (rec.get("sha") == sha and rec.get("sha_after") == sha and rec.get("succeeded") is True
+    csha = d5.get("collect_code_sha")
+    if not isinstance(csha, str) or not csha:
+        raise SystemExit("refused: d5.json carries no collect_code_sha")
+    d5b_check_collect_sha(sha, csha)
+    if not (rec.get("sha") == csha and rec.get("sha_after") == csha
+            and rec.get("succeeded") is True
             and rec.get("exit_code") == 0 and rec.get("timed_out") is False
             and rec.get("dirty_before") is False and rec.get("dirty_after") is False
             and rec.get("committed_state_unchanged") is True):  # fmt: skip
-        raise SystemExit(f"refused: the collection run {cid} did not succeed cleanly on {sha[:12]}")
+        raise SystemExit(f"refused: the collection run {cid} did not succeed cleanly on {csha[:12]}")
     blk = rec.get("archive_inventory")
     col = d5.get("collection")
     if not isinstance(blk, Mapping) or not isinstance(col, Mapping) or (
@@ -3256,6 +3375,20 @@ def _collect_record_checks(d5: Mapping[str, Any], attempts: Sequence[Mapping[str
         raise SystemExit("refused: the collection record's inventory block differs from "
                          "d5.json collection")  # fmt: skip
     return rec, raw
+
+
+def d5b_check_voids(d5: Mapping[str, Any], wid: str, cid: str) -> list[str]:
+    """Re-derive the void collection attempts from the materialized archive (every ``d5b-collect``
+    record other than ``cid``) and require them, with their summaries, to equal
+    ``d5['void_collections']`` exactly; returns their run ids."""
+    sha = str(d5.get("code_sha"))
+    csha = str(d5.get("collect_code_sha"))
+    rids = sorted(f.stem for f in d5b_host_records_dir().glob("RUN-*.json"))
+    want = d5b_collect_voids(rids, wid, {sha, csha}, exclude=cid)
+    if jcanon(want) != jcanon(d5.get("void_collections")):
+        raise SystemExit("refused: d5.json void_collections differ from the void collection "
+                         "attempts of the materialized archive")  # fmt: skip
+    return [v["host_run_id"] for v in want]
 
 
 def d5b_check_campaign(d5: Mapping[str, Any]) -> dict[str, Any]:
@@ -3298,8 +3431,15 @@ def d5b_check_campaign(d5: Mapping[str, Any]) -> dict[str, Any]:
     cid = str(cr.get("collect_run_id"))
     rec, raw = _collect_record_checks(d5, attempts, w, cid, cr.get("record_sha256"))
     col = d5["collection"]
+    voids = d5b_check_voids(d5, str(w["host_run_id"]), cid)
+    if (cr.get("collect_sha") != d5.get("collect_code_sha")
+            or cr.get("input_manifest_sha256") != rec.get("input_manifest_sha256")
+            or d5.get("published_input_root") != D5B_INPUT_SNAPSHOT_REL):  # fmt: skip
+        raise SystemExit(f"refused: {D5_COLLECT_RUN_NAME} / d5.json differ from the collection "
+                         "record (collect_sha, input_manifest_sha256, published_input_root)")  # fmt: skip
     blk_entries = _inv_entries(rec, cid)
-    d5b_check_snapshot(blk_entries, attempts, w, exact=False)  # the signed collection snapshot
+    # the signed collection snapshot
+    d5b_check_snapshot(blk_entries, attempts, w, exact=False, voids=voids)
     if col.get("newest_run_id") != str(w["host_run_id"]):
         raise SystemExit("refused: d5.json collection newest_run_id is not the witness")
     d5_path, led_path = b2 / "d5.json", b2 / "seed-ledger.json"
@@ -3325,7 +3465,7 @@ def d5b_check_campaign(d5: Mapping[str, Any]) -> dict[str, Any]:
     for k in D5_SEALED_KEYS:
         if jcanon(file_doc.get(k)) != jcanon(d5.get(k)):
             raise SystemExit(f"refused: d5.json {k} differs from the sealed record file")
-    return d5b_current_closure(attempts, w, cid)  # the CURRENT archive must still be closed
+    return d5b_current_closure(attempts, w, cid, voids)  # the CURRENT archive must still be closed
 
 
 def d5b_seed(case: str) -> int:
@@ -3644,15 +3784,18 @@ def cmd_d5b_collect(run_ids: Sequence[str], out: Path, log_dirs: Sequence[str],
         entries = hrr.inventory_entries({"archive_inventory": inv_doc})
     except Exception as exc:  # noqa: BLE001  (ArchiveInventoryError)
         raise SystemExit(f"refused: the mounted archive inventory is malformed: {exc}") from exc
-    d5b_check_snapshot(entries, attempts, witness, exact=True)
-    collection = d5b_collection_snapshot(inv_doc, inv_raw)
+    ident = code_identity()
+    d5b_check_collect_sha(sha, ident["code_sha"])
+    void_list = d5b_collect_voids(entries, witness_run_id, {sha, ident["code_sha"]})
+    voids = [v["host_run_id"] for v in void_list]
+    d5b_check_snapshot(entries, attempts, witness, exact=True, voids=voids)
+    collection = d5b_collection_snapshot(inv_doc, inv_raw, voids)
     body = run_d5(jobs, attempts, log_dirs)
     tree = src_tree_of(sha)
     if body["src_ionmc_tree_jobs"] and body["src_ionmc_tree_jobs"] != tree:
         raise SystemExit("refused: a job's src_ionmc_tree differs from the campaign commit's")
     consume_seeds = [d5b_seed(c) for c in body["cases_present"]]  # any job ran: seed used
     ledger_refuse_consumed(ledger, consume_seeds)  # a second collect never rebinds a run_id
-    ident = code_identity()
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     run_id = f"d5-{ident['code_sha'][:8]}-{stamp}"
     if consume_seeds:  # the consumed ledger copy FIRST, the record after
@@ -3663,7 +3806,8 @@ def cmd_d5b_collect(run_ids: Sequence[str], out: Path, log_dirs: Sequence[str],
     rec |= {"run_id": run_id, "ledger_consumed": consume_seeds,
             "ledger_complete": len(consume_seeds) == len(D5B_ROWS),
             "cases_present": body["cases_present"], "cases_missing": body["cases_missing"],
-            "collect_code_sha": rec["code_sha"], "d5_rule_text_sha256": d5_rule_text_sha256(),
+            "collect_code_sha": rec["code_sha"], "void_collections": void_list,
+            "published_input_root": D5B_INPUT_SNAPSHOT_REL, "d5_rule_text_sha256": d5_rule_text_sha256(),
             "input_sha256": {f"d5b-{t['case']}-{t['arm']}.json": t["input_sha256"]
                              for t in attempts if t["input_sha256"]}}  # fmt: skip
     rec["code_sha"], rec["src_ionmc_tree"] = sha, tree  # the common signed attempt SHA
@@ -3703,8 +3847,11 @@ def cmd_d5b_seal(collect_run_id: str, out: Path) -> int:
     if not isinstance(atts, list) or not atts or not isinstance(w, Mapping):
         raise SystemExit("refused: the published d5.json lacks attempts / witness")
     _rec2, _raw2 = _collect_record_checks(d5, atts, w, collect_run_id)  # argv, success, block
-    if rec.get("sha") != d5.get("code_sha"):
-        raise SystemExit("refused: the collection run SHA differs from d5.json code_sha")
+    if atts[0].get("sha") != d5.get("code_sha"):
+        raise SystemExit("refused: d5.json code_sha differs from the attempt SHA")
+    if rec.get("sha") != d5.get("collect_code_sha"):
+        raise SystemExit("refused: the collection run SHA differs from d5.json collect_code_sha")
+    d5b_check_voids(d5, str(w.get("host_run_id")), collect_run_id)
     if pfiles.get(D5_COLLECT_EVIDENCE_REL) != sha256_bytes(d5_raw) or pfiles.get(
             D5_LEDGER_EVIDENCE_REL) != sha256_bytes(led_raw):  # fmt: skip
         raise SystemExit("refused: the published d5.json / ledger differ from the signed manifest")
@@ -3731,7 +3878,8 @@ def cmd_d5b_seal(collect_run_id: str, out: Path) -> int:
         "collect_run_id": collect_run_id, "record_sha256": sha256_bytes(raw),
         "published_manifest_sha256": pdigest, "d5_sha256": sha256_bytes(d5_raw),
         "ledger_sha256": sha256_bytes(led_raw),
-        "inventory_sha256": rec["archive_inventory"]["file_sha256"]})  # fmt: skip
+        "inventory_sha256": rec["archive_inventory"]["file_sha256"],
+        "collect_sha": rec["sha"], "input_manifest_sha256": rec.get("input_manifest_sha256")})  # fmt: skip
     return 0
 
 
