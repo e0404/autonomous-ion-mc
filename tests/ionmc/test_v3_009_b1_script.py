@@ -1154,20 +1154,27 @@ CAND = "a12-k"
 TREE_OLD, TREE_NEW = "t" * 40, "f272f9f96a68b1c45bab835561b75fe80cb76a0c"
 
 
+def _write_row_evidence(
+    root: Path, row: int, attempt: int, tree: str, verdict: str = "PASS", cand: bool = False
+) -> None:
+    """EVERY planned record of ``row`` at ``attempt`` (control records FAIL by design)."""
+    for name in B.planned_record_names(row, attempt):
+        rec: dict[str, Any] = {
+            "row": row, "attempt": attempt, "src_ionmc_tree": tree,
+            "verdict": "FAIL" if "control" in name else verdict,
+        }  # fmt: skip
+        if cand:
+            rec["ion_candidate"] = {"name": CAND}
+        (root / name).write_text(json.dumps(rec))
+    if row in B.GRADE_FILES:
+        (root / B.GRADE_FILES[row].format(a=attempt)).write_text(json.dumps({"verdict": verdict}))
+
+
 def _b1r_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, cause: bool = True) -> Path:
-    """Attempt-1 records of every B1-R row (PASS) on the old tree; the cause record on request."""
+    """Complete PASS attempt-1 evidence of every B1-R row on the old tree; cause record optional."""
     monkeypatch.setattr(B, "src_tree", lambda rev="HEAD": TREE_NEW)
-    for name, row in (
-        ("par-hist-he150", 14), ("perf-warp-c400", 17), ("par-fn", 18),
-        ("par-stat-b-python", 19), ("par-stat-b-warp", 20), ("par-stat-warp", 16),
-    ):  # fmt: skip
-        (tmp_path / f"{name}-attempt-1.json").write_text(
-            json.dumps({"row": row, "verdict": "PASS", "src_ionmc_tree": TREE_OLD})
-        )
-    for g in ("perf-grade-attempt-1.json", "par-stat-b-grade-attempt-1.json"):
-        (tmp_path / g).write_text(
-            json.dumps({"verdict": "PASS"})
-        )  # PERF / PAR-STAT-B grade records
+    for row in B.B1R_ROWS:
+        _write_row_evidence(tmp_path, row, 1, TREE_OLD)
     if cause:
         _write_cause(tmp_path)
     return tmp_path
@@ -1378,17 +1385,9 @@ def test_b1r_cause_record_requires_pass_attempt1_records(
 def _b1r_attempt2_failed(
     root: Path, monkeypatch: pytest.MonkeyPatch, failed: tuple[int, ...]
 ) -> None:
-    """Attempt-2 a12-k records on TREE_NEW: rows in ``failed`` FAIL, the others PASS."""
-    names = {14: "par-hist-he150", 18: "par-fn", 17: "perf-warp-c400", 19: "par-stat-b-python",
-             20: "par-stat-b-warp"}  # fmt: skip
-    for row, name in names.items():
-        verdict = "FAIL" if row in failed else "PASS"
-        rec = {"row": row, "verdict": verdict, "src_ionmc_tree": TREE_NEW}
-        rec["ion_candidate"] = {"name": CAND}
-        (root / f"{name}-attempt-2.json").write_text(json.dumps(rec))
-    (root / "perf-grade-attempt-2.json").write_text(
-        json.dumps({"verdict": "FAIL" if 17 in failed else "PASS"})
-    )
+    """Complete attempt-2 a12-k evidence on TREE_NEW: rows in ``failed`` FAIL, the others PASS."""
+    for row in B.B1R_ROWS:
+        _write_row_evidence(root, row, 2, TREE_NEW, "FAIL" if row in failed else "PASS", cand=True)
     (root / "par-stat-b-grade-attempt-2.json").write_text(
         json.dumps({"verdict": "FAIL" if {19, 20} & set(failed) else "PASS"})
     )
@@ -1732,3 +1731,151 @@ def test_lv_b1r_candidate_configurations_validate_and_digests() -> None:
     )
     assert dig[("none", 100, 2)] != b_digest
     assert dig[(B.CONTROL, 100, 2)] != dig[("none", 100, 2)]
+
+
+# -- 12. REVIEW-62d9bd36: complete PASS evidence (F1), one cause validator for all attempts (F2) --
+ALL_EVIDENCE = [(row, n) for row in B.B1R_ROWS for n in B.planned_record_names(row, 1)]
+GRADE_EVIDENCE = [
+    (row, B.GRADE_FILES[row].format(a=1)) for row in B.B1R_ROWS if row in B.GRADE_FILES
+]
+
+
+@pytest.mark.parametrize(("row", "name"), [*ALL_EVIDENCE, *GRADE_EVIDENCE])
+def test_b1r_missing_attempt1_evidence_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, row: int, name: str
+) -> None:
+    root = _b1r_root(tmp_path, monkeypatch)
+    monkeypatch.setattr(B, "B1R_SRC_TREE", TREE_NEW)
+    B.require_attempt(row, 2, root, candidate=CAND)
+    (root / name).unlink()
+    for r in B.B1R_ROWS:  # the cause record is refused for every row, naming the missing record
+        # a row whose only record was removed is refused earlier ("no attempt-1 record")
+        with pytest.raises(SystemExit, match=name.replace(".", r"\.") + "|no attempt-1 record"):
+            B.require_attempt(r, 2, root, candidate=CAND)
+
+
+@pytest.mark.parametrize("field", ["row", "attempt", "src_ionmc_tree"])
+@pytest.mark.parametrize("row", B.B1R_ROWS)
+def test_b1r_wrong_attempt1_field_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, row: int, field: str
+) -> None:
+    root = _b1r_root(tmp_path, monkeypatch)
+    monkeypatch.setattr(B, "B1R_SRC_TREE", TREE_NEW)
+    for name in B.planned_record_names(row, 1):
+        f = root / name
+        rec = json.loads(f.read_text())
+        rec[field] = {"row": 99, "attempt": 7, "src_ionmc_tree": ""}[field]
+        f.write_text(json.dumps(rec))
+        with pytest.raises(SystemExit, match=f"{name}.*field {field}"):
+            B.require_attempt(14, 2, root, candidate=CAND)
+        rec.pop(field)
+        f.write_text(json.dumps(rec))
+        with pytest.raises(SystemExit, match=f"{name}.*field {field}"):
+            B.require_attempt(14, 2, root, candidate=CAND)
+        rec[field] = {"row": row, "attempt": 1, "src_ionmc_tree": TREE_OLD}[field]
+        f.write_text(json.dumps(rec))
+
+
+def test_b1r_differing_attempt1_trees_within_a_row_are_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _b1r_root(tmp_path, monkeypatch)
+    monkeypatch.setattr(B, "B1R_SRC_TREE", TREE_NEW)
+    f = root / B.planned_record_names(17, 1)[0]
+    f.write_text(json.dumps({**json.loads(f.read_text()), "src_ionmc_tree": "q" * 40}))
+    with pytest.raises(SystemExit, match="different src_ionmc_tree"):
+        B.require_attempt(14, 2, root, candidate=CAND)
+
+
+def test_b1r_attempt_passed_and_retry_need_complete_records(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _b1r_root(tmp_path, monkeypatch)
+    for row in B.B1R_ROWS:
+        assert B.attempt_passed(row, 1, root)
+        (root / B.planned_record_names(row, 1)[-1]).unlink()
+        assert not B.attempt_passed(row, 1, root)
+    # a row FAILED at attempt 2 counts only with all its planned records (and the grade file)
+    monkeypatch.setattr(B, "B1_DIR", root)
+    monkeypatch.setattr(B, "LEDGER_B1", root / "seed-ledger-b1.json")
+    for row in B.B1R_ROWS:
+        _write_row_evidence(root, row, 1, TREE_OLD)
+    tree3 = "n" * 40
+    monkeypatch.setattr(B, "src_tree", lambda rev="HEAD": tree3)
+    monkeypatch.setattr(B, "B1R_SRC_TREE", tree3)
+    _b1r_attempt2_failed(root, monkeypatch, (14,))
+    B.require_attempt(14, 3, root, candidate=CAND)
+    (root / B.planned_record_names(14, 2)[-1]).unlink()
+    with pytest.raises(SystemExit, match="FAIL record"):
+        B.require_attempt(14, 3, root, candidate=CAND)
+    with pytest.raises(SystemExit, match="FAIL record"):
+        B.ledger_doc(None, 3, root, b1r=True)
+
+
+def _attempt3_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    root = _b1r_root(tmp_path, monkeypatch)
+    monkeypatch.setattr(B, "B1_DIR", root)
+    monkeypatch.setattr(B, "LEDGER_B1", root / "seed-ledger-b1.json")
+    tree3 = "n" * 40
+    monkeypatch.setattr(B, "src_tree", lambda rev="HEAD": tree3)
+    monkeypatch.setattr(B, "B1R_SRC_TREE", tree3)
+    _b1r_attempt2_failed(root, monkeypatch, (14, 18))
+    return root
+
+
+def test_b1r_attempt3_valid_cause_is_admitted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _attempt3_root(tmp_path, monkeypatch)
+    B.require_attempt(14, 3, root, candidate=CAND)
+    assert {
+        e["r"] for e in B.ledger_doc(None, 3, root, b1r=True)["entries"] if e["attempt"] == 3
+    } == {14, 18}
+
+
+@pytest.mark.parametrize(
+    ("field", "over"),
+    [
+        ("phase", {"phase": "B1"}),
+        ("amendment", {"amendment": "A-13 (11)"}),
+        ("attempt", {"attempt": 3}),
+        ("src_change", {"src_change": "x..y"}),
+        ("cause", {"cause": "c"}),
+        ("src_ionmc_tree", {"src_ionmc_tree": TREE_OLD}),
+        ("attempt1_trees", {"attempt1_trees": {str(r): TREE_OLD for r in (14, 17, 18, 19)}}),
+        ("attempt1_trees", {"attempt1_trees": [TREE_OLD]}),
+        (
+            "attempt1_trees",
+            {"attempt1_trees": {**{str(r): TREE_OLD for r in B.B1R_ROWS}, "14": "z"}},
+        ),
+    ],
+)
+def test_b1r_attempt3_cause_tampering_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, field: str, over: dict[str, Any]
+) -> None:
+    root = _attempt3_root(tmp_path, monkeypatch)
+    _write_cause(root, **over)
+    with pytest.raises(SystemExit, match=field):
+        B.require_attempt(14, 3, root, candidate=CAND)
+    with pytest.raises(SystemExit, match=field):
+        B.ledger_doc(None, 3, root, b1r=True)
+
+
+def test_b1r_attempt3_refuses_incomplete_attempt1_and_foreign_attempt2_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _attempt3_root(tmp_path, monkeypatch)
+    name = B.planned_record_names(17, 1)[2]
+    (root / name).unlink()
+    with pytest.raises(SystemExit, match=name):
+        B.require_attempt(14, 3, root, candidate=CAND)
+    with pytest.raises(SystemExit, match=name):
+        B.ledger_doc(None, 3, root, b1r=True)
+    _write_row_evidence(root, 17, 1, TREE_OLD)
+    B.require_attempt(14, 3, root, candidate=CAND)
+    f = root / "par-fn-attempt-2.json"  # an attempt-2 record whose tree differs from the cause tree
+    f.write_text(json.dumps({**json.loads(f.read_text()), "src_ionmc_tree": "q" * 40}))
+    with pytest.raises(SystemExit, match="src_ionmc_tree"):
+        B.require_attempt(14, 3, root, candidate=CAND)
+    with pytest.raises(SystemExit, match="src_ionmc_tree"):
+        B.ledger_doc(None, 3, root, b1r=True)
