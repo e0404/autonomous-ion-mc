@@ -536,3 +536,104 @@ unknown length or refuse.
 
 `host_runner.py` is part of the V3-013 frozen manifest; V3-013 re-seals after this
 change merges, as after V3-INFRA-008.
+
+## Server-side campaign closure (V3-INFRA-010)
+
+A launch-time inventory cannot show attempts launched after the last inventoried run,
+so one-shot and failure-preservation obligations of a campaign are enforced by the
+host runner itself, the only component that sees every launch.
+
+**Declaration.** A job may write `validation/generated/host-closure.json` in the
+sandbox (schema `ionmc-host-closure-1`: `task_id`, `argv_prefixes` a non-empty list of
+string lists, `shas` a list of 40-hex lowercase shas or `[]` for every sha, `reason` at
+most 500 characters; no other keys). Every prefix must have at least 2 elements and be
+a prefix of the declaring run's own argv. The runner reads only the protected copy
+`<run dir>/outputs/validation/generated/host-closure.json` (`O_NOFOLLOW`, regular file,
+`st_nlink == 1`, at most 64 KiB), never the worktree copy that `publish_outputs` makes
+at `validation/generated/<RUN-id>/host-closure.json`; `closure_error` never echoes file
+contents. If the run succeeds the signed record gains `closure` {`schema`, `task_id`,
+`argv_prefixes`, `shas`, `reason`, `declared_by` (the run id), `file_sha256`}; an invalid
+file fails the run closed (`succeeded` false, `closure_error`); a failed run's file is
+ignored; a run without the file has `closure: null`. On the release path
+(`release_root`) a declaration is refused (`closure_error` "closure declarations are not
+accepted for release validation", `succeeded` false); enforcement still runs there. The
+release MCP imports `run_validation` in process, so it needs a restart to pick up this
+change; the host-runner MCP spawns `host_runner.py` per call and needs none.
+
+**Closure registry.** When a succeeded run's declaration is valid, the runner writes,
+before the run's `record.json`, one signed entry
+`<host-closures>/<TASK>/<RUN-id>.json` (`host-closures` is a sibling of `host-runs`,
+mode 0700, created by `ensure_runtime_dirs`): schema `ionmc-host-closure-registry-1`,
+`task_id`, `run_id`, `closure` (the embedded block), `recorded_at`, attested by the
+`host-runner` key and written atomically. If the write fails before `os.replace` is attempted (serialize, sign, temp write,
+fsync) the run fails closed (`succeeded` false, `closure_error` "closure
+registry write failed before publication: <OSError class>", `closure` null, and the
+declaration takes effect nowhere). Once the entry is published (also when `os.replace`
+raised but the verification read shows the expected bytes) the closure is in effect: a later
+failure (the directory fsync) leaves `succeeded` as the job's outcome, embeds the
+closure and sets `closure_registry_warning` "registry entry published; post-publication
+step failed: <OSError class>" (otherwise null). The declaring record gains
+`closure_registry_entry` {`path`, `sha256` of the exact serialized bytes}. `closure_registry_entry.status` is `published` normally. If `os.replace` raised and
+the verification read then failed (any error, `FileNotFoundError` included), the state is `indeterminate`: the closure
+block stays embedded (it may be live), the entry has `status: "indeterminate"`,
+`closure_registry_warning` names both exceptions and `succeeded` is false, so the run
+is unusable as a witness (a consumer requiring a published closure must check
+`status == "published"`). If the destination exists with other bytes the runner raises
+"registry entry path collision" (fail closed). The registry is written only by the runner,
+outside the run archive, and is authoritative: a closure is enforced from its own
+registry write onward (there is no activation gap; the registry starts empty), even if
+the declaring run's archive directory is renamed, rewritten or removed.
+
+**Enforcement.** Before creating a run directory, `run_validation` loads every registry
+entry of the task. Each must pass `attest.verify_record` (REPO trust file) and
+`host_run_records.check_registry_entry` (schema, task, run id equal to the file name,
+valid closure block via `validate_closure_block`); otherwise the launch is refused with
+`closure registry entry <name> is not verified: <reason>; launch refused (fail closed)`.
+A matching verified entry refuses the launch (`refused_by_closure.declared_by` is the
+entry's run id, plus `registry_entry_sha256`). As defense in depth, every archived
+record that carries a non-null `closure` must verify (`archived record <RUN-id> is not
+verified: <reason>; launch refused (fail closed)`) and have a registry entry of the
+same run id with a byte-equal closure block (`archived closure record <RUN-id> has no
+matching registry entry`). Records without a closure, legacy included, are not
+attestation-checked and never block. A record whose `task_id` or `run_id` differs from
+its directory refuses. A launch
+is closed when a registry closure matches the task, some prefix equals
+`argv[:len(prefix)]`, and `shas` is empty or contains the worktree sha. A closed launch
+executes nothing: it writes a signed refusal record (`launched: false`, `succeeded:
+false`, `exit_code: null`, `timed_out: false`, `timeout_seconds`,
+`output_manifest_sha256: null`, `refused_by_closure` {`declared_by`,
+`closure_file_sha256`, `matched_prefix`, `reason`}, the usual `archive_inventory`,
+`request.json` and `result.json`), so it appears in later inventories; `main()` prints
+it and exits 1. A refusal has no input manifest, so `materialize_host_input_manifest`
+has nothing to copy for it. Every record also carries `launched`, `runner_checkout_sha`
+(HEAD of the runner's integration checkout), `runner_checkout_dirty` (uncommitted
+changes under `infrastructure/`) and `runner_sha256` (of `host_runner.py` at start).
+
+**Window.** Enforcement takes effect when the registry entry is published (its
+`os.replace`), not when the declaring record is written. Launches between the declaring
+run's pre-launch inventory and that publication are neither inventoried by it nor
+refused. A consumer that needs completeness up to the closure must use a post-closure
+refused launch (a probe), whose signed pre-launch inventory lists every run created
+before it.
+
+**Serialization.** A per-task advisory lock (`fcntl.flock` on
+`<host-closures>/<TASK>.lock`, mode 0600, runner-only directory) is held across
+"closure check, run directory creation, signed pre-launch inventory" of every launch
+and across the registry publication at the end of a declaring run; it is never held
+while a job executes or a snapshot is taken. Consequently every run directory created
+before a closure's publication exists before the publication can proceed, so the signed
+inventory of any later launch (a probe) lists it, and any request that checks after the
+publication is refused. Crash durability (`ensure_dir_durable` fsyncs the target and every ancestor up to a fixed anchor, `RUN_ROOT.parent.parent`, top-down on every call with no pre-existing-directory logic, so a retry after a failed fsync repeats all of them; the host-runs root and its parent are covered the same way on first use): the registry root, the task registry directory and the run archive directories are created with the parent and the new directory fsynced (before the first registry write, and right after `create_run_dir`), so the names of a published closure's directory and of a registered run survive a crash; a failure of those fsyncs before the registry `os.replace` is a pre-publication failure. Admission (storage guard and input-staging reclaim) runs before the critical section, identically for launches and refusals, so a failing guard creates no run directory and no refusal archive. Releasing the lock never raises: a release error after the work is done is reported as
+`closure_registry_warning` ("registry entry published; lock release failed: <class>", status
+stays `published`) or, for a launch, as the record field `task_lock_warning` ("lock release
+failed: <class>"); it never undoes a registered run directory or a published closure. A lock that cannot be acquired fails closed (no run directory;
+`task lock unavailable: <class>`; at publication it is a pre-publication failure).
+
+**Permanence.** `shas: []` closes every present and future SHA of the task. Closures
+are irrevocable; no host run may write a declaration except the intended terminal run;
+never smoke-test a declaring path on the host.
+
+Verifier helpers in `infrastructure/validation/host_run_records.py`: `closure_block`,
+`validate_closure_block` (complete validator: exact keys, field rules, task and run id), `check_closure` (task, prefixes, shas, `declared_by == run_id`; calls the validator), `closure_matches` (False for an invalid block) and
+`is_refusal` (`launched` false and a well-formed `refused_by_closure`). `host_runner.py`
+is in the V3-013 frozen manifest; V3-013 re-seals after this change merges.
