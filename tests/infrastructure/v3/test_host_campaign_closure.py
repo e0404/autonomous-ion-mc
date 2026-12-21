@@ -522,7 +522,9 @@ def test_post_publication_fsync_failure_keeps_the_closure_in_effect(
     real = host_runner.fsync_directory
 
     def fail(directory: Path) -> None:
-        if directory.parent.name == "host-closures":
+        if directory.parent.name == "host-closures" and list(
+            directory.glob("RUN-*.json")
+        ):
             raise OSError("fsync failed")
         real(directory)
 
@@ -653,7 +655,8 @@ def test_failure_before_os_replace_is_pre_publication(
     real = host_runner.os.fsync
 
     def fsync(fd: int) -> None:
-        if "host-closures" in os.readlink(f"/proc/self/fd/{fd}"):
+        target = os.readlink(f"/proc/self/fd/{fd}")
+        if ".tmp-" in target and "host-closures" in target:
             raise OSError("fsync of temp failed")
         real(fd)
 
@@ -1442,3 +1445,120 @@ def test_lock_release_error_in_the_launch_critical_section_is_a_warning(
     assert (env.root / TASK / record["run_id"] / "record.json").is_file()
     assert hrr.inventory_entries(record) == {}
     assert env.run(["true"])["task_lock_warning"] is None  # the lock is usable again
+
+
+def test_registry_dir_parent_fsync_precedes_the_first_publication(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    events: list[str] = []
+    real_fsync, real_replace = host_runner.fsync_directory, host_runner.os.replace
+
+    def fsync(directory: Path) -> None:
+        if "host-closures" in str(directory):
+            events.append(f"fsync:{directory.name}")
+        real_fsync(directory)
+
+    def replace(src: object, dst: object) -> None:
+        if "host-closures" in str(dst):
+            events.append("replace")
+        real_replace(src, dst)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(host_runner, "fsync_directory", fsync)
+    monkeypatch.setattr(host_runner.os, "replace", replace)
+    _close(env)
+    assert "replace" in events
+    first = events.index("replace")
+    # the task registry dir and its parent were fsynced before the entry was published
+    assert f"fsync:{TASK}" in events[:first]
+    assert "fsync:host-closures" in events[:first]
+
+
+def test_registry_dir_fsync_failure_is_a_pre_publication_failure(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = host_runner.fsync_directory
+
+    def fsync(directory: Path) -> None:
+        if directory.name == "host-closures":  # the parent of the new task dir
+            raise OSError("parent fsync failed")
+        real(directory)
+
+    env.run(["true"])  # creates the registry root (and the lock) first
+    monkeypatch.setattr(host_runner, "fsync_directory", fsync)
+    env.declare(_declaration())
+    record = env.run(DECL_ARGV)
+    assert record["succeeded"] is False and record["closure"] is None
+    assert record["closure_error"] == (
+        "closure registry write failed before publication: OSError"
+    )
+    assert record["closure_registry_entry"] is None
+    assert not list(_registry_dir(env).glob("RUN-*.json"))
+
+
+def test_run_directory_and_its_parent_are_fsynced_after_creation(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    events: list[str] = []
+    real_fsync, real_create = host_runner.fsync_directory, host_runner.create_run_dir
+
+    def fsync(directory: Path) -> None:
+        if str(directory).startswith(str(env.root)):
+            events.append(f"fsync:{directory.name}")
+        real_fsync(directory)
+
+    def create(task_id: str) -> tuple[str, Path]:
+        result = real_create(task_id)
+        events.append(f"created:{result[0]}")
+        return result
+
+    monkeypatch.setattr(host_runner, "fsync_directory", fsync)
+    run_id, run_dir = None, None
+    # call create_run_dir directly (the spy on the module function is not needed)
+    run_id, run_dir = real_create(TASK)
+    assert events[-2:] == [f"fsync:{TASK}", f"fsync:{run_id}"]
+    assert run_dir.is_dir()
+    events.clear()
+    monkeypatch.setattr(host_runner, "create_run_dir", create)
+    record = env.run(["true"])
+    created = events.index(f"created:{record['run_id']}")
+    assert f"fsync:{record['run_id']}" in events[:created]  # fsynced inside create
+
+
+def test_combined_indeterminate_and_lock_release_failure_wording(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_replace, real_read = host_runner.os.replace, Path.read_bytes
+    real_flock = host_runner.fcntl.flock
+    armed = {"on": False}
+
+    def replace(src: object, dst: object) -> None:
+        real_replace(src, dst)  # type: ignore[arg-type]
+        if "host-closures" in str(dst):
+            armed["on"] = True
+            raise OSError("replace raised")
+
+    def read_bytes(self: Path) -> bytes:
+        if armed["on"] and "host-closures" in str(self):
+            raise PermissionError("read raised")
+        return real_read(self)
+
+    def flock(fd: int, op: int) -> None:
+        if armed["on"] and op == host_runner.fcntl.LOCK_UN:
+            raise OSError("unlock failed")
+        real_flock(fd, op)
+
+    monkeypatch.setattr(host_runner.os, "replace", replace)
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    monkeypatch.setattr(host_runner.fcntl, "flock", flock)
+    env.declare(_declaration())
+    record = env.run(DECL_ARGV)
+    armed["on"] = False
+    monkeypatch.setattr(Path, "read_bytes", real_read)
+    assert record["closure_registry_entry"]["status"] == "indeterminate"
+    assert record["succeeded"] is False
+    warning = record["closure_registry_warning"]
+    assert "registry publication indeterminate: os.replace raised OSError" in warning
+    assert warning.endswith(
+        "registry publication indeterminate; lock release failed: OSError"
+    )
+    assert "registry entry published" not in warning

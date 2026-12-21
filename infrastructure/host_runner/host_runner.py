@@ -139,7 +139,7 @@ def ensure_runtime_dirs() -> None:
     os.chmod(CACHE_ROOT, 0o700)
     (RUN_ROOT.parent / "host-cache").mkdir(mode=0o700, exist_ok=True)
     registry = closure_registry_root()
-    registry.mkdir(mode=0o700, parents=True, exist_ok=True)
+    ensure_dir_durable(registry, 0o700)
     os.chmod(registry, 0o700)
 
 
@@ -151,14 +151,37 @@ def closure_registry_root() -> Path:
     return default
 
 
+def ensure_dir_durable(path: Path, mode: int) -> None:
+    """mkdir -p ``path`` and make every directory this call created crash-durable:
+    each created directory and its parent are fsynced (top-down), so a crash
+    cannot lose the directory name after a later step reported success.
+    An fsync failure propagates (callers treat it as a failure before their work).
+    """
+    missing = []
+    probe = path
+    while not probe.exists():
+        missing.append(probe)
+        probe = probe.parent
+    path.mkdir(mode=mode, parents=True, exist_ok=True)
+    for created in reversed(missing):
+        fsync_directory(created)
+        fsync_directory(created.parent)
+
+
 def create_run_dir(task_id: str) -> tuple[str, Path]:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     suffix = os.urandom(4).hex()
     run_id = f"RUN-{stamp}-{suffix}"
 
-    path = RUN_ROOT / normalize_task_id(task_id) / run_id
-    path.mkdir(parents=True, exist_ok=False)
+    task_dir = RUN_ROOT / normalize_task_id(task_id)
+    ensure_dir_durable(task_dir, 0o700)
+    path = task_dir / run_id
+    path.mkdir(exist_ok=False)
     os.chmod(path, 0o700)
+    # Crash durability: the registered run directory name (parent) and the
+    # directory itself survive a crash before the pre-launch inventory is read.
+    fsync_directory(task_dir)
+    fsync_directory(path)
 
     return run_id, path
 
@@ -359,7 +382,7 @@ def task_lock(task_id: str) -> Iterator[TaskLock]:
     """
     path = closure_registry_root() / f"{normalize_task_id(task_id)}.lock"
     try:
-        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        ensure_dir_durable(path.parent, 0o700)
         fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
     except OSError as exc:
         raise TaskLockError(f"task lock unavailable: {type(exc).__name__}") from exc
@@ -404,7 +427,8 @@ def write_closure_registry_entry(
 
     task = normalize_task_id(task_id)
     directory = closure_registry_root() / task
-    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # Pre-publication: a failure here (mkdir or parent fsync) leaves no entry.
+    ensure_dir_durable(directory, 0o700)
     entry = {
         "schema": CLOSURE_REGISTRY_SCHEMA,
         "task_id": task,
@@ -1099,7 +1123,12 @@ def run_validation(
             elif publication is not None:
                 registry_entry, registry_warning = publication
                 if release_error is not None:
-                    note = f"registry entry published; lock release failed: {release_error}"
+                    lead = (
+                        "registry entry published"
+                        if registry_entry["status"] == "published"
+                        else "registry publication indeterminate"
+                    )
+                    note = f"{lead}; lock release failed: {release_error}"
                     registry_warning = (
                         note if registry_warning is None else f"{registry_warning}; {note}"
                     )
