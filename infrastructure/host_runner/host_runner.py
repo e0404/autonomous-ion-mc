@@ -151,26 +151,22 @@ def closure_registry_root() -> Path:
     return default
 
 
-def ensure_dir_durable(path: Path, mode: int) -> None:
-    """mkdir -p ``path`` and make it and its ancestors crash-durable.
+def ensure_dir_durable(path: Path, mode: int, anchor: Path | None = None) -> None:
+    """mkdir -p ``path`` and make it crash-durable.
 
-    Unconditionally on every call (idempotent, cheap): every component from the
-    first pre-existing ancestor down to ``path`` is fsynced top-down, and so is
-    ``path.parent``. A retry after a failed fsync therefore repeats the fsyncs
-    instead of seeing an existing directory and skipping them. An fsync failure
-    propagates (callers treat it as a failure before their work).
+    On every call (idempotent, no "pre-existing" logic) the target and EVERY
+    ancestor up to and including ``anchor`` are fsynced, top-down. ``anchor``
+    defaults to ``RUN_ROOT.parent.parent`` (the share root's parent, which always
+    exists). A retry after a failed fsync therefore repeats all of them. An
+    fsync failure propagates (callers treat it as a failure before their work).
     """
-    chain = []
-    probe = path
-    while True:
-        chain.append(probe)
-        if probe.exists() or probe == probe.parent:
-            break
-        probe = probe.parent
+    stop = RUN_ROOT.parent.parent if anchor is None else anchor
     path.mkdir(mode=mode, parents=True, exist_ok=True)
+    chain = [path]
+    while chain[-1] != stop and chain[-1] != chain[-1].parent:
+        chain.append(chain[-1].parent)
     for component in reversed(chain):
         fsync_directory(component)
-    fsync_directory(path.parent)
 
 
 def create_run_dir(task_id: str) -> tuple[str, Path]:
@@ -947,6 +943,17 @@ def run_validation(
     # V3-INFRA-010: runner_checkout_sha identifies the runner code that enforces
     # closures; a closure declared by an earlier succeeded run refuses this launch
     # (a signed refusal record is archived; nothing is executed).
+    # Admission first, identically for launches and refusals: a failing storage
+    # guard creates no run directory and no refusal archive.
+    from infrastructure.experiment_v3.storage_guard import StorageGuard
+    guard = StorageGuard(RUN_ROOT.parent)
+    from infrastructure.experiment_v3.host_inputs import InputStore
+    # Reclaim interrupted staging under its lock before testing free space.
+    # Content objects and all archived run evidence remain untouched.
+    with InputStore(RUN_ROOT.parent / "host-inputs", guard):
+        pass
+    guard.require()
+
     # Critical section (per-task lock, never held while the job runs): closure check,
     # run directory creation and the signed pre-launch inventory.
     with task_lock(task_id) as launch_lock:
@@ -983,14 +990,7 @@ def run_validation(
             write_json(run_dir / "record.json", signed)
             return signed
 
-        from infrastructure.experiment_v3.storage_guard import StorageGuard
-        guard = StorageGuard(RUN_ROOT.parent)
-        from infrastructure.experiment_v3.host_inputs import InputStore
-        # Reclaim interrupted staging under its lock before testing free space.
-        # Content objects and all archived run evidence remain untouched.
-        with InputStore(RUN_ROOT.parent / "host-inputs", guard):
-            pass
-        guard.require()
+        guard.require()  # again right before launch (admitted first, see above)
         run_id, run_dir = create_run_dir(task_id)
         provenance = runner_provenance(runner_sha256)
 

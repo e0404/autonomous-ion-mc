@@ -1571,28 +1571,56 @@ def test_combined_indeterminate_and_lock_release_failure_wording(
     assert "registry entry published" not in warning
 
 
-def test_ensure_dir_durable_retry_after_failed_fsync_repeats_the_fsyncs(
+def test_ensure_dir_durable_retry_fsyncs_every_ancestor_up_to_the_anchor(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    target = tmp_path / "a" / "b"
+    target = tmp_path / "a" / "b" / "c"
     real = host_runner.fsync_directory
     calls: list[Path] = []
     state = {"fail": True}
 
     def fsync(directory: Path) -> None:
         calls.append(directory)
-        if state["fail"] and directory == target.parent:
-            raise OSError("parent fsync failed")
+        if state["fail"] and directory == tmp_path:  # parent of the highest created
+            raise OSError("fsync failed")
         real(directory)
 
     monkeypatch.setattr(host_runner, "fsync_directory", fsync)
-    with pytest.raises(OSError, match="parent fsync failed"):
-        host_runner.ensure_dir_durable(target, 0o700)
-    assert target.is_dir()  # created, but not yet durable
+    full = [tmp_path, tmp_path / "a", tmp_path / "a" / "b", target]
+    with pytest.raises(OSError, match="fsync failed"):
+        host_runner.ensure_dir_durable(target, 0o700, anchor=tmp_path)
+    assert target.is_dir()
     state["fail"] = False
     calls.clear()
-    host_runner.ensure_dir_durable(target, 0o700)  # the retry sees an existing dir
-    assert target in calls and target.parent in calls
+    host_runner.ensure_dir_durable(target, 0o700, anchor=tmp_path)  # retry
+    assert calls == full  # the full ancestor list, top-down, on every call
+    calls.clear()
+    host_runner.ensure_dir_durable(target, 0o700, anchor=tmp_path)
+    assert calls == full
+
+
+def test_storage_guard_failure_creates_no_refusal_archive_or_run_dir(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from infrastructure.experiment_v3 import storage_guard
+
+    _close(env)
+    before = sorted(p.name for p in (env.root / TASK).iterdir())
+
+    class _Full:
+        def __init__(self, *a: object, **k: object) -> None:
+            pass
+
+        def require(self) -> None:
+            raise RuntimeError("insufficient free space")
+
+    monkeypatch.setattr(storage_guard, "StorageGuard", _Full)
+    with pytest.raises(RuntimeError, match="insufficient free space"):
+        env.run(PREFIX)  # would be a refusal
+    with pytest.raises(RuntimeError, match="insufficient free space"):
+        env.run(["true"])
+    assert sorted(p.name for p in (env.root / TASK).iterdir()) == before
+    assert env.launches == []
 
 
 def test_first_use_orders_root_fsyncs_before_run_dirs_and_registry_publication(
