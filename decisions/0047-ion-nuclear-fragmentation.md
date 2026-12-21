@@ -38,6 +38,7 @@
   baefd4e7… and 18b290ae…, role evaluation, CC-BY-4.0); choices C1-C12 are fixed in the plan, outputs go only under
   `validation/results/nuclear/v3-009/b2-a14/`; the A-13 item (13) hold stays until the A-14 disposition record exists;
   no model, table, row, tolerance or verdict changes by this note. Not a clinical claim.
+- Later validation outcome (2026-12-21, A-14 results; mirror of the plan Status entry): on EXFOR O2170 (12C at 94.6 MeV/u) H1 = FIRED and H2 = NOT_FIRED (12C only; 4He and 16O NOT_EVALUABLE). D1 = σ(4He)/σ(p): C+C data 0.692 vs model 1.746 (d 1.523 > 0.409), C+O data 0.652 vs model 0.0773 (d 0.881 > 0.571); D2 θ_rms,win agrees within 0.15. Records `validation/results/nuclear/v3-009/b2-a14/{d1-a14,d2-a14,triggers-a14}.json` (commit 5e9990a2). A-14 writes no hold disposition in a FIRED row; the correction required by A-11 (6) and the disposition are decided by a follow-up amendment (A-15) before any campaign-3 rehearsal. The model's light-fragment α/p yield ratio is therefore an open defect of this decision for 12C (opposite sign on C and O targets). Not a clinical claim.
 - Task: V3-009. Base: `v3/develop` 7ecce78a (V3-007, decision 0046) plus the housekeeping commits a31f3558 and
   f2e17beb on the task branch.
 - Affects: physics (new ion nuclear model), data (new derived table family), species registry (appends), stopping
