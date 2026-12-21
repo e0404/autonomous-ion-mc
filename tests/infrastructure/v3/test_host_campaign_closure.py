@@ -102,6 +102,8 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Env:
         return ""
 
     monkeypatch.setattr(host_runner, "RUN_ROOT", root)
+    # Runs created by these tests (stamped now) are post-epoch; legacy ids are 2026-01.
+    monkeypatch.setattr(host_runner, "ATTESTED_ARCHIVE_EPOCH", "RUN-20260601T000000Z")
     monkeypatch.setattr(host_runner, "ensure_runtime_dirs", lambda: None)
     monkeypatch.setattr(
         host_runner,
@@ -122,6 +124,23 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Env:
         lambda rec, signer: attest.sign_record(rec, state.key, signer),
     )
     return state
+
+
+RUN = "RUN-20261221T160000Z-abcdef01"
+
+
+def _block(**over: object) -> dict:
+    block: dict[str, object] = {
+        "schema": "ionmc-host-closure-1",
+        "task_id": TASK,
+        "argv_prefixes": [PREFIX],
+        "shas": [],
+        "reason": "r",
+        "declared_by": RUN,
+        "file_sha256": "a" * 64,
+    }
+    block.update(over)
+    return block
 
 
 def _declaration(**over: object) -> dict:
@@ -291,9 +310,12 @@ def test_other_task_is_not_closed(env: Env) -> None:
 
 
 def test_closure_of_another_task_id_does_not_match() -> None:
-    closure = {"task_id": "V3-OTHER", "argv_prefixes": [PREFIX], "shas": []}
-    assert not hrr.closure_matches(closure, TASK, PREFIX, SHA1)
-    assert hrr.closure_matches({**closure, "task_id": TASK}, TASK.lower(), PREFIX, SHA1)
+    closure = _block()
+    assert hrr.closure_matches(closure, TASK.lower(), PREFIX, SHA1)
+    assert not hrr.closure_matches(
+        {**closure, "task_id": "V3-OTHER"}, TASK, PREFIX, SHA1
+    )
+    assert not hrr.closure_matches(closure, "V3-OTHER", PREFIX, SHA1)
 
 
 def test_refusal_record_is_signed_archived_and_inventoried(
@@ -367,7 +389,9 @@ def test_altered_closure_record_blocks_launches(env: Env) -> None:
     tampered["exit_code"] = 7
     path.write_text(json.dumps(tampered))
     with pytest.raises(
-        RuntimeError, match="archived closure record RUN-.* is not verified"
+        RuntimeError,
+        match=r"archived record RUN-.* is not verified: .*; launch refused "
+        r"\(fail closed\)",
     ):
         env.run(["true"])
     assert env.launches == []
@@ -394,7 +418,7 @@ def test_missing_trust_file_blocks_when_a_closure_exists(
         env.run(["true"])
 
 
-def test_legacy_unsigned_record_without_closure_does_not_block(
+def test_pre_epoch_unsigned_record_without_closure_does_not_block(
     env: Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     legacy = env.root / TASK / "RUN-20260101T000000Z-aaaaaaaa"
@@ -402,12 +426,205 @@ def test_legacy_unsigned_record_without_closure_does_not_block(
     (legacy / "record.json").write_text(json.dumps({"run_id": legacy.name}))
     monkeypatch.setattr(host_runner, "load_archive_trust", lambda: None)
     assert env.run(["true"])["launched"] is True
-    plain = env.run(["true"])  # signed, closure null: not attestation-checked either
+
+
+def test_pre_epoch_unsigned_record_with_closure_blocks(env: Env) -> None:
+    legacy = env.root / TASK / "RUN-20260101T000000Z-aaaaaaaa"
+    legacy.mkdir(parents=True)
+    (legacy / "record.json").write_text(
+        json.dumps({"run_id": legacy.name, "succeeded": True, "closure": _block()})
+    )
+    with pytest.raises(
+        RuntimeError, match="is not verified: record has no attestation"
+    ):
+        env.run(["true"])
+
+
+def test_epoch_constant_and_boundary(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = Path(host_runner.__file__).read_text()
+    assert '\nATTESTED_ARCHIVE_EPOCH = "RUN-20261221T150000Z"\n' in source
+    monkeypatch.setattr(host_runner, "ATTESTED_ARCHIVE_EPOCH", "RUN-20261221T150000Z")
+    for name, blocks in (
+        ("RUN-20261221T145959Z-aaaaaaaa", False),
+        ("RUN-20261221T150000Z-aaaaaaaa", True),
+    ):
+        run = env.root / TASK / name
+        run.mkdir(parents=True)
+        (run / "record.json").write_text(json.dumps({"run_id": name}))
+        if blocks:
+            with pytest.raises(
+                RuntimeError, match=f"archived record {name} is not verified"
+            ):
+                env.run(["true"])
+        else:
+            host_runner.find_closure(TASK, ["true"], SHA1)
+
+
+@pytest.mark.parametrize(
+    "tamper",
+    [
+        lambda r: r.update(closure=None),
+        lambda r: r.pop("closure"),
+        lambda r: r.pop("attestation"),
+        lambda r: r.update(reason_extra="x"),
+        lambda r: r.update(launched=False),
+    ],
+    ids=["null-closure", "remove-closure", "remove-attestation", "add-field", "alter"],
+)
+def test_signed_post_epoch_record_cannot_be_downgraded(
+    env: Env, tamper: Callable[[dict], object]
+) -> None:
+    path = _closing_record_path(env)
+    record = json.loads(path.read_text())
+    tamper(record)
+    path.write_text(json.dumps(record))
+    with pytest.raises(RuntimeError, match="is not verified"):
+        env.run(PREFIX)
+    assert env.launches == []
+
+
+def test_post_epoch_record_without_closure_is_verified_too(env: Env) -> None:
+    plain = env.run(["true"])
     path = Path(plain["run_directory"]) / "record.json"
     altered = json.loads(path.read_text())
     altered["exit_code"] = 5
     path.write_text(json.dumps(altered))
-    assert env.run(["true"])["launched"] is True
+    with pytest.raises(RuntimeError, match="is not verified"):
+        env.run(["true"])
+
+
+def test_post_epoch_record_blocks_without_trust_file(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env.run(["true"])
+    monkeypatch.setattr(host_runner, "load_archive_trust", lambda: None)
+    with pytest.raises(RuntimeError, match="trusted-keys file unavailable"):
+        env.run(["true"])
+
+
+def _signed_record_with_closure(env: Env, closure: object) -> None:
+    run_id = "RUN-20261221T160000Z-abcdef01"
+    run = env.root / TASK / run_id
+    run.mkdir(parents=True)
+    record = {"run_id": run_id, "task_id": TASK, "succeeded": True, "closure": closure}
+    signed = attest.sign_record(record, env.key, "host-runner")
+    (run / "record.json").write_text(json.dumps(signed))
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"schema": "x"},
+        {"task_id": ""},
+        {"argv_prefixes": [["python"]]},
+        {"shas": ["1" * 40, "1" * 40]},
+        {"declared_by": "RUN-x"},
+        {"file_sha256": "A" * 64},
+        "not-an-object",
+        {"extra": 1},
+    ],
+)
+def test_invalid_closure_block_on_verified_record_refuses(
+    env: Env, bad: object
+) -> None:
+    block = _block(declared_by="RUN-20261221T160000Z-abcdef01")
+    if isinstance(bad, dict):
+        block.update(bad)
+    else:
+        block = bad  # type: ignore[assignment]
+    _signed_record_with_closure(env, block)
+    with pytest.raises(
+        RuntimeError,
+        match=r"archived closure record RUN-20261221T160000Z-abcdef01 "
+        r"has an invalid closure block: ",
+    ):
+        env.run(PREFIX)
+    assert env.launches == []
+
+
+def test_valid_hand_signed_closure_record_enforces(env: Env) -> None:
+    _signed_record_with_closure(
+        env, _block(declared_by="RUN-20261221T160000Z-abcdef01")
+    )
+    assert env.run(PREFIX)["launched"] is False
+
+
+# --- validate_closure_block ------------------------------------------------------
+
+
+def test_validator_accepts_a_valid_block() -> None:
+    assert hrr.validate_closure_block(_block()) == []
+    assert hrr.validate_closure_block(_block(), task_id="v3-test", run_id=RUN) == []
+    assert hrr.validate_closure_block(_block(shas=["a" * 40, "b" * 40])) == []
+
+
+@pytest.mark.parametrize(
+    ("over", "why"),
+    [
+        ({"schema": "other"}, "schema"),
+        ({"task_id": ""}, "task_id"),
+        ({"task_id": 3}, "task_id"),
+        ({"argv_prefixes": []}, "non-empty list"),
+        ({"argv_prefixes": "ab"}, "non-empty list"),
+        ({"argv_prefixes": [[]]}, "at least 2"),
+        ({"argv_prefixes": [["python"]]}, "at least 2"),
+        ({"argv_prefixes": [["python", ""]]}, "non-empty strings"),
+        ({"argv_prefixes": [["python", 1]]}, "non-empty strings"),
+        ({"argv_prefixes": ["python"]}, "at least 2"),
+        ({"shas": "x"}, "40-hex"),
+        ({"shas": ["A" * 40]}, "40-hex"),
+        ({"shas": ["1" * 39]}, "40-hex"),
+        ({"shas": [1]}, "40-hex"),
+        ({"shas": ["1" * 40, "1" * 40]}, "duplicates"),
+        ({"reason": "x" * 501}, "reason"),
+        ({"reason": None}, "reason"),
+        ({"declared_by": "RUN-x"}, "declared_by"),
+        ({"declared_by": None}, "declared_by"),
+        ({"file_sha256": "a" * 63}, "file_sha256"),
+        ({"file_sha256": "A" * 64}, "file_sha256"),
+        ({"file_sha256": 1}, "file_sha256"),
+    ],
+)
+def test_validator_refuses_each_constraint(over: dict, why: str) -> None:
+    problems = hrr.validate_closure_block(_block(**over))
+    assert problems and any(why in p for p in problems)
+    # check_closure and closure_matches refuse the same block.
+    record = {
+        "succeeded": True,
+        "task_id": TASK,
+        "run_id": RUN,
+        "closure": _block(**over),
+    }
+    ok, reason = hrr.check_closure(
+        record, task_id=TASK, argv_prefixes=[PREFIX], shas=[]
+    )
+    assert not ok and reason
+    assert not hrr.closure_matches(_block(**over), TASK, PREFIX, SHA1)
+
+
+def test_validator_refuses_wrong_keys_and_types() -> None:
+    assert hrr.validate_closure_block("x") == ["closure block is not an object"]
+    block = _block()
+    del block["reason"]
+    assert "keys" in hrr.validate_closure_block(block)[0]
+    assert "keys" in hrr.validate_closure_block({**_block(), "extra": 1})[0]
+    assert "task_id" in " ".join(hrr.validate_closure_block(_block(), task_id="OTHER"))
+    assert "declared_by" in " ".join(
+        hrr.validate_closure_block(_block(), run_id="RUN-20261221T160000Z-00000000")
+    )
+
+
+def test_runner_declaration_uses_the_shared_field_rules(tmp_path: Path) -> None:
+    outputs = tmp_path / "outputs"
+    (outputs / "validation" / "generated").mkdir(parents=True)
+    path = outputs / "validation" / "generated" / "host-closure.json"
+    for over, expect in (
+        ({"shas": ["1" * 40, "1" * 40]}, "duplicates"),
+        ({"argv_prefixes": [["python", ""]]}, "non-empty strings"),
+    ):
+        path.write_text(json.dumps(_declaration(**over)))
+        closure, error = host_runner.read_closure_declaration(outputs, TASK, DECL_ARGV)
+        assert closure is None and error is not None and expect in error
 
 
 def test_record_of_another_task_in_the_directory_refuses(env: Env) -> None:

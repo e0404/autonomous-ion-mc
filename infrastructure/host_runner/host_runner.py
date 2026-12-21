@@ -50,9 +50,12 @@ INVENTORY_ENV = "IONMC_HOST_ARCHIVE_INVENTORY"
 CLOSURE_SCHEMA = "ionmc-host-closure-1"
 CLOSURE_RELATIVE_PATH = "validation/generated/host-closure.json"
 CLOSURE_MAX_BYTES = 65536
-CLOSURE_REASON_MAX = 500
-CLOSURE_KEYS = {"schema", "task_id", "argv_prefixes", "shas", "reason"}
-CLOSURE_SHA = re.compile(r"[0-9a-f]{40}")
+# Every record of an archive whose run id sorts at or after this value was written
+# by a signing runner (V3-INFRA-002 attestation): find_closure REQUIRES a verifiable
+# attestation of each such record before reading anything from it, so a record cannot
+# be downgraded (closure nulled, attestation removed) to escape a closure. Older
+# records are legacy and are verified only when they carry a closure.
+ATTESTED_ARCHIVE_EPOCH = "RUN-20261221T150000Z"
 
 SAFE_ENV = {
     "HOME": "/tmp/home",
@@ -280,33 +283,22 @@ def read_closure_declaration(
         return None, "closure declaration is not valid JSON"
     if not isinstance(value, dict):
         return None, "closure declaration is not a JSON object"
-    if set(value) != CLOSURE_KEYS:
+    from infrastructure.validation import host_run_records as hrr
+
+    if set(value) != hrr.CLOSURE_DECLARATION_KEYS:
         return None, "closure declaration has the wrong set of keys"
-    if value["schema"] != CLOSURE_SCHEMA:
-        return None, "closure schema is not " + CLOSURE_SCHEMA
-    if value["task_id"] != normalize_task_id(task_id):
-        return None, "closure task_id does not equal the run's task id"
+    # Field rules are shared with the verifier (hrr.validate_closure_block).
+    problems = hrr.closure_field_problems(value, normalize_task_id(task_id))
+    if problems:
+        return None, problems[0]
     prefixes = value["argv_prefixes"]
-    if not isinstance(prefixes, list) or not prefixes:
-        return None, "closure argv_prefixes must be a non-empty list"
     for prefix in prefixes:
-        if (not isinstance(prefix, list) or not all(isinstance(a, str) for a in prefix)
-                or len(prefix) < 2):
-            return None, (
-                "every closure argv prefix must be a list of at least 2 strings"
-            )
         if argv[: len(prefix)] != prefix:
             return None, (
                 "every closure argv prefix must be a prefix of the declaring run's argv"
             )
     shas = value["shas"]
-    if not isinstance(shas, list) or not all(
-        isinstance(x, str) and CLOSURE_SHA.fullmatch(x) for x in shas
-    ):
-        return None, "closure shas must be a list of 40-hex lowercase strings"
     reason = value["reason"]
-    if not isinstance(reason, str) or len(reason) > CLOSURE_REASON_MAX:
-        return None, f"closure reason must be a string of at most {CLOSURE_REASON_MAX} characters"
     return {
         "schema": CLOSURE_SCHEMA,
         "task_id": value["task_id"],
@@ -371,7 +363,10 @@ def find_closure(
             raise ValueError(f"archived record run_id does not match: {record_path}")
         if "task_id" in record and record["task_id"] != task:
             raise ValueError(f"archived record task_id does not match: {record_path}")
-        if record.get("closure") is None:
+        # The decision to verify never reads the untrusted closure field of a
+        # post-epoch record (a tamperer could null it): the run id decides.
+        attested = name >= ATTESTED_ARCHIVE_EPOCH
+        if not attested and record.get("closure") is None:
             continue
         if trust is False:
             trust = load_archive_trust()
@@ -381,11 +376,19 @@ def find_closure(
             attest.verify_record(record, trust, "host-runner")
         except attest.AttestationError as exc:
             raise RuntimeError(
-                f"archived closure record {name} is not verified: {exc}"
+                f"archived record {name} is not verified: {exc}; "
+                "launch refused (fail closed)"
             ) from exc
-        closure = hrr.closure_block(record)
-        if closure is None:
+        raw = record.get("closure")
+        if raw is None or record.get("succeeded") is not True:
             continue
+        problems = hrr.validate_closure_block(raw, task_id=task, run_id=name)
+        if problems:
+            raise RuntimeError(
+                f"archived closure record {name} has an invalid closure block: "
+                f"{problems[0]}"
+            )
+        closure = raw
         if hrr.closure_matches(closure, task, argv, sha):
             matched = next(p for p in closure["argv_prefixes"] if argv[: len(p)] == p)
             return {

@@ -561,11 +561,20 @@ release MCP imports `run_validation` in process, so it needs a restart to pick u
 change; the host-runner MCP spawns `host_runner.py` per call and needs none.
 
 **Enforcement.** Before creating a run directory, `run_validation` reads every
-`record.json` of the task archive. Records carrying a non-null `closure` are verified
-with `attest.verify_record` (REPO trust file); an unsigned, altered or untrusted one, or
-an unavailable trust file, refuses the launch with `archived closure record <RUN-id> is
-not verified: <reason>`. Legacy records without a closure are not attestation-checked
-and never block. A record whose `task_id` differs from its directory refuses. A launch
+`record.json` of the task archive. Every record whose run id sorts at or after
+`ATTESTED_ARCHIVE_EPOCH` (`RUN-20261221T150000Z` in `host_runner.py`; all such records
+were written by a signing runner) must pass `attest.verify_record` (REPO trust file)
+before anything is read from it; the decision depends only on the run id (the
+directory name, bound to the record's `run_id`), never on the untrusted `closure`
+field, so a signed record cannot be downgraded by nulling or removing the block or the
+attestation. Older records are legacy: they are verified only when they carry a
+non-null `closure`, and legacy unsigned records without one never block. Any
+verification failure, missing attestation or missing trust file refuses the launch with
+`archived record <RUN-id> is not verified: <reason>; launch refused (fail closed)`.
+Closure blocks are read only from verified records and must pass
+`host_run_records.validate_closure_block` (the same field rules the runner applies to
+declarations); an invalid block refuses the launch with `archived closure record
+<RUN-id> has an invalid closure block: <first problem>`. A record whose `task_id` differs from its directory refuses. A launch
 is closed when a succeeded record's closure matches the task, some prefix equals
 `argv[:len(prefix)]`, and `shas` is empty or contains the worktree sha. A closed launch
 executes nothing: it writes a signed refusal record (`launched: false`, `succeeded:
@@ -589,6 +598,6 @@ are irrevocable; no host run may write a declaration except the intended termina
 never smoke-test a declaring path on the host.
 
 Verifier helpers in `infrastructure/validation/host_run_records.py`: `closure_block`,
-`check_closure` (task, prefixes, shas, `declared_by == run_id`), `closure_matches` and
+`validate_closure_block` (complete validator: exact keys, field rules, task and run id), `check_closure` (task, prefixes, shas, `declared_by == run_id`; calls the validator), `closure_matches` (False for an invalid block) and
 `is_refusal` (`launched` false and a well-formed `refused_by_closure`). `host_runner.py`
 is in the V3-013 frozen manifest; V3-013 re-seals after this change merges.
