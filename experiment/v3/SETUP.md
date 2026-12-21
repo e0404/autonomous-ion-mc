@@ -565,10 +565,15 @@ before the run's `record.json`, one signed entry
 `<host-closures>/<TASK>/<RUN-id>.json` (`host-closures` is a sibling of `host-runs`,
 mode 0700, created by `ensure_runtime_dirs`): schema `ionmc-host-closure-registry-1`,
 `task_id`, `run_id`, `closure` (the embedded block), `recorded_at`, attested by the
-`host-runner` key and written atomically. If that write fails the run fails closed
-(`succeeded` false, `closure_error` "closure registry write failed: <OSError class>",
-`closure` null, and the declaration takes effect nowhere). The declaring record gains
-`closure_registry_entry` {`path`, `sha256`}. The registry is written only by the runner,
+`host-runner` key and written atomically. If the write fails before the entry is published (serialize, sign, temp write,
+fsync, `os.replace`) the run fails closed (`succeeded` false, `closure_error` "closure
+registry write failed before publication: <OSError class>", `closure` null, and the
+declaration takes effect nowhere). Once the entry is published (also when `os.replace`
+raised but the destination holds the expected bytes) the closure is in effect: a later
+failure (the directory fsync) leaves `succeeded` as the job's outcome, embeds the
+closure and sets `closure_registry_warning` "registry entry published; post-publication
+step failed: <OSError class>" (otherwise null). The declaring record gains
+`closure_registry_entry` {`path`, `sha256` of the exact serialized bytes}. The registry is written only by the runner,
 outside the run archive, and is authoritative: a closure is enforced from its own
 registry write onward (there is no activation gap; the registry starts empty), even if
 the declaring run's archive directory is renamed, rewritten or removed.

@@ -328,10 +328,18 @@ def load_archive_trust() -> dict | None:
     return attest.load_trusted() if default.is_file() else None
 
 
-def write_closure_registry_entry(task_id: str, run_id: str, closure: dict) -> dict:
-    """Write the signed registry entry of a declared closure; return {path, sha256}.
+def write_closure_registry_entry(
+    task_id: str, run_id: str, closure: dict
+) -> tuple[dict, str | None]:
+    """Write the signed registry entry of a declared closure.
 
-    Called BEFORE the declaring run's record.json is written. Atomic (write_json).
+    Returns ({path, sha256}, warning). Called BEFORE the declaring run's
+    record.json is written. The sha256 is that of the exact bytes serialized in
+    memory (identical to the file). An OSError before publication (serialize,
+    sign, temp write/fsync, os.replace) propagates: no entry exists. Once the
+    entry is published (also when os.replace raised but the destination holds the
+    expected bytes) the closure is in effect: a later failure (directory fsync)
+    is returned as the warning string, never raised.
     """
     from infrastructure.experiment_v3.attest import sign_with_service_key
 
@@ -346,8 +354,26 @@ def write_closure_registry_entry(task_id: str, run_id: str, closure: dict) -> di
         "recorded_at": utc_now(),
     }
     path = directory / f"{run_id}.json"
-    write_json(path, sign_with_service_key(entry, "host-runner"))
-    return {"path": str(path), "sha256": file_sha256(path)}
+    data = json_bytes(sign_with_service_key(entry, "host-runner"))
+    try:
+        publish_json(path, data)
+    except OSError:
+        # Ambiguous failure: published if the destination holds the expected bytes.
+        try:
+            published = path.read_bytes() == data
+        except OSError:
+            published = False
+        if not published:
+            raise
+    info = {"path": str(path), "sha256": hashlib.sha256(data).hexdigest()}
+    try:
+        fsync_directory(directory)
+    except OSError as exc:
+        return info, (
+            "registry entry published; post-publication step failed: "
+            f"{type(exc).__name__}"
+        )
+    return info, None
 
 
 def _trusted_for_closures(cache: list) -> dict:
@@ -680,14 +706,17 @@ def publish_outputs(worktree: Path, run_dir: Path) -> list[str]:
     return published
 
 
-def write_json(path: Path, value: dict) -> None:
-    """Publish ``value`` atomically (V3-INFRA-009 F1).
+def json_bytes(value: dict) -> bytes:
+    """The exact bytes write_json publishes for ``value``."""
+    return (json.dumps(value, indent=2, sort_keys=True) + "\n").encode("utf-8")
 
-    The bytes go to ``<name>.tmp-<pid>`` in the same directory, are fsynced and
-    then renamed onto the final name, so a reader (archive_inventory) never sees
-    an empty or partial ``record.json``; a failed write leaves no final file.
+
+def publish_json(path: Path, data: bytes) -> None:
+    """Pre-publication half of an atomic write: temp file, fsync, os.replace.
+
+    A failure leaves no final file and no temp file. Success means the final
+    name exists with ``data``; the directory fsync (fsync_directory) is separate.
     """
-    data = (json.dumps(value, indent=2, sort_keys=True) + "\n").encode("utf-8")
     tmp = path.with_name(f"{path.name}.tmp-{os.getpid()}")
     try:
         with open(tmp, "xb") as stream:
@@ -698,11 +727,26 @@ def write_json(path: Path, value: dict) -> None:
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
-    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+
+
+def fsync_directory(directory: Path) -> None:
+    """Post-publication half of an atomic write: make the rename durable."""
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
     try:
-        os.fsync(directory)
+        os.fsync(fd)
     finally:
-        os.close(directory)
+        os.close(fd)
+
+
+def write_json(path: Path, value: dict) -> None:
+    """Publish ``value`` atomically (V3-INFRA-009 F1).
+
+    The bytes go to ``<name>.tmp-<pid>`` in the same directory, are fsynced and
+    then renamed onto the final name, so a reader (archive_inventory) never sees
+    an empty or partial ``record.json``; a failed write leaves no final file.
+    """
+    publish_json(path, json_bytes(value))
+    fsync_directory(path.parent)
 
 
 def file_sha256(path: Path) -> str:
@@ -902,6 +946,7 @@ def run_validation(
     closure = None
     closure_error = None
     registry_entry = None
+    registry_warning = None
     if succeeded:
         # A failed run's declaration is ignored; an invalid one fails the run closed.
         closure, closure_error = read_closure_declaration(
@@ -911,10 +956,15 @@ def run_validation(
             closure["declared_by"] = run_id
             try:
                 # Registry entry first: the closure exists from this write onward.
-                registry_entry = write_closure_registry_entry(task_id, run_id, closure)
+                registry_entry, registry_warning = write_closure_registry_entry(
+                    task_id, run_id, closure
+                )
             except OSError as exc:
                 closure = None
-                closure_error = f"closure registry write failed: {type(exc).__name__}"
+                closure_error = (
+                    "closure registry write failed before publication: "
+                    f"{type(exc).__name__}"
+                )
         if closure_error is not None:
             succeeded = False
 
@@ -955,6 +1005,7 @@ def run_validation(
         "closure": closure,
         "closure_error": closure_error,
         "closure_registry_entry": registry_entry,
+        "closure_registry_warning": registry_warning,
     }
 
     result["stdout_sha256"] = hashlib.sha256(stdout.encode("utf-8")).hexdigest()

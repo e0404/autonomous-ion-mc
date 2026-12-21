@@ -497,11 +497,100 @@ def test_registry_write_failure_fails_closed_without_any_closure(
     env.declare(_declaration())
     record = env.run(DECL_ARGV)
     assert record["succeeded"] is False and record["closure"] is None
-    assert record["closure_error"] == "closure registry write failed: PermissionError"
+    assert record["closure_error"] == (
+        "closure registry write failed before publication: PermissionError"
+    )
+    assert record["closure_registry_warning"] is None
     assert record["closure_registry_entry"] is None
     monkeypatch.setattr(host_runner, "write_closure_registry_entry", real)
     env.declaration = None
     assert env.run(PREFIX)["launched"] is True  # nothing was closed
+
+
+def test_failure_before_os_replace_leaves_no_entry_and_no_closure(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = host_runner.os.replace
+
+    def fail(src: object, dst: object) -> None:
+        if "host-closures" in str(dst):
+            raise OSError("no space")
+        real(src, dst)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(host_runner.os, "replace", fail)
+    env.declare(_declaration())
+    record = env.run(DECL_ARGV)
+    assert record["succeeded"] is False and record["closure"] is None
+    assert record["closure_error"] == (
+        "closure registry write failed before publication: OSError"
+    )
+    assert record["closure_registry_entry"] is None
+    assert not list(_registry_dir(env).glob("*"))  # no entry, no temp file
+    monkeypatch.setattr(host_runner.os, "replace", real)
+    env.declaration = None
+    assert env.run(PREFIX)["launched"] is True
+
+
+def test_post_publication_fsync_failure_keeps_the_closure_in_effect(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = host_runner.fsync_directory
+
+    def fail(directory: Path) -> None:
+        if directory.parent.name == "host-closures":
+            raise OSError("fsync failed")
+        real(directory)
+
+    monkeypatch.setattr(host_runner, "fsync_directory", fail)
+    # file_sha256 must not be needed for the entry hash (exact in-memory bytes).
+    real_sha = host_runner.file_sha256
+
+    def no_registry_hashing(path: Path) -> str:
+        assert "host-closures" not in str(path)
+        return real_sha(path)
+
+    monkeypatch.setattr(host_runner, "file_sha256", no_registry_hashing)
+    env.declare(_declaration())
+    record = env.run(DECL_ARGV)
+    assert record["succeeded"] is True and record["closure_error"] is None
+    assert record["closure"] is not None
+    assert record["closure_registry_warning"] == (
+        "registry entry published; post-publication step failed: OSError"
+    )
+    path = Path(record["closure_registry_entry"]["path"])
+    assert (
+        record["closure_registry_entry"]["sha256"]
+        == hashlib.sha256(path.read_bytes()).hexdigest()
+    )
+    entry = json.loads(path.read_text())
+    assert attest.classify_record(entry, env.trust, "host-runner")[0] == "verified"
+    assert entry["closure"] == record["closure"]
+    env.declaration = None
+    assert env.run(PREFIX)["launched"] is False
+
+
+def test_clean_publication_has_no_warning(env: Env) -> None:
+    assert _close(env)["closure_registry_warning"] is None
+    assert env.run(["true"])["closure_registry_warning"] is None
+
+
+def test_os_replace_raising_after_publication_is_treated_as_published(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = host_runner.os.replace
+
+    def replace_then_raise(src: object, dst: object) -> None:
+        real(src, dst)  # type: ignore[arg-type]
+        if str(dst).endswith(".json") and "host-closures" in str(dst):
+            raise OSError("ambiguous")
+
+    monkeypatch.setattr(host_runner.os, "replace", replace_then_raise)
+    env.declare(_declaration())
+    record = env.run(DECL_ARGV)
+    assert record["succeeded"] is True and record["closure"] is not None
+    assert record["closure_registry_entry"] is not None
+    env.declaration = None
+    assert env.run(PREFIX)["launched"] is False
 
 
 def test_refusal_carries_the_registry_entry_sha(env: Env) -> None:
