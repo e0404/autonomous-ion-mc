@@ -1432,6 +1432,393 @@ gate was never evaluated before sealing.
 - A rehearsal with any violation is a STOP before evidence runs.
 - The driver's `project` step prints the per-unit CONS-5 table, and the Status entry quotes it.
 
+### Amendment A-14 — energy-resolved evaluation of D1/D2 on EXFOR O2170 (operator Option C, 2026-12-21)
+
+**[2026-12-21, A-14 (orchestrator decision; prospective; written and reviewed BEFORE any data-side value of D1 or D2 is computed from EXFOR O2170 and before any O2170 value is parsed into the repository; the dated amendment and, with `v3009_c3.py` at commit ef578649 (review REVIEW-6df65a406ecb4edbbc25d277f9e3d84e), the new code required by A-13 item (13) and clarification 4 (a) for an operator answer that provides data, the bare marker of clarification 4 (a) remaining insufficient; no row, tolerance, allowance, node, outcome definition, seed or verdict changes; the hashed texts rule_text (9cafc625…), d5 (ef587403…), a12 (ab70fcba…), a12r (5459a0ec…) and a13 (12640639…) are untouched)]**
+
+(1) **Scope and non-regrading.** IR-20261220-163255-DFBCA9 was answered on 2026-12-21 (response.json sha256
+68364ca3c4b37b16f4ef4d2dbc4089c978a52b3e590e44a3bcf21ed08225a537, "proceed with Option C"): the energy-resolved
+Dudouet spectra are public in the IAEA EXFOR GitHub archive (O2170 subentries 177-261, from the LPC hadrontherapy site).
+This corrects, as a fact, the statement of A-11 (6) and review correction 2 that the spectra exist only behind a login or
+in figures and that EXFOR is unreachable; the A-11 text itself is not edited. A-14 supplies ONLY the data side of the
+frozen discriminators D1 (H1) and D2 (H2) for 12C from O2170, and fixes the choices C1-C12 that the frozen text leaves
+open. D1 and D2 are applied as frozen in A-11 (3) and clarification 1 (12), (14): the T_mid cut
+(T_mid = m_u(√((1 + γ0)/2) − 1)), the window 4°-39°, the observables R = σ_α/σ_p and θ_rms,win of Z = 1 (p + d + t),
+the deviation rule d = |m/x − 1| against u_rel + a with a = BUILD-Z Z = 1, 2 = 25 % (12C calibrated) for D1 and
+a = LAT-FRAG 30 % one-sided (model below) for D2, ≥ 2 deviating nodes for FIRED, and `hypothesis_status`
+(v3009_b2.py l.1124-1132). Nothing consumed is re-graded: `b2/d1.json`, `d2.json` and `triggers.json` stay as committed
+(A-12 addendum 1 (7)); their S1-based NOT_EVALUABLE per ion and H1/H2 UNDETERMINED stay recorded as history and are
+superseded only by the new A-14 records of (5). The fast-Z = 1-per-reaction observable of D2 stays NOT_EVALUABLE (no data
+σ_cc in the same paper; A-11 D2 text), so θ_rms,win alone counts. 4He and 16O stay NOT_EVALUABLE for D1 and D2 (no
+95 MeV/u-class data); every A-14 statement of an H1 or H2 result for 12C reads "(12C only; 4He and 16O NOT_EVALUABLE)".
+O2170 is the same experiment as S1 (a renormalised re-release, about 7-8 % below the arXiv tables): S1 and O2170 values
+are never both graded at one node and never mixed in one statistic. E1 (item (2)) is never a campaign-3 grader (A-13 (16)
+"No S1-S14 row as calibrator or grader" extends to E1). Reading the committed model values (C7) is not a use of the
+b2diag seeds. A-14 makes no model change; it decides, through the frozen A-11 (6) joint rule, whether a later amendment
+may or must change the model (item (4)). Not a clinical claim.
+
+(2) **Data provenance, licence and roles.** E1 = EXFOR entry O2170 (Dudouet et al., PRC 88 (2013) 024606; ENTRY record
+dates 20161017 / 20170201, the latter taken as the revision date [to be confirmed from the ENTRY and HISTORY records by
+the C9 parsers]), acquired 2026-12-21 through `acquire_reference_data` from
+https://raw.githubusercontent.com/IAEA-NDS/exfor_master/main/exforall/O21/O2170.x4: acquisition
+baefd4e715874a499a964fb124dc1d53, sha256 2d4f9e2060e1ec086f05cb71ea73b4876b4dc3cbbfadec799cdf3598e96b1256, role
+`evaluation`. O2218 (PRC 89 (2014) 064615; entry date 20161017; .../O22/O2218.x4): acquisition
+18b290ae03c74ac78623e7f84974f18f, sha256 5a171971969993f87393d857265fcb9c09fde15178ea2be239ee35f88c5c5b47, role
+`evaluation`, used for provenance only (its header 001); every other O2218 subentry is reserved by item (8). Licence: the
+exfor_master repository is CC-BY-4.0 (LICENSE.txt; README "distributed under the Creative Commons Attribution 4.0
+International license"). Every record and README that carries E1 values carries the attribution: "Contains data from
+the IAEA EXFOR library, entry O2170 (revision 20170201), subentries as listed in this record, IAEA Nuclear Data Section
+and the NRDC network, https://github.com/IAEA-NDS/exfor_master, licensed CC BY 4.0
+(https://creativecommons.org/licenses/by/4.0/); related publication J. Dudouet et al., Phys. Rev. C 88, 024606 (2013);
+modification: selected subentries parsed to JSON, values and units unchanged." The raw .x4 bytes stay in the ignored task
+cache, not in the repository or package. Role: E1 is evaluation-only (R4 per acquisition). No E1 number enters any
+table, factor, allowance, construction value or calibration, now or later; it is used only as the data side x of D1/D2,
+for the C4 uncertainty and for the C10 QA. Lineage: S1 (acquisition 8d231400…) is already `evaluation`; its Gaussian +
+exponential shape was cited qualitatively for P-WIDE (A-11 F0, flagged); O2170 inherits that flag. Neither O2170 nor
+O2218 entered any calibration (default table d882c587: O2435, O2441, Toshito 2007, O1044; K d89fb421: O1044, S14 held
+out). Not a clinical claim.
+
+(3) **Fixed evaluation choices C1-C12 (each rule binding; one-line justification).**
+- C1 Source. Data side = the O2170 DA/DE subentries only: C target 177 (p), 178 (d), 179 (t), 181 (4He); H target
+  (1-H-1, per atom) 194, 195, 196, 198; O target (8-O-0, per atom) 228, 229, 230, 232. The web DA subentries 092, 093,
+  094, 096 (C), 109, 110, 111, 113 (H), 143, 144, 145, 147 (O) are used only for C4 and C10. No other subentry is parsed
+  (item (8)). No S1.json value enters any A-14 statistic. Justification: one internally normalised release; the 7-8 %
+  renormalisation against the arXiv tables is species-independent and cancels in R and θ_rms only if the two releases
+  are never mixed.
+- C2 Angles. Every tabulated angle θ with 4.0 ≤ θ ≤ 39.0 deg (`S1_WINDOW_DEG`, v3009_b2.py l.102), inclusive, using the
+  ANG value as printed (ANG-ERR 1° recorded, not used): nominally the 18 angles 4, 7, 9, 11, …, 39. D1: each species over
+  its own tabulated angles (clarification 1 (12); `data_window_sigma` needs ≥ 2). D2: the angles common to p, d and t
+  (clarification 1 (14); ≥ 4). Justification: the frozen model window is 4°-39° continuous; using all 18 tabulated
+  angles is the closest like-for-like quadrature (the 14 arXiv angles were a table limitation, not a rule).
+- C3 Energy integration (primary, gating). Per (node, species, angle): the trapezoid over the tabulated bin centres
+  E_k [MeV/u] from T_mid to the last tabulated centre, with f(T_mid) interpolated linearly between the nearest tabulated
+  centres E_a < T_mid ≤ E_b; missing centres are bridged linearly (adjacent tabulated points are joined); no
+  extrapolation above the last centre or below the first; if no tabulated centre lies below T_mid the integral starts at
+  the first centre above it (flag `no_point_below_t_mid`); if none lies above T_mid, I = 0, u = 0 (flag
+  `no_point_above_t_mid`). Sensitivity (recorded, never gating): histogram rule, bins [5k + 5, 5k + 10) MeV/u (edges
+  inferred, unverified), missing bins = 0, the bin containing T_mid weighted (25 − T_mid)/5. Justification: A-11 D1 text
+  prescribes "trapezoid over the tabulated points"; the suitability memo (G8) puts the rule difference at ≤ 1.1 % on C/O
+  and up to 22 % only for the sparse H t/3He spectra, which is why the alternative is reported (see also C8, G2 bias).
+- C4 Angles with a negative DA or a negative DDX error. An (target, species, angle) is a C4 angle iff the web DA value at
+  that angle is < 0 OR any DATA-ERR of the DDX rows at that angle is < 0 (memo finding 5: H 4He 19-43°, H 3He 25-43°,
+  H t 23-43°, H d 39-43°; none on C or O, but the rule is mechanical for every target). At a C4 angle I = 0 and
+  u(I) = max(DA, 0) + |DATA-ERR| of the web DA at that angle (equal to |DATA-ERR| when DA < 0; b/sr; it covers the
+  full energy-integrated yield, an upper bound of the above-T_mid part); the angle stays in the angle set (it counts as
+  a value for the D2 common-angle set). Every angle at which exactly one of the two C4 conditions holds is listed in the
+  record (report-only). A C4 angle without a web DA row makes the node NOT_EVALUABLE for the discriminators that use
+  that species. Alternatives rejected: (a) using the positive DDX values with |err| (their integral disagrees in sign
+  with the DA, ratio −3.0 at 21°, |err/value| ≈ 24: a subtraction artefact); (b) dropping the angle (shrinks the data
+  window to ≤ 17-23° against a 4°-39° model window: not like-for-like, and it biases θ_rms,win of Z = 1 low, i.e. toward
+  NOT_FIRED; C4's I = 0 also lowers θ_rms,win slightly, but that bias is bounded by u and far smaller than dropping the
+  angle); (c) the negative DA value itself (a negative above-T_mid yield is unphysical; the negative DA is dominated by
+  the low-energy subtraction); (d) H node NOT_EVALUABLE (over-restrictive: the affected yields are 0 ± 0.002-0.023 b/sr
+  against 3.75 b/sr at 4° for 4He; C4 carries the ignorance in u instead).
+- C5 Node energy and T_mid. E0 = 94.6 MeV/u, the S1 Table V value the code reads (`s1_e`, v3009_b2.py l.729, and l.832
+  in `run_d2`; line numbers at 75760f1) and at which the committed model values were sampled; T_mid =
+  `t_mid_mev_per_u(94.6)` (l.360-363, `M_U_MEV = 931.494`, l.89) = 23.357160 MeV/u. The EXFOR header value 95 MeV/u
+  (T_mid 23.4547) is recorded only, together with a report-only data-side sensitivity at that T_mid. Justification: the
+  paper states 94.6 ± 0.09 MeV/u; thin targets, no stated upstream loss, so the A-11 energy rule reduces to the
+  extraction value (clarification 1 (8)); the model side exists only at 94.6 (C7); 94.6, 94.98 and 95 fall in the same
+  5 MeV/u bin [20, 25).
+- C6 No truncation. No upper-energy cut on any spectrum (p extends to 397.5 MeV/u). Report-only per node and species:
+  the fraction of I above 250 MeV/u. Justification: the frozen model side has no upper cut; the memo bounds that
+  fraction at ≤ 2.4 % (p) and ≤ 0.3 % (d, t), below the uncertainty; a cut would be a new analysis choice.
+- C7 Model values. m(D1, node) = `report_only_12C[i].above_t_mid.model_R` of `b2/d1.json`; m(D2, node) =
+  `report_only_12C[i].theta_rms_model_above_t_mid.theta_rms_deg` of `b2/d2.json`; node i identified by its `target`
+  (H, C, O) and `energy_mev_u` 94.6. Pins: d1.json sha256 f2a8398e3a3e6e041ba26676ca1f229f1d982edf613a8631f827964ad10651e9,
+  d2.json sha256 2ed26ace40099423635fdc11fee3ec801ad7a52430ec0b6720329820b5650b6d (committed 31af5cf, generated at
+  c53e1fff, table d882c587…, rule_text 9cafc625…, seeds 30092103-30092105 and 30092200-30092202, N = 20 000 per node).
+  No new sampling, no seed, no table load, no ledger change. The model MC uncertainty (`model_alpha.se_mb`,
+  `model_p.se_mb`, `n`) is recorded as information; it is not a term of the frozen deviation rule. Justification: the
+  values were fixed before any E1 value existed, so they cannot have been adjusted to E1; resampling would add seeds and
+  nothing in power. Disclosure: the report-only model values and their information-only deviations against the uncut
+  S1 data have been in the committed d1/d2 records since 31af5cf and were visible to the project. The A-14 planner
+  states that they did not read them; prior exposure of the orchestrator or of earlier workers is not excluded. The
+  choices with leverage on a verdict (C4, C10, C11) are therefore fixed in the conservative direction (no FIRED from a
+  QA or C4 problem; no H5 admission without H2 evidence for that projectile). The A-11 F0 order (transcription committed
+  before any model value at those nodes) cannot be met for E1, because the model values predate E1; the substitute
+  protection is the sha256 pin of the pre-existing model values plus the blind parsers of C9. Limitation: the verdicts
+  apply to the default table d882c587 (the A-11 campaign table); no value is computed for the candidate table K
+  (d89fb421).
+- C8 Uncertainty model. Within an angle the quoted DDX uncertainty is fully correlated across energy (memo finding 3:
+  DATA-ERR/DATA constant per angle). With e_k = |DATA-ERR_k| and the same trapezoid weights as C3 (e at T_mid
+  interpolated likewise): u(I_θ) = Σ_k w_k e_k (linear sum). Window cross section (exactly `data_window_sigma`,
+  l.635-652, applied to I_θ instead of dσ/dΩ): σ_s = 10³ Σ_j W_j 2π sinθ_j I_s(θ_j) mb and u(σ_s) = 10³ Σ_j W_j 2π sinθ_j
+  u(I_s(θ_j)) (fully correlated across angles). D1: x = σ_4He/σ_p, u_rel(R) = √((u(σ_4He)/σ_4He)² + (u(σ_p)/σ_p)²)
+  (A-11 frozen; correlation ignored). D2 (exactly `theta_rms_data_rows`, l.665-689): y_j = I_p + I_d + I_t at the common
+  angles, u(y_j) = √(u_p² + u_d² + u_t²), θ_rms by trapezoid, u_rel by first-order propagation uncorrelated across angles.
+  Report-only: u_rel(θ_rms) with the linear sum across species. Justification: this is the frozen code path; a common
+  normalisation error (the renormalisation, the 2-3 % DDX/DA offset) cancels in R and θ_rms but is counted in u_rel(R),
+  and an angle-correlated scale error cancels in θ_rms, so the bands are not narrower than the information supports.
+  Known consequence (disclosed): wide bands lower the power, so NOT_FIRED, notably at the H node (u_rel ≈ 0.3-0.4 per
+  species), is weak evidence of agreement. Known bias, disclosed: negative bins dropped from the H and O subtraction
+  spectra (memo G2, inferred) and the C3 gap bridging raise the H and O data θ_rms,win, i.e. toward H2 FIRED (the
+  direction A-11 review correction 2 guarded against); the C node is unaffected, so FIRED needs C plus H or O. Report-only:
+  D2 per node with the C3 histogram rule (missing bins = 0), and a flag `rule_sensitive` on every node whose `deviates`
+  flag differs between the primary and the histogram rule (D1 likewise). If H2-12C is FIRED with an H or O node among
+  the deviating nodes, the follow-up amendment of item (4) must assess G2 before proposing any correction. The FIRED
+  outcome itself stands (no re-grade).
+- C9 Transcription. For E1 only, the A-11 F0 "hand transcription … a second agent re-reads every number" is replaced
+  by two independent machine parsers, written fresh by two different workers (one Sonnet implementation worker, one
+  Codex worker). Isolation by construction: each parser worker runs in a fresh directory outside every repository
+  worktree and outside the orchestrator scratchpad, containing only the materialised O2170 .x4 bytes (sha256 checked
+  against (2), refused otherwise), the written brief and the EXFOR format documentation. The brief holds the subentry
+  list (8) (a), the output schema of (5) (ii) and the rules below, and no model value, memo or plan excerpt beyond them;
+  neither worker sees `b2/` or `b2-a14/`, `triggers.json`, any A-14 output, the scratchpad parser `parse_x4.py` or any
+  other pre-existing parse. Each parser must: extract only the consumed ids of (8) (a) and skip the DATA sections of
+  every other subentry without decoding them; verify the row and column counts declared on every DATA/ENDDATA record;
+  apply the COMMON blocks of subentry 001 and of each subentry; accept the EXFOR implicit-exponent number form (for
+  example `1.234-2`) and refuse any field it cannot parse; refuse units other than those of (5) (ii). Each `E1.json`
+  carries a worker attestation: the paths read, and the statement that no file under `validation/results/` and no
+  scratch file was opened. The orchestrator copies the outputs into the repository. The identity check compares every
+  row by its full identity (subentry, target, species, quantity, angle_deg, e_mev_u) and every field (value, unc,
+  e_err_mev_u, angle_unc_deg as floats and as the printed strings), plus units and REACTION strings per subentry; AGREE
+  requires zero rows only in A, zero only in B and zero mismatches. Justification: about 9 000 DDX rows cannot be
+  sensibly hand-transcribed; two blind, physically isolated, independently written parsers with full-row identity give
+  stronger assurance than one reader plus a re-read.
+- C10 Spectra-versus-DA consistency (QUAL precondition). q_s(θ) = 5 MeV/u × Σ_k f_k / DA_s(θ) (histogram over every
+  tabulated bin, the memo's finding-6 quantity), computed for every node, species s ∈ {p, d, t, 4He} and non-C4 angle
+  in the window. QA-1 (integrity): 0.70 ≤ q_s(θ) ≤ 1.10 at every such angle. QA-2 (normalisation, the 10 % tolerance):
+  at θ ∈ {4, 7, 9, 11}°, |q_p − 1| ≤ 0.10 and |q_4He − 1| ≤ 0.10 (D1), and |q_Z1 − 1| ≤ 0.10 with
+  q_Z1 = 5 Σ_k (f_p + f_d + f_t) / (DA_p + DA_d + DA_t) (D2). A QA-1 or QA-2 failure makes that node NOT_EVALUABLE for
+  the discriminator using that species; the hypothesis outcome then follows A-11 (3)/(6) mechanically (UNDETERMINED if
+  fewer than 2 nodes remain), never FIRED. A QA failure is final for this evaluation; no later clarification changes a
+  band. Report-only: q at 41° and 43°, at C4 angles, q_d and q_t at 4-11°, and the sign agreement of the two C4
+  conditions. Justification: per-subentry faults (total versus per-nucleon energy, per cent, unit, sign, species or target
+  swap) change q by a factor ≥ 2 or flip its sign; QA-1 and QA-2 sit well inside that. An error-model band is degenerate
+  here (DDX and DA relative errors are identical per angle, memo finding 3). The 10 % band is not applied at all angles
+  because the memo documents a structural deficit below the first 5 MeV/u bin edge, i.e. below T_mid, which the T_mid cut
+  removes. The lower QA-1 bound was set knowing the memo ranges (p 0.95-0.98, d 0.89-0.97, t/4He down to 0.77-0.84 at
+  43°), so QA-1 is a non-independent integrity guard; it gates evaluability only and carries no model information. The
+  QA-1 upper bound q ≤ 1.10 is the only guard against a large excess from dropped negative bins (C8, G2). Alternative
+  rejected: any QA failure makes the whole hypothesis UNDETERMINED (it discards evaluable nodes, against the A-11 node
+  definition).
+- C11 Per-projectile reading of the joint rule. The A-11 (6) joint rule is applied per projectile, as rule (1) of
+  A-11 (3) confines corrections to the projectiles where a trigger fired. H5 is FIRED for C, He and O; H2 is evaluable
+  only for 12C. Hence: H5-12C follows H2-12C (NOT_FIRED → "H5 alone is admissible"; FIRED → "both FIRED: corrected
+  together"; NOT_EVALUABLE → "deferred"); H5-He and H5-O stay DEFERRED because H2-He and H2-O stay NOT_EVALUABLE. The
+  clause "H2 FIRED alone" does not apply (H5 is FIRED). Rejected reading: hypothesis-level `hypothesis_status` (it
+  would return NOT_FIRED from 12C alone and admit H5 for He and O without any H2 evidence for them).
+- C12 New code path. The data side is new code; the model side is read, never recomputed. Module
+  `validation/scripts/nuclear/v3009_b2_a14.py` (a new file; `v3009_b2.py` is not edited), importing from `v3009_b2`
+  only the pure helpers `t_mid_mev_per_u`, `data_window_sigma`, `theta_rms_data_rows`, `deviation`, `allowance`,
+  `outcome`, `hypothesis_status`, `S1_WINDOW_DEG`, `sha256_bytes`, `rule_text_sha256`, and from `v3009_c3` (at commit
+  ef578649) only `plan_section_bytes`, `hold_disposition_load` and the hold constants. Contracts:
+  - `load_model_values(d1: Path, d2: Path) -> dict[target, {"R": float, "theta_rms_deg": float, "n_theta": int, ...}]`:
+    refuses unless both file sha256 equal the C7 pins, each `report_only_12C` has exactly the targets H, C, O at
+    `energy_mev_u` 94.6 with `t_mid_mev_u` equal to `t_mid_mev_per_u(94.6)` within 1e-12; a null model value makes that
+    node NOT_EVALUABLE; it never imports the sampler, the table loader or `ionmc` transport modules (a test asserts it).
+  - `energy_integral(rows, t_mid) -> {I, u, flags}` (C3/C8 trapezoid) and `energy_integral_hist(rows, t_mid)` (C3
+    sensitivity), units b/sr.
+  - `c4_angles(ddx_rows, da_rows) -> (set[(target, species, angle)], single_condition_list)` and the C4 substitution.
+  - `qa(ddx_rows, da_rows) -> per (node, species, angle) q values and QA-1/QA-2 flags` (C10).
+  - `d1_node(...)`, `d2_node(...)`: data x, u_rel, model m, `deviation(m, x, u_rel, allowance("build_z_12", "C"))`
+    resp. `deviation(m, x, u_rel, allowance("lat_frag", "C"), one_sided_below=True)`, plus the histogram-rule
+    `deviates` and `rule_sensitive`; x ≤ 0 or a non-finite value makes the node NOT_EVALUABLE (flagged).
+  - Subcommands `e1-check` (schema, consumed-id set of (8) (a) exactly, reader A/B identity), `evaluate` (writes the
+    three records of (5) (iii)) and `disposition --review-id REVIEW-<32 hex>`. `disposition` derives the disposition
+    only from the in-run `triggers-a14.json` of the same code_sha; it refuses on any FIRED H1-12C or H2-12C, on a
+    `DEFECT_STOP` record, if `amendment_heading` is not byte-equal to this section's heading line, if the section is not
+    found exactly once by `plan_section_bytes`, and if `c3/hold-disposition.json` exists; it validates the record with
+    `hold_disposition_load` before writing it.
+  Justification: `run_d2` compares `theta_rms_model_all` with uncut data (l.869-872, report-only); an evaluable D2 needs
+  the above-T_mid model value against above-T_mid data, which no committed function does; a separate module leaves the
+  graded `v3009_b2.py` paths untouched. Not a clinical claim.
+
+(4) **Outcome table and hold disposition.** Per-projectile outcomes for 12C come from the A-14 records; H1 and H2 at
+hypothesis level follow `hypothesis_status` with He and O NOT_EVALUABLE (12C FIRED → FIRED; 12C NOT_FIRED → NOT_FIRED;
+12C NOT_EVALUABLE → UNDETERMINED), always written with "(12C only; 4He and 16O NOT_EVALUABLE)". H1 governs only the α/p
+correction; H2 governs H5 through the joint rule (A-11 (6), plan l.1071-1075) read per C11; rule (6) does not tie H5 to
+H1, and A-14 adds no such tie.
+
+| H1 (12C) | H2 (12C) | α/p model (H1) | H5-12C (joint rule) | H5-He, H5-O | Disposition | Written by |
+|---|---|---|---|---|---|---|
+| NOT_FIRED | NOT_FIRED | no change | admissible alone, later, own amendment | deferred | `no_model_change` | A-14 (5) (iii) |
+| NOT_FIRED | UNDETERMINED | no change | deferred (as now) | deferred | `no_model_change` | A-14 (5) (iii) |
+| UNDETERMINED | NOT_FIRED | no change (H1 stays open) | admissible alone, later, own amendment | deferred | `no_model_change` | A-14 (5) (iii) |
+| UNDETERMINED | UNDETERMINED | no change | deferred | deferred | `no_model_change` | A-14 (5) (iii) |
+| FIRED | NOT_FIRED | correction required by A-11 (6) "Any FIRED" | admissible alone, later, own amendment | deferred | `model_changed` if a correction is adopted; `no_model_change` only under conditions (i)-(iv) below | follow-up amendment |
+| FIRED | UNDETERMINED | as above | deferred | deferred | as above | follow-up amendment |
+| NOT_FIRED | FIRED | no change | corrected together with H2 in one amendment | deferred | as above | follow-up amendment |
+| UNDETERMINED | FIRED | no change | as above | deferred | as above | follow-up amendment |
+| FIRED | FIRED | correction required | corrected together with H2 | deferred | as above | follow-up amendment |
+
+Readings (binding):
+- "Admissible alone, later, own amendment": H5-12C may be adopted only in the A-12 addendum 1 (3) form (decision-0041
+  proton model for fragment protons ≤ 250 MeV; its own dated amendment frozen before any fresh blind sample; fresh
+  energies of its own per the A-13 (13) case supersession; baseline arm, `secondary_proton_tau` negative control,
+  about 10^4 histories per arm, warp-cpu implementation, PY-REF route, A-7 schema-3 link, B1-R). It does NOT enter
+  campaign 3: A-13 (16) forbids a fragment-proton nuclear model or D5 option in any arm, and admission is not adoption.
+  The campaign-3 model is therefore unchanged (`no_model_change`).
+- FIRED rows: A-11 (6) requires a follow-up amendment with corrections only for the fired (hypothesis, 12C), form and
+  magnitude from a cited source or `calibration`-role data (rule R2; never from E1, never from a B2 excess, R3). If no
+  admissible form exists, the hypothesis stays FIRED and uncorrected as a documented limitation (precedent: A-12
+  addendum 1 (4), H4-16O). For H2 FIRED without an admissible H2 form, H5-12C is not corrected either (no one-sided
+  Z = 1 change). In a FIRED row A-14 writes NO disposition record. The follow-up amendment writes it, under its own
+  `### ` heading and with its own section hash. It may record `no_model_change` only if all of the following hold:
+  (i) it records the search for a cited or `calibration`-role form (sources, dates, and the R2/R3 reason each candidate
+  is inadmissible); (ii) Codex and an independent reviewer (A-8 table row B2) have explicitly checked that search;
+  (iii) the fired (hypothesis, 12C) is entered as FIRED-and-uncorrected in the Status entry, as a decision 0047
+  limitation and as a caveat in every campaign-3 report; (iv) it states that campaign-3 verdicts apply to the
+  uncorrected model and that any later correction needs fresh blind cases of its own (never campaign-3 cases). If an
+  admissible form is identified, the follow-up amendment must either adopt it before any fresh-case transport
+  (disposition `model_changed`) or record, before any fresh-case transport, why it is deferred to a later campaign with
+  fresh cases; deferral for schedule reasons alone is not admissible. `model_changed` leaves the A-13 (13) hold in force
+  (`_answered_problem` in `v3009_c3.py` at ef578649 clears only `no_model_change`): B1-R is re-run (A-13
+  (13)) and the follow-up amendment defines the new clearing route (item (5) (v)). A FIRED outcome is never re-graded,
+  whatever the disposition. If H2-12C is FIRED with an H or O node among the deviating nodes, G2 is assessed first (C8).
+- The hold-disposition record: `validation/results/nuclear/v3-009/c3/hold-disposition.json`, written once (by
+  `v3009_b2_a14.py disposition` in the no-FIRED rows; by the follow-up amendment's step otherwise), exactly the eight keys
+  `{"schema": "ionmc-c3-hold-disposition-1", "request_id": "IR-20261220-163255-DFBCA9",
+  "response_sha256": "68364ca3c4b37b16f4ef4d2dbc4089c978a52b3e590e44a3bcf21ed08225a537",
+  "disposition": "no_model_change" | "model_changed", "amendment_heading": <the deciding section's heading line, exact
+  bytes>, "amendment_text_sha256": <sha256 of plan_section_bytes(plan, heading) at the recording commit>, "review_id":
+  <REVIEW-<32 hex> of the Codex review that passed the deciding amendment text>, "recorded_at_utc": <ISO-8601 UTC>}`,
+  validated by `hold_disposition_load` before it is written; refused if the file exists.
+- The Status marker (clarification 4 (a) format, extended): exactly one plan line starting `- 2026-12-` containing
+  `A-13 item (13) hold cleared`, `IR-20261220-163255-DFBCA9`, `answered by the operator; no model change`,
+  `response sha256 68364ca3c4b37b16f4ef4d2dbc4089c978a52b3e590e44a3bcf21ed08225a537` and
+  `disposition sha256 <sha256 of the committed hold-disposition.json bytes>`, and not `default (B) recorded at`. No other
+  plan line starting with `- 2026-12-` may contain both the hold literal and the IR id. In a FIRED row cleared through
+  conditions (i)-(iv), the marker line additionally names the fired (hypothesis, 12C) and the word "uncorrected", so that
+  the line containing "no model change" cannot be read as "nothing fired". After the disposition is recorded the
+  deciding section is byte-frozen: any later clarification of A-14 goes under its own `### ` heading placed after this
+  section, otherwise the section hash no longer matches and the hold re-engages (fail-closed). Not a clinical claim.
+
+(5) **Execution sequence with hold points.** No step starts before the previous one is committed; local logged runs only
+(telemetry/test-logs); no host job. Budget (A-11 (7) form): CI +≤ 1 min (synthetic tests of `v3009_b2_a14.py`); local
+logged runs ≤ 0.25 h (`e1-check`, `evaluate`, `disposition`: seconds each); host 0; TOPAS 0; agent time about
+1.5-2 days.
+- (i) Before this text is committed: the hold-disposition reader of `v3009_c3.py` committed (ef578649),
+  tested and Codex-reviewed (REVIEW-6df65a406ecb4edbbc25d277f9e3d84e). Then this text (plan only, plus a mirror note in decision 0047):
+  Codex review (`start_codex_review` / `inspect_codex_review`, exact commit) and an independent reviewer (A-8 table row
+  B2) against item (7); fix, recommit, re-review until passed. HOLD: no parser and no data-side code runs on E1 before
+  both reviews pass.
+- (ii) Two blind parsers (C9) → `validation/results/nuclear/v3-009/b2-a14/data/second-read/e1/reader-A/E1.json` and
+  `reader-B/E1.json`, the comparison script `b2-a14/data/second-read/e1/compare_e1.py` and `identity-result.json`;
+  `b2-a14/data/E1.json` = reader A plus a `second_read` block (as S1.json). Schema
+  `ionmc-v3009-b2-exfor-transcription-1`; top level: `schema`, `entry` "O2170", `entry_dates`, `acquisition_id`,
+  `acquisition_sha256`, `role` "evaluation", `licence` "CC-BY-4.0", `attribution` (text of (2)), `citation`,
+  `energy_definition` (the paper's 94.6 ± 0.09 MeV/u and the COMMON EN as printed), `header_quotes` (ERR-ANALYS,
+  REFERENCE, HISTORY verbatim), `reader`, `parser_file`, `parser_sha256`, `worker_attestation`, `second_read`, `status`,
+  `not_a_clinical_claim`; `tables`: one per consumed subentry with `subentry` (e.g. "O2170177"), `reaction` (verbatim),
+  `units` (verbatim per column), `quantity` ("d2sigma_dOmega_dE" | "dsigma_dOmega"), `projectile` "12C", `target`,
+  `species`, `rows` with `angle_deg`, `angle_unc_deg`, `e_mev_u` (fragment kinetic energy per nucleon, bin centre; DA:
+  null), `e_err_mev_u` (as printed, unused), `value` (b/sr/(MeV/u) or b/sr), `unc` (signed, as printed), `angle_text`,
+  `e_text`, `value_text`, `unc_text`. No key named `source`. Units other than ADEG, MEV/A and B/SR/MEV/A (DA: B/SR), or
+  an error column in per-cent, are refused. Records-only commit, then Codex review of the parser commit. HOLD: AGREE
+  required (item (6)).
+- (iii) `v3009_b2_a14.py` developed and unit-tested on synthetic E1 and synthetic d1/d2 fixtures only (C12), full
+  CI-equivalent suite, Codex review, VAL record, push, CI green. Then ONE logged run at that clean SHA (tree clean except
+  the A-14 record set), in the order `e1-check` → `evaluate` → (only in a no-FIRED row) `disposition`: writes
+  `b2-a14/d1-a14.json`, `b2-a14/d2-a14.json`, `b2-a14/triggers-a14.json` (schema `ionmc-v3009-b2-diag-1`, section
+  `a14`; fields of A-11 (5): code_sha, src_ionmc_tree, scripts_tree (sha256 of `v3009_b2_a14.py` + `v3009_b2.py`),
+  table_id, `data_acquisitions` [{acquisition_id, sha256, role, data_origin, transcription_sha256, file}], seeds [] (none),
+  the model pins of C7, `rule_text_sha256` (A-11, must equal 9cafc625…), `a14_text_sha256`, per node x, u_rel, m, d,
+  threshold, deviates, `rule_sensitive`, QA flags, the C4 single-condition list, C3/C5/C6/C8 sensitivities, outcomes
+  per (hypothesis, projectile), hypothesis status, the C11 H5 reading, H3/H4/H5 carried from `b2/triggers.json` sha256
+  8893bcdf…d247 without re-grading, the attribution, the footer) and, if applicable, `c3/hold-disposition.json`. Graded
+  once; records-only commit (two-step: evidence, then Status).
+- (iv) Status entries: (a) "A-14 results" (outcomes in the "(12C only; …)" form, record sha256 values including that of
+  `triggers-a14.json`, QA, sensitivities; it must NOT contain the hold literal); (b) in a no-FIRED row, the marker line of
+  item (4); mirror note in decision 0047. Then A-13 clarification 4 (i) continues (rehearsal R etc.). All plan edits of
+  A-14 precede R (the rehearsal records bind `plan_sha256`). Schedule risk: the marker must start with `- 2026-12-`
+  (clarification 4 (a) code); a marker dated 2027 needs a dated clarification and a code change first.
+- (v) FIRED rows: the follow-up amendment (before any fresh-case transport) must contain, not decided here: the fired
+  (hypothesis, 12C) and the D1/D2 values that fired; the cited form and magnitude source, or the finding "no admissible
+  correction" under conditions (i)-(iv) of item (4); for H2 the joint H2 + H5-12C treatment and, if an H or O node
+  deviated, the G2 assessment (C8); Python first, PY-REF route, A-7 schema-3 link, warp-cpu port; the new `src/ionmc`
+  tree pin (`C3_SRC_TREE`) and the B1-R re-run under the A-13 (12) rows; recomputation of `c3/predicates.json` if a table
+  changes; confirmation that the campaign-3 cases are still unconsumed and the seed ledger valid or re-registered; the
+  K arm interplay; the new hold-clearing route (the disposition `model_changed` never clears); budget; STOP and Must-NOT
+  lists. Not a clinical claim.
+
+(6) **QUAL preconditions, STOP rules, failure versus UNDETERMINED.**
+- Preconditions (any failure = STOP before `evaluate`): acquisition sha256 equal to (2); C9 identity AGREE and both
+  worker attestations present; the consumed-id set equal to (8) (a); units and REACTION strings as in C1 (target codes
+  1-H-1, 6-C-0, 8-O-0; DA/DE; species p, d, t, 4He); the C7 pins; the five hashed texts unchanged; T_mid equal to the C5
+  constant; a clean tree at the reviewed SHA.
+- STOP (investigate; never resolve by picking a value): a parser disagreement (both outputs and the identity record are
+  preserved; a fix is a dated clarification naming the faulty field, and the identity check is re-run in full); a pin or
+  hash mismatch; a model field absent; a data-side D1/D2 statistic found to have been computed before step (iii), or any
+  reserved subentry of (8) found parsed or summarised (recorded in Status; the orchestrator decides whether the
+  evaluation is still blind).
+- Evaluation failure = DEFECT STOP (A-11 (6) form): the frozen procedure cannot be executed as written (exception, NaN or
+  infinity, a negative I outside C4, an unsorted or duplicated angle grid, a C3 bracket inconsistent with the tabulated
+  grid). No outcome is recorded; the record carries `status: "DEFECT_STOP"` and no x, m or d value; a dated clarification
+  fixes the implementation, never a rule, band or choice; the first attempt is preserved; if any data-side value was
+  displayed before the fix, the Status entry says so.
+- UNDETERMINED is a correct result, not a failure: the frozen rules, applied without error, leave fewer than 2 evaluable
+  nodes for 12C (C4 without a DA row, QA-1/QA-2 failures, x ≤ 0, fewer than 4 common D2 angles). It means no model change
+  and, for H2, H5 deferred; it never counts as NOT_FIRED, and a hypothesis is not closed by it.
+- Must NOT: no new or modified file under `validation/results/nuclear/v3-009/b2/` (A-12 addendum 1 (7), A-13 (16));
+  no edit of `b2/d1.json`, `d2.json`, `triggers.json`, `b2/data/S1.json` or any committed record; no seed drawn; no
+  tolerance, allowance or node change; no E1 value used outside (2); E1 never a campaign-3 grader; no S1/E1 mixture; no
+  reserved subentry of (8) parsed, plotted or summarised; no model change in A-14. Not a clinical claim.
+
+(7) **Review checklist (before this text is committed) and unverified assumptions.** The reviewer verifies:
+(a) the five hashed texts are byte-identical before and after insertion; (b) the section starts with the exact heading
+line, sits immediately before `## E. Independent review items`, contains no line starting `## `, `### ` or `- 2026-12-`,
+and no line starting with a hashed-text marker; (c) the acquisition ids, sha256 values and roles in (2) match the tool
+records, and the licence text matches the repository LICENSE; (d) T_mid, window, thresholds and allowances quoted match
+v3009_b2.py l.89, 95, 98, 102-103, 360-363 and `s1_e` l.729 (re-verified at the commit of this text); (e) the C7 pins
+equal the blobs at 31af5cf and the three nodes exist (key names and labels only, no value read); (f) C3, C4, C8 and C10
+are mechanical (no judgement left at run time) and C4 and C10 cannot turn a QA problem into FIRED; (g) the C10 bands and
+their disclosure are acceptable; (h) C11 and the table of (4) follow A-11 (6) and rule (1) and add no tie of H5 to H1,
+and the conditions (i)-(iv) of (4) close the `no_model_change` route after a FIRED row; (i) the placeholders
+ef578649 and REVIEW-6df65a406ecb4edbbc25d277f9e3d84e are filled with the committed, reviewed reader, and the write-once
+disposition logic of (4) and C12 matches that commit (`_answered_problem`, `plan_section_bytes`,
+`hold_disposition_load`); (j) no data-side D1/D2 statistic exists anywhere (ask every worker; scratchpad scripts
+`rules.py`, `rules2.py`, `renorm.py` compute only relative rule differences and renormalisation ratios); (k) the ids of
+(8) (a), (b) and (c) together cover O2170 001-261 and O2218 001-098 exactly once, and the parser briefs carry only list
+(a); (l) every A-14 output path lies under `b2-a14/` or is `c3/hold-disposition.json`; (m) no clinical wording.
+Unverified assumptions carried from the suitability memo: bin edges [5k + 5, 5k + 10) MeV/u; the meaning of E-ERR;
+negative H and O bins dropped (G2; bias toward H2 FIRED, C8); CsI punch-through above about 240 MeV (p) and the
+reaction-loss treatment of fast Z = 1 in the CsI (G3); the cause of the 2-3 % DDX/DA offset; the unquantified
+correlation of the H and O nodes with the C node (shared C and Al measurements; nodes are treated as independent, as for
+S1); the angular acceptance ±1° not unfolded (G7, accepted for S1 by A-11); the O2218 0° 1-H-1 DA that contradicts S2;
+whether any cited H2 correction form exists; the O2170 revision date (2); the IAEA NDS terms page (HTTP 402; the
+CC-BY-4.0 of the GitHub archive is the licence basis); K-table verdicts not computed (C7). Not a clinical claim.
+
+(8) **Consumed, previously exposed and reserved subentries.** The acquired EXFOR entries are partitioned now, before any
+parse into the repository. Within O2170 subentries 007-176 (one subentry per target and species) the class follows the
+(target, species) content; elsewhere it follows the id.
+- (a) CONSUMED by A-14 (D1/D2, C4, C10 only): O2170 001 (header; provenance text only: COMMON, ERR-ANALYS, REFERENCE,
+  HISTORY), the DA/DE spectra 177, 178, 179, 181 (C), 194, 195, 196, 198 (H), 228, 229, 230, 232 (O), and the web DA
+  subentries 092, 093, 094, 096 (C), 109, 110, 111, 113 (H), 143, 144, 145, 147 (O); O2218 001 (header; provenance text
+  only). Nothing else.
+- (b) PREVIOUSLY EXPOSED through S1 (not held out for any later arm): O2170 002-006 (the SIG tables, the content of S1
+  Table V) and every subentry of 007-176 for p, d, t, 3He, 4He or 6Li on the H, C or O target that is not in (a) (the
+  content of S1 Tables VI-VIII, transcribed in `b2/data/S1.json` and compared with the model in the B2 report-only
+  records). They may be cited as already-used evaluation data; they are never graded as held out.
+- (c) RESERVED, unconsumed `evaluation` data for a later library-arm grading: every other O2170 subentry: the web DA
+  and the superseded appendix DA of H, C and O for 6He and for every Z ≥ 3 species other than 6Li; the DA/DE of 6He
+  and of every heavier fragment, 182-193 (C), 199-210 (H), 233-244 (O); the 3He DA/DE 180, 197, 231 (with the exposure below); every Al and Ti subentry (appendix DA,
+  web DA 126-142 and 160-176, DA/DE 211-227 and 245-261); and every O2218 subentry other than 001, whatever its id
+  (including the 0° DA/DE 087-098, the 0° DA 002-083 and NOSUBENT slots). The ids in (a), (b) and (c) together cover
+  O2170 001-261 and O2218 001-098 exactly once.
+- No agent may parse, decode, plot, tabulate, summarise or compare any reserved subentry of (c), or use it for any
+  check, until a later prospective, reviewed amendment names it and its use. The two C9 parsers are instructed to
+  extract only the consumed ids of (a): they locate subentry boundaries by the SUBENT/ENDSUBENT records, skip the DATA
+  sections of every other subentry without decoding them, and emit only consumed ids; `e1-check` refuses an `E1.json`
+  that carries any other subentry id, and the parser workers receive only the list in (a).
+- Prior exposure, disclosed (no reserved row is pristine): (i) every (c) row comes from the same experiment, beam,
+  telescopes, targets and normalisation epoch as the consumed rows of (a) and as S1, so its systematic uncertainties are
+  correlated with A-14 and S1, and the A-14 outcome will be known when any later arm is designed; (ii) before this
+  amendment the suitability-memo author parsed all of O2170 and O2218 with a scratch parser for an inventory and a QA,
+  and printed the ids, species, targets, angle grids, energy ranges, row counts, the 3He QA ratios (180, 197, 231), the
+  sign structure of the H-target negative DA and the O2218 0° 1-H-1 DA, but no model comparison; (iii) the scratch
+  outputs that hold reserved rows (`o2170-summary-full.json`, `o2170-summary.{txt,json}`, `o2170-ddx-light-HCO.csv`,
+  `o2170-ddx-qa.json`, `o2218-summary*`) are never committed, never read by any later worker and deleted after the A-14
+  commit; (iv) the acquired S1 PDF (role `evaluation`) prints further tables (Table V columns Al and Ti and its Z ≥ 3
+  rows, skipped by the S1 transcription; Tables IX-X [M: content not checked by the A-14 planner]) whose values are, in
+  arXiv normalisation, the same measurements as parts of (c); they were visible to the S1 transcribers but never
+  transcribed or compared with the model. A later library-arm amendment may grade (c) rows only as "held out from IonMC
+  fitting, same experiment as A-14/S1". Its lineage statement must reproduce (i)-(iv) and must state whether the
+  library's generating models (for example Geant4 models) were benchmarked or tuned against these Dudouet data (a
+  Geant4 benchmark on the 95 MeV/u data is reported as Dudouet et al., PRC 89 (2014) 054616 [M: not verified]); if they
+  were, the (c) rows are not independent of the library's model lineage. Not a clinical claim.
+
 ## E. Independent review items
 
 1. Codex review of every step's exact commit (approval is not scientific validation).
@@ -3097,3 +3484,4 @@ Not a clinical claim.
 - 2026-12-21 (A-13 clarification 3; B1-R implementation reading, recorded before any B1-R host job): see the clarification after A-13 clarification 2 (e). B1-R support in `v3009_b1.py` committed with this entry (no record, no ledger write, no host job yet). Not a clinical claim.
 - 2026-12-21 (A-13 item (12) B1-R attempt 2 complete; records committed before this entry; clarification 3 applied verbatim): B1-R SHA = ab73c160 (script commits b5716021, 4e8f38b6, 28019574, 0f09f67b, e49c49d5, ab73c160 — five Codex rounds REVIEW-acaa8dc8, REVIEW-62d9bd36, REVIEW-304a7bad, REVIEW-5b771fed, REVIEW-b56aa825 changes_required on the re-qualification gate, each corrected and preserved in history; REVIEW-aab9b59e pass; VAL-20261221-011717-02B919; CI run 50706477701 green). PY-REF at ab73c160: logged run 20261221T011950Z-b1r-pyref-pin-lv (19 passed, `IONMC_LV_TIER=1`; a first run 20261221T011750Z-b1r-pyref-pin without the LV tier gave 17 passed / 2 skipped and is superseded, not evidence) and 20261221T011805Z-b1r-pyref-a13-lv (41 passed; `test_lv_candidate_path_pin` and `test_lv_warp_cpu_host_pack_equals_device_readback` PASSED); the clarification 3 (g) validate-only LV pre-flight is logged run 20261220T232315Z-w14b-b1r-lv (2 passed). Cause record `b1/b1r-cause-attempt-2.json` (src_change ea14b449..5a0435ad, tree f272f9f9…, attempt-1 trees 07a9beea…, complete attempt-1 PASS evidence re-derived) and the 18-entry attempt-2 ledger committed as 65dfeaa9 (REVIEW-39fbd138 pass, VAL-20261221-014556-759B59). Host runs on arm M_K (`--ion-candidate a12-k`, table d89fb421…, tree f272f9f9…), serial, one at a time, each at a clean records commit: PAR-FN RUN-20261221T014559Z-fe3cb13b (1529.7 s) PASS with the clarification 3 (e) provenance (table id and npz sha equal K; 12C (6,12) arrays equal K bitwise and differ from d882c587) → e0d683ab; PAR-HIST he150 / c250 / o300 RUN-20261221T021246Z-bd37a852 / RUN-20261221T021442Z-08883ef3 / RUN-20261221T021742Z-598f6b02 (77.8 / 143.6 / 215.5 s) all PASS → 4ac89813; PAR-STAT-B python / warp / control RUN-20261221T022239Z-77a0349f / RUN-20261221T040831Z-fa0334a0 / RUN-20261221T041435Z-5db72b8b (5912.1 / 317.0 / 319.0 s), grade PASS (nominal pair passes every family and scalar, CONS-2 exact, CONS-5 within bounds, control pair FAILS as required) → 0a2529e8; PERF warp he220 / c400 / o400 and python he220 / c400 / o400 RUN-20261221T042120Z-aa26da70 / RUN-20261221T042349Z-443122ea / RUN-20261221T042812Z-f7b3ce9a / RUN-20261221T043406Z-1f2d48e5 / RUN-20261221T044413Z-c4743289 / RUN-20261221T050104Z-2896efb8 (105.6 / 223.1 / 315.2 / 568.3 / 972.5 / 1301.9 s), grade PASS (ratios 55.3 / 55.0 / 54.9 ≥ 10; warp-cpu 121.1 / 71.2 / 54.2 hist/s ≥ 20) → 0db6d5b6. Cumulative logged host-run elapsed 12 001.3 s = 3.33 h of the 4.0 h budget (clarification 3 (f)); no execution failure. Outcome: B1-R attempt 2 PASS on all five rows (14, 17, 18, 19, 20); A-13 item (14) (iv) is satisfied and the C 350 arm M_K may enter the campaign-3 rehearsal/evidence sequence of item (14) (v) ff. Process note: the orchestrator's tool client dropped the PAR-STAT-B python call after 1800 s without output; the host run continued unaffected, its signed record was materialized after completion and no run was relaunched. Backend qualification only; no physics evidence. Not a clinical claim.
 - 2026-12-21 (architectural reconsideration per IR-20261220-163255-DFBCA9; docs only; no src/ionmc, record, script or seed change): decision 0048 (precomputed whole-event fragmentation library as an opt-in, lineage-labelled arm; Proposed / OPEN pending feasibility gate FG-1), its plan `validation/plans/v3-015-acceptance.md` (task V3-015, started only after the V3-009 merge), the advisory memo `docs/research/fragmentation-library-review.md` and a pointer line in the 0047 header are committed. No V3-009 row, tolerance, cap, seed, case, verdict or sequence changes; campaign 3 runs as frozen in A-13. Prerequisite carried into A-14: the O2170/O2218 subentry partition (used by A-14 vs reserved for later arms), defined from metadata only (decision 0048 §2.2). Not a clinical claim.
+- 2026-12-21 (campaign-3 runner complete and fail-closed; A-13 item (14) tooling; no host run, record, seed, row, tolerance or cap change; src/ionmc unchanged since af4c0b73): `validation/scripts/nuclear/v3009_c3.py` implements `rehearse` / `rehearse --bind` (two batches × 50 histories per shard, CONS-5 per unit, STOP exit 3, write-once stage of the 112 artifacts under `.ionmc-cache/v3009-c3-rehearsal-stage/`), `run --unit U` and `run --par-hist` (host mode; hold, ledger, one-shot and rehearsal-recompute admission on the canonical signed argv), `seeds --par-hist`, and `seal --bind` / `seal --ci-json --parhist-log --val-json` / `seal --verify` (rebuild of all summaries from signed partials, signed forced-path evidence through a validation-manager record of suite `v3-009-c3-forced-path`, input-manifest proof of the rehearsal stage for all 34 runs, complete archive-inventory accounting against the 57 600 s cap, hold-disposition binding to the dated amendment record `c3/hold-disposition.json`). Commits 75760f1b (also the resolved intervention record IR-20261220-163255-DFBCA9, response sha256 68364ca3…), e9fad419, e2ddd330 (docs: decision 0048, plan v3-015, memo), ef578649 (also V3-015 clarification 1). Codex reviews: REVIEW-084f58c9 / 8fba72d4 / dfe232eb / 55c82c78 changes required (all findings closed in the following commit), REVIEW-6df65a406ecb4edbbc25d277f9e3d84e pass at ef578649 (its one minor wording item in the 0048 header is corrected in this commit). Logged runs 20261221T084639Z-c3-fixes-final (418 passed), 20261221T094122Z-w21-final (439), 20261221T103425Z-w22-final (452). The A-13 item (13) hold stays in force: the operator's answer provides data (EXFOR O2170/O2218, acquisitions baefd4e7… and 18b290ae…, role evaluation), so amendment A-14 decides the disposition before any fresh-case transport; `seeds --par-hist` has not been run. Not a clinical claim.
