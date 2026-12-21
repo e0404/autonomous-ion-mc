@@ -952,3 +952,35 @@ def test_run_qualification_equals_run_range_on_warp_cpu(tmp_path: Path) -> None:
         assert same(getattr(qual, name), getattr(pub, name)), name
     assert np.asarray(qual.edep[0]).size > 0
     assert list(qual.counter_sums) == list(pub.counter_sums)
+
+
+# --- W23: the terminal witness host command ---
+def test_witness_argv_is_canonical_and_a_host_command() -> None:
+    assert "witness" in C.HOST_CMDS
+    assert C.expected_argv_c3({"cmd": "witness"}) == [D.HOST_PYTHON, C.SELF_REL, "witness"]
+    assert C._c3_argv_kinds()[tuple(C.expected_argv_c3({"cmd": "witness"}))] == (
+        "witness",
+        "witness",
+    )
+
+
+def test_witness_writes_one_artifact_and_respects_the_host_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = gate_root(tmp_path, monkeypatch)
+    monkeypatch.setattr(C, "a13_rule_text_sha256", lambda *_a: C.A13_HASH_EXPECTED)
+    with pytest.raises(SystemExit) as exc:  # the hold is not cleared (no marker in the plan)
+        C.cmd_witness()
+    assert exc.value.code == 2 and "hold" in capsys.readouterr().err
+    out = root / "validation" / "generated" / "v3009" / C.WITNESS_SUBDIR / C.WITNESS_NAME
+    assert not out.exists()
+    (root / C.PLAN_REL).write_text((root / C.PLAN_REL).read_text() + ANS_SUFFIX)
+    assert C.cmd_witness() == 0
+    doc = json.loads(out.read_text())
+    assert (
+        doc["schema"] == C.SCHEMA_WITNESS == "ionmc-c3-witness-1" and doc["note"] == C.WITNESS_NOTE
+    )
+    assert doc["ledger_sha256"] == C.C3_LEDGER_SHA256 and doc["a13_hash"] == C.A13_HASH_EXPECTED
+    assert set(doc) == {"schema", "code_sha", "utc", "ledger_sha256", "a13_hash", "note"}
+    with pytest.raises(SystemExit):  # one witness only
+        C.cmd_witness()

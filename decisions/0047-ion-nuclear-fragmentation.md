@@ -32,6 +32,12 @@
   QMD/BIC/INCL tables as construction" (§3, Rejected alternatives) is reconsidered in decision 0048 (Proposed / OPEN,
   pending feasibility gate FG-1) for an explicitly selected, lineage-labelled library arm only; the exclusion stays in
   force for the default table and the current model (operator response IR-20261220-163255-DFBCA9).
+- Amended 2026-12-21 (A-14; prospective, before any data-side value; mirror of the plan amendment): the frozen A-11
+  discriminators D1 (H1, alpha/p above T_mid) and D2 (H2, theta_rms of fast Z = 1 fragments) become evaluable for 12C
+  from the EXFOR O2170 energy-resolved spectra (operator Option C to IR-20261220-163255-DFBCA9; acquisitions
+  baefd4e7… and 18b290ae…, role evaluation, CC-BY-4.0); choices C1-C12 are fixed in the plan, outputs go only under
+  `validation/results/nuclear/v3-009/b2-a14/`; the A-13 item (13) hold stays until the A-14 disposition record exists;
+  no model, table, row, tolerance or verdict changes by this note. Not a clinical claim.
 - Task: V3-009. Base: `v3/develop` 7ecce78a (V3-007, decision 0046) plus the housekeeping commits a31f3558 and
   f2e17beb on the task branch.
 - Affects: physics (new ion nuclear model), data (new derived table family), species registry (appends), stopping
