@@ -1,8 +1,8 @@
 {
   "acquisition_id": "baefd4e715874a499a964fb124dc1d53",
   "acquisition_sha256": "2d4f9e2060e1ec086f05cb71ea73b4876b4dc3cbbfadec799cdf3598e96b1256",
-  "attribution": "EXFOR entry O2170 (IAEA-NDS exfor_master, CC-BY-4.0), compiled 2016-10-17, revised 2017-02-01; J. Dudouet et al., Phys. Rev. C 88 (2013) 024606; renormalization Phys. Rev. C 89 (2014) 064615",
-  "citation": "EXFOR entry O2170 (IAEA-NDS exfor_master, CC-BY-4.0), compiled 2016-10-17, revised 2017-02-01; J. Dudouet et al., Phys. Rev. C 88 (2013) 024606; renormalization Phys. Rev. C 89 (2014) 064615",
+  "attribution": "Contains data from the IAEA EXFOR library, entry O2170 (revision 20170201), subentries as listed in this record, IAEA Nuclear Data Section and the NRDC network, https://github.com/IAEA-NDS/exfor_master, licensed CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); related publication J. Dudouet et al., Phys. Rev. C 88, 024606 (2013); modification: selected subentries parsed to JSON, values and units unchanged.",
+  "citation": "Contains data from the IAEA EXFOR library, entry O2170 (revision 20170201), subentries as listed in this record, IAEA Nuclear Data Section and the NRDC network, https://github.com/IAEA-NDS/exfor_master, licensed CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); related publication J. Dudouet et al., Phys. Rev. C 88, 024606 (2013); modification: selected subentries parsed to JSON, values and units unchanged. Renormalization: J. Dudouet et al., Phys. Rev. C 89, 064615 (2014).",
   "energy_definition": {
     "common_en_mev_a": "95.",
     "paper_mev_u": 94.6,

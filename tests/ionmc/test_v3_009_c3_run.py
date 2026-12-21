@@ -982,8 +982,12 @@ def test_witness_writes_one_artifact_and_respects_the_host_gate(
     )
     assert doc["ledger_sha256"] == C.C3_LEDGER_SHA256 and doc["a13_hash"] == C.A13_HASH_EXPECTED
     assert set(doc) == {"schema", "code_sha", "utc", "ledger_sha256", "a13_hash", "note"}
-    with pytest.raises(SystemExit):  # one witness only
-        C.cmd_witness()
+    # T11: the job-level "already exists" guard is deleted (inert under the real runner, which
+    # mounts a fresh, empty validation/generated into every job); the seal side enforces
+    # uniqueness (W26 tests)
+    out.unlink()  # the fresh mount of the next job
+    assert C.cmd_witness() == 0
+    assert "inert" in (C.cmd_witness.__doc__ or "")
 
 
 # --- W24: the second witness at T ---
@@ -994,16 +998,11 @@ def test_witness_at_t_is_allowed_once_and_refused_after_seal_witness(
     monkeypatch.setattr(C, "a13_rule_text_sha256", lambda *_a: C.A13_HASH_EXPECTED)
     (root / C.PLAN_REL).write_text((root / C.PLAN_REL).read_text() + ANS_SUFFIX)
     gen = root / "validation" / "generated"
-    prior = gen / "RUN-20261221T000000Z-aaaaaaaa" / "v3009" / C.WITNESS_SUBDIR / C.WITNESS_NAME
-    prior.parent.mkdir(parents=True)
-    prior.write_text("{}")  # W_S materialized
-    with pytest.raises(SystemExit):  # S-like (no binding committed): one witness only
-        C.cmd_witness()
+    assert C.cmd_witness() == 0  # W_S (S-like: no binding committed)
+    out = gen / "v3009" / C.WITNESS_SUBDIR / C.WITNESS_NAME
+    out.unlink()  # a fresh generated tree per job
     (root / C.C3_REL / C.BINDING_NAME).write_text("{}")  # T-like: the binding is committed
     assert C.cmd_witness() == 0  # W_T
-    with pytest.raises(SystemExit):  # one per phase
-        C.cmd_witness()
-    out = gen / "v3009" / C.WITNESS_SUBDIR / C.WITNESS_NAME
     out.unlink()
     manifest = root / C.C3_REL / C.SEAL_MANIFEST_NAME
     manifest.write_text(

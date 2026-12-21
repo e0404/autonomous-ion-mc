@@ -966,7 +966,7 @@ WIT_DURATION = 3.0
 _STATE: dict[str, Any] = {}
 
 
-WIT_T_ID = "RUN-zzzz-sealwit"  # the seal witness (W_T): greatest C3 run id, at T
+WIT_T_ID = "RUN-zzzz-sealwit"  # the seal witness (W_T): at T
 WIT_T_DURATION = 5.0
 
 
@@ -978,12 +978,14 @@ def stub_witness_inventory(rec: dict[str, Any]) -> dict[str, str | None]:
     return inv
 
 
-def stub_inventory(host_records: Path, reh_run_id: str, t_sha: str | None = None) -> dict[str, Any]:
+def stub_inventory(
+    host_records: Path, reh_run_id: str, t_sha: str | None = None, s_sha: str | None = None
+) -> dict[str, Any]:
     """Stand-in for ``C.lv_inventory`` on the synthetic (non-RUN-pattern) host records:
     the window is every materialized record file; no signed archive inventory."""
     recs: dict[str, Any] = {}
     wfile = host_records / f"{WIT_ID}.json"
-    if not wfile.is_file():  # the terminal witness (greatest C3 run id, at S), as in the archive
+    if not wfile.is_file():  # the terminal witness (at S), as in the archive
         wfile.write_text(
             json.dumps(
                 {
@@ -1449,7 +1451,10 @@ def test_seal_writes_the_manifest_once_and_seal_problem_accepts_it(
     u_sha = commit(root, "U")
     assert C.seal_problem(m, u_sha, generated=gen, host_records=hr) is None
     capsys.readouterr()
-    assert C.cmd_seal_verify(gen, hr) == 0 and capsys.readouterr().out.strip() == "OK"
+    assert C.cmd_seal_verify(gen, hr) == 0 and capsys.readouterr().out.splitlines() == [
+        "OK",
+        "outside_campaign: []",
+    ]
     assert C.seal_verdict(m, u_sha, generated=gen, host_records=hr) == {
         "problem": None,
         "rebuilt": True,
@@ -2593,25 +2598,39 @@ def test_witness_missing_duplicate_wrong_sha_and_failed_are_refused(repo: Any) -
     _witness_case(repo, failed, "did not succeed")
 
 
-def test_witness_refuses_late_failed_attempt_and_runs_after_the_witness(repo: Any) -> None:
+def test_witness_refuses_late_failed_attempt_and_unlisted_runs(repo: Any) -> None:
     # a failed attempt listed by the witness inventory whose record is not materialized
     def late_failed(inv: dict[str, Any]) -> None:
         inv["window"]["RUN-zz-lost"] = _sha(b"x")
         inv["inventory"]["RUN-zz-lost"] = _sha(b"x")
 
     _witness_case(repo, late_failed, "materialize_host_run_records: RUN-zz-lost")
-    # a materialized C3 attempt with a greater run id than the witness
+
+    # an incomplete inventory entry (no record.json: digest None) in the W_S inventory (T6)
+    def incomplete(inv: dict[str, Any]) -> None:
+        inv["inventory"][next(r for r in sorted(inv["records"]) if r.startswith("RUN-c3-"))] = None
+
+    _witness_case(repo, incomplete, r"materialize_host_run_records: RUN-c3-")
+
+    # a campaign run that W_S's inventory does not list ("every campaign run is inside W_S")
+    def unlisted(inv: dict[str, Any]) -> None:
+        inv["inventory"].pop(next(r for r in sorted(inv["records"]) if r.startswith("RUN-c3-")))
+
+    _witness_case(repo, unlisted, "absent from the W_S archive inventory")
+    # a materialized C3 record in the window that W_S's inventory does not list
+    _witness_case(
+        repo,
+        lambda inv: (_add_run(inv, "RUN-zz-x", _unit_argv()), inv["inventory"].pop("RUN-zz-x")),
+        "does not contain every materialized C3 record",
+    )
+
+    # a unit attempt sorting AFTER the witness but in its inventory is an ordinary second attempt
+    # (membership, not run-id order, decides)
     _witness_case(
         repo,
         lambda inv: _add_run(inv, "RUN-zzzz-late", _unit_argv(), succeeded=False, exit_code=1),
-        "a C3 run was launched after the witness",
+        "one-shot violated",
     )
-
-    # a materialized C3 record the witness inventory does not list
-    def unlisted(inv: dict[str, Any]) -> None:
-        inv["inventory"].pop(next(r for r in inv["records"] if r.startswith("RUN-c3-")))
-
-    _witness_case(repo, unlisted, "does not contain every materialized C3 record")
 
 
 def test_witness_duration_counts_toward_the_cap(repo: Any) -> None:
@@ -2631,7 +2650,7 @@ def test_witness_duration_counts_toward_the_cap(repo: Any) -> None:
                 C.lv_accounting(binding, reh, hrec, hr)
 
 
-def test_real_lv_inventory_selects_the_witness_and_refuses_late_runs(tmp_path: Path) -> None:
+def test_real_lv_inventory_selects_the_witness_by_membership_not_id_order(tmp_path: Path) -> None:
     ids = [
         "RUN-20261221T100000Z-aaaaaaaa",
         "RUN-20261221T110000Z-bbbbbbbb",
@@ -2648,8 +2667,11 @@ def test_real_lv_inventory_selects_the_witness_and_refuses_late_runs(tmp_path: P
     put(ids[2], _wit_argv())
     with pytest.raises(C._Problem, match="more than one terminal witness"):
         REAL_LV_INVENTORY(tmp_path, ids[0])
+    # a unit record whose id sorts after the witness is not an id-order refusal of the inventory
     (tmp_path / f"{ids[2]}.json").write_text(json.dumps({"argv": _unit_argv()}))
-    with pytest.raises(C._Problem, match="launched after the witness"):
+    with pytest.raises(
+        C._Problem, match="not verified"
+    ):  # W_S selected (the only witness), then verified
         REAL_LV_INVENTORY(tmp_path, ids[0])
 
 
@@ -2675,7 +2697,8 @@ def test_seal_witness_genuine_fixture_passes_at_t_and_u(repo: Any) -> None:
     sw = m["seal_witness"]
     assert sw["run_id"] == WIT_T_ID and sw["sha"] == repo["T"]
     assert set(sw) == {"run_id", "record_sha256", "archive_digest", "total_runs", "sha",
-                       "duration_seconds"}  # fmt: skip
+                       "duration_seconds", "id_order_note"}  # fmt: skip
+    assert sw["id_order_note"].startswith("information only, never a gate")
     assert sw["duration_seconds"] == WIT_T_DURATION
     lv = m["lv_accounting"]  # W_T is outside the campaign window and cap
     assert [x["run_id"] for x in lv["extra_runs"]] == [WIT_ID] and WIT_T_ID not in lv[
@@ -2700,30 +2723,140 @@ def test_seal_witness_missing_wrong_sha_and_failed_are_refused(repo: Any) -> Non
         with pytest.raises(C._Problem, match=match):
             C.seal_witness(binding, reh, hr, t_sha)
     path.write_text(json.dumps(good))
-    path.with_name("RUN-zzzzy-wit2.json").write_text(json.dumps(good))
+    path.with_name("RUN-zzzzy-wit2.json").write_text(json.dumps(good))  # T11: a second witness at T
+    _STATE["wt_mut"] = lambda inv: inv.pop("RUN-zzzzy-wit2", None)  # launched after W_T: not listed
+    _drop_from_ws(repo, "RUN-zzzzy-wit2")
     with pytest.raises(C._Problem, match="more than one seal witness"):
+        C.seal_witness(binding, reh, hr, t_sha)
+    # T10: a witness at S presented as W_T is not a witness at T
+    path.with_name("RUN-zzzzy-wit2.json").unlink()
+    path.write_text(json.dumps({**good, "sha": repo["S"]}))
+    with pytest.raises(C._Problem, match="no seal witness run"):
         C.seal_witness(binding, reh, hr, t_sha)
 
 
-def test_seal_witness_must_be_the_greatest_c3_run(repo: Any) -> None:
+def _drop_from_ws(repo: Any, *rids: str) -> None:
+    """The late record is outside W_S's inventory (the stub lists every materialized file)."""
+
+    def wrapped(*a: Any, **k: Any) -> dict[str, Any]:
+        inv = stub_inventory(*a, **k)
+        for key in ("records", "window", "inventory"):
+            for rid in rids:
+                inv[key].pop(rid, None)
+        return inv
+
+    repo["mp"].setattr(C, "lv_inventory", wrapped)
+
+
+def _late(
+    repo: Any, hr: Path, rid: str, sha: str, argv: list[str] | None = None, **over: Any
+) -> None:
+    """A materialized C3-argv record launched after W_T: in neither W_S's nor W_T's inventory."""
+    rec = {"argv": argv or _unit_argv(), "succeeded": True, "exit_code": 0, "timed_out": False,
+           "duration_seconds": 1.0, "sha": sha, **over}  # fmt: skip
+    (hr / f"{rid}.json").write_text(json.dumps(rec))
+    _STATE["wt_mut"] = lambda inv: inv.pop(rid, None)
+    _drop_from_ws(repo, rid)
+
+
+LATE_MSG = "late C3 record at a campaign sha: dated amendment required"
+
+
+def test_seal_witness_membership_replaces_run_id_order(repo: Any) -> None:
+    """T2, T7, T8, T1: a late record at R, S, T or U, whatever its run id and branch, is refused."""
     binding, reh, hr, m, u_sha = _wt_fixture(repo)
-    unit = {"argv": C.expected_argv_c3({"cmd": "run", "unit": "c3-case22-B"}), "succeeded": True,
-            "exit_code": 0, "timed_out": False, "duration_seconds": 1.0}  # fmt: skip
-    (hr / "RUN-zzzzzz-after.json").write_text(json.dumps(unit))  # a C3 record after W_T
-    with pytest.raises(C._Problem, match="after the seal witness"):
+    t_sha = repo["T"]
+    REH_ARGV = C.expected_argv_c3({"cmd": "rehearse"})
+    for rid, sha, kw in (("RUN-aaa-lowid", repo["S"], {}),  # T2: id sorts below W_S and W_T
+                         ("RUN-zzzzzz-after", repo["S"], {}),
+                         ("RUN-zzzzzy-side", repo["S"], {"branch": "task/v3-009-x"}),  # T8
+                         ("RUN-zzzzzy-reh", repo["R"], {"argv": REH_ARGV}),  # T7
+                         ("RUN-zzzzzy-at-t", t_sha, {}),
+                         ("RUN-zzzzzy-at-u", u_sha, {})):  # fmt: skip
+        _late(repo, hr, rid, sha, kw.pop("argv", None), **kw)
+        with pytest.raises(C._Problem, match=LATE_MSG + r" \(" + rid):
+            C.seal_witness(binding, reh, hr, t_sha, u_sha)
+        (hr / f"{rid}.json").unlink()
+    # T1: re-binding regress: W_T' at T' lists W_T and every earlier attempt; W_T is a C3 run
+    # outside the campaign and was launched after W_S: refused
+    t2 = "e" * 40
+    rec = json.loads((hr / f"{WIT_T_ID}.json").read_text())
+    (hr / "RUN-zzzzzzz-wit-t2.json").write_text(json.dumps({**rec, "sha": t2}))
+    wt_digest = _sha((hr / f"{WIT_T_ID}.json").read_bytes())  # W_T' lists W_T (launched before it)
+    _STATE["wt_mut"] = lambda inv: (
+        inv.pop("RUN-zzzzzzz-wit-t2", None),
+        inv.update({WIT_T_ID: wt_digest}),
+    )
+    _drop_from_ws(repo, "RUN-zzzzzzz-wit-t2", WIT_T_ID)
+    with pytest.raises(C._Problem, match="launched after the campaign witness"):
+        C.seal_witness(binding, reh, hr, t2)
+
+
+def test_seal_witness_clock_regression_is_accepted_when_membership_holds(repo: Any) -> None:
+    """T3: W_T's run id sorts BELOW W_S and a run in its own inventory: membership decides."""
+    binding, reh, hr, m, u_sha = _wt_fixture(repo)
+    old = hr / f"{WIT_T_ID}.json"
+    low = "RUN-aaaa-sealwit-clockstep"
+    (hr / f"{low}.json").write_text(old.read_text())
+    old.unlink()
+    repo["mp"].setattr(sys.modules[__name__], "WIT_T_ID", low)
+    sw = C.seal_witness(binding, reh, hr, repo["T"])
+    assert sw["run_id"] == low and "before" in sw["id_order_note"]
+
+
+def test_seal_manifest_is_invariant_under_extra_records(repo: Any) -> None:
+    """T4 (P2) and T9: for every extra materialized C3-argv record outside W_T's inventory the
+    sealed manifest either still verifies (so it is byte-identical to the recomputation) or is
+    refused; only a
+    sha outside {R, S, T, U} is accepted, and then it is listed under ``outside_campaign``."""
+    binding, reh, hr, m, u_sha = _wt_fixture(repo)
+    gen, t_sha = repo["gen"], repo["T"]
+    assert C.seal_problem(m, u_sha, generated=gen, host_records=hr) is None
+    for sha, refused in ((repo["R"], True), (repo["S"], True), (t_sha, True), (u_sha, True),
+                         ("9" * 40, False), (None, False)):  # fmt: skip
+        _late(repo, hr, "RUN-zzzzzy-extra", sha)
+        why = C.seal_problem(m, u_sha, generated=gen, host_records=hr)
+        if refused:
+            assert why is not None and LATE_MSG in why
+        else:  # T9: not a refusal; reported under outside_campaign, manifest unchanged
+            assert why is None
+            out: list[dict[str, Any]] = []
+            C.seal_witness(binding, reh, hr, t_sha, u_sha, out)
+            assert out == [{"run_id": "RUN-zzzzzy-extra", "sha": sha}]
+            assert C.outside_campaign(t_sha, u_sha, hr) == out
+        (hr / "RUN-zzzzzy-extra.json").unlink()
+    _STATE["wt_mut"] = None
+    repo["mp"].setattr(C, "lv_inventory", stub_inventory)
+    assert C.seal_problem(m, u_sha, generated=gen, host_records=hr) is None
+
+
+def test_seal_problem_is_isolated_from_the_archive(repo: Any) -> None:
+    """T5 (archive isolation): ``seal_problem`` reads only the materialized records and the
+    committed tree; a raising archive reader or an unmaterialized late run changes nothing."""
+    binding, reh, hr, m, u_sha = _wt_fixture(repo)
+    gen = repo["gen"]
+    hrr = C.D._host_modules()[1]
+
+    def boom(*a: Any, **k: Any) -> Any:
+        raise AssertionError("the archive must not be read")
+
+    repo["mp"].setattr(hrr, "host_runs_root", boom)
+    repo["mp"].setattr(hrr, "load_signed_run_record", boom)
+    repo["mp"].setattr(hrr, "HOST_RUNS_ROOT", Path("/nonexistent-archive-v3009"))
+    assert C.seal_problem(m, u_sha, generated=gen, host_records=hr) is None
+
+
+def test_seal_witness_incomplete_inventory_entry_is_refused(repo: Any) -> None:
+    """T6 (W_T side; the W_S side: test_witness_refuses_late_failed_attempt_and_unlisted_runs)."""
+    binding, reh, hr, m, u_sha = _wt_fixture(repo)
+    unit_id = next(iter(_STATE["wt_inv"]))
+    _STATE["wt_mut"] = lambda inv: inv.update(
+        {unit_id: None}
+    )  # a run directory without record.json
+    with pytest.raises(C._Problem, match=f"materialize_host_run_records: {unit_id}"):
         C.seal_witness(binding, reh, hr, repo["T"])
-    (hr / "RUN-zzzzzz-after.json").unlink()
-    (hr / "RUN-aaa-early-seal.json").write_text(json.dumps(_wt_rec(hr)))  # not W_T: a witness at T
-    with pytest.raises(C._Problem, match="more than one seal witness"):
-        C.seal_witness(binding, reh, hr, repo["T"])
-    (hr / "RUN-aaa-early-seal.json").unlink()
-    # W_T older than the campaign witness (id order)
-    older = _wt_rec(hr)
-    (hr / f"{WIT_T_ID}.json").unlink()
-    _STATE["no_wt"] = True
-    (hr / "RUN-aaa-oldwit.json").write_text(json.dumps(older))
-    with pytest.raises(C._Problem, match="seal witness"):
-        C.seal_witness(binding, reh, hr, repo["T"])
+    _STATE["wt_mut"] = None
+    assert C.seal_witness(binding, reh, hr, repo["T"])["run_id"] == WIT_T_ID
 
 
 def test_seal_witness_inventory_must_list_exactly_the_campaign(repo: Any) -> None:
@@ -2748,13 +2881,16 @@ def test_seal_witness_inventory_must_list_exactly_the_campaign(repo: Any) -> Non
     )
     # a materialized C3 attempt after the campaign witness, listed by W_T
     extra = {"argv": C.expected_argv_c3({"cmd": "run", "unit": "c3-case22-B"}), "succeeded": False,
-             "exit_code": 1, "timed_out": False, "duration_seconds": 1.0}  # fmt: skip
+             "exit_code": 1, "timed_out": False, "duration_seconds": 1.0,
+             "sha": repo["S"]}  # fmt: skip
     raw = json.dumps(extra)
     (hr / "RUN-zzza-extra.json").write_text(raw)
     amend = "a C3 attempt was launched after the campaign witness: dated amendment required"
+    _drop_from_ws(repo, "RUN-zzza-extra")  # not in W_S's inventory: launched after W_S (membership)
     case(lambda inv: inv.update({"RUN-zzza-extra": _sha(raw.encode())}), amend)
-    # ... and one that W_T does not list at all
-    case(lambda inv: inv.pop("RUN-zzza-extra"), "does not contain every materialized C3 record")
+    # ... and one that W_T does not list at all (signed at S): a late record
+    case(lambda inv: inv.pop("RUN-zzza-extra"), "late C3 record at a campaign sha")
+    repo["mp"].setattr(C, "lv_inventory", stub_inventory)
     _STATE["wt_mut"] = None
     (hr / "RUN-zzza-extra.json").unlink()
     assert C.seal_witness(binding, reh, hr, t_sha)["run_id"] == WIT_T_ID

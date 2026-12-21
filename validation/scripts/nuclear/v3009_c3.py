@@ -1589,21 +1589,21 @@ def cmd_witness() -> int:
     ``v3009/c3-witness/witness.json`` per run.  Two witnesses close the archive: W_S at S after the
     last PAR-HIST job (S-like: no seed binding committed) and W_T at the seal commit T (T-like: the
     binding is committed, the committed manifest does not yet carry ``seal_witness``); the signed
-    record of W_T carries the archive inventory of every run launched after W_S and before T.  The
-    host runner can only launch the worktree's clean HEAD, so once T exists no further run at S can
-    be launched without rewinding HEAD.  Refused at any other state: a committed manifest that
-    already carries ``seal_witness`` (U), or an existing artifact (one per phase)."""
+    record of W_T carries the archive inventory of every run launched before it.  Membership in these
+    signed inventories (not run-id order, not the clean-HEAD rule) is the "launched before" relation
+    (A-13 clarification 5, addendum 2).  Refused at U (a committed manifest that already carries
+    ``seal_witness``).
+
+    There is deliberately NO job-level "artifact already exists" guard: under the real runner every
+    job gets a fresh, empty ``validation/generated``, so such a guard is inert (finding 2 of the
+    independent finality review).  Uniqueness (one W_S inside W_T's inventory, one W_T outside W_S's
+    inventory) is enforced on the seal side by ``lv_inventory`` / ``seal_witness``."""
     ctx = c3_host_gate("evidence")
     ctx.update(require_hold_info())
     man = _json_obj(head_blob(f"{C3_REL}/{SEAL_MANIFEST_NAME}"))
     if man is not None and "seal_witness" in man:
         raise refuse("the committed manifest already carries seal_witness: no further witness run")
-    t_like = head_blob(f"{C3_REL}/{BINDING_NAME}") is not None
-    gen = ROOT / "validation" / "generated"
-    out = gen / "v3009" / WITNESS_SUBDIR / WITNESS_NAME
-    existing = sorted(gen.glob(f"RUN-*/v3009/{WITNESS_SUBDIR}/{WITNESS_NAME}"))
-    if out.exists() or len(existing) > (1 if t_like else 0):
-        raise refuse(f"{WITNESS_NAME} already exists (one witness at S, one at T)")
+    out = ROOT / "validation" / "generated" / "v3009" / WITNESS_SUBDIR / WITNESS_NAME
     rec = {"schema": SCHEMA_WITNESS, "code_sha": ctx["code_sha"],
            "utc": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
            "ledger_sha256": ctx["ledger_sha256"], "a13_hash": ctx["a13_rule_text_sha256"],
@@ -2355,6 +2355,9 @@ SB_ANCHOR = (
     "in ``D.summarise``; the per-super-batch curves are stored so that R80_T-anchored values can "
     "be evaluated with the same observable functions"
 )
+FINALITY_DISCLOSURE = (  # A-13 clarification 5, addendum 2 (e), byte-exact
+    "Host runs launched after the seal witness W_T are not inventoried by the seal; by construction they cannot enter or alter the sealed evidence. TOPAS reference runs and the seal-time CI, PAR-HIST-log and validation inputs are outside the host-run archive inventory."
+)
 ALLOWED_DIFF_RULE = (
     "git diff --no-renames --name-status S T contains only A lines for c3/seed-binding-c3.json, "
     "the 28 c3/summary-<unit>.json and the 6 c3/par-hist-<case>-<arm>.json (no plan, decision, "
@@ -2935,39 +2938,61 @@ def rehearsal_stage_block(reh: Mapping[str, Any], host_records: Path,
             "verified_in_inputs_of": sorted(run_ids)}
 
 
-def lv_inventory(host_records: Path, reh_run_id: str, t_sha: str | None = None) -> dict[str, Any]:
-    """The campaign window from the signed host-run archive inventory of the TERMINAL WITNESS.
-    A signed inventory covers only runs launched before its own run, so the source is not "the latest
-    record" but the one ``witness`` host run (argv kind witness) that follows the last bound job:
-    no witness -> refusal ``no terminal witness run``; more than one -> refusal.  Every record file
-    at or after the rehearsal run up to the witness is verified (signature and identity against the
-    pinned trust map); a materialized C3 record with a run id GREATER than the witness is refused ("a
-    C3 run was launched after the witness"; non-C3 later records are ignored).  Returns
-    ``{source, window, inventory, records: {run_id: (record, raw_bytes)}}``; the window is EVERY run
-    id of the witness inventory (also those before the rehearsal run: a consumed rehearsal or unit
-    attempt can hide there) plus every verified file.  Every inventory run whose record file is
-    materialized is loaded and verified (the others are reported as missing by ``lv_accounting``).
-    ``t_sha`` (the seal commit): the witness record at T is not the campaign witness (it is
-    verified by ``seal_witness``) and is not a run "after the witness"."""
+def _is_c3_rec(rec: Mapping[str, Any], kinds: Mapping[tuple[str, ...], Any]) -> bool:
+    """A C3-argv record of task V3-009 (a record that names no task is read as this task's)."""
+    return tuple(rec.get("argv") or ()) in kinds and rec.get("task_id", "V3-009") == "V3-009"
+
+
+def _is_witness_rec(rec: Mapping[str, Any], kinds: Mapping[tuple[str, ...], Any]) -> bool:
+    return _is_c3_rec(rec, kinds) and kinds[tuple(rec["argv"])][0] == "witness"
+
+
+def _try_inventory(rec: Mapping[str, Any]) -> dict[str, str | None] | None:
+    try:
+        return dict(D._host_modules()[1].inventory_entries(dict(rec)))
+    except Exception:  # noqa: BLE001  (ArchiveInventoryError: no usable signed inventory)
+        return None
+
+
+def lv_inventory(host_records: Path, reh_run_id: str, t_sha: str | None = None,
+                 s_sha: str | None = None) -> dict[str, Any]:  # fmt: skip
+    """The campaign window from the signed archive inventory of the CAMPAIGN WITNESS W_S, selected by
+    MEMBERSHIP (A-13 clarification 5, addendum 2 (c)); run-id order is never a gate.
+
+    W_S is the unique ``witness``-argv record at S (``s_sha``; without it every witness not at ``t_sha``)
+    that is inside W_T's inventory (W_T = the unique witness-argv record at T that is not inside the
+    inventory of an S witness; if W_T or its inventory is not available, the unique S witness): none ->
+    refusal ``no terminal witness run``; more than one -> refusal.  W_S is verified (signature and
+    identity against the pinned trust map) and so is every record of its inventory that is
+    materialized (the others are reported as missing by ``lv_accounting``).  A materialized C3 record
+    outside the inventories is not in the window: ``seal_witness`` refuses it when its signed sha is
+    R, S, T or U and reports it as outside the campaign otherwise.  The ``reh_run_id`` argument is kept
+    for the call signature only.  Returns ``{source, window, inventory, records: {run_id: (record,
+    raw_bytes)}, id_order_note}``; the window is EVERY run id of the W_S inventory (also those
+    before the rehearsal: a consumed attempt can hide there) plus W_S itself."""
     hrr = D._host_modules()[1]
     trust = D.pinned_trust()
     kinds = _c3_argv_kinds()
     raws: dict[str, tuple[dict[str, Any], bytes]] = {}
     for f in sorted(host_records.glob("*.json")):
-        if hrr.ARCHIVED_RUN_PATTERN.fullmatch(f.stem) and f.stem >= reh_run_id:
+        if hrr.ARCHIVED_RUN_PATTERN.fullmatch(f.stem):
             raw = f.read_bytes()
             raws[f.stem] = (json.loads(raw.decode("utf-8")), raw)
-    seal_w = {r for r, (rec, _) in raws.items()  # the seal witness at T is verified by ``seal_witness``
-              if t_sha is not None and rec.get("sha") == t_sha
-              and kinds.get(tuple(rec.get("argv") or ()), ("",))[0] == "witness"}  # fmt: skip
-    wit = sorted(r for r, (rec, _) in raws.items() if r not in seal_w
-                 and kinds.get(tuple(rec.get("argv") or ()), ("",))[0] == "witness")  # fmt: skip
-    _need(bool(wit), NO_WITNESS_MSG)
-    _need(len(wit) == 1, f"more than one terminal witness run: {', '.join(wit)}")
-    src = wit[0]
-    late = sorted(r for r, (rec, _) in raws.items()
-                  if r > src and r not in seal_w and tuple(rec.get("argv") or ()) in kinds)
-    _need(not late, "a C3 run was launched after the witness: " + ", ".join(late))
+    wits = {r: rec for r, (rec, _) in raws.items() if _is_witness_rec(rec, kinds)}
+    at_t = sorted(r for r, rec in wits.items() if t_sha is not None and rec.get("sha") == t_sha)
+    cand = sorted(r for r, rec in wits.items() if r not in at_t
+                  and (s_sha is None or rec.get("sha") == s_sha))  # fmt: skip
+    w_t: str | None = None
+    if len(at_t) >= 1 and cand:
+        invs = {c: _try_inventory(raws[c][0]) for c in cand}  # W_T is outside every S witness's inventory
+        outside = [b for b in at_t if not any(i is not None and b in i for i in invs.values())]
+        w_t = outside[0] if len(outside) == 1 else None
+    w_inv = _try_inventory(raws[w_t][0]) if w_t is not None else None
+    if w_inv is not None:  # W_S: the unique S witness inside W_T's inventory
+        cand = [c for c in cand if c in w_inv]
+    _need(bool(cand), NO_WITNESS_MSG)
+    _need(len(cand) == 1, f"more than one terminal witness run: {', '.join(cand)}")
+    src = cand[0]
     recs: dict[str, tuple[dict[str, Any], bytes]] = {}
 
     def load(stem: str, task: str | None) -> None:
@@ -2977,9 +3002,7 @@ def lv_inventory(host_records: Path, reh_run_id: str, t_sha: str | None = None) 
         _need(status == "verified", f"host-run record {stem} is not verified: {why}")
         recs[stem] = (rec, raw)
 
-    for r in sorted(raws):
-        if r <= src:
-            load(r, "V3-009")
+    load(src, "V3-009")
     try:
         inv = hrr.inventory_entries(recs[src][0])
     except Exception as exc:  # noqa: BLE001  (ArchiveInventoryError)
@@ -2988,9 +3011,10 @@ def lv_inventory(host_records: Path, reh_run_id: str, t_sha: str | None = None) 
         if r not in recs and (host_records / f"{r}.json").is_file():
             load(r, None)
     window: dict[str, str | None] = dict(inv)
-    for r in recs:
-        window.setdefault(r, None)
-    return {"source": src, "window": window, "inventory": inv, "records": recs}
+    window.setdefault(src, None)
+    note = (f"information only, never a gate: W_T {w_t} sorts "
+            + ("after" if w_t is not None and w_t > src else "before") + f" W_S {src}") if w_t else None
+    return {"source": src, "window": window, "inventory": inv, "records": recs, "id_order_note": note}
 
 
 def lv_accounting(binding: Mapping[str, Any], reh: Mapping[str, Any],
@@ -3012,13 +3036,17 @@ def lv_accounting(binding: Mapping[str, Any], reh: Mapping[str, Any],
     a non-C3 run after it (up to the witness) is refused.  Recorded: ``inventory_total_runs``, ``classified``, ``inventory_source_run_id``,
     ``window_run_ids`` (sorted) and ``extra_runs`` (window runs beyond the 35 bound ones: the witness).
 
-    Terminal witness: the inventory source is the one signed ``witness`` host run at S (exit 0).  Its
-    run id must be greater than every other C3 run id and its inventory must contain every
-    materialized C3 record; its duration counts toward the cap (it is an extra run) and the manifest
-    records ``terminal_witness``.  Runs launched after the witness are excluded by the greatest-id rule
-    and are a refusal (here and in ``seal_problem`` at U, which re-reads the materialized records) if
-    their record is materialized.  Runs never materialized that the witness inventory lists are
-    reported by ``materialize_host_run_records``; the host-runner archive stays authoritative, and
+    Terminal witness (membership, A-13 clarification 5, addendum 2): the inventory source is W_S, the
+    one signed ``witness`` host run at S (exit 0) inside W_T's inventory; every campaign run (28 + 6
+    + rehearsal) must be inside W_S's inventory, its duration counts toward the cap (it is an extra
+    run) and the manifest records ``terminal_witness``.  Run-id order is not used.  A C3 record that
+    W_S's inventory does not list is not in the window: ``seal_witness`` decides it (a materialized
+    record at R/S/T/U is a late-record refusal, one inside W_T's inventory is foreign).  P1: every
+    host run that ``seal --bind`` could accept and that was launched before W_T is listed in W_T's
+    inventory, materialized and classified.  P2: no host run launched after W_T can enter, replace or
+    alter the sealed evidence.  Runs never materialized that the witness inventory lists, or that
+    have no ``record.json`` (inventory digest ``None``), are reported by
+    ``materialize_host_run_records``; the host-runner archive stays authoritative, and
     ``inventory_source_run_id`` lets a reviewer re-list it.
 
     ``t_sha`` (the seal commit): the SEAL witness (the ``witness`` run at T, see ``seal_witness``)
@@ -3039,7 +3067,7 @@ def lv_accounting(binding: Mapping[str, Any], reh: Mapping[str, Any],
     runs[r["run_id"]] = r
     _need(len(runs) == 28 + N_PARHIST + 1, f"{len(runs)} LV runs, not {28 + N_PARHIST + 1}")
     hrdir = host_records if host_records is not None else D.host_records_dir()
-    inv = lv_inventory(hrdir, str(reh["run_id"]), t_sha)
+    inv = lv_inventory(hrdir, str(reh["run_id"]), t_sha, str(binding.get("code_sha")))
     if t_sha is not None:  # the seal witness (at T) is not part of the campaign window
         sw = {r for r, (rc, _) in inv["records"].items() if rc.get("sha") == t_sha
               and _c3_argv_kinds().get(tuple(rc.get("argv") or ()), ("",))[0] == "witness"}  # fmt: skip
@@ -3048,10 +3076,10 @@ def lv_accounting(binding: Mapping[str, Any], reh: Mapping[str, Any],
                "inventory": {r: v for r, v in inv["inventory"].items() if r not in sw}}  # fmt: skip
     window, recs = inv["window"], inv["records"]
     reh_id = str(reh["run_id"])
-    missing = sorted(set(window) - set(recs))
+    missing = sorted((set(window) - set(recs)) | {r for r, d in inv["inventory"].items() if d is None})
     _need(not missing, "materialize_host_run_records: " + ", ".join(missing))
-    _need(set(runs) <= set(window), "a bound run is absent from the archive inventory window: "
-          + ", ".join(sorted(set(runs) - set(window))))  # fmt: skip
+    _need(set(runs) <= set(inv["inventory"]), "a bound run is absent from the W_S archive inventory: "
+          + ", ".join(sorted(set(runs) - set(inv["inventory"]))))  # fmt: skip
     kinds = _c3_argv_kinds()
     wid = str(inv["source"])  # the terminal witness (archive finality)
     wits = sorted(r for r, (rc, _) in recs.items() if kinds.get(tuple(rc.get("argv") or ()), ("",))[0] == "witness")
@@ -3064,10 +3092,6 @@ def lv_accounting(binding: Mapping[str, Any], reh: Mapping[str, Any],
     _need(wrec.get("succeeded") is True and wrec.get("exit_code") == 0 and wrec.get("timed_out") is False,
           f"the terminal witness {wid} did not succeed (exit 0)")  # fmt: skip
     c3_recs = sorted(r for r, (rc, _) in recs.items() if tuple(rc.get("argv") or ()) in kinds)
-    later = [r for r in c3_recs if r > wid]
-    _need(not later, "a C3 run was launched after the witness: " + ", ".join(later))
-    _need(all(r < wid for r in c3_recs if r != wid),
-          "the witness is not the greatest C3 run id")  # fmt: skip
     unlisted = sorted(r for r in c3_recs if r != wid and r not in inv["inventory"])
     _need(not unlisted, "the witness inventory does not contain every materialized C3 record: "
           + ", ".join(unlisted))  # fmt: skip
@@ -3089,7 +3113,8 @@ def lv_accounting(binding: Mapping[str, Any], reh: Mapping[str, Any],
     for rid in sorted(window):
         rec, raw = recs[rid]
         dig = inv["inventory"].get(rid)
-        _need(dig is None or dig == _sha(raw), f"host-run record {rid}: sha256 differs from the inventory digest")
+        _need(dig == _sha(raw) or (dig is None and rid == wid),
+              f"host-run record {rid}: sha256 differs from the inventory digest")  # fmt: skip
         kind = kinds.get(tuple(rec.get("argv") or ()))
         if kind is None:
             _need(rid < reh_id, f"foreign host run in the campaign window: {rid} argv {rec.get('argv')!r}")
@@ -3132,26 +3157,48 @@ def _witness_inventory(rec: Mapping[str, Any]) -> dict[str, str | None]:
         raise _Problem(f"the seal witness has no usable archive inventory: {exc}") from exc
 
 
+def _late_scan(recs: Mapping[str, tuple[Mapping[str, Any], bytes]], kinds: Mapping[Any, Any],
+               known: set[str], scope: set[str]) -> tuple[list[str], list[dict[str, Any]]]:  # fmt: skip
+    """Materialized C3-argv records of task V3-009 outside ``known`` (W_T and its inventory): those
+    signed at a sha of ``scope`` {R, S, T, U} are refused (first list); any other sha is reported as
+    outside the campaign (second list: run id and sha)."""
+    refused, outside = [], []
+    for r in sorted(recs):
+        rc = recs[r][0]
+        if r in known or not _is_c3_rec(rc, kinds):
+            continue
+        if rc.get("sha") in scope:
+            refused.append(r)
+        else:
+            outside.append({"run_id": r, "sha": rc.get("sha")})
+    return refused, outside
+
+
 def seal_witness(binding: Mapping[str, Any], reh: Mapping[str, Any], host_records: Path | None,
-                 t_sha: str) -> dict[str, Any]:  # fmt: skip
-    """The second terminal witness W_T (archive finality, Codex REVIEW-350fdeca finding 1).  The
-    campaign witness W_S (at S) cannot see an attempt launched after it whose record is never
-    materialized.  The host runner can only launch the worktree's clean HEAD, so once the seal commit
-    T exists no further run at S can be launched without rewinding HEAD (which a later inventory
-    would expose): W_T is the ``witness`` run at HEAD == T and its signed archive inventory lists
-    every run launched before it.  Required (exactly one, materialized, verified): sha == T, run id
-    greater than W_S and than every other C3 run id (a materialized C3 record with a greater id is
-    refused), succeeded with exit 0; its inventory lists every known campaign run (28 unit, six
-    PAR-HIST, the rehearsal and W_S) and NO other C3 argv run (an id after W_S: "a C3 attempt was
-    launched after the campaign witness: dated amendment required"); every inventory id has a
-    materialized record whose sha256 equals the inventory digest (else ``materialize_host_run_records``).
-    Returns the manifest block ``{run_id, record_sha256, archive_digest, total_runs, sha,
-    duration_seconds}``; the duration of W_T is recorded and is NOT part of ``lv_accounting``."""
+                 t_sha: str, u_sha: str | None = None,
+                 outside: list[dict[str, Any]] | None = None) -> dict[str, Any]:  # fmt: skip
+    """The second terminal witness W_T (archive finality, Codex REVIEW-350fdeca finding 1 and
+    REVIEW-3cce2426; A-13 clarification 5 and addendum 2).  W_T is the unique ``witness``-argv record
+    at T that is NOT inside W_S's inventory; W_T's signed inventory lists every run launched before it
+    (membership, not run-id order, is the "launched before" relation).  P1: every host run that
+    ``seal --bind`` could accept and that was launched before W_T is in W_T's inventory, materialized
+    and classified; P2: no run launched after W_T can enter, replace or alter the sealed evidence.
+    Required (exactly one, materialized, verified): sha == T, succeeded with exit 0; its inventory
+    lists every known campaign run (28 unit, six PAR-HIST, the rehearsal and W_S) and no other C3
+    argv run (one not in W_S's inventory: "a C3 attempt was launched after the campaign witness:
+    dated amendment required"; any other: foreign); every inventory id has a materialized record
+    (an incomplete entry or a missing record: ``materialize_host_run_records``) whose sha256 equals
+    the inventory digest.  A materialized C3-argv record of V3-009 outside W_T's inventory is a refusal
+    ("late C3 record at a campaign sha: dated amendment required") when its signed sha is R, S, T or
+    ``u_sha`` (U, at verify); at any other sha it is not a refusal and is appended to ``outside``
+    (``outside_campaign``).  Returns the manifest block ``{run_id, record_sha256, archive_digest,
+    total_runs, sha, duration_seconds, id_order_note}`` (the id-order note is information only);
+    the duration of W_T is recorded and is NOT part of ``lv_accounting``."""
     hrdir = host_records if host_records is not None else D.host_records_dir()
-    inv = lv_inventory(hrdir, str(reh["run_id"]), t_sha)
+    inv = lv_inventory(hrdir, str(reh["run_id"]), t_sha, str(binding["code_sha"]))
     wid = str(inv["source"])
     recs: dict[str, tuple[dict[str, Any], bytes]] = dict(inv["records"])
-    for f in sorted(hrdir.glob("*.json")):  # records after W_S are not part of the campaign window
+    for f in sorted(hrdir.glob("*.json")):  # every materialized record, also outside W_S's window
         if f.name.endswith(".inputs.json") or f.stem in recs:
             continue
         try:
@@ -3162,12 +3209,8 @@ def seal_witness(binding: Mapping[str, Any], reh: Mapping[str, Any], host_record
         if isinstance(doc, dict):
             recs[f.stem] = (doc, raw)
     kinds = _c3_argv_kinds()
-
-    def is_c3(rec: Mapping[str, Any]) -> bool:
-        return tuple(rec.get("argv") or ()) in kinds
-
-    wt = sorted(r for r, (rc, _) in recs.items()
-                if is_c3(rc) and kinds[tuple(rc["argv"])][0] == "witness" and rc.get("sha") == t_sha)  # fmt: skip
+    wt = sorted(r for r, (rc, _) in recs.items() if _is_witness_rec(rc, kinds)
+                and rc.get("sha") == t_sha and r not in inv["inventory"])  # fmt: skip
     _need(bool(wt), NO_SEAL_WITNESS_MSG)
     _need(len(wt) == 1, f"more than one seal witness run at T: {', '.join(wt)}")
     tid = wt[0]
@@ -3177,34 +3220,33 @@ def seal_witness(binding: Mapping[str, Any], reh: Mapping[str, Any], host_record
     _need(trec.get("sha") == t_sha, f"the seal witness {tid} ran at {trec.get('sha')}, not at T {t_sha}")
     _need(trec.get("succeeded") is True and trec.get("exit_code") == 0 and trec.get("timed_out") is False,
           f"the seal witness {tid} did not succeed (exit 0)")  # fmt: skip
-    c3_ids = sorted(r for r, (rc, _) in recs.items() if is_c3(rc))
-    later = [r for r in c3_ids if r > tid]
-    _need(not later, "a C3 run was launched after the seal witness: " + ", ".join(later))
-    _need(tid > wid and all(tid > r for r in c3_ids if r != tid),
-          f"the seal witness {tid} is not the greatest C3 run id (the campaign witness is {wid})")  # fmt: skip
     winv = _witness_inventory(trec)
-    absent = sorted(r for r in winv if r not in recs)
-    _need(not absent, "materialize_host_run_records: " + ", ".join(absent))
+    unusable = sorted({r for r, d in winv.items() if d is None} | {r for r in winv if r not in recs})
+    _need(not unusable, "materialize_host_run_records: " + ", ".join(unusable))
     known = {*_binding_run_ids(binding), str(reh["run_id"]), wid}
-    foreign = sorted(r for r in winv if is_c3(recs[r][0]) and r not in known)
-    _need(not [r for r in foreign if r > wid],
-          "a C3 attempt was launched after the campaign witness: dated amendment required ("
-          + ", ".join(r for r in foreign if r > wid) + ")")  # fmt: skip
+    foreign = sorted(r for r in winv if _is_c3_rec(recs[r][0], kinds) and r not in known)
+    after_s = [r for r in foreign if r not in inv["inventory"]]
+    _need(not after_s, "a C3 attempt was launched after the campaign witness: dated amendment required ("
+          + ", ".join(after_s) + ")")  # fmt: skip
     _need(not foreign, "the seal witness inventory lists a C3 run outside the campaign: " + ", ".join(foreign))
     lacking = sorted(known - set(winv))
     _need(not lacking, "the seal witness inventory lacks known campaign runs: " + ", ".join(lacking))
-    unlisted = sorted(r for r in c3_ids if r != tid and r not in winv)
-    _need(not unlisted, "the seal witness inventory does not contain every materialized C3 record: "
-          + ", ".join(unlisted))  # fmt: skip
+    scope = {str(reh.get("code_sha")), str(binding["code_sha"]), t_sha} | ({u_sha} if u_sha else set())
+    late, out = _late_scan(recs, kinds, {tid, *winv}, scope)
+    _need(not late, "late C3 record at a campaign sha: dated amendment required (" + ", ".join(late) + ")")
+    if outside is not None:
+        outside.extend(out)
     for r, dig in sorted(winv.items()):
-        _need(dig is None or dig == _sha(recs[r][1]),
+        _need(dig == _sha(recs[r][1]),
               f"host-run record {r}: sha256 differs from the seal witness inventory digest")  # fmt: skip
     try:
         w_dig, w_total = trec["archive_inventory"]["digest"], trec["archive_inventory"]["total_runs"]
     except (KeyError, TypeError):  # stubbed inventories carry no signed block
         w_dig, w_total = None, len(winv)
     return {"run_id": tid, "record_sha256": _sha(traw), "archive_digest": w_dig, "total_runs": w_total,
-            "sha": t_sha, "duration_seconds": _lv_run(tid, "seal-witness", trec.get("duration_seconds"))["duration_seconds"]}  # fmt: skip
+            "sha": t_sha, "duration_seconds": _lv_run(tid, "seal-witness", trec.get("duration_seconds"))["duration_seconds"],
+            "id_order_note": f"information only, never a gate: W_T {tid} sorts "
+                             + ("after" if tid > wid else "before") + f" W_S {wid}"}  # fmt: skip
 
 
 def _lv_block(runs: list[dict[str, Any]], extras: Sequence[Mapping[str, Any]] = (),
@@ -3587,7 +3629,7 @@ def build_manifest(t_sha: str, s_sha: str, c3dir_rel: str = C3_REL, *, rebuilt: 
         "rehearsal_run_id": reh["run_id"], "rehearsal_host_record_sha256": reh["host_record_sha256"],
         "units": units, "par_hist": par, "summaries_rebuilt": True,
         "ci_forced_path": dict(ci), "parhist_forced_path": dict(parhist),
-        "forced_path_validation": dict(validation),
+        "forced_path_validation": dict(validation), "finality_disclosure": FINALITY_DISCLOSURE,
         "b1r_attempt2_records": b1r, "topas": topas, "labels": list(LABELS),
         "k1_status": K1_STATUS, "domain_disclosure": DOMAIN_DISCLOSURE,
         "seen_adjacent": {"label": SEEN_ADJACENT, "cases": {"O 350 MeV/u": ["TD-FULL-N", "DIST", "LAT-FRAG"],
@@ -3659,7 +3701,7 @@ def _seal_check(m: Mapping[str, Any], head: str, generated: Path | None,
     hrdir = host_records if host_records is not None else D.host_records_dir()
     want_lv = lv_accounting(binding, reh, json.loads(blob(REHEARSAL_HOST_RECORD_NAME)), hrdir, t_sha)
     _need("seal_witness" in m, "the manifest carries no seal_witness (the witness run at T is required)")
-    _need(m["seal_witness"] == seal_witness(binding, reh, hrdir, t_sha),
+    _need(m["seal_witness"] == seal_witness(binding, reh, hrdir, t_sha, head_rev),
           "the manifest's seal_witness differs from the recomputed witness run at T")  # fmt: skip
     _need(isinstance(lv, dict) and lv.get("within_cap") is True and lv.get("cap_seconds") == LV_CAP_S
           and lv.get("total_seconds") == want_lv["total_seconds"]
@@ -3737,7 +3779,8 @@ def _seal_check(m: Mapping[str, Any], head: str, generated: Path | None,
     _topas_problem(head_rev)
     _need(m["labels"] == LABELS and m["k1_status"] == K1_STATUS
           and m["domain_disclosure"] == DOMAIN_DISCLOSURE and m["item10_reading"] == ITEM10_READING
-          and m["allowed_diff_rule"] == ALLOWED_DIFF_RULE, "labels / disclosures differ")  # fmt: skip
+          and m["allowed_diff_rule"] == ALLOWED_DIFF_RULE
+          and m.get("finality_disclosure") == FINALITY_DISCLOSURE, "labels / disclosures differ")  # fmt: skip
     # the bound exact-SHA forced-path evidence (clarification 3 (e), 4 (g)): copied files re-validated
     _need("ci_forced_path_run_id" not in m and m.get("summaries_rebuilt") is True,
           "the manifest is not the schema with rebuilt summaries and bound CI evidence")  # fmt: skip
@@ -3840,6 +3883,25 @@ def seal_problem(manifest: Mapping[str, Any], head: str, *, generated: Path | No
     return v["problem"]  # type: ignore[no-any-return]
 
 
+def outside_campaign(t_sha: str, head: str, host_records: Path | None) -> list[dict[str, Any]]:
+    """C3-argv records of V3-009 outside W_T's inventory at a sha outside {R, S, T, U} (run id and
+    sha): reported by ``seal`` / ``seal --verify``, NOT a refusal and NOT part of the manifest (so the
+    manifest cannot depend on records launched after W_T; addendum 2 (d))."""
+    binding = json.loads(_show(t_sha, f"{C3_REL}/{BINDING_NAME}"))
+    reh = json.loads(_show(t_sha, f"{C3_REL}/{REHEARSAL_NAME}"))
+    out: list[dict[str, Any]] = []
+    seal_witness(binding, reh, host_records, t_sha, head if head != t_sha else None, out)
+    return out
+
+
+def _print_outside(t_sha: str, head: str, hrs: Path | None) -> None:
+    try:
+        out = outside_campaign(t_sha, head, hrs)
+    except (_Problem, KeyError, TypeError, ValueError):
+        return  # the seal check has already refused or reported
+    print("outside_campaign:", json.dumps(out, sort_keys=True))
+
+
 def cmd_seal(generated: Path | None = None, host_records: Path | None = None,
              ci_json: Path | None = None, parhist_log: Path | None = None,
              val_json: Path | None = None) -> int:  # fmt: skip
@@ -3881,6 +3943,7 @@ def cmd_seal(generated: Path | None = None, host_records: Path | None = None,
         with p.open("xb") as fh:
             fh.write(data)
     _write_once(out, _dump(manifest))
+    _print_outside(t_sha, t_sha, hrs)
     print(f"seal: wrote {SEAL_MANIFEST_NAME} and {len(files)} forced-path evidence files "
           f"(S {s_sha[:12]}, T {t_sha[:12]}); commit it as U")  # fmt: skip
     return 0
@@ -3897,6 +3960,7 @@ def cmd_seal_verify(generated: Path | None = None, host_records: Path | None = N
     if why is not None:
         raise refuse(why)
     print("OK")
+    _print_outside(str(manifest["bind_sha"]), head, host_records)
     return 0
 
 
