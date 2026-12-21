@@ -13,6 +13,10 @@ ROOT = Path(__file__).resolve().parents[2]
 RESULTS = ROOT / "validation/results/nuclear/v3-009"
 MAX_BYTES = 2_000_000
 MAX_ARRAY = 10_000
+# A-14 clarification 4: the EXFOR O2170 transcription set (E1.json and its two blind reader copies
+# under b2-a14/data/) is a verbatim data record, not a summary; its per-file cap is 4 MB.
+DATA_DIR = "b2-a14/data/"
+DATA_MAX_BYTES = 4_000_000
 
 
 def _tracked() -> list[str]:
@@ -44,5 +48,6 @@ def test_v3_009_json_summaries_are_aggregates() -> None:
     assert files
     for f in files:
         rel = f.relative_to(RESULTS).as_posix()
-        assert f.stat().st_size <= MAX_BYTES, rel
+        cap = DATA_MAX_BYTES if rel.startswith(DATA_DIR) else MAX_BYTES
+        assert f.stat().st_size <= cap, rel
         assert _longest(json.loads(f.read_text())) <= MAX_ARRAY, rel

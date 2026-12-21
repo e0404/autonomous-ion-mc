@@ -1869,6 +1869,10 @@ The A-14 section (C1-C12, thresholds, outcome rules) is unchanged and stays byte
 
 (k) Attribution ((2)). The committed `E1.json` top-level `attribution` and `citation` strings are the parser brief's text; by this clarification they are replaced, in a records-only change, by the exact (2) attribution text (licence URL and modification statement included; the `citation` keeps the publication and renormalisation references); `tables`, `second_read` and the identity verdict are unaffected, and `e1-check` requires the (2) text.
 
+### A-14 clarification 4 (2026-12-21; prospective, before the step (5) (iii) execution run; REG-4 size cap for the E1 transcription set; CI run 50869981669 at e023dad4)
+
+The REG-4 regression test `tests/ionmc/test_v3_009_reg4.py` caps every V3-009 result JSON at 2 MB because result summaries hold aggregates only. The E1 transcription set of A-14 (8) (a) (`b2-a14/data/E1.json`, 3 741 829 B, and the two blind reader copies under `b2-a14/data/second-read/e1/`) is a verbatim record of the 24 public EXFOR O2170 tables (10 054 rows), not a summary, and its sha256 values are consumed by `e1-check`, so it is not re-serialised. The test treats `b2-a14/data/` as the transcription directory with a per-file cap of 4 MB; the aggregate cap, the 10 000-element array cap and the bundle/partial prohibition are unchanged for every other path. No content, model, data, threshold or outcome changes; the A-14 section bytes are unchanged. Not a clinical claim.
+
 ## E. Independent review items
 
 1. Codex review of every step's exact commit (approval is not scientific validation).
