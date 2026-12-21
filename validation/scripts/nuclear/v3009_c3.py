@@ -1469,6 +1469,12 @@ def _verify_run_record(*args: Any, **kw: Any) -> tuple[str, str]:
     return str(status), str(why)
 
 
+REH_STAGE_REL = ".ionmc-cache/v3009-c3-rehearsal-stage"
+"""Write-once copy of the 112 published rehearsal artifacts (and nothing else), laid out as
+``<RUN>/v3009/c3-rehearsal/<name>``.  The controlled host runner snapshots the ignored
+``.ionmc-cache`` tree as inputs while ``validation/generated`` is fresh and empty, so ``run --unit``
+recomputes the rehearsal record from this stage."""
+
 REHEARSAL_POST_FIELDS: frozenset[str] = frozenset()
 """Keys the COMMITTED rehearsal record may add after ``compute_rehearsal_record``.  The set is empty on
 purpose: ``rehearse --bind`` writes ``_dump_rehearsal(compute_rehearsal_record(...))`` verbatim (no
@@ -1477,25 +1483,27 @@ file.  Hence ``run --unit`` and ``seal --bind`` both require full equality; any 
 after computation must be listed here with its justification."""
 
 
-def _rehearsal_recompute_problem(doc: Mapping[str, Any], generated: Path | None,
+def _rehearsal_recompute_problem(doc: Mapping[str, Any], stage: Path | None,
                                  host_records: Path | None) -> str | None:  # fmt: skip
-    """Recompute the rehearsal record from the signed artifacts exactly as ``seal --bind`` does
-    (same default directories) and return the first differing key path, else ``None``."""
-    generated = generated if generated is not None else D.generated_dir()
-    host_records = host_records if host_records is not None else D.host_records_dir()
-    want = json.loads(_dump_rehearsal(compute_rehearsal_record(generated, host_records)))
+    """Recompute the rehearsal record from the STAGED signed artifacts (``REH_STAGE_REL``, the
+    ``.ionmc-cache`` copy the controlled host job sees; ``validation/generated`` is empty there) and
+    return the first differing key path, else ``None``."""
+    stage = stage if stage is not None else ROOT / REH_STAGE_REL
+    host_records = host_records if host_records is not None else ROOT / ".ionmc-cache" / "host-run-records"
+    want = json.loads(_dump_rehearsal(compute_rehearsal_record(stage, host_records, manifest_from_stage=True)))
     have = {k: v for k, v in doc.items() if k not in REHEARSAL_POST_FIELDS}
     return _first_diff(want, have)
 
 
 def require_rehearsal_pass(ctx: Mapping[str, Any],
                            blob: Callable[[str], bytes | None] | None = None,
-                           generated: Path | None = None,
+                           stage: Path | None = None,
                            host_records: Path | None = None) -> tuple[dict[str, Any], str]:  # fmt: skip
     """Read the rehearsal record and the signed host-record copy as HEAD blobs, validate them
     completely (``rehearsal_validate_c3``: signed record, manifest, structure, CONS-5, projection),
-    RECOMPUTE the record from the signed artifacts (``compute_rehearsal_record(generated,
-    host_records)``, defaults as in ``seal --bind``) and require equality on every key except
+    RECOMPUTE the record from the staged signed artifacts (``compute_rehearsal_record(stage,
+    host_records, manifest_from_stage=True)``; the stage ``ROOT/REH_STAGE_REL`` is what the host job
+    sees, so the canonical argv needs no option) and require equality on every key except
     ``REHEARSAL_POST_FIELDS`` (a fabricated but self-consistent PASS differs), and check that the
     code between the rehearsed commit and HEAD is unchanged."""
     blob = blob or head_blob
@@ -1522,7 +1530,7 @@ def require_rehearsal_pass(ctx: Mapping[str, Any],
     why = rehearsal_validate_c3(doc, hraw, ledger, trust=D.pinned_trust())
     if why is not None:
         raise refuse(f"the rehearsal record is not valid: {why}")
-    diff = _rehearsal_recompute_problem(doc, generated, host_records)
+    diff = _rehearsal_recompute_problem(doc, stage, host_records)
     if diff is not None:
         raise refuse(f"the committed rehearsal record differs from its recomputation from the signed "
                      f"artifacts (first differing key path: {diff})")  # fmt: skip
@@ -1547,12 +1555,12 @@ def require_unit_unconsumed(u: Mapping[str, Any], ctx: Mapping[str, Any]) -> Non
         raise refuse(f"an evidence partial of {u['unit']} already exists or is bound (one-shot)")
 
 
-def cmd_run_unit(unit: str, generated: Path | None = None, host_records: Path | None = None) -> int:
+def cmd_run_unit(unit: str, stage: Path | None = None, host_records: Path | None = None) -> int:
     u = unit_by_name(unit)
     check_pairing(u)
     ctx = c3_host_gate("evidence")
     ctx.update(require_hold_info())
-    reh, reh_sha = require_rehearsal_pass(ctx, None, generated, host_records)
+    reh, reh_sha = require_rehearsal_pass(ctx, None, stage, host_records)
     require_unit_unconsumed(u, ctx)
     want = ((reh.get("units") or {}).get(u["unit"]) or {}).get("eff_digest")
     plans = [unit_plan(u, sh, "evidence") for sh in (0, 1)]
@@ -1805,10 +1813,72 @@ def _duration_of(host_rec: Mapping[str, Any]) -> float:
     return float(d)
 
 
-def compute_rehearsal_record(generated: Path, host_records: Path) -> dict[str, Any]:
+def _stage_files(stage_root: Path, rid: str) -> dict[str, str]:
+    """{published-manifest key: sha256} of the staged files of ``rid``; refuses a symlink, a missing or
+    an extra file (exactly the 112 planned rehearsal artifacts)."""
+    top = stage_root / rid
+    sub = GENERATED_SUBDIR["rehearsal"]
+    if top.is_symlink() or not top.is_dir():
+        raise refuse(f"no staged rehearsal artifacts of {rid} under {REH_STAGE_REL} "
+                     "(run `rehearse --bind` first)")  # fmt: skip
+    files: dict[str, str] = {}
+    for p in sorted(top.rglob("*")):
+        if p.is_symlink() or not (p.is_file() or p.is_dir()):
+            raise refuse(f"the rehearsal stage holds a link or special entry: {p}")
+        if p.is_file():
+            rel = p.relative_to(top).as_posix()
+            files[f"validation/generated/{rel}"] = _sha(p.read_bytes())
+    if set(files) != _rehearsal_keys():
+        extra, missing = sorted(set(files) - _rehearsal_keys()), sorted(_rehearsal_keys() - set(files))
+        raise refuse(f"the rehearsal stage of {rid} is not exactly the 112 planned artifacts "
+                     f"(extra {extra[:2]}, missing {missing[:2]}; dir v3009/{sub})")  # fmt: skip
+    return files
+
+
+def stage_verify(stage_root: Path, rid: str, host_record_bytes: bytes, trust: Mapping[str, Any],
+                 sha: str | None = None) -> dict[str, str]:  # fmt: skip
+    """List the staged files of ``rid``, recompute the host runner's published-manifest digest from
+    their bytes and require it to equal the ``output_manifest_sha256`` of the verified signed host
+    record (``sha`` = the commit the record is verified at, default its own ``sha_after``).  Returns
+    {artifact name: sha256}; refuses on a missing / extra / altered file."""
+    files = _stage_files(stage_root, rid)
+    digest = _manifest_digest(files)
+    rec = json.loads(host_record_bytes.decode("utf-8"))
+    status, why = _verify_run_record(rec, "V3-009", sha or rec.get("sha_after"), rid, trust,
+                                     expected_output_manifest_sha256=digest)  # fmt: skip
+    if status != "verified":
+        raise refuse(f"the staged artifacts of {rid} do not match the signed record: {why}")
+    if rec.get("output_manifest_sha256") != digest:
+        raise refuse(f"the staged manifest digest differs from the signed output_manifest_sha256 of {rid}")
+    return {k.rsplit("/", 1)[1]: v for k, v in files.items()}
+
+
+def _stage_host_run(rid: str, stage: Path, host_records: Path, sha: str,
+                    argv: list[str]) -> tuple[dict[str, str], str]:  # fmt: skip
+    """``D.verify_host_run`` on the stage: ``stage_verify`` plus the driver's argv / clean-success checks."""
+    f = host_records / f"{rid}.json"
+    if not f.is_file():
+        raise refuse(f"no host-run record for {rid}")
+    raw = f.read_bytes()
+    stage_verify(stage, rid, raw, D.pinned_trust(), sha)
+    rec = json.loads(raw.decode("utf-8"))
+    if rec.get("argv") != argv:
+        raise refuse(f"host run {rid} did not execute the planned command {argv}")
+    ok = (rec.get("sha_after") == sha and rec.get("succeeded") is True and rec.get("exit_code") == 0
+          and rec.get("timed_out") is False and rec.get("dirty_before") is False
+          and rec.get("dirty_after") is False and rec.get("committed_state_unchanged") is True)  # fmt: skip
+    if not ok:
+        raise refuse(f"host run {rid} did not succeed cleanly on {sha[:12]}")
+    return _stage_files(stage, rid), _sha(raw)
+
+
+def compute_rehearsal_record(generated: Path, host_records: Path, *,
+                             manifest_from_stage: bool = False) -> dict[str, Any]:  # fmt: skip
     """Bind the 112 rehearsal artifacts to ONE verified signed host run, combine per unit, evaluate
     CONS-5, project the LV time and return the rehearsal record (nothing is written).  Used by
-    ``rehearse --bind`` and recomputed by ``seal --bind``; refuses (exit 2) on any inconsistency."""
+    ``rehearse --bind`` and recomputed by ``seal --bind``; refuses (exit 2) on any inconsistency.
+    ``manifest_from_stage``: ``generated`` is the ``REH_STAGE_REL`` stage (``<RUN>/v3009/...``), the
+    published-manifest digest is recomputed from it by ``stage_verify`` (``run --unit``)."""
     plan_path, c3dir = ROOT / PLAN_REL, ROOT / C3_REL
     a13 = a13_rule_text_sha256(plan_path)
     if a13 != A13_HASH_EXPECTED:
@@ -1840,11 +1910,21 @@ def compute_rehearsal_record(generated: Path, host_records: Path) -> dict[str, A
     if not isinstance(r_sha, str) or not re.fullmatch(r"[0-9a-f]{40}", r_sha):
         raise refuse("the first rehearsal record carries no 40-hex code_sha")
     argv = expected_argv_c3({"cmd": "rehearse"})
-    rsha = _as_refusal(D.bind_artifacts, items, True, generated, host_records, r_sha, argv, sub)
+    if manifest_from_stage:
+        files0, fsha0 = _stage_host_run(rid, generated, host_records, r_sha, argv)
+        for path, _r in items:
+            if files0.get(_pkey(path.name)) != _sha(path.read_bytes()):
+                raise refuse(f"{path.name} differs from the staged manifest of {rid}")
+        rsha = {rid: fsha0}
+    else:
+        rsha = _as_refusal(D.bind_artifacts, items, True, generated, host_records, r_sha, argv, sub)
     if not _repo_code_ok(r_sha):
         raise refuse(f"HEAD is not the rehearsed commit {r_sha[:12]} or a records-only descendant "
                      "(src / validation/scripts / infrastructure / tests differ)")  # fmt: skip
-    files, fsha = _as_refusal(D.verify_host_run, rid, generated, host_records, r_sha, argv)
+    if manifest_from_stage:
+        files, fsha = _stage_host_run(rid, generated, host_records, r_sha, argv)
+    else:
+        files, fsha = _as_refusal(D.verify_host_run, rid, generated, host_records, r_sha, argv)
     hrec_path = host_records / f"{rid}.json"
     hbytes = hrec_path.read_bytes() if hrec_path.is_file() else b""
     if fsha != rsha[rid] or B.sha256_bytes(hbytes) != rsha[rid]:
@@ -1852,7 +1932,11 @@ def compute_rehearsal_record(generated: Path, host_records: Path) -> dict[str, A
     if set(files) != _rehearsal_keys():
         raise refuse("the signed run's published files are not exactly the 112 planned rehearsal "
                      "artifacts")  # fmt: skip
-    duration = _duration_of(json.loads(hbytes.decode("utf-8")))
+    hjson = json.loads(hbytes.decode("utf-8"))
+    duration = _duration_of(hjson)
+    stage_digest = _manifest_digest(files)
+    if hjson.get("output_manifest_sha256") != stage_digest:
+        raise refuse("the recomputed published-manifest digest differs from the signed output_manifest_sha256")
     loaded: dict[tuple[str, int], tuple[dict[str, Any], Any]] = {
         k: _as_refusal(D.load_partial, jp) for k, (jp, _) in where.items()}  # fmt: skip
     first = next(iter(loaded.values()))[0]
@@ -1914,7 +1998,7 @@ def compute_rehearsal_record(generated: Path, host_records: Path) -> dict[str, A
     rec = {"schema": SCHEMA_REHEARSAL, "verdict": verdict, "stop_units": stop, "code_sha": r_sha,
            "src_ionmc_tree": C3_SRC_TREE, "run_id": rid, "host_record_sha256": rsha[rid],
            "duration_seconds": duration, "published_manifest": dict(sorted(files.items())),
-           "output_manifest_sha256": _manifest_digest(files),
+           "output_manifest_sha256": stage_digest, "stage_manifest_sha256": stage_digest,
            "a13_rule_text_sha256": A13_HASH_EXPECTED, "ledger_sha256": C3_LEDGER_SHA256,
            "predicates_sha256": first["predicates_sha256"], "plan_sha256": first["plan_sha256"],
            "hold_marker_line_sha256": first["hold_marker_sha256"],
@@ -1948,6 +2032,33 @@ def _hold_fields_problem(outcome: Any, sha: Any, disp: Any = None, heading: Any 
     return f"hold_outcome {outcome!r} is not one of {HOLD_OUTCOMES}"
 
 
+def stage_rehearsal(generated: Path, rec: Mapping[str, Any], host_record_bytes: bytes,
+                    stage_root: Path | None = None) -> Path:  # fmt: skip
+    """Copy the 112 published rehearsal artifacts of the bound run into the write-once stage
+    ``ROOT/REH_STAGE_REL/<RUN>/v3009/c3-rehearsal/<name>`` (each copy checked against the published
+    manifest of the verified record; an existing different byte refuses, identical bytes are fine),
+    then re-verify the stage with ``stage_verify``."""
+    stage_root = stage_root if stage_root is not None else ROOT / REH_STAGE_REL
+    rid, sub = str(rec["run_id"]), GENERATED_SUBDIR["rehearsal"]
+    manifest: Mapping[str, str] = rec["published_manifest"]
+    for key in sorted(manifest):
+        name = key.rsplit("/", 1)[1]
+        src = generated / rid / "v3009" / sub / name
+        data = src.read_bytes()
+        if _sha(data) != manifest[key]:
+            raise refuse(f"{name} differs from the published manifest of {rid} (staging)")
+        dst = stage_root / rid / "v3009" / sub / name
+        if dst.exists():
+            if dst.read_bytes() != data:
+                raise refuse(f"the rehearsal stage already holds different bytes for {name} (write-once)")
+            continue
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        with dst.open("xb") as fh:
+            fh.write(data)
+    stage_verify(stage_root, rid, host_record_bytes, D.pinned_trust(), str(rec["code_sha"]))
+    return stage_root
+
+
 def cmd_rehearse_bind(generated: Path | None = None, host_records: Path | None = None) -> int:
     """Sandbox: bind the 112 rehearsal artifacts to ONE verified signed host run, combine per unit,
     evaluate CONS-5, project the LV time and write ONCE ``c3/rehearsal-c3.json`` and the verbatim
@@ -1966,6 +2077,7 @@ def cmd_rehearse_bind(generated: Path | None = None, host_records: Path | None =
     print(f"projection: {proj['total_h']:.2f} h (cap {PROJ_CAP_H:g} h, STOP {PROJ_STOP_H:g} h); verdict {verdict}")
     out.parent.mkdir(parents=True, exist_ok=True)
     hbytes = (host_records / f"{rec['run_id']}.json").read_bytes()
+    stage_rehearsal(generated, rec, hbytes)  # before any record: a refusal here writes nothing else
     with hout.open("xb") as fh:  # the verbatim signed record, written once
         fh.write(hbytes)
     with out.open("x", encoding="utf-8") as fh:  # written once, never overwritten
@@ -2460,7 +2572,7 @@ def cmd_seal_bind(generated: Path | None = None, host_records: Path | None = Non
         raise refuse(f"HEAD:src/ionmc {ident['src_ionmc_tree']} != frozen C3_SRC_TREE")
     hold = require_hold_info()
     hold_sha = hold["hold_marker_sha256"]
-    reh, reh_sha = require_rehearsal_pass(ident, None, generated, host_records)
+    reh, reh_sha = require_rehearsal_pass(ident, None, None, host_records)
     ph_path = c3dir / PARHIST_LEDGER_NAME
     if not ph_path.is_file():
         raise refuse(f"{PARHIST_LEDGER_NAME} is missing")
@@ -2536,6 +2648,10 @@ def cmd_seal_bind(generated: Path | None = None, host_records: Path | None = Non
         if _sha(hb) != host_sha[rid]:
             raise refuse(f"the host-record file of {rid} differs from the verified record")
         duration[rid] = _duration_of(json.loads(hb.decode("utf-8")))
+    try:
+        rehearsal_stage_block(reh, host_records, sorted(host_sha))
+    except _Problem as exc:
+        raise refuse(str(exc)) from exc
     # -- uniform provenance equal to the rehearsal record's (the plan: to the live plan at S)
     live = {"src_ionmc_tree": C3_SRC_TREE, "ledger_sha256": C3_LEDGER_SHA256,
             "a13_rule_text_sha256": A13_HASH_EXPECTED, "plan_sha256": plan_sha,
@@ -2738,29 +2854,77 @@ def _c3_argv_kinds() -> dict[tuple[str, ...], tuple[str, str]]:
     return out
 
 
+def _binding_run_ids(binding: Mapping[str, Any]) -> list[str]:
+    return sorted({str(e["run_id"]) for e in [*binding["entries"], *binding["parhist_entries"]]})
+
+
+def rehearsal_stage_block(reh: Mapping[str, Any], host_records: Path,
+                          run_ids: Sequence[str]) -> dict[str, Any]:  # fmt: skip
+    """Prove that every host job of ``run_ids`` (the 28 unit and six PAR-HIST runs) SAW the genuine
+    rehearsal artifacts: its materialized input manifest ``<RUN>.inputs.json`` (sandbox tool
+    ``materialize_host_input_manifest``) must hash to the signed record's ``input_manifest_sha256``
+    and list every staged file ``REH_STAGE_REL/<rehearsal run>/v3009/c3-rehearsal/<name>`` with the
+    sha256 of the rehearsal artifact (``reh["published_manifest"]``).  Returns the manifest block."""
+    rrid, sub = str(reh["run_id"]), GENERATED_SUBDIR["rehearsal"]
+    pub: Mapping[str, str] = reh["published_manifest"]
+    want = {f"{REH_STAGE_REL}/{rrid}/{k.split('/', 2)[2]}": v for k, v in pub.items()}
+    _need(len(want) == N_REHEARSAL_ARTIFACTS and all(
+        f"/v3009/{sub}/" in k for k in want), "the rehearsal record's published manifest is not the 112 artifacts")  # fmt: skip
+    for rid in run_ids:
+        hint = f"{rid}: run materialize_host_input_manifest"
+        f, g = host_records / f"{rid}.inputs.json", host_records / f"{rid}.json"
+        _need(f.is_file(), f"no materialized input manifest of host run {hint}")
+        _need(g.is_file(), f"no signed host-run record of {rid}")
+        raw = f.read_bytes()
+        signed = json.loads(g.read_bytes().decode("utf-8")).get("input_manifest_sha256")
+        _need(isinstance(signed, str) and _sha(raw) == signed,
+              f"the input manifest of {hint} does not hash to the signed input_manifest_sha256")  # fmt: skip
+        try:
+            doc = json.loads(raw.decode("utf-8"))
+            have = {e["path"]: e.get("sha256") for e in doc["entries"] if e.get("type") == "file"}
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise _Problem(f"the input manifest of {hint} is malformed: {exc}") from exc
+        bad = sorted(k for k, v in want.items() if have.get(k) != v)
+        _need(not bad, f"the input manifest of {hint} lacks / differs on {len(bad)} staged rehearsal "
+              f"artifact(s), first {bad[0] if bad else ''}")  # fmt: skip
+    return {"stage_rel": REH_STAGE_REL, "rehearsal_run_id": rrid,
+            "stage_manifest_sha256": reh.get("stage_manifest_sha256"),
+            "verified_in_inputs_of": sorted(run_ids)}
+
+
 def lv_inventory(host_records: Path, reh_run_id: str) -> dict[str, Any]:
     """The campaign window from the signed host-run archive inventory.  Takes every materialized
     record file in ``host_records`` with run id >= the rehearsal run id, verifies each (signature and
     identity against the pinned trust map), reads the ``archive_inventory`` of the LATEST one and
-    returns ``{source, window: {run_id: digest | None}, records: {run_id: (record, raw_bytes)}}``
-    where the window is every inventory run id >= the rehearsal run id plus every such file."""
+    returns ``{source, window, inventory, records: {run_id: (record, raw_bytes)}}``.  The window is
+    EVERY run id of that authoritative inventory (also those before the rehearsal run: a consumed
+    rehearsal or unit attempt can hide there) plus every file at or after the rehearsal run.  Every
+    inventory run whose record file is materialized is loaded and verified (the others are reported
+    as missing by ``lv_accounting``)."""
     hrr = D._host_modules()[1]
     trust = D.pinned_trust()
     recs: dict[str, tuple[dict[str, Any], bytes]] = {}
+
+    def load(stem: str, task: str | None) -> None:
+        raw = (host_records / f"{stem}.json").read_bytes()
+        rec = json.loads(raw.decode("utf-8"))
+        status, why = _verify_run_record(rec, task or rec.get("task_id"), rec.get("sha"), stem, trust)
+        _need(status == "verified", f"host-run record {stem} is not verified: {why}")
+        recs[stem] = (rec, raw)
+
     for f in sorted(host_records.glob("*.json")):
         if hrr.ARCHIVED_RUN_PATTERN.fullmatch(f.stem) and f.stem >= reh_run_id:
-            raw = f.read_bytes()
-            rec = json.loads(raw.decode("utf-8"))
-            status, why = _verify_run_record(rec, "V3-009", rec.get("sha"), f.stem, trust)
-            _need(status == "verified", f"host-run record {f.stem} is not verified: {why}")
-            recs[f.stem] = (rec, raw)
+            load(f.stem, "V3-009")
     _need(bool(recs), "no signed host-run record at or after the rehearsal run is materialized")
     src = max(recs)
     try:
         inv = hrr.inventory_entries(recs[src][0])
     except Exception as exc:  # noqa: BLE001  (ArchiveInventoryError)
         raise _Problem(f"the latest signed record {src} has no usable archive inventory: {exc}") from exc
-    window: dict[str, str | None] = {r: d for r, d in inv.items() if r >= reh_run_id}
+    for r in sorted(inv):
+        if r not in recs and (host_records / f"{r}.json").is_file():
+            load(r, None)
+    window: dict[str, str | None] = dict(inv)
     for r in recs:
         window.setdefault(r, None)
     return {"source": src, "window": window, "inventory": inv, "records": recs}
@@ -2777,7 +2941,11 @@ def lv_accounting(binding: Mapping[str, Any], reh: Mapping[str, Any],
     <ids>``) whose sha256 equals the inventory digest and whose argv is a C3 argv (else "foreign host
     run in the campaign window"); each unit / PAR-HIST job has exactly one attempt ("one-shot
     violated"), and a failed or timed-out attempt is a campaign STOP (A-13 item (15): no re-run).  The
-    durations of ALL window runs are summed.  Recorded: ``inventory_source_run_id``,
+    durations of ALL window runs are summed.  EVERY run id of the inventory is classified (rehearsal /
+    unit / par-hist / other): any rehearsal attempt other than the bound one, or any C3 unit /
+    PAR-HIST run anywhere in the inventory (also before the rehearsal run), counts; non-C3 runs
+    before the bound rehearsal are outside the cap and only counted (``pre_rehearsal_other_runs``);
+    a non-C3 run after it is refused.  Recorded: ``inventory_total_runs``, ``classified``, ``inventory_source_run_id``,
     ``window_run_ids`` (sorted) and ``extra_runs`` (window runs beyond the 35 bound ones).
 
     Limit: a run that was never materialized AND is absent from every later inventory cannot be seen
@@ -2799,6 +2967,7 @@ def lv_accounting(binding: Mapping[str, Any], reh: Mapping[str, Any],
     inv = lv_inventory(host_records if host_records is not None else D.host_records_dir(),
                        str(reh["run_id"]))  # fmt: skip
     window, recs = inv["window"], inv["records"]
+    reh_id = str(reh["run_id"])
     missing = sorted(set(window) - set(recs))
     _need(not missing, "materialize_host_run_records: " + ", ".join(missing))
     _need(set(runs) <= set(window), "a bound run is absent from the archive inventory window: "
@@ -2806,14 +2975,25 @@ def lv_accounting(binding: Mapping[str, Any], reh: Mapping[str, Any],
     kinds = _c3_argv_kinds()
     attempts: dict[str, list[str]] = {}
     extras: list[dict[str, Any]] = []
+    classified = {"rehearsal": 0, "unit": 0, "par-hist": 0, "other": 0}
+    pre_other: list[str] = []
+    c3_ids: list[str] = []
     for rid in sorted(window):
         rec, raw = recs[rid]
         dig = inv["inventory"].get(rid)
         _need(dig is None or dig == _sha(raw), f"host-run record {rid}: sha256 differs from the inventory digest")
         kind = kinds.get(tuple(rec.get("argv") or ()))
-        _need(kind is not None, f"foreign host run in the campaign window: {rid} argv {rec.get('argv')!r}")
-        assert kind is not None
-        attempts.setdefault(kind[1], []).append(rid)
+        if kind is None:
+            _need(rid < reh_id, f"foreign host run in the campaign window: {rid} argv {rec.get('argv')!r}")
+            classified["other"] += 1
+            pre_other.append(rid)  # before the bound rehearsal: not a C3 job, outside the cap
+            continue
+        classified[{"rehearse": "rehearsal"}.get(kind[0], kind[0])] += 1
+        _need(kind[0] != "rehearse" or rid == reh_id,
+              f"a rehearsal attempt other than the bound run exists ({rid}): the plan requires a "
+              "prospective amendment (seeds consumed)")  # fmt: skip
+        c3_ids.append(rid)
+        attempts.setdefault(kind[1], []).append(rid)  # EVERY C3 run counts, wherever it sits
         if rid not in runs:
             extras.append({"run_id": rid, "argv_kind": kind[0], "unit": kind[1],
                            "succeeded": rec.get("succeeded"), "exit_code": rec.get("exit_code"),
@@ -2821,21 +3001,24 @@ def lv_accounting(binding: Mapping[str, Any], reh: Mapping[str, Any],
                            "duration_seconds": _lv_run(rid, "extra", rec.get("duration_seconds"))["duration_seconds"]})  # fmt: skip
     for key, ids in sorted(attempts.items()):
         _need(len(ids) == 1, f"one-shot violated: {key} has {len(ids)} attempts ({', '.join(ids)})")
-    bad = [rid for rid in sorted(window) if not (recs[rid][0].get("succeeded") is True
+    bad = [rid for rid in c3_ids if not (recs[rid][0].get("succeeded") is True
            and recs[rid][0].get("exit_code") == 0 and recs[rid][0].get("timed_out") is False)]  # fmt: skip
     _need(not bad, "a failed unit attempt exists: campaign STOP per A-13 item (15) (" + ", ".join(bad) + ")")
     _need(len(attempts) == 28 + N_PARHIST + 1 and not extras,
           "the campaign window is not exactly the 28 unit, six PAR-HIST and one rehearsal run")  # fmt: skip
-    return _lv_block(list(runs.values()), extras, inv["source"], sorted(window))
+    return _lv_block(list(runs.values()), extras, inv["source"], sorted(window),
+                     inventory_total_runs=len(window), classified=classified,
+                     pre_rehearsal_other_runs=len(pre_other))  # fmt: skip
 
 
 def _lv_block(runs: list[dict[str, Any]], extras: Sequence[Mapping[str, Any]] = (),
-              source: str | None = None, window_ids: Sequence[str] = ()) -> dict[str, Any]:  # fmt: skip
+              source: str | None = None, window_ids: Sequence[str] = (),
+              **more: Any) -> dict[str, Any]:  # fmt: skip
     total = math.fsum([r["duration_seconds"] for r in runs] + [x["duration_seconds"] for x in extras])
     _need(total <= LV_CAP_S, f"the actual LV duration {total:.1f} s exceeds the {LV_CAP_S} s cap")
     return {"runs": runs, "total_seconds": total, "cap_seconds": LV_CAP_S, "within_cap": True,
             "inventory_source_run_id": source, "window_run_ids": list(window_ids),
-            "extra_runs": [dict(x) for x in extras]}
+            "extra_runs": [dict(x) for x in extras], **more}
 
 
 # --- seal: recomputation from the signed partials, bound forced-path CI evidence ----------------
@@ -2847,7 +3030,7 @@ CI_PR_NUMBER = 97
 VAL_NAME = "val-at-S.json"
 C3_FORCED_PATH_SUITE = "v3-009-c3-forced-path"
 CI_WORKFLOW_NAME = "CI"
-CI_REQUIRED_JOBS = frozenset({"pre-commit", "tests (0)", "tests (1)", "tests (2)", "tests"})  # .github/workflows/ci.yml
+CI_REQUIRED_JOBS = frozenset({"pre-commit", "tests (0)", "tests (1)", "tests (2)", "tests", "docs"})  # ci.yml
 VAL_SIGNER = "validation-manager"
 
 
@@ -3195,6 +3378,8 @@ def build_manifest(t_sha: str, s_sha: str, c3dir_rel: str = C3_REL, *, rebuilt: 
         "hold_marker_line": lines[0], "hold_marker_line_sha256": _sha(lines[0].encode("utf-8")),
         **{k: binding.get(k) for k in HOLD_KEYS},
         "lv_accounting": lv,
+        "rehearsal_stage": rehearsal_stage_block(
+            reh, host_records if host_records is not None else D.host_records_dir(), _binding_run_ids(binding)),
         "tables": {"baseline": {"table_id": DEFAULT_TABLE_ID, "npz_sha256": next(iter(npz["M_B"]))},
                    "candidate": {"table_id": CANDIDATE_TABLE_ID, "npz_sha256": next(iter(npz["M_K"]))}},
         "ledger_sha256": _sha(ledger_raw),
@@ -3280,8 +3465,13 @@ def _seal_check(m: Mapping[str, Any], head: str, generated: Path | None,
           and lv.get("total_seconds") == want_lv["total_seconds"]
           and sorted(lv.get("runs", []), key=lambda r: r["run_id"])
           == sorted(want_lv["runs"], key=lambda r: r["run_id"])
-          and all(lv.get(k) == want_lv[k] for k in ("inventory_source_run_id", "window_run_ids", "extra_runs")),
+          and all(lv.get(k) == want_lv[k] for k in ("inventory_source_run_id", "window_run_ids", "extra_runs",
+                                   "inventory_total_runs", "classified", "pre_rehearsal_other_runs")),
           "the manifest's lv_accounting differs from the recomputed actual LV duration")  # fmt: skip
+    # every evidence host job saw the genuine staged rehearsal artifacts
+    _need(m.get("rehearsal_stage") == rehearsal_stage_block(
+        reh, host_records if host_records is not None else D.host_records_dir(), _binding_run_ids(binding)),
+        "the manifest's rehearsal_stage differs from the recomputed input-manifest proof")  # fmt: skip
     # per unit
     _need(set(m["units"]) == {u["unit"] for u in c3_units()}, "the manifest units are not the 28")
     by_unit = {(e["unit"], e["shard"]): e for e in binding["entries"]}
@@ -3537,11 +3727,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         if a.verify:
             return cmd_seal_verify(a.generated, a.host_records)
         return cmd_seal(a.generated, a.host_records, a.ci_json, a.parhist_log, a.val_json)
-    unit_run = a.cmd == "run" and bool(a.unit) and not a.par_hist  # `run --unit` recomputes the rehearsal
-    if a.bind or a.verify or a.ci_json or a.parhist_log or a.val_json or (
-            (a.generated or a.host_records) and not unit_run):  # fmt: skip
-        raise refuse("--bind, --verify, --generated and --host-records belong to `rehearse --bind`, "
-                     "`run --unit` and `seal` only")  # fmt: skip
+    if a.bind or a.verify or a.ci_json or a.parhist_log or a.val_json or a.generated or a.host_records:
+        raise refuse("--bind, --verify, --generated and --host-records belong to `rehearse --bind` "
+                     "and `seal` only (the host argv is canonical)")  # fmt: skip
     if a.cmd in HOST_CMDS:  # host jobs: no output / table option (S7a fix 5)
         if a.out != ROOT / C3_REL:
             raise refuse("host subcommands accept no --out")
@@ -3555,7 +3743,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return cmd_run_parhist(a.case, a.arm)
         if not a.unit or a.case or a.arm:
             raise refuse("run needs --unit U, or --par-hist --case C --arm A")
-        return cmd_run_unit(a.unit, a.generated, a.host_records)
+        return cmd_run_unit(a.unit)
     if a.out.resolve() != canonical_c3_dir():
         raise refuse(f"--out must be the canonical {C3_REL} (a test-only option otherwise)")
     if a.unit or a.case or a.arm or (a.par_hist and a.cmd != "seeds"):

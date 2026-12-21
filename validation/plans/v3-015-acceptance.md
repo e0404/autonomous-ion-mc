@@ -147,6 +147,81 @@ Each step: commit → Codex review → exact-SHA validation record → push → 
 | FG-1f | P1 vs P2 | two χ² homogeneity tests at α = 0.005 each (projectile-like ΔZ ≤ Z_P − 1 distribution; multiplicity per Z of charged products with β ≥ 0.5 β_P); P2 values from VertexInfo; statistics only |
 | FG-1g | code commit | reader round-trip and event-class tests pass before any pilot data are read |
 
+
+### Clarification 1 (2026-12-21, before any bundle, seed or run)
+
+Prospective; written before any V3-015 code, bundle, seed draw or reference run. Answers Codex REVIEW-55c82c78 on
+e2ddd330: the FG-1b row above grades throughput on P1 (G-QMD-noEM) only, although rule E.4 and D48 §1.3 ("FG-1f
+fail") can select the G-QMD-EM route. The FG-1b row and rule E.4 stay as written; this clarification governs where
+they differ. No threshold, target, seed family, node or cap changes.
+
+(a) Selected route. The generator route that FG-1 selects is:
+    - G-QMD-noEM (P1) if P1 passes FG-1a and P1 vs P2 passes FG-1f;
+    - G-QMD-EM (P2) after either transition: (i) a P1 FG-1a refusal attributable to TOPAS/Geant4 (rule E.4), or
+      (ii) an FG-1f failure (D48 §1.3, "FG-1f fail").
+    G-INCL-noEM (P3) is never a route candidate in L0 (FG-1a-e only, rule E.5).
+
+(b) FG-1b is graded on the selected route, with unchanged thresholds: clean first-interaction events per hour from the
+    signed `seconds` of the route's 12C + O 400 MeV/u run (P1 for noEM, P2 for EM); ≥ 1e5/h PASS; 2e4-1e5/h
+    "feasible, costly"; < 2e4/h route FAIL. A route FAIL rejects the TOPAS route for bank building and triggers the
+    D48 §6 operator question.
+    - For P2, "clean" means the D48 §1.2 event classes evaluated from VertexInfo, with stopped recoils counted, not
+      required.
+    - A P2 run that reaches 1200 s is an FG-1b FAIL of the EM route (rule E.2).
+    - In transition (ii), the EM route can fail FG-1b although P1 passed. The noEM result does not rescue it.
+
+(c) Throughput on the selected route: no additional measurement run is needed for the gate. P2 runs in every
+    sequence: in the planned order P1, P2, …, and as the route run in transition (i). It has the same node, the same
+    3000-clean-event target and the same 1200 s timeout as P1, so its signed record is the selected-route throughput
+    measurement. P2 is never re-run for FG-1b (rule E.2).
+
+(d) Projection points on the EM route. P5 and P6 are G-QMD-noEM and measure no EM-route rate. In either transition
+    one rate-only run is added:
+    - P6-EM: 12C + O 800 MeV/u, G-QMD-EM, 1000 clean events, run index 8 (seed 30150000 + 10·(attempt − 1) + 8,
+      inside the reserved fallback indices 7..9 of section C), `timeout=1200`.
+    - In transition (i) the fallback run P4-EM (run index 7, rule E.4) is also an EM-route projection point.
+    Time is found inside the unchanged 1.5 h cap (rule E.1). At the 2e4/h boundary:
+    - transition (ii): P1-P5 5 × 540 s + P6 180 s + P6-EM 180 s = 3060 s (51 min);
+    - transition (i): P1 ≤ 1200 s (worst case, a refusal after start) + P2 540 s + P4-EM 540 s + P6-EM 180 s
+      = 2460 s (41 min).
+    Both leave ≥ 39 min for the DEFECT and P_int/2 re-runs of rules E.3 and FG-1d (each ≤ 540 s at the boundary). P6-EM
+    is not started if the cumulative signed `seconds` plus 180 s would exceed the cap (rule E.1). The EM-route
+    projection is then marked "single-node (400 MeV/u)", and no other run is shortened.
+
+(e) Build projections (D48 §4; the FG-1 outcome amendment) use only rates measured on the selected route:
+    - noEM route: P1, P5, P6;
+    - EM route: P2, P4-EM (if run), P6-EM (if run).
+    A rate from an unselected route never enters a projection, a scope decision or the L1/L2 budget.
+
+(f) FG-1b on an unselected route is diagnostic only. It is reported in `fg1.json` under `diagnostic`, not graded,
+    and never triggers or averts a route FAIL. This covers P2 when noEM is selected, and P1/P5/P6 when EM is
+    selected.
+    - If P1 is the route candidate and P2 reaches 1200 s or fails FG-1a, FG-1f is NOT EVALUABLE. The outcome is then
+      "feasibility not established": no route is selected, and any further FG-1 run needs a new dated prospective
+      amendment with its own budget.
+
+(g) Consistency for transition (ii): FG-1c, FG-1d and FG-1e of the selected EM route are graded on P2 (and P6-EM for
+    FG-1c), as rule E.4 already states for transition (i). The P1 values become diagnostic. For FG-1e, item (h)
+    governs.
+
+(h) FG-1e on the EM route (either transition). The gate is not weakened.
+    - Data source: FG-1e is evaluated from the creation-point data (VertexInfo: initial KE, position and momentum)
+      of every recorded product with ParentID = 1, not from the exit values of the phase space. Charge and
+      nucleon-number balance and the ΔE / |Δp| residuals use AME2020 masses, isomers as in rule B.5.
+    - Recording limit: the PhaseSpace scorer is a surface scorer. A product that stops inside the slab never crosses
+      the enclosure, so neither it nor its creation-point data is recorded (D48 §1.2). On the EM route, a Σ A or Σ Z
+      deficit therefore cannot be told apart from a detection loss.
+    - Gate: applied as written (exact Σ A and Σ Z in ≥ 99.9 % of clean events), over the recorded ParentID = 1
+      products only. No missing product is inferred, and no event is completed by a remainder.
+    - Not evaluable: if the gate is not met on P2, or if the creation-point columns are absent or incomplete in P2's
+      output, FG-1e is NOT EVALUABLE on the EM route. The outcome is "feasibility not established", handled as in
+      (f): no route is selected, and any further FG-1 run needs a new dated prospective amendment with its own
+      budget. It is never graded as a Geant4-model FAIL, and never passed by inference.
+    - Cross-check: if P1 executed, FG-1e is additionally reported from P1 (no-EM) as a cross-check. It is not a
+      substitute: the P1 result neither passes nor fails the EM route.
+
+Not a clinical claim.
+
 ## F. Gates for the FG-1 outcome amendment
 
 - Every FG-1 record is signed, and its bundle matches the frozen manifest (`--check`).
@@ -162,3 +237,4 @@ None in L0. Phase L3 lists its evaluation-role sets by acquisition id: only sets
 ## Status
 
 - 2026-12-21 (frozen at the V3-009 docs commit with D48, Proposed / OPEN): no code, bundle, seed or run exists. Not a clinical claim.
+- 2026-12-21 (Clarification 1, section E; prospective, before any bundle, seed or run; answers Codex REVIEW-55c82c78 on e2ddd330): FG-1b is graded on the selected generator route (P1 G-QMD-noEM, or P2 G-QMD-EM after a noEM refusal or an FG-1f failure) with unchanged thresholds; one rate-only run P6-EM (run index 8) inside the unchanged 1.5 h cap in either transition; build projections use only selected-route rates; FG-1b of an unselected route is diagnostic only; on the EM route FG-1e is evaluated from the creation-point data of recorded ParentID = 1 products, without inference, and is NOT EVALUABLE ("feasibility not established") if the gate cannot be met or the data are incomplete, with a P1 cross-check that is not a substitute. No threshold, target, node, seed family or cap change. Not a clinical claim.

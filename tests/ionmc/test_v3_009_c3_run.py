@@ -610,14 +610,16 @@ def test_run_unit_refusals_and_success_path(
         C, "rehearsal_validate_c3", lambda *a, **k: None
     )  # tested apart (seal file)
     # W21 F2: the signed-artifact recomputation (genuine = the committed record; tested apart)
-    monkeypatch.setattr(C, "compute_rehearsal_record", lambda g, h: json.loads(rpath.read_text()))
+    monkeypatch.setattr(
+        C, "compute_rehearsal_record", lambda g, h, **k: json.loads(rpath.read_text())
+    )
     refuses()  # verdict STOP
     rpath.write_text(json.dumps({**reh, "verdict": "PASS", "src_ionmc_tree": "0" * 40}))
     refuses()  # rehearsed tree differs
     rpath.write_text(json.dumps({**reh, "verdict": "PASS"}))
     with monkeypatch.context() as mp:  # a self-consistent forgery differs from the recomputation
         mp.setattr(
-            C, "compute_rehearsal_record", lambda g, h: {**reh, "verdict": "PASS", "units": {}}
+            C, "compute_rehearsal_record", lambda g, h, **k: {**reh, "verdict": "PASS", "units": {}}
         )
         refuses()
     with monkeypatch.context() as mp:
@@ -676,7 +678,7 @@ def test_run_unit_reads_the_head_blob_not_the_working_tree(
         return None if rec == committed else "differs from the committed blob"
 
     monkeypatch.setattr(C, "rehearsal_validate_c3", validate)
-    monkeypatch.setattr(C, "compute_rehearsal_record", lambda g, h: dict(committed))
+    monkeypatch.setattr(C, "compute_rehearsal_record", lambda g, h, **k: dict(committed))
     # a dirty working-tree edit (a forged STOP-free record) does not change the outcome
     (root / C.C3_REL / C.REHEARSAL_NAME).write_text(json.dumps({**committed, "forged": 1}))
     doc, sha = C.require_rehearsal_pass({"src_ionmc_tree": C.C3_SRC_TREE})

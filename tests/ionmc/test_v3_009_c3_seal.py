@@ -7,6 +7,7 @@ Not a clinical claim.
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import hashlib
 import importlib.util
@@ -833,6 +834,45 @@ MARKER = (f"- 2026-12-24 A-13 item (13) hold cleared ({IR_ID}): answered by the 
           f"change; response sha256 {IR_RESP_SHA}; disposition sha256 {DISP_SHA}.")  # fmt: skip
 REH_RUN_DURATION = 3600.0
 REH_HREC = json.dumps({"run_id": "RUN-reh", "duration_seconds": REH_RUN_DURATION})
+
+
+def _sha_hex(b: bytes) -> str:
+    return hashlib.sha256(b).hexdigest()
+
+
+REH_PUB = {
+    C._pkey(n): _sha_hex(n.encode()) for n in C._rehearsal_names()
+}  # the 112 published digests
+REH_STAGE_MANIFEST = C._manifest_digest(REH_PUB)
+
+
+def inputs_manifest(drop: str | None = None, wrong: str | None = None, extra: bool = True) -> bytes:
+    """A synthetic ``materialize_host_input_manifest`` output: the staged rehearsal artifacts as the
+    controlled host runner's ``capture_tree`` lists them (path, type, sha256, ...)."""
+    ents: list[dict[str, Any]] = [{"path": ".ionmc-cache", "type": "directory"}]
+    for k, v in sorted(REH_PUB.items()):
+        path = f"{C.REH_STAGE_REL}/RUN-reh/{k.split('/', 2)[2]}"
+        if path == drop:
+            continue
+        ents.append({"path": path, "type": "file", "sha256": "f" * 64 if path == wrong else v,
+                     "size": 1, "mode": 292, "object": v})  # fmt: skip
+    if extra:
+        ents.append({"path": ".ionmc-cache/other", "type": "file", "sha256": "a" * 64,
+                     "size": 1, "mode": 292, "object": "a" * 64})  # fmt: skip
+    return json.dumps({"schema_version": 1, "sha": "0" * 40, "entries": ents}).encode()
+
+
+def write_inputs(hr: Path, rid: str, raw: bytes | None = None, mismatch: bool = False) -> None:
+    """The signed record of ``rid`` (with ``input_manifest_sha256``) and its materialized manifest;
+    ``mismatch``: the signed digest is not the manifest's."""
+    raw = raw if raw is not None else inputs_manifest()
+    hp = hr / f"{rid}.json"
+    rec = json.loads(hp.read_text()) if hp.is_file() else {"run_id": rid, "duration_seconds": 60.0}
+    rec["input_manifest_sha256"] = _sha_hex(b"other" if mismatch else raw)
+    hp.write_text(json.dumps(rec))
+    (hr / f"{rid}.inputs.json").write_bytes(raw)
+
+
 B1_FILES = ("par-fn-attempt-2.json", "perf-grade-attempt-2.json")
 
 
@@ -894,7 +934,8 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
            "hold_marker_line_sha256": hold_sha, "hold_outcome": "answered",
            "hold_response_sha256": IR_RESP_SHA, "hold_disposition_sha256": DISP_SHA,
            "hold_amendment_heading": AMEND_HEADING,
-           "duration_seconds": REH_RUN_DURATION, "footer": C.FOOTER}  # fmt: skip
+           "duration_seconds": REH_RUN_DURATION, "footer": C.FOOTER,
+           "published_manifest": REH_PUB, "stage_manifest_sha256": REH_STAGE_MANIFEST}  # fmt: skip
     _put(root, f"{C.C3_REL}/{C.REHEARSAL_NAME}", json.dumps(reh, indent=1) + "\n")
     _put(root, f"{C.C3_REL}/{C.REHEARSAL_HOST_RECORD_NAME}", REH_HREC)
     # the rehearsal validator / recomputation are tested apart (the rehearse --bind tests and
@@ -921,6 +962,8 @@ def stub_inventory(host_records: Path, reh_run_id: str) -> dict[str, Any]:
     the window is every materialized record file; no signed archive inventory."""
     recs: dict[str, Any] = {}
     for f in sorted(host_records.glob("*.json")):
+        if f.name.endswith(".inputs.json"):
+            continue  # the materialized input manifests are not run records
         rec = json.loads(f.read_text())
         if "argv" not in rec:  # minimal fixture record: infer the planned argv from the run id
             st = f.stem
@@ -1138,6 +1181,8 @@ def install_stubs(rp: Any, argv_of: Any, bad_unit: str | None = None) -> None:
             hp.write_text(
                 json.dumps({"run_id": rid, "duration_seconds": DURATION_OF.get(rid, 60.0)})
             )
+            if rid != "RUN-reh":  # the rehearsal record is the committed copy, byte for byte
+                write_inputs(h, rid)
         return files, _sha(hp.read_bytes())
 
     mp.setattr(D, "verify_host_run", verify)
@@ -1329,7 +1374,9 @@ def test_seal_writes_the_manifest_once_and_seal_problem_accepts_it(
     assert "ci_forced_path_run_id" not in m and m["summaries_rebuilt"] is True
     ci, ph = m["ci_forced_path"], m["parhist_forced_path"]
     assert ci["head_sha"] == repo["S"] and ci["run_id"] == 5001 and ci["html_url"].endswith("5001")
-    assert set(ci["jobs"].values()) == {"success"} and len(ci["jobs"]) == 5
+    assert (
+        set(ci["jobs"].values()) == {"success"} and len(ci["jobs"]) == len(C.CI_REQUIRED_JOBS) == 6
+    )
     assert ci["file_sha256"] == _sha((root / C.C3_REL / C.CI_NAME).read_bytes())
     assert ph["commit"] == repo["S"] and ph["nodes"] == PH_NODES and ph["n_nodes"] == 6
     assert ph["logdir_name"] == repo["parhist_log"].name
@@ -2186,3 +2233,247 @@ def test_lv_window_refuses_omitted_duplicate_failed_and_foreign_runs(repo: Any) 
         inv["inventory"][victim] = "0" * 64
 
     run(bad_digest, "differs from the inventory digest")
+
+
+# --- W22 F-A: the rehearsal stage and the input-manifest proof ------------------------------------
+@contextlib.contextmanager
+def _refuses(capsys: Any, needle: str) -> Any:
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as exc:
+        yield
+    assert exc.value.code == 2 and needle in capsys.readouterr().err
+
+
+def _staged(bindw: Any) -> tuple[Path, Any, dict[str, Any]]:
+    assert C.cmd_rehearse_bind(bindw["gen"], bindw["hr"]) == 0
+    stage = bindw["root"] / C.REH_STAGE_REL
+    ctx = {"src_ionmc_tree": C.C3_SRC_TREE}
+    return stage, head_of(bindw), ctx
+
+
+def _pass(bindw: Any, stage: Path, blob: Any, ctx: Any) -> Any:
+    return C.require_rehearsal_pass(ctx, blob, stage, bindw["hr"])
+
+
+def test_expected_argv_c3_is_canonical_and_run_unit_takes_no_generated_option() -> None:
+    for ent in ({"cmd": "rehearse"}, {"cmd": "run", "unit": "c3-case22-B"}):
+        assert not any(
+            t.startswith("--generated") or t.startswith("--host") for t in C.expected_argv_c3(ent)
+        )
+    with pytest.raises(SystemExit) as exc:
+        C.main(["run", "--unit", "c3-case22-B", "--generated", "x"])
+    assert exc.value.code == 2
+
+
+def test_rehearse_bind_stages_the_artifacts_write_once(bindw: Any, capsys: Any) -> None:
+    stage, _blob, _ctx = _staged(bindw)
+    rec = json.loads(bindw["out"].read_text())
+    assert rec["stage_manifest_sha256"] == rec["output_manifest_sha256"]
+    hb = (bindw["hr"] / "RUN-1.json").read_bytes()
+    names = C.stage_verify(stage, "RUN-1", hb, {})
+    assert (
+        len(names) == 112
+        and names["c3-att-C-s0.json"] == rec["published_manifest"][C._pkey("c3-att-C-s0.json")]
+    )
+    assert len(list(stage.rglob("*.json"))) == 56 and (stage / "RUN-1/v3009/c3-rehearsal").is_dir()
+    C.stage_rehearsal(bindw["gen"], rec, hb)  # identical bytes: fine
+    f = stage / "RUN-1/v3009/c3-rehearsal/c3-att-C-s0.json"
+    f.chmod(0o644)
+    f.write_bytes(f.read_bytes() + b" ")
+    with _refuses(capsys, "write-once"):
+        C.stage_rehearsal(bindw["gen"], rec, hb)
+
+
+def test_stage_verify_refuses_missing_extra_and_altered_files(bindw: Any, capsys: Any) -> None:
+    stage, _blob, _ctx = _staged(bindw)
+    hb = (bindw["hr"] / "RUN-1.json").read_bytes()
+    d = stage / "RUN-1/v3009/c3-rehearsal"
+    with _refuses(capsys, "no staged"):
+        C.stage_verify(stage, "RUN-nope", hb, {})
+    f = d / "c3-att-C-s0.json"
+    (d / "extra.json").write_text("{}")
+    with _refuses(capsys, "exactly the 112"):
+        C.stage_verify(stage, "RUN-1", hb, {})
+    (d / "extra.json").unlink()
+    keep = f.read_bytes()
+    f.unlink()
+    with _refuses(capsys, "exactly the 112"):
+        C.stage_verify(stage, "RUN-1", hb, {})
+    f.write_bytes(keep + b" ")
+    with _refuses(capsys, "do not match the signed record"):
+        C.stage_verify(stage, "RUN-1", hb, {})
+
+
+def test_run_unit_admission_recomputes_from_the_stage(bindw: Any, capsys: Any) -> None:
+    stage, blob, ctx = _staged(bindw)
+    doc, sha = _pass(bindw, stage, blob, ctx)
+    assert doc["verdict"] == "PASS" and sha == _sha(bindw["out"].read_bytes())
+    d = stage / "RUN-1/v3009/c3-rehearsal"
+    f = d / "c3-att-C-s1.pkl"
+    keep = f.read_bytes()
+    f.write_bytes(keep + b"x")  # a tampered staged byte
+    with pytest.raises(SystemExit) as exc:
+        _pass(bindw, stage, blob, ctx)
+    assert exc.value.code == 2
+    f.write_bytes(keep)
+    (d / "extra.json").write_text("{}")  # an extra staged file
+    with pytest.raises(SystemExit):
+        _pass(bindw, stage, blob, ctx)
+    (d / "extra.json").unlink()
+    f.unlink()  # a missing staged file
+    with pytest.raises(SystemExit):
+        _pass(bindw, stage, blob, ctx)
+    f.write_bytes(keep)
+    assert _pass(bindw, stage, blob, ctx)[0]["verdict"] == "PASS"
+    shutil.rmtree(stage)  # no stage at all
+    with _refuses(capsys, "published artifact"):  # discovery finds nothing in the missing stage
+        _pass(bindw, stage, blob, ctx)
+
+
+def test_run_unit_admission_refuses_a_committed_record_differing_from_the_recomputation(
+    bindw: Any,
+) -> None:
+    stage, blob, ctx = _staged(bindw)
+    rec = json.loads(bindw["out"].read_text())
+    rec["units"]["c3-case22-B"]["hist_per_s"] += (
+        1.0  # self-consistent enough once the validator is stubbed
+    )
+    bindw["out"].write_text(json.dumps(rec, indent=1, sort_keys=True) + "\n")
+    bindw["mp"].setattr(C, "rehearsal_validate_c3", lambda *a, **k: None)
+    with pytest.raises(SystemExit) as exc:
+        _pass(bindw, stage, blob, ctx)
+    assert exc.value.code == 2
+
+
+# the seal binding: every host job saw the genuine staged rehearsal artifacts
+def _bind_refused_with(rp: Any, gen: Path, hr: Path, capsys: Any, needle: str) -> None:
+    refused(rp, gen, hr)
+    assert needle in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("what", ["missing", "digest", "lacks", "other-sha"])
+def test_seal_bind_requires_the_input_manifest_proof(repo: Any, capsys: Any, what: str) -> None:
+    gen, hr = bound(repo)
+    victim = "RUN-c3-thin-O"
+    stage_path = (
+        f"{C.REH_STAGE_REL}/RUN-reh/v3009/{C.GENERATED_SUBDIR['rehearsal']}/c3-att-C-s0.json"
+    )
+    if what == "missing":
+        (hr / f"{victim}.json").write_text(json.dumps({"run_id": victim, "duration_seconds": 60.0}))
+    elif what == "digest":
+        write_inputs(hr, victim, inputs_manifest(extra=False), mismatch=True)
+    elif what == "lacks":
+        write_inputs(hr, victim, inputs_manifest(drop=stage_path))
+    else:
+        write_inputs(hr, victim, inputs_manifest(wrong=stage_path))
+    _bind_refused_with(repo, gen, hr, capsys, f"{victim}: run materialize_host_input_manifest")
+
+
+def test_seal_binds_and_reverifies_the_rehearsal_stage_proof(repo: Any) -> None:
+    gen, hr, m, _u = _seal_setup(repo)
+    rs = m["rehearsal_stage"]
+    assert rs["stage_rel"] == C.REH_STAGE_REL and rs["rehearsal_run_id"] == "RUN-reh"
+    assert (
+        rs["stage_manifest_sha256"] == REH_STAGE_MANIFEST and len(rs["verified_in_inputs_of"]) == 34
+    )
+    t_sha, pend = repo["T"], repo["pending"]
+    assert C.seal_problem(m, t_sha, generated=gen, host_records=hr, pending=pend) is None
+    victim = "RUN-c3-case22-B"
+    write_inputs(
+        hr,
+        victim,
+        inputs_manifest(wrong=f"{C.REH_STAGE_REL}/RUN-reh/v3009/c3-rehearsal/c3-att-C-s1.pkl"),
+    )
+    why = C.seal_problem(m, t_sha, generated=gen, host_records=hr, pending=pend)
+    assert why is not None and "materialize_host_input_manifest" in why
+    (hr / f"{victim}.inputs.json").unlink()
+    why = C.seal_problem(m, t_sha, generated=gen, host_records=hr, pending=pend)
+    assert why is not None and "materialize_host_input_manifest" in why
+
+
+# --- W22 F-B: the CI job set equals the workflow file ---------------------------------------------
+def test_ci_required_jobs_equal_the_workflow_jobs() -> None:
+    import yaml
+
+    wf = yaml.safe_load(
+        (Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text()
+    )
+    names: set[str] = set()
+    for job in wf["jobs"].values():
+        shards = (job.get("strategy") or {}).get("matrix", {}).get("shard")
+        if shards is None:
+            names.add(job["name"])
+        else:
+            names |= {job["name"].replace("${{ matrix.shard }}", str(i)) for i in shards}
+    assert (
+        names
+        == set(C.CI_REQUIRED_JOBS)
+        == {"pre-commit", "tests (0)", "tests (1)", "tests (2)", "tests", "docs"}
+    )
+
+
+def test_ci_block_genuine_six_jobs_passes_and_any_missing_or_failing_job_refuses() -> None:
+    s = "b" * 40
+    good = sorted(C.CI_REQUIRED_JOBS)
+    assert len(C.ci_block(json.dumps(_ci_doc(s, good)).encode(), s)["jobs"]) == 6
+    for drop in good:
+        with pytest.raises(C._Problem):
+            C.ci_block(json.dumps(_ci_doc(s, [j for j in good if j != drop])).encode(), s)
+    doc = _ci_doc(s, good)
+    doc["workflow_runs"][0]["jobs"][0]["conclusion"] = "failure"
+    with pytest.raises(C._Problem):
+        C.ci_block(json.dumps(doc).encode(), s)
+
+
+# --- W22 F-C: every inventory run id is classified ------------------------------------------------
+def _add_run(inv: dict[str, Any], rid: str, argv: list[str], **over: Any) -> None:
+    rec = {"argv": argv, "succeeded": True, "exit_code": 0, "timed_out": False,
+           "duration_seconds": 10.0, **over}  # fmt: skip
+    inv["records"][rid] = (rec, json.dumps(rec).encode())
+    inv["window"][rid] = None
+    inv["inventory"][rid] = _sha(inv["records"][rid][1])
+
+
+def test_lv_inventory_classifies_every_run_of_the_inventory(repo: Any) -> None:
+    binding, reh, hrec, hr = _lv_fixture(repo)
+    reh_argv = C.expected_argv_c3({"cmd": "rehearse"})
+    unit_argv = C.expected_argv_c3({"cmd": "run", "unit": "c3-case22-B"})
+
+    def run(mutate: Any, match: str | None) -> Any:
+        inv = _window(binding, reh, hr)
+        mutate(inv)
+        _with_inv(repo, inv)
+        if match is None:
+            return C.lv_accounting(binding, reh, hrec, hr)
+        with pytest.raises(C._Problem, match=match):
+            C.lv_accounting(binding, reh, hrec, hr)
+        return None
+
+    lv = run(lambda inv: None, None)  # the genuine fixture
+    assert lv["inventory_total_runs"] == 35 and lv["pre_rehearsal_other_runs"] == 0
+    assert lv["classified"] == {"rehearsal": 1, "unit": 28, "par-hist": 6, "other": 0}
+    seeds = "a rehearsal attempt other than the bound run exists"
+    run(lambda inv: _add_run(inv, "RUN-aa-rehfail", reh_argv, succeeded=False, exit_code=1), seeds)
+    run(lambda inv: _add_run(inv, "RUN-aa-rehok", reh_argv), seeds)
+    run(lambda inv: _add_run(inv, "RUN-zz-reh2", reh_argv), seeds)
+    # a C3 unit run BEFORE the rehearsal is not ignored: it is a second attempt of the unit
+    run(lambda inv: _add_run(inv, "RUN-aa-unit", unit_argv), "one-shot violated")
+    run(
+        lambda inv: _add_run(inv, "RUN-aa-unit", unit_argv, succeeded=False, exit_code=1),
+        "one-shot violated",
+    )
+    # a non-C3 run before the rehearsal is outside the cap (counted only); after it, foreign
+    lv = run(
+        lambda inv: _add_run(inv, "RUN-aa-other", ["python", "other.py"], duration_seconds=1e6),
+        None,
+    )
+    assert lv["pre_rehearsal_other_runs"] == 1 and lv["classified"]["other"] == 1
+    assert lv["extra_runs"] == [] and lv["inventory_total_runs"] == 36
+    run(lambda inv: _add_run(inv, "RUN-zz-other", ["python", "other.py"]), "foreign host run")
+
+    def missing(
+        inv: dict[str, Any],
+    ) -> None:  # an inventory id before the rehearsal without a record file
+        inv["window"]["RUN-aa-missing"] = _sha(b"x")
+
+    run(missing, "materialize_host_run_records: RUN-aa-missing")

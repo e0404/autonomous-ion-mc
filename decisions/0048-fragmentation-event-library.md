@@ -29,7 +29,13 @@ Repository paths are relative to the repository root.
   - Operator response IR-20261220-163255-DFBCA9: `reference_requests/interventions/IR-20261220-163255-DFBCA9/response.json`, cited as DIR.
   - Operator directive 2026-11-07: the TOPAS target.
 - **Research input:** the advisory memo `docs/research/fragmentation-library-review.md` (cited as "memo §n"; listed in `docs/research/index.md`). It is the source of the published-approach and licence tables summarised in §0.2 and §3. Its dated editor's header states where this decision supersedes it: the evaluation-role data set, the generator route, the pilot and node plan, and the events per node. Its line citations were corrected on 2026-12-21.
-- **Review:** Codex review <ID of the docs commit, filled at commit>, and an independent agent review of the lineage, evaluation-data and licensing sections (2026-12-21): no blocking findings after revision 2.
+- **Review:** Codex review REVIEW-55c82c78b01540d2b01384c56c19cc69 of commit e2ddd330 (changes required: the FG-1b route gap closed by V3-015 clarification 1); the passing review id of the follow-up commit is recorded in the V3-009 plan Status, and an independent agent review of the lineage, evaluation-data and licensing sections (2026-12-21): no blocking findings after revision 2.
+- Amended 2026-12-21 (V3-015 plan Clarification 1; prospective, before any FG-1 bundle, seed or run; Codex
+  REVIEW-55c82c78): FG-1b (§1.3) is graded on the selected generator route (G-QMD-noEM via P1, or G-QMD-EM via P2
+  after an FG-1a refusal or an FG-1f failure) with unchanged thresholds; build projections (§4) use only that route's
+  measured rates; FG-1b of an unselected route is diagnostic only; on the EM route FG-1e is evaluated from the
+  creation-point data of recorded ParentID = 1 products without inference, else NOT EVALUABLE ("feasibility not
+  established"). No threshold, node or cap changes.
 
 ---
 
