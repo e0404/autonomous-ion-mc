@@ -308,6 +308,10 @@ GRADE_FILES = {15: "par-stat-grade-attempt-{a}.json", 16: "par-stat-grade-attemp
                20: "par-stat-b-grade-attempt-{a}.json"}  # fmt: skip
 
 
+# rows that share one grade file: the grade is validated against the records of BOTH rows
+SHARED_GRADE_ROWS = {15: (15, 16), 16: (15, 16), 19: (19, 20), 20: (19, 20)}
+
+
 def attempt_failed(row: int, attempt: int, root: Path) -> bool:
     """FAIL of ``row`` at ``attempt``: rows 15/16/17/19/20 carry verdict RECORDED in the host records, the
     PASS/FAIL is in the committed grade record, read only after ``_evidence_problem`` (records AND the grade
@@ -331,7 +335,14 @@ def _grade_problem(row: int, attempt: int, root: Path) -> str | None:
     for 15/16/17); PAR-STAT rows: ``provenance`` code_sha / src_ionmc_tree / table_id equal to the records',
     ``provenance.ion_candidate`` equal to the records' arm (absent for arm none), ``provenance.eff_digest``
     equal to the python/warp records' and ``provenance.eff_digest_control`` to the control record's;
-    PERF row 17: ``code_sha`` equal to the records' and ``cases`` keyed by exactly PERF_CASES."""
+    PERF row 17: ``code_sha`` equal to the records' and ``cases`` keyed by exactly PERF_CASES, and
+    ``provenance`` {src_ionmc_tree, table_id, ion_candidate ("none" for the default arm), code_sha,
+    eff_digest {case: {python, warp}}} equal to EVERY planned PERF record.  Pre-B1-R schema exception: the
+    committed attempt-1 PERF grade predates ``provenance`` (immutable); a grade WITHOUT it is accepted only at
+    attempt 1 AND with every planned PERF record on arm "none" and ``table_id == D.EVIDENCE_TABLE_ID``
+    (code_sha binds as above); at attempt >= 2 it is refused ("provenance missing").
+    The grade shared by rows 15/16 (and by 19/20) is validated on EVERY read against the union of the
+    planned records of both rows of the pair (python, warp, control), all of which must exist."""
     gname = GRADE_FILES[row].format(a=attempt)
     try:
         g = json.loads((root / gname).read_text())
@@ -346,13 +357,44 @@ def _grade_problem(row: int, attempt: int, root: Path) -> str | None:
         return f"grade record {gname} field variant is {g.get('variant')!r}, expected {want_variant!r}"
     if g.get("verdict") not in ("PASS", "FAIL"):
         return f"grade record {gname} field verdict is {g.get('verdict')!r}, expected 'PASS' or 'FAIL'"
-    recs = {n: json.loads((root / n).read_text()) for n in planned_record_names(row, attempt)}
+    recs: dict[str, dict[str, Any]] = {}
+    for n in [m for r in SHARED_GRADE_ROWS.get(row, (row,)) for m in planned_record_names(r, attempt)]:
+        try:
+            rec = json.loads((root / n).read_text())
+        except (OSError, ValueError):
+            return f"grade record {gname} is bound to record {n}, which is missing or not valid JSON"
+        if not isinstance(rec, dict):
+            return f"grade record {gname} is bound to record {n}, which is not a JSON object"
+        recs[n] = rec
     if row == 17:
         if not isinstance(g.get("cases"), dict) or sorted(g["cases"]) != sorted(PERF_CASES):
             return f"grade record {gname} field cases must have exactly the keys {sorted(PERF_CASES)}"
         for n, r in recs.items():
             if not isinstance(g.get("code_sha"), str) or g.get("code_sha") != r.get("code_sha"):
                 return f"grade record {gname} field code_sha {g.get('code_sha')!r} != record {n} {r.get('code_sha')!r}"
+        prov = g.get("provenance")
+        if prov is None:
+            legacy = attempt == 1 and all(
+                arm_name(r) == "none" and r.get("table_id") == D.EVIDENCE_TABLE_ID for r in recs.values()
+            )
+            return None if legacy else f"grade record {gname} field provenance missing"
+        if not isinstance(prov, dict):
+            return f"grade record {gname} field provenance is not an object"
+        for n, r in recs.items():
+            for key in PROVENANCE_KEYS:
+                if not isinstance(prov.get(key), str) or prov.get(key) != r.get(key):
+                    return f"grade record {gname} field provenance.{key} {prov.get(key)!r} != record {n} {r.get(key)!r}"
+            if prov.get("ion_candidate") != arm_name(r):
+                return (f"grade record {gname} field provenance.ion_candidate {prov.get('ion_candidate')!r} "
+                        f"!= record {n} arm {arm_name(r)!r}")  # fmt: skip
+        effs = prov.get("eff_digest")
+        for c in PERF_CASES:
+            pair = effs.get(c) if isinstance(effs, dict) else None
+            for side in ("python", "warp"):
+                got = pair.get(side) if isinstance(pair, dict) else None
+                want = recs[f"perf-{side}-{c}-attempt-{attempt}.json"].get("eff_digest")
+                if not isinstance(got, str) or got != want:
+                    return f"grade record {gname} field provenance.eff_digest.{c}.{side} {got!r} != record eff_digest {want!r}"
         return None
     prov = g.get("provenance")
     if not isinstance(prov, dict):
@@ -1012,7 +1054,10 @@ def perf_grade(recs: dict[tuple[str, str], dict[str, Any]]) -> dict[str, Any]:
     hw = {json.dumps(r["hardware"], sort_keys=True) for r in recs.values()}
     if len(shas) != 1 or len(hw) != 1:
         raise SystemExit("refused: perf records come from different SHAs or hardware fingerprints")
-    require_same_arm({f"{s}-{c}": r for (s, c), r in recs.items()})
+    arm = require_same_arm({f"{s}-{c}": r for (s, c), r in recs.items()})
+    trees = {r.get("src_ionmc_tree") for r in recs.values()}
+    if len(trees) != 1 or not isinstance(next(iter(trees)), str):
+        raise SystemExit(f"refused: perf records carry different or missing src_ionmc_tree fields {trees}")
     cases: dict[str, Any] = {}
     ok = True
     for c in PERF_CASES:
@@ -1025,6 +1070,10 @@ def perf_grade(recs: dict[tuple[str, str], dict[str, Any]]) -> dict[str, Any]:
                                     "campaign2_case7_seconds": 3016.0}}  # fmt: skip
     rmin = min(v["ratio"] for v in cases.values())
     return {"cases": cases, "ratio_min": rmin, "code_sha": next(iter(shas)), "verdict": "PASS" if ok else "FAIL",
+            "provenance": {"src_ionmc_tree": next(iter(trees)), "table_id": next(iter(recs.values()))["table_id"],
+                           "ion_candidate": arm, "code_sha": next(iter(shas)),
+                           "eff_digest": {c: {s: recs[(s, c)].get("eff_digest") for s in ("python", "warp")}
+                                          for c in PERF_CASES}},
             "report_only": {"expected_ratio": "45-65x", "campaign2_equivalent_h": CAMPAIGN2_PYTHON_H / rmin,
                             "campaign2_equivalent_h_n2e4": CAMPAIGN2_PYTHON_H / rmin * 20000 / 3000},
             "footer": FOOTER}  # fmt: skip

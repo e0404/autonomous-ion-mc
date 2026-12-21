@@ -325,7 +325,8 @@ def test_graded_rows_unlock_via_grade_record(
     row: int, grade: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(B, "src_tree", lambda rev="HEAD": "tree-new")
-    _write_row_evidence(tmp_path, row, 1, "tree-old", "PASS")  # complete records, bound grade
+    for r in B.SHARED_GRADE_ROWS.get(row, (row,)):  # a shared grade needs both rows' records
+        _write_row_evidence(tmp_path, r, 1, "tree-old", "PASS")  # complete records, bound grade
     grade_file = tmp_path / B.GRADE_FILES[row].format(a=1)
     assert grade_file.name.startswith(grade)
     passing = grade_file.read_text()
@@ -526,7 +527,14 @@ def _perf(
     side: str, case: str, hist: float, sha: str = "a" * 40, cpu: str = "cpu0"
 ) -> dict[str, Any]:
     reps = [{"hist_s": hist * 0.9}, {"hist_s": hist}, {"hist_s": hist * 1.3}]
-    return {"code_sha": sha, "hardware": {"cpu_model": cpu}, "repeats": reps}
+    return {
+        "code_sha": sha,
+        "hardware": {"cpu_model": cpu},
+        "repeats": reps,
+        "src_ionmc_tree": "t" * 40,
+        "table_id": "tbl-1",
+        "eff_digest": f"e-{side}-{case}",
+    }
 
 
 def _all(mp: float, mw: float, **kw: Any) -> dict[tuple[str, str], dict[str, Any]]:
@@ -545,6 +553,10 @@ def test_perf_grade_boundaries() -> None:
     assert B.perf_grade(_all(1.0, 19.99))["verdict"] == "FAIL"  # ratio fine, rate 19.99
     assert B.perf_grade(_all(2.6, 25.0))["verdict"] == "FAIL"  # rate fine, ratio 9.6
     assert B.perf_grade(_all(2.0, 20.0))["cases"]["c400"]["ratio"] == 10.0
+    prov = B.perf_grade(_all(2.0, 20.0))["provenance"]
+    assert prov["ion_candidate"] == "none" and prov["table_id"] == "tbl-1"
+    assert prov["src_ionmc_tree"] == "t" * 40 and prov["code_sha"] == "a" * 40
+    assert prov["eff_digest"]["c400"] == {"python": "e-python-c400", "warp": "e-warp-c400"}
     recs = _all(2.0, 20.0)
     recs[("warp", "o400")] = _perf("warp", "o400", 20.0, sha="b" * 40)
     with pytest.raises(SystemExit, match="different SHAs"):
@@ -1175,6 +1187,11 @@ def _write_row_evidence(
         grade: dict[str, Any] = {"attempt": attempt, "verdict": verdict}
         if row == 17:
             grade.update(code_sha=CODE_SHA, cases={c: {} for c in B.PERF_CASES})
+            grade["provenance"] = {
+                "code_sha": CODE_SHA, "src_ionmc_tree": tree, "table_id": TABLE_ID,
+                "ion_candidate": CAND if cand else "none",
+                "eff_digest": {c: {"python": "d", "warp": "d"} for c in B.PERF_CASES},
+            }  # fmt: skip
         else:
             grade["provenance"] = {
                 "code_sha": CODE_SHA, "src_ionmc_tree": tree, "table_id": TABLE_ID,
@@ -1519,7 +1536,12 @@ def test_b1r_grades_refuse_mixed_arms_and_overwrite(
     )
     B.par_stat_grade(py, warp, ctl)
     assert seen == [CAND] * 3  # the grader rebuild uses the records' arm
-    base = {"code_sha": "a" * 40, "hardware": {"c": 1}, "table_id": "tab"}
+    base = {
+        "code_sha": "a" * 40,
+        "hardware": {"c": 1},
+        "table_id": "tab",
+        "src_ionmc_tree": "t" * 40,
+    }
     hs = lambda s: [{"hist_s": 1.0 if s == "python" else 50.0}]  # noqa: E731
     recs = {(s, c): {**base, "ion_candidate": {"name": CAND}, "repeats": hs(s)}
             for c in B.PERF_CASES for s in ("python", "warp")}  # fmt: skip
@@ -1781,11 +1803,13 @@ def test_b1r_wrong_attempt1_field_is_refused(
         rec = json.loads(f.read_text())
         rec[field] = {"row": 99, "attempt": 7, "src_ionmc_tree": ""}[field]
         f.write_text(json.dumps(rec))
-        with pytest.raises(SystemExit, match=f"{name}.*field {field}"):
+        # (a counterpart record of a shared grade may be reported first, as a provenance mismatch)
+        both = f"{name}.*field {field}|field.*{field}.*{name}"
+        with pytest.raises(SystemExit, match=both):
             B.require_attempt(14, 2, root, candidate=CAND)
         rec.pop(field)
         f.write_text(json.dumps(rec))
-        with pytest.raises(SystemExit, match=f"{name}.*field {field}"):
+        with pytest.raises(SystemExit, match=both):
             B.require_attempt(14, 2, root, candidate=CAND)
         rec[field] = {"row": row, "attempt": 1, "src_ionmc_tree": TREE_OLD}[field]
         f.write_text(json.dumps(rec))
@@ -1808,8 +1832,11 @@ def test_b1r_attempt_passed_and_retry_need_complete_records(
     root = _b1r_root(tmp_path, monkeypatch)
     for row in B.B1R_ROWS:
         assert B.attempt_passed(row, 1, root)
-        (root / B.planned_record_names(row, 1)[-1]).unlink()
+        f = root / B.planned_record_names(row, 1)[-1]
+        text = f.read_text()
+        f.unlink()
         assert not B.attempt_passed(row, 1, root)
+        f.write_text(text)  # a shared grade also needs the counterpart row's records
     # a row FAILED at attempt 2 counts only with all its planned records (and the grade file)
     monkeypatch.setattr(B, "B1_DIR", root)
     monkeypatch.setattr(B, "LEDGER_B1", root / "seed-ledger-b1.json")
@@ -1990,3 +2017,136 @@ def test_b1r_attempt3_retry_refuses_unbound_fail_grade(
         B.require_attempt(row, 3, root, candidate=CAND)
     assert re.search(re.escape(field), str(B._evidence_problem(row, 2, root)))
     assert B.GRADE_FILES[row].format(a=2) in str(B._evidence_problem(row, 2, root))
+
+
+# -- 14. REVIEW-5b771fed: PERF grade provenance (F1) and shared PAR-STAT grades (F2) -------------
+def _drop_prov(g: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in g.items() if k != "provenance"}
+
+
+def _perf_prov(**over: Any) -> Any:
+    return lambda g: {**g, "provenance": {**g["provenance"], **over}}
+
+
+_PERF_EFF = {c: {"python": "d", "warp": "d"} for c in B.PERF_CASES}
+PERF_PROV_DEFECTS = [
+    ("provenance.ion_candidate", _perf_prov(ion_candidate="none")),
+    ("provenance.table_id", _perf_prov(table_id="default-table")),
+    ("provenance.src_ionmc_tree", _perf_prov(src_ionmc_tree="x" * 40)),
+    ("provenance.code_sha", _perf_prov(code_sha="z" * 40)),
+    (
+        "provenance.eff_digest.c400.warp",
+        _perf_prov(eff_digest={**_PERF_EFF, "c400": {"python": "d", "warp": "zz"}}),
+    ),
+    (
+        "provenance.eff_digest.he220.python",
+        _perf_prov(eff_digest={**_PERF_EFF, "he220": {"warp": "d"}}),
+    ),
+    ("provenance.eff_digest.he220.python", _perf_prov(eff_digest=None)),
+    ("field provenance missing", _drop_prov),
+]
+
+
+@pytest.mark.parametrize(
+    ("field", "mutate"), PERF_PROV_DEFECTS, ids=[d[0] for d in PERF_PROV_DEFECTS]
+)
+def test_perf_grade_provenance_is_bound_on_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, field: str, mutate: Any
+) -> None:
+    root = _attempt3_root(tmp_path, monkeypatch)
+    for r in B.B1R_ROWS:
+        _write_row_evidence(
+            root, r, 2, TREE_NEW, "FAIL" if r in (14, 17, 18) else "PASS", cand=True
+        )
+    assert B._b1r_failed(17, 2, root)
+    B.require_attempt(17, 3, root, candidate=CAND)
+    f = _set_grade(root, 17, 2, mutate)
+    assert not B._b1r_failed(17, 2, root) and not B.attempt_failed(17, 2, root)
+    assert re.search(re.escape(field), str(B._evidence_problem(17, 2, root)))
+    assert f.name in str(B._evidence_problem(17, 2, root))
+    with pytest.raises(SystemExit, match=r"FAIL record"):
+        B.require_attempt(17, 3, root, candidate=CAND)
+
+
+def test_perf_grade_legacy_schema_only_for_attempt1_default_arm(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(B.D, "EVIDENCE_TABLE_ID", TABLE_ID)
+    _write_row_evidence(tmp_path, 17, 1, TREE_OLD)
+    _set_grade(tmp_path, 17, 1, _drop_prov)
+    assert B._evidence_problem(17, 1, tmp_path) is None and B.attempt_passed(17, 1, tmp_path)
+    # attempt >= 2: refused even for arm none / default table
+    _write_row_evidence(tmp_path, 17, 2, TREE_NEW)
+    _set_grade(tmp_path, 17, 2, _drop_prov)
+    assert "provenance missing" in str(B._evidence_problem(17, 2, tmp_path))
+    assert not B.attempt_passed(17, 2, tmp_path)
+    # attempt 1 with a candidate-arm record, or another table, is refused
+    for tweak in ({"ion_candidate": {"name": CAND}}, {"table_id": "other"}):
+        name = B.planned_record_names(17, 1)[0]
+        f = tmp_path / name
+        orig = f.read_text()
+        f.write_text(json.dumps({**json.loads(orig), **tweak}))
+        assert "provenance missing" in str(B._evidence_problem(17, 1, tmp_path))
+        assert not B.attempt_passed(17, 1, tmp_path)
+        f.write_text(orig)
+    assert B.attempt_passed(17, 1, tmp_path)
+
+
+def test_perf_attempt2_admission_with_legacy_grade(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _b1r_root(tmp_path, monkeypatch)
+    monkeypatch.setattr(B, "B1R_SRC_TREE", TREE_NEW)
+    monkeypatch.setattr(B.D, "EVIDENCE_TABLE_ID", TABLE_ID)
+    _set_grade(root, 17, 1, _drop_prov)
+    B.require_attempt(14, 2, root, candidate=CAND)
+    name = B.planned_record_names(17, 1)[1]
+    f = root / name
+    f.write_text(json.dumps({**json.loads(f.read_text()), "ion_candidate": {"name": CAND}}))
+    with pytest.raises(SystemExit, match=r"grade-attempt-1.*provenance missing"):
+        B.require_attempt(14, 2, root, candidate=CAND)
+    f.write_text(
+        json.dumps({**json.loads(f.read_text()), "ion_candidate": None, "table_id": "other"})
+    )
+    with pytest.raises(SystemExit, match=r"grade-attempt-1.*provenance missing"):
+        B.require_attempt(14, 2, root, candidate=CAND)
+
+
+# F2: a counterpart-only mismatch refuses BOTH rows of the pair
+def _mutate_record(root: Path, name: str, **over: Any) -> None:
+    f = root / name
+    f.write_text(json.dumps({**json.loads(f.read_text()), **over}))
+
+
+def _pair_world(root: Path, pair: tuple[int, int]) -> None:
+    for r in pair:
+        _write_row_evidence(root, r, 2, TREE_NEW, "FAIL", cand=True)
+    _set_grade(root, pair[0], 2, lambda g: {**g, "verdict": "FAIL"})
+
+
+PAIR_CASES = [
+    (pair, asked, kind)
+    for pair in ((19, 20), (15, 16))
+    for asked in pair
+    for kind in ("eff_digest", "code_sha", "src_ionmc_tree", "missing")
+]
+
+
+@pytest.mark.parametrize(("pair", "asked", "kind"), PAIR_CASES)
+def test_shared_par_stat_grade_binds_counterpart_records(
+    tmp_path: Path, pair: tuple[int, int], asked: int, kind: str
+) -> None:
+    _pair_world(tmp_path, pair)
+    assert B._b1r_failed(asked, 2, tmp_path) and B.attempt_failed(asked, 2, tmp_path)
+    other = pair[1] if asked == pair[0] else pair[0]
+    # a record the asked row does not own: python for rows 20/16, control for 19/15
+    name = B.planned_record_names(other, 2)[-1 if other == pair[1] else 0]
+    if kind == "missing":
+        (tmp_path / name).unlink()
+    else:
+        _mutate_record(tmp_path, name, **{kind: "zz" if kind != "src_ionmc_tree" else "x" * 40})
+    problem = B._grade_problem(asked, 2, tmp_path)
+    assert problem is not None and (name in problem or kind in problem)
+    assert not B._b1r_failed(asked, 2, tmp_path)
+    assert not B.attempt_failed(asked, 2, tmp_path)
+    assert not B.attempt_passed(asked, 2, tmp_path)
