@@ -210,6 +210,9 @@ def launch_stub(run_root: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
             return None
 
     monkeypatch.setattr(host_runner, "ensure_runtime_dirs", lambda: None)
+    # V3-INFRA-010: the fixture's archived records are unsigned; skip verification.
+    monkeypatch.setattr(host_runner, "load_archive_trust", lambda: None)
+    monkeypatch.setattr(host_runner, "git_text", lambda cwd, *args: "9" * 40)
     monkeypatch.setattr(
         host_runner,
         "inspect_worktree",

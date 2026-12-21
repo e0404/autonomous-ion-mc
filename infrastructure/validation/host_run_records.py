@@ -223,3 +223,216 @@ def check_archive_inventory(
         )
         return False, f"records differ from the embedded membership: {differing}"
     return True, "ok"
+
+
+# --- V3-INFRA-010: server-side campaign closure ---------------------------------
+
+CLOSURE_SCHEMA = "ionmc-host-closure-1"
+SHA1_HEX_PATTERN = re.compile(r"[0-9a-f]{40}")
+
+
+CLOSURE_REASON_MAX = 500
+CLOSURE_DECLARATION_KEYS = frozenset({"schema", "task_id", "argv_prefixes", "shas", "reason"})
+CLOSURE_BLOCK_KEYS = CLOSURE_DECLARATION_KEYS | {"declared_by", "file_sha256"}
+# Exact host-runner run-id shape (the same as ARCHIVED_RUN_PATTERN).
+RUN_PATTERN = ARCHIVED_RUN_PATTERN
+
+
+def closure_field_problems(value: dict, task_id: str | None = None) -> list[str]:
+    """Problems with the five declaration fields of a closure (schema, task_id,
+    argv_prefixes, shas, reason), assuming they are present.
+
+    The single set of field rules shared by the host runner's declaration
+    validation (infrastructure/host_runner/host_runner.read_closure_declaration)
+    and validate_closure_block, so producer and verifier cannot drift.
+    """
+    problems = []
+    if value["schema"] != CLOSURE_SCHEMA:
+        problems.append(f"closure schema is not {CLOSURE_SCHEMA}")
+    value_task = value["task_id"]
+    if not isinstance(value_task, str) or not value_task:
+        problems.append("closure task_id must be a non-empty string")
+    elif task_id is not None and value_task != task_id.strip().upper():
+        problems.append("closure task_id does not equal the run's task id")
+    prefixes = value["argv_prefixes"]
+    if not isinstance(prefixes, list) or not prefixes:
+        problems.append("closure argv_prefixes must be a non-empty list")
+    else:
+        for prefix in prefixes:
+            if (
+                not isinstance(prefix, list)
+                or len(prefix) < 2
+                or not all(isinstance(a, str) and a for a in prefix)
+            ):
+                problems.append(
+                    "every closure argv prefix must be a list of at least 2 non-empty strings"
+                )
+                break
+    shas = value["shas"]
+    if not isinstance(shas, list) or not all(
+        isinstance(x, str) and SHA1_HEX_PATTERN.fullmatch(x) for x in shas
+    ):
+        problems.append("closure shas must be a list of 40-hex lowercase strings")
+    elif len(set(shas)) != len(shas):
+        problems.append("closure shas must not contain duplicates")
+    reason = value["reason"]
+    if not isinstance(reason, str) or len(reason) > CLOSURE_REASON_MAX:
+        problems.append(
+            f"closure reason must be a string of at most {CLOSURE_REASON_MAX} characters"
+        )
+    return problems
+
+
+def validate_closure_block(
+    block: object, *, task_id: str | None = None, run_id: str | None = None
+) -> list[str]:
+    """All problems of an embedded ``closure`` block (empty list: valid).
+
+    Requires a dict with exactly the keys {schema, task_id, argv_prefixes, shas,
+    reason, declared_by, file_sha256}; schema ionmc-host-closure-1; task_id a
+    non-empty string (equal to ``task_id`` when given); argv_prefixes a
+    non-empty list of lists of at least 2 non-empty strings; shas a list of
+    distinct 40-hex lowercase strings; reason a string of at most 500 characters;
+    declared_by a host-runner run id (equal to ``run_id`` when given);
+    file_sha256 64-hex lowercase.
+    """
+    if not isinstance(block, dict):
+        return ["closure block is not an object"]
+    if set(block) != CLOSURE_BLOCK_KEYS:
+        return [f"closure block keys are {sorted(block)}, expected {sorted(CLOSURE_BLOCK_KEYS)}"]
+    problems = closure_field_problems(block, task_id)
+    declared = block["declared_by"]
+    if not isinstance(declared, str) or not RUN_PATTERN.fullmatch(declared):
+        problems.append("closure declared_by is not a host-runner run id")
+    elif run_id is not None and declared != run_id:
+        problems.append("closure declared_by does not equal the record's run_id")
+    digest = block["file_sha256"]
+    if not isinstance(digest, str) or not SHA256_PATTERN.fullmatch(digest):
+        problems.append("closure file_sha256 is not 64 lowercase hex digits")
+    return problems
+
+
+CLOSURE_REGISTRY_SCHEMA = "ionmc-host-closure-registry-1"
+
+
+def check_registry_entry(
+    entry: object, *, task_id: str, run_id: str
+) -> tuple[bool, str]:
+    """Structural check of a closure registry entry (V3-INFRA-010).
+
+    Schema ionmc-host-closure-registry-1, ``task_id`` and ``run_id`` as given,
+    ``recorded_at`` a string and a valid ``closure`` block (validate_closure_block
+    bound to the same task and run id). The service-key attestation must be
+    verified separately (attest.verify_record with signer "host-runner").
+    """
+    if not isinstance(entry, dict):
+        return False, "registry entry is not an object"
+    if entry.get("schema") != CLOSURE_REGISTRY_SCHEMA:
+        return False, f"registry schema is {entry.get('schema')!r}"
+    if entry.get("task_id") != task_id.strip().upper():
+        return False, f"registry task_id is {entry.get('task_id')!r}"
+    if entry.get("run_id") != run_id:
+        return False, f"registry run_id is {entry.get('run_id')!r}, expected {run_id!r}"
+    if not isinstance(entry.get("recorded_at"), str):
+        return False, "registry recorded_at is not a string"
+    problems = validate_closure_block(
+        entry.get("closure"), task_id=task_id, run_id=run_id
+    )
+    if problems:
+        return False, f"registry closure block invalid: {problems[0]}"
+    return True, "ok"
+
+
+def closure_block(record: dict) -> dict | None:
+    """The ``closure`` block of a *succeeded* run record, else None.
+
+    A failed run is never a usable witness or declaring record for check_closure,
+    so a ``closure`` on a record whose ``succeeded`` is not True is ignored here.
+    This does not mean no closure is enforced: an indeterminate registry
+    publication (``closure_registry_entry.status == "indeterminate"``) can leave
+    a live, enforced closure on a failed record; the runner's registry, not this
+    helper, decides enforcement. Raises nothing; a malformed block is returned
+    as found and refused by check_closure/closure_matches.
+    """
+    if record.get("succeeded") is not True:
+        return None
+    block = record.get("closure")
+    return block if isinstance(block, dict) else None
+
+
+def is_refusal(record: dict) -> bool:
+    """True for a record written when a closure refused the launch.
+
+    Requires ``launched`` False, ``succeeded`` False and a well-formed
+    ``refused_by_closure`` block (declared_by run id, closure_file_sha256,
+    non-empty matched_prefix of strings, reason string).
+    """
+    block = record.get("refused_by_closure")
+    if record.get("launched") is not False or record.get("succeeded") is not False:
+        return False
+    if not isinstance(block, dict):
+        return False
+    prefix = block.get("matched_prefix")
+    return (
+        isinstance(block.get("declared_by"), str)
+        and bool(ARCHIVED_RUN_PATTERN.fullmatch(block["declared_by"]))
+        and isinstance(block.get("closure_file_sha256"), str)
+        and bool(SHA256_PATTERN.fullmatch(block["closure_file_sha256"]))
+        and isinstance(prefix, list)
+        and bool(prefix)
+        and all(isinstance(a, str) for a in prefix)
+        and isinstance(block.get("reason"), str)
+    )
+
+
+def closure_matches(closure: dict, task_id: str, argv: list[str], sha: str) -> bool:
+    """Whether ``closure`` forbids launching ``argv`` for ``task_id`` at ``sha``.
+
+    Matches iff the block is valid (validate_closure_block), its task id equals
+    ``task_id`` (normalized), some argv prefix equals ``argv[:len(prefix)]`` and
+    the sha list is empty (every sha) or contains ``sha``. An invalid block
+    matches nothing (host_runner.find_closure refuses the launch instead).
+    """
+    if validate_closure_block(closure, task_id=task_id):
+        return False
+    shas = closure["shas"]
+    if shas and sha not in shas:
+        return False
+    return any(list(argv[: len(p)]) == p for p in closure["argv_prefixes"])
+
+
+def check_closure(
+    record: dict,
+    *,
+    task_id: str,
+    argv_prefixes: list[list[str]],
+    shas: list[str],
+) -> tuple[bool, str]:
+    """Check that a signed run record carries exactly the expected closure.
+
+    The record must be succeeded, for ``task_id``, and its ``closure`` block
+    must be valid (validate_closure_block with this task id and the record's
+    run id, so ``declared_by`` equals the record's run_id) with exactly these
+    ``argv_prefixes`` and ``shas`` (order-insensitive for ``shas``; [] means
+    every sha). The attestation must be verified separately (verify_run_record).
+    """
+    if record.get("succeeded") is not True:
+        return False, "record did not succeed; a failed record is not a usable closure witness"
+    if record.get("task_id") != task_id.strip().upper():
+        return False, f"record task_id is {record.get('task_id')!r}"
+    block = closure_block(record)
+    if block is None:
+        return False, "record has no closure block"
+    problems = validate_closure_block(
+        block, task_id=task_id, run_id=record.get("run_id")
+    )
+    if problems:
+        return False, problems[0]
+    if block["argv_prefixes"] != argv_prefixes:
+        return False, (
+            f"closure argv_prefixes are {block['argv_prefixes']!r}, "
+            f"expected {argv_prefixes!r}"
+        )
+    if sorted(block["shas"]) != sorted(shas):
+        return False, f"closure shas are {block['shas']!r}, expected {shas!r}"
+    return True, "ok"

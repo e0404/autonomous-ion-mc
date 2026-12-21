@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 
 import argparse
+import contextlib
+import fcntl
 import hashlib
 import json
 import os
@@ -10,6 +12,7 @@ import stat
 import subprocess
 import sys
 import time
+from collections.abc import Iterator
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -43,6 +46,19 @@ ARCHIVE_INVENTORY_NAME = "archive-inventory.json"
 SANDBOX_INVENTORY_DIR = "/tmp/host"
 SANDBOX_INVENTORY_PATH = f"{SANDBOX_INVENTORY_DIR}/{ARCHIVE_INVENTORY_NAME}"
 INVENTORY_ENV = "IONMC_HOST_ARCHIVE_INVENTORY"
+
+# V3-INFRA-010: a succeeded run may declare a campaign closure that makes the
+# runner itself refuse later matching launches (schema documented in
+# experiment/v3/SETUP.md; verifier helpers in infrastructure/validation/host_run_records.py).
+CLOSURE_SCHEMA = "ionmc-host-closure-1"
+CLOSURE_RELATIVE_PATH = "validation/generated/host-closure.json"
+CLOSURE_MAX_BYTES = 65536
+# The closure registry lives OUTSIDE the per-run archive (written only by the
+# runner, one signed entry per declaring run) and is authoritative: archive
+# directory names and record contents cannot weaken a closure. Default location
+# RUN_ROOT.parent / "host-closures"; tests may set this override.
+CLOSURE_REGISTRY_ROOT: Path | None = None
+CLOSURE_REGISTRY_SCHEMA = "ionmc-host-closure-registry-1"
 
 SAFE_ENV = {
     "HOME": "/tmp/home",
@@ -116,12 +132,41 @@ def inspect_worktree(task_id: str) -> dict:
 
 
 def ensure_runtime_dirs() -> None:
-    RUN_ROOT.mkdir(parents=True, exist_ok=True)
+    ensure_dir_durable(RUN_ROOT, 0o700)
     CACHE_ROOT.mkdir(parents=True, exist_ok=True)
 
     os.chmod(RUN_ROOT, 0o700)
     os.chmod(CACHE_ROOT, 0o700)
     (RUN_ROOT.parent / "host-cache").mkdir(mode=0o700, exist_ok=True)
+    registry = closure_registry_root()
+    ensure_dir_durable(registry, 0o700)
+    os.chmod(registry, 0o700)
+
+
+def closure_registry_root() -> Path:
+    """Directory of the signed closure registry (``<root>/<TASK>/<RUN-id>.json``)."""
+    if CLOSURE_REGISTRY_ROOT is not None:
+        return CLOSURE_REGISTRY_ROOT
+    default: Path = RUN_ROOT.parent / "host-closures"
+    return default
+
+
+def ensure_dir_durable(path: Path, mode: int, anchor: Path | None = None) -> None:
+    """mkdir -p ``path`` and make it crash-durable.
+
+    On every call (idempotent, no "pre-existing" logic) the target and EVERY
+    ancestor up to and including ``anchor`` are fsynced, top-down. ``anchor``
+    defaults to ``RUN_ROOT.parent.parent`` (the share root's parent, which always
+    exists). A retry after a failed fsync therefore repeats all of them. An
+    fsync failure propagates (callers treat it as a failure before their work).
+    """
+    stop = RUN_ROOT.parent.parent if anchor is None else anchor
+    path.mkdir(mode=mode, parents=True, exist_ok=True)
+    chain = [path]
+    while chain[-1] != stop and chain[-1] != chain[-1].parent:
+        chain.append(chain[-1].parent)
+    for component in reversed(chain):
+        fsync_directory(component)
 
 
 def create_run_dir(task_id: str) -> tuple[str, Path]:
@@ -129,9 +174,15 @@ def create_run_dir(task_id: str) -> tuple[str, Path]:
     suffix = os.urandom(4).hex()
     run_id = f"RUN-{stamp}-{suffix}"
 
-    path = RUN_ROOT / normalize_task_id(task_id) / run_id
-    path.mkdir(parents=True, exist_ok=False)
+    task_dir = RUN_ROOT / normalize_task_id(task_id)
+    ensure_dir_durable(task_dir, 0o700)
+    path = task_dir / run_id
+    path.mkdir(exist_ok=False)
     os.chmod(path, 0o700)
+    # Crash durability: the registered run directory name (parent) and the
+    # directory itself survive a crash before the pre-launch inventory is read.
+    fsync_directory(task_dir)
+    fsync_directory(path)
 
     return run_id, path
 
@@ -209,6 +260,386 @@ def archive_inventory(
         "incomplete_run_ids": incomplete,
         "records": [[r, entries[r]] for r in sorted(entries)],
         "digest": archive_digest(entries),
+    }
+
+
+def read_closure_declaration(
+    outputs: Path, task_id: str, argv: list[str], *, release: bool = False
+) -> tuple[dict | None, str | None]:
+    """Read and validate the run's closure declaration from protected storage.
+
+    Only ``<outputs>/validation/generated/host-closure.json`` under the run
+    directory is read (never the agent-writable worktree copy that
+    publish_outputs makes at ``validation/generated/<RUN-id>/host-closure.json``),
+    opened with O_NOFOLLOW and required to be a regular file with st_nlink == 1
+    and at most CLOSURE_MAX_BYTES. Error strings never echo file contents.
+
+    Returns (closure, None) with the embedded block {schema, task_id,
+    argv_prefixes, shas, reason, file_sha256} (``declared_by`` is added by the
+    caller), (None, None) if the job wrote no file, or (None, error). Every
+    prefix must have length >= 2 and be a prefix of the declaring run's own
+    ``argv``. On the release path (``release``) a declaration is refused.
+
+    Permanence: ``shas: []`` closes every present and future SHA of the task.
+    Closures are irrevocable; no host run may write a declaration except the
+    intended terminal run; never smoke-test a declaring path on the host.
+
+    Window: enforcement takes effect when the registry entry is published
+    (its os.replace), not when the declaring record is written; launches between
+    the declaring run's pre-launch inventory and that publication are neither
+    inventoried by it nor refused. A consumer needing completeness
+    up to the closure must use a post-closure refused launch (a probe), whose
+    signed pre-launch inventory lists every run created before it.
+    """
+    path = outputs / CLOSURE_RELATIVE_PATH
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        return None, None
+    if release:
+        return None, "closure declarations are not accepted for release validation"
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return None, "closure declaration cannot be opened (symlink or unreadable)"
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            return None, "closure declaration is not a regular file"
+        if info.st_nlink != 1:
+            return None, "closure declaration has additional hard links"
+        if info.st_size > CLOSURE_MAX_BYTES:
+            return None, f"closure declaration exceeds {CLOSURE_MAX_BYTES} bytes"
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            data = stream.read(CLOSURE_MAX_BYTES + 1)
+    finally:
+        os.close(fd)
+    if len(data) > CLOSURE_MAX_BYTES:
+        return None, f"closure declaration exceeds {CLOSURE_MAX_BYTES} bytes"
+    try:
+        value = json.loads(data)
+    except ValueError:
+        return None, "closure declaration is not valid JSON"
+    if not isinstance(value, dict):
+        return None, "closure declaration is not a JSON object"
+    from infrastructure.validation import host_run_records as hrr
+
+    if set(value) != hrr.CLOSURE_DECLARATION_KEYS:
+        return None, "closure declaration has the wrong set of keys"
+    # Field rules are shared with the verifier (hrr.validate_closure_block).
+    problems = hrr.closure_field_problems(value, normalize_task_id(task_id))
+    if problems:
+        return None, problems[0]
+    prefixes = value["argv_prefixes"]
+    for prefix in prefixes:
+        if argv[: len(prefix)] != prefix:
+            return None, (
+                "every closure argv prefix must be a prefix of the declaring run's argv"
+            )
+    shas = value["shas"]
+    reason = value["reason"]
+    return {
+        "schema": CLOSURE_SCHEMA,
+        "task_id": value["task_id"],
+        "argv_prefixes": prefixes,
+        "shas": shas,
+        "reason": reason,
+        "file_sha256": hashlib.sha256(data).hexdigest(),
+    }, None
+
+
+def load_archive_trust() -> dict | None:
+    """Trusted attestation keys, or None when the trusted-keys file is absent."""
+    from infrastructure.experiment_v3 import attest
+
+    default = Path(attest.__file__).resolve().parents[1] / "keys" / "trusted_attestation_keys.json"
+    return attest.load_trusted() if default.is_file() else None
+
+
+class TaskLockError(RuntimeError):
+    """The per-task advisory lock could not be acquired (fail closed)."""
+
+
+class TaskLock:
+    """Handle yielded by task_lock; ``release_error`` names an OSError class
+    raised while releasing (the release itself never raises)."""
+
+    release_error: str | None = None
+
+
+@contextlib.contextmanager
+def task_lock(task_id: str) -> Iterator[TaskLock]:
+    """Exclusive per-task advisory lock (flock) in the runner-only registry dir.
+
+    Serializes "closure check -> run directory creation -> pre-launch inventory"
+    of every launch against closure publication of the same task, so a run
+    registered before a closure's publication is created before it and is listed
+    by every later (probe) inventory, and a request checking afterwards is
+    refused. Never held while a job executes. An OSError on acquisition is fail
+    closed: TaskLockError "task lock unavailable: <class>". Release never raises
+    (it could otherwise be misread as failure of work done under the lock): an
+    OSError from flock(LOCK_UN) or os.close is recorded in ``release_error`` of
+    the yielded TaskLock.
+    """
+    path = closure_registry_root() / f"{normalize_task_id(task_id)}.lock"
+    try:
+        ensure_dir_durable(path.parent, 0o700)
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError as exc:
+        raise TaskLockError(f"task lock unavailable: {type(exc).__name__}") from exc
+    handle = TaskLock()
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        except OSError as exc:
+            raise TaskLockError(
+                f"task lock unavailable: {type(exc).__name__}"
+            ) from exc
+        yield handle
+    finally:
+        for release in (lambda: fcntl.flock(fd, fcntl.LOCK_UN), lambda: os.close(fd)):
+            try:
+                release()
+            except OSError as exc:
+                if handle.release_error is None:
+                    handle.release_error = type(exc).__name__
+
+
+def write_closure_registry_entry(
+    task_id: str, run_id: str, closure: dict
+) -> tuple[dict, str | None]:
+    """Write the signed registry entry of a declared closure.
+
+    Returns ({path, sha256, status}, warning); status is "published" or
+    "indeterminate". Called BEFORE the declaring run's
+    record.json is written. The sha256 is that of the exact bytes serialized in
+    memory (identical to the file). An OSError before os.replace is attempted
+    (serialize, sign, temp write/fsync) propagates: no entry exists. Once the
+    entry is published (also when os.replace raised but the destination holds the
+    expected bytes) the closure is in effect: a later failure (directory fsync)
+    is returned as the warning string, never raised. If os.replace raised and the
+    destination cannot be read (any error, FileNotFoundError included, since a
+    failed read proves nothing), the state is "indeterminate" (the entry may be
+    live; warning names both exceptions). If it raised and the destination exists
+    with other bytes, RuntimeError "registry entry path collision" (fail closed).
+    Pre-publication failures are only those raised before os.replace is attempted.
+    """
+    from infrastructure.experiment_v3.attest import sign_with_service_key
+
+    task = normalize_task_id(task_id)
+    directory = closure_registry_root() / task
+    # Pre-publication: a failure here (mkdir or parent fsync) leaves no entry.
+    ensure_dir_durable(directory, 0o700)
+    entry = {
+        "schema": CLOSURE_REGISTRY_SCHEMA,
+        "task_id": task,
+        "run_id": run_id,
+        "closure": closure,
+        "recorded_at": utc_now(),
+    }
+    path = directory / f"{run_id}.json"
+    data = json_bytes(sign_with_service_key(entry, "host-runner"))
+    info = {
+        "path": str(path),
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "status": "published",
+    }
+    try:
+        publish_json(path, data)
+    except AmbiguousReplaceError as replace_exc:
+        # os.replace raised: only a successful verification read can decide.
+        try:
+            on_disk = path.read_bytes()
+        except OSError as read_exc:
+            info["status"] = "indeterminate"
+            return info, (
+                "registry publication indeterminate: os.replace raised "
+                f"{type(replace_exc.__cause__).__name__}; verification read raised "
+                f"{type(read_exc).__name__}"
+            )
+        if on_disk != data:
+            raise RuntimeError(
+                f"registry entry path collision: {path} holds other bytes"
+            ) from replace_exc
+    try:
+        fsync_directory(directory)
+    except OSError as exc:
+        return info, (
+            "registry entry published; post-publication step failed: "
+            f"{type(exc).__name__}"
+        )
+    return info, None
+
+
+def _trusted_for_closures(cache: list) -> dict:
+    """Trust file for verifying closure evidence; fail closed when unavailable."""
+    from infrastructure.experiment_v3 import attest
+
+    if not cache:
+        cache.append(load_archive_trust())
+    if cache[0] is None:
+        raise attest.AttestationError("trusted-keys file unavailable")
+    trust: dict = cache[0]
+    return trust
+
+
+def load_registry_entries(task_id: str) -> dict[str, tuple[dict, str]]:
+    """Every verified registry entry of the task: run id -> (entry, file sha256).
+
+    Any entry that is not a regular ``<RUN-id>.json`` file, fails attestation
+    (REPO trust file), has the wrong schema, task or run id, or an invalid closure
+    block raises RuntimeError "closure registry entry <name> is not verified:
+    <reason>; launch refused (fail closed)".
+    """
+    from infrastructure.experiment_v3 import attest
+    from infrastructure.validation import host_run_records as hrr
+
+    task = normalize_task_id(task_id)
+    directory = closure_registry_root() / task
+    try:
+        names = sorted(os.listdir(directory))
+    except FileNotFoundError:
+        return {}
+    cache: list = []
+    entries: dict[str, tuple[dict, str]] = {}
+    for name in names:
+        if name.endswith(".json") is False and ".json.tmp-" in name:
+            continue  # an interrupted atomic write never counts (as for records)
+        try:
+            path = directory / name
+            if not stat.S_ISREG(os.lstat(path).st_mode):
+                raise ValueError("not a regular file")
+            data = path.read_bytes()
+            entry = json.loads(data)
+            if not isinstance(entry, dict):
+                raise ValueError("not a JSON object")
+            attest.verify_record(entry, _trusted_for_closures(cache), "host-runner")
+            if not name.endswith(".json") or not RUN_PATTERN.fullmatch(name[:-5]):
+                raise ValueError("file name is not <RUN-id>.json")
+            ok, reason = hrr.check_registry_entry(
+                entry, task_id=task, run_id=name[:-5]
+            )
+            if not ok:
+                raise ValueError(reason)
+        except (attest.AttestationError, ValueError, OSError) as exc:
+            raise RuntimeError(
+                f"closure registry entry {name} is not verified: {exc}; "
+                "launch refused (fail closed)"
+            ) from exc
+        entries[name[:-5]] = (entry, hashlib.sha256(data).hexdigest())
+    return entries
+
+
+def find_closure(
+    task_id: str, argv: list[str], sha: str, *, run_root: Path | None = None
+) -> dict | None:
+    """The first closure forbidding this launch, as a refusal block.
+
+    Authoritative source: the signed closure registry (load_registry_entries),
+    independent of the run archive. A matching verified entry refuses the launch.
+    Defense in depth: every archived record carrying a non-null ``closure`` must
+    pass attestation and have a registry entry of the same run id with a
+    byte-equal closure block, else RuntimeError "archived closure record <RUN-id>
+    has no matching registry entry" (fail closed). Records without a closure are
+    not attestation-checked and never block (legacy included). An unreadable or
+    malformed record, or one whose run_id or task_id does not match, also refuses.
+    """
+    from infrastructure.experiment_v3 import attest
+    from infrastructure.validation import host_run_records as hrr
+
+    task = normalize_task_id(task_id)
+    registry = load_registry_entries(task)
+    for run, (entry, entry_sha) in registry.items():
+        closure = entry["closure"]
+        if hrr.closure_matches(closure, task, argv, sha):
+            matched = next(p for p in closure["argv_prefixes"] if argv[: len(p)] == p)
+            return {
+                "declared_by": run,
+                "closure_file_sha256": closure["file_sha256"],
+                "matched_prefix": matched,
+                "reason": closure["reason"],
+                "registry_entry_sha256": entry_sha,
+            }
+
+    root = RUN_ROOT if run_root is None else run_root
+    task_dir = root / task
+    try:
+        names = sorted(os.listdir(task_dir))
+    except FileNotFoundError:
+        return None
+    cache: list = []
+    for name in names:
+        if not RUN_PATTERN.fullmatch(name):
+            continue
+        run_path = task_dir / name
+        if not stat.S_ISDIR(os.lstat(run_path).st_mode):
+            continue
+        record_path = run_path / "record.json"
+        try:
+            mode = os.lstat(record_path).st_mode
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISREG(mode):
+            raise OSError(f"archived record is not a regular file: {record_path}")
+        try:
+            record = json.loads(record_path.read_bytes())
+        except ValueError as exc:
+            raise ValueError(f"archived record is not valid JSON: {record_path}") from exc
+        if not isinstance(record, dict) or record.get("run_id") != name:
+            raise ValueError(f"archived record run_id does not match: {record_path}")
+        if "task_id" in record and record["task_id"] != task:
+            raise ValueError(f"archived record task_id does not match: {record_path}")
+        if record.get("closure") is None:
+            continue
+        try:
+            attest.verify_record(record, _trusted_for_closures(cache), "host-runner")
+        except attest.AttestationError as exc:
+            raise RuntimeError(
+                f"archived record {name} is not verified: {exc}; "
+                "launch refused (fail closed)"
+            ) from exc
+        marker = record.get("closure_registry_entry")
+        if (
+            record.get("succeeded") is False
+            and isinstance(marker, dict)
+            and marker.get("status") == "indeterminate"
+        ):
+            continue  # verified record of an indeterminate publication: the registry decides
+        if name not in registry or registry[name][0]["closure"] != record["closure"]:
+            raise RuntimeError(
+                f"archived closure record {name} has no matching registry entry"
+            )
+    return None
+
+
+def runner_provenance(runner_sha256: str) -> dict:
+    """Runner code identity recorded on every record (normal and refusal)."""
+    return {
+        "runner_checkout_sha": git_text(REPO, "rev-parse", "HEAD"),
+        "runner_checkout_dirty": bool(
+            git_text(REPO, "status", "--porcelain", "--", "infrastructure")
+        ),
+        "runner_sha256": runner_sha256,
+    }
+
+
+def write_archive_inventory(task_id: str, run_id: str, run_dir: Path) -> dict:
+    """Write the signed inventory file of the run and return the record block."""
+    from infrastructure.experiment_v3.attest import sign_with_service_key
+
+    inventory = archive_inventory(task_id, run_id)
+    inventory_path = run_dir / ARCHIVE_INVENTORY_NAME
+    write_json(inventory_path, sign_with_service_key(inventory, "host-runner"))
+    return {
+        "schema": inventory["schema"],
+        "total_runs": inventory["total_runs"],
+        "complete_runs": inventory["complete_runs"],
+        "incomplete_run_ids": inventory["incomplete_run_ids"],
+        "digest": inventory["digest"],
+        # Authoritative membership (F2): identical to the signed file's pairs.
+        "records": inventory["records"],
+        "file_sha256": file_sha256(inventory_path),
+        "path": str(inventory_path),
     }
 
 
@@ -377,6 +808,65 @@ def publish_outputs(worktree: Path, run_dir: Path) -> list[str]:
     return published
 
 
+def json_bytes(value: dict) -> bytes:
+    """The exact bytes write_json publishes for ``value``."""
+    return (json.dumps(value, indent=2, sort_keys=True) + "\n").encode("utf-8")
+
+
+class AmbiguousReplaceError(OSError):
+    """os.replace itself raised: whether the final name exists is unknown.
+
+    ``__cause__`` is the original exception; ``cleanup_error`` names an OSError
+    class raised while removing the temp file afterwards (never masks this
+    error). Failures before os.replace
+    (temp write, fsync) are definite pre-publication failures and are raised
+    unchanged.
+    """
+
+    cleanup_error: str | None = None
+
+
+def publish_json(path: Path, data: bytes) -> None:
+    """Pre-publication half of an atomic write: temp file, fsync, os.replace.
+
+    A failure leaves no temp file. Success means the final name exists with
+    ``data``; the directory fsync (fsync_directory) is separate. An os.replace
+    failure raises AmbiguousReplaceError (the destination may or may not exist).
+    """
+    tmp = path.with_name(f"{path.name}.tmp-{os.getpid()}")
+    try:
+        with open(tmp, "xb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    try:
+        os.replace(tmp, path)
+    except OSError as exc:
+        ambiguous = AmbiguousReplaceError(str(exc))
+        ambiguous.cleanup_error = None
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError as cleanup:
+            # Never let the cleanup mask the ambiguity of the replace failure.
+            ambiguous.cleanup_error = type(cleanup).__name__
+        raise ambiguous from exc
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def fsync_directory(directory: Path) -> None:
+    """Post-publication half of an atomic write: make the rename durable."""
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def write_json(path: Path, value: dict) -> None:
     """Publish ``value`` atomically (V3-INFRA-009 F1).
 
@@ -384,22 +874,8 @@ def write_json(path: Path, value: dict) -> None:
     then renamed onto the final name, so a reader (archive_inventory) never sees
     an empty or partial ``record.json``; a failed write leaves no final file.
     """
-    data = (json.dumps(value, indent=2, sort_keys=True) + "\n").encode("utf-8")
-    tmp = path.with_name(f"{path.name}.tmp-{os.getpid()}")
-    try:
-        with open(tmp, "xb") as stream:
-            stream.write(data)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(tmp, path)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
-    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        os.fsync(directory)
-    finally:
-        os.close(directory)
+    publish_json(path, json_bytes(value))
+    fsync_directory(path.parent)
 
 
 def file_sha256(path: Path) -> str:
@@ -460,7 +936,15 @@ def run_validation(
         worktree = {"path": release_root, "branch": condition["integration_branch"],
                     "sha": git_text(release_root, "rev-parse", "HEAD")}
 
+    runner_sha256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    sys.path.insert(0, str(REPO))
+    from infrastructure.experiment_v3.attest import sign_with_service_key
 
+    # V3-INFRA-010: runner_checkout_sha identifies the runner code that enforces
+    # closures; a closure declared by an earlier succeeded run refuses this launch
+    # (a signed refusal record is archived; nothing is executed).
+    # Admission first, identically for launches and refusals: a failing storage
+    # guard creates no run directory and no refusal archive.
     from infrastructure.experiment_v3.storage_guard import StorageGuard
     guard = StorageGuard(RUN_ROOT.parent)
     from infrastructure.experiment_v3.host_inputs import InputStore
@@ -469,27 +953,59 @@ def run_validation(
     with InputStore(RUN_ROOT.parent / "host-inputs", guard):
         pass
     guard.require()
-    run_id, run_dir = create_run_dir(task_id)
 
-    # V3-INFRA-009: signed inventory of the task's other archived runs, taken
-    # before launch (fail closed on any OSError) and covered by the record.
-    sys.path.insert(0, str(REPO))
-    from infrastructure.experiment_v3.attest import sign_with_service_key
+    # Critical section (per-task lock, never held while the job runs): closure check,
+    # run directory creation and the signed pre-launch inventory.
+    with task_lock(task_id) as launch_lock:
+        refusal = find_closure(task_id, argv, worktree["sha"])
+        if refusal is not None:
+            run_id, run_dir = create_run_dir(task_id)
+            request = {
+                "schema_version": 1,
+                "run_id": run_id,
+                "task_id": normalize_task_id(task_id),
+                "worktree": str(worktree["path"]),
+                "branch": worktree["branch"],
+                "sha": worktree["sha"],
+                "argv": argv,
+                "timeout_seconds": timeout_seconds,
+                "requested_at": utc_now(),
+            }
+            write_json(run_dir / "request.json", request)
+            # No snapshot or input manifest exists for a refusal.
+            record = {
+                **request,
+                "refused_by_closure": refusal,
+                "succeeded": False,
+                "exit_code": None,
+                "timed_out": False,
+                "launched": False,
+                **runner_provenance(runner_sha256),
+                "output_manifest_sha256": None,
+                "run_directory": str(run_dir),
+                "archive_inventory": write_archive_inventory(task_id, run_id, run_dir),
+            }
+            signed: dict = sign_with_service_key(record, "host-runner")
+            write_json(run_dir / "result.json", signed)
+            write_json(run_dir / "record.json", signed)
+            return signed
 
-    inventory = archive_inventory(task_id, run_id)
-    inventory_path = run_dir / ARCHIVE_INVENTORY_NAME
-    write_json(inventory_path, sign_with_service_key(inventory, "host-runner"))
-    archive_block = {
-        "schema": inventory["schema"],
-        "total_runs": inventory["total_runs"],
-        "complete_runs": inventory["complete_runs"],
-        "incomplete_run_ids": inventory["incomplete_run_ids"],
-        "digest": inventory["digest"],
-        # Authoritative membership (F2): identical to the signed file's pairs.
-        "records": inventory["records"],
-        "file_sha256": file_sha256(inventory_path),
-        "path": str(inventory_path),
-    }
+        guard.require()  # again right before launch (admitted first, see above)
+        run_id, run_dir = create_run_dir(task_id)
+        provenance = runner_provenance(runner_sha256)
+
+        # V3-INFRA-009: signed inventory of the task's other archived runs, taken
+        # before launch (fail closed on any OSError) and covered by the record.
+        archive_block = write_archive_inventory(task_id, run_id, run_dir)
+        inventory_path = run_dir / ARCHIVE_INVENTORY_NAME
+
+    # A release error after the run directory and inventory exist is reported, not
+    # a failure (refusal records are written inside the lock and cannot carry it).
+    lock_warning = (
+        f"lock release failed: {launch_lock.release_error}"
+        if launch_lock.release_error
+        else None
+    )
 
     request = {
         "schema_version": 1,
@@ -570,6 +1086,64 @@ def run_validation(
         output_paths = []
         publication_error = str(exc)
 
+    succeeded = (not timed_out and exit_code == 0 and unchanged and publication_error is None)
+    closure = None
+    closure_error = None
+    registry_entry = None
+    registry_warning = None
+    if succeeded:
+        # A failed run's declaration is ignored; an invalid one fails the run closed.
+        closure, closure_error = read_closure_declaration(
+            run_dir / "outputs", task_id, argv, release=release_root is not None
+        )
+        if closure is not None:
+            closure["declared_by"] = run_id
+            publication: tuple[dict, str | None] | None = None
+            publish_error: OSError | None = None
+            release_error: str | None = None
+            try:
+                # Registry entry first: the closure exists from this write onward.
+                # Under the task lock, so every run directory created before the
+                # publication is listed by any later (probe) inventory.
+                with task_lock(task_id) as publish_lock:
+                    try:
+                        publication = write_closure_registry_entry(
+                            task_id, run_id, closure
+                        )
+                    except OSError as exc:  # classified by the call: pre-publication
+                        publish_error = exc
+                release_error = publish_lock.release_error
+            except TaskLockError:
+                closure = None
+                closure_error = (
+                    "closure registry write failed before publication: "
+                    "task lock unavailable"
+                )
+            if publish_error is not None:
+                closure = None
+                closure_error = (
+                    "closure registry write failed before publication: "
+                    f"{type(publish_error).__name__}"
+                )
+            elif publication is not None:
+                registry_entry, registry_warning = publication
+                if release_error is not None:
+                    lead = (
+                        "registry entry published"
+                        if registry_entry["status"] == "published"
+                        else "registry publication indeterminate"
+                    )
+                    note = f"{lead}; lock release failed: {release_error}"
+                    registry_warning = (
+                        note if registry_warning is None else f"{registry_warning}; {note}"
+                    )
+                if registry_entry["status"] != "published":
+                    # The closure may be live: keep it visible, but the declaring
+                    # run is not usable as a witness.
+                    succeeded = False
+        if closure_error is not None:
+            succeeded = False
+
     result = {
         "schema_version": 1,
         "run_id": run_id,
@@ -601,7 +1175,14 @@ def run_validation(
         "run_directory": str(run_dir),
         "output_paths": output_paths,
         "output_publication_error": publication_error,
-        "succeeded": (not timed_out and exit_code == 0 and unchanged and publication_error is None),
+        "succeeded": succeeded,
+        "launched": True,
+        **provenance,
+        "closure": closure,
+        "closure_error": closure_error,
+        "closure_registry_entry": registry_entry,
+        "closure_registry_warning": registry_warning,
+        "task_lock_warning": lock_warning,
     }
 
     result["stdout_sha256"] = hashlib.sha256(stdout.encode("utf-8")).hexdigest()
