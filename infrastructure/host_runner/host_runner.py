@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 
 import argparse
+import contextlib
+import fcntl
 import hashlib
 import json
 import os
@@ -10,6 +12,7 @@ import stat
 import subprocess
 import sys
 import time
+from collections.abc import Iterator
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -257,9 +260,10 @@ def read_closure_declaration(
     Closures are irrevocable; no host run may write a declaration except the
     intended terminal run; never smoke-test a declaring path on the host.
 
-    Window: enforcement takes effect when the declaring record is written;
-    launches between the declaring run's pre-launch inventory and that moment
-    are neither inventoried by it nor refused. A consumer needing completeness
+    Window: enforcement takes effect when the registry entry is published
+    (its os.replace), not when the declaring record is written; launches between
+    the declaring run's pre-launch inventory and that publication are neither
+    inventoried by it nor refused. A consumer needing completeness
     up to the closure must use a post-closure refused launch (a probe), whose
     signed pre-launch inventory lists every run created before it.
     """
@@ -326,6 +330,39 @@ def load_archive_trust() -> dict | None:
 
     default = Path(attest.__file__).resolve().parents[1] / "keys" / "trusted_attestation_keys.json"
     return attest.load_trusted() if default.is_file() else None
+
+
+class TaskLockError(RuntimeError):
+    """The per-task advisory lock could not be acquired (fail closed)."""
+
+
+@contextlib.contextmanager
+def task_lock(task_id: str) -> Iterator[None]:
+    """Exclusive per-task advisory lock (flock) in the runner-only registry dir.
+
+    Serializes "closure check -> run directory creation -> pre-launch inventory"
+    of every launch against closure publication of the same task, so a run
+    registered before a closure's publication is created before it and is listed
+    by every later (probe) inventory, and a request checking afterwards is
+    refused. Never held while a job executes. An OSError is fail closed:
+    TaskLockError "task lock unavailable: <class>".
+    """
+    path = closure_registry_root() / f"{normalize_task_id(task_id)}.lock"
+    try:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError as exc:
+        raise TaskLockError(f"task lock unavailable: {type(exc).__name__}") from exc
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        except OSError as exc:
+            raise TaskLockError(
+                f"task lock unavailable: {type(exc).__name__}"
+            ) from exc
+        yield
+    finally:
+        os.close(fd)  # closing the descriptor releases the lock
 
 
 def write_closure_registry_entry(
@@ -855,54 +892,57 @@ def run_validation(
     # V3-INFRA-010: runner_checkout_sha identifies the runner code that enforces
     # closures; a closure declared by an earlier succeeded run refuses this launch
     # (a signed refusal record is archived; nothing is executed).
-    refusal = find_closure(task_id, argv, worktree["sha"])
-    if refusal is not None:
+    # Critical section (per-task lock, never held while the job runs): closure check,
+    # run directory creation and the signed pre-launch inventory.
+    with task_lock(task_id):
+        refusal = find_closure(task_id, argv, worktree["sha"])
+        if refusal is not None:
+            run_id, run_dir = create_run_dir(task_id)
+            request = {
+                "schema_version": 1,
+                "run_id": run_id,
+                "task_id": normalize_task_id(task_id),
+                "worktree": str(worktree["path"]),
+                "branch": worktree["branch"],
+                "sha": worktree["sha"],
+                "argv": argv,
+                "timeout_seconds": timeout_seconds,
+                "requested_at": utc_now(),
+            }
+            write_json(run_dir / "request.json", request)
+            # No snapshot or input manifest exists for a refusal.
+            record = {
+                **request,
+                "refused_by_closure": refusal,
+                "succeeded": False,
+                "exit_code": None,
+                "timed_out": False,
+                "launched": False,
+                **runner_provenance(runner_sha256),
+                "output_manifest_sha256": None,
+                "run_directory": str(run_dir),
+                "archive_inventory": write_archive_inventory(task_id, run_id, run_dir),
+            }
+            signed: dict = sign_with_service_key(record, "host-runner")
+            write_json(run_dir / "result.json", signed)
+            write_json(run_dir / "record.json", signed)
+            return signed
+
+        from infrastructure.experiment_v3.storage_guard import StorageGuard
+        guard = StorageGuard(RUN_ROOT.parent)
+        from infrastructure.experiment_v3.host_inputs import InputStore
+        # Reclaim interrupted staging under its lock before testing free space.
+        # Content objects and all archived run evidence remain untouched.
+        with InputStore(RUN_ROOT.parent / "host-inputs", guard):
+            pass
+        guard.require()
         run_id, run_dir = create_run_dir(task_id)
-        request = {
-            "schema_version": 1,
-            "run_id": run_id,
-            "task_id": normalize_task_id(task_id),
-            "worktree": str(worktree["path"]),
-            "branch": worktree["branch"],
-            "sha": worktree["sha"],
-            "argv": argv,
-            "timeout_seconds": timeout_seconds,
-            "requested_at": utc_now(),
-        }
-        write_json(run_dir / "request.json", request)
-        # No snapshot or input manifest exists for a refusal.
-        record = {
-            **request,
-            "refused_by_closure": refusal,
-            "succeeded": False,
-            "exit_code": None,
-            "timed_out": False,
-            "launched": False,
-            **runner_provenance(runner_sha256),
-            "output_manifest_sha256": None,
-            "run_directory": str(run_dir),
-            "archive_inventory": write_archive_inventory(task_id, run_id, run_dir),
-        }
-        signed: dict = sign_with_service_key(record, "host-runner")
-        write_json(run_dir / "result.json", signed)
-        write_json(run_dir / "record.json", signed)
-        return signed
+        provenance = runner_provenance(runner_sha256)
 
-    from infrastructure.experiment_v3.storage_guard import StorageGuard
-    guard = StorageGuard(RUN_ROOT.parent)
-    from infrastructure.experiment_v3.host_inputs import InputStore
-    # Reclaim interrupted staging under its lock before testing free space.
-    # Content objects and all archived run evidence remain untouched.
-    with InputStore(RUN_ROOT.parent / "host-inputs", guard):
-        pass
-    guard.require()
-    run_id, run_dir = create_run_dir(task_id)
-    provenance = runner_provenance(runner_sha256)
-
-    # V3-INFRA-009: signed inventory of the task's other archived runs, taken
-    # before launch (fail closed on any OSError) and covered by the record.
-    archive_block = write_archive_inventory(task_id, run_id, run_dir)
-    inventory_path = run_dir / ARCHIVE_INVENTORY_NAME
+        # V3-INFRA-009: signed inventory of the task's other archived runs, taken
+        # before launch (fail closed on any OSError) and covered by the record.
+        archive_block = write_archive_inventory(task_id, run_id, run_dir)
+        inventory_path = run_dir / ARCHIVE_INVENTORY_NAME
 
     request = {
         "schema_version": 1,
@@ -997,13 +1037,22 @@ def run_validation(
             closure["declared_by"] = run_id
             try:
                 # Registry entry first: the closure exists from this write onward.
-                registry_entry, registry_warning = write_closure_registry_entry(
-                    task_id, run_id, closure
-                )
+                # Under the task lock, so every run directory created before the
+                # publication is listed by any later (probe) inventory.
+                with task_lock(task_id):
+                    registry_entry, registry_warning = write_closure_registry_entry(
+                        task_id, run_id, closure
+                    )
                 if registry_entry["status"] != "published":
                     # The closure may be live: keep it visible, but the declaring
                     # run is not usable as a witness.
                     succeeded = False
+            except TaskLockError:
+                closure = None
+                closure_error = (
+                    "closure registry write failed before publication: "
+                    "task lock unavailable"
+                )
             except OSError as exc:
                 closure = None
                 closure_error = (

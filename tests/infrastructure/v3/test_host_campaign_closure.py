@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import subprocess
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -41,6 +42,9 @@ class Env:
     launches: list[list[str]] = field(default_factory=list)
     outputs: Path | None = None
     stray_run: str | None = None
+    declare_for: list[str] | None = None
+    on_job: Callable[[list[str]], None] | None = None
+    outputs_by_thread: dict[int, Path] = field(default_factory=dict)
 
     def declare(self, value: object) -> None:
         self.declaration = json.dumps(value).encode()
@@ -82,15 +86,18 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Env:
 
     def bwrap(snap: Path, argv: list[str], outputs: Path, *a: object) -> list[str]:
         state.outputs = outputs
+        state.outputs_by_thread[threading.get_ident()] = outputs
         return ["launch", *argv]
 
     def fake_run(cmd: list[str], **k: object) -> object:
         state.launches.append(cmd[1:])
-        assert state.outputs is not None
+        if state.on_job is not None:
+            state.on_job(cmd[1:])
+        outputs = state.outputs_by_thread[threading.get_ident()]
         if state.stray_run is not None:  # a launch racing the declaring job
             (root / TASK / state.stray_run).mkdir(parents=True)
-        if state.declaration is not None:
-            target = state.outputs / "validation" / "generated"
+        if state.declaration is not None and state.declare_for in (None, cmd[1:]):
+            target = outputs / "validation" / "generated"
             target.mkdir(parents=True)
             (target / "host-closure.json").write_bytes(state.declaration)
         return subprocess.CompletedProcess(cmd, state.returncode, "", "")
@@ -1178,3 +1185,140 @@ def test_is_refusal_rejects_non_refusals(
     assert hrr.is_refusal(refused)
     mutate(refused)
     assert not hrr.is_refusal(refused)
+
+
+# --- per-task lock (REVIEW-175a6a89) ---------------------------------------------
+
+
+def _wait_for(predicate: Callable[[], bool], timeout: float = 5.0) -> bool:
+    import time
+
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if predicate():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def test_closure_publication_is_serialized_with_run_directory_creation(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    b_in_job, b_release = threading.Event(), threading.Event()
+    a_in_section, a_release = threading.Event(), threading.Event()
+    results: dict[str, object] = {}
+    real_create = host_runner.create_run_dir
+    real_write = host_runner.write_closure_registry_entry
+    published = threading.Event()
+
+    def on_job(argv: list[str]) -> None:
+        if argv == DECL_ARGV:  # run B's job: pause after launching, before closing
+            b_in_job.set()
+            assert b_release.wait(10)
+
+    def create(task_id: str) -> tuple[str, Path]:
+        if threading.current_thread().name == "A":
+            a_in_section.set()  # A holds the task lock here
+            assert a_release.wait(10)
+        return real_create(task_id)
+
+    def write(*a: object, **k: object) -> tuple[dict, str | None]:
+        result = real_write(*a, **k)  # type: ignore[arg-type]
+        published.set()
+        return result
+
+    env.on_job = on_job
+    env.declare_for = DECL_ARGV
+    env.declare(_declaration())
+    monkeypatch.setattr(host_runner, "create_run_dir", create)
+    monkeypatch.setattr(host_runner, "write_closure_registry_entry", write)
+
+    def runner(name: str, argv: list[str]) -> None:
+        try:
+            results[name] = env.run(argv)
+        except BaseException as exc:
+            results[name] = exc
+
+    thread_b = threading.Thread(target=runner, args=("B", DECL_ARGV), name="B")
+    thread_b.start()
+    assert b_in_job.wait(10)  # B passed its critical section and is "executing"
+    thread_a = threading.Thread(target=runner, args=("A", ["true"]), name="A")
+    thread_a.start()
+    assert a_in_section.wait(10)  # A is inside the critical section, lock held
+    b_release.set()  # B finishes its job and tries to publish
+    assert not published.wait(0.5)  # ... but is blocked on the task lock
+    assert not list(_registry_dir(env).glob("RUN-*.json"))
+    a_release.set()
+    thread_a.join(10)
+    thread_b.join(10)
+    assert published.is_set()
+    a, b = results["A"], results["B"]
+    assert isinstance(a, dict) and isinstance(b, dict), results
+    assert (env.root / TASK / a["run_id"]).is_dir()  # created before the publication
+    assert b["closure"] is not None and b["succeeded"] is True
+    assert list(_registry_dir(env).glob("RUN-*.json"))
+    env.declaration = None
+    env.on_job = None
+    probe = env.run(PREFIX)  # C, after B's publication
+    assert hrr.is_refusal(probe)
+    assert a["run_id"] in hrr.inventory_entries(probe)  # listed by the probe
+    assert probe["refused_by_closure"]["declared_by"] == b["run_id"]
+
+
+def test_task_lock_is_not_held_during_the_job(env: Env) -> None:
+    seen: list[bool] = []
+
+    def on_job(argv: list[str]) -> None:
+        import fcntl
+
+        path = host_runner.closure_registry_root() / f"{TASK}.lock"
+        fd = os.open(path, os.O_RDWR)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)  # raises if held
+            seen.append(True)
+        finally:
+            os.close(fd)
+
+    env.on_job = on_job
+    assert env.run(["true"])["launched"] is True
+    assert seen == [True]
+    lock = host_runner.closure_registry_root() / f"{TASK}.lock"
+    assert lock.stat().st_mode & 0o777 == 0o600
+
+
+def test_task_lock_failure_is_fail_closed(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(fd: int, op: int) -> None:
+        raise OSError("flock failed")
+
+    monkeypatch.setattr(host_runner.fcntl, "flock", broken)
+    with pytest.raises(RuntimeError, match="task lock unavailable: OSError"):
+        env.run(["true"])
+    assert not (env.root / TASK).exists() or not list((env.root / TASK).iterdir())
+    assert env.launches == []
+
+
+def test_task_lock_failure_at_publication_is_a_pre_publication_failure(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import contextlib
+
+    real = host_runner.task_lock
+    calls = {"n": 0}
+
+    @contextlib.contextmanager
+    def lock(task_id: str):  # type: ignore[no-untyped-def]
+        calls["n"] += 1
+        if calls["n"] == 2:  # the publication lock
+            raise host_runner.TaskLockError("task lock unavailable: OSError")
+        with real(task_id):
+            yield
+
+    monkeypatch.setattr(host_runner, "task_lock", lock)
+    env.declare(_declaration())
+    record = env.run(DECL_ARGV)
+    assert record["succeeded"] is False and record["closure"] is None
+    assert record["closure_error"] == (
+        "closure registry write failed before publication: task lock unavailable"
+    )

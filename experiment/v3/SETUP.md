@@ -616,6 +616,16 @@ refused. A consumer that needs completeness up to the closure must use a post-cl
 refused launch (a probe), whose signed pre-launch inventory lists every run created
 before it.
 
+**Serialization.** A per-task advisory lock (`fcntl.flock` on
+`<host-closures>/<TASK>.lock`, mode 0600, runner-only directory) is held across
+"closure check, run directory creation, signed pre-launch inventory" of every launch
+and across the registry publication at the end of a declaring run; it is never held
+while a job executes or a snapshot is taken. Consequently every run directory created
+before a closure's publication exists before the publication can proceed, so the signed
+inventory of any later launch (a probe) lists it, and any request that checks after the
+publication is refused. A lock that cannot be acquired fails closed (no run directory;
+`task lock unavailable: <class>`; at publication it is a pre-publication failure).
+
 **Permanence.** `shas: []` closes every present and future SHA of the task. Closures
 are irrevocable; no host run may write a declaration except the intended terminal run;
 never smoke-test a declaring path on the host.
