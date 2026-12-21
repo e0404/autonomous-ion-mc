@@ -1873,6 +1873,52 @@ The A-14 section (C1-C12, thresholds, outcome rules) is unchanged and stays byte
 
 The REG-4 regression test `tests/ionmc/test_v3_009_reg4.py` caps every V3-009 result JSON at 2 MB because result summaries hold aggregates only. The E1 transcription set of A-14 (8) (a) (`b2-a14/data/E1.json`, 3 741 829 B, and the two blind reader copies under `b2-a14/data/second-read/e1/`) is a verbatim record of the 24 public EXFOR O2170 tables (10 054 rows), not a summary, and its sha256 values are consumed by `e1-check`, so it is not re-serialised. The test treats `b2-a14/data/` as the transcription directory with a per-file cap of 4 MB; the aggregate cap, the 10 000-element array cap and the bundle/partial prohibition are unchanged for every other path. No content, model, data, threshold or outcome changes; the A-14 section bytes are unchanged. Not a clinical claim.
 
+### Amendment A-15 — disposition of the A-14 FIRED row: H1-12C FIRED and uncorrected (2026-12-22)
+
+**[2026-12-22, A-15 (orchestrator; prospective, before any campaign-3 rehearsal; no row, tolerance, node, seed, case, predicate label or verdict changes; the A-13 (11) support set is narrowed (support removed only); A-14 and the five hashed texts untouched)]**
+
+(1) **Frame and diagnosis.** A-14 records `d1-a14`, `d2-a14`, `triggers-a14.json` (5e9990a2; sha256 as in the A-14 results Status entry). A-14 (4) row (FIRED, NOT_FIRED), 12C only; 4He and 16O NOT_EVALUABLE: D1 C+C x 0.692, m 1.746, d 1.523 > 0.409; C+O x 0.652, m 0.0773, d 0.881 > 0.571. A-11 (6) "Any FIRED" applies; the verdict is final. Model defect (4π table α/p, `b2/d1.json` `exact`: 1.97 C, 0.091 O, no window or cut); one rule, two modes for the ΔA ≥ A_P − 0.5 cells (12C + C: 611 of 961 mb raw area before σ_R scaling; B2 reviewer table-only figure, uncommitted):
+- r_P ≥ r_T (`ion_partition.py:24, 212, 496, 501`): dropped; the peripheral partition alone (eq.(35), l.359) gives α/p ≈ 1.9-2.9 on every target (`b2/d1.json` `exact`, (0,0) row excluded: H 2.93, C 1.97, O 1.89), a fast-proton deficit on C; the uniform σ_R scaling (`ion_calibration.py:96-103`) leaves α/p unchanged.
+- r_P < r_T: the (0,0) row, 6 n + 6 p, no α (`ion_partition.py:495-501, 588-597`), share 0.657 on 12C + O, with projectile-frame momenta and one closure boost (`ion_events.py:6-24`): about 90 % of the model protons on O lie above T_mid in 4°-39° (`b2/d1.json`).
+
+With the participant kinematics these are co-causes, not separable with two nodes (0047 limitation 20).
+
+(2) **Condition (i): search (2026-12-22).** Full record, verbatim with fetch dates: `validation/plans/v3-009-a15-source-search.md`, sha256 `70d7f3ab0f6b40de76dd8ae730d4f5570b3e8be1f076bb32ec6f964eb11f3363`. No admissible form; R3 holds, R2 fails for every candidate.
+
+Inadmissible (R2): NUCFRG3 (Adamczyk 2012; inclusive, no central-channel rule); RAADFRG (de Wet 2017; formalism-specific fit, 290-2100 MeV/u); Norbury NASA TPs 2018/2020 (inclusive, fitted at ~1 GeV/n); TP-3533 eqs.(33)-(37) on central cells (TP prescribes eqs.(38)-(39); ENG); Gutbrod 1976/Nagamiya 1981 (250-2100 MeV/u; uncited transfer); Fermi break-up/SMM (E* undefined) and Geant4 (excluded, 0047 §3). Not adoptable: Westfall/Gosset fireball (≥ 250 MeV/u; uncited mapping; kinematics only). Data, no form: De Napoli 2012, FAZIA arXiv:2609.03636, IMP arXiv:2106.00983, Divay 2017 (reserved `evaluation`, (6)). Not candidates: Toshito 2007, O1044, S3/S4, O2218, thick targets.
+
+(3) **Condition (ii).** Codex review of the commit adding this section, the record and the writer; independent reviewer (A-8 row B2) of the search; both ids in (8) (a) before the disposition.
+
+(4) **Condition (iii).** (a) Status entry (8) (a): H1-12C FIRED-and-uncorrected. (b) 0047 limitation 26 ((10)). (c) Campaign-3 reports: constant `H1_CAVEAT` in `validation/scripts/nuclear/v3009_c3.py`, exactly: "H1-12C FIRED and uncorrected (A-14, A-15; 12C only; 4He and 16O NOT_EVALUABLE): the ion model's alpha/proton split of 12C fragmentation deviates from held-out thin-target data (EXFOR O2170, 94.6 MeV/u; too alpha-rich on carbon, too proton-rich on oxygen), and campaign-3 verdicts apply to the uncorrected model. K-arm differences in BUILD-Z-C Z = 1, 2 components are not evidence on alpha/p and cannot support the A-13 (11) default switch (A-15 (5))."
+  The seal manifest (`h1_caveat`), `seal --verify` output and the `v3009_grade.py c3` report carry it; a unit test pins it to this sentence via `plan_section_bytes`.
+
+(5) **Condition (iv) and the K reading.**
+- Campaign-3 verdicts apply to the uncorrected model; a later correction needs fresh blind cases of its own, never campaign-3 cases.
+- K2 scales ΔZ 4-6 of 12C + H/O, incl. the (0,0) row (66 % of 12C + O weight): it lowers the defective row, not its α content.
+- Reading of A-13 (11) (it only removes support): a BUILD-Z-C component at Z = 1 or 2 never counts toward (11) (a) or (b); it is graded and reported for both arms and counts toward (11) (c).
+- Consequence (`c3/predicates.json`): only ATT-C (case 23, §B.5 gating unchanged) can still support K. LAT-FRAG and TD-FULL-N are never K evidence (item (6)); O rows never support K but can contradict it (clarification 1 (b)); H1 affects them as baseline verdicts. 16O in water never forms (0,0) (caveat only).
+- `v3009_c3.py` constant `A15_SWITCH_SUPPORT_EXCLUDED = (("BUILD-Z", "C", 1), ("BUILD-Z", "C", 2))`, applied by the grader (synthetic tests) before any TOPAS run.
+- Disclosure: drafted after the table-only `c3/predicates.json` was seen (no transport or TOPAS value); it can only prevent, never cause, a default switch.
+
+(6) **Why no correction is made (A-14 (4); no admissible form, so the deferral clause is not engaged; precedent A-12 addendum 1 (4), H4-16O).** Structural reason: every candidate needs participant kinematics and a central cluster or excitation prescription that 0047 §4 lacks and no cited source supplies for the TP-3533 central channel at 95 MeV/u. Context only, not a ground: K d89fb421 is built on d882c587, so a base change would void A-13's B/K pair. Neither schedule nor decision 0048 (not in force before FG-1) is a ground.
+
+Later correction (own amendment, after campaign 3, fresh cases): both radius branches alike, mid-rapidity participant kinematics, NUCFRG3 coalescence only if its full text supports it.
+
+Proposed discriminator, to be frozen by the later amendment before any corrected value: α/p above T_mid in each paper's acceptance, graded once (A-14 d-rule) on De Napoli 2012 or FAZIA (12C + C, 62 MeV/u; 2°-8°, partial window overlap) and Divay 2017 (12C + O, "same-technique"), acquired as `evaluation`, two-reader transcribed; plus a table-only DEFECT gate on the 12C + N / 12C + C α/p step.
+
+(7) **Disposition writer.** New module `validation/scripts/nuclear/v3009_b2_a15.py`, `disposition --review-id REVIEW-<32 hex>`. The A-14 writer refuses FIRED rows by design; unedited.
+Using `plan_section_bytes`, `hold_disposition_load` and the hold constants of `v3009_c3`, it refuses unless the three record sha256 equal those of that Status entry, `triggers-a14.json` re-derives (H1-C FIRED, H2-C NOT_FIRED), this heading occurs exactly once, the sha256 of the committed `validation/plans/v3-009-a15-source-search.md` equals the value printed in (2), exactly one Status line holds "A-15 condition (ii)" and the review id, and the tree is clean; it refuses if `c3/hold-disposition.json` exists.
+It writes the eight keys of A-14 (4) with `disposition` "no_model_change", `amendment_heading` = this heading line (exact bytes) and `amendment_text_sha256` = sha256 of `plan_section_bytes` at the recording commit, validated by `hold_disposition_load` before writing.
+`review_id` = the Codex review passing the commit with this text and the writer. Synthetic tests: wrong row, altered record, existing file, heading absent/duplicated, hash mismatch, missing Status line, success (`hold_evaluate` clears); a test that the committed marker line contains `H1-12C` and `uncorrected` (A-14 (4)) and that the writer refuses if the template of (8) (b) lacks them.
+
+(8) **Status lines.** (a) After (3): "A-15 condition (ii)", both ids, (4) (a); never the hold literal. (b) After the disposition commit, one line:
+  `- 2026-12-DD (A-13 item (13) hold cleared; IR-20261220-163255-DFBCA9 answered by the operator; no model change; H1-12C FIRED and uncorrected (A-15; 12C only; 4He and 16O NOT_EVALUABLE); response sha256 68364ca3c4b37b16f4ef4d2dbc4089c978a52b3e590e44a3bcf21ed08225a537; disposition sha256 <64 hex of hold-disposition.json>). Not a clinical claim.`
+
+(9) **Sequence, budget, STOP.** Commit with tests → Codex and B2 review until pass → VAL, CI → (8) (a) → ONE logged `disposition` run → records-only commit → (8) (b) and (10) → A-13 clarification 4 (i) (rehearsal R); all plan edits precede R. Budget: CI +≤ 1 min, local ≤ 0.1 h, host 0, TOPAS 0, agent ~1 day. Must NOT: model, `src/ionmc`, table, K, seed, case, row, tolerance or verdict change; any data value from O2170, O2218, De Napoli, FAZIA, IMP or Divay; edits to `b2/`, `b2-a14/` or A-14. STOP if a reviewer finds an admissible form (then adopt or defer for a non-schedule reason, under new review).
+
+(10) **Decision 0047 text.** Limitation 26 (appended after 25): "H1-12C alpha/proton split (2026-12-22, A-14/A-15): on EXFOR O2170 (12C, 94.6 MeV/u) D1 FIRED (C+C model 1.746 vs data 0.692; C+O 0.0773 vs 0.652). Cause: the TP-3533 central-region rule (limitation 20): the region is dropped for r_P ≥ r_T, leaving the alpha-rich peripheral partition, and becomes the (0,0) row of 6 p + 6 n with projectile-frame kinematics for r_P < r_T; central rule, peripheral partition and participant kinematics are co-causes not separable with two nodes. The same rule acts on 4He (r_P < r_T on O) and 16O (r_P ≥ r_T in water), both NOT_EVALUABLE. No admissible cited form (A-15 (2)). Uncorrected; campaign-3 verdicts apply to the uncorrected model; a correction needs its own fresh blind cases."
+Mirror: "Amended 2026-12-22 (A-15): H1-12C FIRED and uncorrected; disposition `no_model_change` under A-14 (4) (i)-(iv); limitation 26." Not a clinical claim.
+
 ## E. Independent review items
 
 1. Codex review of every step's exact commit (approval is not scientific validation).
