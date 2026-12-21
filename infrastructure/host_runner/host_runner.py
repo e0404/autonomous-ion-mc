@@ -132,7 +132,7 @@ def inspect_worktree(task_id: str) -> dict:
 
 
 def ensure_runtime_dirs() -> None:
-    RUN_ROOT.mkdir(parents=True, exist_ok=True)
+    ensure_dir_durable(RUN_ROOT, 0o700)
     CACHE_ROOT.mkdir(parents=True, exist_ok=True)
 
     os.chmod(RUN_ROOT, 0o700)
@@ -152,20 +152,25 @@ def closure_registry_root() -> Path:
 
 
 def ensure_dir_durable(path: Path, mode: int) -> None:
-    """mkdir -p ``path`` and make every directory this call created crash-durable:
-    each created directory and its parent are fsynced (top-down), so a crash
-    cannot lose the directory name after a later step reported success.
-    An fsync failure propagates (callers treat it as a failure before their work).
+    """mkdir -p ``path`` and make it and its ancestors crash-durable.
+
+    Unconditionally on every call (idempotent, cheap): every component from the
+    first pre-existing ancestor down to ``path`` is fsynced top-down, and so is
+    ``path.parent``. A retry after a failed fsync therefore repeats the fsyncs
+    instead of seeing an existing directory and skipping them. An fsync failure
+    propagates (callers treat it as a failure before their work).
     """
-    missing = []
+    chain = []
     probe = path
-    while not probe.exists():
-        missing.append(probe)
+    while True:
+        chain.append(probe)
+        if probe.exists() or probe == probe.parent:
+            break
         probe = probe.parent
     path.mkdir(mode=mode, parents=True, exist_ok=True)
-    for created in reversed(missing):
-        fsync_directory(created)
-        fsync_directory(created.parent)
+    for component in reversed(chain):
+        fsync_directory(component)
+    fsync_directory(path.parent)
 
 
 def create_run_dir(task_id: str) -> tuple[str, Path]:

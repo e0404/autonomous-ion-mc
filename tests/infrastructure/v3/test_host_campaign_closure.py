@@ -1479,11 +1479,18 @@ def test_registry_dir_fsync_failure_is_a_pre_publication_failure(
     real = host_runner.fsync_directory
 
     def fsync(directory: Path) -> None:
-        if directory.name == "host-closures":  # the parent of the new task dir
+        if armed["on"] and directory.name == "host-closures":  # parent of the task dir
             raise OSError("parent fsync failed")
         real(directory)
 
-    env.run(["true"])  # creates the registry root (and the lock) first
+    armed = {"on": False}
+    real_write = host_runner.write_closure_registry_entry
+
+    def write(*a: object, **k: object) -> tuple[dict, str | None]:
+        armed["on"] = True  # only the publication's directory step fails
+        return real_write(*a, **k)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(host_runner, "write_closure_registry_entry", write)
     monkeypatch.setattr(host_runner, "fsync_directory", fsync)
     env.declare(_declaration())
     record = env.run(DECL_ARGV)
@@ -1562,3 +1569,72 @@ def test_combined_indeterminate_and_lock_release_failure_wording(
         "registry publication indeterminate; lock release failed: OSError"
     )
     assert "registry entry published" not in warning
+
+
+def test_ensure_dir_durable_retry_after_failed_fsync_repeats_the_fsyncs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "a" / "b"
+    real = host_runner.fsync_directory
+    calls: list[Path] = []
+    state = {"fail": True}
+
+    def fsync(directory: Path) -> None:
+        calls.append(directory)
+        if state["fail"] and directory == target.parent:
+            raise OSError("parent fsync failed")
+        real(directory)
+
+    monkeypatch.setattr(host_runner, "fsync_directory", fsync)
+    with pytest.raises(OSError, match="parent fsync failed"):
+        host_runner.ensure_dir_durable(target, 0o700)
+    assert target.is_dir()  # created, but not yet durable
+    state["fail"] = False
+    calls.clear()
+    host_runner.ensure_dir_durable(target, 0o700)  # the retry sees an existing dir
+    assert target in calls and target.parent in calls
+
+
+def test_first_use_orders_root_fsyncs_before_run_dirs_and_registry_publication(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    share = tmp_path / "share"
+    run_root = share / "host-runs"
+    monkeypatch.setattr(host_runner, "RUN_ROOT", run_root)
+    monkeypatch.setattr(host_runner, "CACHE_ROOT", tmp_path / "cache")
+    key = attest.generate_keypair()
+    monkeypatch.setattr(
+        attest, "sign_with_service_key", lambda rec, s: attest.sign_record(rec, key, s)
+    )
+    events: list[str] = []
+    real_fsync, real_replace = host_runner.fsync_directory, host_runner.os.replace
+    real_mkdir = Path.mkdir
+
+    def fsync(directory: Path) -> None:
+        events.append(f"fsync:{directory}")
+        real_fsync(directory)
+
+    def replace(src: object, dst: object) -> None:
+        events.append(f"replace:{dst}")
+        real_replace(src, dst)  # type: ignore[arg-type]
+
+    def mkdir(self: Path, *a: object, **k: object) -> None:
+        if self.name.startswith("RUN-"):
+            events.append(f"mkdir-run:{self.name}")
+        real_mkdir(self, *a, **k)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(host_runner, "fsync_directory", fsync)
+    monkeypatch.setattr(host_runner.os, "replace", replace)
+    monkeypatch.setattr(Path, "mkdir", mkdir)
+    host_runner.ensure_runtime_dirs()
+    run_id, _ = host_runner.create_run_dir(TASK)
+    host_runner.write_closure_registry_entry(TASK, run_id, _block(declared_by=run_id))
+    first_run = next(i for i, e in enumerate(events) if e.startswith("mkdir-run:"))
+    first_replace = next(i for i, e in enumerate(events) if e.startswith("replace:"))
+    before_run = events[:first_run]
+    assert f"fsync:{share}" in before_run and f"fsync:{run_root}" in before_run
+    before_publication = events[:first_replace]
+    registry = share / "host-closures"
+    assert f"fsync:{share}" in before_publication
+    assert f"fsync:{registry}" in before_publication
+    assert f"fsync:{registry / TASK}" in before_publication
