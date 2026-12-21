@@ -130,10 +130,7 @@ def test_perf_attempt_two_is_not_refused_by_a_warmup_rule(
 ) -> None:
     assert not hasattr(B, "PERF_WARMUP_RULE")
     monkeypatch.setattr(B, "src_tree", lambda rev="HEAD": "tree-new")
-    (tmp_path / "perf-warp-c400-attempt-1.json").write_text(
-        json.dumps({"verdict": "FAIL", "src_ionmc_tree": "tree-old"})
-    )
-    (tmp_path / "perf-grade-attempt-1.json").write_text(json.dumps({"verdict": "FAIL"}))
+    _write_row_evidence(tmp_path, 17, 1, "tree-old", "FAIL")  # complete records and a bound grade
     (tmp_path / "attempt-record-row17-attempt-2.json").write_text(
         json.dumps({"src_change": "x", "cause": "y"})
     )
@@ -328,17 +325,17 @@ def test_graded_rows_unlock_via_grade_record(
     row: int, grade: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(B, "src_tree", lambda rev="HEAD": "tree-new")
-    stem = {15: "par-stat-python", 16: "par-stat-warp", 17: "perf-warp-c400",
-            19: "par-stat-b-python", 20: "par-stat-b-warp"}[row]  # fmt: skip
-    (tmp_path / f"{stem}-attempt-1.json").write_text(
-        json.dumps({"row": row, "verdict": "RECORDED", "src_ionmc_tree": "tree-old"})
-    )
+    _write_row_evidence(tmp_path, row, 1, "tree-old", "PASS")  # complete records, bound grade
+    grade_file = tmp_path / B.GRADE_FILES[row].format(a=1)
+    assert grade_file.name.startswith(grade)
+    passing = grade_file.read_text()
+    grade_file.unlink()
     with pytest.raises(SystemExit, match="needs a committed attempt-1 FAIL"):
         B.require_attempt(row, 2, tmp_path)
-    (tmp_path / f"{grade}-grade-attempt-1.json").write_text(json.dumps({"verdict": "PASS"}))
+    grade_file.write_text(passing)
     with pytest.raises(SystemExit, match="needs a committed attempt-1 FAIL"):
         B.require_attempt(row, 2, tmp_path)
-    (tmp_path / f"{grade}-grade-attempt-1.json").write_text(json.dumps({"verdict": "FAIL"}))
+    _set_grade(tmp_path, row, 1, lambda g: {**g, "verdict": "FAIL"})
     with pytest.raises(SystemExit, match="attempt record"):
         B.require_attempt(row, 2, tmp_path)
     (tmp_path / f"attempt-record-row{row}-attempt-2.json").write_text(
@@ -353,7 +350,7 @@ def test_ledger_attempt_two(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     B.cmd_ledger()
     with pytest.raises(SystemExit, match="not planned"):
         B.cmd_ledger(2)
-    (tmp_path / "perf-grade-attempt-1.json").write_text(json.dumps({"verdict": "FAIL"}))
+    _write_row_evidence(tmp_path, 17, 1, "tree-old", "FAIL")
     B.cmd_ledger(2)
     first = (tmp_path / "seed-ledger-b1.json").read_bytes()
     B.cmd_ledger(2)
@@ -1154,20 +1151,39 @@ CAND = "a12-k"
 TREE_OLD, TREE_NEW = "t" * 40, "f272f9f96a68b1c45bab835561b75fe80cb76a0c"
 
 
+TABLE_ID, CODE_SHA = "tbl-1", "c" * 40
+
+
 def _write_row_evidence(
     root: Path, row: int, attempt: int, tree: str, verdict: str = "PASS", cand: bool = False
 ) -> None:
-    """EVERY planned record of ``row`` at ``attempt`` (control records FAIL by design)."""
+    """EVERY planned record of ``row`` at ``attempt`` (control records FAIL by design) and, for the
+    graded rows, a grade with the key set of the real writers (attempt, variant, provenance /
+    code_sha, cases), bound to the records."""
+    recs: dict[str, dict[str, Any]] = {}
     for name in B.planned_record_names(row, attempt):
         rec: dict[str, Any] = {
-            "row": row, "attempt": attempt, "src_ionmc_tree": tree,
+            "row": row, "attempt": attempt, "src_ionmc_tree": tree, "code_sha": CODE_SHA,
+            "table_id": TABLE_ID, "eff_digest": "ctl-d" if "control" in name else "d",
             "verdict": "FAIL" if "control" in name else verdict,
         }  # fmt: skip
         if cand:
             rec["ion_candidate"] = {"name": CAND}
+        recs[name] = rec
         (root / name).write_text(json.dumps(rec))
     if row in B.GRADE_FILES:
-        (root / B.GRADE_FILES[row].format(a=attempt)).write_text(json.dumps({"verdict": verdict}))
+        grade: dict[str, Any] = {"attempt": attempt, "verdict": verdict}
+        if row == 17:
+            grade.update(code_sha=CODE_SHA, cases={c: {} for c in B.PERF_CASES})
+        else:
+            grade["provenance"] = {
+                "code_sha": CODE_SHA, "src_ionmc_tree": tree, "table_id": TABLE_ID,
+                "eff_digest": "d", "eff_digest_control": "ctl-d",
+                **({"ion_candidate": CAND} if cand else {}),
+            }  # fmt: skip
+            if row in (19, 20):
+                grade["variant"] = "b"
+        (root / B.GRADE_FILES[row].format(a=attempt)).write_text(json.dumps(grade))
 
 
 def _b1r_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, cause: bool = True) -> Path:
@@ -1375,9 +1391,8 @@ def test_b1r_cause_record_requires_pass_attempt1_records(
     (root / "par-fn-attempt-1.json").write_text(
         json.dumps({"row": 18, "verdict": "PASS", "src_ionmc_tree": TREE_OLD})
     )
-    (root / "perf-grade-attempt-1.json").write_text(
-        json.dumps({"verdict": "FAIL"})
-    )  # grade verdict
+    g = root / "perf-grade-attempt-1.json"
+    g.write_text(json.dumps({**json.loads(g.read_text()), "verdict": "FAIL"}))  # grade verdict
     with pytest.raises(SystemExit, match="attempt1_trees"):
         B.require_attempt(14, 2, root, candidate=CAND)
 
@@ -1388,9 +1403,9 @@ def _b1r_attempt2_failed(
     """Complete attempt-2 a12-k evidence on TREE_NEW: rows in ``failed`` FAIL, the others PASS."""
     for row in B.B1R_ROWS:
         _write_row_evidence(root, row, 2, TREE_NEW, "FAIL" if row in failed else "PASS", cand=True)
-    (root / "par-stat-b-grade-attempt-2.json").write_text(
-        json.dumps({"verdict": "FAIL" if {19, 20} & set(failed) else "PASS"})
-    )
+    if {19, 20} & set(failed):  # one grade shared by rows 19 and 20
+        g = root / "par-stat-b-grade-attempt-2.json"
+        g.write_text(json.dumps({**json.loads(g.read_text()), "verdict": "FAIL"}))
 
 
 def test_b1r_attempt3_is_failure_only_and_needs_no_attempt3_cause(
@@ -1879,3 +1894,99 @@ def test_b1r_attempt3_refuses_incomplete_attempt1_and_foreign_attempt2_tree(
         B.require_attempt(14, 3, root, candidate=CAND)
     with pytest.raises(SystemExit, match="src_ionmc_tree"):
         B.ledger_doc(None, 3, root, b1r=True)
+
+
+# -- 13. REVIEW-304a7bad: the grade is evidence, bound to the records (admission and retry) --
+def _set_grade(root: Path, row: int, attempt: int, mutate: Any) -> Path:
+    f = root / B.GRADE_FILES[row].format(a=attempt)
+    doc = mutate(json.loads(f.read_text()))
+    f.write_text(doc if isinstance(doc, str) else json.dumps(doc))
+    return f
+
+
+def _prov(**over: Any) -> Any:
+    return lambda g: {**g, "provenance": {**g["provenance"], **over}}
+
+
+def _drop_arm(g: dict[str, Any]) -> dict[str, Any]:
+    return {**g, "provenance": {k: v for k, v in g["provenance"].items() if k != "ion_candidate"}}
+
+
+# (field matched in the message, mutation of a grade of the row)
+_COMMON_GRADE_DEFECTS = [
+    ("not a JSON object", lambda g: json.dumps([g])),
+    ("field attempt", lambda g: {**g, "attempt": 7}),
+    ("field verdict", lambda g: {**g, "verdict": "pass"}),
+    ("field verdict", lambda g: {**g, "verdict": None}),
+]
+GRADE_DEFECTS = {
+    17: [
+        *_COMMON_GRADE_DEFECTS,
+        ("field variant", lambda g: {**g, "variant": "b"}),
+        ("field code_sha", lambda g: {**g, "code_sha": "z" * 40}),
+        ("field cases", lambda g: {**g, "cases": {"c1": {}}}),
+    ],
+    **{
+        r: [
+            *_COMMON_GRADE_DEFECTS,
+            ("field variant", lambda g: {**g, "variant": "a"}),
+            ("field variant", lambda g: {k: v for k, v in g.items() if k != "variant"}),
+            ("provenance.src_ionmc_tree", _prov(src_ionmc_tree="x" * 40)),
+            ("provenance.table_id", _prov(table_id="other")),
+            ("provenance.code_sha", _prov(code_sha="z" * 40)),
+            ("provenance.ion_candidate", _prov(ion_candidate="a12-other")),
+            ("provenance.ion_candidate", _drop_arm),
+            ("provenance.eff_digest", _prov(eff_digest="zz")),
+            *(
+                [("provenance.eff_digest_control", _prov(eff_digest_control="zz"))]
+                if r == 20
+                else []
+            ),
+            ("field provenance is not", lambda g: {**g, "provenance": []}),
+        ]
+        for r in (19, 20)
+    },
+}
+# the attempt-1 evidence of the admission tests is arm none (nothing to drop from the grade)
+GRADE_CASES = [(r, i) for r, ds in GRADE_DEFECTS.items() for i in range(len(ds))]
+ADMISSION_CASES = [(r, i) for r, i in GRADE_CASES if GRADE_DEFECTS[r][i][1] is not _drop_arm]
+
+
+@pytest.mark.parametrize(("row", "i"), ADMISSION_CASES)
+def test_b1r_attempt2_admission_refuses_unbound_grade(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, row: int, i: int
+) -> None:
+    root = _b1r_root(tmp_path, monkeypatch)
+    monkeypatch.setattr(B, "B1R_SRC_TREE", TREE_NEW)
+    B.require_attempt(14, 2, root, candidate=CAND)
+    field, mutate = GRADE_DEFECTS[row][i]
+    f = _set_grade(root, row, 1, mutate)
+    assert not B.attempt_passed(row, 1, root)
+    for r in B.B1R_ROWS:
+        with pytest.raises(SystemExit, match=rf"{re.escape(f.name)}.*{re.escape(field)}"):
+            B.require_attempt(r, 2, root, candidate=CAND)
+
+
+@pytest.mark.parametrize(("row", "i"), GRADE_CASES)
+def test_b1r_attempt3_retry_refuses_unbound_fail_grade(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, row: int, i: int
+) -> None:
+    root = _attempt3_root(tmp_path, monkeypatch)
+    for r in B.B1R_ROWS:  # rows 14 and 18 failed at attempt 2; make the graded row fail as well
+        _write_row_evidence(
+            root, r, 2, TREE_NEW, "FAIL" if r in (14, 18, row) else "PASS", cand=True
+        )
+    if row in (19, 20):  # one grade shared by rows 19 and 20
+        _set_grade(root, row, 2, lambda g: {**g, "verdict": "FAIL"})
+    assert B._b1r_failed(row, 2, root)
+    assert B.attempt_failed(row, 2, root)
+    B.require_attempt(row, 3, root, candidate=CAND)
+    field, mutate = GRADE_DEFECTS[row][i]
+    _set_grade(root, row, 2, mutate)
+    assert not B._b1r_failed(row, 2, root)
+    assert not B.attempt_failed(row, 2, root)
+    assert B._evidence_problem(row, 2, root) is not None
+    with pytest.raises(SystemExit, match=r"FAIL record"):
+        B.require_attempt(row, 3, root, candidate=CAND)
+    assert re.search(re.escape(field), str(B._evidence_problem(row, 2, root)))
+    assert B.GRADE_FILES[row].format(a=2) in str(B._evidence_problem(row, 2, root))

@@ -309,18 +309,73 @@ GRADE_FILES = {15: "par-stat-grade-attempt-{a}.json", 16: "par-stat-grade-attemp
 
 
 def attempt_failed(row: int, attempt: int, root: Path) -> bool:
-    """FAIL of ``row`` at ``attempt``: rows 15/16/17 carry verdict RECORDED in the host records, the
-    PASS/FAIL is in the committed grade record; rows 14 and 18 carry it in the host record."""
+    """FAIL of ``row`` at ``attempt``: rows 15/16/17/19/20 carry verdict RECORDED in the host records, the
+    PASS/FAIL is in the committed grade record, read only after ``_evidence_problem`` (records AND the grade
+    bound to them) is None; rows 14 and 18 carry it in the host record."""
     if row in GRADE_FILES:
-        g = root / GRADE_FILES[row].format(a=attempt)
-        return g.is_file() and json.loads(g.read_text()).get("verdict") == "FAIL"
+        return (_evidence_problem(row, attempt, root) is None
+                and _grade_of(row, attempt, root).get("verdict") == "FAIL")  # fmt: skip
     return any(r.get("verdict") == "FAIL" for r in _records_of(row, attempt, root))
+
+
+def _grade_of(row: int, attempt: int, root: Path) -> dict[str, Any]:
+    g = json.loads((root / GRADE_FILES[row].format(a=attempt)).read_text())
+    assert isinstance(g, dict)
+    return g
+
+
+def _grade_problem(row: int, attempt: int, root: Path) -> str | None:
+    """None if the grade file of ``row`` at ``attempt`` parses to an object bound to EVERY planned host record
+    of the row, else the first defect naming the grade file and the field.  The bound keys are those the real
+    writers emit: ``attempt`` and ``verdict`` (PASS/FAIL) for all; ``variant`` ("b" for rows 19/20, absent
+    for 15/16/17); PAR-STAT rows: ``provenance`` code_sha / src_ionmc_tree / table_id equal to the records',
+    ``provenance.ion_candidate`` equal to the records' arm (absent for arm none), ``provenance.eff_digest``
+    equal to the python/warp records' and ``provenance.eff_digest_control`` to the control record's;
+    PERF row 17: ``code_sha`` equal to the records' and ``cases`` keyed by exactly PERF_CASES."""
+    gname = GRADE_FILES[row].format(a=attempt)
+    try:
+        g = json.loads((root / gname).read_text())
+    except (OSError, ValueError):
+        return f"grade record {gname} is not valid JSON"
+    if not isinstance(g, dict):
+        return f"grade record {gname} is not a JSON object"
+    if g.get("attempt") != attempt:
+        return f"grade record {gname} field attempt is {g.get('attempt')!r}, expected {attempt!r}"
+    want_variant = "b" if row in (19, 20) else None
+    if g.get("variant") != want_variant:
+        return f"grade record {gname} field variant is {g.get('variant')!r}, expected {want_variant!r}"
+    if g.get("verdict") not in ("PASS", "FAIL"):
+        return f"grade record {gname} field verdict is {g.get('verdict')!r}, expected 'PASS' or 'FAIL'"
+    recs = {n: json.loads((root / n).read_text()) for n in planned_record_names(row, attempt)}
+    if row == 17:
+        if not isinstance(g.get("cases"), dict) or sorted(g["cases"]) != sorted(PERF_CASES):
+            return f"grade record {gname} field cases must have exactly the keys {sorted(PERF_CASES)}"
+        for n, r in recs.items():
+            if not isinstance(g.get("code_sha"), str) or g.get("code_sha") != r.get("code_sha"):
+                return f"grade record {gname} field code_sha {g.get('code_sha')!r} != record {n} {r.get('code_sha')!r}"
+        return None
+    prov = g.get("provenance")
+    if not isinstance(prov, dict):
+        return f"grade record {gname} field provenance is not an object"
+    for n, r in recs.items():
+        for key in PROVENANCE_KEYS:
+            if not isinstance(prov.get(key), str) or prov.get(key) != r.get(key):
+                return f"grade record {gname} field provenance.{key} {prov.get(key)!r} != record {n} {r.get(key)!r}"
+        arm = arm_name(r)
+        if prov.get("ion_candidate", "none") != arm:
+            return (f"grade record {gname} field provenance.ion_candidate {prov.get('ion_candidate', 'none')!r} "
+                    f"!= record {n} arm {arm!r}")  # fmt: skip
+        dkey = "eff_digest_control" if "control" in n else "eff_digest"
+        if not isinstance(prov.get(dkey), str) or prov.get(dkey) != r.get("eff_digest"):
+            return f"grade record {gname} field provenance.{dkey} {prov.get(dkey)!r} != record {n} {r.get('eff_digest')!r}"
+    return None
 
 
 def _evidence_problem(row: int, attempt: int, root: Path) -> str | None:
     """None if the evidence of ``row`` at ``attempt`` is COMPLETE, else the first defect (naming the record or
     field): every record of ``planned_record_names`` exists, parses, carries the row, the attempt and one
-    ``src_ionmc_tree`` equal across the row, and the grade file exists for the rows in GRADE_FILES."""
+    ``src_ionmc_tree`` equal across the row, and, for the rows in GRADE_FILES, the grade file
+    exists and is bound to the records (``_grade_problem``)."""
     trees: set[Any] = set()
     for name in planned_record_names(row, attempt):
         f = root / name
@@ -341,8 +396,10 @@ def _evidence_problem(row: int, attempt: int, root: Path) -> str | None:
         trees.add(tree)
     if len(trees) != 1:
         return f"records of row {row} carry different src_ionmc_tree fields {sorted(trees)}"
-    if row in GRADE_FILES and not (root / GRADE_FILES[row].format(a=attempt)).is_file():
-        return f"grade record {GRADE_FILES[row].format(a=attempt)} is missing"
+    if row in GRADE_FILES:
+        if not (root / GRADE_FILES[row].format(a=attempt)).is_file():
+            return f"grade record {GRADE_FILES[row].format(a=attempt)} is missing"
+        return _grade_problem(row, attempt, root)
     return None
 
 
@@ -353,8 +410,7 @@ def attempt_passed(row: int, attempt: int, root: Path) -> bool:
     if _evidence_problem(row, attempt, root) is not None:
         return False
     if row in GRADE_FILES:
-        g = root / GRADE_FILES[row].format(a=attempt)
-        return bool(json.loads(g.read_text()).get("verdict") == "PASS")
+        return _grade_of(row, attempt, root).get("verdict") == "PASS"
     return all(r.get("verdict") == "PASS" for r in _records_of(row, attempt, root))
 
 
