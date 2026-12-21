@@ -51,11 +51,34 @@ def marker(body: str, lead: str = "- 2026-12-23 ") -> str:
 
 
 IR_REQ = json.dumps({"request_id": IR, "status": "resolved"}).encode()
-IR_RESP = json.dumps({"request_id": IR, "resolved_at_utc": "2026-12-20T17:00:00+00:00",
-                      "response": "go", "operator_note": "n"}).encode()  # fmt: skip
+# the ACTUAL committed Option-C response bytes (W21 F1): never a synthetic stand-in
+IR_RESP = subprocess.run(
+    ["git", "show", f"HEAD:{C.HOLD_RESPONSE_REL}"], cwd=ROOT, check=True, capture_output=True
+).stdout
 IR_SHA = hashlib.sha256(IR_RESP).hexdigest()
-ANSWERED = f"answered by the operator; no model change; response sha256 {IR_SHA}"
-IR_FILES = {C.HOLD_REQUEST_REL: IR_REQ, C.HOLD_RESPONSE_REL: IR_RESP}
+AMEND_HEADING = "### Amendment A-14 (test fixture): Option C, no model change"
+AMEND_SECTION = AMEND_HEADING + "\nThe committed response provides data; no model change.\n"
+AMEND_TEXT_SHA = hashlib.sha256(AMEND_SECTION.encode()).hexdigest()
+
+
+def disposition_doc(**kw: Any) -> dict[str, Any]:
+    doc = {"schema": C.SCHEMA_HOLD_DISPOSITION, "request_id": IR, "response_sha256": IR_SHA,
+           "disposition": "no_model_change", "amendment_heading": AMEND_HEADING,
+           "amendment_text_sha256": AMEND_TEXT_SHA, "review_id": "REVIEW-" + "ab" * 16,
+           "recorded_at_utc": "2026-12-21T09:00:00Z"}  # fmt: skip
+    doc.update(kw)
+    return doc
+
+
+def disposition_bytes(**kw: Any) -> bytes:
+    return json.dumps(disposition_doc(**kw), indent=2).encode()
+
+
+DISP = disposition_bytes()
+DISP_SHA = hashlib.sha256(DISP).hexdigest()
+ANSWERED = (f"answered by the operator; no model change; response sha256 {IR_SHA}; "
+            f"disposition sha256 {DISP_SHA}")  # fmt: skip
+IR_FILES = {C.HOLD_REQUEST_REL: IR_REQ, C.HOLD_RESPONSE_REL: IR_RESP, C.HOLD_DISPOSITION_REL: DISP}
 RESOLVED_BLOB = IR_FILES.get
 
 
@@ -190,7 +213,7 @@ NOW = EARLIEST + timedelta(days=1)
         (marker("answered, data make H2 evaluable"), NOW, False),
         (PLAN_OK, EARLIEST, True),
         (PLAN_OK, NOW, True),
-        (marker(ANSWERED), EARLIEST - timedelta(days=2), True),
+        ("intro\n" + marker(ANSWERED) + "\n\n" + AMEND_SECTION, EARLIEST - timedelta(days=2), True),
     ],
 )
 def test_hold_cleared_cases(text: str, now: datetime, ok: bool) -> None:
@@ -207,7 +230,8 @@ def test_hold_naive_clock_is_a_programming_error() -> None:
 
 # --- the marker is bound to the committed intervention resolution (forged-marker regressions)
 ANS_NOW = datetime(2026, 12, 21, 12, 0, tzinfo=UTC)  # after the resolution instant
-ANS_PLAN = "intro\n" + marker(ANSWERED) + "\n"
+ANS_PLAN = "intro\n" + marker(ANSWERED) + "\n\n" + AMEND_SECTION
+ANS_SUFFIX = "\n" + marker(ANSWERED) + "\n\n" + AMEND_SECTION
 
 
 def blob_of(**files: bytes | None) -> Any:
@@ -222,7 +246,12 @@ def resp_for(**kw: Any) -> bytes:
 
 def test_hold_answered_is_cleared_only_with_the_bound_resolution_record() -> None:
     why, info = C.hold_evaluate(ANS_PLAN, ANS_NOW, blob=RESOLVED_BLOB)
-    assert why is None and info == {"hold_outcome": "answered", "hold_response_sha256": IR_SHA}
+    assert why is None and info == {
+        "hold_outcome": "answered",
+        "hold_response_sha256": IR_SHA,
+        "hold_disposition_sha256": DISP_SHA,
+        "hold_amendment_heading": AMEND_HEADING,
+    }
     open_req = json.dumps({"request_id": IR, "status": "open"}).encode()
     other_resp = resp_for(request_id="IR-20261101-000000-AAAAAA")
     other_sha = f"answered by the operator; no model change; response sha256 {'0' * 64}"
@@ -243,12 +272,12 @@ def test_hold_answered_is_cleared_only_with_the_bound_resolution_record() -> Non
         why, info = C.hold_evaluate(ANS_PLAN, ANS_NOW, blob=b)
         assert why is not None and info["hold_outcome"] is None, what
     # the quoted sha256 is not the committed response's
-    plan = "intro\n" + marker(other_sha) + "\n"
+    plan = "intro\n" + marker(other_sha) + "\n\n" + AMEND_SECTION
     assert C.hold_cleared(plan, ANS_NOW, blob=RESOLVED_BLOB) is not None
     # a marker without any sha, and one with a truncated sha
-    bare = "intro\n" + marker("answered by the operator; no model change") + "\n"
+    bare = "intro\n" + marker("answered by the operator; no model change") + "\n\n" + AMEND_SECTION
     assert C.hold_cleared(bare, ANS_NOW, blob=RESOLVED_BLOB) is not None
-    short = "intro\n" + marker(f"{ANSWERED[:-1]}") + "\n"
+    short = "intro\n" + marker(f"{ANSWERED[:-1]}") + "\n\n" + AMEND_SECTION
     assert C.hold_cleared(short, ANS_NOW, blob=RESOLVED_BLOB) is not None
     # the clock must not be before the resolution
     assert C.hold_cleared(ANS_PLAN, datetime(2026, 12, 20, 16, 0, tzinfo=UTC), blob=RESOLVED_BLOB)
@@ -256,9 +285,100 @@ def test_hold_answered_is_cleared_only_with_the_bound_resolution_record() -> Non
     assert C.head_blob("no/such/file.json") is None
 
 
+# --- W21 F1: the answered outcome needs a committed, write-once disposition record
+def _ans(
+    plan: str = ANS_PLAN, disp: bytes | None = DISP, now: datetime = ANS_NOW
+) -> tuple[Any, Any]:
+    files = dict(IR_FILES)
+    if disp is None:
+        files.pop(C.HOLD_DISPOSITION_REL)
+    else:
+        files[C.HOLD_DISPOSITION_REL] = disp
+    return C.hold_evaluate(plan, now, blob=files.get)
+
+
+def _plan_for(disp: bytes, section: str = AMEND_SECTION) -> str:
+    dsha = hashlib.sha256(disp).hexdigest()
+    ans = ANSWERED.replace(DISP_SHA, dsha)
+    return "intro\n" + marker(ans) + "\n\n" + section
+
+
+def test_hold_correct_response_marker_without_disposition_is_not_cleared() -> None:
+    why, info = _ans(disp=None)
+    assert why is not None and "hold-disposition.json" in why and info["hold_outcome"] is None
+
+
+def test_hold_disposition_model_changed_is_not_cleared() -> None:
+    disp = disposition_bytes(disposition="model_changed")
+    why, _ = _ans(plan=_plan_for(disp), disp=disp)
+    assert why == "the amendment changed the model: B1-R re-run required"
+
+
+def test_hold_disposition_response_sha_mismatch_is_refused() -> None:
+    disp = disposition_bytes(response_sha256="0" * 64)
+    why, _ = _ans(plan=_plan_for(disp), disp=disp)
+    assert why is not None and "response_sha256" in why
+    other = disposition_bytes(request_id="IR-20261101-000000-AAAAAA")
+    why, _ = _ans(plan=_plan_for(other), disp=other)
+    assert why is not None  # load refuses: wrong request id
+
+
+def test_hold_amendment_section_sha_mismatch_is_refused() -> None:
+    disp = disposition_bytes(amendment_text_sha256="1" * 64)
+    why, _ = _ans(plan=_plan_for(disp), disp=disp)
+    assert why is not None and "amendment section" in why
+    # the section was edited after the disposition was recorded
+    why, _ = _ans(plan=ANS_PLAN.replace("no model change.", "a model change."))
+    assert why is not None and "amendment section" in why
+    # heading absent / duplicated
+    why, _ = _ans(plan=ANS_PLAN.replace(AMEND_HEADING, "### other"))
+    assert why is not None and "exactly once" in why
+    why, _ = _ans(plan=ANS_PLAN + "\n" + AMEND_SECTION)
+    assert why is not None and "exactly once" in why
+
+
+def test_hold_marker_must_quote_the_disposition_sha_and_clock_must_follow_it() -> None:
+    no_disp_sha = "intro\n" + marker(
+        f"answered by the operator; no model change; response sha256 {IR_SHA}"
+    )
+    why, _ = _ans(plan=no_disp_sha + "\n\n" + AMEND_SECTION)
+    assert why is not None and "disposition sha256" in why
+    why, _ = _ans(
+        now=datetime(2026, 12, 21, 8, 58, tzinfo=UTC)
+    )  # after resolution, before recording
+    assert why is not None and "disposition record" in why
+
+
+def test_hold_disposition_load_refuses_schema_and_field_problems() -> None:
+    assert C.hold_disposition_load(DISP)["disposition"] == "no_model_change"
+    bad = [None, b"[]", b"not json", disposition_bytes(schema="x"), disposition_bytes(review_id="REVIEW-1"),  # noqa: E501
+           disposition_bytes(disposition="maybe"), disposition_bytes(recorded_at_utc="soon"),
+           disposition_bytes(recorded_at_utc="2026-12-21T10:00:00"),
+           disposition_bytes(amendment_text_sha256="zz"), disposition_bytes(amendment_heading="text"),  # noqa: E501
+           json.dumps({**disposition_doc(), "extra": 1}).encode(),
+           json.dumps({k: v for k, v in disposition_doc().items() if k != "review_id"}).encode()]  # fmt: skip  # noqa: E501
+    for b in bad:
+        with pytest.raises(SystemExit) as exc:
+            C.hold_disposition_load(b)
+        assert exc.value.code == 2
+
+
+def test_hold_plan_section_bytes() -> None:
+    text = "a\n## top\nx\n### H\nbody\nmore\n### next\nz\n"
+    assert C.plan_section_bytes(text, "### H") == b"### H\nbody\nmore\n"
+    assert C.plan_section_bytes(text, "### missing") is None
+    assert C.plan_section_bytes(text + "### H\n", "### H") is None
+    assert C.plan_section_bytes("### H\nlast\n", "### H") == b"### H\nlast\n"
+
+
 def test_hold_default_b_is_closed_once_an_answer_is_committed() -> None:
     why, info = C.hold_evaluate(PLAN_OK, NOW, blob=no_ir)
-    assert why is None and info == {"hold_outcome": "default-B", "hold_response_sha256": None}
+    assert why is None and info == {
+        "hold_outcome": "default-B",
+        "hold_response_sha256": None,
+        "hold_disposition_sha256": None,
+        "hold_amendment_heading": None,
+    }
     assert (
         C.hold_cleared(PLAN_OK, NOW, blob=RESOLVED_BLOB) is not None
     )  # a response.json is committed
@@ -460,7 +580,7 @@ def test_run_unit_refusals_and_success_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root = gate_root(tmp_path, monkeypatch)
-    (root / C.PLAN_REL).write_text((root / C.PLAN_REL).read_text() + "\n" + marker(ANSWERED) + "\n")
+    (root / C.PLAN_REL).write_text((root / C.PLAN_REL).read_text() + ANS_SUFFIX)
     monkeypatch.setattr(C, "a13_rule_text_sha256", lambda *_a: C.A13_HASH_EXPECTED)
     ran: list[tuple[str, int, int]] = []
 
@@ -489,10 +609,17 @@ def test_run_unit_refusals_and_success_path(
     monkeypatch.setattr(
         C, "rehearsal_validate_c3", lambda *a, **k: None
     )  # tested apart (seal file)
+    # W21 F2: the signed-artifact recomputation (genuine = the committed record; tested apart)
+    monkeypatch.setattr(C, "compute_rehearsal_record", lambda g, h: json.loads(rpath.read_text()))
     refuses()  # verdict STOP
     rpath.write_text(json.dumps({**reh, "verdict": "PASS", "src_ionmc_tree": "0" * 40}))
     refuses()  # rehearsed tree differs
     rpath.write_text(json.dumps({**reh, "verdict": "PASS"}))
+    with monkeypatch.context() as mp:  # a self-consistent forgery differs from the recomputation
+        mp.setattr(
+            C, "compute_rehearsal_record", lambda g, h: {**reh, "verdict": "PASS", "units": {}}
+        )
+        refuses()
     with monkeypatch.context() as mp:
         mp.setattr(C, "rehearsal_validate_c3", lambda *a, **k: "a flipped within_bounds")
         refuses()  # the record is not a fully validated PASS
@@ -549,6 +676,7 @@ def test_run_unit_reads_the_head_blob_not_the_working_tree(
         return None if rec == committed else "differs from the committed blob"
 
     monkeypatch.setattr(C, "rehearsal_validate_c3", validate)
+    monkeypatch.setattr(C, "compute_rehearsal_record", lambda g, h: dict(committed))
     # a dirty working-tree edit (a forged STOP-free record) does not change the outcome
     (root / C.C3_REL / C.REHEARSAL_NAME).write_text(json.dumps({**committed, "forged": 1}))
     doc, sha = C.require_rehearsal_pass({"src_ionmc_tree": C.C3_SRC_TREE})
@@ -637,7 +765,7 @@ def test_cli_option_combinations_refused(tmp_path: Path) -> None:
 # --- run --par-hist (stubbed b1) -----------------------------------------------------------------
 def test_run_parhist_stubbed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = gate_root(tmp_path, monkeypatch)
-    (root / C.PLAN_REL).write_text((root / C.PLAN_REL).read_text() + "\n" + marker(ANSWERED) + "\n")
+    (root / C.PLAN_REL).write_text((root / C.PLAN_REL).read_text() + ANS_SUFFIX)
     monkeypatch.setattr(C, "a13_rule_text_sha256", lambda *_a: C.A13_HASH_EXPECTED)
     ph = root / C.C3_REL / C.PARHIST_LEDGER_NAME
     with pytest.raises(SystemExit) as exc:
@@ -749,7 +877,7 @@ def test_rehearse_loop_prints_cons5_and_refuses_a_consumed_rehearsal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     root = gate_root(tmp_path, monkeypatch)
-    (root / C.PLAN_REL).write_text((root / C.PLAN_REL).read_text() + "\n" + marker(ANSWERED) + "\n")
+    (root / C.PLAN_REL).write_text((root / C.PLAN_REL).read_text() + ANS_SUFFIX)
     monkeypatch.setattr(C, "a13_rule_text_sha256", lambda *_a: C.A13_HASH_EXPECTED)
     fractions = {k: 0.0 for k in C.GRADE.COUNT_BOUNDS}
     fractions[C.GRADE.ENERGY_FRACTION] = 0.0

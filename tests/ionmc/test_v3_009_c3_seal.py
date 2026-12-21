@@ -480,8 +480,21 @@ def test_rehearse_bind_pass_writes_the_record_once(
     assert out.count("within bounds") == 25 and "verdict PASS" in out
     # the host side accepts the written records (HEAD blobs: signed record, manifest, CONS-5, ...)
     ctx = {"src_ionmc_tree": C.C3_SRC_TREE}
-    doc, _ = C.require_rehearsal_pass(ctx, head_of(bindw))
+    doc, _ = C.require_rehearsal_pass(ctx, head_of(bindw), bindw["gen"], bindw["hr"])
     assert doc["units"]["c3-case23-K"]["eff_digest"] == "e" * 64
+    # W21 F2: a consistently fabricated PASS (validator satisfied) differs from the recomputation
+    forged = json.loads(bindw["out"].read_text())
+    forged["units"]["c3-case23-K"]["eff_digest"] = "f" * 64
+    forged["projection"]["total_h"] = 0.5
+    forged["output_manifest_sha256"] = "0" * 64
+    real = head_of(bindw)
+    fb = lambda rel: json.dumps(forged).encode() if rel.endswith(C.REHEARSAL_NAME) else real(rel)  # noqa: E731
+    bindw["mp"].setattr(C, "rehearsal_validate_c3", lambda *a, **k: None)
+    with pytest.raises(SystemExit) as exc:
+        C.require_rehearsal_pass(ctx, fb, bindw["gen"], bindw["hr"])
+    assert exc.value.code == 2
+    assert C.REHEARSAL_POST_FIELDS == frozenset()
+    assert "first differing key path: /output_manifest_sha256" in capsys.readouterr().err
     # written once: a second invocation refuses and does not touch the record
     before = bindw["out"].read_bytes()
     with pytest.raises(SystemExit) as exc:
@@ -808,8 +821,16 @@ IR_REQ = json.dumps({"request_id": IR_ID, "status": "resolved"}, indent=1) + "\n
 IR_RESP = json.dumps({"request_id": IR_ID, "resolved_at_utc": "2026-12-20T17:00:00+00:00",
                       "response": "go", "operator_note": "n"}, indent=1) + "\n"  # fmt: skip
 IR_RESP_SHA = hashlib.sha256(IR_RESP.encode()).hexdigest()
+AMEND_HEADING = "### Amendment A-14 (seal fixture): Option C, no model change"
+AMEND_SECTION = AMEND_HEADING + "\nThe committed response provides data; no model change.\n"
+DISP_BYTES = json.dumps({
+    "schema": "ionmc-c3-hold-disposition-1", "request_id": IR_ID, "response_sha256": IR_RESP_SHA,
+    "disposition": "no_model_change", "amendment_heading": AMEND_HEADING,
+    "amendment_text_sha256": hashlib.sha256(AMEND_SECTION.encode()).hexdigest(),
+    "review_id": "REVIEW-" + "cd" * 16, "recorded_at_utc": "2026-12-21T09:00:00Z"}, indent=1) + "\n"  # fmt: skip  # noqa: E501
+DISP_SHA = hashlib.sha256(DISP_BYTES.encode()).hexdigest()
 MARKER = (f"- 2026-12-24 A-13 item (13) hold cleared ({IR_ID}): answered by the operator; no model "
-          f"change; response sha256 {IR_RESP_SHA}.")  # fmt: skip
+          f"change; response sha256 {IR_RESP_SHA}; disposition sha256 {DISP_SHA}.")  # fmt: skip
 REH_RUN_DURATION = 3600.0
 REH_HREC = json.dumps({"run_id": "RUN-reh", "duration_seconds": REH_RUN_DURATION})
 B1_FILES = ("par-fn-attempt-2.json", "perf-grade-attempt-2.json")
@@ -846,7 +867,8 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     git(root, "init", "-q")
     plan = PLAN.read_text(encoding="utf-8")
     assert C._hold_lines(plan) == []
-    _put(root, C.PLAN_REL, plan.rstrip("\n") + "\n" + MARKER + "\n")
+    _put(root, C.PLAN_REL, plan.rstrip("\n") + "\n" + MARKER + "\n\n" + AMEND_SECTION)
+    _put(root, C.HOLD_DISPOSITION_REL, DISP_BYTES)
     _put(root, "src/ionmc/x.py", "x = 1\n")
     _put(root, "validation/scripts/y.py", "y = 1\n")
     _put(root, "tests/z.py", "z = 1\n")
@@ -870,7 +892,8 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
            "predicates_sha256": _sha(b"{}"), "plan_sha256": _sha(plan_b), "run_id": "RUN-reh",
            "host_record_sha256": _sha(REH_HREC.encode()),
            "hold_marker_line_sha256": hold_sha, "hold_outcome": "answered",
-           "hold_response_sha256": IR_RESP_SHA,
+           "hold_response_sha256": IR_RESP_SHA, "hold_disposition_sha256": DISP_SHA,
+           "hold_amendment_heading": AMEND_HEADING,
            "duration_seconds": REH_RUN_DURATION, "footer": C.FOOTER}  # fmt: skip
     _put(root, f"{C.C3_REL}/{C.REHEARSAL_NAME}", json.dumps(reh, indent=1) + "\n")
     _put(root, f"{C.C3_REL}/{C.REHEARSAL_HOST_RECORD_NAME}", REH_HREC)
@@ -885,7 +908,37 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
           "plan_sha": _sha(plan_b), "mp": monkeypatch, "reh": reh}  # fmt: skip
     rp["ci_json"] = make_ci(tmp_path, s_sha)
     rp["parhist_log"] = make_log(tmp_path, s_sha)
+    rp["val_json"] = make_val(tmp_path, s_sha, rp["ci_json"], rp["parhist_log"])
+    monkeypatch.setattr(D, "pinned_trust", lambda: VAL_TRUST)
+    monkeypatch.setattr(
+        C, "lv_inventory", stub_inventory
+    )  # the real window is tested apart (F4 tests)
     return rp
+
+
+def stub_inventory(host_records: Path, reh_run_id: str) -> dict[str, Any]:
+    """Stand-in for ``C.lv_inventory`` on the synthetic (non-RUN-pattern) host records:
+    the window is every materialized record file; no signed archive inventory."""
+    recs: dict[str, Any] = {}
+    for f in sorted(host_records.glob("*.json")):
+        rec = json.loads(f.read_text())
+        if "argv" not in rec:  # minimal fixture record: infer the planned argv from the run id
+            st = f.stem
+            if st == reh_run_id:
+                ent = {"cmd": "rehearse"}
+            elif st.startswith("RUN-ph-"):
+                case, arm = st[len("RUN-ph-") :].rsplit("-", 1)
+                ent = {"cmd": "run", "par_hist": True, "case": case, "arm": arm}
+            else:
+                ent = {"cmd": "run", "unit": st[len("RUN-") :]}
+            rec = {**rec, "argv": C.expected_argv_c3(ent), "succeeded": True, "exit_code": 0,
+                   "timed_out": False}  # fmt: skip
+        recs[f.stem] = (rec, f.read_bytes())
+    if reh_run_id not in recs:  # the rehearsal record sits in the archive, not in the fixture tree
+        rec = {"argv": C.expected_argv_c3({"cmd": "rehearse"}), "succeeded": True, "exit_code": 0,
+               "timed_out": False, "duration_seconds": REH_RUN_DURATION}  # fmt: skip
+        recs[reh_run_id] = (rec, json.dumps(rec).encode())
+    return {"source": max(recs), "window": dict.fromkeys(recs), "inventory": {}, "records": recs}
 
 
 PH_NODES = [f"tests/ionmc/test_v3_009_b1_par_hist.py::test_par_hist[{n}]"
@@ -902,10 +955,10 @@ def make_ci(
     run_head: str | None = None,
 ) -> Path:
     """A machine-shaped ``inspect_task_ci`` output (the tool's own key set)."""
-    run = {"id": 5001, "name": "ci", "status": "completed", "conclusion": "success",
+    run = {"id": 5001, "name": "CI", "status": "completed", "conclusion": "success",
            "head_sha": run_head or s_sha, "html_url": "https://example.invalid/runs/5001",
-           "jobs": [{"id": 1, "name": "lint", "conclusion": "success"},
-                    {"id": 2, "name": "tests", "conclusion": job}]}  # fmt: skip
+           "jobs": [{"id": i, "name": n, "conclusion": job if n == "tests" else "success"}
+                    for i, n in enumerate(sorted(C.CI_REQUIRED_JOBS))]}  # fmt: skip
     doc = {"status": "observed", "task_id": "v3-009", "head_sha": head or s_sha, "pr_number": 97,
            "workflow_runs": [run]}  # fmt: skip
     p = tmp / name
@@ -948,8 +1001,49 @@ def make_log(
     return d
 
 
+VAL_KEY = C.D._host_modules()[0].keypair_from_seed(b"\x07" * 32)
+VAL_TRUST = {"validation-manager": {VAL_KEY.key_id: VAL_KEY.public_key.hex()}}
+
+
+def make_val(
+    tmp: Path,
+    s_sha: str,
+    ci: Path,
+    log: Path,
+    *,
+    shape: str = "record",
+    name: str = "val.json",
+    sign: bool = True,
+    signer: str = "validation-manager",
+    **over: Any,
+) -> Path:
+    """A ``record_local_validation``-shaped record signed with the test key (the pinned trust map
+    of the fixture holds its public key); ``over`` overrides top-level fields, ``det_*`` details."""
+    att = C.D._host_modules()[0]
+    ci_raw = ci.read_bytes()
+    ids = [r["id"] for r in json.loads(ci_raw)["workflow_runs"]]
+    det = {"ci_json_sha256": _sha(ci_raw), "ci_head_sha": s_sha, "ci_run_ids": ids,
+           "parhist_logdir": log.name, "parhist_log_sha256": _sha((log / "log.txt").read_bytes()),
+           "parhist_meta_sha256": _sha((log / "meta.json").read_bytes()),
+           "parhist_command_sha256": _sha((log / "command.txt").read_bytes()),
+           "parhist_nodes": sorted(PH_NODES)}  # fmt: skip
+    det.update({k[4:]: v for k, v in over.items() if k.startswith("det_")})
+    rec = {"schema_version": 1, "validation_id": "VAL-20261221-000000-ABCDEF", "task_id": "V3-009",
+           "recorded_at_utc": "2026-12-21T00:00:00+00:00", "suite": C.C3_FORCED_PATH_SUITE,
+           "status": "passed", "summary": "forced path", "details": det, "git_sha": s_sha}  # fmt: skip  # noqa: E501
+    rec.update({k: v for k, v in over.items() if not k.startswith("det_")})
+    if sign:
+        rec = att.sign_record(rec, VAL_KEY, signer)
+    doc = {"record": rec, "validation": {"validation": rec}, "records": {"records": [rec]}}[
+        {"record": "record", "validation": "validation", "records": "records"}[shape]
+    ]
+    p = tmp / name
+    p.write_text(json.dumps(doc))
+    return p
+
+
 def seal_cmd(rp: Any, gen: Path, hr: Path) -> int:
-    return int(C.cmd_seal(gen, hr, rp["ci_json"], rp["parhist_log"]))
+    return int(C.cmd_seal(gen, hr, rp["ci_json"], rp["parhist_log"], rp["val_json"]))
 
 
 def clean_forced(rp: Any) -> None:
@@ -973,7 +1067,8 @@ def evidence_tree(
     common = {"src_ionmc_tree": rp["tree"], "ledger_sha256": C.C3_LEDGER_SHA256,
               "a13_rule_text_sha256": C.A13_HASH_EXPECTED, "plan_sha256": rp["plan_sha"],
               "predicates_sha256": _sha(b"{}"), "hold_marker_sha256": rp["hold"],
-              "hold_outcome": "answered", "hold_response_sha256": IR_RESP_SHA}  # fmt: skip
+              "hold_outcome": "answered", "hold_response_sha256": IR_RESP_SHA,
+              "hold_disposition_sha256": DISP_SHA, "hold_amendment_heading": AMEND_HEADING}  # fmt: skip  # noqa: E501
     for u in C.c3_units():
         rid = f"RUN-{u['unit']}"
         argv_of[rid] = (C.expected_argv_c3({"cmd": "run", "unit": u["unit"]}), s_sha)
@@ -1234,7 +1329,7 @@ def test_seal_writes_the_manifest_once_and_seal_problem_accepts_it(
     assert "ci_forced_path_run_id" not in m and m["summaries_rebuilt"] is True
     ci, ph = m["ci_forced_path"], m["parhist_forced_path"]
     assert ci["head_sha"] == repo["S"] and ci["run_id"] == 5001 and ci["html_url"].endswith("5001")
-    assert set(ci["jobs"].values()) == {"success"} and len(ci["jobs"]) == 2
+    assert set(ci["jobs"].values()) == {"success"} and len(ci["jobs"]) == 5
     assert ci["file_sha256"] == _sha((root / C.C3_REL / C.CI_NAME).read_bytes())
     assert ph["commit"] == repo["S"] and ph["nodes"] == PH_NODES and ph["n_nodes"] == 6
     assert ph["logdir_name"] == repo["parhist_log"].name
@@ -1414,7 +1509,7 @@ def test_seal_bind_refuses_a_rehearsal_recomputation_mismatch(
 
     repo["mp"].setattr(C, "compute_rehearsal_record", lambda *a, **k: differing())
     refused(repo, gen, hr)
-    assert "first differing key: units" in capsys.readouterr().err
+    assert "first differing key path: /units" in capsys.readouterr().err
 
 
 def test_actual_lv_duration_against_the_cap(repo: Any, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1672,9 +1767,23 @@ def test_seal_refuses_bad_parhist_log(repo: Any, capsys: Any, what: str, needle:
 
 def test_seal_accepts_the_valid_pair_and_binds_both_blocks(repo: Any) -> None:
     gen, hr, m, u_sha = _seal_setup(repo)
-    assert set(m["ci_forced_path"]) == {"run_id", "html_url", "head_sha", "jobs", "file_sha256"}
+    assert set(m["ci_forced_path"]) == {
+        "run_id",
+        "html_url",
+        "head_sha",
+        "run_ids",
+        "jobs",
+        "file_sha256",
+    }
     assert set(m["parhist_forced_path"]) == {"logdir_name", "commit", "nodes", "n_nodes",
-                                             "log_sha256", "meta_sha256"}  # fmt: skip
+                                             "log_sha256", "meta_sha256", "command_sha256"}  # fmt: skip  # noqa: E501
+    assert set(m["forced_path_validation"]) == {
+        "validation_id",
+        "key_id",
+        "suite",
+        "git_sha",
+        "sha256",
+    }
     assert "ci_forced_path_run_id" not in m and "ci_forced_path_note" not in m
     assert C.seal_problem(m, u_sha, generated=gen, host_records=hr) is None
 
@@ -1716,7 +1825,7 @@ def test_seal_problem_detects_a_tampered_copied_evidence_file(repo: Any) -> None
 
 
 def test_cli_seal_takes_the_forced_path_inputs_only_for_the_manifest(repo: Any) -> None:
-    for argv in (["seal", "--bind", "--ci-json", "x"], ["seal", "--verify", "--parhist-log", "x"],
+    for argv in (["seal", "--bind", "--ci-json", "x"], ["seal", "--verify", "--parhist-log", "x"], ["seal", "--bind", "--val-json", "x"],  # noqa: E501
                  ["seeds", "--ci-json", "x"]):  # fmt: skip
         with pytest.raises(SystemExit) as exc:
             C.main(argv)
@@ -1737,6 +1846,8 @@ def test_cli_seal_takes_the_forced_path_inputs_only_for_the_manifest(repo: Any) 
                 str(repo["ci_json"]),
                 "--parhist-log",
                 str(repo["parhist_log"]),
+                "--val-json",
+                str(repo["val_json"]),
             ]
         )
         == 0
@@ -1907,3 +2018,171 @@ def test_unit_summary_is_summarise_plus_the_c3_fields(patched: Any) -> None:
     assert C.seen_adjacent_for(C.unit_by_name("c3-case22-B"))["observables"] == ["TD-FULL-N"]
     assert C.seen_adjacent_for(C.unit_by_name("c3-case26-K")) is None
     assert C.seen_adjacent_for(C.unit_by_name("c3-case23-B")) is None
+
+
+# --- W21 F3: forced-path evidence authenticity ----------------------------------------------------
+def _ci_doc(s: str, jobs: list[str], name: str = "CI") -> dict[str, Any]:
+    run = {"id": 7, "name": name, "status": "completed", "conclusion": "success", "head_sha": s,
+           "html_url": "u", "jobs": [{"id": i, "name": n, "conclusion": "success"} for i, n in enumerate(jobs)]}  # fmt: skip  # noqa: E501
+    return {"head_sha": s, "pr_number": 97, "workflow_runs": [run]}
+
+
+def test_ci_block_requires_the_exact_job_set_of_the_ci_workflow() -> None:
+    s = "a" * 40
+    good = sorted(C.CI_REQUIRED_JOBS)
+    assert C.ci_block(json.dumps(_ci_doc(s, good)).encode(), s)["run_ids"] == [7]
+    for jobs, name in (
+        (good[:-1], "CI"),
+        ([*good, "extra"], "CI"),
+        (["lint", "tests"], "CI"),
+        (good, "other"),
+    ):
+        with pytest.raises(C._Problem):
+            C.ci_block(json.dumps(_ci_doc(s, jobs, name)).encode(), s)
+
+
+@pytest.mark.parametrize("what", ["flip", "signer", "sha", "unsigned", "status", "ci-sha", "logsha", "nodes",  # noqa: E501
+                                  "nosuite"])  # fmt: skip
+def test_seal_refuses_a_bad_validation_record(repo: Any, capsys: Any, what: str) -> None:
+    gen, hr = sealed_repo(repo)
+    tmp, s, ci, lg = repo["tmp"], repo["S"], repo["ci_json"], repo["parhist_log"]
+    kw: dict[str, Any] = {
+        "signer": {"signer": "host-runner"}, "sha": {"git_sha": "e" * 40}, "unsigned": {"sign": False},  # noqa: E501
+        "status": {"status": "failed"}, "ci-sha": {"det_ci_json_sha256": "0" * 64},
+        "logsha": {"det_parhist_log_sha256": "0" * 64}, "nodes": {"det_parhist_nodes": PH_NODES[:5]},  # noqa: E501
+        "nosuite": {"suite": "other"}, "flip": {},
+    }[what]  # fmt: skip
+    p = make_val(tmp, s, ci, lg, name="bad.json", **kw)
+    if what == "flip":  # one details byte altered after signing
+        p.write_text(
+            p.read_text().replace("forced path", "forced pat", 1).replace('"passed"', '"passed"')
+        )
+        d = json.loads(p.read_text())
+        d["details"]["parhist_logdir"] = d["details"]["parhist_logdir"] + "x"
+        p.write_text(json.dumps(d))
+    repo["val_json"] = p
+    with pytest.raises(SystemExit) as exc:
+        seal_cmd(repo, gen, hr)
+    assert exc.value.code == 2, what
+
+
+def test_seal_refuses_a_missing_val_json_and_accepts_every_tool_shape(repo: Any) -> None:
+    gen, hr = sealed_repo(repo)
+    repo["val_json"] = None
+    with pytest.raises(SystemExit):
+        seal_cmd(repo, gen, hr)
+    for i, shape in enumerate(("record", "validation", "records")):
+        clean_forced(repo)
+        repo["val_json"] = make_val(repo["tmp"], repo["S"], repo["ci_json"], repo["parhist_log"],
+                                    shape=shape, name=f"shape{i}.json")  # fmt: skip
+        (repo["root"] / C.C3_REL / C.SEAL_MANIFEST_NAME).unlink(missing_ok=True)
+        assert seal_cmd(repo, gen, hr) == 0, shape
+
+
+def test_parhist_block_validates_command_and_summary(repo: Any) -> None:
+    lg = repo["parhist_log"]
+    log, meta, cmd = ((lg / n).read_bytes() for n in ("log.txt", "meta.json", "command.txt"))
+    ok = C.parhist_block(lg.name, log, meta, repo["S"], PH_NODES, cmd)
+    assert ok["command_sha256"] == _sha(cmd)
+    for bad_cmd in (b"pytest tests/ionmc/test_v3_009_b1_par_hist.py\n", b"-rA tests/ionmc/test_v3_009_b1_par_hist.py\n",  # noqa: E501
+                    b"pytest -rA tests/other.py\n"):  # fmt: skip
+        with pytest.raises(C._Problem):
+            C.parhist_block(lg.name, log, meta, repo["S"], PH_NODES, bad_cmd)
+    for bad_log in (log.replace(b"6 passed in 10s", b"5 passed in 10s"),
+                    log.replace(b"6 passed in 10s", b"6 passed, 1 failed in 10s"),
+                    log.replace(b"6 passed in 10s", b"")):  # fmt: skip
+        with pytest.raises(C._Problem):
+            C.parhist_block(lg.name, bad_log, meta, repo["S"], PH_NODES, cmd)
+
+
+# --- W21 F4: complete runtime inventory -----------------------------------------------------------
+def _lv_fixture(repo: Any) -> tuple[Any, Any, Any, Path]:
+    """The sealed fixture's binding / rehearsal record, with ``C.lv_inventory`` replaced by a
+    controllable inventory over synthetic records."""
+    gen, hr, m, u_sha = _seal_setup(repo)
+    root = repo["root"]
+    binding = json.loads((root / C.C3_REL / C.BINDING_NAME).read_text())
+    reh = json.loads((root / C.C3_REL / C.REHEARSAL_NAME).read_text())
+    return (
+        binding,
+        reh,
+        json.loads((root / C.C3_REL / C.REHEARSAL_HOST_RECORD_NAME).read_text()),
+        hr,
+    )
+
+
+def _window(binding: Any, reh: Any, hr: Path) -> dict[str, Any]:
+    base = stub_inventory(hr, reh["run_id"])
+    base["inventory"] = {r: _sha(raw) for r, (_, raw) in base["records"].items()}
+    return base
+
+
+def _with_inv(repo: Any, inv: dict[str, Any]) -> None:
+    repo["mp"].setattr(C, "lv_inventory", lambda *a: inv)
+
+
+def test_lv_window_genuine_and_cap_boundary(repo: Any) -> None:
+    binding, reh, hrec, hr = _lv_fixture(repo)
+    inv = _window(binding, reh, hr)
+    _with_inv(repo, inv)
+    lv = C.lv_accounting(binding, reh, hrec, hr)
+    assert lv["extra_runs"] == [] and lv["inventory_source_run_id"] == max(inv["records"])
+    assert lv["window_run_ids"] == sorted(inv["records"])
+    # the cap counts every window run: push the rehearsal duration to exactly the cap, then +1 s
+    rest = lv["total_seconds"] - REH_RUN_DURATION
+    cap = float(C.LV_CAP_S)
+    for dur, ok in ((cap - rest, True), (cap - rest + 1.0, False)):
+        r2, h2 = {**reh, "duration_seconds": dur}, {**hrec, "duration_seconds": dur}
+        if ok:
+            assert C.lv_accounting(binding, r2, h2, hr)["total_seconds"] == pytest.approx(cap)
+        else:
+            with pytest.raises(C._Problem, match="exceeds"):
+                C.lv_accounting(binding, r2, h2, hr)
+    assert C._lv_block(
+        [{"run_id": "a", "duration_seconds": cap - 5.0}], [{"duration_seconds": 5.0}]
+    )["within_cap"]  # extras count toward the cap
+    with pytest.raises(C._Problem):
+        C._lv_block([{"run_id": "a", "duration_seconds": cap - 5.0}], [{"duration_seconds": 6.0}])
+
+
+def test_lv_window_refuses_omitted_duplicate_failed_and_foreign_runs(repo: Any) -> None:
+    binding, reh, hrec, hr = _lv_fixture(repo)
+    unit_ids = [r for r in _window(binding, reh, hr)["records"] if r.startswith("RUN-c3-")]
+    victim = unit_ids[0]
+
+    def run(mutate: Any, match: str) -> None:
+        inv = _window(binding, reh, hr)
+        mutate(inv)
+        _with_inv(repo, inv)
+        with pytest.raises(C._Problem, match=match):
+            C.lv_accounting(binding, reh, hrec, hr)
+
+    def add(rid: str, **over: Any) -> Any:
+        def f(inv: dict[str, Any]) -> None:
+            rec = {**inv["records"][victim][0], **over}
+            inv["records"][rid] = (rec, json.dumps(rec).encode())
+            inv["window"][rid] = None
+
+        return f
+
+    def omitted(inv: dict[str, Any]) -> None:  # a failed run in the inventory with no record file
+        inv["window"]["RUN-zz-failed"] = _sha(b"x")
+
+    run(omitted, "materialize_host_run_records: RUN-zz-failed")
+    run(add("RUN-zz-dup"), "one-shot violated")
+    run(
+        add("RUN-zz-foreign", argv=["python", "other.py"]),
+        "foreign host run in the campaign window",
+    )
+
+    def failed(inv: dict[str, Any]) -> None:
+        rec = {**inv["records"][victim][0], "succeeded": False, "exit_code": 1}
+        inv["records"][victim] = (rec, json.dumps(rec).encode())
+        inv["inventory"][victim] = _sha(inv["records"][victim][1])
+
+    run(failed, "a failed unit attempt exists: campaign STOP per A-13 item \\(15\\)")
+
+    def bad_digest(inv: dict[str, Any]) -> None:
+        inv["inventory"][victim] = "0" * 64
+
+    run(bad_digest, "differs from the inventory digest")

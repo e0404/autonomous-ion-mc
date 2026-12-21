@@ -964,6 +964,7 @@ HOLD_REQUEST_REL = f"{HOLD_IR_DIR}/request.json"
 HOLD_RESPONSE_REL = f"{HOLD_IR_DIR}/response.json"
 _HOLD_SHA_RE = re.compile(r"response sha256 ([0-9a-f]{64})(?![0-9a-f])")
 HOLD_OUTCOMES = ("default-B", "answered")
+HOLD_KEYS = ("hold_outcome", "hold_response_sha256", "hold_disposition_sha256", "hold_amendment_heading")
 
 
 def head_blob(rel: str, rev: str = "HEAD") -> bytes | None:
@@ -982,31 +983,122 @@ def _json_obj(raw: bytes | None) -> dict[str, Any] | None:
     return doc if isinstance(doc, dict) else None
 
 
-def _answered_problem(ln: str, now_utc: datetime, blob: Callable[[str], bytes | None]
-                      ) -> tuple[str | None, str | None]:  # fmt: skip
-    """The 'answered' outcome is bound to the committed intervention resolution record: request.json
-    resolved, response.json for the same request id with a parseable ``resolved_at_utc`` <= now, and
-    the marker line quotes ``response sha256 <hex>`` of the committed response.json bytes."""
+HOLD_DISPOSITION_NAME = "hold-disposition.json"
+HOLD_DISPOSITION_REL = f"validation/results/nuclear/v3-009/c3/{HOLD_DISPOSITION_NAME}"
+SCHEMA_HOLD_DISPOSITION = "ionmc-c3-hold-disposition-1"
+HOLD_DISPOSITIONS = ("no_model_change", "model_changed")
+_HOLD_DISP_SHA_RE = re.compile(r"disposition sha256 ([0-9a-f]{64})(?![0-9a-f])")
+_HOLD_DISP_KEYS = frozenset({"schema", "request_id", "response_sha256", "disposition", "amendment_heading",
+                             "amendment_text_sha256", "review_id", "recorded_at_utc"})  # fmt: skip
+_REVIEW_ID_RE = re.compile(r"REVIEW-[0-9a-f]{32}")
+_HOLD_HEX64 = re.compile(r"[0-9a-f]{64}")
+
+
+def plan_section_bytes(plan_text: str, heading: str) -> bytes | None:
+    """The plan section that starts at the line equal to ``heading`` and runs up to (not including)
+    the next line that starts with ``## `` or ``### ``; ``None`` unless the heading line occurs exactly
+    once.  Bytes are the UTF-8 encoding of the lines with their original line endings."""
+    lines = plan_text.splitlines(keepends=True)
+    at = [i for i, ln in enumerate(lines) if ln.rstrip("\r\n") == heading]
+    if len(at) != 1:
+        return None
+    end = len(lines)
+    for j in range(at[0] + 1, len(lines)):
+        if lines[j].startswith(("## ", "### ")):
+            end = j
+            break
+    return "".join(lines[at[0]:end]).encode("utf-8")
+
+
+def hold_disposition_load(blob: bytes | None) -> dict[str, Any]:
+    """Parse and validate the committed hold-disposition record (a HEAD blob); refuses (exit 2) on any
+    schema, field, type or format problem.  Exactly the eight keys of ``_HOLD_DISP_KEYS``."""
+    doc = _json_obj(blob)
+    if doc is None:
+        raise refuse(f"{HOLD_DISPOSITION_REL} is not committed at HEAD as a JSON object")
+    if set(doc) != _HOLD_DISP_KEYS:
+        raise refuse(f"{HOLD_DISPOSITION_NAME} keys differ from the schema: "
+                     f"{sorted(set(doc) ^ _HOLD_DISP_KEYS)}")  # fmt: skip
+    if doc["schema"] != SCHEMA_HOLD_DISPOSITION:
+        raise refuse(f"{HOLD_DISPOSITION_NAME} schema is not {SCHEMA_HOLD_DISPOSITION}")
+    if doc["request_id"] != HOLD_IR:
+        raise refuse(f"{HOLD_DISPOSITION_NAME} request_id is not {HOLD_IR}")
+    for k in ("response_sha256", "amendment_text_sha256"):
+        if not isinstance(doc[k], str) or not _HOLD_HEX64.fullmatch(doc[k]):
+            raise refuse(f"{HOLD_DISPOSITION_NAME} {k} is not a sha256")
+    if doc["disposition"] not in HOLD_DISPOSITIONS:
+        raise refuse(f"{HOLD_DISPOSITION_NAME} disposition is not one of {HOLD_DISPOSITIONS}")
+    if not isinstance(doc["amendment_heading"], str) or not doc["amendment_heading"].startswith("#"):
+        raise refuse(f"{HOLD_DISPOSITION_NAME} amendment_heading is not a plan heading line")
+    if not isinstance(doc["review_id"], str) or not _REVIEW_ID_RE.fullmatch(doc["review_id"]):
+        raise refuse(f"{HOLD_DISPOSITION_NAME} review_id is not REVIEW-<32 hex>")
+    try:
+        at = datetime.fromisoformat(str(doc["recorded_at_utc"]).replace("Z", "+00:00"))
+    except ValueError:
+        raise refuse(f"{HOLD_DISPOSITION_NAME} recorded_at_utc is not ISO-8601") from None
+    if at.tzinfo is None:
+        raise refuse(f"{HOLD_DISPOSITION_NAME} recorded_at_utc is not timezone-aware")
+    return doc
+
+
+def _answered_problem(ln: str, plan_text: str, now_utc: datetime, blob: Callable[[str], bytes | None]
+                      ) -> tuple[str | None, dict[str, Any]]:  # fmt: skip
+    """The 'answered' outcome is bound to the committed intervention resolution record AND to a
+    committed write-once disposition record (the response PROVIDES data; only a prospective amendment
+    clears the hold).  Required: request.json resolved; response.json for the same request id with a
+    parseable ``resolved_at_utc`` <= now; the marker line quotes ``response sha256 <hex>`` of the
+    committed response.json bytes and ``disposition sha256 <hex>`` of the committed
+    ``hold-disposition.json`` bytes; that record names the same request and response sha256, has
+    disposition ``no_model_change`` (``model_changed`` leaves the hold in force: B1-R re-run
+    required), its amendment heading occurs exactly once in the plan and the sha256 of that section
+    equals ``amendment_text_sha256``; and now >= ``recorded_at_utc``.  Returns ``(reason, extra)``."""
+    none: dict[str, Any] = {}
     req_raw, resp_raw = blob(HOLD_REQUEST_REL), blob(HOLD_RESPONSE_REL)
     req, resp = _json_obj(req_raw), _json_obj(resp_raw)
     if req is None or req.get("status") != "resolved" or req.get("request_id") != HOLD_IR:
-        return f"{HOLD_REQUEST_REL} is not committed at HEAD as a resolved request of {HOLD_IR}", None
+        return f"{HOLD_REQUEST_REL} is not committed at HEAD as a resolved request of {HOLD_IR}", none
     if resp is None or resp.get("request_id") != HOLD_IR:
-        return f"{HOLD_RESPONSE_REL} is not committed at HEAD for {HOLD_IR}", None
+        return f"{HOLD_RESPONSE_REL} is not committed at HEAD for {HOLD_IR}", none
     try:
         at = datetime.fromisoformat(str(resp.get("resolved_at_utc")))
     except ValueError:
-        return "the committed response.json has no parseable resolved_at_utc", None
+        return "the committed response.json has no parseable resolved_at_utc", none
     if at.tzinfo is None:
-        return "the committed response.json resolved_at_utc is not timezone-aware", None
+        return "the committed response.json resolved_at_utc is not timezone-aware", none
     m = _HOLD_SHA_RE.search(ln)
     got = _sha(resp_raw or b"")
     if m is None or m.group(1) != got:
         return ("the marker line does not quote `response sha256 <sha256 of the committed "
-                f"response.json>` ({got})"), None  # fmt: skip
+                f"response.json>` ({got})"), none  # fmt: skip
     if now_utc < at:
-        return f"the host clock is before the intervention resolution {at.isoformat()}", None
-    return None, got
+        return f"the host clock is before the intervention resolution {at.isoformat()}", none
+    disp_raw = blob(HOLD_DISPOSITION_REL)
+    if disp_raw is None:
+        return (f"{HOLD_DISPOSITION_REL} is not committed at HEAD (the committed response provides data; "
+                "only a committed disposition bound to a prospective amendment clears the hold)"), none  # fmt: skip
+    try:
+        disp = hold_disposition_load(disp_raw)
+    except SystemExit:
+        return f"{HOLD_DISPOSITION_NAME} is invalid (see the message above)", none
+    if disp["response_sha256"] != got:
+        return f"{HOLD_DISPOSITION_NAME} response_sha256 differs from the committed response.json", none
+    if disp["disposition"] != "no_model_change":
+        return "the amendment changed the model: B1-R re-run required", none
+    section = plan_section_bytes(plan_text, disp["amendment_heading"])
+    if section is None:
+        return f"the amendment heading {disp['amendment_heading']!r} is not exactly once in the plan", none
+    if _sha(section) != disp["amendment_text_sha256"]:
+        return "the amendment section sha256 differs from amendment_text_sha256 of the disposition", none
+    dsha = _sha(disp_raw)
+    dm = _HOLD_DISP_SHA_RE.search(ln)
+    if dm is None or dm.group(1) != dsha:
+        return ("the marker line does not quote `disposition sha256 <sha256 of the committed "
+                f"hold-disposition.json>` ({dsha})"), none  # fmt: skip
+    rec_at = datetime.fromisoformat(str(disp["recorded_at_utc"]).replace("Z", "+00:00"))
+    if now_utc < rec_at:
+        return f"the host clock is before the disposition record {rec_at.isoformat()}", none
+    return None, {"hold_response_sha256": got, "hold_disposition_sha256": dsha,
+                  "hold_amendment_heading": disp["amendment_heading"]}  # fmt: skip
 
 
 def hold_evaluate(plan_text: str, now_utc: datetime, *, blob: Callable[[str], bytes | None] | None = None
@@ -1015,17 +1107,20 @@ def hold_evaluate(plan_text: str, now_utc: datetime, *, blob: Callable[[str], by
     Exactly one plan line starting ``- 2026-12-`` with the literals ``A-13 item (13) hold cleared``
     and the IR id, and exactly one outcome:
 
-    - ``answered by the operator; no model change`` plus ``response sha256 <64 hex>``: bound to the
-      committed ``request.json`` (resolved) and ``response.json`` of the IR (see ``_answered_problem``);
+    - ``answered by the operator; no model change`` plus ``response sha256 <64 hex>`` and
+      ``disposition sha256 <64 hex>``: bound to the committed ``request.json`` (resolved),
+      ``response.json`` and the write-once ``hold-disposition.json`` (see ``_answered_problem``);
     - ``default (B) recorded at <ISO-8601 Z>`` (instant >= ``HOLD_EARLIEST``, <= ``now_utc``), valid
       only while the IR has no committed ``response.json`` and is not resolved.
 
     ``blob(rel)`` returns the committed HEAD blob (default ``head_blob``).  ``info`` carries
-    ``hold_outcome`` ("default-B" | "answered") and ``hold_response_sha256`` (None for default-B)."""
+    ``hold_outcome`` ("default-B" | "answered"), ``hold_response_sha256``, ``hold_disposition_sha256``
+    and ``hold_amendment_heading`` (the last three None for default-B)."""
     if now_utc.tzinfo is None:
         raise ValueError("now_utc must be timezone-aware")
     blob = blob or head_blob
-    info: dict[str, Any] = {"hold_outcome": None, "hold_response_sha256": None}
+    info: dict[str, Any] = {"hold_outcome": None, "hold_response_sha256": None,
+                            "hold_disposition_sha256": None, "hold_amendment_heading": None}  # fmt: skip
     lines = _hold_lines(plan_text)
     if len(lines) != 1:
         return f"{len(lines)} hold-marker lines in the plan (exactly one is required)", info
@@ -1035,9 +1130,9 @@ def hold_evaluate(plan_text: str, now_utc: datetime, *, blob: Callable[[str], by
     if answered == default:
         return "the marker line has neither or both of the two allowed outcomes", info
     if answered:
-        why, sha = _answered_problem(ln, now_utc, blob)
+        why, extra = _answered_problem(ln, plan_text, now_utc, blob)
         if why is None:
-            info = {"hold_outcome": "answered", "hold_response_sha256": sha}
+            info = {"hold_outcome": "answered", **extra}
         return why, info
     m = _HOLD_DEFAULT_RE.search(ln)
     if m is None:
@@ -1121,7 +1216,8 @@ def c3_host_gate(mode: str) -> dict[str, Any]:
     return {**ident, "mode": mode, "a13_rule_text_sha256": a13, "ledger_sha256": lsha,
             "ledger_doc": doc, "predicates_sha256": B.sha256_bytes(ppath.read_bytes()),
             "plan_sha256": B.sha256_bytes(plan.read_bytes()), "thread_probe": probe,
-            "hold_marker_sha256": None, "hold_outcome": None, "hold_response_sha256": None}  # fmt: skip
+            "hold_marker_sha256": None, "hold_outcome": None, "hold_response_sha256": None,
+            "hold_disposition_sha256": None, "hold_amendment_heading": None}  # fmt: skip
 
 
 def unit_by_name(name: str) -> dict[str, Any]:
@@ -1242,7 +1338,9 @@ def host_common(ctx: Mapping[str, Any], eff: Any, backend: str) -> dict[str, Any
         "ledger_sha256": ctx["ledger_sha256"], "predicates_sha256": ctx["predicates_sha256"],
         "a13_rule_text_sha256": ctx["a13_rule_text_sha256"], "plan_sha256": ctx["plan_sha256"],
         "hold_marker_sha256": ctx["hold_marker_sha256"], "hold_outcome": ctx["hold_outcome"],
-        "hold_response_sha256": ctx["hold_response_sha256"], "not_a_clinical_claim": True,
+        "hold_response_sha256": ctx["hold_response_sha256"],
+        "hold_disposition_sha256": ctx["hold_disposition_sha256"],
+        "hold_amendment_heading": ctx["hold_amendment_heading"], "not_a_clinical_claim": True,
         "footer": FOOTER}  # fmt: skip
     if s is not None and "ion_candidate" in s:  # K arm: name, table id, labels, K1 status, class
         out["ion_candidate"] = s["ion_candidate"]
@@ -1371,11 +1469,35 @@ def _verify_run_record(*args: Any, **kw: Any) -> tuple[str, str]:
     return str(status), str(why)
 
 
+REHEARSAL_POST_FIELDS: frozenset[str] = frozenset()
+"""Keys the COMMITTED rehearsal record may add after ``compute_rehearsal_record``.  The set is empty on
+purpose: ``rehearse --bind`` writes ``_dump_rehearsal(compute_rehearsal_record(...))`` verbatim (no
+timestamp, no reviewer field, no post-hoc annotation), and the signed host record is a separate
+file.  Hence ``run --unit`` and ``seal --bind`` both require full equality; any key a future step adds
+after computation must be listed here with its justification."""
+
+
+def _rehearsal_recompute_problem(doc: Mapping[str, Any], generated: Path | None,
+                                 host_records: Path | None) -> str | None:  # fmt: skip
+    """Recompute the rehearsal record from the signed artifacts exactly as ``seal --bind`` does
+    (same default directories) and return the first differing key path, else ``None``."""
+    generated = generated if generated is not None else D.generated_dir()
+    host_records = host_records if host_records is not None else D.host_records_dir()
+    want = json.loads(_dump_rehearsal(compute_rehearsal_record(generated, host_records)))
+    have = {k: v for k, v in doc.items() if k not in REHEARSAL_POST_FIELDS}
+    return _first_diff(want, have)
+
+
 def require_rehearsal_pass(ctx: Mapping[str, Any],
-                           blob: Callable[[str], bytes | None] | None = None) -> tuple[dict[str, Any], str]:  # fmt: skip
+                           blob: Callable[[str], bytes | None] | None = None,
+                           generated: Path | None = None,
+                           host_records: Path | None = None) -> tuple[dict[str, Any], str]:  # fmt: skip
     """Read the rehearsal record and the signed host-record copy as HEAD blobs, validate them
-    completely (``rehearsal_validate_c3``: signed record, manifest, structure, CONS-5, projection)
-    and check that the code between the rehearsed commit and HEAD is unchanged."""
+    completely (``rehearsal_validate_c3``: signed record, manifest, structure, CONS-5, projection),
+    RECOMPUTE the record from the signed artifacts (``compute_rehearsal_record(generated,
+    host_records)``, defaults as in ``seal --bind``) and require equality on every key except
+    ``REHEARSAL_POST_FIELDS`` (a fabricated but self-consistent PASS differs), and check that the
+    code between the rehearsed commit and HEAD is unchanged."""
     blob = blob or head_blob
     rel = f"{C3_REL}/{REHEARSAL_NAME}"
     raw = blob(rel)
@@ -1400,6 +1522,10 @@ def require_rehearsal_pass(ctx: Mapping[str, Any],
     why = rehearsal_validate_c3(doc, hraw, ledger, trust=D.pinned_trust())
     if why is not None:
         raise refuse(f"the rehearsal record is not valid: {why}")
+    diff = _rehearsal_recompute_problem(doc, generated, host_records)
+    if diff is not None:
+        raise refuse(f"the committed rehearsal record differs from its recomputation from the signed "
+                     f"artifacts (first differing key path: {diff})")  # fmt: skip
     if not _git_ok("diff", "--quiet", r, "HEAD", "--", "src", "validation/scripts", "infrastructure",
                    "tests"):  # fmt: skip
         raise refuse(f"src / validation/scripts / infrastructure / tests differ between the "
@@ -1421,12 +1547,12 @@ def require_unit_unconsumed(u: Mapping[str, Any], ctx: Mapping[str, Any]) -> Non
         raise refuse(f"an evidence partial of {u['unit']} already exists or is bound (one-shot)")
 
 
-def cmd_run_unit(unit: str) -> int:
+def cmd_run_unit(unit: str, generated: Path | None = None, host_records: Path | None = None) -> int:
     u = unit_by_name(unit)
     check_pairing(u)
     ctx = c3_host_gate("evidence")
     ctx.update(require_hold_info())
-    reh, reh_sha = require_rehearsal_pass(ctx)
+    reh, reh_sha = require_rehearsal_pass(ctx, None, generated, host_records)
     require_unit_unconsumed(u, ctx)
     want = ((reh.get("units") or {}).get(u["unit"]) or {}).get("eff_digest")
     plans = [unit_plan(u, sh, "evidence") for sh in (0, 1)]
@@ -1494,7 +1620,8 @@ N_REHEARSAL_ARTIFACTS = 112  # 56 json + 56 pkl
 _SHARD_UNIFORM = ("table_id", "table_request", "code_sha", "eff_digest", "dirty", "physics_extra",
                   "src_ionmc_tree", "sig", "ledger_sha256", "a13_rule_text_sha256",
                   "plan_sha256", "predicates_sha256", "hold_marker_sha256", "hold_outcome",
-                  "hold_response_sha256", "ion_candidate")  # fmt: skip
+                  "hold_response_sha256", "hold_disposition_sha256", "hold_amendment_heading",
+                  "ion_candidate")  # fmt: skip
 
 
 def _as_refusal(fn: Callable[..., Any], *args: Any, **kw: Any) -> Any:
@@ -1736,12 +1863,14 @@ def compute_rehearsal_record(generated: Path, host_records: Path) -> dict[str, A
     for key in ("plan_sha256", "predicates_sha256", "hold_marker_sha256"):
         if any(r.get(key) != first.get(key) for r, _ in loaded.values()) or not first.get(key):
             raise refuse(f"the rehearsal records differ in (or lack) {key}")
-    for key in ("hold_outcome", "hold_response_sha256"):
+    for key in ("hold_outcome", "hold_response_sha256", "hold_disposition_sha256",
+                "hold_amendment_heading"):  # fmt: skip
         if any(r.get(key) != first.get(key) for r, _ in loaded.values()):
             raise refuse(f"the rehearsal records differ in {key}")
-    if _hold_fields_problem(first.get("hold_outcome"), first.get("hold_response_sha256")):
-        raise refuse(f"the rehearsal records' hold outcome is invalid: "
-                     f"{_hold_fields_problem(first.get('hold_outcome'), first.get('hold_response_sha256'))}")  # fmt: skip
+    bad_hold = _hold_fields_problem(first.get("hold_outcome"), first.get("hold_response_sha256"),
+                                    first.get("hold_disposition_sha256"), first.get("hold_amendment_heading"))  # fmt: skip
+    if bad_hold:
+        raise refuse(f"the rehearsal records' hold outcome is invalid: {bad_hold}")
     pred = c3dir / PRED_NAME
     if pred.is_file() and B.sha256_bytes(pred.read_bytes()) != first["predicates_sha256"]:
         raise refuse("the records' predicates sha256 differs from the committed predicates.json")
@@ -1790,7 +1919,9 @@ def compute_rehearsal_record(generated: Path, host_records: Path) -> dict[str, A
            "predicates_sha256": first["predicates_sha256"], "plan_sha256": first["plan_sha256"],
            "hold_marker_line_sha256": first["hold_marker_sha256"],
            "hold_outcome": first.get("hold_outcome"),
-           "hold_response_sha256": first.get("hold_response_sha256"), "units": units_rec,
+           "hold_response_sha256": first.get("hold_response_sha256"),
+           "hold_disposition_sha256": first.get("hold_disposition_sha256"),
+           "hold_amendment_heading": first.get("hold_amendment_heading"), "units": units_rec,
            "cons5_table": rows, "projection": proj, "consumed_seeds": consumed,
            "not_a_clinical_claim": True, "footer": FOOTER}  # fmt: skip
     _walk_no_source(rec)
@@ -1801,11 +1932,19 @@ def _pkey(name: str) -> str:
     return f"validation/generated/v3009/{GENERATED_SUBDIR['rehearsal']}/{name}"
 
 
-def _hold_fields_problem(outcome: Any, sha: Any) -> str | None:
+def _hold_fields_problem(outcome: Any, sha: Any, disp: Any = None, heading: Any = None) -> str | None:
     if outcome == "default-B":
-        return None if sha is None else "hold_response_sha256 must be null for default-B"
+        if sha is not None or disp is not None or heading is not None:
+            return "hold_response_sha256 / hold_disposition_sha256 / hold_amendment_heading must be null for default-B"
+        return None
     if outcome == "answered":
-        return None if isinstance(sha, str) and _HEX64.fullmatch(sha) else "hold_response_sha256 is not a sha256"
+        if not (isinstance(sha, str) and _HEX64.fullmatch(sha)):
+            return "hold_response_sha256 is not a sha256"
+        if not (isinstance(disp, str) and _HEX64.fullmatch(disp)):
+            return "hold_disposition_sha256 is not a sha256"
+        if not (isinstance(heading, str) and heading.startswith("#")):
+            return "hold_amendment_heading is not a plan heading line"
+        return None
     return f"hold_outcome {outcome!r} is not one of {HOLD_OUTCOMES}"
 
 
@@ -1863,7 +2002,8 @@ def _rehearsal_problem(rec: Mapping[str, Any], hbytes: bytes, ledger: Mapping[st
     for key in ("plan_sha256", "predicates_sha256", "hold_marker_line_sha256"):
         if not _HEX64.fullmatch(str(rec.get(key))):
             return f"{key} is not a sha256"
-    why = _hold_fields_problem(rec.get("hold_outcome"), rec.get("hold_response_sha256"))
+    why = _hold_fields_problem(rec.get("hold_outcome"), rec.get("hold_response_sha256"),
+                               rec.get("hold_disposition_sha256"), rec.get("hold_amendment_heading"))  # fmt: skip
     if why is not None:
         return why
     why = ledger_validate_c3(ledger)
@@ -2068,8 +2208,8 @@ ALLOWED_DIFF_RULE = (
     "git diff --no-renames --name-status S T contains only A lines for c3/seed-binding-c3.json, "
     "the 28 c3/summary-<unit>.json and the 6 c3/par-hist-<case>-<arm>.json (no plan, decision, "
     "src, tests, scripts, infrastructure or contract path); git diff --name-status T U adds only "
-    "c3/seal-manifest.json and its bound forced-path evidence (c3/ci-at-S.json and "
-    "c3/parhist-ci-at-S/{log.txt,meta.json,command.txt})"
+    "c3/seal-manifest.json and its five bound forced-path evidence files (c3/ci-at-S.json, "
+    "c3/val-at-S.json and c3/parhist-ci-at-S/{log.txt,meta.json,command.txt})"
 )
 
 
@@ -2320,7 +2460,7 @@ def cmd_seal_bind(generated: Path | None = None, host_records: Path | None = Non
         raise refuse(f"HEAD:src/ionmc {ident['src_ionmc_tree']} != frozen C3_SRC_TREE")
     hold = require_hold_info()
     hold_sha = hold["hold_marker_sha256"]
-    reh, reh_sha = require_rehearsal_pass(ident)
+    reh, reh_sha = require_rehearsal_pass(ident, None, generated, host_records)
     ph_path = c3dir / PARHIST_LEDGER_NAME
     if not ph_path.is_file():
         raise refuse(f"{PARHIST_LEDGER_NAME} is missing")
@@ -2336,12 +2476,11 @@ def cmd_seal_bind(generated: Path | None = None, host_records: Path | None = Non
     plan_sha = _sha(plan_path.read_bytes())
     # the committed rehearsal record is RECOMPUTED from the signed rehearsal artifacts (all keys)
     want_reh = json.loads(_dump_rehearsal(compute_rehearsal_record(generated, host_records)))
-    for k in sorted({*want_reh, *reh}):
+    for k in sorted({*want_reh, *reh} - REHEARSAL_POST_FIELDS):
         if want_reh.get(k) != reh.get(k):
             raise refuse(f"the committed rehearsal record differs from its recomputation from the "
                          f"signed artifacts (first differing key: {k})")  # fmt: skip
-    if (reh.get("hold_outcome"), reh.get("hold_response_sha256")) != (
-            hold["hold_outcome"], hold["hold_response_sha256"]):  # fmt: skip
+    if tuple(reh.get(k) for k in HOLD_KEYS) != tuple(hold[k] for k in HOLD_KEYS):
         raise refuse("the live hold outcome differs from the rehearsal record's")
 
     def find(name: str) -> tuple[Path, str]:
@@ -2401,8 +2540,7 @@ def cmd_seal_bind(generated: Path | None = None, host_records: Path | None = Non
     live = {"src_ionmc_tree": C3_SRC_TREE, "ledger_sha256": C3_LEDGER_SHA256,
             "a13_rule_text_sha256": A13_HASH_EXPECTED, "plan_sha256": plan_sha,
             "predicates_sha256": reh["predicates_sha256"], "hold_marker_sha256": hold_sha,
-            "hold_outcome": hold["hold_outcome"],
-            "hold_response_sha256": hold["hold_response_sha256"]}  # fmt: skip
+            **{k: hold[k] for k in HOLD_KEYS}}  # fmt: skip
     if reh["hold_marker_line_sha256"] != hold_sha:
         raise refuse("the live hold-marker line differs from the rehearsal record's")
     loaded: dict[tuple[str, int], tuple[dict[str, Any], Any]] = {}
@@ -2480,8 +2618,8 @@ def cmd_seal_bind(generated: Path | None = None, host_records: Path | None = Non
                "ledger_sha256": C3_LEDGER_SHA256, "parhist_ledger_sha256": _sha(ph_raw),
                "rehearsal_record_sha256": reh_sha, "rehearsal_code_sha": reh["code_sha"],
                "a13_rule_text_sha256": A13_HASH_EXPECTED, "plan_sha256": plan_sha,
-               "hold_marker_line_sha256": hold_sha, "hold_outcome": hold["hold_outcome"],
-               "hold_response_sha256": hold["hold_response_sha256"], "entries": entries,
+               "hold_marker_line_sha256": hold_sha, **{k: hold[k] for k in HOLD_KEYS},
+               "entries": entries,
                "parhist_entries": ph_entries, "not_a_clinical_claim": True, "footer": FOOTER}  # fmt: skip
     why = binding_validate_c3(ledger, binding, ph_doc)
     if why is not None:
@@ -2588,11 +2726,63 @@ def _lv_run(run_id: Any, kind: str, dur: Any) -> dict[str, Any]:
     return {"run_id": run_id, "kind": kind, "duration_seconds": float(dur)}
 
 
+def _c3_argv_kinds() -> dict[tuple[str, ...], tuple[str, str]]:
+    """Every planned C3 host argv -> (kind, key): the rehearsal, 28 ``run --unit`` and the six PAR-HIST."""
+    out = {tuple(expected_argv_c3({"cmd": "rehearse"})): ("rehearse", "rehearsal")}
+    for u in c3_units():
+        out[tuple(expected_argv_c3({"cmd": "run", "unit": u["unit"]}))] = ("unit", u["unit"])
+    for c in PARHIST_CASES:
+        for a in PARHIST_ARMS:
+            ent = {"cmd": "run", "par_hist": True, "case": c, "arm": a}
+            out[tuple(expected_argv_c3(ent))] = ("par-hist", f"{c}-{a}")
+    return out
+
+
+def lv_inventory(host_records: Path, reh_run_id: str) -> dict[str, Any]:
+    """The campaign window from the signed host-run archive inventory.  Takes every materialized
+    record file in ``host_records`` with run id >= the rehearsal run id, verifies each (signature and
+    identity against the pinned trust map), reads the ``archive_inventory`` of the LATEST one and
+    returns ``{source, window: {run_id: digest | None}, records: {run_id: (record, raw_bytes)}}``
+    where the window is every inventory run id >= the rehearsal run id plus every such file."""
+    hrr = D._host_modules()[1]
+    trust = D.pinned_trust()
+    recs: dict[str, tuple[dict[str, Any], bytes]] = {}
+    for f in sorted(host_records.glob("*.json")):
+        if hrr.ARCHIVED_RUN_PATTERN.fullmatch(f.stem) and f.stem >= reh_run_id:
+            raw = f.read_bytes()
+            rec = json.loads(raw.decode("utf-8"))
+            status, why = _verify_run_record(rec, "V3-009", rec.get("sha"), f.stem, trust)
+            _need(status == "verified", f"host-run record {f.stem} is not verified: {why}")
+            recs[f.stem] = (rec, raw)
+    _need(bool(recs), "no signed host-run record at or after the rehearsal run is materialized")
+    src = max(recs)
+    try:
+        inv = hrr.inventory_entries(recs[src][0])
+    except Exception as exc:  # noqa: BLE001  (ArchiveInventoryError)
+        raise _Problem(f"the latest signed record {src} has no usable archive inventory: {exc}") from exc
+    window: dict[str, str | None] = {r: d for r, d in inv.items() if r >= reh_run_id}
+    for r in recs:
+        window.setdefault(r, None)
+    return {"source": src, "window": window, "inventory": inv, "records": recs}
+
+
 def lv_accounting(binding: Mapping[str, Any], reh: Mapping[str, Any],
-                  host_rec: Mapping[str, Any]) -> dict[str, Any]:
-    """Actual LV duration of the 28 evidence-unit runs, the six PAR-HIST runs (bound durations of
-    the signed records) and the rehearsal run, against the 16 h cap (``_Problem`` on a missing /
-    inconsistent duration or a breach)."""
+                  host_rec: Mapping[str, Any], host_records: Path | None = None) -> dict[str, Any]:  # fmt: skip
+    """Actual LV duration of EVERY host run in the campaign window against the 16 h cap.
+
+    The 28 evidence-unit runs, the six PAR-HIST runs and the rehearsal run are bound from the
+    binding / rehearsal record (durations of the signed records).  In addition the window is taken
+    from the signed ``archive_inventory`` of the latest materialized record (``lv_inventory``): every
+    window run id must have a verified signed record file (else refusal ``materialize_host_run_records:
+    <ids>``) whose sha256 equals the inventory digest and whose argv is a C3 argv (else "foreign host
+    run in the campaign window"); each unit / PAR-HIST job has exactly one attempt ("one-shot
+    violated"), and a failed or timed-out attempt is a campaign STOP (A-13 item (15): no re-run).  The
+    durations of ALL window runs are summed.  Recorded: ``inventory_source_run_id``,
+    ``window_run_ids`` (sorted) and ``extra_runs`` (window runs beyond the 35 bound ones).
+
+    Limit: a run that was never materialized AND is absent from every later inventory cannot be seen
+    here; only the host-runner archive is authoritative.  The seal records ``inventory_source_run_id``
+    so a reviewer can re-list the archive (``materialize_host_run_records``) and compare."""
     runs: dict[str, dict[str, Any]] = {}
     for e in binding["entries"]:
         r = _lv_run(e.get("run_id"), "evidence", e.get("duration_seconds"))
@@ -2606,13 +2796,46 @@ def lv_accounting(binding: Mapping[str, Any], reh: Mapping[str, Any],
     _need(r["run_id"] not in runs, "the rehearsal run id is also an evidence run id")
     runs[r["run_id"]] = r
     _need(len(runs) == 28 + N_PARHIST + 1, f"{len(runs)} LV runs, not {28 + N_PARHIST + 1}")
-    return _lv_block(list(runs.values()))
+    inv = lv_inventory(host_records if host_records is not None else D.host_records_dir(),
+                       str(reh["run_id"]))  # fmt: skip
+    window, recs = inv["window"], inv["records"]
+    missing = sorted(set(window) - set(recs))
+    _need(not missing, "materialize_host_run_records: " + ", ".join(missing))
+    _need(set(runs) <= set(window), "a bound run is absent from the archive inventory window: "
+          + ", ".join(sorted(set(runs) - set(window))))  # fmt: skip
+    kinds = _c3_argv_kinds()
+    attempts: dict[str, list[str]] = {}
+    extras: list[dict[str, Any]] = []
+    for rid in sorted(window):
+        rec, raw = recs[rid]
+        dig = inv["inventory"].get(rid)
+        _need(dig is None or dig == _sha(raw), f"host-run record {rid}: sha256 differs from the inventory digest")
+        kind = kinds.get(tuple(rec.get("argv") or ()))
+        _need(kind is not None, f"foreign host run in the campaign window: {rid} argv {rec.get('argv')!r}")
+        assert kind is not None
+        attempts.setdefault(kind[1], []).append(rid)
+        if rid not in runs:
+            extras.append({"run_id": rid, "argv_kind": kind[0], "unit": kind[1],
+                           "succeeded": rec.get("succeeded"), "exit_code": rec.get("exit_code"),
+                           "timed_out": rec.get("timed_out"),
+                           "duration_seconds": _lv_run(rid, "extra", rec.get("duration_seconds"))["duration_seconds"]})  # fmt: skip
+    for key, ids in sorted(attempts.items()):
+        _need(len(ids) == 1, f"one-shot violated: {key} has {len(ids)} attempts ({', '.join(ids)})")
+    bad = [rid for rid in sorted(window) if not (recs[rid][0].get("succeeded") is True
+           and recs[rid][0].get("exit_code") == 0 and recs[rid][0].get("timed_out") is False)]  # fmt: skip
+    _need(not bad, "a failed unit attempt exists: campaign STOP per A-13 item (15) (" + ", ".join(bad) + ")")
+    _need(len(attempts) == 28 + N_PARHIST + 1 and not extras,
+          "the campaign window is not exactly the 28 unit, six PAR-HIST and one rehearsal run")  # fmt: skip
+    return _lv_block(list(runs.values()), extras, inv["source"], sorted(window))
 
 
-def _lv_block(runs: list[dict[str, Any]]) -> dict[str, Any]:
-    total = math.fsum(r["duration_seconds"] for r in runs)
+def _lv_block(runs: list[dict[str, Any]], extras: Sequence[Mapping[str, Any]] = (),
+              source: str | None = None, window_ids: Sequence[str] = ()) -> dict[str, Any]:  # fmt: skip
+    total = math.fsum([r["duration_seconds"] for r in runs] + [x["duration_seconds"] for x in extras])
     _need(total <= LV_CAP_S, f"the actual LV duration {total:.1f} s exceeds the {LV_CAP_S} s cap")
-    return {"runs": runs, "total_seconds": total, "cap_seconds": LV_CAP_S, "within_cap": True}
+    return {"runs": runs, "total_seconds": total, "cap_seconds": LV_CAP_S, "within_cap": True,
+            "inventory_source_run_id": source, "window_run_ids": list(window_ids),
+            "extra_runs": [dict(x) for x in extras]}
 
 
 # --- seal: recomputation from the signed partials, bound forced-path CI evidence ----------------
@@ -2621,6 +2844,11 @@ PARHIST_CI_DIR = "parhist-ci-at-S"
 PARHIST_CI_FILES = ("log.txt", "meta.json", "command.txt")
 PARHIST_TEST_REL = "tests/ionmc/test_v3_009_b1_par_hist.py"
 CI_PR_NUMBER = 97
+VAL_NAME = "val-at-S.json"
+C3_FORCED_PATH_SUITE = "v3-009-c3-forced-path"
+CI_WORKFLOW_NAME = "CI"
+CI_REQUIRED_JOBS = frozenset({"pre-commit", "tests (0)", "tests (1)", "tests (2)", "tests"})  # .github/workflows/ci.yml
+VAL_SIGNER = "validation-manager"
 
 
 def _gkey(subdir: str, name: str) -> str:
@@ -2734,7 +2962,9 @@ def _collect_parhist_nodes() -> list[str]:
 
 
 def ci_block(raw: bytes, s_sha: str) -> dict[str, Any]:
-    """Validate the verbatim ``inspect_task_ci`` JSON for S (``_Problem``) and return the block."""
+    """Validate the verbatim ``inspect_task_ci`` JSON for S (``_Problem``) and return the block.
+    Besides head_sha == S: every workflow run is at S and completed / success, and the runs named
+    ``CI_WORKFLOW_NAME`` carry EXACTLY the job set ``CI_REQUIRED_JOBS`` (each once), all success."""
     try:
         doc = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError) as exc:
@@ -2745,6 +2975,8 @@ def ci_block(raw: bytes, s_sha: str) -> dict[str, Any]:
     runs = doc.get("workflow_runs")
     _need(isinstance(runs, list) and bool(runs), "the CI json has no workflow runs")
     jobs: dict[str, str] = {}
+    ci_jobs: list[str] = []
+    run_ids: list[Any] = []
     for r in runs:
         _need(isinstance(r, dict) and r.get("head_sha") == s_sha,
               "a CI workflow run is not at S")  # fmt: skip
@@ -2756,13 +2988,26 @@ def ci_block(raw: bytes, s_sha: str) -> dict[str, Any]:
             _need(isinstance(j, dict) and j.get("conclusion") == "success",
                   f"CI job {j.get('name') if isinstance(j, dict) else j!r} is not success")  # fmt: skip
             jobs[f"{r.get('id')}/{j.get('name')}"] = "success"
+            if r.get("name") == CI_WORKFLOW_NAME:
+                ci_jobs.append(str(j.get("name")))
+        if r.get("name") == CI_WORKFLOW_NAME:
+            run_ids.append(r.get("id"))
+    _need(bool(run_ids), f"the CI json has no workflow named {CI_WORKFLOW_NAME!r}")
+    _need(sorted(ci_jobs) == sorted(CI_REQUIRED_JOBS),
+          f"the {CI_WORKFLOW_NAME} jobs {sorted(ci_jobs)} are not exactly {sorted(CI_REQUIRED_JOBS)}")  # fmt: skip
     return {"run_id": runs[0].get("id"), "html_url": runs[0].get("html_url"), "head_sha": s_sha,
-            "jobs": jobs, "file_sha256": _sha(raw)}  # fmt: skip
+            "run_ids": run_ids, "jobs": jobs, "file_sha256": _sha(raw)}  # fmt: skip
 
 
 def parhist_block(logdir_name: str, log_raw: bytes, meta_raw: bytes, s_sha: str,
-                  nodes: Sequence[str]) -> dict[str, Any]:  # fmt: skip
-    """Validate the logged local ``-rA`` run of the PAR-HIST test file at S (``_Problem``)."""
+                  nodes: Sequence[str], cmd_raw: bytes = b"") -> dict[str, Any]:  # fmt: skip
+    """Validate the logged local ``-rA`` run of the PAR-HIST test file at S (``_Problem``): the
+    command names ``pytest``, the test file and ``-rA``; meta commit == S, clean, exit 0; every
+    collected node PASSED; the final summary reports ``<N> passed`` with N == len(nodes) and no
+    failed / error."""
+    toks = cmd_raw.decode("utf-8", "replace").split()
+    for need in ("pytest", PARHIST_TEST_REL, "-rA"):
+        _need(need in toks, f"the PAR-HIST command.txt lacks the token {need!r}")
     try:
         meta = json.loads(meta_raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError) as exc:
@@ -2779,42 +3024,114 @@ def parhist_block(logdir_name: str, log_raw: bytes, meta_raw: bytes, s_sha: str,
                          r"(SKIPPED|FAILED|ERROR|XFAIL|XPASS))")  # fmt: skip
         _need(not any(bad.match(ln) for ln in lines), f"required node {n} is not PASSED")
         _need(any(pat.fullmatch(ln) for ln in lines), f"required node {n} has no PASSED line")
+    summ = [ln for ln in lines if re.search(r"\b\d+ passed\b", ln) and re.search(r" in [\d.]+s", ln)]
+    _need(bool(summ), "the PAR-HIST log has no final summary line")
+    last = summ[-1]
+    _need(not re.search(r"\b(failed|errors?)\b", last, re.IGNORECASE),
+          "the PAR-HIST summary line reports a failure / error")  # fmt: skip
+    npass = int(re.search(r"\b(\d+) passed\b", last).group(1))  # type: ignore[union-attr]
+    _need(npass == len(nodes), f"the PAR-HIST summary reports {npass} passed, not {len(nodes)}")
     return {"logdir_name": logdir_name, "commit": s_sha, "nodes": list(nodes),
-            "n_nodes": len(nodes), "log_sha256": _sha(log_raw), "meta_sha256": _sha(meta_raw)}  # fmt: skip
+            "n_nodes": len(nodes), "log_sha256": _sha(log_raw), "meta_sha256": _sha(meta_raw),
+            "command_sha256": _sha(cmd_raw)}  # fmt: skip
 
 
-def forced_path_inputs(ci_json: Path | None, parhist_log: Path | None, s_sha: str
-                       ) -> tuple[dict[str, bytes], dict[str, Any], dict[str, Any]]:  # fmt: skip
-    """Read once and validate the two REQUIRED inputs of ``seal``: returns the files to copy
-    (relative to ``C3_REL``) and the two manifest blocks (``_Problem`` on any failure)."""
+def _val_pick(doc: Any) -> dict[str, Any]:
+    """The one forced-path validation record of a saved ``record_local_validation`` /
+    ``inspect_local_validation`` output (the record itself, ``{"validation": rec}`` or
+    ``{"records": [rec, ...]}``)."""
+    cands: list[Any]
+    if isinstance(doc, dict) and isinstance(doc.get("records"), list):
+        cands = doc["records"]
+    elif isinstance(doc, dict) and isinstance(doc.get("validation"), dict):
+        cands = [doc["validation"]]
+    else:
+        cands = [doc]
+    sel = [r for r in cands if isinstance(r, dict) and r.get("suite") == C3_FORCED_PATH_SUITE]
+    _need(len(sel) == 1, f"the validation json has {len(sel)} records of suite {C3_FORCED_PATH_SUITE!r} "
+                         "(exactly one is required)")  # fmt: skip
+    return dict(sel[0])
+
+
+def val_block(raw: bytes, s_sha: str, ci_raw: bytes, logdir_name: str, log_raw: bytes, meta_raw: bytes,
+              cmd_raw: bytes, nodes: Sequence[str]) -> dict[str, Any]:  # fmt: skip
+    """Verify the signed ``validation-manager`` record of the forced-path evidence (``_Problem``):
+    attestation against the pinned trust map, identity (task, S, passed, suite) and the details that
+    bind it to the supplied CI json and PAR-HIST log directory (digests, run ids, node ids)."""
+    try:
+        rec = _val_pick(json.loads(raw.decode("utf-8")))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise _Problem(f"the validation record does not parse: {exc}") from exc
+    try:
+        D._host_modules()[0].verify_record(rec, D.pinned_trust(), VAL_SIGNER)
+    except SystemExit:
+        raise
+    except Exception as exc:  # noqa: BLE001  (AttestationError and subclasses)
+        raise _Problem(f"the forced-path validation record is not validly signed: {exc}") from exc
+    _need(rec.get("task_id") == "V3-009" and rec.get("git_sha") == s_sha
+          and rec.get("status") == "passed" and rec.get("suite") == C3_FORCED_PATH_SUITE,
+          "the validation record is not a passed V3-009 forced-path record at S")  # fmt: skip
+    det = rec.get("details")
+    _need(isinstance(det, dict), "the validation record has no details")
+    assert isinstance(det, dict)
+    ci_ids = ci_block(ci_raw, s_sha)["run_ids"]
+    want = {"ci_json_sha256": _sha(ci_raw), "ci_head_sha": s_sha, "ci_run_ids": ci_ids,
+            "parhist_logdir": logdir_name, "parhist_log_sha256": _sha(log_raw),
+            "parhist_meta_sha256": _sha(meta_raw), "parhist_command_sha256": _sha(cmd_raw),
+            "parhist_nodes": sorted(nodes)}  # fmt: skip
+    for k, v in want.items():
+        _need(det.get(k) == v, f"the validation record details {k} differ from the supplied evidence")
+    _need(isinstance(det.get("ci_run_ids"), list) and bool(det["ci_run_ids"]), "ci_run_ids is empty")
+    att = rec["attestation"]
+    return {"validation_id": rec.get("validation_id"), "key_id": att.get("key_id"),
+            "suite": C3_FORCED_PATH_SUITE, "git_sha": s_sha, "sha256": _sha(raw)}  # fmt: skip
+
+
+def forced_path_inputs(ci_json: Path | None, parhist_log: Path | None, s_sha: str,
+                       val_json: Path | None = None
+                       ) -> tuple[dict[str, bytes], dict[str, Any], dict[str, Any], dict[str, Any]]:  # fmt: skip
+    """Read once and validate the three REQUIRED inputs of ``seal``: returns the files to copy
+    (relative to ``C3_REL``) and the three manifest blocks (``_Problem`` on any failure).  The
+    verified validation record is stored (canonical JSON) as ``val-at-S.json``."""
     _need(ci_json is not None and ci_json.is_file(), "seal needs --ci-json <inspect_task_ci output file>")
     _need(parhist_log is not None and parhist_log.is_dir(),
           "seal needs --parhist-log <logged -rA run directory of the PAR-HIST tests>")  # fmt: skip
-    assert ci_json is not None and parhist_log is not None
+    _need(val_json is not None and val_json.is_file(),
+          "seal needs --val-json <saved record_local_validation / inspect_local_validation output>")  # fmt: skip
+    assert ci_json is not None and parhist_log is not None and val_json is not None
     raw = ci_json.read_bytes()
     pfiles = {}
     for nm in PARHIST_CI_FILES:
         _need((parhist_log / nm).is_file(), f"the PAR-HIST log directory lacks {nm}")
         pfiles[nm] = (parhist_log / nm).read_bytes()
-    files = {CI_NAME: raw, **{f"{PARHIST_CI_DIR}/{nm}": b for nm, b in pfiles.items()}}
+    try:
+        rec = _val_pick(json.loads(val_json.read_bytes().decode("utf-8")))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise _Problem(f"the validation json does not parse: {exc}") from exc
+    files = {CI_NAME: raw, VAL_NAME: (json.dumps(rec, indent=1, sort_keys=True) + "\n").encode("utf-8"),
+             **{f"{PARHIST_CI_DIR}/{nm}": b for nm, b in pfiles.items()}}
     blocks = _forced_blocks(lambda rel: files[rel], s_sha, parhist_log.name)
-    return files, blocks[0], blocks[1]
+    return files, blocks[0], blocks[1], blocks[2]
 
 
 def _forced_names() -> list[str]:
-    return [CI_NAME, *(f"{PARHIST_CI_DIR}/{n}" for n in PARHIST_CI_FILES)]
+    return [CI_NAME, VAL_NAME, *(f"{PARHIST_CI_DIR}/{n}" for n in PARHIST_CI_FILES)]
 
 
 def _forced_blocks(read: Callable[[str], bytes], s_sha: str, logdir_name: str
-                   ) -> tuple[dict[str, Any], dict[str, Any]]:  # fmt: skip
+                   ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:  # fmt: skip
+    nodes = _collect_parhist_nodes()
     ci = ci_block(read(CI_NAME), s_sha)
-    ph = parhist_block(logdir_name, read(f"{PARHIST_CI_DIR}/log.txt"),
-                       read(f"{PARHIST_CI_DIR}/meta.json"), s_sha, _collect_parhist_nodes())  # fmt: skip
-    return ci, ph
+    lg, mt, cm = (read(f"{PARHIST_CI_DIR}/{n}") for n in PARHIST_CI_FILES)
+    ph = parhist_block(logdir_name, lg, mt, s_sha, nodes, cm)
+    val = val_block(read(VAL_NAME), s_sha, read(CI_NAME), logdir_name, lg, mt, cm, nodes)
+    return ci, ph, val
 
 
 def build_manifest(t_sha: str, s_sha: str, c3dir_rel: str = C3_REL, *, rebuilt: Mapping[str, Any],
-                   ci: Mapping[str, Any], parhist: Mapping[str, Any]) -> dict[str, Any]:  # fmt: skip
+                   ci: Mapping[str, Any], parhist: Mapping[str, Any],
+                   validation: Mapping[str, Any], host_records: Path | None = None
+                   ) -> dict[str, Any]:  # fmt: skip
     """The seal manifest of memo section 3, read from the blobs at ``T`` (raises ``_Problem``);
     ``rebuilt`` the per-file digests of ``rebuild_all`` (finding 3), ``ci`` / ``parhist`` the two
     validated forced-path blocks (finding 4)."""
@@ -2868,7 +3185,7 @@ def build_manifest(t_sha: str, s_sha: str, c3dir_rel: str = C3_REL, *, rebuilt: 
     b1r = {n: _sha(_show(t_sha, f"{B1_REL}/{n}")) for n in _b1r_names(t_sha)}
     _need(bool(b1r), "no b1 attempt-2 record is committed")
     topas = {**ledger["topas"], "no_topas_bundles": True, "no_topas_records": True}
-    lv = lv_accounting(binding, reh, json.loads(hrec_raw))
+    lv = lv_accounting(binding, reh, json.loads(hrec_raw), host_records)
     _need(len(npz["M_B"]) == 1 and len(npz["M_K"]) == 1, "the npz sha256 of a table is not unique")
     return {
         "schema": SCHEMA_SEAL, "evidence_sha": s_sha, "bind_sha": t_sha,
@@ -2876,7 +3193,7 @@ def build_manifest(t_sha: str, s_sha: str, c3dir_rel: str = C3_REL, *, rebuilt: 
         "plan_sha256_at_S": _sha(plan_s), "plan_sha256_at_T": _sha(plan_t),
         "a13_rule_text_sha256": _a13_of(plan_t), "a13_rule_text_sha256_at_S": _a13_of(plan_s),
         "hold_marker_line": lines[0], "hold_marker_line_sha256": _sha(lines[0].encode("utf-8")),
-        "hold_outcome": binding["hold_outcome"], "hold_response_sha256": binding["hold_response_sha256"],
+        **{k: binding.get(k) for k in HOLD_KEYS},
         "lv_accounting": lv,
         "tables": {"baseline": {"table_id": DEFAULT_TABLE_ID, "npz_sha256": next(iter(npz["M_B"]))},
                    "candidate": {"table_id": CANDIDATE_TABLE_ID, "npz_sha256": next(iter(npz["M_K"]))}},
@@ -2888,6 +3205,7 @@ def build_manifest(t_sha: str, s_sha: str, c3dir_rel: str = C3_REL, *, rebuilt: 
         "rehearsal_run_id": reh["run_id"], "rehearsal_host_record_sha256": reh["host_record_sha256"],
         "units": units, "par_hist": par, "summaries_rebuilt": True,
         "ci_forced_path": dict(ci), "parhist_forced_path": dict(parhist),
+        "forced_path_validation": dict(validation),
         "b1r_attempt2_records": b1r, "topas": topas, "labels": list(LABELS),
         "k1_status": K1_STATUS, "domain_disclosure": DOMAIN_DISCLOSURE,
         "seen_adjacent": {"label": SEEN_ADJACENT, "cases": {"O 350 MeV/u": ["TD-FULL-N", "DIST", "LAT-FRAG"],
@@ -2935,8 +3253,7 @@ def _seal_check(m: Mapping[str, Any], head: str, generated: Path | None,
           "the hold-marker line differs from the manifest's")  # fmt: skip
     why, hinfo = hold_evaluate(text, datetime.now(UTC), blob=lambda rel: head_blob(rel, head_rev))
     _need(why is None, f"the hold of item (13) is not cleared: {why}")
-    _need((m.get("hold_outcome"), m.get("hold_response_sha256"))
-          == (hinfo["hold_outcome"], hinfo["hold_response_sha256"]),
+    _need(tuple(m.get(k) for k in HOLD_KEYS) == tuple(hinfo[k] for k in HOLD_KEYS),
           "the manifest's hold outcome differs from the committed intervention resolution")  # fmt: skip
     # tracked records at HEAD
     blob = lambda name: _show(head_rev, f"{C3_REL}/{name}")  # noqa: E731
@@ -2952,17 +3269,18 @@ def _seal_check(m: Mapping[str, Any], head: str, generated: Path | None,
     _need(binding["code_sha"] == s_sha and reh["verdict"] == "PASS" and reh["code_sha"] == r_sha,
           "binding / rehearsal record disagree with S / R / PASS")  # fmt: skip
     _need(reh["hold_marker_line_sha256"] == m["hold_marker_line_sha256"], "marker differs from R's")
-    _need((reh.get("hold_outcome"), reh.get("hold_response_sha256"))
-          == (binding.get("hold_outcome"), binding.get("hold_response_sha256"))
-          == (hinfo["hold_outcome"], hinfo["hold_response_sha256"]),
+    _need(tuple(reh.get(k) for k in HOLD_KEYS) == tuple(binding.get(k) for k in HOLD_KEYS)
+          == tuple(hinfo[k] for k in HOLD_KEYS),
           "the hold outcome differs between the rehearsal record, the binding and the live marker")  # fmt: skip
     # actual LV duration against the 16 h cap, recomputed from the binding and the rehearsal records
     lv = m.get("lv_accounting")
-    want_lv = lv_accounting(binding, reh, json.loads(blob(REHEARSAL_HOST_RECORD_NAME)))
+    want_lv = lv_accounting(binding, reh, json.loads(blob(REHEARSAL_HOST_RECORD_NAME)),
+                            host_records if host_records is not None else D.host_records_dir())
     _need(isinstance(lv, dict) and lv.get("within_cap") is True and lv.get("cap_seconds") == LV_CAP_S
           and lv.get("total_seconds") == want_lv["total_seconds"]
           and sorted(lv.get("runs", []), key=lambda r: r["run_id"])
-          == sorted(want_lv["runs"], key=lambda r: r["run_id"]),
+          == sorted(want_lv["runs"], key=lambda r: r["run_id"])
+          and all(lv.get(k) == want_lv[k] for k in ("inventory_source_run_id", "window_run_ids", "extra_runs")),
           "the manifest's lv_accounting differs from the recomputed actual LV duration")  # fmt: skip
     # per unit
     _need(set(m["units"]) == {u["unit"] for u in c3_units()}, "the manifest units are not the 28")
@@ -3039,7 +3357,9 @@ def _seal_check(m: Mapping[str, Any], head: str, generated: Path | None,
 
     ci_m, ph_m = m.get("ci_forced_path"), m.get("parhist_forced_path")
     _need(isinstance(ci_m, dict) and isinstance(ph_m, dict), "a forced-path evidence block is missing")
-    want_ci, want_ph = _forced_blocks(forced, s_sha, str((ph_m or {}).get("logdir_name")))
+    want_ci, want_ph, want_val = _forced_blocks(forced, s_sha, str((ph_m or {}).get("logdir_name")))
+    _need(m.get("forced_path_validation") == want_val,
+          "the manifest's forced_path_validation differs from the copied, re-verified signed record")  # fmt: skip
     _need(ci_m == want_ci, "the manifest's ci_forced_path differs from the copied CI evidence")
     _need(ph_m == want_ph, "the manifest's parhist_forced_path differs from the copied PAR-HIST log")
     if not verify_runs:
@@ -3125,7 +3445,8 @@ def seal_problem(manifest: Mapping[str, Any], head: str, *, generated: Path | No
 
 
 def cmd_seal(generated: Path | None = None, host_records: Path | None = None,
-             ci_json: Path | None = None, parhist_log: Path | None = None) -> int:  # fmt: skip
+             ci_json: Path | None = None, parhist_log: Path | None = None,
+             val_json: Path | None = None) -> int:  # fmt: skip
     """Sandbox, HEAD = T: write ONCE ``c3/seal-manifest.json`` (and the copied forced-path evidence
     ``c3/ci-at-S.json``, ``c3/parhist-ci-at-S/``) after the allowed-diff rule S -> T, the hold
     marker, the a13 hash, the digests, the REBUILD of every summary / PAR-HIST copy from the signed
@@ -3144,12 +3465,13 @@ def cmd_seal(generated: Path | None = None, host_records: Path | None = None,
         _need(bool(_HEX40.fullmatch(s_sha)) and _is_ancestor(s_sha, t_sha) and s_sha != t_sha,
               "S (the binding's code sha) is not a proper ancestor of HEAD")  # fmt: skip
         _diff_rule_problem(s_sha, t_sha)
-        files, ci, ph = forced_path_inputs(ci_json, parhist_log, s_sha)
+        files, ci, ph, val = forced_path_inputs(ci_json, parhist_log, s_sha, val_json)
         gen = generated if generated is not None else D.generated_dir()
         hrs = host_records if host_records is not None else D.host_records_dir()
         reh = json.loads(_show(t_sha, f"{C3_REL}/{REHEARSAL_NAME}"))
         rebuilt = rebuild_all(binding, reh, lambda n: _show(t_sha, f"{C3_REL}/{n}"), gen, hrs, s_sha)
-        manifest = build_manifest(t_sha, s_sha, rebuilt=rebuilt, ci=ci, parhist=ph)
+        manifest = build_manifest(t_sha, s_sha, rebuilt=rebuilt, ci=ci, parhist=ph, validation=val,
+                                 host_records=hrs)
     except _Problem as exc:
         raise refuse(str(exc)) from exc
     except (KeyError, TypeError, ValueError) as exc:
@@ -3197,6 +3519,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--host-records", type=Path)
     ap.add_argument("--ci-json", type=Path)
     ap.add_argument("--parhist-log", type=Path)
+    ap.add_argument("--val-json", type=Path)
     a = ap.parse_args(argv)
     if a.cmd == "rehearse" and a.bind:  # sandbox: bind the published rehearsal (not a host job)
         if a.out.resolve() != canonical_c3_dir() or a.unit or a.par_hist or a.case or a.arm:
@@ -3206,17 +3529,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         if (a.out.resolve() != canonical_c3_dir() or a.unit or a.par_hist or a.case or a.arm
                 or (a.bind and a.verify)):  # fmt: skip
             raise refuse("seal takes only --bind | --verify, --generated, --host-records and, "
-                         "for the manifest, --ci-json and --parhist-log")  # fmt: skip
-        if (a.bind or a.verify) and (a.ci_json or a.parhist_log):
-            raise refuse("--ci-json and --parhist-log belong to the manifest-writing `seal` only")
+                         "for the manifest, --ci-json, --parhist-log and --val-json")  # fmt: skip
+        if (a.bind or a.verify) and (a.ci_json or a.parhist_log or a.val_json):
+            raise refuse("--ci-json, --parhist-log and --val-json belong to the manifest-writing `seal` only")
         if a.bind:
             return cmd_seal_bind(a.generated, a.host_records)
         if a.verify:
             return cmd_seal_verify(a.generated, a.host_records)
-        return cmd_seal(a.generated, a.host_records, a.ci_json, a.parhist_log)
-    if a.bind or a.verify or a.generated or a.host_records or a.ci_json or a.parhist_log:
-        raise refuse("--bind, --verify, --generated and --host-records belong to `rehearse --bind` "
-                     "and `seal` only")  # fmt: skip
+        return cmd_seal(a.generated, a.host_records, a.ci_json, a.parhist_log, a.val_json)
+    unit_run = a.cmd == "run" and bool(a.unit) and not a.par_hist  # `run --unit` recomputes the rehearsal
+    if a.bind or a.verify or a.ci_json or a.parhist_log or a.val_json or (
+            (a.generated or a.host_records) and not unit_run):  # fmt: skip
+        raise refuse("--bind, --verify, --generated and --host-records belong to `rehearse --bind`, "
+                     "`run --unit` and `seal` only")  # fmt: skip
     if a.cmd in HOST_CMDS:  # host jobs: no output / table option (S7a fix 5)
         if a.out != ROOT / C3_REL:
             raise refuse("host subcommands accept no --out")
@@ -3230,7 +3555,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return cmd_run_parhist(a.case, a.arm)
         if not a.unit or a.case or a.arm:
             raise refuse("run needs --unit U, or --par-hist --case C --arm A")
-        return cmd_run_unit(a.unit)
+        return cmd_run_unit(a.unit, a.generated, a.host_records)
     if a.out.resolve() != canonical_c3_dir():
         raise refuse(f"--out must be the canonical {C3_REL} (a test-only option otherwise)")
     if a.unit or a.case or a.arm or (a.par_hist and a.cmd != "seeds"):
