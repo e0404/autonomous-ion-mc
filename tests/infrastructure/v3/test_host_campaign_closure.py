@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -508,30 +509,6 @@ def test_registry_write_failure_fails_closed_without_any_closure(
     assert env.run(PREFIX)["launched"] is True  # nothing was closed
 
 
-def test_failure_before_os_replace_leaves_no_entry_and_no_closure(
-    env: Env, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    real = host_runner.os.replace
-
-    def fail(src: object, dst: object) -> None:
-        if "host-closures" in str(dst):
-            raise OSError("no space")
-        real(src, dst)  # type: ignore[arg-type]
-
-    monkeypatch.setattr(host_runner.os, "replace", fail)
-    env.declare(_declaration())
-    record = env.run(DECL_ARGV)
-    assert record["succeeded"] is False and record["closure"] is None
-    assert record["closure_error"] == (
-        "closure registry write failed before publication: OSError"
-    )
-    assert record["closure_registry_entry"] is None
-    assert not list(_registry_dir(env).glob("*"))  # no entry, no temp file
-    monkeypatch.setattr(host_runner.os, "replace", real)
-    env.declaration = None
-    assert env.run(PREFIX)["launched"] is True
-
-
 def test_post_publication_fsync_failure_keeps_the_closure_in_effect(
     env: Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -625,21 +602,63 @@ def test_indeterminate_publication_is_modelled_explicitly(
         assert later["refused_by_closure"]["declared_by"] == record["run_id"]
 
 
-def test_replace_failure_with_missing_destination_is_pre_publication(
-    env: Env, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("really_published", [True, False])
+def test_replace_raise_with_file_not_found_read_is_indeterminate(
+    env: Env, monkeypatch: pytest.MonkeyPatch, really_published: bool
 ) -> None:
-    real = host_runner.os.replace
+    real_replace = host_runner.os.replace
+    real_read = Path.read_bytes
 
     def replace(src: object, dst: object) -> None:
         if "host-closures" in str(dst):
+            if really_published:
+                real_replace(src, dst)  # type: ignore[arg-type]
             raise OSError("replace raised")
-        real(src, dst)  # type: ignore[arg-type]
+        real_replace(src, dst)  # type: ignore[arg-type]
+
+    def read_bytes(self: Path) -> bytes:
+        if "host-closures" in str(self):
+            raise FileNotFoundError("vanished")
+        return real_read(self)
 
     monkeypatch.setattr(host_runner.os, "replace", replace)
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
     env.declare(_declaration())
     record = env.run(DECL_ARGV)
+    monkeypatch.setattr(host_runner.os, "replace", real_replace)
+    monkeypatch.setattr(Path, "read_bytes", real_read)
+    assert record["succeeded"] is False and record["closure"] is not None
+    assert record["closure_error"] is None
+    assert record["closure_registry_entry"]["status"] == "indeterminate"
+    assert record["closure_registry_warning"] == (
+        "registry publication indeterminate: os.replace raised OSError; "
+        "verification read raised FileNotFoundError"
+    )
+    env.declaration = None
+    later = env.run(PREFIX)
+    assert later["launched"] is (not really_published)
+    assert not list(_registry_dir(env).glob("*.tmp-*"))
+
+
+def test_failure_before_os_replace_is_pre_publication(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = host_runner.os.fsync
+
+    def fsync(fd: int) -> None:
+        if "host-closures" in os.readlink(f"/proc/self/fd/{fd}"):
+            raise OSError("fsync of temp failed")
+        real(fd)
+
+    monkeypatch.setattr(host_runner.os, "fsync", fsync)
+    env.declare(_declaration())
+    record = env.run(DECL_ARGV)
+    monkeypatch.setattr(host_runner.os, "fsync", real)
     assert record["closure"] is None and record["closure_registry_entry"] is None
-    assert "before publication" in record["closure_error"]
+    assert record["closure_error"] == (
+        "closure registry write failed before publication: OSError"
+    )
+    assert not list(_registry_dir(env).glob("*"))
 
 
 def test_destination_with_other_bytes_is_a_path_collision(

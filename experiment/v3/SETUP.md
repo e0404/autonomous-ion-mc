@@ -565,16 +565,16 @@ before the run's `record.json`, one signed entry
 `<host-closures>/<TASK>/<RUN-id>.json` (`host-closures` is a sibling of `host-runs`,
 mode 0700, created by `ensure_runtime_dirs`): schema `ionmc-host-closure-registry-1`,
 `task_id`, `run_id`, `closure` (the embedded block), `recorded_at`, attested by the
-`host-runner` key and written atomically. If the write fails before the entry is published (serialize, sign, temp write,
-fsync, `os.replace`) the run fails closed (`succeeded` false, `closure_error` "closure
+`host-runner` key and written atomically. If the write fails before `os.replace` is attempted (serialize, sign, temp write,
+fsync) the run fails closed (`succeeded` false, `closure_error` "closure
 registry write failed before publication: <OSError class>", `closure` null, and the
 declaration takes effect nowhere). Once the entry is published (also when `os.replace`
-raised but the destination holds the expected bytes) the closure is in effect: a later
+raised but the verification read shows the expected bytes) the closure is in effect: a later
 failure (the directory fsync) leaves `succeeded` as the job's outcome, embeds the
 closure and sets `closure_registry_warning` "registry entry published; post-publication
 step failed: <OSError class>" (otherwise null). The declaring record gains
 `closure_registry_entry` {`path`, `sha256` of the exact serialized bytes}. `closure_registry_entry.status` is `published` normally. If `os.replace` raised and
-the destination could then not be read, the state is `indeterminate`: the closure
+the verification read then failed (any error, `FileNotFoundError` included), the state is `indeterminate`: the closure
 block stays embedded (it may be live), the entry has `status: "indeterminate"`,
 `closure_registry_warning` names both exceptions and `succeeded` is false, so the run
 is unusable as a witness (a consumer requiring a published closure must check
@@ -609,11 +609,12 @@ has nothing to copy for it. Every record also carries `launched`, `runner_checko
 (HEAD of the runner's integration checkout), `runner_checkout_dirty` (uncommitted
 changes under `infrastructure/`) and `runner_sha256` (of `host_runner.py` at start).
 
-**Window.** Enforcement takes effect when the declaring record is written. Launches
-between the declaring run's pre-launch inventory and that moment are neither
-inventoried by it nor refused. A consumer that needs completeness up to the closure must
-use a post-closure refused launch (a probe), whose signed pre-launch inventory lists
-every run created before it.
+**Window.** Enforcement takes effect when the registry entry is published (its
+`os.replace`), not when the declaring record is written. Launches between the declaring
+run's pre-launch inventory and that publication are neither inventoried by it nor
+refused. A consumer that needs completeness up to the closure must use a post-closure
+refused launch (a probe), whose signed pre-launch inventory lists every run created
+before it.
 
 **Permanence.** `shas: []` closes every present and future SHA of the task. Closures
 are irrevocable; no host run may write a declaration except the intended terminal run;

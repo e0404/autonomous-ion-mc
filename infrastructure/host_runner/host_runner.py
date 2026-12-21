@@ -336,15 +336,16 @@ def write_closure_registry_entry(
     Returns ({path, sha256, status}, warning); status is "published" or
     "indeterminate". Called BEFORE the declaring run's
     record.json is written. The sha256 is that of the exact bytes serialized in
-    memory (identical to the file). An OSError before publication (serialize,
-    sign, temp write/fsync, os.replace) propagates: no entry exists. Once the
+    memory (identical to the file). An OSError before os.replace is attempted
+    (serialize, sign, temp write/fsync) propagates: no entry exists. Once the
     entry is published (also when os.replace raised but the destination holds the
     expected bytes) the closure is in effect: a later failure (directory fsync)
     is returned as the warning string, never raised. If os.replace raised and the
-    destination cannot be read, the state is "indeterminate" (the entry may be
+    destination cannot be read (any error, FileNotFoundError included, since a
+    failed read proves nothing), the state is "indeterminate" (the entry may be
     live; warning names both exceptions). If it raised and the destination exists
-    with other bytes, RuntimeError "registry entry path collision" (fail closed);
-    if it does not exist the OSError propagates (pre-publication failure).
+    with other bytes, RuntimeError "registry entry path collision" (fail closed).
+    Pre-publication failures are only those raised before os.replace is attempted.
     """
     from infrastructure.experiment_v3.attest import sign_with_service_key
 
@@ -367,17 +368,15 @@ def write_closure_registry_entry(
     }
     try:
         publish_json(path, data)
-    except OSError as replace_exc:
-        # Ambiguous failure: look at the destination.
+    except AmbiguousReplaceError as replace_exc:
+        # os.replace raised: only a successful verification read can decide.
         try:
             on_disk = path.read_bytes()
-        except FileNotFoundError:
-            raise replace_exc from None  # nothing published
         except OSError as read_exc:
             info["status"] = "indeterminate"
             return info, (
                 "registry publication indeterminate: os.replace raised "
-                f"{type(replace_exc).__name__}; verification read raised "
+                f"{type(replace_exc.__cause__).__name__}; verification read raised "
                 f"{type(read_exc).__name__}"
             )
         if on_disk != data:
@@ -736,11 +735,21 @@ def json_bytes(value: dict) -> bytes:
     return (json.dumps(value, indent=2, sort_keys=True) + "\n").encode("utf-8")
 
 
+class AmbiguousReplaceError(OSError):
+    """os.replace itself raised: whether the final name exists is unknown.
+
+    ``__cause__`` is the original exception. Failures before os.replace
+    (temp write, fsync) are definite pre-publication failures and are raised
+    unchanged.
+    """
+
+
 def publish_json(path: Path, data: bytes) -> None:
     """Pre-publication half of an atomic write: temp file, fsync, os.replace.
 
-    A failure leaves no final file and no temp file. Success means the final
-    name exists with ``data``; the directory fsync (fsync_directory) is separate.
+    A failure leaves no temp file. Success means the final name exists with
+    ``data``; the directory fsync (fsync_directory) is separate. An os.replace
+    failure raises AmbiguousReplaceError (the destination may or may not exist).
     """
     tmp = path.with_name(f"{path.name}.tmp-{os.getpid()}")
     try:
@@ -748,7 +757,14 @@ def publish_json(path: Path, data: bytes) -> None:
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    try:
         os.replace(tmp, path)
+    except OSError as exc:
+        tmp.unlink(missing_ok=True)
+        raise AmbiguousReplaceError(str(exc)) from exc
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
