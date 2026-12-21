@@ -336,16 +336,26 @@ class TaskLockError(RuntimeError):
     """The per-task advisory lock could not be acquired (fail closed)."""
 
 
+class TaskLock:
+    """Handle yielded by task_lock; ``release_error`` names an OSError class
+    raised while releasing (the release itself never raises)."""
+
+    release_error: str | None = None
+
+
 @contextlib.contextmanager
-def task_lock(task_id: str) -> Iterator[None]:
+def task_lock(task_id: str) -> Iterator[TaskLock]:
     """Exclusive per-task advisory lock (flock) in the runner-only registry dir.
 
     Serializes "closure check -> run directory creation -> pre-launch inventory"
     of every launch against closure publication of the same task, so a run
     registered before a closure's publication is created before it and is listed
     by every later (probe) inventory, and a request checking afterwards is
-    refused. Never held while a job executes. An OSError is fail closed:
-    TaskLockError "task lock unavailable: <class>".
+    refused. Never held while a job executes. An OSError on acquisition is fail
+    closed: TaskLockError "task lock unavailable: <class>". Release never raises
+    (it could otherwise be misread as failure of work done under the lock): an
+    OSError from flock(LOCK_UN) or os.close is recorded in ``release_error`` of
+    the yielded TaskLock.
     """
     path = closure_registry_root() / f"{normalize_task_id(task_id)}.lock"
     try:
@@ -353,6 +363,7 @@ def task_lock(task_id: str) -> Iterator[None]:
         fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
     except OSError as exc:
         raise TaskLockError(f"task lock unavailable: {type(exc).__name__}") from exc
+    handle = TaskLock()
     try:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
@@ -360,9 +371,14 @@ def task_lock(task_id: str) -> Iterator[None]:
             raise TaskLockError(
                 f"task lock unavailable: {type(exc).__name__}"
             ) from exc
-        yield
+        yield handle
     finally:
-        os.close(fd)  # closing the descriptor releases the lock
+        for release in (lambda: fcntl.flock(fd, fcntl.LOCK_UN), lambda: os.close(fd)):
+            try:
+                release()
+            except OSError as exc:
+                if handle.release_error is None:
+                    handle.release_error = type(exc).__name__
 
 
 def write_closure_registry_entry(
@@ -904,7 +920,7 @@ def run_validation(
     # (a signed refusal record is archived; nothing is executed).
     # Critical section (per-task lock, never held while the job runs): closure check,
     # run directory creation and the signed pre-launch inventory.
-    with task_lock(task_id):
+    with task_lock(task_id) as launch_lock:
         refusal = find_closure(task_id, argv, worktree["sha"])
         if refusal is not None:
             run_id, run_dir = create_run_dir(task_id)
@@ -953,6 +969,14 @@ def run_validation(
         # before launch (fail closed on any OSError) and covered by the record.
         archive_block = write_archive_inventory(task_id, run_id, run_dir)
         inventory_path = run_dir / ARCHIVE_INVENTORY_NAME
+
+    # A release error after the run directory and inventory exist is reported, not
+    # a failure (refusal records are written inside the lock and cannot carry it).
+    lock_warning = (
+        f"lock release failed: {launch_lock.release_error}"
+        if launch_lock.release_error
+        else None
+    )
 
     request = {
         "schema_version": 1,
@@ -1045,30 +1069,44 @@ def run_validation(
         )
         if closure is not None:
             closure["declared_by"] = run_id
+            publication: tuple[dict, str | None] | None = None
+            publish_error: OSError | None = None
+            release_error: str | None = None
             try:
                 # Registry entry first: the closure exists from this write onward.
                 # Under the task lock, so every run directory created before the
                 # publication is listed by any later (probe) inventory.
-                with task_lock(task_id):
-                    registry_entry, registry_warning = write_closure_registry_entry(
-                        task_id, run_id, closure
-                    )
-                if registry_entry["status"] != "published":
-                    # The closure may be live: keep it visible, but the declaring
-                    # run is not usable as a witness.
-                    succeeded = False
+                with task_lock(task_id) as publish_lock:
+                    try:
+                        publication = write_closure_registry_entry(
+                            task_id, run_id, closure
+                        )
+                    except OSError as exc:  # classified by the call: pre-publication
+                        publish_error = exc
+                release_error = publish_lock.release_error
             except TaskLockError:
                 closure = None
                 closure_error = (
                     "closure registry write failed before publication: "
                     "task lock unavailable"
                 )
-            except OSError as exc:
+            if publish_error is not None:
                 closure = None
                 closure_error = (
                     "closure registry write failed before publication: "
-                    f"{type(exc).__name__}"
+                    f"{type(publish_error).__name__}"
                 )
+            elif publication is not None:
+                registry_entry, registry_warning = publication
+                if release_error is not None:
+                    note = f"registry entry published; lock release failed: {release_error}"
+                    registry_warning = (
+                        note if registry_warning is None else f"{registry_warning}; {note}"
+                    )
+                if registry_entry["status"] != "published":
+                    # The closure may be live: keep it visible, but the declaring
+                    # run is not usable as a witness.
+                    succeeded = False
         if closure_error is not None:
             succeeded = False
 
@@ -1110,6 +1148,7 @@ def run_validation(
         "closure_error": closure_error,
         "closure_registry_entry": registry_entry,
         "closure_registry_warning": registry_warning,
+        "task_lock_warning": lock_warning,
     }
 
     result["stdout_sha256"] = hashlib.sha256(stdout.encode("utf-8")).hexdigest()

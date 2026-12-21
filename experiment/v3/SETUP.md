@@ -623,7 +623,10 @@ and across the registry publication at the end of a declaring run; it is never h
 while a job executes or a snapshot is taken. Consequently every run directory created
 before a closure's publication exists before the publication can proceed, so the signed
 inventory of any later launch (a probe) lists it, and any request that checks after the
-publication is refused. A lock that cannot be acquired fails closed (no run directory;
+publication is refused. Releasing the lock never raises: a release error after the work is done is reported as
+`closure_registry_warning` ("registry entry published; lock release failed: <class>", status
+stays `published`) or, for a launch, as the record field `task_lock_warning` ("lock release
+failed: <class>"); it never undoes a registered run directory or a published closure. A lock that cannot be acquired fails closed (no run directory;
 `task lock unavailable: <class>`; at publication it is a pre-publication failure).
 
 **Permanence.** `shas: []` closes every present and future SHA of the task. Closures

@@ -1312,8 +1312,8 @@ def test_task_lock_failure_at_publication_is_a_pre_publication_failure(
         calls["n"] += 1
         if calls["n"] == 2:  # the publication lock
             raise host_runner.TaskLockError("task lock unavailable: OSError")
-        with real(task_id):
-            yield
+        with real(task_id) as handle:
+            yield handle
 
     monkeypatch.setattr(host_runner, "task_lock", lock)
     env.declare(_declaration())
@@ -1381,3 +1381,64 @@ def test_ambiguous_error_records_cleanup_failure(
         host_runner.publish_json(tmp_path / "x.json", b"{}")
     assert info.value.cleanup_error == "PermissionError"
     assert isinstance(info.value.__cause__, OSError)
+
+
+@pytest.mark.parametrize("which", ["close", "unlock"])
+def test_lock_release_error_after_publication_is_only_a_warning(
+    env: Env, monkeypatch: pytest.MonkeyPatch, which: str
+) -> None:
+    real_close, real_flock = host_runner.os.close, host_runner.fcntl.flock
+    armed = {"on": False}
+
+    def close(fd: int) -> None:
+        target = os.readlink(f"/proc/self/fd/{fd}")
+        real_close(fd)
+        if armed["on"] and which == "close" and target.endswith(".lock"):
+            raise OSError("close failed")
+
+    def flock(fd: int, op: int) -> None:
+        if armed["on"] and which == "unlock" and op == host_runner.fcntl.LOCK_UN:
+            raise OSError("unlock failed")
+        real_flock(fd, op)
+
+    real_write = host_runner.write_closure_registry_entry
+
+    def write(*a: object, **k: object) -> tuple[dict, str | None]:
+        armed["on"] = True  # the failure strikes only at the publication lock release
+        return real_write(*a, **k)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(host_runner, "write_closure_registry_entry", write)
+    monkeypatch.setattr(host_runner.os, "close", close)
+    monkeypatch.setattr(host_runner.fcntl, "flock", flock)
+    env.declare(_declaration())
+    record = env.run(DECL_ARGV)
+    armed["on"] = False
+    assert record["succeeded"] is True and record["closure"] is not None
+    assert record["closure_error"] is None
+    assert record["closure_registry_entry"]["status"] == "published"
+    assert record["closure_registry_warning"] == (
+        "registry entry published; lock release failed: OSError"
+    )
+    env.declaration = None
+    assert env.run(PREFIX)["launched"] is False
+
+
+def test_lock_release_error_in_the_launch_critical_section_is_a_warning(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_flock = host_runner.fcntl.flock
+    state = {"fail": True}
+
+    def flock(fd: int, op: int) -> None:
+        if state["fail"] and op == host_runner.fcntl.LOCK_UN:
+            raise OSError("unlock failed")
+        real_flock(fd, op)
+
+    monkeypatch.setattr(host_runner.fcntl, "flock", flock)
+    record = env.run(["true"])
+    state["fail"] = False
+    assert record["launched"] is True and record["succeeded"] is True
+    assert record["task_lock_warning"] == "lock release failed: OSError"
+    assert (env.root / TASK / record["run_id"] / "record.json").is_file()
+    assert hrr.inventory_entries(record) == {}
+    assert env.run(["true"])["task_lock_warning"] is None  # the lock is usable again

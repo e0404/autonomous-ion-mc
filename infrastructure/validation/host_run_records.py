@@ -417,7 +417,7 @@ def check_closure(
     every sha). The attestation must be verified separately (verify_run_record).
     """
     if record.get("succeeded") is not True:
-        return False, "record did not succeed; a closure takes effect only on success"
+        return False, "record did not succeed; a failed record is not a usable closure witness"
     if record.get("task_id") != task_id.strip().upper():
         return False, f"record task_id is {record.get('task_id')!r}"
     block = closure_block(record)
