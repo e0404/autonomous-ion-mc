@@ -28,6 +28,10 @@
   disposition B (IR-20261215-104439-4BBA08); warp-cpu float64 ion nuclear transport with parity and performance
   qualification before any further campaign; the Python-only and "warp untouched" statements of §1, §10, §14,
   Preserved obligations and limitation 6 are superseded for warp-cpu float64 on this branch (see Amendments).
+- Amended 2026-12-21 (pointer only; no 0047 text, row, record or verdict changes): the Rejected alternative "Geant4
+  QMD/BIC/INCL tables as construction" (§3, Rejected alternatives) is reconsidered in decision 0048 (Proposed / OPEN,
+  pending feasibility gate FG-1) for an explicitly selected, lineage-labelled library arm only; the exclusion stays in
+  force for the default table and the current model (operator response IR-20261220-163255-DFBCA9).
 - Task: V3-009. Base: `v3/develop` 7ecce78a (V3-007, decision 0046) plus the housekeeping commits a31f3558 and
   f2e17beb on the task branch.
 - Affects: physics (new ion nuclear model), data (new derived table family), species registry (appends), stopping
