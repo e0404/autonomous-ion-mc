@@ -174,7 +174,11 @@ def test_ledger_deterministic_and_committed(
             for e in json.loads(raw)["entries"]
         ]
 
-    assert plan(committed.read_bytes()) == plan(first)
+    # the committed ledger grows by whole attempts (B1-R attempt 2 appended by `ledger --attempt 2
+    # --b1r`, records commit 65dfeaa9); the attempt-1 block is the deterministic regeneration
+    com = plan(committed.read_bytes())
+    assert [e for e in com if e["attempt"] == 1] == plan(first)
+    assert all(e["attempt"] >= 2 for e in com[len(plan(first)) :])
 
 
 def _add_hist(gen: Path, case: str, k: int, run: str = "RUN-1") -> Path:
@@ -849,8 +853,8 @@ def test_par_stat_b_table_argv_and_ledger(tmp_path: Path, monkeypatch: pytest.Mo
     committed = json.loads(
         (ROOT / "validation/results/nuclear/v3-009/b1/seed-ledger-b1.json").read_text()
     )
-    assert [(x["seed"], x["r"]) for x in committed["entries"][21:]] == [
-        (e["seed"], e["r"]) for e in ents]  # fmt: skip
+    att1 = [x for x in committed["entries"] if x["attempt"] == 1]  # later attempts follow
+    assert [(x["seed"], x["r"]) for x in att1[21:]] == [(e["seed"], e["r"]) for e in ents]
     B.require_planned(19, 1, [20901911])
     B.require_planned(20, 1, [20902011, 20902091])
     with pytest.raises(SystemExit, match="not a planned ledger entry"):
