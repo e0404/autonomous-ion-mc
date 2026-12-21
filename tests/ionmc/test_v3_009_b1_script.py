@@ -40,6 +40,22 @@ B = _load("v3009_b1", SCRIPTS / "v3009_b1.py")
 D = B.D
 
 
+@pytest.fixture
+def real_recompute() -> None:
+    """Marker fixture: the test grades its synthetic records for real (see ``_stub_recompute``)."""
+
+
+@pytest.fixture(autouse=True)
+def _stub_recompute(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests with hand-written minimal records (no statistics) stub the grade re-derivation to the
+    stored grade; tests requesting ``real_recompute`` run the real grading functions."""
+    if "real_recompute" in request.fixturenames:
+        return
+    monkeypatch.setattr(
+        B, "_recompute_grade", lambda row, attempt, root: B._grade_of(row, attempt, root)
+    )
+
+
 # -- 1. argv and argparse ------------------------------------------------------------------------
 def test_expected_argv_and_parser() -> None:
     p = B.build_parser()
@@ -2150,3 +2166,184 @@ def test_shared_par_stat_grade_binds_counterpart_records(
     assert not B._b1r_failed(asked, 2, tmp_path)
     assert not B.attempt_failed(asked, 2, tmp_path)
     assert not B.attempt_passed(asked, 2, tmp_path)
+
+
+# -- 15. REVIEW-b56aa825: every union member is validated (F1); the grade is re-derived (F2) -------
+@pytest.mark.parametrize("pair", [(19, 20), (15, 16)])
+@pytest.mark.parametrize("asked_first", [True, False])
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("row", 99), ("attempt", 1), ("src_ionmc_tree", ""), ("src_ionmc_tree", None)],
+)
+def test_shared_grade_validates_counterpart_row_attempt_tree(
+    tmp_path: Path, pair: tuple[int, int], asked_first: bool, field: str, value: Any
+) -> None:
+    _pair_world(tmp_path, pair)
+    asked = pair[0] if asked_first else pair[1]
+    assert B._b1r_failed(asked, 2, tmp_path)
+    other = pair[1] if asked_first else pair[0]
+    name = B.planned_record_names(other, 2)[-1 if other == pair[1] else 0]
+    _mutate_record(tmp_path, name, **{field: value})
+    problem = B._grade_problem(asked, 2, tmp_path)
+    assert problem is not None and name in problem and field in problem
+    assert not B._b1r_failed(asked, 2, tmp_path)
+    assert not B.attempt_failed(asked, 2, tmp_path)
+    assert not B.attempt_passed(asked, 2, tmp_path)
+
+
+def _real_par_stat_world(
+    root: Path,
+    pair: tuple[int, int],
+    attempt: int,
+    cand: bool,
+    ctl_scale: float = 1.10,
+    warp_scale: float = 1.0,
+) -> None:
+    """Real (synthetic-statistics) PAR-STAT records of both rows of ``pair`` and the grade written
+    exactly as ``cmd_par_stat_grade`` writes it."""
+    b = pair[0] == 19
+    n_py = 12000 if b else 3000
+    extra: dict[str, Any] = {"ion_candidate": {"name": CAND}} if cand else {}
+    py = _stamp(_record(1, n_py), attempt=attempt, row=pair[0], **extra)
+    warp = _stamp(_record(2, 30000, scale=warp_scale), attempt=attempt, row=pair[1], **extra)
+    ctl = _stamp(
+        _record(3, 30000, scale=ctl_scale), eff="ctl", attempt=attempt, row=pair[1], **extra
+    )
+    for name, rec in zip(
+        [*B.planned_record_names(pair[0], attempt), *B.planned_record_names(pair[1], attempt)],
+        (py, warp, ctl),
+        strict=True,
+    ):
+        (root / name).write_text(json.dumps(rec))
+    out = B.par_stat_grade(py, warp, ctl, RB)
+    extra_g = {"variant": "b"} if b else {}
+    (root / B.GRADE_FILES[pair[0]].format(a=attempt)).write_text(
+        B.dumps({"attempt": attempt, **extra_g, **out})
+    )
+
+
+def _real_perf_world(root: Path, attempt: int, cand: bool, mw: float = 500.0) -> None:
+    recs = _all(10.0, mw)
+    for (side, case), rec in recs.items():
+        rec.update(row=17, attempt=attempt, **({"ion_candidate": {"name": CAND}} if cand else {}))
+        (root / f"perf-{side}-{case}-attempt-{attempt}.json").write_text(json.dumps(rec))
+    (root / B.GRADE_FILES[17].format(a=attempt)).write_text(
+        B.dumps({"attempt": attempt, **B.perf_grade(recs)})
+    )
+
+
+def _scale_python_idd(rec: dict[str, Any]) -> dict[str, Any]:
+    obs = rec[
+        "observables"
+    ]  # the IDD is normalised per batch: shift the range and tilt the depth shape
+    obs["r80_mm"] = [x + 5.0 for x in obs["r80_mm"]]
+    obs["idd"] = [[(1.0 + i / 400.0) * x for i, x in enumerate(row)] for row in obs["idd"]]
+    return rec
+
+
+def _bump_counter(rec: dict[str, Any]) -> dict[str, Any]:
+    rec["cons5"]["counts"]["queue_overflow"] += 5000
+    return rec
+
+
+@pytest.mark.parametrize("pair", [(19, 20), (15, 16)])
+@pytest.mark.parametrize("asked_first", [True, False])
+@pytest.mark.parametrize("attempt", [1, 2])
+@pytest.mark.parametrize("kind", ["array", "counter", "stored_main", "stored_verdict"])
+def test_par_stat_grade_is_rederived_from_records(
+    tmp_path: Path,
+    real_recompute: None,
+    pair: tuple[int, int],
+    asked_first: bool,
+    attempt: int,
+    kind: str,
+) -> None:
+    # attempt 1: arm none, PASS admission; attempt 2: a12-k, FAIL retry (the control passes)
+    cand = attempt == 2
+    _real_par_stat_world(tmp_path, pair, attempt, cand, ctl_scale=1.10 if attempt == 1 else 1.0)
+    asked = pair[0] if asked_first else pair[1]
+    assert B._grade_problem(asked, attempt, tmp_path) is None
+    if attempt == 1:
+        assert B.attempt_passed(asked, attempt, tmp_path)
+    else:
+        assert B._b1r_failed(asked, attempt, tmp_path) and B.attempt_failed(
+            asked, attempt, tmp_path
+        )
+    if kind in ("array", "counter"):
+        name = B.planned_record_names(pair[0], attempt)[0]
+        f = tmp_path / name
+        rec = json.loads(f.read_text())
+        f.write_text(json.dumps(_scale_python_idd(rec) if kind == "array" else _bump_counter(rec)))
+        key = "_pair"  # first differing path: main.* or control_pair.* (python is in both)
+    else:
+        gf = tmp_path / B.GRADE_FILES[pair[0]].format(a=attempt)
+        g = json.loads(gf.read_text())
+        if kind == "stored_main":
+            g["main"]["pair"] = {**g["main"]["pair"], "pass": not g["main"]["pair"]["pass"]}
+            key = "main.pair.pass"
+        else:  # the verdict itself, bound to nothing else but the records
+            g["verdict"] = "PASS" if g["verdict"] == "FAIL" else "FAIL"
+            key = "verdict"
+        gf.write_text(json.dumps(g))
+    problem = B._grade_problem(asked, attempt, tmp_path)
+    assert problem is not None and "recomputed" in problem, problem
+    assert key in problem or (
+        key == "_pair" and ("main." in problem or "control_pair." in problem)
+    ), problem
+    assert not B.attempt_passed(asked, attempt, tmp_path)
+    assert not B.attempt_failed(asked, attempt, tmp_path)
+    assert not B._b1r_failed(asked, attempt, tmp_path)
+
+
+@pytest.mark.parametrize("attempt", [1, 2])
+@pytest.mark.parametrize("kind", ["repeats", "stored_ratio_min", "stored_cases", "stored_verdict"])
+def test_perf_grade_is_rederived_from_records(
+    tmp_path: Path, real_recompute: None, attempt: int, kind: str
+) -> None:
+    cand = attempt == 2
+    _real_perf_world(
+        tmp_path, attempt, cand, mw=500.0 if attempt == 1 else 50.0
+    )  # 2: ratio 5, FAIL
+    assert B._grade_problem(17, attempt, tmp_path) is None
+    if attempt == 1:
+        assert B.attempt_passed(17, attempt, tmp_path)
+    else:
+        assert B._b1r_failed(17, attempt, tmp_path) and B.attempt_failed(17, attempt, tmp_path)
+    if kind == "repeats":
+        f = tmp_path / f"perf-warp-c400-attempt-{attempt}.json"
+        rec = json.loads(f.read_text())
+        rec["repeats"] = [{"hist_s": 1000.0 * (i + 1)} for i in range(3)]
+        f.write_text(json.dumps(rec))
+        key = "cases.c400"
+    else:
+        gf = tmp_path / B.GRADE_FILES[17].format(a=attempt)
+        g = json.loads(gf.read_text())
+        if kind == "stored_ratio_min":
+            g["ratio_min"] *= 2.0
+            key = "ratio_min"
+        elif kind == "stored_cases":
+            g["cases"]["he220"]["median_warp_hist_s"] += 1.0
+            key = "cases.he220.median_warp_hist_s"
+        else:
+            g["verdict"] = "PASS" if g["verdict"] == "FAIL" else "FAIL"
+            key = "verdict"
+        gf.write_text(json.dumps(g))
+    problem = B._grade_problem(17, attempt, tmp_path)
+    assert problem is not None and "recomputed" in problem and key in problem, problem
+    assert not B.attempt_passed(17, attempt, tmp_path)
+    assert not B.attempt_failed(17, attempt, tmp_path)
+    assert not B._b1r_failed(17, attempt, tmp_path)
+
+
+def test_legacy_perf_grade_without_provenance_still_rederives_results(
+    tmp_path: Path, real_recompute: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(B.D, "EVIDENCE_TABLE_ID", TABLE_ID)
+    _real_perf_world(tmp_path, 1, False)
+    gf = tmp_path / B.GRADE_FILES[17].format(a=1)
+    g = json.loads(gf.read_text())
+    legacy = {k: v for k, v in g.items() if k != "provenance"}
+    gf.write_text(json.dumps(legacy))
+    assert B._grade_problem(17, 1, tmp_path) is None  # provenance exempt only here
+    gf.write_text(json.dumps({**legacy, "ratio_min": 1.0}))
+    assert "ratio_min" in str(B._grade_problem(17, 1, tmp_path))

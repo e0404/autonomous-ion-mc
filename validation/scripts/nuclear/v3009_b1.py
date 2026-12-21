@@ -328,7 +328,7 @@ def _grade_of(row: int, attempt: int, root: Path) -> dict[str, Any]:
     return g
 
 
-def _grade_problem(row: int, attempt: int, root: Path) -> str | None:
+def _grade_binding_problem(row: int, attempt: int, root: Path) -> str | None:
     """None if the grade file of ``row`` at ``attempt`` parses to an object bound to EVERY planned host record
     of the row, else the first defect naming the grade file and the field.  The bound keys are those the real
     writers emit: ``attempt`` and ``verdict`` (PASS/FAIL) for all; ``variant`` ("b" for rows 19/20, absent
@@ -358,14 +358,25 @@ def _grade_problem(row: int, attempt: int, root: Path) -> str | None:
     if g.get("verdict") not in ("PASS", "FAIL"):
         return f"grade record {gname} field verdict is {g.get('verdict')!r}, expected 'PASS' or 'FAIL'"
     recs: dict[str, dict[str, Any]] = {}
-    for n in [m for r in SHARED_GRADE_ROWS.get(row, (row,)) for m in planned_record_names(r, attempt)]:
+    trees: set[str] = set()
+    for r_of, n in [(r, m) for r in SHARED_GRADE_ROWS.get(row, (row,)) for m in planned_record_names(r, attempt)]:
         try:
             rec = json.loads((root / n).read_text())
         except (OSError, ValueError):
             return f"grade record {gname} is bound to record {n}, which is missing or not valid JSON"
         if not isinstance(rec, dict):
             return f"grade record {gname} is bound to record {n}, which is not a JSON object"
+        # every union member (both rows of a shared pair), not only the asking row's records
+        for key, want in (("row", r_of), ("attempt", attempt)):
+            if rec.get(key) != want:
+                return f"grade record {gname} is bound to record {n} whose field {key} is {rec.get(key)!r}, expected {want!r}"
+        tree = rec.get("src_ionmc_tree")
+        if not isinstance(tree, str) or not tree:
+            return f"grade record {gname} is bound to record {n} whose field src_ionmc_tree is {tree!r}"
+        trees.add(tree)
         recs[n] = rec
+    if len(trees) != 1:
+        return f"grade record {gname} is bound to records carrying different src_ionmc_tree fields {sorted(trees)}"
     if row == 17:
         if not isinstance(g.get("cases"), dict) or sorted(g["cases"]) != sorted(PERF_CASES):
             return f"grade record {gname} field cases must have exactly the keys {sorted(PERF_CASES)}"
@@ -392,9 +403,9 @@ def _grade_problem(row: int, attempt: int, root: Path) -> str | None:
             pair = effs.get(c) if isinstance(effs, dict) else None
             for side in ("python", "warp"):
                 got = pair.get(side) if isinstance(pair, dict) else None
-                want = recs[f"perf-{side}-{c}-attempt-{attempt}.json"].get("eff_digest")
-                if not isinstance(got, str) or got != want:
-                    return f"grade record {gname} field provenance.eff_digest.{c}.{side} {got!r} != record eff_digest {want!r}"
+                want_d = recs[f"perf-{side}-{c}-attempt-{attempt}.json"].get("eff_digest")
+                if not isinstance(got, str) or got != want_d:
+                    return f"grade record {gname} field provenance.eff_digest.{c}.{side} {got!r} != record eff_digest {want_d!r}"
         return None
     prov = g.get("provenance")
     if not isinstance(prov, dict):
@@ -410,6 +421,80 @@ def _grade_problem(row: int, attempt: int, root: Path) -> str | None:
         dkey = "eff_digest_control" if "control" in n else "eff_digest"
         if not isinstance(prov.get(dkey), str) or prov.get(dkey) != r.get("eff_digest"):
             return f"grade record {gname} field provenance.{dkey} {prov.get(dkey)!r} != record {n} {r.get('eff_digest')!r}"
+    return None
+
+
+def _recompute_grade(row: int, attempt: int, root: Path) -> dict[str, Any]:
+    """The grade of ``row`` at ``attempt`` re-derived from the planned host records under ``root`` by the SAME
+    grading function the CLI uses (``par_stat_grade`` for rows 15/16 (variant a) and 19/20 (variant b), over
+    the union python / warp / warp-control; ``perf_grade`` for row 17), shaped as the committed grade file
+    (``{"attempt", ["variant"], **grade}``) and JSON-normalised by ``dumps``.  Raises ``SystemExit`` (grader
+    refusal) or a data error on records the grader cannot grade.  The only run-time input of the grader, the
+    rebuild of the effective-configuration digest (needs the LV cache), is answered from the records' own
+    ``eff_digest``; that digest is bound separately to the grade provenance by ``_grade_binding_problem``."""
+    def load(n: str) -> dict[str, Any]:
+        d = json.loads((root / n).read_text())
+        assert isinstance(d, dict)
+        return d
+    if row == 17:
+        out = perf_grade({(s, c): load(f"perf-{s}-{c}-attempt-{attempt}.json")
+                          for c in PERF_CASES for s in ("python", "warp")})  # fmt: skip
+        full = {"attempt": attempt, **out}
+    else:
+        pre = "par-stat-b-" if row in (19, 20) else "par-stat-"
+        py, w, c = (load(f"{pre}{s}-attempt-{attempt}.json") for s in ("python", "warp", "warp-control"))
+        out = par_stat_grade(py, w, c, rebuild=lambda control: (c if control == CONTROL else py)["eff_digest"])
+        full = {"attempt": attempt, **({"variant": "b"} if row in (19, 20) else {}), **out}
+    norm = json.loads(dumps(full))
+    assert isinstance(norm, dict)
+    return norm
+
+
+def _first_diff(a: Any, b: Any, path: str) -> str | None:
+    """First key path at which ``a`` and ``b`` (JSON values) differ, else None."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        for k in sorted(set(a) | set(b), key=str):
+            if k not in a or k not in b:
+                return f"{path}.{k}"
+            d = _first_diff(a[k], b[k], f"{path}.{k}")
+            if d:
+                return d
+        return None
+    if isinstance(a, list) and isinstance(b, list) and len(a) == len(b):
+        for i, (x, y) in enumerate(zip(a, b)):
+            d = _first_diff(x, y, f"{path}[{i}]")
+            if d:
+                return d
+        return None
+    return None if (type(a) is type(b) and a == b) else path
+
+
+GRADE_IGNORED_KEYS = frozenset({"footer"})  # run-time text, not a result
+
+
+def _grade_problem(row: int, attempt: int, root: Path) -> str | None:
+    """``_grade_binding_problem`` (grade bound to the provenance of EVERY union record, each validated for its
+    row, attempt and src_ionmc_tree) and then the grade <-> result binding: the stored grade must equal the
+    grade RE-DERIVED from the records (``_recompute_grade``) on every key but ``footer`` (exact equality after a
+    JSON round trip: verdict, main, power_control, control_pair, ratio_min, cases, report_only, variant,
+    attempt, status, code_sha, provenance).  ``provenance`` is not compared only for the pre-B1-R attempt-1
+    PERF grade that has none.  Any difference refuses, naming the first differing key path."""
+    p = _grade_binding_problem(row, attempt, root)
+    if p is not None:
+        return p
+    gname = GRADE_FILES[row].format(a=attempt)
+    stored = _grade_of(row, attempt, root)
+    try:
+        fresh = _recompute_grade(row, attempt, root)
+    except (SystemExit, Exception) as e:  # grader refusal or unreadable record: fail closed
+        return f"grade record {gname} cannot be re-derived from its records: {e}"
+    ignore = set(GRADE_IGNORED_KEYS)
+    if row == 17 and "provenance" not in stored and attempt == 1:
+        ignore.add("provenance")  # documented legacy schema exception
+    diff = _first_diff({k: v for k, v in stored.items() if k not in ignore},
+                       {k: v for k, v in fresh.items() if k not in ignore}, "")  # fmt: skip
+    if diff:
+        return f"grade record {gname} differs from the grade recomputed from its records at key {diff.lstrip('.')}"
     return None
 
 
