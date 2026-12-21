@@ -1,4 +1,5 @@
-"""V3-009 campaign 3 (plan amendment A-13, clarification 2): ``seeds`` and ``predicates``.
+"""V3-009 campaign 3 (plan amendment A-13, clarifications 2 and 4): ``seeds`` (``--par-hist``),
+``predicates`` and the host subcommands ``rehearse`` and ``run`` (``--unit`` / ``--par-hist``).
 
 - ``seeds``: reserves ONCE the campaign-3 seeds in ``c3/seed-ledger-c3.json``: frag9 rows 35-44
   (``seed = 20900000 + 100 r + k``, ``k = 10 (i - 1) + shard``, shards 0-based), the rehearsal base
@@ -11,8 +12,15 @@
   difference Delta, the predicted sign, the single-arm statistics (clarification 2 (c)) and the
   DISCRIMINATING label.  No transport, no sampling, no seed.
 
-Both subcommands refuse a tree that is dirty outside ``C3_RECORD_NAMES`` (exit 2) and an existing
-output (written once, never overwritten).  The helpers of ``v3009_b2.py`` are imported READ-ONLY
+- ``rehearse`` / ``run`` (host jobs, clarification 4): the hold marker of item (13), the host gates,
+  warp-cpu float64 transport of the 56 rehearsal shards (one job) or of one unit's two evidence
+  shards (28 jobs), and the six PAR-HIST-at-S jobs (b1's measurement kernels imported read-only).
+  Host jobs tolerate no dirty path; the hold marker is evaluated before any transport import.
+- ``seeds --par-hist``: reserves ONCE the six frag9 row-45 PAR-HIST seeds in
+  ``c3/seed-ledger-c3-parhist.json`` under the same collision guard.
+
+The sandbox subcommands refuse a tree that is dirty outside ``C3_RECORD_NAMES`` and the write-once
+names of ``C3_WRITE_ONCE_NAMES`` (exit 2) and an existing output (written once, never overwritten).  The helpers of ``v3009_b2.py`` are imported READ-ONLY
 by path; ``v3009_driver.py``, ``v3009_b1.py``, ``v3009_b2.py`` and ``v3009_grade.py`` are not edited.
 Not a clinical claim.
 """
@@ -28,14 +36,32 @@ import os
 import re
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+HOST_CMDS = frozenset({"rehearse", "run"})
+_BOOT_ENV = {
+    "IONMC_CACHE_DIR": ".ionmc-cache/ionmc-data",
+    "IONMC_REQUIRE_DATA": "1",
+    "IONMC_SINGLE_PROCESS": "1",
+    "OMP_NUM_THREADS": "1",
+    "OPENBLAS_NUM_THREADS": "1",
+    "MKL_NUM_THREADS": "1",
+    "NUMEXPR_NUM_THREADS": "1",
+}  # byte-equal to the driver's HOST_ENV (asserted after the driver import)
+ENV_BEFORE_NUMPY = False
 if __name__ == "__main__":  # the data cache lives under the worktree, as for the b2 script
     _root = Path(__file__).resolve().parents[3]
     os.environ["IONMC_CACHE_DIR"] = str(_root / ".ionmc-cache" / "ionmc-data")
     os.environ["IONMC_REQUIRE_DATA"] = "1"
+    _first = next((t for t in sys.argv[1:] if not t.startswith("-")), None)
+    if _first in HOST_CMDS and "--bind" not in sys.argv:  # host jobs: thread limits and single process BEFORE numpy is imported
+        for _k, _v in _BOOT_ENV.items():
+            os.environ[_k] = os.environ[_k] if _k == "IONMC_CACHE_DIR" else _v
+        ENV_BEFORE_NUMPY = "numpy" not in sys.modules
 
 import numpy as np  # noqa: E402
 
@@ -45,9 +71,36 @@ ROOT = HERE.parents[2]
 SELF_REL = "validation/scripts/nuclear/v3009_c3.py"
 PLAN_REL = "validation/plans/v3-009-acceptance.md"
 C3_REL = "validation/results/nuclear/v3-009/c3"
-C3_RECORD_NAMES = ("seed-ledger-c3.json", "predicates.json")
-LEDGER_NAME, PRED_NAME = C3_RECORD_NAMES
+LEDGER_NAME = "seed-ledger-c3.json"
+PRED_NAME = "predicates.json"
+C3_RECORD_NAMES = (LEDGER_NAME, PRED_NAME)
+REHEARSAL_NAME = "rehearsal-c3.json"
+BINDING_NAME = "seed-binding-c3.json"
+PARHIST_LEDGER_NAME = "seed-ledger-c3-parhist.json"
+SEAL_STOP_NAME = "seal-stop.json"
+SEAL_MANIFEST_NAME = "seal-manifest.json"
+C3_WRITE_ONCE_NAMES = (REHEARSAL_NAME, BINDING_NAME, PARHIST_LEDGER_NAME, SEAL_STOP_NAME,
+                       SEAL_MANIFEST_NAME)  # plus summary-<unit>.json and par-hist-<case>-<arm>.json
 FOOTER = "Not a clinical claim."
+# --- A-13 clarification 4 literals (frozen; a change needs a dated clarification) ---------------
+C3_SRC_TREE = "f272f9f96a68b1c45bab835561b75fe80cb76a0c"  # the B1-R src/ionmc tree
+C3_LEDGER_SHA256 = "0c470112fab29f41f9135949caa2a21831a09ae2c1083ab7cde598f329569d2c"
+A13_HASH_EXPECTED = "12640639e116a4117afdf3b31129ff8751b940895786e8fc12385bc32e2d672d"
+REH_HIST_PER_BATCH = 50
+REH_BATCHES = 2
+# clarification 4 (e): one memory budget for every unit in both modes, recorded in every record;
+# the per-batch accumulators of the 2 x 10 000-history depth units need 2.19e9 B at 200 batches,
+# above the default 2**31 (pre-flight log 20261221T063950Z-w17-c3-preflight); not in eff_digest
+C3_MEMORY_BUDGET = 2**33
+HOLD_IR = "IR-20261220-163255-DFBCA9"
+HOLD_LITERAL = "A-13 item (13) hold cleared"
+HOLD_EARLIEST = "2026-12-23T16:32:55Z"
+GENERATED_SUBDIR = {"rehearsal": "c3-rehearsal", "evidence": "c3-evidence"}
+PARHIST_ROW = 45
+PARHIST_CASES = ("he150", "c250", "o300")  # i = 1, 2, 3 (b1.PC)
+PARHIST_ARMS = ("B", "K")  # a = 0, 1
+EXIT_REFUSED = 2
+EXIT_STOP = 3
 
 
 def _load_by_path(name: str, path: Path) -> Any:
@@ -63,6 +116,7 @@ def _load_by_path(name: str, path: Path) -> Any:
 
 B = _load_by_path("v3009_b2", HERE / "v3009_b2.py")  # READ-ONLY helpers (OPEN-1: imported)
 D = B.D  # the driver, imported read-only by b2
+assert D.HOST_ENV == _BOOT_ENV, "the bootstrap environment differs from the driver's HOST_ENV"
 GRADE = _load_by_path("v3009_grade", HERE / "v3009_grade.py")  # tolerances and the ATT formula
 
 # --- frozen A-13 literals ---------------------------------------------------------------------
@@ -170,16 +224,37 @@ def git_status_entries() -> list[tuple[str, tuple[str, ...]]]:
     return list(B.parse_porcelain_z(_git("status", "--porcelain=v1", "-z", "--untracked-files=all")))
 
 
-def require_clean_tree() -> None:
-    """Exit 2 unless the tree is clean EXCEPT ``C3_RECORD_NAMES`` under ``C3_REL`` (both paths of
-    a rename / copy must be allowed)."""
-    allowed = {f"{C3_REL}/{n}" for n in C3_RECORD_NAMES}
+def write_once_name_ok(name: str) -> bool:
+    """A name under ``C3_REL`` that a SANDBOX subcommand may leave dirty (clarification 4 (c))."""
+    if name in C3_RECORD_NAMES or name in C3_WRITE_ONCE_NAMES:
+        return True
+    if name.startswith("summary-") and name.endswith(".json"):
+        return name[len("summary-") : -len(".json")] in {u["unit"] for u in c3_units()}
+    if name.startswith("par-hist-") and name.endswith(".json"):
+        return name[len("par-hist-") : -len(".json")] in {
+            f"{c}-{a}" for c in PARHIST_CASES for a in PARHIST_ARMS}  # fmt: skip
+    return False
+
+
+def require_clean_tree(mode: str = "sandbox") -> None:
+    """Exit 2 unless the tree is clean EXCEPT, in ``mode`` "sandbox", ``C3_RECORD_NAMES`` and the
+    write-once names (``write_once_name_ok``) directly under ``C3_REL`` (both paths of a rename /
+    copy must be allowed).  ``mode`` "host" tolerates nothing."""
+    if mode not in ("sandbox", "host"):
+        raise ValueError(mode)
+    prefix = f"{C3_REL}/"
+
+    def ok(p: str) -> bool:
+        return (mode == "sandbox" and p.startswith(prefix) and "/" not in p[len(prefix) :]
+                and write_once_name_ok(p[len(prefix) :]))  # fmt: skip
+
     bad = [f"{xy} {' <- '.join(ps)}" for xy, ps in git_status_entries()
-           if any(p not in allowed for p in ps)]  # fmt: skip
+           if not all(ok(p) for p in ps)]  # fmt: skip
     if bad:
-        print("refused: the working tree is dirty outside the C3 record set:",
+        print("refused: the working tree is dirty outside the C3 record set:"
+              if mode == "sandbox" else "refused: a host job requires a clean working tree:",
               *bad[:20], sep="\n  ", file=sys.stderr)  # fmt: skip
-        raise SystemExit(2)
+        raise SystemExit(EXIT_REFUSED)
 
 
 def code_identity() -> dict[str, str]:
@@ -313,8 +388,10 @@ def topas_bundle_seed(name: str) -> int:
 
 
 def collision_guard(evidence: Sequence[Mapping[str, Any]], rehearsal: Sequence[Mapping[str, Any]],
-                    topas: Sequence[Mapping[str, Any]], root: Path | None = None) -> dict[str, Any]:  # fmt: skip
-    """SEED-1: exit 2 listing every hit.  Returns the ``guard`` record block."""
+                    topas: Sequence[Mapping[str, Any]], root: Path | None = None,
+                    parhist: Sequence[Mapping[str, Any]] = ()) -> dict[str, Any]:  # fmt: skip
+    """SEED-1: exit 2 listing every hit.  Returns the ``guard`` record block.  ``parhist`` is the
+    clarification 4 (g) supplement (frag9 row 45), checked as its own group against every other."""
     root = root or ROOT
     hits: list[str] = []
     sources: list[dict[str, Any]] = []
@@ -346,7 +423,8 @@ def collision_guard(evidence: Sequence[Mapping[str, Any]], rehearsal: Sequence[M
             topas_old.setdefault(topas_bundle_seed(name), name)
     seen: dict[int, str] = {}
     groups: tuple[tuple[str, Sequence[Mapping[str, Any]]], ...] = (
-        ("frag9", evidence), ("rehearsal", rehearsal), ("topas", topas))  # fmt: skip
+        ("frag9", evidence), ("rehearsal", rehearsal), ("topas", topas),
+        ("parhist", parhist))  # fmt: skip
     for kind, grp in groups:
         for e in grp:
             sd = int(e["seed"])
@@ -369,6 +447,9 @@ def collision_guard(evidence: Sequence[Mapping[str, Any]], rehearsal: Sequence[M
             if kind == "frag9" and not (isinstance(e.get("r"), int) and 35 <= e["r"] <= 44
                                         and 0 <= e["k"] <= 99):  # fmt: skip
                 hits.append(f"{tag} has row/k outside 35..44 / 0..99")
+            if kind == "parhist" and not (e.get("r") == PARHIST_ROW and isinstance(e.get("k"), int)
+                                          and 0 <= e["k"] <= 99):  # fmt: skip
+                hits.append(f"{tag} has row/k outside row {PARHIST_ROW} / 0..99")
             if kind == "rehearsal" and not (REHEARSAL3_BASE <= sd <= REHEARSAL_WINDOW[1]):
                 hits.append(f"{tag} outside the rehearsal window above {REHEARSAL3_BASE}")
     c2_rehearsal_max = max((s for s in committed if REHEARSAL_WINDOW[0] <= s < REHEARSAL3_BASE),
@@ -802,14 +883,1667 @@ def cmd_predicates(out: Path, plan_path: Path | None = None) -> int:
     return 0
 
 
+# =============================================================================================
+# (C) seeds --par-hist: the six PAR-HIST-at-S seeds (clarification 4 (g))
+# =============================================================================================
+SCHEMA_PARHIST_LEDGER = 1
+PARHIST_N = 200  # histories per case and arm (b1.PAR_HIST_N, asserted equal on the host)
+
+
+def parhist_entries() -> list[dict[str, Any]]:
+    """frag9 row 45: ``seed = 20900000 + 100 * 45 + k``, ``k = 10 (i - 1) + a``, i = 1..3 for He 150,
+    C 250, O 300 and a = 0 (B), 1 (K)."""
+    out = []
+    for i, case in enumerate(PARHIST_CASES, start=1):
+        for a, arm in enumerate(PARHIST_ARMS):
+            k = 10 * (i - 1) + a
+            out.append({"seed": BASE + 100 * PARHIST_ROW + k, "r": PARHIST_ROW, "k": k, "i": i,
+                        "case": case, "arm": arm, "n": PARHIST_N,
+                        "candidate": "a12-k" if arm == "K" else "none",
+                        "purpose": "A-13 PAR-HIST at the evidence SHA", "status": "planned",
+                        "run_id": None, "record_sha256": None})  # fmt: skip
+    return out
+
+
+def parhist_doc(guard: Mapping[str, Any], ident: Mapping[str, str], plan_path: Path) -> dict[str, Any]:
+    return {"schema": SCHEMA_PARHIST_LEDGER, "family": FAMILY, "base": BASE, "row": PARHIST_ROW,
+            "rule": "seed = 20900000 + 100 * 45 + k; k = 10 (i - 1) + a; i = 1, 2, 3 for He 150, "
+                    "C 250, O 300; a = 0 (B), 1 (K) (A-13 clarification 4 (g), item (8))",
+            **ident, "plan_rel": PLAN_REL, "plan_sha256": B.sha256_bytes(plan_path.read_bytes()),
+            "a13_rule_text_sha256": a13_rule_text_sha256(plan_path), "guard": dict(guard),
+            "entries": parhist_entries(), "not_a_clinical_claim": True, "footer": FOOTER}  # fmt: skip
+
+
+def parhist_validate(doc: Mapping[str, Any]) -> str | None:
+    if (doc.get("schema") != SCHEMA_PARHIST_LEDGER or doc.get("family") != FAMILY
+            or doc.get("base") != BASE or doc.get("row") != PARHIST_ROW):  # fmt: skip
+        return "PAR-HIST ledger header differs"
+    entries = doc.get("entries")
+    if not isinstance(entries, list) or not all(isinstance(e, Mapping) for e in entries):
+        return "PAR-HIST ledger entries missing or malformed"
+    if _strip(entries) != _strip(parhist_entries()):
+        return "PAR-HIST ledger entries differ from the complete planned set"
+    for e in entries:
+        if e.get("status") not in ("planned", "consumed"):
+            return f"PAR-HIST entry (seed {e.get('seed')}) has status {e.get('status')!r}"
+    return None
+
+
+def cmd_seeds_parhist(out: Path, plan_path: Path | None = None) -> int:
+    require_clean_tree()
+    path = out / PARHIST_LEDGER_NAME
+    _refuse_existing(path)
+    plan = plan_path or ROOT / PLAN_REL
+    ident = code_identity()
+    ev, rh, tp = evidence_entries(), rehearsal_entries(), topas_block()["entries"]
+    ph = parhist_entries()
+    guard = collision_guard(ev, rh, tp, parhist=ph)
+    B.write_json(path, parhist_doc(guard, ident, plan))
+    return 0
+
+
+# =============================================================================================
+# (D) host subcommands: hold marker, gates, argv, arms, transport (clarification 4)
+# =============================================================================================
+SCHEMA_RUN = "ionmc-v3009-c3-run-1"
+SCHEMA_PARHIST = "ionmc-v3009-c3-par-hist-1"
+HOLD_ANSWERED = "answered by the operator; no model change"
+_HOLD_DEFAULT_RE = re.compile(r"default \(B\) recorded at (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)")
+_ISO_Z = "%Y-%m-%dT%H:%M:%SZ"
+THREAD_VARS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS")
+
+
+def _hold_lines(plan_text: str) -> list[str]:
+    return [ln for ln in plan_text.splitlines()
+            if ln.startswith("- 2026-12-") and HOLD_LITERAL in ln and HOLD_IR in ln]  # fmt: skip
+
+
+def hold_cleared(plan_text: str, now_utc: datetime) -> str | None:
+    """Item (13) hold marker (clarification 4 (a)).  ``None`` = cleared, else the reason.  Exactly
+    one plan line starting ``- 2026-12-`` with the literals ``A-13 item (13) hold cleared`` and the
+    IR id, and either ``default (B) recorded at <ISO-8601 Z>`` (instant >= ``HOLD_EARLIEST`` and
+    <= ``now_utc``) or ``answered by the operator; no model change`` (not both)."""
+    if now_utc.tzinfo is None:
+        raise ValueError("now_utc must be timezone-aware")
+    lines = _hold_lines(plan_text)
+    if len(lines) != 1:
+        return f"{len(lines)} hold-marker lines in the plan (exactly one is required)"
+    ln = lines[0]
+    answered = HOLD_ANSWERED in ln
+    default = "default (B) recorded at" in ln
+    if answered == default:
+        return "the marker line has neither or both of the two allowed outcomes"
+    if answered:
+        return None
+    m = _HOLD_DEFAULT_RE.search(ln)
+    if m is None:
+        return "the default (B) instant is not an ISO-8601 UTC time (YYYY-MM-DDTHH:MM:SSZ)"
+    instant = datetime.strptime(m.group(1), _ISO_Z).replace(tzinfo=UTC)
+    if instant < datetime.strptime(HOLD_EARLIEST, _ISO_Z).replace(tzinfo=UTC):
+        return f"the default (B) instant {m.group(1)} is earlier than {HOLD_EARLIEST}"
+    if now_utc < instant:
+        return f"the host clock is before the recorded instant {m.group(1)}"
+    return None
+
+
+def require_hold_cleared(now_utc: datetime | None = None) -> str:
+    """Refuse (exit 2) unless the hold marker of the plan at ``ROOT`` holds; returns the sha256 of
+    the marker line.  Called by ``rehearse`` / ``run`` before any transport module is imported."""
+    text = (ROOT / PLAN_REL).read_text(encoding="utf-8")
+    why = hold_cleared(text, now_utc or datetime.now(UTC))
+    if why is not None:
+        raise refuse(f"the hold of A-13 item (13) is not cleared: {why}")
+    return str(B.sha256_bytes(_hold_lines(text)[0].encode("utf-8")))
+
+
+def host_thread_probe() -> dict[str, Any]:
+    return dict(D.thread_probe())
+
+
+def c3_host_gate(mode: str) -> dict[str, Any]:
+    """Gates of every host job (clarification 4 (d)); exit 2 on any failure.  Returns the identity
+    context written into the records."""
+    if mode not in GENERATED_SUBDIR:
+        raise ValueError(mode)
+    require_clean_tree("host")
+    ident = code_identity()
+    obs = D.observed_host_env()
+    if os.environ.get("IONMC_SINGLE_PROCESS") != "1" or any(obs.get(k) != "1" for k in THREAD_VARS):
+        raise refuse("IONMC_SINGLE_PROCESS=1 and every thread limit = 1 are required")
+    if not ENV_BEFORE_NUMPY:
+        raise refuse("the host environment was not applied before numpy")
+    if ident["src_ionmc_tree"] != C3_SRC_TREE:
+        raise refuse(f"HEAD:src/ionmc {ident['src_ionmc_tree']} != frozen C3_SRC_TREE {C3_SRC_TREE}")
+    plan = ROOT / PLAN_REL
+    a13 = a13_rule_text_sha256(plan)
+    if a13 != A13_HASH_EXPECTED:
+        raise refuse(f"a13 rule text sha256 {a13} != {A13_HASH_EXPECTED}")
+    lpath, ppath = ROOT / C3_REL / LEDGER_NAME, ROOT / C3_REL / PRED_NAME
+    if not lpath.is_file():
+        raise refuse(f"{lpath} is missing")
+    raw = lpath.read_bytes()
+    lsha = B.sha256_bytes(raw)
+    if lsha != C3_LEDGER_SHA256:
+        raise refuse(f"ledger sha256 {lsha} != frozen C3_LEDGER_SHA256")
+    doc = json.loads(raw.decode("utf-8"))
+    why = ledger_validate_c3(doc)
+    if why is not None:
+        raise refuse(f"ledger invalid: {why}")
+    if doc.get("a13_rule_text_sha256") != A13_HASH_EXPECTED:
+        raise refuse("the ledger's a13 hash differs from the frozen one")
+    if not ppath.is_file():
+        raise refuse(f"{ppath} is missing")
+    probe = host_thread_probe()
+    if probe != D.FROZEN_THREAD_PROBE:
+        raise refuse(f"thread probe {probe} != frozen {D.FROZEN_THREAD_PROBE}")
+    return {**ident, "mode": mode, "a13_rule_text_sha256": a13, "ledger_sha256": lsha,
+            "ledger_doc": doc, "predicates_sha256": B.sha256_bytes(ppath.read_bytes()),
+            "plan_sha256": B.sha256_bytes(plan.read_bytes()), "thread_probe": probe,
+            "hold_marker_sha256": None}  # fmt: skip
+
+
+def unit_by_name(name: str) -> dict[str, Any]:
+    for u in c3_units():
+        if u["unit"] == name:
+            return u
+    raise refuse(f"{name!r} is not one of the 28 campaign-3 units")
+
+
+def check_pairing(u: Mapping[str, Any]) -> None:
+    """Item (5) / clarification 4 (d): K only at cases 23, 24, 26, 27; the model follows the arm
+    (arm-less controls: M_K at C and O, M_B at He)."""
+    if u["arm"] == "K":
+        ok = u["case"] in K_ARM_CASES and u["model"] == "M_K"
+    elif u["arm"] == "B":
+        ok = u["model"] == "M_B"
+    else:
+        ok = u["model"] == ("M_B" if u["proj"] == "He" else "M_K")
+    if not ok:
+        raise refuse(f"arm/case/model pairing violated for {u['unit']}")
+
+
+def expected_argv_c3(entry: Mapping[str, Any]) -> list[str]:
+    """The planned host argv (a pure function; no run id, output or table option, S7a fix 5)."""
+    base = [D.HOST_PYTHON, SELF_REL]
+    cmd = entry.get("cmd")
+    if cmd == "rehearse":
+        return [*base, "rehearse"]
+    if cmd == "run" and entry.get("par_hist"):
+        if entry.get("case") not in PARHIST_CASES or entry.get("arm") not in PARHIST_ARMS:
+            raise refuse(f"PAR-HIST entry {dict(entry)} is not one of the six planned jobs")
+        return [*base, "run", "--par-hist", "--case", entry["case"], "--arm", entry["arm"]]
+    if cmd == "run":
+        return [*base, "run", "--unit", unit_by_name(str(entry.get("unit")))["unit"]]
+    raise refuse(f"{cmd!r} is not a host subcommand")
+
+
+def arm_config(u: Mapping[str, Any]) -> tuple[str | None, dict[str, Any], bool]:
+    """``(table_id, physics_extra, nuclear)`` of a unit (mirror of b1 ``arm_of``).  The nuclear-off
+    controls run without table and selector whatever the ledger model says (clarification 4 (f);
+    the selector is refused without nuclear and M_K = M_B for EM only)."""
+    if u["control"] == "nuclear-off":
+        return None, {}, False
+    if u["model"] == "M_K":
+        from ionmc import config as cfg  # noqa: PLC0415
+
+        if cfg.A13_CANDIDATE_TABLE_ID != CANDIDATE_TABLE_ID:
+            raise refuse("the engine's candidate table id differs from the c3 constant")
+        return CANDIDATE_TABLE_ID, {**D.EVIDENCE_PHYSICS_EXTRA, "nuclear_ion_candidate": "a12-k"}, True
+    if u["model"] != "M_B":
+        raise refuse(f"unknown model {u['model']!r}")
+    return D.EVIDENCE_TABLE_ID, dict(D.EVIDENCE_PHYSICS_EXTRA), True
+
+
+def unit_plan(unit: str | Mapping[str, Any], shard: int, mode: str) -> dict[str, Any]:
+    """The shard plan ``p`` (driver convention) of one (unit, shard) in ``mode``: seed from the
+    ledger's planned entries; rehearsal N = 2 batches x 50, evidence N = the unit's n, batches n/50."""
+    if mode not in GENERATED_SUBDIR or shard not in (0, 1):
+        raise ValueError((mode, shard))
+    u = unit_by_name(unit) if isinstance(unit, str) else dict(unit)
+    ents = evidence_entries() if mode == "evidence" else rehearsal_entries()
+    ent = next(e for e in ents if e["unit"] == u["unit"] and e["shard"] == shard)
+    if mode == "rehearsal":
+        n, batches = REH_HIST_PER_BATCH * REH_BATCHES, REH_BATCHES
+    else:
+        n = int(u["n"])
+        batches = int(D.campaign2_batches(n))
+    return {"unit": u["unit"], "shard": shard, "seed": int(ent["seed"]), "n": n, "batches": batches,
+            "ion": u["proj"], "e_per_u": u["e_per_u"], "thin": u["thin"],
+            "nuclear": u["control"] != "nuclear-off", "control": u["control"], "row": u["row"],
+            "arm": u["arm"], "model": u["model"], "case": u["case"], "mode": mode}  # fmt: skip
+
+
+def build_eff(p: Mapping[str, Any]) -> Any:
+    """``D._validate`` of the driver configuration with the backend swapped to warp-cpu (float64,
+    one worker); the nuclear-off controls carry the plain ``control`` "none"."""
+    import dataclasses  # noqa: PLC0415
+
+    table_id, extra, nuclear = arm_config(p)
+    q = {"ion": p["ion"], "e_per_u": p["e_per_u"], "thin": p["thin"], "nuclear": nuclear,
+         "control": p["control"] if nuclear else "none"}  # fmt: skip
+    c = D.build_config(q, int(p["n"]), int(p["batches"]), int(p["seed"]), table_id or "", extra)
+    c = dataclasses.replace(c, run=dataclasses.replace(
+        c.run, backend="warp-cpu", memory_budget_bytes=C3_MEMORY_BUDGET))
+    return D._validate(c)
+
+
+def versions() -> dict[str, str]:
+    wp = importlib.import_module("warp")
+    return {"python": sys.version.split()[0], "numpy": np.__version__, "warp": wp.config.version}
+
+
+def hardware() -> dict[str, Any]:
+    import platform  # noqa: PLC0415
+
+    model = ""
+    try:
+        for line in Path("/proc/cpuinfo").read_text().splitlines():
+            if line.startswith("model name"):
+                model = line.split(":", 1)[1].strip()
+                break
+    except OSError:
+        pass
+    return {"cpu_model": model, "logical_cpus": os.cpu_count(), "machine": platform.machine(),
+            "platform": platform.platform(), "libc": " ".join(platform.libc_ver())}  # fmt: skip
+
+
+def host_common(ctx: Mapping[str, Any], eff: Any, backend: str) -> dict[str, Any]:
+    """Provenance shared by every host record (identity, environment, table, ledger, plan, marker)."""
+    s = eff.ion_nuclear.summary() if eff.ion_nuclear is not None else None
+    out: dict[str, Any] = {
+        "code_sha": ctx["code_sha"], "dirty": False, "src_ionmc_tree": ctx["src_ionmc_tree"],
+        "host_env": D.observed_host_env(), "host_env_before_numpy": ENV_BEFORE_NUMPY,
+        "thread_probe": ctx["thread_probe"], "versions": versions(), "hardware": hardware(),
+        "backend": backend, "precision": "float64", "cpu_workers": 1,
+        "table_id": None if eff.ion_nuclear is None else str(eff.ion_nuclear.table.table_id),
+        "npz_sha256": None if s is None else s.get("npz_sha256"),
+        "ledger_sha256": ctx["ledger_sha256"], "predicates_sha256": ctx["predicates_sha256"],
+        "a13_rule_text_sha256": ctx["a13_rule_text_sha256"], "plan_sha256": ctx["plan_sha256"],
+        "hold_marker_sha256": ctx["hold_marker_sha256"], "not_a_clinical_claim": True,
+        "footer": FOOTER}  # fmt: skip
+    if s is not None and "ion_candidate" in s:  # K arm: name, table id, labels, K1 status, class
+        out["ion_candidate"] = s["ion_candidate"]
+    return out
+
+
+def shard_record(p: Mapping[str, Any], eff: Any, part: Any, res: Any, wall: float,
+                 ctx: Mapping[str, Any], extra: Mapping[str, Any]) -> dict[str, Any]:  # fmt: skip
+    table_id, physics_extra, _ = arm_config(p)
+    rec: dict[str, Any] = {
+        "schema": SCHEMA_RUN, "mode": p["mode"], "row": p["row"], "plan": dict(p), "n": p["n"],
+        "batches": p["batches"], "wall_s": wall, "hist_per_s": p["n"] / wall,
+        "initial_mev": float(res.energy_balance.initial_mev), "valid": bool(res.valid),
+        "sig": D._sig(eff), "accounting": D._accounting(res), "table_request": table_id,
+        "eff_digest": D.eff_digest(eff), "physics_extra": physics_extra,
+        "effective_control": (res.effective_config.summary().get("nuclear") or {}).get(
+            "nuclear_control", "none"),
+        "backend_qualification": part.meta.get("backend_qualification"),
+        "memory_budget_bytes": int(eff.run.memory_budget_bytes),
+        "ledger_model": p["model"], "ledger_control": p["control"],
+        **host_common(ctx, eff, "warp-cpu"), **extra}  # fmt: skip
+    if p["control"] == "nuclear-off":
+        rec["note"] = "nuclear off: no nuclear table; M_K = M_B"
+    if p["model"] == "M_K" and p["control"] != "nuclear-off":
+        rec["labels"] = ["single-node", "same-technique"]
+        rec["domain_disclosure"] = DOMAIN_DISCLOSURE
+    _walk_no_source(rec)
+    return rec
+
+
+def out_dir_of(mode: str) -> Path:
+    return ROOT / "validation" / "generated" / "v3009" / GENERATED_SUBDIR[mode]
+
+
+def run_shard_c3(p: Mapping[str, Any], mode: str, ctx: Mapping[str, Any],
+                 extra: Mapping[str, Any] | None = None) -> tuple[Path, dict[str, Any]]:  # fmt: skip
+    """Transport histories ``[0, n)`` of one shard on warp-cpu float64 and write the partial (json +
+    pkl) through the driver's ``write_partial``.  The transport module is imported here, after the
+    hold marker and the gates (the AST of the file names no transport import)."""
+    D.require_a7_frozen("c3 shard")
+    eff = build_eff(p)
+    run_range = importlib.import_module("ionmc.transport.run").run_range
+    t0 = time.perf_counter()
+    part = run_range(eff, 0, int(p["n"]))
+    wall = time.perf_counter() - t0
+    res = D._finish(eff, [part])
+    rec = shard_record(p, eff, part, res, wall, ctx, extra or {})
+    return D.write_partial(rec, part, rehearsal=(mode == "rehearsal"), out_dir=out_dir_of(mode)), rec
+
+
+def cons5_status(u: Mapping[str, Any], recs: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Per-unit CONS-5 from the shard partials' counters, RECOMPUTED against the grader's frozen
+    bounds (``recompute_violations``; ``unit_status`` is not used: it exempts the campaign-2 names
+    only).  Units without counters are exempt iff their control is ``nuclear-off``."""
+    nuclear_off = u["control"] == "nuclear-off"
+    blocks = [(r.get("accounting") or {}).get("cons5") for r in recs]
+    if all(b is None for b in blocks):
+        return {"nuclear_off": nuclear_off, "has_counters": False,
+                "violations": [] if nuclear_off else ["no_counters"]}  # fmt: skip
+    viol: set[str] = set()
+    for r, b in zip(recs, blocks, strict=True):
+        if b is None:
+            viol.add("no_counters")
+            continue
+        try:
+            viol.update(GRADE.recompute_violations(b, f"{u['unit']}-s{r['plan']['shard']}"))
+        except GRADE.GradeError as exc:
+            viol.add(f"malformed: {exc}")
+    return {"nuclear_off": False, "has_counters": True, "violations": sorted(viol)}
+
+
+def cons5_line(u: Mapping[str, Any], recs: Sequence[Mapping[str, Any]]) -> str:
+    st = cons5_status(u, recs)
+    n = sum(int(r["n"]) for r in recs)
+    if st["nuclear_off"]:
+        what = "nuclear-off (no counters, exempt)"
+    elif st["violations"]:
+        what = "VIOLATION " + ", ".join(st["violations"])
+    else:
+        what = "within bounds"
+    return f"CONS-5 {u['unit']}: n={n} {what}"
+
+
+def _published(mode: str, pattern: str) -> list[Path]:
+    return sorted((ROOT / "validation" / "generated").glob(f"RUN-*/v3009/{GENERATED_SUBDIR[mode]}/{pattern}"))
+
+
+def _existing_outputs(mode: str, pattern: str) -> list[Path]:
+    d = out_dir_of(mode)
+    return [*sorted(d.glob(pattern)), *_published(mode, pattern)]
+
+
+def _bound_units(path: Path) -> set[str]:
+    if not path.is_file():
+        return set()
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    ents = doc.get("entries", []) if isinstance(doc, Mapping) else []
+    return {str(e.get("unit")) for e in ents if isinstance(e, Mapping)}
+
+
+def require_rehearsal_unconsumed(ctx: Mapping[str, Any]) -> None:
+    ents = [e for e in ctx["ledger_doc"]["entries"] if e["purpose"] == "rehearsal"]
+    if len(ents) != 56 or any(e["status"] != "planned" for e in ents):
+        raise refuse("every one of the 56 rehearsal ledger entries must be planned")
+    if (ROOT / C3_REL / REHEARSAL_NAME).exists() or _existing_outputs("rehearsal", "*"):
+        raise refuse("a rehearsal record or a published / local rehearsal artifact already exists")
+
+
+def cmd_rehearse() -> int:
+    ctx = c3_host_gate("rehearsal")
+    ctx["hold_marker_sha256"] = require_hold_cleared()
+    require_rehearsal_unconsumed(ctx)
+    for u in c3_units():
+        recs = [run_shard_c3(unit_plan(u, sh, "rehearsal"), "rehearsal", ctx)[1] for sh in (0, 1)]
+        print(cons5_line(u, recs), flush=True)
+    return 0  # a scientific outcome never sets a non-zero exit
+
+
+def _git_ok(*args: str) -> bool:
+    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, check=False).returncode == 0
+
+
+def require_rehearsal_pass(ctx: Mapping[str, Any]) -> tuple[dict[str, Any], str]:
+    path = ROOT / C3_REL / REHEARSAL_NAME
+    if not path.is_file():
+        raise refuse(f"no committed {REHEARSAL_NAME}: the rehearsal has not passed")
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    if doc.get("verdict") != "PASS":
+        raise refuse(f"the rehearsal record verdict is {doc.get('verdict')!r}, not PASS")
+    r = doc.get("code_sha")
+    if not isinstance(r, str) or not re.fullmatch(r"[0-9a-f]{40}", r):
+        raise refuse("the rehearsal record carries no 40-hex code_sha")
+    if doc.get("src_ionmc_tree") != ctx["src_ionmc_tree"]:
+        raise refuse("the rehearsal src/ionmc tree differs from HEAD's")
+    if not _git_ok("diff", "--quiet", r, "HEAD", "--", "src", "validation/scripts", "infrastructure",
+                   "tests"):  # fmt: skip
+        raise refuse(f"src / validation/scripts / infrastructure / tests differ between the "
+                     f"rehearsed commit {r[:12]} and HEAD (the evidence code must be the rehearsed code)")
+    return doc, B.sha256_bytes(path.read_bytes())
+
+
+def require_unit_unconsumed(u: Mapping[str, Any], ctx: Mapping[str, Any]) -> None:
+    """Ledger entries planned with the planned seed and n; one-shot (no local, published or bound
+    evidence partial of the unit)."""
+    want = {(e["shard"], e["seed"], e["n"]) for e in evidence_entries() if e["unit"] == u["unit"]}
+    have = [e for e in ctx["ledger_doc"]["entries"] if e["unit"] == u["unit"]
+            and e["purpose"] != "rehearsal"]  # fmt: skip
+    if {(e["shard"], e["seed"], e["n"]) for e in have} != want or any(
+            e["status"] != "planned" for e in have):  # fmt: skip
+        raise refuse(f"the ledger entries of {u['unit']} are not the planned seeds / n / status")
+    if (_existing_outputs("evidence", f"{u['unit']}-s*")
+            or u["unit"] in _bound_units(ROOT / C3_REL / BINDING_NAME)):  # fmt: skip
+        raise refuse(f"an evidence partial of {u['unit']} already exists or is bound (one-shot)")
+
+
+def cmd_run_unit(unit: str) -> int:
+    u = unit_by_name(unit)
+    check_pairing(u)
+    ctx = c3_host_gate("evidence")
+    ctx["hold_marker_sha256"] = require_hold_cleared()
+    reh, reh_sha = require_rehearsal_pass(ctx)
+    require_unit_unconsumed(u, ctx)
+    want = ((reh.get("units") or {}).get(u["unit"]) or {}).get("eff_digest")
+    plans = [unit_plan(u, sh, "evidence") for sh in (0, 1)]
+    for p in plans:  # validate-only digest check at the evidence N, before any history
+        if D.eff_digest(build_eff(p)) != want:
+            raise refuse(f"the evidence eff_digest of {p['unit']}-s{p['shard']} differs from the "
+                         "rehearsal digest of the unit")  # fmt: skip
+    ents = {e["shard"]: e for e in evidence_entries() if e["unit"] == u["unit"]}
+    for p in plans:
+        run_shard_c3(p, "evidence", ctx, {"rehearsal_record_sha256": reh_sha,
+                                           "ledger_entry": ents[p["shard"]]})  # fmt: skip
+    return 0
+
+
+def cmd_run_parhist(case: str, arm: str) -> int:
+    if case not in PARHIST_CASES or arm not in PARHIST_ARMS:
+        raise refuse(f"PAR-HIST needs --case in {PARHIST_CASES} and --arm in {PARHIST_ARMS}")
+    ctx = c3_host_gate("evidence")
+    ctx["hold_marker_sha256"] = require_hold_cleared()
+    path = ROOT / C3_REL / PARHIST_LEDGER_NAME
+    if not path.is_file():
+        raise refuse(f"{path} is missing (run `seeds --par-hist` first)")
+    raw = path.read_bytes()
+    doc = json.loads(raw.decode("utf-8"))
+    why = parhist_validate(doc)
+    if why is not None:
+        raise refuse(f"PAR-HIST ledger invalid: {why}")
+    ent = next(e for e in doc["entries"] if e["case"] == case and e["arm"] == arm)
+    if ent["status"] != "planned":
+        raise refuse(f"the PAR-HIST entry {case}-{arm} is {ent['status']!r}, not planned")
+    out = out_dir_of("evidence") / f"par-hist-{case}-{arm}.json"
+    if out.exists() or _published("evidence", out.name):
+        raise refuse(f"{out.name} already exists (one-shot)")
+    b1 = _load_by_path("v3009_b1", HERE / "v3009_b1.py")  # READ-ONLY (its host_gate is not used)
+    if b1.PAR_HIST_N != PARHIST_N:
+        raise refuse("b1.PAR_HIST_N differs from the c3 PAR-HIST N")
+    cand = ent["candidate"]
+    n, nb, seed = b1.PAR_HIST_N, b1.PAR_HIST_B, int(ent["seed"])
+    t0 = time.perf_counter()
+    ed = b1.make_eff(b1.PC[case], n, nb, seed, diag=True, trace=n, candidate=cand)
+    ep = b1.make_eff(b1.PC[case], n, nb, seed, candidate=cand)
+    body = b1.measure_par_hist(ed, ep, n)
+    rec = {"schema": SCHEMA_PARHIST, "cmd": "par-hist", "row": 14, "seed_row": PARHIST_ROW,
+           "mode": "evidence", "case": case, "arm": arm, "candidate": cand, "seeds": [seed],
+           "n_batches": nb, "eff_digest": D.eff_digest(ed), "wall_s": time.perf_counter() - t0,
+           "verdict": "PASS" if body["pass"] else "FAIL", "parhist_ledger_sha256": B.sha256_bytes(raw),
+           "ledger_entry": ent, "gate": "A-13 clarification 4 (g); not a B1 attempt",
+           **host_common(ctx, ed, "python-vs-warp-cpu"), **body}  # fmt: skip
+    _walk_no_source(rec)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(b1.dumps(rec))
+    print(out.name, rec["verdict"])
+    return 0  # a scientific FAIL is a written record (verdict in the JSON), exit 0
+
+
+# =============================================================================================
+# (C) sandbox side, part 1 (clarification 4 (b), (c), (i)): c3_combine, the CONS-5 table, the
+#     rehearsal binding / projection record and the seed-binding validator
+# =============================================================================================
+SCHEMA_REHEARSAL = "ionmc-v3009-c3-rehearsal-1"
+PARHIST_PROJECTED_S = 875.0  # item (7) / clarification 4 (g): 6 PAR-HIST jobs, both arms (B1-R walls)
+PROJ_CAP_H = 16.0  # the section F cap
+PROJ_STOP_H = 8.0  # the item (7) rehearsal-projection STOP
+N_REHEARSAL_ARTIFACTS = 112  # 56 json + 56 pkl
+_SHARD_UNIFORM = ("table_id", "table_request", "code_sha", "eff_digest", "dirty", "physics_extra",
+                  "src_ionmc_tree", "sig", "ledger_sha256", "a13_rule_text_sha256",
+                  "plan_sha256", "predicates_sha256", "hold_marker_sha256", "ion_candidate")  # fmt: skip
+
+
+def _as_refusal(fn: Callable[..., Any], *args: Any, **kw: Any) -> Any:
+    """Call a driver helper that exits with a message string; map it to a c3 refusal (exit 2)."""
+    try:
+        return fn(*args, **kw)
+    except SystemExit as exc:
+        if isinstance(exc.code, str):
+            raise refuse(exc.code) from exc
+        raise
+
+
+def _unit_cons5_violations(u: Mapping[str, Any], acc: Mapping[str, Any] | None) -> list[str]:
+    """CONS-5 violations of one combined unit from its accounting block, RECOMPUTED against the
+    grader's frozen bounds.  Counters may be absent ONLY for ``control == "nuclear-off"`` (and then
+    must be absent); every other unit without counters is a violation.  ``unit_status`` is not used."""
+    block = None if acc is None else acc.get("cons5")
+    if u["control"] == "nuclear-off":
+        return ["unexpected_counters"] if block is not None else []
+    if block is None:
+        return ["no_counters"]
+    try:
+        return list(GRADE.recompute_violations(block, str(u["unit"])))
+    except GRADE.GradeError as exc:
+        return [f"malformed: {exc}"]
+
+
+def c3_combine(parts: Sequence[tuple[Mapping[str, Any], Any]], mode: str, *,
+               run_ids: Mapping[int, str] | None = None,
+               planned: Callable[[Mapping[str, Any], int, str], Mapping[str, Any]] | None = None,
+               ) -> dict[str, Any]:  # fmt: skip
+    """Exact combine of the two shards of ONE c3 unit (mirror of the driver's ``combine``: same
+    ``_embed`` / ``_finish`` concatenation).  Refuses (exit 2) on a missing or surplus shard, a plan
+    that differs from ``unit_plan`` (unit / arm / model / case / control / n / batches / seed = the
+    ledger seed), mixed table id / eff digest / code sha / src tree / provenance, an arm-unaware
+    table or physics (``arm_config``) and a combined configuration that differs from the shards'.
+    CONS-5 is RECOMPUTED on the combined counters: in ``rehearsal`` mode a violation is printed as a
+    warning, in ``evidence`` mode ``fail_closed`` is True (the caller writes seal-stop, exit 3);
+    the violation list is returned in both modes (``cons5_violations``)."""
+    if mode not in GENERATED_SUBDIR:
+        raise ValueError(mode)
+    plan_of = planned or unit_plan
+    recs = [dict(r) for r, _ in parts]
+    if not recs:
+        raise refuse("c3_combine: no shards")
+    name = recs[0].get("plan", {}).get("unit")
+    if any(r.get("plan", {}).get("unit") != name for r in recs):
+        raise refuse("c3_combine: the shards belong to different units")
+    u = unit_by_name(str(name))
+    shards = sorted(int(r["plan"]["shard"]) for r in recs)
+    if shards != [0, 1]:
+        raise refuse(f"c3_combine {name}: the shard set {shards} is not the planned [0, 1] (missing shard)")
+    for k in _SHARD_UNIFORM:  # mixed table / digest / code sha / tree come before the arm check
+        if any(r.get(k) != recs[0].get(k) for r in recs):
+            raise refuse(f"c3_combine {name}: the shards differ in {k}")
+    if not re.fullmatch(r"[0-9a-f]{40}", str(recs[0].get("code_sha"))):
+        raise refuse(f"c3_combine {name}: code_sha is not a 40-hex commit")
+    table, extra, nuclear = arm_config(u)
+    for r in recs:
+        sh = int(r["plan"]["shard"])
+        exp = dict(plan_of(u, sh, mode))
+        if r["plan"] != exp:
+            diff = sorted(k for k in exp if r["plan"].get(k) != exp[k])
+            why = " (the seed is not the ledger entry's)" if "seed" in diff else ""
+            raise refuse(f"c3_combine {name}: shard {sh} differs from the plan in {diff}{why}")
+        bad = [k for k, want in (("mode", mode), ("table_request", table), ("table_id", table),
+                                 ("physics_extra", extra), ("ledger_model", u["model"]),
+                                 ("ledger_control", u["control"]),
+                                 ("effective_control", u["control"] if nuclear else "none"))
+               if r.get(k) != want]  # fmt: skip
+        if bad or r["plan"]["nuclear"] is not nuclear or not D.host_env_ok(r):
+            raise refuse(f"c3_combine {name}: shard {sh} is not the arm's frozen configuration "
+                         f"(table {table!r}, physics {extra}, nuclear {nuclear}; differs in {bad})")  # fmt: skip
+        cand = r.get("ion_candidate")
+        if (u["model"] == "M_K" and nuclear) != (cand is not None) or (
+                cand is not None and cand.get("table_id") != CANDIDATE_TABLE_ID):  # fmt: skip
+            raise refuse(f"c3_combine {name}: the ion_candidate block does not match the arm")
+    n, b_s, n_sh = int(recs[0]["n"]), int(recs[0]["plan"]["batches"]), len(recs)
+    plan = {**recs[0]["plan"], "n": n * n_sh, "batches": b_s * n_sh}
+    eff = build_eff(plan)
+    if D._loaded_table_id(eff) != recs[0]["table_id"] or D.eff_digest(eff) != recs[0]["eff_digest"]:
+        raise refuse(f"c3_combine {name}: the combined run's table id / configuration digest differ "
+                     "from the shards'")  # fmt: skip
+    if D._sig(eff) != recs[0]["sig"]:
+        raise refuse(f"c3_combine {name}: the combined run's channel plan differs from the shards'")
+    by_slot = sorted(zip(recs, [pt for _, pt in parts], strict=True),
+                     key=lambda x: int(x[0]["plan"]["shard"]))  # fmt: skip
+    res = D._finish(eff, [D._embed(pt, j, n, b_s, b_s * n_sh) for j, (_, pt) in enumerate(by_slot)])
+    acc = D._accounting(res)
+    viol = _unit_cons5_violations(u, acc)
+    if viol and mode == "rehearsal":
+        print(f"WARNING (rehearsal, not refused): unit {name} violates CONS-5: {viol}", file=sys.stderr)
+    ordered = [r for r, _ in by_slot]
+    meta = {
+        "unit": name, "mode": mode, "n": plan["n"], "shards": n_sh, "plan": plan,
+        "seeds": [r["plan"]["seed"] for r in ordered],
+        "run_ids": None if run_ids is None else [run_ids[int(r["plan"]["shard"])] for r in ordered],
+        "combine_rule": D.COMBINE_RULE,
+        "input_partial_digests": {r["pkl"]: r["pkl_sha256"] for r in ordered if "pkl" in r},
+        "table_id": recs[0]["table_id"], "code_sha": recs[0]["code_sha"],
+        "src_ionmc_tree": recs[0].get("src_ionmc_tree"), "eff_digest": recs[0]["eff_digest"],
+        "ion_candidate": recs[0].get("ion_candidate"), "initial_mev": float(res.energy_balance.initial_mev),
+        "valid": bool(res.valid), "wall_s": float(sum(r["wall_s"] for r in ordered)),
+        "hist_per_s": float(plan["n"] / sum(r["wall_s"] for r in ordered)),
+        "effective_control": recs[0]["effective_control"], "accounting": acc,
+    }  # fmt: skip
+    return {"arrays": D.arrays_of(res), "meta": meta, "result": res, "cons5_violations": viol,
+            "fail_closed": bool(viol) and mode == "evidence"}  # fmt: skip
+
+
+def cons5_table(units: Mapping[str, Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Per unit {counters, fractions, within_bounds, violations, nuclear_off} from the combined
+    units (``meta.accounting.cons5``), via ``GRADE.recompute_violations`` with the grader's frozen
+    bounds (imported, never copied).  The ONLY exemption is ``control == "nuclear-off"``."""
+    out: dict[str, dict[str, Any]] = {}
+    for name, comb in units.items():
+        u = unit_by_name(name)
+        acc = (comb.get("meta") or {}).get("accounting")
+        block = None if acc is None else acc.get("cons5")
+        viol = _unit_cons5_violations(u, acc)
+        off = u["control"] == "nuclear-off"
+        out[name] = {"counters": None if block is None else dict(block.get("counts", {})),
+                     "fractions": None if block is None else dict(block.get("fractions", {})),
+                     "n_histories": None if block is None else block.get("n_histories"),
+                     "within_bounds": None if (off and not viol) else not viol,
+                     "violations": viol, "nuclear_off": off}  # fmt: skip
+    return out
+
+
+def project_c3(rates: Mapping[str, float]) -> dict[str, Any]:
+    """LV projection from the measured rehearsal hist/s: per unit evidence seconds
+    ``2 x n / rate`` (two shards of ``n``), their sum plus the six PAR-HIST jobs (875 s), against
+    the 16 h cap and the 8 h rehearsal-projection STOP (item (7))."""
+    per_unit: dict[str, float] = {}
+    for u in c3_units():
+        rate = rates.get(u["unit"])
+        if not isinstance(rate, (int, float)) or isinstance(rate, bool) or not rate > 0:
+            raise refuse(f"no positive measured rate for {u['unit']}")
+        per_unit[u["unit"]] = 2 * int(u["n"]) / float(rate)
+    total = sum(per_unit.values()) + PARHIST_PROJECTED_S
+    return {"per_unit_s": per_unit, "total_s": total, "parhist_s": PARHIST_PROJECTED_S,
+            "cap_h": PROJ_CAP_H, "stop_h": PROJ_STOP_H, "total_h": total / 3600.0,
+            "within_cap": total / 3600.0 <= PROJ_CAP_H,
+            "within_stop": total / 3600.0 <= PROJ_STOP_H}  # fmt: skip
+
+
+def format_cons5_table(rows: Sequence[Mapping[str, Any]]) -> str:
+    lines = [f"{'unit':<22}{'n':>7}{'hist/s':>10}  CONS-5"]
+    for r in rows:
+        what = ("nuclear-off (no counters, exempt)" if r["nuclear_off"] and not r["violations"]
+                else "VIOLATION " + ", ".join(r["violations"]) if r["violations"] else "within bounds")
+        lines.append(f"{r['unit']:<22}{r['n']:>7}{r['hist_per_s']:>10.1f}  {what}")
+    return "\n".join(lines)
+
+
+def _repo_code_ok(r: str) -> bool:
+    """``R`` is HEAD or an ancestor of it with only records between (clarification 4 (c))."""
+    return _git_ok("merge-base", "--is-ancestor", r, "HEAD") and _git_ok(
+        "diff", "--quiet", r, "HEAD", "--", "src", "validation/scripts", "infrastructure", "tests")
+
+
+def cmd_rehearse_bind(generated: Path | None = None, host_records: Path | None = None) -> int:
+    """Sandbox: bind the 112 rehearsal artifacts to ONE verified signed host run, combine per unit,
+    evaluate CONS-5, project the LV time and write ONCE ``c3/rehearsal-c3.json``.  Exit 0 on PASS,
+    ``EXIT_STOP`` on a STOP verdict (record written), 2 on a refusal."""
+    require_clean_tree("sandbox")
+    out = ROOT / C3_REL / REHEARSAL_NAME
+    _refuse_existing(out)
+    plan_path, c3dir = ROOT / PLAN_REL, ROOT / C3_REL
+    a13 = a13_rule_text_sha256(plan_path)
+    if a13 != A13_HASH_EXPECTED:
+        raise refuse(f"a13 rule text sha256 {a13} != {A13_HASH_EXPECTED}")
+    lraw = (c3dir / LEDGER_NAME).read_bytes() if (c3dir / LEDGER_NAME).is_file() else b""
+    if B.sha256_bytes(lraw) != C3_LEDGER_SHA256:
+        raise refuse("the c3 ledger sha256 differs from C3_LEDGER_SHA256")
+    generated = generated if generated is not None else D.generated_dir()
+    host_records = host_records if host_records is not None else D.host_records_dir()
+    sub = GENERATED_SUBDIR["rehearsal"]
+    items: list[tuple[Path, str]] = []
+    where: dict[tuple[str, int], tuple[Path, Path]] = {}
+    for u in c3_units():
+        for sh in (0, 1):
+            jp, rid = _as_refusal(D.discover, generated, True, f"{u['unit']}-s{sh}.json", sub)
+            pkl_name = json.loads(jp.read_text(encoding="utf-8")).get("pkl")
+            if not isinstance(pkl_name, str):
+                raise refuse(f"{jp.name} names no pickle")
+            pp, rid2 = _as_refusal(D.discover, generated, True, pkl_name, sub)
+            if rid2 != rid:
+                raise refuse(f"{jp.name} and {pkl_name} come from different runs")
+            items += [(jp, rid), (pp, rid)]
+            where[(u["unit"], sh)] = (jp, pp)
+    rids = sorted({rid for _, rid in items})
+    if len(items) != N_REHEARSAL_ARTIFACTS or len(rids) != 1:
+        raise refuse(f"the rehearsal artifacts must come from ONE run (found {len(rids)}: {rids})")
+    if len(list(generated.glob(f"RUN-*/v3009/{sub}/*"))) != N_REHEARSAL_ARTIFACTS:
+        raise refuse("a published rehearsal directory holds artifacts beyond the 112 planned ones")
+    rid = rids[0]
+    r_sha = json.loads(where[(c3_units()[0]["unit"], 0)][0].read_text(encoding="utf-8")).get("code_sha")
+    if not isinstance(r_sha, str) or not re.fullmatch(r"[0-9a-f]{40}", r_sha):
+        raise refuse("the first rehearsal record carries no 40-hex code_sha")
+    rsha = _as_refusal(D.bind_artifacts, items, True, generated, host_records, r_sha,
+                       expected_argv_c3({"cmd": "rehearse"}), sub)  # fmt: skip
+    if not _repo_code_ok(r_sha):
+        raise refuse(f"HEAD is not the rehearsed commit {r_sha[:12]} or a records-only descendant "
+                     "(src / validation/scripts / infrastructure / tests differ)")  # fmt: skip
+    loaded: dict[tuple[str, int], tuple[dict[str, Any], Any]] = {
+        k: _as_refusal(D.load_partial, jp) for k, (jp, _) in where.items()}  # fmt: skip
+    first = next(iter(loaded.values()))[0]
+    for key, want in (("code_sha", r_sha), ("src_ionmc_tree", C3_SRC_TREE),
+                      ("ledger_sha256", C3_LEDGER_SHA256), ("a13_rule_text_sha256", A13_HASH_EXPECTED)):  # fmt: skip
+        if any(r.get(key) != want for r, _ in loaded.values()):
+            raise refuse(f"a rehearsal record's {key} is not {want}")
+    for key in ("plan_sha256", "predicates_sha256", "hold_marker_sha256"):
+        if any(r.get(key) != first.get(key) for r, _ in loaded.values()) or not first.get(key):
+            raise refuse(f"the rehearsal records differ in (or lack) {key}")
+    pred = c3dir / PRED_NAME
+    if pred.is_file() and B.sha256_bytes(pred.read_bytes()) != first["predicates_sha256"]:
+        raise refuse("the records' predicates sha256 differs from the committed predicates.json")
+    combined: dict[str, dict[str, Any]] = {}
+    for u in c3_units():
+        combined[u["unit"]] = c3_combine([loaded[(u["unit"], 0)], loaded[(u["unit"], 1)]],
+                                         "rehearsal", run_ids={0: rid, 1: rid})  # fmt: skip
+    table = cons5_table(combined)
+    rows, units_rec = [], {}
+    rates: dict[str, float] = {}
+    for u in c3_units():
+        nm, c, t = u["unit"], combined[u["unit"]], table[u["unit"]]
+        m = c["meta"]
+        rates[nm] = float(m["hist_per_s"])
+        ent: dict[str, Any] = {
+            "seeds": list(m["seeds"]), "n": m["n"], "batches": m["plan"]["batches"],
+            "eff_digest": m["eff_digest"], "table_id": m["table_id"], "counters": t["counters"],
+            "fractions": t["fractions"], "within_bounds": t["within_bounds"],
+            "violations": t["violations"], "nuclear_off": t["nuclear_off"],
+            "hist_per_s": rates[nm], "wall_s": m["wall_s"], "n_evidence_total": 2 * int(u["n"])}  # fmt: skip
+        if m["ion_candidate"] is not None:
+            ent["ion_candidate"] = m["ion_candidate"]
+        units_rec[nm] = ent
+        rows.append({"unit": nm, "n": m["n"], "hist_per_s": rates[nm], "nuclear_off": t["nuclear_off"],
+                     "within_bounds": t["within_bounds"], "violations": t["violations"],
+                     "counters": t["counters"]})  # fmt: skip
+    proj = project_c3(rates)
+    stop = [r["unit"] for r in rows if r["violations"]]
+    verdict = "STOP" if stop or not proj["within_cap"] or not proj["within_stop"] else "PASS"
+    consumed = []
+    for u in c3_units():
+        for sh in (0, 1):
+            jp = where[(u["unit"], sh)][0]
+            r = loaded[(u["unit"], sh)][0]
+            consumed.append({"seed": int(r["plan"]["seed"]), "unit": u["unit"], "shard": sh,
+                             "run_id": rid, "host_record_sha256": rsha[rid], "code_sha": r_sha,
+                             "record_sha256": B.sha256_bytes(jp.read_bytes())})  # fmt: skip
+    rec = {"schema": SCHEMA_REHEARSAL, "verdict": verdict, "stop_units": stop, "code_sha": r_sha,
+           "src_ionmc_tree": C3_SRC_TREE, "run_id": rid, "host_record_sha256": rsha[rid],
+           "a13_rule_text_sha256": A13_HASH_EXPECTED, "ledger_sha256": C3_LEDGER_SHA256,
+           "predicates_sha256": first["predicates_sha256"], "plan_sha256": first["plan_sha256"],
+           "hold_marker_line_sha256": first["hold_marker_sha256"], "units": units_rec,
+           "cons5_table": rows, "projection": proj, "consumed_seeds": consumed,
+           "not_a_clinical_claim": True, "footer": FOOTER}  # fmt: skip
+    _walk_no_source(rec)
+    print(format_cons5_table(rows))
+    print(f"projection: {proj['total_h']:.2f} h (cap {PROJ_CAP_H:g} h, STOP {PROJ_STOP_H:g} h); verdict {verdict}")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with out.open("x", encoding="utf-8") as fh:  # written once, never overwritten
+        fh.write(json.dumps(rec, indent=1, sort_keys=True, default=float) + "\n")
+    return EXIT_STOP if verdict == "STOP" else 0
+
+
+_HEX64 = re.compile(r"[0-9a-f]{64}")
+_HEX40 = re.compile(r"[0-9a-f]{40}")
+
+
+def binding_validate_c3(ledger: Mapping[str, Any], binding: Mapping[str, Any],
+                        parhist: Mapping[str, Any] | None = None) -> str | None:
+    """``None`` iff every evidence entry of the c3 ledger is bound EXACTLY ONCE, with matching
+    (unit, shard, seed), to a verified run (run id, 64-hex host-record and record sha256, 40-hex
+    code sha; one evidence code sha), and the same holds for the PAR-HIST supplement entries
+    (matched by case, arm, seed) when ``parhist`` is given; no surplus bound entry."""
+
+    def bad(e: Mapping[str, Any]) -> bool:
+        return not (isinstance(e.get("run_id"), str) and e["run_id"]
+                    and _HEX64.fullmatch(str(e.get("host_record_sha256")))
+                    and _HEX64.fullmatch(str(e.get("record_sha256")))
+                    and _HEX40.fullmatch(str(e.get("code_sha"))))  # fmt: skip
+
+    def check(want: Sequence[Mapping[str, Any]], got: Sequence[Mapping[str, Any]],
+              keys: tuple[str, ...], what: str) -> str | None:  # fmt: skip
+        idx: dict[tuple[Any, ...], list[Mapping[str, Any]]] = {}
+        for e in got:
+            idx.setdefault(tuple(e.get(k) for k in keys), []).append(e)
+        for w in want:
+            k = tuple(w.get(x) for x in keys)
+            hit = idx.pop(k, [])
+            if len(hit) != 1:
+                return f"{what} entry {dict(zip(keys, k, strict=True))} is bound {len(hit)} times"
+            if bad(hit[0]):
+                return f"{what} entry {dict(zip(keys, k, strict=True))} is not bound to a verified run"
+        if idx:
+            return f"{what}: surplus bound entries {sorted(map(str, idx))[:3]}"
+        return None
+
+    ev = [e for e in ledger.get("entries", []) if e.get("purpose") != "rehearsal"]
+    got = list(binding.get("entries", []))
+    why = check(ev, got, ("unit", "shard", "seed"), "evidence")
+    if why is None and parhist is not None:
+        why = check(list(parhist.get("entries", [])), list(binding.get("parhist_entries", [])),
+                    ("case", "arm", "seed"), "PAR-HIST")  # fmt: skip
+    if why is None and len({e.get("code_sha") for e in got}) > 1:
+        why = "the bound evidence entries carry more than one code sha"
+    return why
+
+
+# =============================================================================================
+# (C2) sandbox side, part 2 (clarification 4 (g), (h)): seal --bind, seal, seal_problem
+# =============================================================================================
+SCHEMA_BINDING = "ionmc-v3009-c3-seed-binding-1"
+SCHEMA_SUMMARY = "ionmc-v3009-c3-summary-1"
+SCHEMA_PARHIST_COPY = "ionmc-v3009-c3-par-hist-record-1"
+SCHEMA_SEAL_STOP = "ionmc-v3009-c3-seal-stop-1"
+SCHEMA_SEAL = "ionmc-v3009-c3-seal-manifest-1"
+SB_B = 10  # clarification 1 (c): B = 10 batches per arm
+N_EVIDENCE_ARTIFACTS = 112  # 28 units x 2 shards x (json + pkl)
+N_PARHIST = 6
+B1_REL = "validation/results/nuclear/v3-009/b1"
+LABELS = ["single-node", "same-technique"]
+K1_STATUS = "UNVALIDATED"
+ITEM10_READING = "TOPAS agreement is not data validation"
+SEEN_ADJACENT = "seen-adjacent reference (V3-008 r2 case 8 / V3-013 EM-only IDD)"
+SB_RULE = (
+    "the combined run's batches regrouped into B = 10 contiguous super-batches of equal size; per "
+    "super-batch, the estimators below computed with the observable functions of "
+    "``D.summarise`` on the batch-sliced tallies (fluence and lateral quantities through the "
+    "engine's own channel reduction ``_grid_quantities`` on the sliced accumulators, the depth "
+    "curve as the mean of the sliced per-batch energies); mean = average of the super-batch "
+    "values, se = std(ddof=1) / sqrt(n_valid)"
+)
+SB_ANCHOR = (
+    "plane / tail / survival / lateral estimators are anchored at the super-batch's OWN R80, as "
+    "in ``D.summarise``; the per-super-batch curves are stored so that R80_T-anchored values can "
+    "be evaluated with the same observable functions"
+)
+ALLOWED_DIFF_RULE = (
+    "git diff --no-renames --name-status S T contains only A lines for c3/seed-binding-c3.json, "
+    "the 28 c3/summary-<unit>.json and the 6 c3/par-hist-<case>-<arm>.json (no plan, decision, "
+    "src, tests, scripts, infrastructure or contract path); git diff --name-status T U adds only "
+    "c3/seal-manifest.json"
+)
+
+
+class _Problem(Exception):
+    """A verification failure with its reason (``seal_problem`` returns the text)."""
+
+
+def _need(cond: bool, msg: str) -> None:
+    if not cond:
+        raise _Problem(msg)
+
+
+def _write_once(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("x", encoding="utf-8") as fh:  # written once, never overwritten
+        fh.write(text)
+
+
+def _obs() -> Any:
+    return _load_by_path("v3009_observables", HERE / "v3009_observables.py")
+
+
+def _sha_file(path: Path) -> str:
+    return str(B.sha256_bytes(path.read_bytes()))
+
+
+def _sha(data: bytes) -> str:
+    return str(B.sha256_bytes(data))
+
+
+def _walk_keys(obj: Any) -> set[str]:
+    if isinstance(obj, Mapping):
+        return {str(k) for k in obj} | {x for v in obj.values() for x in _walk_keys(v)}
+    if isinstance(obj, (list, tuple)):
+        return {x for v in obj for x in _walk_keys(v)}
+    return set()
+
+
+# --- super-batches (clarification 1 (c), 4 (h)) ------------------------------------------------
+def _sub_quantities(res: Any, gi: int, sl: slice) -> dict[str, np.ndarray]:
+    """Quantity means of grid ``gi`` from the channel accumulators of the batches ``sl`` only: the
+    engine's own ``_grid_quantities`` (the function ``_assemble`` calls) on sliced accumulators."""
+    import dataclasses  # noqa: PLC0415
+    from types import SimpleNamespace  # noqa: PLC0415
+
+    sim = importlib.import_module("ionmc.simulation")
+    ch = res.channel_raw
+    sub = SimpleNamespace(channels=dataclasses.replace(ch, acc=ch.acc[sl]))
+    q = sim._grid_quantities(gi, res.effective_config, sub)
+    return {qn: np.asarray(v.mean, dtype=np.float64) for qn, v in q.items()}
+
+
+def _slice_arrays(res: Any, sl: slice, nuclear: bool) -> dict[str, np.ndarray]:
+    """``arrays_of``-style arrays of the batches ``sl`` (the arrays ``_estimators`` reads)."""
+    a: dict[str, np.ndarray] = {}
+    eff = res.effective_config
+    used = set() if eff.channels is None else {c.grid for c in eff.channels.channels}
+    for gi, g in enumerate(res.grids):
+        if g.name == "idd":
+            be = np.asarray(g.batch_energy_mev, dtype=np.float64)[sl]
+            a["idd__energy"] = be.mean(axis=0)
+            a["idd__batch_energy"] = be
+        elif nuclear and g.name in ("flu", "lat") and gi in used:
+            for qn, mean in _sub_quantities(res, gi, sl).items():
+                a[f"{g.name}__q__{qn}__mean"] = mean
+    return a
+
+
+def _ftag(f: float) -> str:
+    return f"{f:g}".replace(".", "p")
+
+
+def _estimators(a: Mapping[str, np.ndarray], ion: str, nuclear: bool
+                ) -> tuple[dict[str, float], dict[str, list[float]]]:  # fmt: skip
+    """Scalar scored estimators and their curves from the arrays of ONE (sub)run, with the observable
+    functions and the plane rules ``D.summarise`` uses (own-R80 anchor)."""
+    o = _obs()
+    nz = a["idd__energy"].shape[-1]
+    z = o.centres(nz, 1.0)
+    curve = o.idd(a["idd__energy"])
+    r80, _r20, _w = o.r80_r20(z, curve)
+    out: dict[str, float] = {"r80_mm": float(r80)}
+    curves: dict[str, list[float]] = {"idd_mev_per_primary_1mm": curve.tolist()}
+    tails = o.tail_fractions(z, curve, r80) if r80 == r80 else [float("nan")] * len(o.TAIL_BINS_CM)
+    for k, v in zip(o.TAIL_BINS_CM, tails, strict=True):
+        out[f"tail_fraction_r80_plus_{k}cm"] = float(v)
+    if not nuclear:
+        return out, curves
+    zp = PROJ[ion][0]
+    flu = {zz: o.idd(a[f"flu__q__fz{zz}__mean"]) for zz in range(1, zp + 1)}
+    r80f = r80 if r80 == r80 else 0.0
+    for zz, v in flu.items():
+        curves[f"fluence_z{zz}_2mm"] = v.tolist()
+        for f, val in zip(o.PLANE_FRACTIONS, o.plane_values(v, r80f, 2.0), strict=True):
+            out[f"plane_fluence_z{zz}_at_{_ftag(f)}_r80"] = float(val)
+    surv = o.survival(flu[zp])
+    curves["survival_primary_zp"] = surv.tolist()
+    out["survival_primary_zp_at_0p9_r80"] = float(surv[o.plane_index(r80f, X_STAR_FRAC, 2.0, surv.size)])
+    ent = float(np.mean(flu[zp][:3]))
+    for zz in (zp - 1, zp - 2):
+        if zz >= 1:  # THIN partial over the entrance fluence (He: Z_P - 2 = 0 is not scored)
+            out[f"thin_partial_z{zz}"] = float(flu[zz][-1] / ent) if ent > 0.0 else float("nan")
+    x = o.centres(20, 5.0) - 50.0
+    for zz in (1, 2):
+        m2 = o.lateral_second_moment(a[f"lat__q__lz{zz}__mean"], x, x)
+        curves[f"lateral_second_moment_mm2_z{zz}"] = m2.tolist()
+        for f in (0.5, 0.95):
+            out[f"lateral_second_moment_mm2_z{zz}_at_{_ftag(f)}_r80"] = float(
+                m2[o.plane_index(r80f, f, 2.0, m2.size)])  # fmt: skip
+    return out, curves
+
+
+def _finite_list(v: Sequence[float]) -> list[float | None]:
+    return [None if (isinstance(x, float) and not math.isfinite(x)) else float(x) for x in v]
+
+
+def _stat(name: str, values: Sequence[float], combined: float) -> dict[str, Any]:
+    o = _obs()
+    v = np.asarray(values, dtype=np.float64)
+    fin = v[~np.isnan(v)]
+    sem, nv = o.nan_sem(v)
+    return {"name": name, "values": _finite_list(list(v)),
+            "mean": float(np.mean(fin)) if fin.size else None,
+            "se": float(sem) if sem == sem else None, "n_valid": int(nv),
+            "combined": None if combined != combined else float(combined)}  # fmt: skip
+
+
+def super_batches(comb: Mapping[str, Any], b: int = SB_B) -> dict[str, Any]:
+    """The ``super_batches`` block of a summary: the combined run's batches regrouped into ``b``
+    contiguous super-batches of equal size; per super-batch every scored estimator (see
+    ``SB_RULE``).  Refuses (exit 2) when the batch count is not divisible by ``b``.  Estimators
+    that have no per-batch representation are never approximated: they are listed under
+    ``unavailable`` with the reason (nuclear-off units have no fluence / lateral tallies)."""
+    res, meta = comb["result"], comb["meta"]
+    p = meta["plan"]
+    nb = int(res.n_batches)
+    if b < 1 or nb % b:
+        raise refuse(f"super_batches: {nb} batches are not divisible into {b} equal super-batches")
+    per, nuclear, ion = nb // b, bool(p["nuclear"]), str(p["ion"])
+    whole, whole_curves = _estimators(comb["arrays"], ion, nuclear)
+    sbs = [_estimators(_slice_arrays(res, slice(k * per, (k + 1) * per), nuclear), ion, nuclear)
+           for k in range(b)]  # fmt: skip
+    ests = [_stat(nm, [s[0][nm] for s in sbs], whole[nm]) for nm in whole]
+    curves = {nm: [s[1][nm] for s in sbs] for nm in whole_curves}
+    unavailable = []
+    if not nuclear:
+        why = "nuclear off: no fluence / lateral tallies exist for this unit (not approximated)"
+        unavailable = [{"name": g, "values": None, "mean": None, "se": None, "reason": why}
+                       for g in ("plane_fluence_per_z", "survival_primary_zp_at_0p9_r80",
+                                 "thin_partial", "lateral_second_moment")]  # fmt: skip
+    return {"B": b, "batches_per_super_batch": per, "histories_per_super_batch": int(meta["n"]) // b,
+            "rule": SB_RULE, "anchor": SB_ANCHOR, "estimators": ests, "curves": _clean(curves),
+            "unavailable": unavailable}  # fmt: skip
+
+
+def _clean(obj: Any) -> Any:
+    return json.loads(B.dumps(obj))
+
+
+# --- seen-adjacent, summary --------------------------------------------------------------------
+def seen_adjacent_for(u: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Item (1): TD-FULL-N, DIST and LAT-FRAG at O 350 and TD-FULL-N at He 200 are seen-adjacent
+    (V3-008 r2 case 8 / V3-013 EM-only IDD): every depth-type unit (rows 35, 36, 39-43) of those
+    cases carries the label; THIN units do not."""
+    if u["thin"] or u["row"] in (37, 38, 44):
+        return None
+    if u["proj"] == "O" and u["e_per_u"] == 350.0:
+        return {"label": SEEN_ADJACENT, "observables": ["TD-FULL-N", "DIST", "LAT-FRAG"]}
+    if u["proj"] == "He" and u["e_per_u"] == 200.0:
+        return {"label": SEEN_ADJACENT, "observables": ["TD-FULL-N"]}
+    return None
+
+
+def unit_summary(u: Mapping[str, Any], comb: Mapping[str, Any],
+                 shards: Sequence[tuple[Mapping[str, Any], str]], rid: str, host_sha: str,
+                 row: Mapping[str, Any], b: int = SB_B) -> dict[str, Any]:  # fmt: skip
+    """``c3/summary-<unit>.json``: ``D.summarise`` of the exactly combined unit plus the c3 fields
+    (aggregates only, REG-4) and the ``super_batches`` block."""
+    recs = [r for r, _ in shards]
+    meta = {**comb["meta"], "dirty": bool(recs[0].get("dirty", False)),
+            "per_shard_cons5": [r["accounting"]["cons5"] for r in recs if r.get("accounting")]}  # fmt: skip
+    base = D.summarise({"arrays": comb["arrays"], "meta": meta})
+    sm: dict[str, Any] = {
+        **base, "schema": SCHEMA_SUMMARY, "row": u["row"], "row_name": u["row_name"],
+        "arm": u["arm"], "model": u["model"], "ledger_model": recs[0]["ledger_model"],
+        "case": u["case"], "proj": u["proj"], "e_per_u": u["e_per_u"], "control": u["control"],
+        "n": meta["n"], "batches": meta["plan"]["batches"], "seeds": list(meta["seeds"]),
+        "eff_digest": meta["eff_digest"], "table_id": meta["table_id"],
+        "npz_sha256": recs[0].get("npz_sha256"), "src_ionmc_tree": recs[0]["src_ionmc_tree"],
+        "code_sha": recs[0]["code_sha"], "run_id": rid, "host_record_sha256": host_sha,
+        "shards": [{"shard": int(r["plan"]["shard"]), "seed": int(r["plan"]["seed"]),
+                    "json_sha256": jsha, "pkl": r["pkl"], "pkl_sha256": r["pkl_sha256"],
+                    "content_sha256": r["content_sha256"]} for r, jsha in shards],
+        "cons5": {"counters": row["counters"], "fractions": row.get("fractions"),
+                  "n_histories": row.get("n_histories"), "within_bounds": row["within_bounds"],
+                  "violations": row["violations"], "nuclear_off": row["nuclear_off"]},
+        "super_batches": super_batches(comb, b), "not_a_clinical_claim": True, "footer": FOOTER,
+    }  # fmt: skip
+    cand = recs[0].get("ion_candidate")
+    if cand is not None:
+        sm["ion_candidate"] = cand
+        sm["labels"] = list(LABELS)
+        if u["proj"] == "C" and u["e_per_u"] == 350.0:
+            sm["domain_disclosure"] = DOMAIN_DISCLOSURE
+    adj = seen_adjacent_for(u)
+    if adj is not None:
+        sm["seen_adjacent"] = adj
+    _walk_no_source(sm)
+    return sm
+
+
+# --- seal --bind -------------------------------------------------------------------------------
+def _dump(obj: Any) -> str:
+    return str(B.dumps(obj))
+
+
+def _constants_gate() -> tuple[Path, Path, bytes]:
+    plan_path, c3dir = ROOT / PLAN_REL, ROOT / C3_REL
+    a13 = a13_rule_text_sha256(plan_path)
+    if a13 != A13_HASH_EXPECTED:
+        raise refuse(f"a13 rule text sha256 {a13} != {A13_HASH_EXPECTED}")
+    lraw = (c3dir / LEDGER_NAME).read_bytes() if (c3dir / LEDGER_NAME).is_file() else b""
+    if _sha(lraw) != C3_LEDGER_SHA256:
+        raise refuse("the c3 ledger sha256 differs from C3_LEDGER_SHA256")
+    return plan_path, c3dir, lraw
+
+
+def _bound_record(src: Mapping[str, Any], **keys: Any) -> dict[str, Any]:
+    return {**keys, "run_id": src["run_id"], "host_record_sha256": src["host_record_sha256"],
+            "code_sha": src["code_sha"], "record_sha256": src["record_sha256"]}  # fmt: skip
+
+
+def cmd_seal_bind(generated: Path | None = None, host_records: Path | None = None) -> int:
+    """Sandbox, HEAD = S: bind the 112 evidence artifacts and the six PAR-HIST records to 34
+    verified signed runs at S, combine per unit (CONS-5 fail-closed), and write ONCE the seed
+    binding, the six PAR-HIST copies and the 28 summaries.  A CONS-5 violation or a PAR-HIST FAIL
+    writes ONCE ``c3/seal-stop.json`` and exits ``EXIT_STOP`` (nothing else is written)."""
+    require_clean_tree("sandbox")
+    ident = code_identity()
+    s_sha = ident["code_sha"]
+    plan_path, c3dir, lraw = _constants_gate()
+    for nm in (BINDING_NAME, SEAL_STOP_NAME, SEAL_MANIFEST_NAME):
+        _refuse_existing(c3dir / nm)
+    old = [p.name for p in (*c3dir.glob("summary-*.json"), *c3dir.glob("par-hist-*.json"))]
+    if old:
+        raise refuse(f"seal --bind already wrote records ({old[:3]}); written once, never overwritten")
+    if ident["src_ionmc_tree"] != C3_SRC_TREE:
+        raise refuse(f"HEAD:src/ionmc {ident['src_ionmc_tree']} != frozen C3_SRC_TREE")
+    hold_sha = require_hold_cleared()
+    reh, reh_sha = require_rehearsal_pass(ident)
+    ph_path = c3dir / PARHIST_LEDGER_NAME
+    if not ph_path.is_file():
+        raise refuse(f"{PARHIST_LEDGER_NAME} is missing")
+    ph_raw = ph_path.read_bytes()
+    ph_doc = json.loads(ph_raw.decode("utf-8"))
+    why = parhist_validate(ph_doc)
+    if why is not None:
+        raise refuse(f"PAR-HIST ledger invalid: {why}")
+    ledger = json.loads(lraw.decode("utf-8"))
+    generated = generated if generated is not None else D.generated_dir()
+    host_records = host_records if host_records is not None else D.host_records_dir()
+    sub = GENERATED_SUBDIR["evidence"]
+    plan_sha = _sha(plan_path.read_bytes())
+
+    def find(name: str) -> tuple[Path, str]:
+        return _as_refusal(D.discover, generated, False, name, sub)  # type: ignore[no-any-return]
+
+    # -- discover: 28 units x 4 artifacts, one run per unit; six PAR-HIST records, one run each
+    unit_files: dict[str, tuple[dict[int, tuple[Path, Path]], str]] = {}
+    ph_files: dict[tuple[str, str], tuple[Path, str]] = {}
+    for u in c3_units():
+        by_shard: dict[int, tuple[Path, Path]] = {}
+        rids = set()
+        for sh in (0, 1):
+            jp, rid = find(f"{u['unit']}-s{sh}.json")
+            pkl_name = json.loads(jp.read_text(encoding="utf-8")).get("pkl")
+            if not isinstance(pkl_name, str):
+                raise refuse(f"{jp.name} names no pickle")
+            pp, rid2 = find(pkl_name)
+            rids |= {rid, rid2}
+            by_shard[sh] = (jp, pp)
+        if len(rids) != 1:
+            raise refuse(f"the four artifacts of {u['unit']} come from {len(rids)} runs, not one")
+        unit_files[u["unit"]] = (by_shard, next(iter(rids)))
+    for case in PARHIST_CASES:
+        for arm in PARHIST_ARMS:
+            ph_files[(case, arm)] = find(f"par-hist-{case}-{arm}.json")
+    total = len(list(generated.glob(f"RUN-*/v3009/{sub}/*")))
+    if total != N_EVIDENCE_ARTIFACTS + N_PARHIST:
+        raise refuse(f"the published evidence directories hold {total} artifacts, not the planned "
+                     f"{N_EVIDENCE_ARTIFACTS + N_PARHIST}")  # fmt: skip
+    # -- one evidence sha S for all 34 runs, and HEAD is S
+    first = {p: json.loads(p.read_text(encoding="utf-8")) for p in
+             [jp for fs, _ in unit_files.values() for jp, _ in fs.values()]
+             + [jp for jp, _ in ph_files.values()]}  # fmt: skip
+    shas = {r.get("code_sha") for r in first.values()}
+    if len(shas) != 1:
+        raise refuse(f"the 34 runs carry {len(shas)} different code shas (one S is required)")
+    if next(iter(shas)) != s_sha:
+        raise refuse(f"HEAD {s_sha[:12]} is not the evidence sha {str(next(iter(shas)))[:12]} "
+                     "(`seal --bind` runs at HEAD = S)")  # fmt: skip
+    host_sha: dict[str, str] = {}
+    for u in c3_units():
+        by_shard, rid = unit_files[u["unit"]]
+        items = [(p, rid) for jp, pp in by_shard.values() for p in (jp, pp)]
+        host_sha.update(_as_refusal(D.bind_artifacts, items, False, generated, host_records, s_sha,
+                                    expected_argv_c3({"cmd": "run", "unit": u["unit"]}), sub))  # fmt: skip
+    for (case, arm), (jp, rid) in ph_files.items():
+        argv = expected_argv_c3({"cmd": "run", "par_hist": True, "case": case, "arm": arm})
+        host_sha.update(_as_refusal(D.bind_artifacts, [(jp, rid)], False, generated, host_records,
+                                    s_sha, argv, sub))  # fmt: skip
+    # -- uniform provenance equal to the rehearsal record's (the plan: to the live plan at S)
+    live = {"src_ionmc_tree": C3_SRC_TREE, "ledger_sha256": C3_LEDGER_SHA256,
+            "a13_rule_text_sha256": A13_HASH_EXPECTED, "plan_sha256": plan_sha,
+            "predicates_sha256": reh["predicates_sha256"], "hold_marker_sha256": hold_sha}  # fmt: skip
+    if reh["hold_marker_line_sha256"] != hold_sha:
+        raise refuse("the live hold-marker line differs from the rehearsal record's")
+    loaded: dict[tuple[str, int], tuple[dict[str, Any], Any]] = {}
+    rec_sha: dict[tuple[str, int], str] = {}
+    for u in c3_units():
+        by_shard, _rid = unit_files[u["unit"]]
+        for sh, (jp, _pp) in by_shard.items():
+            rec, part = _as_refusal(D.load_partial, jp)
+            loaded[(u["unit"], sh)] = (rec, part)
+            rec_sha[(u["unit"], sh)] = _sha_file(jp)
+            bad = [k for k, want in live.items() if rec.get(k) != want]
+            if bad or rec.get("mode") != "evidence" or rec.get("dirty") is not False:
+                raise refuse(f"{jp.name}: provenance differs from the rehearsal / live values in "
+                             f"{bad or ['mode / dirty']}")  # fmt: skip
+            want_dig = ((reh.get("units") or {}).get(u["unit"]) or {}).get("eff_digest")
+            if rec.get("eff_digest") != want_dig:
+                raise refuse(f"{jp.name}: eff_digest differs from the rehearsal digest of the unit")
+    ph_recs: dict[tuple[str, str], dict[str, Any]] = {}
+    ph_ent = {(e["case"], e["arm"]): e for e in ph_doc["entries"]}
+    for key, (jp, _rid) in ph_files.items():
+        rec = first[jp]
+        bad = [k for k, want in live.items() if rec.get(k) != want]
+        ent = ph_ent[key]
+        if (bad or rec.get("seeds") != [ent["seed"]] or rec.get("case") != key[0]
+                or rec.get("arm") != key[1] or rec.get("parhist_ledger_sha256") != _sha(ph_raw)
+                or rec.get("verdict") not in ("PASS", "FAIL")):  # fmt: skip
+            raise refuse(f"{jp.name}: provenance / seed / verdict field differs from the ledger "
+                         f"({bad})")  # fmt: skip
+        ph_recs[key] = rec
+    # -- combine (CONS-5 recomputed, fail-closed) and the table
+    combined: dict[str, dict[str, Any]] = {}
+    for u in c3_units():
+        rid = unit_files[u["unit"]][1]
+        combined[u["unit"]] = c3_combine([loaded[(u["unit"], 0)], loaded[(u["unit"], 1)]],
+                                         "evidence", run_ids={0: rid, 1: rid})  # fmt: skip
+    table = cons5_table(combined)
+    rows = [{"unit": nm, "n": combined[nm]["meta"]["n"], "hist_per_s": float(combined[nm]["meta"]["hist_per_s"]),
+             "nuclear_off": t["nuclear_off"], "within_bounds": t["within_bounds"],
+             "violations": t["violations"], "counters": t["counters"]}
+            for nm, t in table.items()]  # fmt: skip
+    print(format_cons5_table(rows))
+    viol = {nm: t["violations"] for nm, t in table.items() if t["violations"]}
+    ph_fail = [{"case": c, "arm": a, "verdict": r["verdict"]} for (c, a), r in ph_recs.items()
+               if r["verdict"] != "PASS"]  # fmt: skip
+    if viol or ph_fail:
+        stop = {"schema": SCHEMA_SEAL_STOP, "verdict": "STOP", "code_sha": s_sha,
+                "src_ionmc_tree": C3_SRC_TREE, "units_with_violations": viol,
+                "par_hist_not_pass": ph_fail, "cons5_table": table,
+                "reason": "CONS-5 violation (item (15))" if viol else "PAR-HIST FAIL (item (15))",
+                "not_a_clinical_claim": True, "footer": FOOTER}  # fmt: skip
+        _walk_no_source(stop)
+        _write_once(c3dir / SEAL_STOP_NAME, _dump(stop))
+        print(f"STOP: {'; '.join(sorted(viol)) or 'PAR-HIST FAIL'} (seal-stop.json written)")
+        return EXIT_STOP
+    # -- the records, all built in memory before the first write
+    entries = []
+    for u in c3_units():
+        rid = unit_files[u["unit"]][1]
+        for sh in (0, 1):
+            src = {"run_id": rid, "host_record_sha256": host_sha[rid], "code_sha": s_sha,
+                   "record_sha256": rec_sha[(u["unit"], sh)]}  # fmt: skip
+            entries.append(_bound_record(src, seed=int(loaded[(u["unit"], sh)][0]["plan"]["seed"]),
+                                         unit=u["unit"], shard=sh))  # fmt: skip
+    ph_entries, ph_copies = [], {}
+    for (case, arm), (jp, rid) in ph_files.items():
+        rsha = _sha_file(jp)
+        ph_entries.append(_bound_record({"run_id": rid, "host_record_sha256": host_sha[rid],
+                                         "code_sha": s_sha, "record_sha256": rsha},
+                                        seed=int(ph_recs[(case, arm)]["seeds"][0]), case=case, arm=arm))  # fmt: skip
+        ph_copies[(case, arm)] = {**ph_recs[(case, arm)], "schema_copy": SCHEMA_PARHIST_COPY,
+                                  "bound_run_id": rid, "host_record_sha256": host_sha[rid],
+                                  "published_record_sha256": rsha}  # fmt: skip
+    binding = {"schema": SCHEMA_BINDING, "code_sha": s_sha, "src_ionmc_tree": C3_SRC_TREE,
+               "ledger_sha256": C3_LEDGER_SHA256, "parhist_ledger_sha256": _sha(ph_raw),
+               "rehearsal_record_sha256": reh_sha, "rehearsal_code_sha": reh["code_sha"],
+               "a13_rule_text_sha256": A13_HASH_EXPECTED, "plan_sha256": plan_sha,
+               "hold_marker_line_sha256": hold_sha, "entries": entries,
+               "parhist_entries": ph_entries, "not_a_clinical_claim": True, "footer": FOOTER}  # fmt: skip
+    why = binding_validate_c3(ledger, binding, ph_doc)
+    if why is not None:
+        raise refuse(f"the seed binding is not valid: {why}")
+    summaries = {}
+    for u in c3_units():
+        rid = unit_files[u["unit"]][1]
+        shards = [(loaded[(u["unit"], sh)][0], rec_sha[(u["unit"], sh)]) for sh in (0, 1)]
+        summaries[u["unit"]] = unit_summary(u, combined[u["unit"]], shards, rid, host_sha[rid],
+                                            table[u["unit"]])  # fmt: skip
+    _walk_no_source(binding)
+    for cp in ph_copies.values():
+        _walk_no_source(cp)
+    _write_once(c3dir / BINDING_NAME, _dump(binding))
+    for (case, arm), cp in ph_copies.items():
+        _write_once(c3dir / f"par-hist-{case}-{arm}.json", _dump(cp))
+    for nm, sm in summaries.items():
+        _write_once(c3dir / f"summary-{nm}.json", _dump(sm))
+    print(f"seal --bind: wrote {BINDING_NAME}, {len(ph_copies)} PAR-HIST records and "
+          f"{len(summaries)} summaries at S = {s_sha[:12]}")  # fmt: skip
+    return 0
+
+
+# --- seal / seal_problem ------------------------------------------------------------------------
+def _git_raw(*args: str) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, check=False)
+
+
+def _show(rev: str, rel: str) -> bytes:
+    r = _git_raw("show", f"{rev}:{rel}")
+    _need(r.returncode == 0, f"{rel} is not readable at {rev[:12]}")
+    return r.stdout
+
+
+def _rev(spec: str) -> str:
+    r = _git_raw("rev-parse", "--verify", spec)
+    _need(r.returncode == 0, f"{spec} is not a git revision")
+    return r.stdout.decode().strip()
+
+
+def _is_ancestor(a: str, b: str) -> bool:
+    return _git_raw("merge-base", "--is-ancestor", a, b).returncode == 0
+
+
+def _diff_status(a: str, b: str) -> list[tuple[str, str]]:
+    r = _git_raw("diff", "--no-renames", "--name-status", a, b)
+    _need(r.returncode == 0, f"git diff {a[:12]} {b[:12]} failed")
+    out = []
+    for line in r.stdout.decode().splitlines():
+        if line:
+            st, *ps = line.split("\t")
+            out.append((st, "\t".join(ps)))
+    return out
+
+
+def _ls_names(rev: str, rel: str) -> list[str]:
+    r = _git_raw("ls-tree", "-r", "--name-only", rev, "--", rel)
+    _need(r.returncode == 0, f"git ls-tree {rel} at {rev[:12]} failed")
+    return [ln for ln in r.stdout.decode().splitlines() if ln]
+
+
+def _bind_paths() -> set[str]:
+    p = f"{C3_REL}/"
+    return ({p + BINDING_NAME}
+            | {f"{p}summary-{u['unit']}.json" for u in c3_units()}
+            | {f"{p}par-hist-{c}-{a}.json" for c in PARHIST_CASES for a in PARHIST_ARMS})  # fmt: skip
+
+
+def _diff_rule_problem(s_sha: str, t_sha: str) -> None:
+    """S -> T: only ``A`` lines, exactly the binding, the 28 summaries and the six PAR-HIST copies."""
+    diff = _diff_status(s_sha, t_sha)
+    bad = [f"{st} {p}" for st, p in diff if st != "A" or p not in _bind_paths()]
+    _need(not bad, f"S -> T changes more than the allowed additions: {bad[:5]}")
+    _need({p for _, p in diff} == _bind_paths(),
+          "S -> T does not add exactly the binding, 28 summaries and 6 PAR-HIST records")  # fmt: skip
+
+
+def _a13_of(plan_bytes: bytes) -> str:
+    try:
+        return _sha(a13_rule_text(plan_bytes.decode("utf-8")).encode("utf-8"))
+    except SystemExit as exc:
+        raise _Problem("the A-13 rule text cannot be located in the plan") from exc
+
+
+def _topas_problem(rev: str) -> None:
+    names = [n for n in _ls_names(rev, C3_REL) if "topas" in n.lower()]
+    _need(not names, f"a c3 TOPAS bundle / record exists at {rev[:12]}: {names[:3]}")
+    on_disk = [p.name for p in (ROOT / C3_REL).glob("*") if "topas" in p.name.lower()]
+    _need(not on_disk, f"a c3 TOPAS file exists in the working tree: {on_disk[:3]}")
+
+
+def _b1r_names(rev: str) -> list[str]:
+    return sorted(Path(n).name for n in _ls_names(rev, B1_REL) if n.endswith("-attempt-2.json"))
+
+
+def build_manifest(t_sha: str, s_sha: str, c3dir_rel: str = C3_REL) -> dict[str, Any]:
+    """The seal manifest of memo section 3, read from the blobs at ``T`` (raises ``_Problem``)."""
+    show = lambda rel: _show(t_sha, f"{c3dir_rel}/{rel}")  # noqa: E731
+    ledger_raw, bind_raw, reh_raw = show(LEDGER_NAME), show(BINDING_NAME), show(REHEARSAL_NAME)
+    ph_raw = show(PARHIST_LEDGER_NAME)
+    binding = json.loads(bind_raw)
+    reh = json.loads(reh_raw)
+    ledger = json.loads(ledger_raw)
+    plan_s, plan_t = _show(s_sha, PLAN_REL), _show(t_sha, PLAN_REL)
+    text_t = plan_t.decode("utf-8")
+    lines = _hold_lines(text_t)
+    _need(len(lines) == 1, f"{len(lines)} hold-marker lines in the plan")
+    units: dict[str, Any] = {}
+    npz: dict[str, set[Any]] = {"M_B": set(), "M_K": set()}
+    for u in c3_units():
+        nm = u["unit"]
+        raw = show(f"summary-{nm}.json")
+        sm = json.loads(raw)
+        ents = {e["shard"]: e for e in binding["entries"] if e["unit"] == nm}
+        _need(sorted(ents) == [0, 1], f"{nm}: the binding does not hold both shards")
+        ent: dict[str, Any] = {
+            "row": u["row"], "arm": u["arm"], "model": u["model"], "ledger_model": sm["ledger_model"],
+            "case": u["case"], "control": u["control"], "seeds": sm["seeds"], "n": sm["n"],
+            "shards": 2, "batches": sm["batches"], "eff_digest": sm["eff_digest"],
+            "table_id": sm["table_id"], "npz_sha256": sm["npz_sha256"], "run_id": sm["run_id"],
+            "host_record_sha256": sm["host_record_sha256"],
+            "published": [{"shard": s["shard"], "json": f"{nm}-s{s['shard']}.json",
+                           "json_sha256": s["json_sha256"], "pkl": s["pkl"],
+                           "pkl_sha256": s["pkl_sha256"], "content_sha256": s["content_sha256"]}
+                          for s in sm["shards"]],
+            "summary": f"{c3dir_rel}/summary-{nm}.json", "summary_sha256": _sha(raw),
+            "cons5_within_bounds": sm["cons5"]["within_bounds"]}  # fmt: skip
+        if "ion_candidate" in sm:
+            ent["ion_candidate"] = sm["ion_candidate"]
+        if sm["table_id"] is not None:
+            npz[u["model"]].add(sm["npz_sha256"])
+        units[nm] = ent
+    par = []
+    for e in binding["parhist_entries"]:
+        raw = show(f"par-hist-{e['case']}-{e['arm']}.json")
+        cp = json.loads(raw)
+        par.append({"case": e["case"], "arm": e["arm"], "seed": e["seed"], "run_id": e["run_id"],
+                    "host_record_sha256": e["host_record_sha256"],
+                    "record_sha256": e["record_sha256"], "copy_sha256": _sha(raw),
+                    "verdict": cp["verdict"]})  # fmt: skip
+    par.sort(key=lambda r: (PARHIST_CASES.index(r["case"]), r["arm"]))
+    b1r = {n: _sha(_show(t_sha, f"{B1_REL}/{n}")) for n in _b1r_names(t_sha)}
+    _need(bool(b1r), "no b1 attempt-2 record is committed")
+    topas = {**ledger["topas"], "no_topas_bundles": True, "no_topas_records": True}
+    _need(len(npz["M_B"]) == 1 and len(npz["M_K"]) == 1, "the npz sha256 of a table is not unique")
+    return {
+        "schema": SCHEMA_SEAL, "evidence_sha": s_sha, "bind_sha": t_sha,
+        "rehearsal_sha": reh["code_sha"], "src_ionmc_tree": C3_SRC_TREE, "plan_rel": PLAN_REL,
+        "plan_sha256_at_S": _sha(plan_s), "plan_sha256_at_T": _sha(plan_t),
+        "a13_rule_text_sha256": _a13_of(plan_t), "a13_rule_text_sha256_at_S": _a13_of(plan_s),
+        "hold_marker_line": lines[0], "hold_marker_line_sha256": _sha(lines[0].encode("utf-8")),
+        "tables": {"baseline": {"table_id": DEFAULT_TABLE_ID, "npz_sha256": next(iter(npz["M_B"]))},
+                   "candidate": {"table_id": CANDIDATE_TABLE_ID, "npz_sha256": next(iter(npz["M_K"]))}},
+        "ledger_sha256": _sha(ledger_raw),
+        "files_sha256": {LEDGER_NAME: _sha(ledger_raw), PRED_NAME: _sha(show(PRED_NAME)),
+                         REHEARSAL_NAME: _sha(reh_raw), BINDING_NAME: _sha(bind_raw),
+                         PARHIST_LEDGER_NAME: _sha(ph_raw)},
+        "rehearsal_run_id": reh["run_id"], "rehearsal_host_record_sha256": reh["host_record_sha256"],
+        "units": units, "par_hist": par,
+        "ci_forced_path_run_id": None,
+        "ci_forced_path_note": "recorded in the Status entry (clarification 3 (e) reading); "
+                               "records are machine-written only",
+        "b1r_attempt2_records": b1r, "topas": topas, "labels": list(LABELS),
+        "k1_status": K1_STATUS, "domain_disclosure": DOMAIN_DISCLOSURE,
+        "seen_adjacent": {"label": SEEN_ADJACENT, "cases": {"O 350 MeV/u": ["TD-FULL-N", "DIST", "LAT-FRAG"],
+                                                           "He 200 MeV/u": ["TD-FULL-N"]}},
+        "item10_reading": ITEM10_READING, "allowed_diff_rule": ALLOWED_DIFF_RULE,
+        "not_a_clinical_claim": True, "footer": FOOTER,
+    }  # fmt: skip
+
+
+def _seal_check(m: Mapping[str, Any], head: str, generated: Path | None,
+                host_records: Path | None, verify_runs: bool) -> None:  # fmt: skip
+    _need(m.get("schema") == SCHEMA_SEAL, "the manifest schema differs")
+    _need("source" not in _walk_keys(m), "the manifest carries a `source` key")
+    _need(m.get("footer") == FOOTER and m.get("not_a_clinical_claim") is True, "footer missing")
+    s_sha, t_sha, r_sha = m["evidence_sha"], m["bind_sha"], m["rehearsal_sha"]
+    for nm, v in (("evidence_sha", s_sha), ("bind_sha", t_sha), ("rehearsal_sha", r_sha)):
+        _need(isinstance(v, str) and bool(_HEX40.fullmatch(v)), f"{nm} is not a 40-hex commit")
+    head_rev = _rev(head)
+    mrel = f"{C3_REL}/{SEAL_MANIFEST_NAME}"
+    _need(_is_ancestor(s_sha, t_sha) and s_sha != t_sha, "S is not a proper ancestor of T")
+    _need(_is_ancestor(r_sha, s_sha), "R is not an ancestor of S")
+    if head_rev != t_sha:  # T -> U adds only the manifest
+        _need(_is_ancestor(t_sha, head_rev), "T is not an ancestor of HEAD")
+        diff = _diff_status(t_sha, head_rev)
+        _need(diff == [("A", mrel)], f"T -> U is not exactly the addition of the manifest: {diff[:5]}")
+        _need(json.loads(_show(head_rev, mrel)) == dict(m), "the committed manifest differs")
+    _diff_rule_problem(s_sha, t_sha)
+    _need(_rev(f"{s_sha}:src/ionmc") == C3_SRC_TREE == m["src_ionmc_tree"],
+          "HEAD:src/ionmc at S is not the frozen C3_SRC_TREE")  # fmt: skip
+    # plan, a13, hold marker
+    plan_s, plan_t, plan_h = (_show(r, PLAN_REL) for r in (s_sha, t_sha, head_rev))
+    psha = _sha(plan_s)
+    _need(psha == _sha(plan_t) == _sha(plan_h) == m["plan_sha256_at_S"] == m["plan_sha256_at_T"],
+          "the plan blob differs between S, T, HEAD or the manifest")  # fmt: skip
+    for what, pb in (("S", plan_s), ("HEAD", plan_h)):
+        _need(_a13_of(pb) == A13_HASH_EXPECTED == m["a13_rule_text_sha256"]
+              == m["a13_rule_text_sha256_at_S"], f"the a13 hash at {what} differs")  # fmt: skip
+    text = plan_h.decode("utf-8")
+    lines = _hold_lines(text)
+    _need(len(lines) == 1 and lines[0] == m["hold_marker_line"]
+          and _sha(lines[0].encode("utf-8")) == m["hold_marker_line_sha256"],
+          "the hold-marker line differs from the manifest's")  # fmt: skip
+    why = hold_cleared(text, datetime.now(UTC))
+    _need(why is None, f"the hold of item (13) is not cleared: {why}")
+    # tracked records at HEAD
+    blob = lambda name: _show(head_rev, f"{C3_REL}/{name}")  # noqa: E731
+    fs = m["files_sha256"]
+    for name in (LEDGER_NAME, PRED_NAME, REHEARSAL_NAME, BINDING_NAME, PARHIST_LEDGER_NAME):
+        _need(_sha(blob(name)) == fs.get(name), f"sha256 of {name} at HEAD differs from the manifest")
+    _need(fs[LEDGER_NAME] == m["ledger_sha256"] == C3_LEDGER_SHA256, "the ledger sha256 differs")
+    ledger, binding = json.loads(blob(LEDGER_NAME)), json.loads(blob(BINDING_NAME))
+    ph_doc, reh = json.loads(blob(PARHIST_LEDGER_NAME)), json.loads(blob(REHEARSAL_NAME))
+    why = binding_validate_c3(ledger, binding, ph_doc)
+    _need(why is None, f"the seed binding is not valid: {why}")
+    _need(binding["code_sha"] == s_sha and reh["verdict"] == "PASS" and reh["code_sha"] == r_sha,
+          "binding / rehearsal record disagree with S / R / PASS")  # fmt: skip
+    _need(reh["hold_marker_line_sha256"] == m["hold_marker_line_sha256"], "marker differs from R's")
+    # per unit
+    _need(set(m["units"]) == {u["unit"] for u in c3_units()}, "the manifest units are not the 28")
+    by_unit = {(e["unit"], e["shard"]): e for e in binding["entries"]}
+    tabs = {"M_B": DEFAULT_TABLE_ID, "M_K": CANDIDATE_TABLE_ID}
+    for u in c3_units():
+        nm, ent = u["unit"], m["units"][u["unit"]]
+        raw = blob(f"summary-{nm}.json")
+        sm = json.loads(raw)
+        _need(_sha(raw) == ent["summary_sha256"], f"{nm}: summary sha256 differs")
+        _need("source" not in _walk_keys(sm) and sm.get("footer") == FOOTER, f"{nm}: summary T14")
+        cons = sm["cons5"]
+        _need(cons["within_bounds"] is not False and not cons["violations"], f"{nm}: CONS-5 violated")
+        _need(cons["nuclear_off"] == (u["control"] == "nuclear-off"), f"{nm}: nuclear-off flag")
+        for key in ("run_id", "host_record_sha256", "eff_digest", "seeds", "n", "batches", "table_id",
+                    "npz_sha256"):
+            _need(sm.get(key) == ent.get(key), f"{nm}: {key} differs between summary and manifest")
+        _need((sm["row"], sm["case"], sm["control"], sm["model"], sm["arm"])
+              == (u["row"], u["case"], u["control"], u["model"], u["arm"]), f"{nm}: plan fields")
+        want_tab = None if u["control"] == "nuclear-off" else tabs[u["model"]]
+        _need(sm["table_id"] == want_tab, f"{nm}: table id is not the arm's")
+        _need(sm["code_sha"] == s_sha and sm["src_ionmc_tree"] == C3_SRC_TREE, f"{nm}: S / tree")
+        want_dig = ((reh.get("units") or {}).get(nm) or {}).get("eff_digest")
+        _need(sm["eff_digest"] == want_dig, f"{nm}: eff_digest differs from the rehearsal's")
+        for sh in (0, 1):
+            b = by_unit[(nm, sh)]
+            s = sm["shards"][sh]
+            _need(b["run_id"] == sm["run_id"] and b["host_record_sha256"] == sm["host_record_sha256"]
+                  and b["record_sha256"] == s["json_sha256"] and b["seed"] == sm["seeds"][sh],
+                  f"{nm}: shard {sh} differs between summary and binding")  # fmt: skip
+        _need(ent["published"] == [{"shard": s["shard"], "json": f"{nm}-s{s['shard']}.json",
+                                    "json_sha256": s["json_sha256"], "pkl": s["pkl"],
+                                    "pkl_sha256": s["pkl_sha256"],
+                                    "content_sha256": s["content_sha256"]} for s in sm["shards"]],
+              f"{nm}: the published digests differ")  # fmt: skip
+        _need(ent.get("ion_candidate") == sm.get("ion_candidate"), f"{nm}: candidate block differs")
+    for name, key in (("baseline", DEFAULT_TABLE_ID), ("candidate", CANDIDATE_TABLE_ID)):
+        _need(m["tables"][name]["table_id"] == key, f"the {name} table id differs")
+    # PAR-HIST
+    _need(len(m["par_hist"]) == N_PARHIST, "the manifest does not list six PAR-HIST records")
+    bound_ph = {(e["case"], e["arm"]): e for e in binding["parhist_entries"]}
+    for e in m["par_hist"]:
+        raw = blob(f"par-hist-{e['case']}-{e['arm']}.json")
+        cp = json.loads(raw)
+        b = bound_ph[(e["case"], e["arm"])]
+        _need(_sha(raw) == e["copy_sha256"], f"par-hist-{e['case']}-{e['arm']}: copy sha256 differs")
+        _need(e["verdict"] == cp.get("verdict") == "PASS", "a PAR-HIST verdict is not PASS (item (15))")
+        _need(cp.get("bound_run_id") == e["run_id"] == b["run_id"]
+              and e["host_record_sha256"] == b["host_record_sha256"] == cp.get("host_record_sha256")
+              and e["record_sha256"] == b["record_sha256"] == cp.get("published_record_sha256")
+              and cp.get("code_sha") == s_sha and "source" not in _walk_keys(cp),
+              f"par-hist-{e['case']}-{e['arm']}: the copy differs from the binding")  # fmt: skip
+    # B1-R attempt-2 records, TOPAS, labels
+    names = _b1r_names(head_rev)
+    _need(sorted(m["b1r_attempt2_records"]) == names and bool(names), "b1 attempt-2 file set differs")
+    for n, sha in m["b1r_attempt2_records"].items():
+        _need(_sha(_show(head_rev, f"{B1_REL}/{n}")) == sha, f"b1 record {n} differs")
+    tp = m["topas"]
+    _need(tp.get("no_topas_bundles") is True and tp.get("no_topas_records") is True,
+          "the TOPAS assertion flags are not set")  # fmt: skip
+    _need({k: v for k, v in tp.items() if not k.startswith("no_topas")} == ledger["topas"],
+          "the TOPAS block differs from the ledger's")  # fmt: skip
+    _topas_problem(head_rev)
+    _need(m["labels"] == LABELS and m["k1_status"] == K1_STATUS
+          and m["domain_disclosure"] == DOMAIN_DISCLOSURE and m["item10_reading"] == ITEM10_READING
+          and m["allowed_diff_rule"] == ALLOWED_DIFF_RULE, "labels / disclosures differ")  # fmt: skip
+    if not verify_runs:
+        return
+    gen = generated if generated is not None else D.generated_dir()
+    hrs = host_records if host_records is not None else D.host_records_dir()
+    sub = GENERATED_SUBDIR["evidence"]
+
+    def pkey(subdir: str, name: str) -> str:
+        return f"validation/generated/v3009/{subdir}/{name}"
+
+    for nm, ent in m["units"].items():
+        files, hsha = D.verify_host_run(ent["run_id"], gen, hrs, s_sha,
+                                        expected_argv_c3({"cmd": "run", "unit": nm}))  # fmt: skip
+        _need(hsha == ent["host_record_sha256"], f"{nm}: host-record sha256 differs")
+        for p in ent["published"]:
+            _need(files.get(pkey(sub, p["json"])) == p["json_sha256"]
+                  and files.get(pkey(sub, p["pkl"])) == p["pkl_sha256"],
+                  f"{nm}: a published artifact differs from the signed run's manifest")  # fmt: skip
+    for e in m["par_hist"]:
+        argv = expected_argv_c3({"cmd": "run", "par_hist": True, "case": e["case"], "arm": e["arm"]})
+        files, hsha = D.verify_host_run(e["run_id"], gen, hrs, s_sha, argv)
+        _need(hsha == e["host_record_sha256"]
+              and files.get(pkey(sub, f"par-hist-{e['case']}-{e['arm']}.json")) == e["record_sha256"],
+              f"PAR-HIST {e['case']}-{e['arm']}: signed run differs")  # fmt: skip
+    _files, hsha = D.verify_host_run(m["rehearsal_run_id"], gen, hrs, r_sha,
+                                     expected_argv_c3({"cmd": "rehearse"}))  # fmt: skip
+    _need(hsha == m["rehearsal_host_record_sha256"], "the rehearsal host-record sha256 differs")
+
+
+def seal_problem(manifest: Mapping[str, Any], head: str, *, generated: Path | None = None,
+                 host_records: Path | None = None, verify_runs: bool = True) -> str | None:  # fmt: skip
+    """Pure verifier of a seal manifest at ``head`` (U, or T before the manifest commit): ``None`` or
+    the first reason.  Recomputes every digest against the ``head`` blobs, re-runs
+    ``D.verify_host_run`` for the 28 + 6 + 1 runs (roots default to the repository's), applies the
+    S -> T and T -> U diff rules and compares the a13 hash, the hold marker and the TOPAS absence."""
+    try:
+        _seal_check(manifest, head, generated, host_records, verify_runs)
+    except _Problem as exc:
+        return str(exc)
+    except SystemExit as exc:  # a driver refusal carries its message
+        return str(exc.code) if isinstance(exc.code, str) else f"refused (exit {exc.code})"
+    except (KeyError, TypeError, ValueError, IndexError, AttributeError) as exc:
+        return f"malformed manifest or record: {type(exc).__name__}: {exc}"
+    return None
+
+
+def cmd_seal(generated: Path | None = None, host_records: Path | None = None) -> int:
+    """Sandbox, HEAD = T: write ONCE ``c3/seal-manifest.json`` after the allowed-diff rule S -> T,
+    the hold marker, the a13 hash and the digests have been checked (``seal_problem``)."""
+    require_clean_tree("sandbox")
+    out = ROOT / C3_REL / SEAL_MANIFEST_NAME
+    _refuse_existing(out)
+    try:
+        t_sha = _rev("HEAD")
+        _topas_problem(t_sha)
+        binding = json.loads(_show(t_sha, f"{C3_REL}/{BINDING_NAME}"))
+        s_sha = str(binding["code_sha"])
+        _need(bool(_HEX40.fullmatch(s_sha)) and _is_ancestor(s_sha, t_sha) and s_sha != t_sha,
+              "S (the binding's code sha) is not a proper ancestor of HEAD")  # fmt: skip
+        _diff_rule_problem(s_sha, t_sha)
+        manifest = build_manifest(t_sha, s_sha)
+    except _Problem as exc:
+        raise refuse(str(exc)) from exc
+    why = seal_problem(manifest, t_sha, generated=generated, host_records=host_records)
+    if why is not None:
+        raise refuse(why)
+    _write_once(out, _dump(manifest))
+    print(f"seal: wrote {SEAL_MANIFEST_NAME} (S {s_sha[:12]}, T {t_sha[:12]}); commit it as U")
+    return 0
+
+
+def cmd_seal_verify(generated: Path | None = None, host_records: Path | None = None) -> int:
+    """``seal --verify`` at HEAD = U: print OK, or the reason (exit 2)."""
+    try:
+        head = _rev("HEAD")
+        manifest = json.loads(_show(head, f"{C3_REL}/{SEAL_MANIFEST_NAME}"))
+    except _Problem as exc:
+        raise refuse(str(exc)) from exc
+    why = seal_problem(manifest, head, generated=generated, host_records=host_records)
+    if why is not None:
+        raise refuse(why)
+    print("OK")
+    return 0
+
+
 # --- CLI ---------------------------------------------------------------------------------------
 def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("cmd", choices=("seeds", "predicates"))
+    ap.add_argument("cmd", choices=("seeds", "predicates", "rehearse", "run", "seal"))
     ap.add_argument("--out", type=Path, default=ROOT / C3_REL)
+    ap.add_argument("--unit")
+    ap.add_argument("--par-hist", action="store_true")
+    ap.add_argument("--case")
+    ap.add_argument("--arm")
+    ap.add_argument("--bind", action="store_true")
+    ap.add_argument("--verify", action="store_true")
+    ap.add_argument("--generated", type=Path)
+    ap.add_argument("--host-records", type=Path)
     a = ap.parse_args(argv)
+    if a.cmd == "rehearse" and a.bind:  # sandbox: bind the published rehearsal (not a host job)
+        if a.out.resolve() != canonical_c3_dir() or a.unit or a.par_hist or a.case or a.arm:
+            raise refuse("rehearse --bind takes only --generated and --host-records")
+        return cmd_rehearse_bind(a.generated, a.host_records)
+    if a.cmd == "seal":  # sandbox: `seal --bind`, `seal`, `seal --verify` (HEAD = S, T, U)
+        if (a.out.resolve() != canonical_c3_dir() or a.unit or a.par_hist or a.case or a.arm
+                or (a.bind and a.verify)):  # fmt: skip
+            raise refuse("seal takes only --bind | --verify, --generated and --host-records")
+        if a.bind:
+            return cmd_seal_bind(a.generated, a.host_records)
+        if a.verify:
+            return cmd_seal_verify(a.generated, a.host_records)
+        return cmd_seal(a.generated, a.host_records)
+    if a.bind or a.verify or a.generated or a.host_records:
+        raise refuse("--bind, --verify, --generated and --host-records belong to `rehearse --bind` "
+                     "and `seal` only")  # fmt: skip
+    if a.cmd in HOST_CMDS:  # host jobs: no output / table option (S7a fix 5)
+        if a.out != ROOT / C3_REL:
+            raise refuse("host subcommands accept no --out")
+        if a.cmd == "rehearse":
+            if a.unit or a.par_hist or a.case or a.arm:
+                raise refuse("rehearse takes no options")
+            return cmd_rehearse()
+        if a.par_hist:
+            if a.unit or not (a.case and a.arm):
+                raise refuse("run --par-hist needs --case and --arm and no --unit")
+            return cmd_run_parhist(a.case, a.arm)
+        if not a.unit or a.case or a.arm:
+            raise refuse("run needs --unit U, or --par-hist --case C --arm A")
+        return cmd_run_unit(a.unit)
     if a.out.resolve() != canonical_c3_dir():
         raise refuse(f"--out must be the canonical {C3_REL} (a test-only option otherwise)")
+    if a.unit or a.case or a.arm or (a.par_hist and a.cmd != "seeds"):
+        raise refuse(f"{a.cmd} does not take that option")
+    if a.cmd == "seeds" and a.par_hist:
+        return cmd_seeds_parhist(a.out)
     fn: Callable[[Path], int] = cmd_seeds if a.cmd == "seeds" else cmd_predicates
     return fn(a.out)
 

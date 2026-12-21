@@ -178,7 +178,10 @@ def test_ledger_deterministic_and_committed(
     # --b1r`, records commit 65dfeaa9); the attempt-1 block is the deterministic regeneration
     com = plan(committed.read_bytes())
     assert [e for e in com if e["attempt"] == 1] == plan(first)
-    assert all(e["attempt"] >= 2 for e in com[len(plan(first)) :])
+    # REVIEW-acae04a4 (minor): the attempt-2 block is the deterministic B1-R plan (`ledger
+    # --attempt 2 --b1r` on top of attempt 1, admitted by the committed cause record), exactly
+    b1r = B.ledger_doc(json.loads(first), 2, ROOT / "validation/results/nuclear/v3-009/b1", True)
+    assert com == plan(json.dumps(b1r).encode())
 
 
 def _add_hist(gen: Path, case: str, k: int, run: str = "RUN-1") -> Path:
