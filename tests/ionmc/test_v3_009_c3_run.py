@@ -982,6 +982,7 @@ def test_witness_writes_one_artifact_and_respects_the_host_gate(
     )
     assert doc["ledger_sha256"] == C.C3_LEDGER_SHA256 and doc["a13_hash"] == C.A13_HASH_EXPECTED
     assert set(doc) == {"schema", "code_sha", "utc", "ledger_sha256", "a13_hash", "note"}
+    assert not (root / "validation" / "generated" / C.CLOSURE_NAME).exists()  # V7: no closure at S
     # T11: the job-level "already exists" guard is deleted (inert under the real runner, which
     # mounts a fresh, empty validation/generated into every job); the seal side enforces
     # uniqueness (W26 tests)
@@ -1000,9 +1001,17 @@ def test_witness_at_t_is_allowed_once_and_refused_after_seal_witness(
     gen = root / "validation" / "generated"
     assert C.cmd_witness() == 0  # W_S (S-like: no binding committed)
     out = gen / "v3009" / C.WITNESS_SUBDIR / C.WITNESS_NAME
+    assert not (gen / C.CLOSURE_NAME).exists()  # V7: W_S declares no closure
     out.unlink()  # a fresh generated tree per job
     (root / C.C3_REL / C.BINDING_NAME).write_text("{}")  # T-like: the binding is committed
     assert C.cmd_witness() == 0  # W_T
+    closure_raw = (gen / C.CLOSURE_NAME).read_text()  # V7: W_T declares the closure
+    want = {"schema": "ionmc-host-closure-1", "task_id": "V3-009", "shas": [],
+            "argv_prefixes": [[D.HOST_PYTHON, C.SELF_REL]], "reason": C.CLOSURE_REASON}  # fmt: skip
+    assert closure_raw == json.dumps(want, indent=2, sort_keys=True) + "\n"
+    assert len(C.CLOSURE_REASON) <= 500 and "addendum 3" in C.CLOSURE_REASON
+    assert C.CLOSURE_PREFIX == C.expected_argv_c3({"cmd": "witness"})[:2]
+    assert C.INFRA010_MERGE_SHA == "dd00c1491b01f0857042d349a687bfdeb1081b5c"
     out.unlink()
     manifest = root / C.C3_REL / C.SEAL_MANIFEST_NAME
     manifest.write_text(
