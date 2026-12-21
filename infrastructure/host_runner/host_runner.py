@@ -44,6 +44,16 @@ SANDBOX_INVENTORY_DIR = "/tmp/host"
 SANDBOX_INVENTORY_PATH = f"{SANDBOX_INVENTORY_DIR}/{ARCHIVE_INVENTORY_NAME}"
 INVENTORY_ENV = "IONMC_HOST_ARCHIVE_INVENTORY"
 
+# V3-INFRA-010: a succeeded run may declare a campaign closure that makes the
+# runner itself refuse later matching launches (schema documented in
+# experiment/v3/SETUP.md; verifier helpers in infrastructure/validation/host_run_records.py).
+CLOSURE_SCHEMA = "ionmc-host-closure-1"
+CLOSURE_RELATIVE_PATH = "validation/generated/host-closure.json"
+CLOSURE_MAX_BYTES = 65536
+CLOSURE_REASON_MAX = 500
+CLOSURE_KEYS = {"schema", "task_id", "argv_prefixes", "shas", "reason"}
+CLOSURE_SHA = re.compile(r"[0-9a-f]{40}")
+
 SAFE_ENV = {
     "HOME": "/tmp/home",
     "XDG_CACHE_HOME": "/cache",
@@ -209,6 +219,212 @@ def archive_inventory(
         "incomplete_run_ids": incomplete,
         "records": [[r, entries[r]] for r in sorted(entries)],
         "digest": archive_digest(entries),
+    }
+
+
+def read_closure_declaration(
+    outputs: Path, task_id: str, argv: list[str], *, release: bool = False
+) -> tuple[dict | None, str | None]:
+    """Read and validate the run's closure declaration from protected storage.
+
+    Only ``<outputs>/validation/generated/host-closure.json`` under the run
+    directory is read (never the agent-writable worktree copy that
+    publish_outputs makes at ``validation/generated/<RUN-id>/host-closure.json``),
+    opened with O_NOFOLLOW and required to be a regular file with st_nlink == 1
+    and at most CLOSURE_MAX_BYTES. Error strings never echo file contents.
+
+    Returns (closure, None) with the embedded block {schema, task_id,
+    argv_prefixes, shas, reason, file_sha256} (``declared_by`` is added by the
+    caller), (None, None) if the job wrote no file, or (None, error). Every
+    prefix must have length >= 2 and be a prefix of the declaring run's own
+    ``argv``. On the release path (``release``) a declaration is refused.
+
+    Permanence: ``shas: []`` closes every present and future SHA of the task.
+    Closures are irrevocable; no host run may write a declaration except the
+    intended terminal run; never smoke-test a declaring path on the host.
+
+    Window: enforcement takes effect when the declaring record is written;
+    launches between the declaring run's pre-launch inventory and that moment
+    are neither inventoried by it nor refused. A consumer needing completeness
+    up to the closure must use a post-closure refused launch (a probe), whose
+    signed pre-launch inventory lists every run created before it.
+    """
+    path = outputs / CLOSURE_RELATIVE_PATH
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        return None, None
+    if release:
+        return None, "closure declarations are not accepted for release validation"
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return None, "closure declaration cannot be opened (symlink or unreadable)"
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            return None, "closure declaration is not a regular file"
+        if info.st_nlink != 1:
+            return None, "closure declaration has additional hard links"
+        if info.st_size > CLOSURE_MAX_BYTES:
+            return None, f"closure declaration exceeds {CLOSURE_MAX_BYTES} bytes"
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            data = stream.read(CLOSURE_MAX_BYTES + 1)
+    finally:
+        os.close(fd)
+    if len(data) > CLOSURE_MAX_BYTES:
+        return None, f"closure declaration exceeds {CLOSURE_MAX_BYTES} bytes"
+    try:
+        value = json.loads(data)
+    except ValueError:
+        return None, "closure declaration is not valid JSON"
+    if not isinstance(value, dict):
+        return None, "closure declaration is not a JSON object"
+    if set(value) != CLOSURE_KEYS:
+        return None, "closure declaration has the wrong set of keys"
+    if value["schema"] != CLOSURE_SCHEMA:
+        return None, "closure schema is not " + CLOSURE_SCHEMA
+    if value["task_id"] != normalize_task_id(task_id):
+        return None, "closure task_id does not equal the run's task id"
+    prefixes = value["argv_prefixes"]
+    if not isinstance(prefixes, list) or not prefixes:
+        return None, "closure argv_prefixes must be a non-empty list"
+    for prefix in prefixes:
+        if (not isinstance(prefix, list) or not all(isinstance(a, str) for a in prefix)
+                or len(prefix) < 2):
+            return None, (
+                "every closure argv prefix must be a list of at least 2 strings"
+            )
+        if argv[: len(prefix)] != prefix:
+            return None, (
+                "every closure argv prefix must be a prefix of the declaring run's argv"
+            )
+    shas = value["shas"]
+    if not isinstance(shas, list) or not all(
+        isinstance(x, str) and CLOSURE_SHA.fullmatch(x) for x in shas
+    ):
+        return None, "closure shas must be a list of 40-hex lowercase strings"
+    reason = value["reason"]
+    if not isinstance(reason, str) or len(reason) > CLOSURE_REASON_MAX:
+        return None, f"closure reason must be a string of at most {CLOSURE_REASON_MAX} characters"
+    return {
+        "schema": CLOSURE_SCHEMA,
+        "task_id": value["task_id"],
+        "argv_prefixes": prefixes,
+        "shas": shas,
+        "reason": reason,
+        "file_sha256": hashlib.sha256(data).hexdigest(),
+    }, None
+
+
+def load_archive_trust() -> dict | None:
+    """Trusted attestation keys, or None when the trusted-keys file is absent."""
+    from infrastructure.experiment_v3 import attest
+
+    default = Path(attest.__file__).resolve().parents[1] / "keys" / "trusted_attestation_keys.json"
+    return attest.load_trusted() if default.is_file() else None
+
+
+def find_closure(
+    task_id: str, argv: list[str], sha: str, *, run_root: Path | None = None
+) -> dict | None:
+    """The first archived closure forbidding this launch, as a refusal block.
+
+    Reads every ``record.json`` of the task archive (same listing as
+    archive_inventory). Only records carrying a non-null ``closure`` are
+    attestation-checked (attest.verify_record with the REPO trust file); an
+    unsigned, altered or untrusted closure-bearing record, or an unavailable
+    trust file, refuses the launch (RuntimeError, fail closed). Legacy records
+    without a closure are not attestation-checked and never block. A record
+    whose task_id differs from its directory, an unreadable or malformed
+    record also refuses. Only closures of records with ``succeeded`` True count.
+    """
+    from infrastructure.experiment_v3 import attest
+    from infrastructure.validation import host_run_records as hrr
+
+    root = RUN_ROOT if run_root is None else run_root
+    task = normalize_task_id(task_id)
+    task_dir = root / task
+    try:
+        names = sorted(os.listdir(task_dir))
+    except FileNotFoundError:
+        return None
+    trust: dict | None | bool = False
+    for name in names:
+        if not RUN_PATTERN.fullmatch(name):
+            continue
+        run_path = task_dir / name
+        if not stat.S_ISDIR(os.lstat(run_path).st_mode):
+            continue
+        record_path = run_path / "record.json"
+        try:
+            mode = os.lstat(record_path).st_mode
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISREG(mode):
+            raise OSError(f"archived record is not a regular file: {record_path}")
+        try:
+            record = json.loads(record_path.read_bytes())
+        except ValueError as exc:
+            raise ValueError(f"archived record is not valid JSON: {record_path}") from exc
+        if not isinstance(record, dict) or record.get("run_id") != name:
+            raise ValueError(f"archived record run_id does not match: {record_path}")
+        if "task_id" in record and record["task_id"] != task:
+            raise ValueError(f"archived record task_id does not match: {record_path}")
+        if record.get("closure") is None:
+            continue
+        if trust is False:
+            trust = load_archive_trust()
+        try:
+            if trust is None:
+                raise attest.AttestationError("trusted-keys file unavailable")
+            attest.verify_record(record, trust, "host-runner")
+        except attest.AttestationError as exc:
+            raise RuntimeError(
+                f"archived closure record {name} is not verified: {exc}"
+            ) from exc
+        closure = hrr.closure_block(record)
+        if closure is None:
+            continue
+        if hrr.closure_matches(closure, task, argv, sha):
+            matched = next(p for p in closure["argv_prefixes"] if argv[: len(p)] == p)
+            return {
+                "declared_by": name,
+                "closure_file_sha256": closure.get("file_sha256"),
+                "matched_prefix": matched,
+                "reason": closure.get("reason"),
+            }
+    return None
+
+
+def runner_provenance(runner_sha256: str) -> dict:
+    """Runner code identity recorded on every record (normal and refusal)."""
+    return {
+        "runner_checkout_sha": git_text(REPO, "rev-parse", "HEAD"),
+        "runner_checkout_dirty": bool(
+            git_text(REPO, "status", "--porcelain", "--", "infrastructure")
+        ),
+        "runner_sha256": runner_sha256,
+    }
+
+
+def write_archive_inventory(task_id: str, run_id: str, run_dir: Path) -> dict:
+    """Write the signed inventory file of the run and return the record block."""
+    from infrastructure.experiment_v3.attest import sign_with_service_key
+
+    inventory = archive_inventory(task_id, run_id)
+    inventory_path = run_dir / ARCHIVE_INVENTORY_NAME
+    write_json(inventory_path, sign_with_service_key(inventory, "host-runner"))
+    return {
+        "schema": inventory["schema"],
+        "total_runs": inventory["total_runs"],
+        "complete_runs": inventory["complete_runs"],
+        "incomplete_run_ids": inventory["incomplete_run_ids"],
+        "digest": inventory["digest"],
+        # Authoritative membership (F2): identical to the signed file's pairs.
+        "records": inventory["records"],
+        "file_sha256": file_sha256(inventory_path),
+        "path": str(inventory_path),
     }
 
 
@@ -460,6 +676,45 @@ def run_validation(
         worktree = {"path": release_root, "branch": condition["integration_branch"],
                     "sha": git_text(release_root, "rev-parse", "HEAD")}
 
+    runner_sha256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    sys.path.insert(0, str(REPO))
+    from infrastructure.experiment_v3.attest import sign_with_service_key
+
+    # V3-INFRA-010: runner_checkout_sha identifies the runner code that enforces
+    # closures; a closure declared by an earlier succeeded run refuses this launch
+    # (a signed refusal record is archived; nothing is executed).
+    refusal = find_closure(task_id, argv, worktree["sha"])
+    if refusal is not None:
+        run_id, run_dir = create_run_dir(task_id)
+        request = {
+            "schema_version": 1,
+            "run_id": run_id,
+            "task_id": normalize_task_id(task_id),
+            "worktree": str(worktree["path"]),
+            "branch": worktree["branch"],
+            "sha": worktree["sha"],
+            "argv": argv,
+            "timeout_seconds": timeout_seconds,
+            "requested_at": utc_now(),
+        }
+        write_json(run_dir / "request.json", request)
+        # No snapshot or input manifest exists for a refusal.
+        record = {
+            **request,
+            "refused_by_closure": refusal,
+            "succeeded": False,
+            "exit_code": None,
+            "timed_out": False,
+            "launched": False,
+            **runner_provenance(runner_sha256),
+            "output_manifest_sha256": None,
+            "run_directory": str(run_dir),
+            "archive_inventory": write_archive_inventory(task_id, run_id, run_dir),
+        }
+        signed: dict = sign_with_service_key(record, "host-runner")
+        write_json(run_dir / "result.json", signed)
+        write_json(run_dir / "record.json", signed)
+        return signed
 
     from infrastructure.experiment_v3.storage_guard import StorageGuard
     guard = StorageGuard(RUN_ROOT.parent)
@@ -470,26 +725,12 @@ def run_validation(
         pass
     guard.require()
     run_id, run_dir = create_run_dir(task_id)
+    provenance = runner_provenance(runner_sha256)
 
     # V3-INFRA-009: signed inventory of the task's other archived runs, taken
     # before launch (fail closed on any OSError) and covered by the record.
-    sys.path.insert(0, str(REPO))
-    from infrastructure.experiment_v3.attest import sign_with_service_key
-
-    inventory = archive_inventory(task_id, run_id)
+    archive_block = write_archive_inventory(task_id, run_id, run_dir)
     inventory_path = run_dir / ARCHIVE_INVENTORY_NAME
-    write_json(inventory_path, sign_with_service_key(inventory, "host-runner"))
-    archive_block = {
-        "schema": inventory["schema"],
-        "total_runs": inventory["total_runs"],
-        "complete_runs": inventory["complete_runs"],
-        "incomplete_run_ids": inventory["incomplete_run_ids"],
-        "digest": inventory["digest"],
-        # Authoritative membership (F2): identical to the signed file's pairs.
-        "records": inventory["records"],
-        "file_sha256": file_sha256(inventory_path),
-        "path": str(inventory_path),
-    }
 
     request = {
         "schema_version": 1,
@@ -570,6 +811,19 @@ def run_validation(
         output_paths = []
         publication_error = str(exc)
 
+    succeeded = (not timed_out and exit_code == 0 and unchanged and publication_error is None)
+    closure = None
+    closure_error = None
+    if succeeded:
+        # A failed run's declaration is ignored; an invalid one fails the run closed.
+        closure, closure_error = read_closure_declaration(
+            run_dir / "outputs", task_id, argv, release=release_root is not None
+        )
+        if closure is not None:
+            closure["declared_by"] = run_id
+        if closure_error is not None:
+            succeeded = False
+
     result = {
         "schema_version": 1,
         "run_id": run_id,
@@ -601,7 +855,11 @@ def run_validation(
         "run_directory": str(run_dir),
         "output_paths": output_paths,
         "output_publication_error": publication_error,
-        "succeeded": (not timed_out and exit_code == 0 and unchanged and publication_error is None),
+        "succeeded": succeeded,
+        "launched": True,
+        **provenance,
+        "closure": closure,
+        "closure_error": closure_error,
     }
 
     result["stdout_sha256"] = hashlib.sha256(stdout.encode("utf-8")).hexdigest()

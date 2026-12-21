@@ -536,3 +536,59 @@ unknown length or refuse.
 
 `host_runner.py` is part of the V3-013 frozen manifest; V3-013 re-seals after this
 change merges, as after V3-INFRA-008.
+
+## Server-side campaign closure (V3-INFRA-010)
+
+A launch-time inventory cannot show attempts launched after the last inventoried run,
+so one-shot and failure-preservation obligations of a campaign are enforced by the
+host runner itself, the only component that sees every launch.
+
+**Declaration.** A job may write `validation/generated/host-closure.json` in the
+sandbox (schema `ionmc-host-closure-1`: `task_id`, `argv_prefixes` a non-empty list of
+string lists, `shas` a list of 40-hex lowercase shas or `[]` for every sha, `reason` at
+most 500 characters; no other keys). Every prefix must have at least 2 elements and be
+a prefix of the declaring run's own argv. The runner reads only the protected copy
+`<run dir>/outputs/validation/generated/host-closure.json` (`O_NOFOLLOW`, regular file,
+`st_nlink == 1`, at most 64 KiB), never the worktree copy that `publish_outputs` makes
+at `validation/generated/<RUN-id>/host-closure.json`; `closure_error` never echoes file
+contents. If the run succeeds the signed record gains `closure` {`schema`, `task_id`,
+`argv_prefixes`, `shas`, `reason`, `declared_by` (the run id), `file_sha256`}; an invalid
+file fails the run closed (`succeeded` false, `closure_error`); a failed run's file is
+ignored; a run without the file has `closure: null`. On the release path
+(`release_root`) a declaration is refused (`closure_error` "closure declarations are not
+accepted for release validation", `succeeded` false); enforcement still runs there. The
+release MCP imports `run_validation` in process, so it needs a restart to pick up this
+change; the host-runner MCP spawns `host_runner.py` per call and needs none.
+
+**Enforcement.** Before creating a run directory, `run_validation` reads every
+`record.json` of the task archive. Records carrying a non-null `closure` are verified
+with `attest.verify_record` (REPO trust file); an unsigned, altered or untrusted one, or
+an unavailable trust file, refuses the launch with `archived closure record <RUN-id> is
+not verified: <reason>`. Legacy records without a closure are not attestation-checked
+and never block. A record whose `task_id` differs from its directory refuses. A launch
+is closed when a succeeded record's closure matches the task, some prefix equals
+`argv[:len(prefix)]`, and `shas` is empty or contains the worktree sha. A closed launch
+executes nothing: it writes a signed refusal record (`launched: false`, `succeeded:
+false`, `exit_code: null`, `timed_out: false`, `timeout_seconds`,
+`output_manifest_sha256: null`, `refused_by_closure` {`declared_by`,
+`closure_file_sha256`, `matched_prefix`, `reason`}, the usual `archive_inventory`,
+`request.json` and `result.json`), so it appears in later inventories; `main()` prints
+it and exits 1. A refusal has no input manifest, so `materialize_host_input_manifest`
+has nothing to copy for it. Every record also carries `launched`, `runner_checkout_sha`
+(HEAD of the runner's integration checkout), `runner_checkout_dirty` (uncommitted
+changes under `infrastructure/`) and `runner_sha256` (of `host_runner.py` at start).
+
+**Window.** Enforcement takes effect when the declaring record is written. Launches
+between the declaring run's pre-launch inventory and that moment are neither
+inventoried by it nor refused. A consumer that needs completeness up to the closure must
+use a post-closure refused launch (a probe), whose signed pre-launch inventory lists
+every run created before it.
+
+**Permanence.** `shas: []` closes every present and future SHA of the task. Closures
+are irrevocable; no host run may write a declaration except the intended terminal run;
+never smoke-test a declaring path on the host.
+
+Verifier helpers in `infrastructure/validation/host_run_records.py`: `closure_block`,
+`check_closure` (task, prefixes, shas, `declared_by == run_id`), `closure_matches` and
+`is_refusal` (`launched` false and a well-formed `refused_by_closure`). `host_runner.py`
+is in the V3-013 frozen manifest; V3-013 re-seals after this change merges.

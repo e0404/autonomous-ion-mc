@@ -223,3 +223,106 @@ def check_archive_inventory(
         )
         return False, f"records differ from the embedded membership: {differing}"
     return True, "ok"
+
+
+# --- V3-INFRA-010: server-side campaign closure ---------------------------------
+
+CLOSURE_SCHEMA = "ionmc-host-closure-1"
+SHA1_HEX_PATTERN = re.compile(r"[0-9a-f]{40}")
+
+
+def closure_block(record: dict) -> dict | None:
+    """The ``closure`` block of a *succeeded* run record, else None.
+
+    A failed run's declaration never takes effect, so a ``closure`` on a record
+    whose ``succeeded`` is not True is ignored. Raises nothing; a malformed
+    block is returned as found and refused by check_closure/closure_matches.
+    """
+    if record.get("succeeded") is not True:
+        return None
+    block = record.get("closure")
+    return block if isinstance(block, dict) else None
+
+
+def is_refusal(record: dict) -> bool:
+    """True for a record written when a closure refused the launch.
+
+    Requires ``launched`` False, ``succeeded`` False and a well-formed
+    ``refused_by_closure`` block (declared_by run id, closure_file_sha256,
+    non-empty matched_prefix of strings, reason string).
+    """
+    block = record.get("refused_by_closure")
+    if record.get("launched") is not False or record.get("succeeded") is not False:
+        return False
+    if not isinstance(block, dict):
+        return False
+    prefix = block.get("matched_prefix")
+    return (
+        isinstance(block.get("declared_by"), str)
+        and bool(ARCHIVED_RUN_PATTERN.fullmatch(block["declared_by"]))
+        and isinstance(block.get("closure_file_sha256"), str)
+        and bool(SHA256_PATTERN.fullmatch(block["closure_file_sha256"]))
+        and isinstance(prefix, list)
+        and bool(prefix)
+        and all(isinstance(a, str) for a in prefix)
+        and isinstance(block.get("reason"), str)
+    )
+
+
+def closure_matches(closure: dict, task_id: str, argv: list[str], sha: str) -> bool:
+    """Whether ``closure`` forbids launching ``argv`` for ``task_id`` at ``sha``.
+
+    Matches iff the closure's task id equals ``task_id`` (normalized), some
+    argv prefix equals ``argv[:len(prefix)]`` and the sha list is empty (every
+    sha) or contains ``sha``. A malformed closure matches nothing.
+    """
+    prefixes = closure.get("argv_prefixes")
+    shas = closure.get("shas")
+    if not isinstance(prefixes, list) or not isinstance(shas, list):
+        return False
+    if closure.get("task_id") != task_id.strip().upper():
+        return False
+    if shas and sha not in shas:
+        return False
+    return any(
+        isinstance(p, list) and p and list(argv[: len(p)]) == p for p in prefixes
+    )
+
+
+def check_closure(
+    record: dict,
+    *,
+    task_id: str,
+    argv_prefixes: list[list[str]],
+    shas: list[str],
+) -> tuple[bool, str]:
+    """Check that a signed run record carries exactly the expected closure.
+
+    The record must be succeeded, for ``task_id``, and its ``closure`` block
+    must have schema ionmc-host-closure-1 and exactly these ``argv_prefixes``
+    and ``shas`` (and its own ``task_id``, and ``declared_by`` equal to the
+    record's run_id; order-insensitive for ``shas``; [] means every sha). The
+    attestation must be verified separately (verify_run_record).
+    """
+    if record.get("succeeded") is not True:
+        return False, "record did not succeed; a closure takes effect only on success"
+    if record.get("task_id") != task_id.strip().upper():
+        return False, f"record task_id is {record.get('task_id')!r}"
+    block = closure_block(record)
+    if block is None:
+        return False, "record has no closure block"
+    if block.get("schema") != CLOSURE_SCHEMA:
+        return False, f"closure schema is {block.get('schema')!r}"
+    if block.get("task_id") != task_id.strip().upper():
+        return False, f"closure task_id is {block.get('task_id')!r}"
+    if block.get("argv_prefixes") != argv_prefixes:
+        return False, (
+            f"closure argv_prefixes are {block.get('argv_prefixes')!r}, "
+            f"expected {argv_prefixes!r}"
+        )
+    got = block.get("shas")
+    if not isinstance(got, list) or sorted(got) != sorted(shas):
+        return False, f"closure shas are {got!r}, expected {shas!r}"
+    if block.get("declared_by") != record.get("run_id"):
+        return False, "closure declared_by does not equal the record's run_id"
+    return True, "ok"
