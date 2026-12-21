@@ -8,6 +8,7 @@ Not a clinical claim.
 from __future__ import annotations
 
 import copy
+import hashlib
 import importlib.util
 import json
 import sys
@@ -147,8 +148,8 @@ def world() -> Any:
         rec, part = D.run_shard(p)
         rec.update(
             mode="rehearsal", src_ionmc_tree=C.C3_SRC_TREE, ledger_sha256=C.C3_LEDGER_SHA256,
-            a13_rule_text_sha256=C.A13_HASH_EXPECTED, plan_sha256="p" * 64,
-            predicates_sha256="q" * 64, hold_marker_sha256="m" * 64, ledger_model="M_B",
+            a13_rule_text_sha256=C.A13_HASH_EXPECTED, plan_sha256="d" * 64,
+            predicates_sha256="q" * 64, hold_marker_sha256="b" * 64, ledger_model="M_B",
             ledger_control="none", pkl=f"{p['shard']}.pkl", pkl_sha256="0" * 64,
         )  # fmt: skip
         parts.append((rec, part))
@@ -317,6 +318,29 @@ def bind_root(tmp: Path, mp: pytest.MonkeyPatch) -> Path:
     return root
 
 
+REH_DURATION = 1234.5
+
+
+def host_record_of(rid: str, files: dict[str, str], argv: list[str], sha: str,
+                   duration: float = REH_DURATION) -> dict[str, Any]:  # fmt: skip
+    """A synthetic signed-record body (the attestation is stubbed by ``fake_verify``)."""
+    return {"task_id": "V3-009", "run_id": rid, "sha": sha, "sha_after": sha, "argv": argv,
+            "succeeded": True, "exit_code": 0, "timed_out": False, "dirty_before": False,
+            "dirty_after": False, "committed_state_unchanged": True, "duration_seconds": duration,
+            "output_manifest_sha256": C._manifest_digest(files)}  # fmt: skip
+
+
+def fake_verify(record: dict[str, Any], task: str, sha: str, rid: str, trust: Any,
+                expected_output_manifest_sha256: str | None = None) -> tuple[str, str]:  # fmt: skip
+    """The identity half of ``hrr.verify_run_record`` (the attestation needs the signer's key)."""
+    want = {"task_id": task, "sha": sha, "run_id": rid,
+            "output_manifest_sha256": expected_output_manifest_sha256}  # fmt: skip
+    for k, v in want.items():
+        if record.get(k) != v:
+            return "invalid", f"signed identity mismatch: {k}"
+    return "verified", "ok"
+
+
 def make_tree(tmp: Path, rid_of: Any = lambda unit, sh: "RUN-1") -> tuple[Path, Path]:
     gen, hr = tmp / "generated", tmp / "host-records"
     hr.mkdir()
@@ -327,13 +351,19 @@ def make_tree(tmp: Path, rid_of: Any = lambda unit, sh: "RUN-1") -> tuple[Path, 
             rec = {
                 "plan": p, "n": p["n"], "wall_s": 1.0, "code_sha": R_SHA,
                 "src_ionmc_tree": C.C3_SRC_TREE, "ledger_sha256": C.C3_LEDGER_SHA256,
-                "a13_rule_text_sha256": C.A13_HASH_EXPECTED, "plan_sha256": "p" * 64,
-                "predicates_sha256": pred_sha, "hold_marker_sha256": "m" * 64,
+                "a13_rule_text_sha256": C.A13_HASH_EXPECTED, "plan_sha256": "d" * 64,
+                "predicates_sha256": pred_sha, "hold_marker_sha256": "b" * 64,
+                "hold_outcome": "default-B", "hold_response_sha256": None,
             }  # fmt: skip
             if u["model"] == "M_K" and u["control"] != "nuclear-off":
                 rec["ion_candidate"] = {"name": "a12-k", "table_id": C.CANDIDATE_TABLE_ID}
             d = gen / rid_of(u["unit"], sh) / "v3009" / C.GENERATED_SUBDIR["rehearsal"]
             D.write_partial(rec, {"edep": [sh]}, True, d)
+    sub = C.GENERATED_SUBDIR["rehearsal"]
+    files = {f"validation/generated/v3009/{sub}/{f.name}": C.B.sha256_bytes(f.read_bytes())
+             for f in gen.glob(f"RUN-1/v3009/{sub}/*")}  # fmt: skip
+    hrec = host_record_of("RUN-1", files, D_ARGV, R_SHA)
+    (hr / "RUN-1.json").write_text(json.dumps(hrec, indent=1))
     return gen, hr
 
 
@@ -368,15 +398,29 @@ def bindw(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
         sub = C.GENERATED_SUBDIR["rehearsal"]
         files = {f"validation/generated/v3009/{sub}/{f.name}": C.B.sha256_bytes(f.read_bytes())
                  for f in g.glob(f"{rid}/v3009/{sub}/*")}  # fmt: skip
-        return files, "h" * 64
+        if not (h / f"{rid}.json").is_file():
+            raise SystemExit(f"refused: no host-run record for {rid}")
+        return files, C.B.sha256_bytes((h / f"{rid}.json").read_bytes())
 
     monkeypatch.setattr(D, "verify_host_run", verify)
+    monkeypatch.setattr(C, "_verify_run_record", fake_verify)
+    monkeypatch.setattr(D, "pinned_trust", lambda: {})
     monkeypatch.setattr(C, "c3_combine", stub_combine())
     out = root / C.C3_REL / C.REHEARSAL_NAME
     return {"root": root, "gen": gen, "hr": hr, "calls": calls, "out": out, "mp": monkeypatch}
 
 
 D_ARGV = [C.D.HOST_PYTHON, C.SELF_REL, "rehearse"]
+
+
+def head_of(bindw: Any) -> Any:
+    """A HEAD-blob reader over the fixture's root (the files stand for the committed blobs)."""
+
+    def blob(rel: str) -> bytes | None:
+        f = bindw["root"] / rel
+        return f.read_bytes() if f.is_file() else None
+
+    return blob
 
 
 def test_rehearse_bind_pass_writes_the_record_once(
@@ -387,10 +431,19 @@ def test_rehearse_bind_pass_writes_the_record_once(
     assert {c[0] for c in bindw["calls"]} == {"RUN-1"}
     rec = json.loads(bindw["out"].read_text())
     assert rec["verdict"] == "PASS" and rec["code_sha"] == R_SHA and rec["run_id"] == "RUN-1"
-    assert rec["src_ionmc_tree"] == C.C3_SRC_TREE and rec["host_record_sha256"] == "h" * 64
+    hbytes = (bindw["hr"] / "RUN-1.json").read_bytes()
+    assert rec["src_ionmc_tree"] == C.C3_SRC_TREE and rec["host_record_sha256"] == _sha(hbytes)
+    assert (bindw["out"].parent / C.REHEARSAL_HOST_RECORD_NAME).read_bytes() == hbytes
+    assert rec["duration_seconds"] == REH_DURATION and len(rec["published_manifest"]) == 112
+    assert rec["output_manifest_sha256"] == C._manifest_digest(rec["published_manifest"])
+    assert rec["hold_outcome"] == "default-B" and rec["hold_response_sha256"] is None
+    assert (
+        rec["units"]["c3-att-C"]["artifact_sha256"][1]["pkl"]
+        == rec["published_manifest"][C._pkey("c3-att-C-s1.pkl")]
+    )
     assert rec["ledger_sha256"] == C.C3_LEDGER_SHA256
     assert rec["a13_rule_text_sha256"] == C.A13_HASH_EXPECTED
-    assert rec["hold_marker_line_sha256"] == "m" * 64 and rec["plan_sha256"] == "p" * 64
+    assert rec["hold_marker_line_sha256"] == "b" * 64 and rec["plan_sha256"] == "d" * 64
     assert rec["predicates_sha256"] == C.B.sha256_bytes(b"{}")
     assert set(rec["units"]) == {u["unit"] for u in C.c3_units()}
     k = rec["units"]["c3-case23-K"]
@@ -425,9 +478,9 @@ def test_rehearse_bind_pass_writes_the_record_once(
     out = capsys.readouterr().out
     assert "c3-tdfulln-C" in out and "nuclear-off (no counters, exempt)" in out
     assert out.count("within bounds") == 25 and "verdict PASS" in out
-    # the host side accepts the written record (digest, tree, code diff)
+    # the host side accepts the written records (HEAD blobs: signed record, manifest, CONS-5, ...)
     ctx = {"src_ionmc_tree": C.C3_SRC_TREE}
-    doc, _ = C.require_rehearsal_pass(ctx)
+    doc, _ = C.require_rehearsal_pass(ctx, head_of(bindw))
     assert doc["units"]["c3-case23-K"]["eff_digest"] == "e" * 64
     # written once: a second invocation refuses and does not touch the record
     before = bindw["out"].read_bytes()
@@ -444,7 +497,7 @@ def test_rehearse_bind_violation_writes_a_stop_record_and_exits_3(bindw: Any) ->
     assert rec["units"]["c3-case24-K"]["violations"] == ["queue_overflow"]
     assert rec["units"]["c3-case24-K"]["within_bounds"] is False
     with pytest.raises(SystemExit) as exc:  # evidence is blocked: the host side refuses a STOP
-        C.require_rehearsal_pass({"src_ionmc_tree": C.C3_SRC_TREE})
+        C.require_rehearsal_pass({"src_ionmc_tree": C.C3_SRC_TREE}, head_of(bindw))
     assert exc.value.code == 2
 
 
@@ -527,6 +580,154 @@ def test_rehearse_bind_artifact_tamper_and_extra_refuse(bindw: Any) -> None:
     assert exc.value.code == 2 and not bindw["out"].exists()
 
 
+# --- rehearsal_validate_c3: the self-authenticating record (tamper regressions) ---------------
+def _valid_rehearsal(bindw: Any) -> tuple[dict[str, Any], bytes, dict[str, Any]]:
+    assert C.cmd_rehearse_bind(bindw["gen"], bindw["hr"]) == 0
+    rec = json.loads(bindw["out"].read_text())
+    hbytes = (bindw["hr"] / "RUN-1.json").read_bytes()
+    return rec, hbytes, json.loads(REAL_LEDGER.read_text())
+
+
+def _problem(rec: Any, hbytes: bytes, ledger: Any) -> str | None:
+    why: str | None = C.rehearsal_validate_c3(rec, hbytes, ledger, trust={})
+    return why
+
+
+def _retarget(rec: dict[str, Any], hrec: dict[str, Any]) -> bytes:
+    """Re-seal a tampered host record consistently into the rehearsal record (sha / digest)."""
+    hb = json.dumps(hrec, indent=1).encode()
+    rec["host_record_sha256"] = _sha(hb)
+    return hb
+
+
+def test_rehearsal_validate_accepts_the_valid_record_and_each_tamper_refuses(bindw: Any) -> None:
+    rec, hb, ledger = _valid_rehearsal(bindw)
+    assert _problem(rec, hb, ledger) is None
+    hrec = json.loads(hb)
+
+    def tampered(edit: Any) -> dict[str, Any]:
+        r = json.loads(json.dumps(rec))
+        edit(r)
+        return r  # type: ignore[no-any-return]
+
+    units = list(rec["units"])
+    swap = units[0], units[1]
+
+    def seed_swap(r: dict[str, Any]) -> None:
+        a, b = (r["units"][u]["seeds"] for u in swap)
+        r["units"][swap[0]]["seeds"], r["units"][swap[1]]["seeds"] = b, a
+
+    def violate(r: dict[str, Any]) -> None:
+        u = r["units"]["c3-case22-B"]
+        u["counters"]["queue_overflow"] = 3
+        u["violations"], u["within_bounds"] = ["queue_overflow"], False
+
+    def sha_change(r: dict[str, Any]) -> None:
+        key = C._pkey("c3-att-C-s0.json")
+        r["published_manifest"][key] = "0" * 64
+
+    def sha_change_consistent(
+        r: dict[str, Any],
+    ) -> None:  # digest recomputed: the signature differs
+        sha_change(r)
+        r["output_manifest_sha256"] = C._manifest_digest(r["published_manifest"])
+
+    def drop_file(r: dict[str, Any]) -> None:
+        del r["published_manifest"][C._pkey("c3-att-C-s0.pkl")]
+
+    def art_swap(r: dict[str, Any]) -> None:
+        r["units"]["c3-att-C"]["artifact_sha256"][0]["json"] = "0" * 64
+
+    edits = {
+        "flipped within_bounds": lambda r: r["units"]["c3-case22-B"].update(within_bounds=False),
+        "flipped violations": lambda r: r["units"]["c3-case22-B"].update(violations=["x"]),
+        "PASS with a violation": violate,
+        "extra unit": lambda r: r["units"].update(extra=dict(r["units"][units[0]])),
+        "missing unit": lambda r: r["units"].pop(units[-1]),
+        "seed swapped between units": seed_swap,
+        "manifest sha changed": sha_change,
+        "manifest sha changed, digest recomputed": sha_change_consistent,
+        "manifest file dropped": drop_file,
+        "artifact sha differs from manifest": art_swap,
+        "verdict STOP": lambda r: r.update(verdict="STOP"),
+        "stop units listed": lambda r: r.update(stop_units=["c3-case22-B"]),
+        "projection tampered": lambda r: r["projection"].update(total_s=1.0),
+        "rate tampered": lambda r: r["units"]["c3-case22-B"].update(hist_per_s=5.0),
+        "wrong n": lambda r: r["units"]["c3-case22-B"].update(n=1),
+        "wrong code sha": lambda r: r.update(code_sha="f" * 40),
+        "wrong tree": lambda r: r.update(src_ionmc_tree="0" * 40),
+        "wrong ledger sha": lambda r: r.update(ledger_sha256="0" * 64),
+        "wrong a13": lambda r: r.update(a13_rule_text_sha256="0" * 64),
+        "footer removed": lambda r: r.pop("footer"),
+        "source key": lambda r: r.update(source="x"),
+        "consumed seed swapped": lambda r: r["consumed_seeds"][0].update(
+            seed=r["consumed_seeds"][1]["seed"]
+        ),
+        "consumed run id": lambda r: r["consumed_seeds"][5].update(run_id="RUN-2"),
+        "nuclear_off flag": lambda r: r["units"]["c3-tdfulln-C"].update(nuclear_off=False),
+        "hold outcome": lambda r: r.update(hold_outcome="maybe"),
+        "hold sha for default-B": lambda r: r.update(hold_response_sha256="a" * 64),
+        "duration differs": lambda r: r.update(duration_seconds=1.0),
+        "host sha differs": lambda r: r.update(host_record_sha256="0" * 64),
+    }
+    for what, edit in edits.items():
+        assert _problem(tampered(edit), hb, ledger) is not None, what
+    # a host-record copy with a different output_manifest_sha256 (re-sealed into the record's sha)
+    r = tampered(lambda x: None)
+    hb2 = _retarget(r, {**hrec, "output_manifest_sha256": "0" * 64})
+    assert "output_manifest_sha256" in str(_problem(r, hb2, ledger))
+    # argv differs / failed run / dirty / wrong commit: each refuses, re-sealed consistently
+    patches: dict[str, dict[str, Any]] = {
+        "argv": {"argv": [*hrec["argv"], "--x"]},
+        "failed": {"succeeded": False},
+        "exit code": {"exit_code": 1},
+        "timed out": {"timed_out": True},
+        "dirty before": {"dirty_before": True},
+        "dirty after": {"dirty_after": True},
+        "state changed": {"committed_state_unchanged": False},
+        "sha_after": {"sha_after": "f" * 40},
+        "wrong task": {"task_id": "V3-010"},
+        "wrong run id": {"run_id": "RUN-9"},
+        "bad duration": {"duration_seconds": float("nan")},
+    }
+    for what, patch in patches.items():
+        r = tampered(lambda x: None)
+        hb3 = _retarget(r, {**hrec, **patch})
+        assert _problem(r, hb3, ledger) is not None, what
+    # the attestation itself: the verifier says "invalid"
+    bindw["mp"].setattr(C, "_verify_run_record", lambda *a, **k: ("invalid", "bad signature"))
+    assert "bad signature" in str(_problem(rec, hb, ledger))
+    assert _problem(rec, b"not json", ledger) is not None  # total on garbage
+    assert _problem({}, hb, ledger) is not None
+
+
+def test_rehearsal_validate_passes_the_expected_identity_to_the_verifier(bindw: Any) -> None:
+    rec, hb, ledger = _valid_rehearsal(bindw)
+    seen: list[tuple[Any, ...]] = []
+
+    def spy(record: Any, task: str, sha: str, rid: str, trust: Any, **kw: Any) -> tuple[str, str]:
+        seen.append((task, sha, rid, kw["expected_output_manifest_sha256"]))
+        return "verified", "ok"
+
+    bindw["mp"].setattr(C, "_verify_run_record", spy)
+    assert C.rehearsal_validate_c3(rec, hb, ledger, trust={"x": {}}) is None
+    assert seen == [("V3-009", R_SHA, "RUN-1", C._manifest_digest(rec["published_manifest"]))]
+
+
+def test_rehearse_bind_requires_the_host_record_file_and_writes_it_once(bindw: Any) -> None:
+    (bindw["hr"] / "RUN-1.json").unlink()
+    with pytest.raises(SystemExit) as exc:
+        C.cmd_rehearse_bind(bindw["gen"], bindw["hr"])
+    assert exc.value.code == 2 and not bindw["out"].exists()
+    (bindw["hr"] / "RUN-1.json").write_text("{}")  # no finite duration / not the verified record
+    with pytest.raises(SystemExit):
+        C.cmd_rehearse_bind(bindw["gen"], bindw["hr"])
+    assert (
+        not bindw["out"].exists()
+        and not (bindw["out"].parent / C.REHEARSAL_HOST_RECORD_NAME).exists()
+    )
+
+
 def test_cli_flags(bindw: Any, capsys: pytest.CaptureFixture[str]) -> None:
     assert (
         C.main(["rehearse", "--bind", "--generated", str(bindw["gen"]),
@@ -602,8 +803,15 @@ GIT_ENV = {
     **os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
     "GIT_COMMITTER_EMAIL": "t@t", "GIT_CONFIG_NOSYSTEM": "1",
 }  # fmt: skip
-MARKER = ("- 2026-12-24 A-13 item (13) hold cleared (IR-20261220-163255-DFBCA9): answered by the "
-          "operator; no model change.")  # fmt: skip
+IR_ID = "IR-20261220-163255-DFBCA9"
+IR_REQ = json.dumps({"request_id": IR_ID, "status": "resolved"}, indent=1) + "\n"
+IR_RESP = json.dumps({"request_id": IR_ID, "resolved_at_utc": "2026-12-20T17:00:00+00:00",
+                      "response": "go", "operator_note": "n"}, indent=1) + "\n"  # fmt: skip
+IR_RESP_SHA = hashlib.sha256(IR_RESP.encode()).hexdigest()
+MARKER = (f"- 2026-12-24 A-13 item (13) hold cleared ({IR_ID}): answered by the operator; no model "
+          f"change; response sha256 {IR_RESP_SHA}.")  # fmt: skip
+REH_RUN_DURATION = 3600.0
+REH_HREC = json.dumps({"run_id": "RUN-reh", "duration_seconds": REH_RUN_DURATION})
 B1_FILES = ("par-fn-attempt-2.json", "perf-grade-attempt-2.json")
 
 
@@ -642,6 +850,8 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     _put(root, "src/ionmc/x.py", "x = 1\n")
     _put(root, "validation/scripts/y.py", "y = 1\n")
     _put(root, "tests/z.py", "z = 1\n")
+    _put(root, C.HOLD_REQUEST_REL, IR_REQ)
+    _put(root, C.HOLD_RESPONSE_REL, IR_RESP)
     _put(root, f"{C.C3_REL}/{C.LEDGER_NAME}", REAL_LEDGER.read_bytes())
     _put(root, f"{C.C3_REL}/{C.PRED_NAME}", b"{}")
     for n in B1_FILES:
@@ -658,12 +868,94 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     units = {u["unit"]: {"eff_digest": "e" * 64} for u in C.c3_units()}
     reh = {"verdict": "PASS", "code_sha": r_sha, "src_ionmc_tree": tree, "units": units,
            "predicates_sha256": _sha(b"{}"), "plan_sha256": _sha(plan_b), "run_id": "RUN-reh",
-           "host_record_sha256": "a" * 64, "hold_marker_line_sha256": hold_sha,
-           "footer": C.FOOTER}  # fmt: skip
+           "host_record_sha256": _sha(REH_HREC.encode()),
+           "hold_marker_line_sha256": hold_sha, "hold_outcome": "answered",
+           "hold_response_sha256": IR_RESP_SHA,
+           "duration_seconds": REH_RUN_DURATION, "footer": C.FOOTER}  # fmt: skip
     _put(root, f"{C.C3_REL}/{C.REHEARSAL_NAME}", json.dumps(reh, indent=1) + "\n")
+    _put(root, f"{C.C3_REL}/{C.REHEARSAL_HOST_RECORD_NAME}", REH_HREC)
+    # the rehearsal validator / recomputation are tested apart (the rehearse --bind tests and
+    # the rehearse --bind tests): here they stand for a valid committed record
+    monkeypatch.setattr(C, "rehearsal_validate_c3", lambda *a, **k: None)
+    monkeypatch.setattr(C, "compute_rehearsal_record", lambda *a, **k: json.loads(json.dumps(reh)))
+    monkeypatch.setattr(D, "pinned_trust", lambda: {})
     s_sha = commit(root, "S")
-    return {"root": root, "tmp": tmp_path, "R": r_sha, "S": s_sha, "tree": tree, "hold": hold_sha,
-            "plan_sha": _sha(plan_b), "mp": monkeypatch, "reh": reh}  # fmt: skip
+    monkeypatch.setattr(C, "_collect_parhist_nodes", lambda: list(PH_NODES))
+    rp = {"root": root, "tmp": tmp_path, "R": r_sha, "S": s_sha, "tree": tree, "hold": hold_sha,
+          "plan_sha": _sha(plan_b), "mp": monkeypatch, "reh": reh}  # fmt: skip
+    rp["ci_json"] = make_ci(tmp_path, s_sha)
+    rp["parhist_log"] = make_log(tmp_path, s_sha)
+    return rp
+
+
+PH_NODES = [f"tests/ionmc/test_v3_009_b1_par_hist.py::test_par_hist[{n}]"
+            for n in ("he150-B", "he150-K", "c250-B", "c250-K", "o300-B", "o300-K")]  # fmt: skip
+
+
+def make_ci(
+    tmp: Path,
+    s_sha: str,
+    *,
+    head: str | None = None,
+    job: str = "success",
+    name: str = "ci.json",
+    run_head: str | None = None,
+) -> Path:
+    """A machine-shaped ``inspect_task_ci`` output (the tool's own key set)."""
+    run = {"id": 5001, "name": "ci", "status": "completed", "conclusion": "success",
+           "head_sha": run_head or s_sha, "html_url": "https://example.invalid/runs/5001",
+           "jobs": [{"id": 1, "name": "lint", "conclusion": "success"},
+                    {"id": 2, "name": "tests", "conclusion": job}]}  # fmt: skip
+    doc = {"status": "observed", "task_id": "v3-009", "head_sha": head or s_sha, "pr_number": 97,
+           "workflow_runs": [run]}  # fmt: skip
+    p = tmp / name
+    p.write_text(json.dumps(doc, indent=2))
+    return p
+
+
+def make_log(
+    tmp: Path,
+    s_sha: str,
+    *,
+    skip: str | None = None,
+    drop: str | None = None,
+    commit_sha: str | None = None,
+    git_status: str = "",
+    exit_code: int = 0,
+    name: str = "20261221T000000Z-parhist",
+) -> Path:
+    d = tmp / "logs" / name
+    shutil.rmtree(d, ignore_errors=True)
+    d.mkdir(parents=True)
+    lines = ["collected 6 items", "", "=== short test summary info ==="]
+    for n in PH_NODES:
+        if n == drop:
+            continue
+        lines.append(f"SKIPPED {n} - reason" if n == skip else f"PASSED {n}")
+    lines.append("6 passed in 10s")
+    (d / "log.txt").write_text("\n".join(lines) + "\n")
+    (d / "command.txt").write_text("pytest -rA tests/ionmc/test_v3_009_b1_par_hist.py\n")
+    (d / "meta.json").write_text(
+        json.dumps(
+            {
+                "label": "parhist",
+                "commit": commit_sha or s_sha,
+                "git_status": git_status,
+                "exit_code": exit_code,
+            }
+        )
+    )
+    return d
+
+
+def seal_cmd(rp: Any, gen: Path, hr: Path) -> int:
+    return int(C.cmd_seal(gen, hr, rp["ci_json"], rp["parhist_log"]))
+
+
+def clean_forced(rp: Any) -> None:
+    c3 = rp["root"] / C.C3_REL
+    for rel in C._forced_names():
+        (c3 / rel).unlink(missing_ok=True)
 
 
 def evidence_tree(
@@ -680,7 +972,8 @@ def evidence_tree(
         "RUN-reh": (C.expected_argv_c3({"cmd": "rehearse"}), rp["R"])}  # fmt: skip
     common = {"src_ionmc_tree": rp["tree"], "ledger_sha256": C.C3_LEDGER_SHA256,
               "a13_rule_text_sha256": C.A13_HASH_EXPECTED, "plan_sha256": rp["plan_sha"],
-              "predicates_sha256": _sha(b"{}"), "hold_marker_sha256": rp["hold"]}  # fmt: skip
+              "predicates_sha256": _sha(b"{}"), "hold_marker_sha256": rp["hold"],
+              "hold_outcome": "answered", "hold_response_sha256": IR_RESP_SHA}  # fmt: skip
     for u in C.c3_units():
         rid = f"RUN-{u['unit']}"
         argv_of[rid] = (C.expected_argv_c3({"cmd": "run", "unit": u["unit"]}), s_sha)
@@ -725,10 +1018,15 @@ def fake_summary(u: Any, comb: Any, shards: Any, rid: str, host_sha: str, row: A
           "shards": [{"shard": int(r["plan"]["shard"]), "seed": int(r["plan"]["seed"]),
                       "json_sha256": j, "pkl": r["pkl"], "pkl_sha256": r["pkl_sha256"],
                       "content_sha256": r["content_sha256"]} for r, j in shards],
-          "super_batches": {"B": b}, "footer": C.FOOTER, "not_a_clinical_claim": True}  # fmt: skip
+          "r80_mm": 1.5,
+          "super_batches": {"B": b, "estimators": [{"name": "r80_mm", "combined": 1.5}]},
+          "footer": C.FOOTER, "not_a_clinical_claim": True}  # fmt: skip
     if u["model"] == "M_K" and not off:
         sm["ion_candidate"] = {"name": "a12-k", "table_id": C.CANDIDATE_TABLE_ID}
     return sm
+
+
+DURATION_OF: dict[str, float] = {"RUN-reh": REH_RUN_DURATION}
 
 
 def install_stubs(rp: Any, argv_of: Any, bad_unit: str | None = None) -> None:
@@ -740,7 +1038,12 @@ def install_stubs(rp: Any, argv_of: Any, bad_unit: str | None = None) -> None:
             raise SystemExit("refused: host run did not execute the planned command")
         files = {f"validation/generated/v3009/{f.parent.name}/{f.name}": _sha(f.read_bytes())
                  for f in g.glob(f"{rid}/v3009/*/*")}  # fmt: skip
-        return files, "a" * 64
+        hp = h / f"{rid}.json"
+        if not hp.is_file():
+            hp.write_text(
+                json.dumps({"run_id": rid, "duration_seconds": DURATION_OF.get(rid, 60.0)})
+            )
+        return files, _sha(hp.read_bytes())
 
     mp.setattr(D, "verify_host_run", verify)
     mp.setattr(C, "c3_combine", stub_combine(bad_unit=bad_unit))
@@ -775,19 +1078,21 @@ def test_seal_bind_writes_binding_parhist_and_summaries_once(
     assert len(binding["entries"]) == 56 and len(binding["parhist_entries"]) == 6
     e0 = binding["entries"][0]
     assert set(e0) == {"seed", "unit", "shard", "run_id", "host_record_sha256", "code_sha",
-                       "record_sha256"}  # fmt: skip
+                       "record_sha256", "duration_seconds"}  # fmt: skip
+    assert e0["duration_seconds"] == 60.0 and binding["hold_outcome"] == "answered"
+    assert binding["hold_response_sha256"] == IR_RESP_SHA
     assert e0["seed"] == 20903500 and e0["record_sha256"] == _sha(
         next(gen.glob(f"RUN-{e0['unit']}/v3009/*/{e0['unit']}-s0.json")).read_bytes()
     )
     p0 = binding["parhist_entries"][0]
     assert set(p0) == {"seed", "case", "arm", "run_id", "host_record_sha256", "code_sha",
-                       "record_sha256"}  # fmt: skip
+                       "record_sha256", "duration_seconds"}  # fmt: skip
     pcs = c3files(repo, "par-hist-*.json")
     assert len(pcs) == 6 and len(c3files(repo, "summary-*.json")) == 28
     cp = json.loads((c3 / "par-hist-he150-B.json").read_text())
     assert cp["verdict"] == "PASS" and cp["bound_run_id"] == "RUN-ph-he150-B"
     assert (
-        cp["host_record_sha256"] == "a" * 64
+        cp["host_record_sha256"] == _sha((hr / "RUN-ph-he150-B.json").read_bytes())
         and cp["published_record_sha256"] == p0["record_sha256"]
     )
     out = capsys.readouterr().out
@@ -884,9 +1189,8 @@ def test_seal_bind_dirty_tree_and_missing_rehearsal_refuse(repo: Any) -> None:
     (repo["root"] / "src/ionmc/x.py").write_text("x = 2\n")
     refused(repo, gen, hr)
     git(repo["root"], "checkout", "src/ionmc/x.py")
-    rehp = repo["root"] / C.C3_REL / C.REHEARSAL_NAME
-    rec = json.loads(rehp.read_text())
-    rehp.write_text(json.dumps({**rec, "verdict": "STOP"}))
+    # the rehearsal record is read as a HEAD blob and fully validated: an invalid one refuses
+    repo["mp"].setattr(C, "rehearsal_validate_c3", lambda *a, **k: "a flipped within_bounds")
     refused(repo, gen, hr)
 
 
@@ -906,7 +1210,7 @@ def test_seal_writes_the_manifest_once_and_seal_problem_accepts_it(
 ) -> None:
     gen, hr = sealed_repo(repo)
     root = repo["root"]
-    assert C.cmd_seal(gen, hr) == 0
+    assert seal_cmd(repo, gen, hr) == 0
     mp = root / C.C3_REL / C.SEAL_MANIFEST_NAME
     m = json.loads(mp.read_text())
     assert m["evidence_sha"] == repo["S"] and m["bind_sha"] == repo["T"]
@@ -927,7 +1231,21 @@ def test_seal_writes_the_manifest_once_and_seal_problem_accepts_it(
     assert u["shards"] == 2 and len(u["published"]) == 2 and u["cons5_within_bounds"] is True
     assert m["units"]["c3-tdfulln-C"]["table_id"] is None
     assert m["units"]["c3-tdfulln-C"]["ledger_model"] == "M_K"  # the ledger/record difference
-    assert m["ci_forced_path_run_id"] is None and "Status entry" in m["ci_forced_path_note"]
+    assert "ci_forced_path_run_id" not in m and m["summaries_rebuilt"] is True
+    ci, ph = m["ci_forced_path"], m["parhist_forced_path"]
+    assert ci["head_sha"] == repo["S"] and ci["run_id"] == 5001 and ci["html_url"].endswith("5001")
+    assert set(ci["jobs"].values()) == {"success"} and len(ci["jobs"]) == 2
+    assert ci["file_sha256"] == _sha((root / C.C3_REL / C.CI_NAME).read_bytes())
+    assert ph["commit"] == repo["S"] and ph["nodes"] == PH_NODES and ph["n_nodes"] == 6
+    assert ph["logdir_name"] == repo["parhist_log"].name
+    pdir = root / C.C3_REL / C.PARHIST_CI_DIR
+    assert ph["log_sha256"] == _sha((pdir / "log.txt").read_bytes())
+    assert ph["meta_sha256"] == _sha((pdir / "meta.json").read_bytes())
+    assert (pdir / "command.txt").is_file()
+    assert u["summary_rebuilt_sha256"] == _sha(
+        (root / C.C3_REL / "summary-c3-case23-K.json").read_bytes()
+    )
+    assert all(len(e["copy_rebuilt_sha256"]) == 64 for e in m["par_hist"])
     assert sorted(m["b1r_attempt2_records"]) == sorted(B1_FILES)
     assert m["topas"]["no_topas_bundles"] is True and m["topas"]["no_topas_records"] is True
     assert m["topas"]["entries"] == json.loads(REAL_LEDGER.read_text())["topas"]["entries"]
@@ -936,12 +1254,22 @@ def test_seal_writes_the_manifest_once_and_seal_problem_accepts_it(
     assert "source" not in C._walk_keys(m) and m["footer"] == C.FOOTER
     assert capsys.readouterr().out.strip().endswith("commit it as U")
     # seal_problem at T (before the manifest commit) and at U
-    assert C.seal_problem(m, repo["T"], generated=gen, host_records=hr) is None
+    pend = {rel: (root / C.C3_REL / rel).read_bytes() for rel in C._forced_names()}
+    assert C.seal_problem(m, repo["T"], generated=gen, host_records=hr, pending=pend) is None
     u_sha = commit(root, "U")
     assert C.seal_problem(m, u_sha, generated=gen, host_records=hr) is None
+    capsys.readouterr()
     assert C.cmd_seal_verify(gen, hr) == 0 and capsys.readouterr().out.strip() == "OK"
+    assert C.seal_verdict(m, u_sha, generated=gen, host_records=hr) == {
+        "problem": None,
+        "rebuilt": True,
+    }
+    assert C.seal_verdict(m, u_sha, generated=gen, host_records=hr, verify_runs=False) == {
+        "problem": None,
+        "rebuilt": False,
+    }
     with pytest.raises(SystemExit) as exc:  # re-sealing is refused
-        C.cmd_seal(gen, hr)
+        seal_cmd(repo, gen, hr)
     assert exc.value.code == 2
 
 
@@ -961,33 +1289,36 @@ def test_seal_refuses_a_forbidden_s_to_t_diff(repo: Any, what: str) -> None:
 
     gen, hr = sealed_repo(repo, edit)
     with pytest.raises(SystemExit) as exc:
-        C.cmd_seal(gen, hr)
+        seal_cmd(repo, gen, hr)
     assert exc.value.code == 2 and not (repo["root"] / C.C3_REL / C.SEAL_MANIFEST_NAME).exists()
 
 
 def test_seal_refuses_a_missing_summary_and_a_topas_record(repo: Any) -> None:
     gen, hr = sealed_repo(repo, lambda root: (root / C.C3_REL / "summary-c3-att-C.json").unlink())
     with pytest.raises(SystemExit) as exc:
-        C.cmd_seal(gen, hr)
+        seal_cmd(repo, gen, hr)
     assert exc.value.code == 2
     # a TOPAS bundle / record in the c3 directory refuses
     for name in ("topas-frozen-bundles-c3.json", "topas-record-c3-22.json"):
         git(repo["root"], "reset", "-q", "--hard", repo["S"])
         gen, hr = sealed_repo(repo, lambda root, n=name: _put(root, f"{C.C3_REL}/{n}", "{}"))
         with pytest.raises(SystemExit) as exc:
-            C.cmd_seal(gen, hr)
+            seal_cmd(repo, gen, hr)
         assert exc.value.code == 2, name
 
 
 def _seal_setup(repo: Any) -> tuple[Path, Path, dict[str, Any], str]:
     gen, hr = sealed_repo(repo)
-    assert C.cmd_seal(gen, hr) == 0
+    assert seal_cmd(repo, gen, hr) == 0
     m = json.loads((repo["root"] / C.C3_REL / C.SEAL_MANIFEST_NAME).read_text())
-    return gen, hr, m, repo["T"]
+    c3 = repo["root"] / C.C3_REL
+    repo["pending"] = {rel: (c3 / rel).read_bytes() for rel in C._forced_names()}
+    return gen, hr, m, commit(repo["root"], "U")  # U: manifest + forced-path evidence files
 
 
 def test_seal_t_to_u_allows_only_the_manifest(repo: Any) -> None:
-    gen, hr, m, t_sha = _seal_setup(repo)
+    gen, hr, m, _u = _seal_setup(repo)
+    t_sha = repo["T"]
     root = repo["root"]
     _put(root, "stray.txt", "x")
     u_sha = commit(root, "U with a stray file")
@@ -995,6 +1326,9 @@ def test_seal_t_to_u_allows_only_the_manifest(repo: Any) -> None:
     assert why is not None and "T -> U" in why
     git(root, "reset", "-q", "--hard", t_sha)
     (root / C.C3_REL / C.SEAL_MANIFEST_NAME).write_text(json.dumps(m))
+    for rel, data in repo["pending"].items():  # the reset removed the tracked evidence files
+        (root / C.C3_REL / rel).parent.mkdir(exist_ok=True)
+        (root / C.C3_REL / rel).write_bytes(data)
     u_sha = commit(root, "U")
     assert C.seal_problem(m, u_sha, generated=gen, host_records=hr) is None
 
@@ -1026,11 +1360,12 @@ def _flip_a13(m: dict[str, Any]) -> None:
 @pytest.mark.parametrize("flip", [_flip_summary, _flip_binding, _flip_b1, _flip_published,
                                   _flip_host, _flip_a13])  # fmt: skip
 def test_seal_problem_detects_a_flipped_digest(repo: Any, flip: Any) -> None:
-    gen, hr, m, t_sha = _seal_setup(repo)
-    assert C.seal_problem(m, t_sha, generated=gen, host_records=hr) is None
+    gen, hr, m, _u = _seal_setup(repo)
+    t_sha, pend = repo["T"], repo["pending"]
+    assert C.seal_problem(m, t_sha, generated=gen, host_records=hr, pending=pend) is None
     bad = json.loads(json.dumps(m))
     flip(bad)
-    why = C.seal_problem(bad, t_sha, generated=gen, host_records=hr)
+    why = C.seal_problem(bad, t_sha, generated=gen, host_records=hr, pending=pend)
     assert why is not None and why != ""
 
 
@@ -1065,6 +1400,347 @@ def test_cli_seal_flags(repo: Any) -> None:
         assert exc.value.code == 2, argv
     gen, hr = bound(repo)
     assert C.main(["seal", "--bind", "--generated", str(gen), "--host-records", str(hr)]) == 0
+
+
+def test_seal_bind_refuses_a_rehearsal_recomputation_mismatch(
+    repo: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    gen, hr = bound(repo)
+
+    def differing() -> dict[str, Any]:
+        d = json.loads(json.dumps(repo["reh"]))
+        d["units"]["c3-att-C"]["eff_digest"] = "f" * 64
+        return d  # type: ignore[no-any-return]
+
+    repo["mp"].setattr(C, "compute_rehearsal_record", lambda *a, **k: differing())
+    refused(repo, gen, hr)
+    assert "first differing key: units" in capsys.readouterr().err
+
+
+def test_actual_lv_duration_against_the_cap(repo: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    runs = [f"RUN-{u['unit']}" for u in C.c3_units()]
+    runs += [f"RUN-ph-{c}-{a}" for c in C.PARHIST_CASES for a in C.PARHIST_ARMS]
+
+    def set_durations(last: float) -> None:
+        for r in runs:
+            monkeypatch.setitem(DURATION_OF, r, 1000.0)
+        monkeypatch.setitem(DURATION_OF, runs[-1], last)
+
+    cap = 16 * 3600
+    set_durations(cap - 33 * 1000.0 - REH_RUN_DURATION)  # total == cap exactly: allowed
+    gen, hr = sealed_repo(repo)
+    assert seal_cmd(repo, gen, hr) == 0
+    pend = {r: (repo["root"] / C.C3_REL / r).read_bytes() for r in C._forced_names()}
+    m = json.loads((repo["root"] / C.C3_REL / C.SEAL_MANIFEST_NAME).read_text())
+    lv = m["lv_accounting"]
+    assert lv["total_seconds"] == cap == lv["cap_seconds"] and lv["within_cap"] is True
+    assert len(lv["runs"]) == 35 and {r["kind"] for r in lv["runs"]} == {
+        "evidence",
+        "par-hist",
+        "rehearsal",
+    }
+    assert C.seal_problem(m, repo["T"], generated=gen, host_records=hr, pending=pend) is None
+    # a tampered total / run duration / cap flag
+    for edit in (
+        lambda d: d.update(total_seconds=1.0),
+        lambda d: d["runs"][0].update(duration_seconds=1.0),
+        lambda d: d.update(within_cap=False),
+        lambda d: d.update(cap_seconds=10**9),
+    ):
+        bad = json.loads(json.dumps(m))
+        edit(bad["lv_accounting"])
+        why = C.seal_problem(bad, repo["T"], generated=gen, host_records=hr, pending=pend)
+        assert why is not None and "lv_accounting" in why
+    # a record file whose duration differs from the manifest's (signed-record recomputation)
+    (hr / f"{runs[0]}.json").write_text(json.dumps({"run_id": runs[0], "duration_seconds": 5.0}))
+    why = C.seal_problem(m, repo["T"], generated=gen, host_records=hr, pending=pend)
+    assert why is not None
+    # cap + 1 s: `seal` refuses (the binding carries the durations)
+    git(repo["root"], "reset", "-q", "--hard", repo["S"])
+    (repo["root"] / C.C3_REL / C.SEAL_MANIFEST_NAME).unlink()
+    clean_forced(repo)
+    set_durations(cap - 33 * 1000.0 - REH_RUN_DURATION + 1.0)
+    gen, hr = sealed_repo(repo)
+    with pytest.raises(SystemExit) as exc:
+        seal_cmd(repo, gen, hr)
+    assert exc.value.code == 2 and not (repo["root"] / C.C3_REL / C.SEAL_MANIFEST_NAME).exists()
+
+
+def test_lv_durations_missing_or_invalid_refuse(repo: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    for bad in (None, float("nan"), -1.0, "x"):
+        monkeypatch.setitem(DURATION_OF, "RUN-c3-att-C", bad)
+        gen, hr = bound(repo)
+        refused(repo, gen, hr)  # `seal --bind` refuses a missing / non-finite / negative duration
+    monkeypatch.setitem(DURATION_OF, "RUN-c3-att-C", 60.0)
+
+    def drop(root: Path) -> None:  # the committed binding lacks one duration: `seal` refuses
+        p = root / C.C3_REL / C.BINDING_NAME
+        d = json.loads(p.read_text())
+        del d["entries"][0]["duration_seconds"]
+        p.write_text(json.dumps(d))
+
+    gen, hr = sealed_repo(repo, drop)
+    with pytest.raises(SystemExit) as exc:
+        seal_cmd(repo, gen, hr)
+    assert exc.value.code == 2 and not (repo["root"] / C.C3_REL / C.SEAL_MANIFEST_NAME).exists()
+
+
+# --- finding 3: the seal rebuilds every summary / PAR-HIST copy from the signed partials ----
+def _edit_summary(unit: str, edit: Any) -> Any:
+    def extra(root: Path) -> None:
+        p = root / C.C3_REL / f"summary-{unit}.json"
+        d = json.loads(p.read_text())
+        edit(d)
+        p.write_text(json.dumps(d))
+
+    return extra
+
+
+def _edit_copy(case_arm: str, edit: Any) -> Any:
+    def extra(root: Path) -> None:
+        p = root / C.C3_REL / f"par-hist-{case_arm}.json"
+        d = json.loads(p.read_text())
+        edit(d)
+        p.write_text(json.dumps(d))
+
+    return extra
+
+
+@pytest.mark.parametrize("edit, key", [
+    (lambda d: d["super_batches"]["estimators"][0].update(combined=1.6),
+     "/super_batches/estimators[0]/combined"),
+    (lambda d: d.update(r80_mm=1.6), "/r80_mm"),
+    (lambda d: d["cons5"].update(counters={"queue_overflow": 0}), "/cons5/counters"),
+    (lambda d: d["super_batches"].update(B=9), "/super_batches/B"),
+])  # fmt: skip
+def test_seal_refuses_a_tampered_committed_summary(
+    repo: Any, capsys: Any, edit: Any, key: str
+) -> None:
+    gen, hr = sealed_repo(repo, _edit_summary("c3-case23-K", edit))
+    with pytest.raises(SystemExit) as exc:
+        seal_cmd(repo, gen, hr)
+    err = capsys.readouterr().err
+    assert exc.value.code == 2 and "c3-case23-K" in err and key in err
+    assert not (repo["root"] / C.C3_REL / C.SEAL_MANIFEST_NAME).exists()
+    assert not (repo["root"] / C.C3_REL / C.CI_NAME).exists()  # nothing is copied on a refusal
+
+
+def test_seal_refuses_a_tampered_parhist_copy(repo: Any, capsys: Any) -> None:
+    gen, hr = sealed_repo(repo, _edit_copy("c250-B", lambda d: d.update(wall_s=1.0)))
+    with pytest.raises(SystemExit):
+        seal_cmd(repo, gen, hr)
+    assert "par-hist-c250-B" in capsys.readouterr().err
+    git(repo["root"], "reset", "-q", "--hard", repo["S"])
+    gen, hr = sealed_repo(repo, _edit_copy("c250-B", lambda d: d.update(verdict="FAIL")))
+    with pytest.raises(SystemExit):
+        seal_cmd(repo, gen, hr)
+
+
+def test_seal_problem_rebuilds_summaries_and_copies_from_the_signed_partials(repo: Any) -> None:
+    gen, hr, m, _u = _seal_setup(repo)
+    t_sha, pend = repo["T"], repo["pending"]
+    assert C.seal_problem(m, t_sha, generated=gen, host_records=hr, pending=pend) is None
+    real = C.unit_summary
+
+    def altered(u: Any, comb: Any, shards: Any, rid: str, hsha: str, row: Any, b: int = 10) -> Any:
+        sm = real(u, comb, shards, rid, hsha, row, b)
+        if u["unit"] == "c3-att-C":
+            sm["super_batches"]["estimators"][0]["combined"] = 9.0
+        return sm
+
+    repo["mp"].setattr(C, "unit_summary", altered)
+    why = C.seal_problem(m, t_sha, generated=gen, host_records=hr, pending=pend)
+    assert why is not None and "c3-att-C" in why and "/super_batches/estimators[0]/combined" in why
+    # the digest-only mode does not rebuild and says so
+    assert (
+        C.seal_problem(m, t_sha, generated=gen, host_records=hr, verify_runs=False, pending=pend)
+        is None
+    )
+    # a manifest whose rebuilt digest is forged
+    repo["mp"].setattr(C, "unit_summary", real)
+    bad = json.loads(json.dumps(m))
+    bad["units"]["c3-att-C"]["summary_rebuilt_sha256"] = "0" * 64
+    why = C.seal_problem(bad, t_sha, generated=gen, host_records=hr, pending=pend)
+    assert why is not None and "c3-att-C" in why and "summary_rebuilt_sha256" in why
+    bad = json.loads(json.dumps(m))
+    bad["summaries_rebuilt"] = False
+    assert C.seal_problem(bad, t_sha, generated=gen, host_records=hr, pending=pend) is not None
+    # a flipped digest in digest-only mode: the reason carries the not-rebuilt marker
+    bad = json.loads(json.dumps(m))
+    bad["a13_rule_text_sha256"] = "0" * 64
+    why = C.seal_problem(
+        bad, t_sha, generated=gen, host_records=hr, verify_runs=False, pending=pend
+    )
+    assert why is not None and why.endswith("[digest-only, not rebuilt]")
+    assert (
+        C.seal_verdict(bad, t_sha, generated=gen, host_records=hr, verify_runs=False, pending=pend)[
+            "rebuilt"
+        ]
+        is False
+    )
+
+
+def test_seal_problem_detects_a_tampered_parhist_copy_at_u(repo: Any) -> None:
+    gen, hr, m, u_sha = _seal_setup(repo)
+    assert C.seal_problem(m, u_sha, generated=gen, host_records=hr) is None
+    real = C.rebuild_parhist_copy
+
+    def altered(case: str, arm: str, *a: Any, **k: Any) -> Any:
+        cp = real(case, arm, *a, **k)
+        if (case, arm) == ("o300", "K"):
+            cp["verdict"] = "FAIL"
+        return cp
+
+    repo["mp"].setattr(C, "rebuild_parhist_copy", altered)
+    why = C.seal_problem(m, u_sha, generated=gen, host_records=hr)
+    assert why is not None and "par-hist-o300-K" in why and "/verdict" in why
+
+
+def test_rebuilding_twice_is_byte_identical(repo: Any) -> None:
+    gen, hr = bound(repo)
+    rid = "RUN-c3-case23-K"
+    u = C.unit_by_name("c3-case23-K")
+    reh = repo["reh"]
+    a = C.rebuild_unit_summary(u, rid, gen, hr, reh, repo["S"])
+    b = C.rebuild_unit_summary(u, rid, gen, hr, reh, repo["S"])
+    assert C._dump(a) == C._dump(b) and "written_at" not in C._walk_keys(a)
+    pa = C.rebuild_parhist_copy("he150", "B", "RUN-ph-he150-B", gen, hr, repo["S"])
+    pb = C.rebuild_parhist_copy("he150", "B", "RUN-ph-he150-B", gen, hr, repo["S"])
+    assert C._dump(pa) == C._dump(pb)
+
+
+def test_unit_summary_is_deterministic_on_the_real_path(patched: Any) -> None:
+    parts = _parts(patched)
+    for j, (r, _) in enumerate(parts):
+        r.update(content_sha256=f"{j}" * 64, npz_sha256="n" * 64, pkl=f"x{j}.pkl",
+                 pkl_sha256="d" * 64, src_ionmc_tree=C.C3_SRC_TREE)  # fmt: skip
+    u = C.unit_by_name(UNIT)
+    dumps = []
+    for _ in range(2):
+        comb = C.c3_combine(parts, "rehearsal", run_ids={0: "RUN-t", 1: "RUN-t"})
+        row = C.cons5_table({UNIT: comb})[UNIT]
+        dumps.append(C._dump(C.unit_summary(u, comb, [(r, "s" * 64) for r, _ in parts],
+                                            "RUN-t", "a" * 64, row, b=2)))  # fmt: skip
+    assert dumps[0] == dumps[1]
+
+
+# --- finding 4: the bound exact-SHA forced-path CI evidence -------------------------------------
+def _refused_with(repo: Any, gen: Path, hr: Path, capsys: Any, needle: str) -> None:
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as exc:
+        seal_cmd(repo, gen, hr)
+    assert exc.value.code == 2 and needle in capsys.readouterr().err
+    c3 = repo["root"] / C.C3_REL
+    assert not (c3 / C.SEAL_MANIFEST_NAME).exists() and not (c3 / C.CI_NAME).exists()
+
+
+@pytest.mark.parametrize("what, needle", [
+    ("head", "head_sha is not S"), ("run-head", "not at S"), ("job", "is not success"),
+    ("missing", "--ci-json"),
+])  # fmt: skip
+def test_seal_refuses_bad_ci_evidence(repo: Any, capsys: Any, what: str, needle: str) -> None:
+    gen, hr = sealed_repo(repo)
+    tmp, s = repo["tmp"], repo["S"]
+    repo["ci_json"] = {
+        "head": make_ci(tmp, s, head="f" * 40, name="a.json"),
+        "run-head": make_ci(tmp, s, run_head="f" * 40, name="b.json"),
+        "job": make_ci(tmp, s, job="failure", name="c.json"), "missing": tmp / "absent.json",
+    }[what]  # fmt: skip
+    _refused_with(repo, gen, hr, capsys, needle)
+    repo["ci_json"] = None
+    _refused_with(repo, gen, hr, capsys, "--ci-json")
+
+
+@pytest.mark.parametrize("what, needle", [
+    ("skip", "is not PASSED"), ("drop", "has no PASSED line"), ("commit", "meta commit"),
+    ("dirty", "dirty tree"), ("exit", "exit_code"), ("missing", "--parhist-log"),
+])  # fmt: skip
+def test_seal_refuses_bad_parhist_log(repo: Any, capsys: Any, what: str, needle: str) -> None:
+    gen, hr = sealed_repo(repo)
+    tmp, s = repo["tmp"], repo["S"]
+    repo["parhist_log"] = {
+        "skip": make_log(tmp, s, skip=PH_NODES[2], name="l1"),
+        "drop": make_log(tmp, s, drop=PH_NODES[5], name="l2"),
+        "commit": make_log(tmp, s, commit_sha="e" * 40, name="l3"),
+        "dirty": make_log(tmp, s, git_status=" M x\n", name="l4"),
+        "exit": make_log(tmp, s, exit_code=1, name="l5"), "missing": tmp / "no-such-logdir",
+    }[what]  # fmt: skip
+    _refused_with(repo, gen, hr, capsys, needle)
+    repo["parhist_log"] = None
+    _refused_with(repo, gen, hr, capsys, "--parhist-log")
+
+
+def test_seal_accepts_the_valid_pair_and_binds_both_blocks(repo: Any) -> None:
+    gen, hr, m, u_sha = _seal_setup(repo)
+    assert set(m["ci_forced_path"]) == {"run_id", "html_url", "head_sha", "jobs", "file_sha256"}
+    assert set(m["parhist_forced_path"]) == {"logdir_name", "commit", "nodes", "n_nodes",
+                                             "log_sha256", "meta_sha256"}  # fmt: skip
+    assert "ci_forced_path_run_id" not in m and "ci_forced_path_note" not in m
+    assert C.seal_problem(m, u_sha, generated=gen, host_records=hr) is None
+
+
+def test_seal_problem_detects_a_tampered_copied_evidence_file(repo: Any) -> None:
+    gen, hr, m, u_sha = _seal_setup(repo)
+    t_sha = repo["T"]
+    root = repo["root"]
+    c3 = root / C.C3_REL
+    for rel, edit in (
+        (C.CI_NAME, lambda t: t.replace("success", "failure", 1)),
+        (f"{C.PARHIST_CI_DIR}/log.txt", lambda t: t.replace("PASSED", "SKIPPED", 1)),
+        (f"{C.PARHIST_CI_DIR}/meta.json", lambda t: t.replace('""', '"x"', 1)),
+    ):
+        git(root, "reset", "-q", "--hard", u_sha)
+        p = c3 / rel
+        p.write_text(edit(p.read_text()))
+        why = C.seal_problem(m, commit(root, "tamper"), generated=gen, host_records=hr,
+                             verify_runs=False)  # fmt: skip
+        assert why is not None, rel
+    # a node set that changed since the log was taken
+    git(root, "reset", "-q", "--hard", u_sha)
+    repo["mp"].setattr(C, "_collect_parhist_nodes", lambda: [*PH_NODES, PH_NODES[0] + "x"])
+    assert C.seal_problem(m, u_sha, generated=gen, host_records=hr, verify_runs=False) is not None
+    # a T -> U that omits one evidence file
+    repo["mp"].setattr(C, "_collect_parhist_nodes", lambda: list(PH_NODES))
+    git(root, "reset", "-q", "--hard", t_sha)
+    for rel in C._forced_names()[:-1]:
+        (c3 / rel).parent.mkdir(exist_ok=True)
+    (c3 / C.SEAL_MANIFEST_NAME).write_text(json.dumps(m))
+    (c3 / C.CI_NAME).write_text((repo["ci_json"]).read_text())
+    for nm in ("log.txt", "meta.json"):
+        (c3 / C.PARHIST_CI_DIR / nm).write_text((repo["parhist_log"] / nm).read_text())
+    (c3 / C.PARHIST_CI_DIR / "command.txt").unlink(missing_ok=True)
+    why = C.seal_problem(
+        m, commit(root, "U-short"), generated=gen, host_records=hr, verify_runs=False
+    )
+    assert why is not None and "T -> U" in why
+
+
+def test_cli_seal_takes_the_forced_path_inputs_only_for_the_manifest(repo: Any) -> None:
+    for argv in (["seal", "--bind", "--ci-json", "x"], ["seal", "--verify", "--parhist-log", "x"],
+                 ["seeds", "--ci-json", "x"]):  # fmt: skip
+        with pytest.raises(SystemExit) as exc:
+            C.main(argv)
+        assert exc.value.code == 2, argv
+    gen, hr = sealed_repo(repo)
+    with pytest.raises(SystemExit) as exc:  # `seal` without the REQUIRED inputs refuses
+        C.main(["seal", "--generated", str(gen), "--host-records", str(hr)])
+    assert exc.value.code == 2
+    assert (
+        C.main(
+            [
+                "seal",
+                "--generated",
+                str(gen),
+                "--host-records",
+                str(hr),
+                "--ci-json",
+                str(repo["ci_json"]),
+                "--parhist-log",
+                str(repo["parhist_log"]),
+            ]
+        )
+        == 0
+    )
 
 
 # --- T11 super_batches --------------------------------------------------------------------------
@@ -1206,7 +1882,7 @@ def test_unit_summary_is_summarise_plus_the_c3_fields(patched: Any) -> None:
     parts = _parts(patched)
     for j, (r, _) in enumerate(parts):
         r.update(content_sha256=f"{j}" * 64, npz_sha256="n" * 64, pkl=f"x{j}.pkl",
-                 pkl_sha256="p" * 64, src_ionmc_tree=C.C3_SRC_TREE)  # fmt: skip
+                 pkl_sha256="d" * 64, src_ionmc_tree=C.C3_SRC_TREE)  # fmt: skip
     comb = C.c3_combine(parts, "rehearsal", run_ids={0: "RUN-t", 1: "RUN-t"})
     u = C.unit_by_name(UNIT)
     row = C.cons5_table({UNIT: comb})[UNIT]

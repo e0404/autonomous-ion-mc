@@ -75,11 +75,12 @@ LEDGER_NAME = "seed-ledger-c3.json"
 PRED_NAME = "predicates.json"
 C3_RECORD_NAMES = (LEDGER_NAME, PRED_NAME)
 REHEARSAL_NAME = "rehearsal-c3.json"
+REHEARSAL_HOST_RECORD_NAME = "rehearsal-host-record.json"
 BINDING_NAME = "seed-binding-c3.json"
 PARHIST_LEDGER_NAME = "seed-ledger-c3-parhist.json"
 SEAL_STOP_NAME = "seal-stop.json"
 SEAL_MANIFEST_NAME = "seal-manifest.json"
-C3_WRITE_ONCE_NAMES = (REHEARSAL_NAME, BINDING_NAME, PARHIST_LEDGER_NAME, SEAL_STOP_NAME,
+C3_WRITE_ONCE_NAMES = (REHEARSAL_NAME, REHEARSAL_HOST_RECORD_NAME, BINDING_NAME, PARHIST_LEDGER_NAME, SEAL_STOP_NAME,
                        SEAL_MANIFEST_NAME)  # plus summary-<unit>.json and par-hist-<case>-<arm>.json
 FOOTER = "Not a clinical claim."
 # --- A-13 clarification 4 literals (frozen; a change needs a dated clarification) ---------------
@@ -958,42 +959,123 @@ def _hold_lines(plan_text: str) -> list[str]:
             if ln.startswith("- 2026-12-") and HOLD_LITERAL in ln and HOLD_IR in ln]  # fmt: skip
 
 
-def hold_cleared(plan_text: str, now_utc: datetime) -> str | None:
-    """Item (13) hold marker (clarification 4 (a)).  ``None`` = cleared, else the reason.  Exactly
-    one plan line starting ``- 2026-12-`` with the literals ``A-13 item (13) hold cleared`` and the
-    IR id, and either ``default (B) recorded at <ISO-8601 Z>`` (instant >= ``HOLD_EARLIEST`` and
-    <= ``now_utc``) or ``answered by the operator; no model change`` (not both)."""
+HOLD_IR_DIR = f"reference_requests/interventions/{HOLD_IR}"
+HOLD_REQUEST_REL = f"{HOLD_IR_DIR}/request.json"
+HOLD_RESPONSE_REL = f"{HOLD_IR_DIR}/response.json"
+_HOLD_SHA_RE = re.compile(r"response sha256 ([0-9a-f]{64})(?![0-9a-f])")
+HOLD_OUTCOMES = ("default-B", "answered")
+
+
+def head_blob(rel: str, rev: str = "HEAD") -> bytes | None:
+    """The COMMITTED blob ``<rev>:<rel>`` (never the working tree); ``None`` if it is not there."""
+    r = _git_raw("show", f"{rev}:{rel}")
+    return r.stdout if r.returncode == 0 else None
+
+
+def _json_obj(raw: bytes | None) -> dict[str, Any] | None:
+    if raw is None:
+        return None
+    try:
+        doc = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return None
+    return doc if isinstance(doc, dict) else None
+
+
+def _answered_problem(ln: str, now_utc: datetime, blob: Callable[[str], bytes | None]
+                      ) -> tuple[str | None, str | None]:  # fmt: skip
+    """The 'answered' outcome is bound to the committed intervention resolution record: request.json
+    resolved, response.json for the same request id with a parseable ``resolved_at_utc`` <= now, and
+    the marker line quotes ``response sha256 <hex>`` of the committed response.json bytes."""
+    req_raw, resp_raw = blob(HOLD_REQUEST_REL), blob(HOLD_RESPONSE_REL)
+    req, resp = _json_obj(req_raw), _json_obj(resp_raw)
+    if req is None or req.get("status") != "resolved" or req.get("request_id") != HOLD_IR:
+        return f"{HOLD_REQUEST_REL} is not committed at HEAD as a resolved request of {HOLD_IR}", None
+    if resp is None or resp.get("request_id") != HOLD_IR:
+        return f"{HOLD_RESPONSE_REL} is not committed at HEAD for {HOLD_IR}", None
+    try:
+        at = datetime.fromisoformat(str(resp.get("resolved_at_utc")))
+    except ValueError:
+        return "the committed response.json has no parseable resolved_at_utc", None
+    if at.tzinfo is None:
+        return "the committed response.json resolved_at_utc is not timezone-aware", None
+    m = _HOLD_SHA_RE.search(ln)
+    got = _sha(resp_raw or b"")
+    if m is None or m.group(1) != got:
+        return ("the marker line does not quote `response sha256 <sha256 of the committed "
+                f"response.json>` ({got})"), None  # fmt: skip
+    if now_utc < at:
+        return f"the host clock is before the intervention resolution {at.isoformat()}", None
+    return None, got
+
+
+def hold_evaluate(plan_text: str, now_utc: datetime, *, blob: Callable[[str], bytes | None] | None = None
+                  ) -> tuple[str | None, dict[str, Any]]:  # fmt: skip
+    """Item (13) hold marker (clarification 4 (a)): ``(reason, info)``; ``reason is None`` = cleared.
+    Exactly one plan line starting ``- 2026-12-`` with the literals ``A-13 item (13) hold cleared``
+    and the IR id, and exactly one outcome:
+
+    - ``answered by the operator; no model change`` plus ``response sha256 <64 hex>``: bound to the
+      committed ``request.json`` (resolved) and ``response.json`` of the IR (see ``_answered_problem``);
+    - ``default (B) recorded at <ISO-8601 Z>`` (instant >= ``HOLD_EARLIEST``, <= ``now_utc``), valid
+      only while the IR has no committed ``response.json`` and is not resolved.
+
+    ``blob(rel)`` returns the committed HEAD blob (default ``head_blob``).  ``info`` carries
+    ``hold_outcome`` ("default-B" | "answered") and ``hold_response_sha256`` (None for default-B)."""
     if now_utc.tzinfo is None:
         raise ValueError("now_utc must be timezone-aware")
+    blob = blob or head_blob
+    info: dict[str, Any] = {"hold_outcome": None, "hold_response_sha256": None}
     lines = _hold_lines(plan_text)
     if len(lines) != 1:
-        return f"{len(lines)} hold-marker lines in the plan (exactly one is required)"
+        return f"{len(lines)} hold-marker lines in the plan (exactly one is required)", info
     ln = lines[0]
     answered = HOLD_ANSWERED in ln
     default = "default (B) recorded at" in ln
     if answered == default:
-        return "the marker line has neither or both of the two allowed outcomes"
+        return "the marker line has neither or both of the two allowed outcomes", info
     if answered:
-        return None
+        why, sha = _answered_problem(ln, now_utc, blob)
+        if why is None:
+            info = {"hold_outcome": "answered", "hold_response_sha256": sha}
+        return why, info
     m = _HOLD_DEFAULT_RE.search(ln)
     if m is None:
-        return "the default (B) instant is not an ISO-8601 UTC time (YYYY-MM-DDTHH:MM:SSZ)"
+        return "the default (B) instant is not an ISO-8601 UTC time (YYYY-MM-DDTHH:MM:SSZ)", info
     instant = datetime.strptime(m.group(1), _ISO_Z).replace(tzinfo=UTC)
     if instant < datetime.strptime(HOLD_EARLIEST, _ISO_Z).replace(tzinfo=UTC):
-        return f"the default (B) instant {m.group(1)} is earlier than {HOLD_EARLIEST}"
+        return f"the default (B) instant {m.group(1)} is earlier than {HOLD_EARLIEST}", info
     if now_utc < instant:
-        return f"the host clock is before the recorded instant {m.group(1)}"
-    return None
+        return f"the host clock is before the recorded instant {m.group(1)}", info
+    req = _json_obj(blob(HOLD_REQUEST_REL))
+    if blob(HOLD_RESPONSE_REL) is not None or (req or {}).get("status") == "resolved":
+        return ("the default (B) path is closed: the intervention has a committed response.json or "
+                "is resolved (a dated amendment / clarification must handle it)"), info  # fmt: skip
+    info["hold_outcome"] = "default-B"
+    return None, info
+
+
+def hold_cleared(plan_text: str, now_utc: datetime, *, blob: Callable[[str], bytes | None] | None = None
+                 ) -> str | None:  # fmt: skip
+    """``None`` = cleared, else the reason (see ``hold_evaluate``)."""
+    return hold_evaluate(plan_text, now_utc, blob=blob)[0]
+
+
+def require_hold_info(now_utc: datetime | None = None, *, blob: Callable[[str], bytes | None] | None = None
+                      ) -> dict[str, Any]:  # fmt: skip
+    """Refuse (exit 2) unless the hold marker of the plan at ``ROOT`` holds (bound to the committed
+    intervention record); returns ``{hold_marker_sha256, hold_outcome, hold_response_sha256}``.
+    Called by ``rehearse`` / ``run`` before any transport module is imported."""
+    text = (ROOT / PLAN_REL).read_text(encoding="utf-8")
+    why, info = hold_evaluate(text, now_utc or datetime.now(UTC), blob=blob)
+    if why is not None:
+        raise refuse(f"the hold of A-13 item (13) is not cleared: {why}")
+    return {"hold_marker_sha256": str(B.sha256_bytes(_hold_lines(text)[0].encode("utf-8"))), **info}
 
 
 def require_hold_cleared(now_utc: datetime | None = None) -> str:
-    """Refuse (exit 2) unless the hold marker of the plan at ``ROOT`` holds; returns the sha256 of
-    the marker line.  Called by ``rehearse`` / ``run`` before any transport module is imported."""
-    text = (ROOT / PLAN_REL).read_text(encoding="utf-8")
-    why = hold_cleared(text, now_utc or datetime.now(UTC))
-    if why is not None:
-        raise refuse(f"the hold of A-13 item (13) is not cleared: {why}")
-    return str(B.sha256_bytes(_hold_lines(text)[0].encode("utf-8")))
+    """The sha256 of the marker line (see ``require_hold_info``)."""
+    return str(require_hold_info(now_utc)["hold_marker_sha256"])
 
 
 def host_thread_probe() -> dict[str, Any]:
@@ -1039,7 +1121,7 @@ def c3_host_gate(mode: str) -> dict[str, Any]:
     return {**ident, "mode": mode, "a13_rule_text_sha256": a13, "ledger_sha256": lsha,
             "ledger_doc": doc, "predicates_sha256": B.sha256_bytes(ppath.read_bytes()),
             "plan_sha256": B.sha256_bytes(plan.read_bytes()), "thread_probe": probe,
-            "hold_marker_sha256": None}  # fmt: skip
+            "hold_marker_sha256": None, "hold_outcome": None, "hold_response_sha256": None}  # fmt: skip
 
 
 def unit_by_name(name: str) -> dict[str, Any]:
@@ -1159,7 +1241,8 @@ def host_common(ctx: Mapping[str, Any], eff: Any, backend: str) -> dict[str, Any
         "npz_sha256": None if s is None else s.get("npz_sha256"),
         "ledger_sha256": ctx["ledger_sha256"], "predicates_sha256": ctx["predicates_sha256"],
         "a13_rule_text_sha256": ctx["a13_rule_text_sha256"], "plan_sha256": ctx["plan_sha256"],
-        "hold_marker_sha256": ctx["hold_marker_sha256"], "not_a_clinical_claim": True,
+        "hold_marker_sha256": ctx["hold_marker_sha256"], "hold_outcome": ctx["hold_outcome"],
+        "hold_response_sha256": ctx["hold_response_sha256"], "not_a_clinical_claim": True,
         "footer": FOOTER}  # fmt: skip
     if s is not None and "ion_candidate" in s:  # K arm: name, table id, labels, K1 status, class
         out["ion_candidate"] = s["ion_candidate"]
@@ -1270,7 +1353,7 @@ def require_rehearsal_unconsumed(ctx: Mapping[str, Any]) -> None:
 
 def cmd_rehearse() -> int:
     ctx = c3_host_gate("rehearsal")
-    ctx["hold_marker_sha256"] = require_hold_cleared()
+    ctx.update(require_hold_info())
     require_rehearsal_unconsumed(ctx)
     for u in c3_units():
         recs = [run_shard_c3(unit_plan(u, sh, "rehearsal"), "rehearsal", ctx)[1] for sh in (0, 1)]
@@ -1282,11 +1365,28 @@ def _git_ok(*args: str) -> bool:
     return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, check=False).returncode == 0
 
 
-def require_rehearsal_pass(ctx: Mapping[str, Any]) -> tuple[dict[str, Any], str]:
-    path = ROOT / C3_REL / REHEARSAL_NAME
-    if not path.is_file():
+def _verify_run_record(*args: Any, **kw: Any) -> tuple[str, str]:
+    """The signed-record verifier of ``infrastructure/validation/host_run_records`` (indirection)."""
+    status, why = D._host_modules()[1].verify_run_record(*args, **kw)
+    return str(status), str(why)
+
+
+def require_rehearsal_pass(ctx: Mapping[str, Any],
+                           blob: Callable[[str], bytes | None] | None = None) -> tuple[dict[str, Any], str]:  # fmt: skip
+    """Read the rehearsal record and the signed host-record copy as HEAD blobs, validate them
+    completely (``rehearsal_validate_c3``: signed record, manifest, structure, CONS-5, projection)
+    and check that the code between the rehearsed commit and HEAD is unchanged."""
+    blob = blob or head_blob
+    rel = f"{C3_REL}/{REHEARSAL_NAME}"
+    raw = blob(rel)
+    hraw = blob(f"{C3_REL}/{REHEARSAL_HOST_RECORD_NAME}")
+    if raw is None:
         raise refuse(f"no committed {REHEARSAL_NAME}: the rehearsal has not passed")
-    doc = json.loads(path.read_text(encoding="utf-8"))
+    if hraw is None:
+        raise refuse(f"no committed {REHEARSAL_HOST_RECORD_NAME}: the rehearsal run is not bound")
+    doc = _json_obj(raw)
+    if doc is None:
+        raise refuse(f"the committed {REHEARSAL_NAME} is not a JSON object")
     if doc.get("verdict") != "PASS":
         raise refuse(f"the rehearsal record verdict is {doc.get('verdict')!r}, not PASS")
     r = doc.get("code_sha")
@@ -1294,11 +1394,17 @@ def require_rehearsal_pass(ctx: Mapping[str, Any]) -> tuple[dict[str, Any], str]
         raise refuse("the rehearsal record carries no 40-hex code_sha")
     if doc.get("src_ionmc_tree") != ctx["src_ionmc_tree"]:
         raise refuse("the rehearsal src/ionmc tree differs from HEAD's")
+    ledger = _json_obj(blob(f"{C3_REL}/{LEDGER_NAME}"))
+    if ledger is None:
+        raise refuse("the committed c3 ledger is unreadable")
+    why = rehearsal_validate_c3(doc, hraw, ledger, trust=D.pinned_trust())
+    if why is not None:
+        raise refuse(f"the rehearsal record is not valid: {why}")
     if not _git_ok("diff", "--quiet", r, "HEAD", "--", "src", "validation/scripts", "infrastructure",
                    "tests"):  # fmt: skip
         raise refuse(f"src / validation/scripts / infrastructure / tests differ between the "
                      f"rehearsed commit {r[:12]} and HEAD (the evidence code must be the rehearsed code)")
-    return doc, B.sha256_bytes(path.read_bytes())
+    return doc, B.sha256_bytes(raw)
 
 
 def require_unit_unconsumed(u: Mapping[str, Any], ctx: Mapping[str, Any]) -> None:
@@ -1319,7 +1425,7 @@ def cmd_run_unit(unit: str) -> int:
     u = unit_by_name(unit)
     check_pairing(u)
     ctx = c3_host_gate("evidence")
-    ctx["hold_marker_sha256"] = require_hold_cleared()
+    ctx.update(require_hold_info())
     reh, reh_sha = require_rehearsal_pass(ctx)
     require_unit_unconsumed(u, ctx)
     want = ((reh.get("units") or {}).get(u["unit"]) or {}).get("eff_digest")
@@ -1339,7 +1445,7 @@ def cmd_run_parhist(case: str, arm: str) -> int:
     if case not in PARHIST_CASES or arm not in PARHIST_ARMS:
         raise refuse(f"PAR-HIST needs --case in {PARHIST_CASES} and --arm in {PARHIST_ARMS}")
     ctx = c3_host_gate("evidence")
-    ctx["hold_marker_sha256"] = require_hold_cleared()
+    ctx.update(require_hold_info())
     path = ROOT / C3_REL / PARHIST_LEDGER_NAME
     if not path.is_file():
         raise refuse(f"{path} is missing (run `seeds --par-hist` first)")
@@ -1387,7 +1493,8 @@ PROJ_STOP_H = 8.0  # the item (7) rehearsal-projection STOP
 N_REHEARSAL_ARTIFACTS = 112  # 56 json + 56 pkl
 _SHARD_UNIFORM = ("table_id", "table_request", "code_sha", "eff_digest", "dirty", "physics_extra",
                   "src_ionmc_tree", "sig", "ledger_sha256", "a13_rule_text_sha256",
-                  "plan_sha256", "predicates_sha256", "hold_marker_sha256", "ion_candidate")  # fmt: skip
+                  "plan_sha256", "predicates_sha256", "hold_marker_sha256", "hold_outcome",
+                  "hold_response_sha256", "ion_candidate")  # fmt: skip
 
 
 def _as_refusal(fn: Callable[..., Any], *args: Any, **kw: Any) -> Any:
@@ -1549,13 +1656,32 @@ def _repo_code_ok(r: str) -> bool:
         "diff", "--quiet", r, "HEAD", "--", "src", "validation/scripts", "infrastructure", "tests")
 
 
-def cmd_rehearse_bind(generated: Path | None = None, host_records: Path | None = None) -> int:
-    """Sandbox: bind the 112 rehearsal artifacts to ONE verified signed host run, combine per unit,
-    evaluate CONS-5, project the LV time and write ONCE ``c3/rehearsal-c3.json``.  Exit 0 on PASS,
-    ``EXIT_STOP`` on a STOP verdict (record written), 2 on a refusal."""
-    require_clean_tree("sandbox")
-    out = ROOT / C3_REL / REHEARSAL_NAME
-    _refuse_existing(out)
+def _manifest_digest(files: Mapping[str, str]) -> str:
+    """The host runner's ``output_manifest_sha256`` rule (r2_io ``published_manifest``): sha256 over
+    the sorted lines ``f"{rel}\\0{sha}\\n"``."""
+    lines = "".join(f"{rel}\0{files[rel]}\n" for rel in sorted(files))
+    return hashlib.sha256(lines.encode("utf-8")).hexdigest()
+
+
+def _rehearsal_names() -> list[str]:
+    return [f"{u['unit']}-s{sh}.{ext}" for u in c3_units() for sh in (0, 1) for ext in ("json", "pkl")]
+
+
+def _rehearsal_keys() -> set[str]:
+    return {f"validation/generated/v3009/{GENERATED_SUBDIR['rehearsal']}/{n}" for n in _rehearsal_names()}
+
+
+def _duration_of(host_rec: Mapping[str, Any]) -> float:
+    d = host_rec.get("duration_seconds")
+    if isinstance(d, bool) or not isinstance(d, (int, float)) or not math.isfinite(d) or d < 0:
+        raise refuse(f"the host-run record has no finite non-negative duration_seconds ({d!r})")
+    return float(d)
+
+
+def compute_rehearsal_record(generated: Path, host_records: Path) -> dict[str, Any]:
+    """Bind the 112 rehearsal artifacts to ONE verified signed host run, combine per unit, evaluate
+    CONS-5, project the LV time and return the rehearsal record (nothing is written).  Used by
+    ``rehearse --bind`` and recomputed by ``seal --bind``; refuses (exit 2) on any inconsistency."""
     plan_path, c3dir = ROOT / PLAN_REL, ROOT / C3_REL
     a13 = a13_rule_text_sha256(plan_path)
     if a13 != A13_HASH_EXPECTED:
@@ -1563,8 +1689,6 @@ def cmd_rehearse_bind(generated: Path | None = None, host_records: Path | None =
     lraw = (c3dir / LEDGER_NAME).read_bytes() if (c3dir / LEDGER_NAME).is_file() else b""
     if B.sha256_bytes(lraw) != C3_LEDGER_SHA256:
         raise refuse("the c3 ledger sha256 differs from C3_LEDGER_SHA256")
-    generated = generated if generated is not None else D.generated_dir()
-    host_records = host_records if host_records is not None else D.host_records_dir()
     sub = GENERATED_SUBDIR["rehearsal"]
     items: list[tuple[Path, str]] = []
     where: dict[tuple[str, int], tuple[Path, Path]] = {}
@@ -1588,11 +1712,20 @@ def cmd_rehearse_bind(generated: Path | None = None, host_records: Path | None =
     r_sha = json.loads(where[(c3_units()[0]["unit"], 0)][0].read_text(encoding="utf-8")).get("code_sha")
     if not isinstance(r_sha, str) or not re.fullmatch(r"[0-9a-f]{40}", r_sha):
         raise refuse("the first rehearsal record carries no 40-hex code_sha")
-    rsha = _as_refusal(D.bind_artifacts, items, True, generated, host_records, r_sha,
-                       expected_argv_c3({"cmd": "rehearse"}), sub)  # fmt: skip
+    argv = expected_argv_c3({"cmd": "rehearse"})
+    rsha = _as_refusal(D.bind_artifacts, items, True, generated, host_records, r_sha, argv, sub)
     if not _repo_code_ok(r_sha):
         raise refuse(f"HEAD is not the rehearsed commit {r_sha[:12]} or a records-only descendant "
                      "(src / validation/scripts / infrastructure / tests differ)")  # fmt: skip
+    files, fsha = _as_refusal(D.verify_host_run, rid, generated, host_records, r_sha, argv)
+    hrec_path = host_records / f"{rid}.json"
+    hbytes = hrec_path.read_bytes() if hrec_path.is_file() else b""
+    if fsha != rsha[rid] or B.sha256_bytes(hbytes) != rsha[rid]:
+        raise refuse("the signed host-run record file differs from the verified record")
+    if set(files) != _rehearsal_keys():
+        raise refuse("the signed run's published files are not exactly the 112 planned rehearsal "
+                     "artifacts")  # fmt: skip
+    duration = _duration_of(json.loads(hbytes.decode("utf-8")))
     loaded: dict[tuple[str, int], tuple[dict[str, Any], Any]] = {
         k: _as_refusal(D.load_partial, jp) for k, (jp, _) in where.items()}  # fmt: skip
     first = next(iter(loaded.values()))[0]
@@ -1603,6 +1736,12 @@ def cmd_rehearse_bind(generated: Path | None = None, host_records: Path | None =
     for key in ("plan_sha256", "predicates_sha256", "hold_marker_sha256"):
         if any(r.get(key) != first.get(key) for r, _ in loaded.values()) or not first.get(key):
             raise refuse(f"the rehearsal records differ in (or lack) {key}")
+    for key in ("hold_outcome", "hold_response_sha256"):
+        if any(r.get(key) != first.get(key) for r, _ in loaded.values()):
+            raise refuse(f"the rehearsal records differ in {key}")
+    if _hold_fields_problem(first.get("hold_outcome"), first.get("hold_response_sha256")):
+        raise refuse(f"the rehearsal records' hold outcome is invalid: "
+                     f"{_hold_fields_problem(first.get('hold_outcome'), first.get('hold_response_sha256'))}")  # fmt: skip
     pred = c3dir / PRED_NAME
     if pred.is_file() and B.sha256_bytes(pred.read_bytes()) != first["predicates_sha256"]:
         raise refuse("the records' predicates sha256 differs from the committed predicates.json")
@@ -1620,9 +1759,12 @@ def cmd_rehearse_bind(generated: Path | None = None, host_records: Path | None =
         ent: dict[str, Any] = {
             "seeds": list(m["seeds"]), "n": m["n"], "batches": m["plan"]["batches"],
             "eff_digest": m["eff_digest"], "table_id": m["table_id"], "counters": t["counters"],
-            "fractions": t["fractions"], "within_bounds": t["within_bounds"],
-            "violations": t["violations"], "nuclear_off": t["nuclear_off"],
-            "hist_per_s": rates[nm], "wall_s": m["wall_s"], "n_evidence_total": 2 * int(u["n"])}  # fmt: skip
+            "fractions": t["fractions"], "n_histories": t["n_histories"],
+            "within_bounds": t["within_bounds"], "violations": t["violations"],
+            "nuclear_off": t["nuclear_off"], "hist_per_s": rates[nm], "wall_s": m["wall_s"],
+            "n_evidence_total": 2 * int(u["n"]),
+            "artifact_sha256": [{"shard": sh, "json": files[_pkey(where[(nm, sh)][0].name)],
+                                 "pkl": files[_pkey(where[(nm, sh)][1].name)]} for sh in (0, 1)]}  # fmt: skip
         if m["ion_candidate"] is not None:
             ent["ion_candidate"] = m["ion_candidate"]
         units_rec[nm] = ent
@@ -1642,18 +1784,211 @@ def cmd_rehearse_bind(generated: Path | None = None, host_records: Path | None =
                              "record_sha256": B.sha256_bytes(jp.read_bytes())})  # fmt: skip
     rec = {"schema": SCHEMA_REHEARSAL, "verdict": verdict, "stop_units": stop, "code_sha": r_sha,
            "src_ionmc_tree": C3_SRC_TREE, "run_id": rid, "host_record_sha256": rsha[rid],
+           "duration_seconds": duration, "published_manifest": dict(sorted(files.items())),
+           "output_manifest_sha256": _manifest_digest(files),
            "a13_rule_text_sha256": A13_HASH_EXPECTED, "ledger_sha256": C3_LEDGER_SHA256,
            "predicates_sha256": first["predicates_sha256"], "plan_sha256": first["plan_sha256"],
-           "hold_marker_line_sha256": first["hold_marker_sha256"], "units": units_rec,
+           "hold_marker_line_sha256": first["hold_marker_sha256"],
+           "hold_outcome": first.get("hold_outcome"),
+           "hold_response_sha256": first.get("hold_response_sha256"), "units": units_rec,
            "cons5_table": rows, "projection": proj, "consumed_seeds": consumed,
            "not_a_clinical_claim": True, "footer": FOOTER}  # fmt: skip
     _walk_no_source(rec)
+    return rec
+
+
+def _pkey(name: str) -> str:
+    return f"validation/generated/v3009/{GENERATED_SUBDIR['rehearsal']}/{name}"
+
+
+def _hold_fields_problem(outcome: Any, sha: Any) -> str | None:
+    if outcome == "default-B":
+        return None if sha is None else "hold_response_sha256 must be null for default-B"
+    if outcome == "answered":
+        return None if isinstance(sha, str) and _HEX64.fullmatch(sha) else "hold_response_sha256 is not a sha256"
+    return f"hold_outcome {outcome!r} is not one of {HOLD_OUTCOMES}"
+
+
+def cmd_rehearse_bind(generated: Path | None = None, host_records: Path | None = None) -> int:
+    """Sandbox: bind the 112 rehearsal artifacts to ONE verified signed host run, combine per unit,
+    evaluate CONS-5, project the LV time and write ONCE ``c3/rehearsal-c3.json`` and the verbatim
+    signed host-run record ``c3/rehearsal-host-record.json``.  Exit 0 on PASS, ``EXIT_STOP`` on a
+    STOP verdict (records written), 2 on a refusal."""
+    require_clean_tree("sandbox")
+    out = ROOT / C3_REL / REHEARSAL_NAME
+    hout = ROOT / C3_REL / REHEARSAL_HOST_RECORD_NAME
+    _refuse_existing(out)
+    _refuse_existing(hout)
+    generated = generated if generated is not None else D.generated_dir()
+    host_records = host_records if host_records is not None else D.host_records_dir()
+    rec = compute_rehearsal_record(generated, host_records)
+    rows, proj, verdict = rec["cons5_table"], rec["projection"], rec["verdict"]
     print(format_cons5_table(rows))
     print(f"projection: {proj['total_h']:.2f} h (cap {PROJ_CAP_H:g} h, STOP {PROJ_STOP_H:g} h); verdict {verdict}")
     out.parent.mkdir(parents=True, exist_ok=True)
+    hbytes = (host_records / f"{rec['run_id']}.json").read_bytes()
+    with hout.open("xb") as fh:  # the verbatim signed record, written once
+        fh.write(hbytes)
     with out.open("x", encoding="utf-8") as fh:  # written once, never overwritten
-        fh.write(json.dumps(rec, indent=1, sort_keys=True, default=float) + "\n")
+        fh.write(_dump_rehearsal(rec))
     return EXIT_STOP if verdict == "STOP" else 0
+
+
+def _dump_rehearsal(rec: Mapping[str, Any]) -> str:
+    return json.dumps(rec, indent=1, sort_keys=True, default=float) + "\n"
+
+
+def _rehearsal_problem(rec: Mapping[str, Any], hbytes: bytes, ledger: Mapping[str, Any],
+                       trust: Mapping[str, Any]) -> str | None:  # fmt: skip
+    for key in ("schema", "verdict", "code_sha", "run_id", "published_manifest", "units",
+                "consumed_seeds", "projection", "cons5_table", "stop_units"):  # fmt: skip
+        if key not in rec:
+            return f"the rehearsal record lacks {key}"
+    # (f) identity constants
+    if rec["schema"] != SCHEMA_REHEARSAL:
+        return "the rehearsal record schema differs"
+    if "source" in _walk_keys(rec) or "source" in rec:
+        return "the rehearsal record carries a `source` key"
+    if rec.get("footer") != FOOTER or rec.get("not_a_clinical_claim") is not True:
+        return "the rehearsal record footer is missing"
+    r_sha = rec["code_sha"]
+    if not isinstance(r_sha, str) or not _HEX40.fullmatch(r_sha):
+        return "code_sha is not a 40-hex commit"
+    if rec.get("src_ionmc_tree") != C3_SRC_TREE:
+        return "src_ionmc_tree differs from the frozen C3_SRC_TREE"
+    if rec.get("ledger_sha256") != C3_LEDGER_SHA256:
+        return "ledger_sha256 differs from the frozen C3_LEDGER_SHA256"
+    if rec.get("a13_rule_text_sha256") != A13_HASH_EXPECTED:
+        return "a13_rule_text_sha256 differs from the frozen hash"
+    for key in ("plan_sha256", "predicates_sha256", "hold_marker_line_sha256"):
+        if not _HEX64.fullmatch(str(rec.get(key))):
+            return f"{key} is not a sha256"
+    why = _hold_fields_problem(rec.get("hold_outcome"), rec.get("hold_response_sha256"))
+    if why is not None:
+        return why
+    why = ledger_validate_c3(ledger)
+    if why is not None:
+        return f"ledger invalid: {why}"
+    # (a) the signed host-run record, the published manifest and the output digest
+    pm = rec["published_manifest"]
+    if not isinstance(pm, dict) or any(not isinstance(v, str) or not _HEX64.fullmatch(v) for v in pm.values()):
+        return "published_manifest is not {path: sha256}"
+    digest = _manifest_digest(pm)
+    if rec.get("output_manifest_sha256") != digest:
+        return "output_manifest_sha256 differs from the digest recomputed from published_manifest"
+    hrec = json.loads(hbytes.decode("utf-8"))
+    if not isinstance(hrec, dict):
+        return "the host-run record is not a JSON object"
+    status, why2 = _verify_run_record(hrec, "V3-009", r_sha, rec["run_id"], trust,
+                                      expected_output_manifest_sha256=digest)  # fmt: skip
+    if status != "verified":
+        return f"the host-run record is {status}: {why2}"
+    if hrec.get("argv") != expected_argv_c3({"cmd": "rehearse"}):
+        return "the host run did not execute the planned rehearse command"
+    ok = (hrec.get("succeeded") is True and hrec.get("exit_code") == 0
+          and hrec.get("timed_out") is False and hrec.get("dirty_before") is False
+          and hrec.get("dirty_after") is False and hrec.get("committed_state_unchanged") is True
+          and hrec.get("sha") == r_sha and hrec.get("sha_after") == r_sha)  # fmt: skip
+    if not ok:
+        return "the host run did not succeed cleanly on the rehearsed commit"
+    if _sha(hbytes) != rec.get("host_record_sha256"):
+        return "host_record_sha256 differs from the sha256 of the host-record copy"
+    if hrec.get("output_manifest_sha256") != rec.get("output_manifest_sha256"):
+        return "the host record's output_manifest_sha256 differs from the rehearsal record's"
+    dur = hrec.get("duration_seconds")
+    if rec.get("duration_seconds") != dur or isinstance(dur, bool) or not isinstance(
+            dur, (int, float)) or not math.isfinite(dur) or dur < 0:  # fmt: skip
+        return "duration_seconds differs from the signed record or is not finite non-negative"
+    # (b) the 112 published artifacts
+    if set(pm) != _rehearsal_keys() or len(pm) != N_REHEARSAL_ARTIFACTS:
+        return "published_manifest is not exactly the 112 planned rehearsal artifacts"
+    # (c) structure
+    unit_names = [u["unit"] for u in c3_units()]
+    units = rec["units"]
+    if not isinstance(units, dict) or sorted(units) != sorted(unit_names):
+        return "the units are not exactly the 28 planned units"
+    seeds = {(e["unit"], e["shard"]): e["seed"] for e in ledger["entries"] if e["purpose"] == "rehearsal"}
+    rates: dict[str, float] = {}
+    viol_units: list[str] = []
+    for u in c3_units():
+        nm, ent = u["unit"], units[u["unit"]]
+        want_seeds = [seeds[(nm, 0)], seeds[(nm, 1)]]
+        if ent.get("seeds") != want_seeds:
+            return f"{nm}: seeds differ from the ledger's rehearsal entries"
+        if ent.get("n") != 2 * REH_HIST_PER_BATCH * REH_BATCHES or ent.get("batches") != 2 * REH_BATCHES:
+            return f"{nm}: n / batches differ from the rehearsal plan"
+        if not _HEX64.fullmatch(str(ent.get("eff_digest"))):
+            return f"{nm}: eff_digest is not a sha256"
+        rate = ent.get("hist_per_s")
+        if isinstance(rate, bool) or not isinstance(rate, (int, float)) or not rate > 0 or not math.isfinite(rate):
+            return f"{nm}: hist_per_s is not positive"
+        rates[nm] = float(rate)
+        off = u["control"] == "nuclear-off"
+        if ent.get("nuclear_off") is not off:
+            return f"{nm}: nuclear_off is not {off}"
+        cnt, frac = ent.get("counters"), ent.get("fractions")
+        if (cnt is None or frac is None) != off or (off and (cnt is not None or frac is not None)):
+            return f"{nm}: counters / fractions presence differs from the nuclear-off rule"
+        arts = ent.get("artifact_sha256")
+        want_arts = [{"shard": sh, "json": pm[_pkey(f"{nm}-s{sh}.json")], "pkl": pm[_pkey(f"{nm}-s{sh}.pkl")]}
+                     for sh in (0, 1)]  # fmt: skip
+        if arts != want_arts:
+            return f"{nm}: artifact_sha256 differs from the published manifest"
+        # (d) CONS-5 recomputed from the stored counters / fractions
+        block = None if off else {"bounds": GRADE.FROZEN_STORED_BOUNDS, "n_histories": ent.get("n_histories"),
+                                  "counts": cnt, "fractions": frac}  # fmt: skip
+        if block is not None and ent["n_histories"] != ent["n"]:
+            return f"{nm}: n_histories differs from n"
+        viol = _unit_cons5_violations(u, None if block is None else {"cons5": block})
+        within = None if (off and not viol) else not viol
+        if ent.get("violations") != viol or ent.get("within_bounds") != within:
+            return f"{nm}: stored within_bounds / violations differ from the recomputed CONS-5 rule"
+        if viol:
+            viol_units.append(nm)
+    if viol_units:
+        return f"CONS-5 violated in {viol_units[:3]}"
+    if rec["verdict"] != "PASS" or rec["stop_units"] != []:
+        return "the verdict is not PASS with no stop units"
+    consumed = rec["consumed_seeds"]
+    want_keys = [(u["unit"], sh) for u in c3_units() for sh in (0, 1)]
+    if not isinstance(consumed, list) or [(c.get("unit"), c.get("shard")) for c in consumed] != want_keys:
+        return "consumed_seeds are not the 56 planned (unit, shard) entries"
+    for c in consumed:
+        if (c["seed"] != seeds[(c["unit"], c["shard"])] or c.get("run_id") != rec["run_id"]
+                or c.get("host_record_sha256") != rec["host_record_sha256"]
+                or c.get("code_sha") != r_sha or not _HEX64.fullmatch(str(c.get("record_sha256")))):  # fmt: skip
+            return f"consumed seed of {c['unit']}-s{c['shard']} differs from the ledger / run"
+    # (e) projection
+    proj = project_c3(rates)
+    if json.loads(json.dumps(proj)) != rec["projection"]:
+        return "the stored projection differs from the one recomputed from the stored rates"
+    if proj["within_cap"] is not True or proj["within_stop"] is not True:
+        return "the recomputed projection is beyond the cap or the 8 h STOP"
+    table = rec["cons5_table"]
+    if not isinstance(table, list) or [r.get("unit") for r in table] != unit_names or any(
+            r.get("violations") != units[r["unit"]]["violations"]
+            or r.get("within_bounds") != units[r["unit"]]["within_bounds"] for r in table):  # fmt: skip
+        return "the cons5_table differs from the unit records"
+    return None
+
+
+def rehearsal_validate_c3(record: Mapping[str, Any], host_record_bytes: bytes,
+                          ledger: Mapping[str, Any], *, trust: Mapping[str, Any],
+                          now: datetime | None = None) -> str | None:  # fmt: skip
+    """``None`` iff the rehearsal record is a self-authenticating, fully validated PASS: the signed
+    host-run record (verified against ``trust``, the planned argv, a clean successful run at the
+    rehearsed commit, its output digest equal to the digest recomputed from the record's
+    ``published_manifest``), the 112 artifact digests, the 28 units / 56 ledger seeds, CONS-5
+    recomputed from the stored counters and fractions, and the LV projection recomputed from the
+    stored rates.  Pure; returns the first problem.  ``now`` is accepted for interface stability
+    (no clock rule applies)."""
+    del now
+    try:
+        return _rehearsal_problem(record, host_record_bytes, ledger, trust)
+    except SystemExit as exc:
+        return str(exc.code) if isinstance(exc.code, str) else f"refused (exit {exc.code})"
+    except (KeyError, TypeError, ValueError, IndexError, AttributeError) as exc:
+        return f"malformed rehearsal record: {type(exc).__name__}: {exc}"
 
 
 _HEX64 = re.compile(r"[0-9a-f]{64}")
@@ -1733,7 +2068,8 @@ ALLOWED_DIFF_RULE = (
     "git diff --no-renames --name-status S T contains only A lines for c3/seed-binding-c3.json, "
     "the 28 c3/summary-<unit>.json and the 6 c3/par-hist-<case>-<arm>.json (no plan, decision, "
     "src, tests, scripts, infrastructure or contract path); git diff --name-status T U adds only "
-    "c3/seal-manifest.json"
+    "c3/seal-manifest.json and its bound forced-path evidence (c3/ci-at-S.json and "
+    "c3/parhist-ci-at-S/{log.txt,meta.json,command.txt})"
 )
 
 
@@ -1982,7 +2318,8 @@ def cmd_seal_bind(generated: Path | None = None, host_records: Path | None = Non
         raise refuse(f"seal --bind already wrote records ({old[:3]}); written once, never overwritten")
     if ident["src_ionmc_tree"] != C3_SRC_TREE:
         raise refuse(f"HEAD:src/ionmc {ident['src_ionmc_tree']} != frozen C3_SRC_TREE")
-    hold_sha = require_hold_cleared()
+    hold = require_hold_info()
+    hold_sha = hold["hold_marker_sha256"]
     reh, reh_sha = require_rehearsal_pass(ident)
     ph_path = c3dir / PARHIST_LEDGER_NAME
     if not ph_path.is_file():
@@ -1997,6 +2334,15 @@ def cmd_seal_bind(generated: Path | None = None, host_records: Path | None = Non
     host_records = host_records if host_records is not None else D.host_records_dir()
     sub = GENERATED_SUBDIR["evidence"]
     plan_sha = _sha(plan_path.read_bytes())
+    # the committed rehearsal record is RECOMPUTED from the signed rehearsal artifacts (all keys)
+    want_reh = json.loads(_dump_rehearsal(compute_rehearsal_record(generated, host_records)))
+    for k in sorted({*want_reh, *reh}):
+        if want_reh.get(k) != reh.get(k):
+            raise refuse(f"the committed rehearsal record differs from its recomputation from the "
+                         f"signed artifacts (first differing key: {k})")  # fmt: skip
+    if (reh.get("hold_outcome"), reh.get("hold_response_sha256")) != (
+            hold["hold_outcome"], hold["hold_response_sha256"]):  # fmt: skip
+        raise refuse("the live hold outcome differs from the rehearsal record's")
 
     def find(name: str) -> tuple[Path, str]:
         return _as_refusal(D.discover, generated, False, name, sub)  # type: ignore[no-any-return]
@@ -2045,10 +2391,18 @@ def cmd_seal_bind(generated: Path | None = None, host_records: Path | None = Non
         argv = expected_argv_c3({"cmd": "run", "par_hist": True, "case": case, "arm": arm})
         host_sha.update(_as_refusal(D.bind_artifacts, [(jp, rid)], False, generated, host_records,
                                     s_sha, argv, sub))  # fmt: skip
+    duration: dict[str, float] = {}  # actual LV seconds of each signed run (the verified record files)
+    for rid in host_sha:
+        hb = (host_records / f"{rid}.json").read_bytes()
+        if _sha(hb) != host_sha[rid]:
+            raise refuse(f"the host-record file of {rid} differs from the verified record")
+        duration[rid] = _duration_of(json.loads(hb.decode("utf-8")))
     # -- uniform provenance equal to the rehearsal record's (the plan: to the live plan at S)
     live = {"src_ionmc_tree": C3_SRC_TREE, "ledger_sha256": C3_LEDGER_SHA256,
             "a13_rule_text_sha256": A13_HASH_EXPECTED, "plan_sha256": plan_sha,
-            "predicates_sha256": reh["predicates_sha256"], "hold_marker_sha256": hold_sha}  # fmt: skip
+            "predicates_sha256": reh["predicates_sha256"], "hold_marker_sha256": hold_sha,
+            "hold_outcome": hold["hold_outcome"],
+            "hold_response_sha256": hold["hold_response_sha256"]}  # fmt: skip
     if reh["hold_marker_line_sha256"] != hold_sha:
         raise refuse("the live hold-marker line differs from the rehearsal record's")
     loaded: dict[tuple[str, int], tuple[dict[str, Any], Any]] = {}
@@ -2111,13 +2465,14 @@ def cmd_seal_bind(generated: Path | None = None, host_records: Path | None = Non
             src = {"run_id": rid, "host_record_sha256": host_sha[rid], "code_sha": s_sha,
                    "record_sha256": rec_sha[(u["unit"], sh)]}  # fmt: skip
             entries.append(_bound_record(src, seed=int(loaded[(u["unit"], sh)][0]["plan"]["seed"]),
-                                         unit=u["unit"], shard=sh))  # fmt: skip
+                                         unit=u["unit"], shard=sh, duration_seconds=duration[rid]))
     ph_entries, ph_copies = [], {}
     for (case, arm), (jp, rid) in ph_files.items():
         rsha = _sha_file(jp)
         ph_entries.append(_bound_record({"run_id": rid, "host_record_sha256": host_sha[rid],
                                          "code_sha": s_sha, "record_sha256": rsha},
-                                        seed=int(ph_recs[(case, arm)]["seeds"][0]), case=case, arm=arm))  # fmt: skip
+                                        seed=int(ph_recs[(case, arm)]["seeds"][0]), case=case, arm=arm,
+                                        duration_seconds=duration[rid]))
         ph_copies[(case, arm)] = {**ph_recs[(case, arm)], "schema_copy": SCHEMA_PARHIST_COPY,
                                   "bound_run_id": rid, "host_record_sha256": host_sha[rid],
                                   "published_record_sha256": rsha}  # fmt: skip
@@ -2125,7 +2480,8 @@ def cmd_seal_bind(generated: Path | None = None, host_records: Path | None = Non
                "ledger_sha256": C3_LEDGER_SHA256, "parhist_ledger_sha256": _sha(ph_raw),
                "rehearsal_record_sha256": reh_sha, "rehearsal_code_sha": reh["code_sha"],
                "a13_rule_text_sha256": A13_HASH_EXPECTED, "plan_sha256": plan_sha,
-               "hold_marker_line_sha256": hold_sha, "entries": entries,
+               "hold_marker_line_sha256": hold_sha, "hold_outcome": hold["hold_outcome"],
+               "hold_response_sha256": hold["hold_response_sha256"], "entries": entries,
                "parhist_entries": ph_entries, "not_a_clinical_claim": True, "footer": FOOTER}  # fmt: skip
     why = binding_validate_c3(ledger, binding, ph_doc)
     if why is not None:
@@ -2221,10 +2577,250 @@ def _b1r_names(rev: str) -> list[str]:
     return sorted(Path(n).name for n in _ls_names(rev, B1_REL) if n.endswith("-attempt-2.json"))
 
 
-def build_manifest(t_sha: str, s_sha: str, c3dir_rel: str = C3_REL) -> dict[str, Any]:
-    """The seal manifest of memo section 3, read from the blobs at ``T`` (raises ``_Problem``)."""
+LV_CAP_S = int(PROJ_CAP_H * 3600)  # the section F cap on the actual LV duration (16 h)
+
+
+def _lv_run(run_id: Any, kind: str, dur: Any) -> dict[str, Any]:
+    _need(isinstance(run_id, str) and bool(run_id), f"{kind}: a run id is missing")
+    _need(not isinstance(dur, bool) and isinstance(dur, (int, float)) and math.isfinite(dur)
+          and dur >= 0, f"{kind} run {run_id}: duration_seconds {dur!r} is missing or not a "
+          "finite non-negative number")  # fmt: skip
+    return {"run_id": run_id, "kind": kind, "duration_seconds": float(dur)}
+
+
+def lv_accounting(binding: Mapping[str, Any], reh: Mapping[str, Any],
+                  host_rec: Mapping[str, Any]) -> dict[str, Any]:
+    """Actual LV duration of the 28 evidence-unit runs, the six PAR-HIST runs (bound durations of
+    the signed records) and the rehearsal run, against the 16 h cap (``_Problem`` on a missing /
+    inconsistent duration or a breach)."""
+    runs: dict[str, dict[str, Any]] = {}
+    for e in binding["entries"]:
+        r = _lv_run(e.get("run_id"), "evidence", e.get("duration_seconds"))
+        _need(runs.setdefault(r["run_id"], r) == r, f"unit run {r['run_id']}: shard durations differ")
+    for e in binding["parhist_entries"]:
+        r = _lv_run(e.get("run_id"), "par-hist", e.get("duration_seconds"))
+        _need(runs.setdefault(r["run_id"], r) == r, f"PAR-HIST run {r['run_id']}: durations differ")
+    r = _lv_run(reh.get("run_id"), "rehearsal", host_rec.get("duration_seconds"))
+    _need(reh.get("duration_seconds") == r["duration_seconds"],
+          "the rehearsal duration differs between its record and the signed host record")  # fmt: skip
+    _need(r["run_id"] not in runs, "the rehearsal run id is also an evidence run id")
+    runs[r["run_id"]] = r
+    _need(len(runs) == 28 + N_PARHIST + 1, f"{len(runs)} LV runs, not {28 + N_PARHIST + 1}")
+    return _lv_block(list(runs.values()))
+
+
+def _lv_block(runs: list[dict[str, Any]]) -> dict[str, Any]:
+    total = math.fsum(r["duration_seconds"] for r in runs)
+    _need(total <= LV_CAP_S, f"the actual LV duration {total:.1f} s exceeds the {LV_CAP_S} s cap")
+    return {"runs": runs, "total_seconds": total, "cap_seconds": LV_CAP_S, "within_cap": True}
+
+
+# --- seal: recomputation from the signed partials, bound forced-path CI evidence ----------------
+CI_NAME = "ci-at-S.json"
+PARHIST_CI_DIR = "parhist-ci-at-S"
+PARHIST_CI_FILES = ("log.txt", "meta.json", "command.txt")
+PARHIST_TEST_REL = "tests/ionmc/test_v3_009_b1_par_hist.py"
+CI_PR_NUMBER = 97
+
+
+def _gkey(subdir: str, name: str) -> str:
+    return f"validation/generated/v3009/{subdir}/{name}"
+
+
+def _first_diff(a: Any, b: Any, path: str = "") -> str | None:
+    """Path of the first difference between two parsed JSON values (NaN-safe via ``_dump``)."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        for k in sorted({*a, *b}, key=str):
+            if k not in a or k not in b:
+                return f"{path}/{k}"
+            d = _first_diff(a[k], b[k], f"{path}/{k}")
+            if d is not None:
+                return d
+        return None
+    if isinstance(a, list) and isinstance(b, list) and len(a) == len(b):
+        for i, (x, y) in enumerate(zip(a, b, strict=True)):
+            d = _first_diff(x, y, f"{path}[{i}]")
+            if d is not None:
+                return d
+        return None
+    return None if _dump(a) == _dump(b) else (path or "/")
+
+
+def _compare_rebuilt(label: str, rebuilt: Mapping[str, Any], committed: bytes) -> str:
+    """The rebuilt record (parsed after the ``B.dumps`` round trip) must equal the committed one in
+    every key; returns the sha256 of the rebuilt serialisation (``_Problem`` naming the key)."""
+    text = _dump(rebuilt)
+    d = _first_diff(json.loads(text), json.loads(committed), "")
+    _need(d is None, f"{label}: the committed file differs from its rebuild from the signed "
+                     f"partials at {d}")  # fmt: skip
+    return _sha(text.encode("utf-8"))
+
+
+def rebuild_unit_summary(u: Mapping[str, Any], run_id: str, generated: Path, host_records: Path,
+                         rehearsal_record: Mapping[str, Any], s_sha: str) -> dict[str, Any]:  # fmt: skip
+    """Finding 3: ``D.verify_host_run`` of the unit's run, the bound ``json`` + ``pkl`` of both
+    shards loaded with ``D.load_partial`` (digests against the signed manifest), the exact
+    ``c3_combine`` in evidence mode and ``unit_summary`` -- everything the committed summary holds
+    (CONS-5 counters, ``super_batches``, estimators) recomputed from the signed artifacts."""
+    nm, sub = u["unit"], GENERATED_SUBDIR["evidence"]
+    files, host_sha = D.verify_host_run(run_id, generated, host_records, s_sha,
+                                        expected_argv_c3({"cmd": "run", "unit": nm}))  # fmt: skip
+    shards: list[tuple[dict[str, Any], str]] = []
+    parts: list[tuple[dict[str, Any], Any]] = []
+    for sh in (0, 1):
+        jp = generated / run_id / "v3009" / sub / f"{nm}-s{sh}.json"
+        _need(jp.is_file(), f"{nm}: the published shard {sh} is missing")
+        _need(files.get(_gkey(sub, jp.name)) == _sha_file(jp),
+              f"{nm}: shard {sh} json differs from the signed run's manifest")  # fmt: skip
+        rec, part = D.load_partial(jp)
+        _need(isinstance(rec.get("pkl"), str)
+              and files.get(_gkey(sub, rec["pkl"])) == _sha_file(jp.parent / rec["pkl"]),
+              f"{nm}: shard {sh} pickle differs from the signed run's manifest")  # fmt: skip
+        _need(rec.get("mode") == "evidence" and rec.get("dirty") is False
+              and rec.get("code_sha") == s_sha, f"{nm}: shard {sh} is not a clean evidence record at S")
+        want_dig = ((rehearsal_record.get("units") or {}).get(nm) or {}).get("eff_digest")
+        _need(rec.get("eff_digest") == want_dig, f"{nm}: eff_digest differs from the rehearsal's")
+        parts.append((rec, part))
+        shards.append((rec, _sha_file(jp)))
+    comb = c3_combine(parts, "evidence", run_ids={0: run_id, 1: run_id})
+    row = cons5_table({nm: comb})[nm]
+    return unit_summary(u, comb, shards, run_id, host_sha, row)
+
+
+def rebuild_parhist_copy(case: str, arm: str, run_id: str, generated: Path, host_records: Path,
+                         s_sha: str) -> dict[str, Any]:  # fmt: skip
+    """The committed ``par-hist-<case>-<arm>.json`` rebuilt from the signed published record."""
+    sub = GENERATED_SUBDIR["evidence"]
+    argv = expected_argv_c3({"cmd": "run", "par_hist": True, "case": case, "arm": arm})
+    files, host_sha = D.verify_host_run(run_id, generated, host_records, s_sha, argv)
+    jp = generated / run_id / "v3009" / sub / f"par-hist-{case}-{arm}.json"
+    _need(jp.is_file(), f"PAR-HIST {case}-{arm}: the published record is missing")
+    rsha = _sha_file(jp)
+    _need(files.get(_gkey(sub, jp.name)) == rsha,
+          f"PAR-HIST {case}-{arm}: the record differs from the signed run's manifest")  # fmt: skip
+    rec = json.loads(jp.read_text(encoding="utf-8"))
+    cp = {**rec, "schema_copy": SCHEMA_PARHIST_COPY, "bound_run_id": run_id,
+          "host_record_sha256": host_sha, "published_record_sha256": rsha}  # fmt: skip
+    _walk_no_source(cp)
+    return cp
+
+
+def rebuild_all(binding: Mapping[str, Any], reh: Mapping[str, Any], read: Callable[[str], bytes],
+                generated: Path, host_records: Path, s_sha: str) -> dict[str, Any]:  # fmt: skip
+    """All 28 summaries and 6 PAR-HIST copies rebuilt from the signed partials and compared with
+    the committed files (``read(name)``); returns the per-file rebuilt sha256 digests."""
+    run_of = {e["unit"]: e["run_id"] for e in binding["entries"]}
+    units: dict[str, str] = {}
+    for u in c3_units():
+        nm = u["unit"]
+        _need(nm in run_of, f"{nm}: the binding names no run")
+        sm = rebuild_unit_summary(u, run_of[nm], generated, host_records, reh, s_sha)
+        units[nm] = _compare_rebuilt(f"summary-{nm}", sm, read(f"summary-{nm}.json"))
+    par: dict[str, str] = {}
+    for e in binding["parhist_entries"]:
+        key = f"{e['case']}-{e['arm']}"
+        cp = rebuild_parhist_copy(e["case"], e["arm"], e["run_id"], generated, host_records, s_sha)
+        par[key] = _compare_rebuilt(f"par-hist-{key}", cp, read(f"par-hist-{key}.json"))
+    return {"units": units, "par_hist": par}
+
+
+def _collect_parhist_nodes() -> list[str]:
+    """The forced-path node set: ``pytest --collect-only -q`` of the PAR-HIST test file at HEAD."""
+    r = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider",
+                        PARHIST_TEST_REL], cwd=ROOT, capture_output=True, text=True, check=False)  # fmt: skip
+    nodes = sorted({ln.strip() for ln in r.stdout.splitlines() if "::test_par_hist" in ln})
+    _need(r.returncode == 0 and bool(nodes), "the PAR-HIST node collection failed or is empty")
+    return nodes
+
+
+def ci_block(raw: bytes, s_sha: str) -> dict[str, Any]:
+    """Validate the verbatim ``inspect_task_ci`` JSON for S (``_Problem``) and return the block."""
+    try:
+        doc = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise _Problem(f"the CI json does not parse: {exc}") from exc
+    _need(isinstance(doc, dict), "the CI json is not an object")
+    _need(doc.get("head_sha") == s_sha, "the CI json head_sha is not S")
+    _need(doc.get("pr_number") == CI_PR_NUMBER, f"the CI json pr_number is not {CI_PR_NUMBER}")
+    runs = doc.get("workflow_runs")
+    _need(isinstance(runs, list) and bool(runs), "the CI json has no workflow runs")
+    jobs: dict[str, str] = {}
+    for r in runs:
+        _need(isinstance(r, dict) and r.get("head_sha") == s_sha,
+              "a CI workflow run is not at S")  # fmt: skip
+        _need(r.get("status") == "completed" and r.get("conclusion") == "success",
+              f"CI run {r.get('id')} is not completed / success")  # fmt: skip
+        rj = r.get("jobs")
+        _need(isinstance(rj, list) and bool(rj), f"CI run {r.get('id')} lists no jobs")
+        for j in rj:
+            _need(isinstance(j, dict) and j.get("conclusion") == "success",
+                  f"CI job {j.get('name') if isinstance(j, dict) else j!r} is not success")  # fmt: skip
+            jobs[f"{r.get('id')}/{j.get('name')}"] = "success"
+    return {"run_id": runs[0].get("id"), "html_url": runs[0].get("html_url"), "head_sha": s_sha,
+            "jobs": jobs, "file_sha256": _sha(raw)}  # fmt: skip
+
+
+def parhist_block(logdir_name: str, log_raw: bytes, meta_raw: bytes, s_sha: str,
+                  nodes: Sequence[str]) -> dict[str, Any]:  # fmt: skip
+    """Validate the logged local ``-rA`` run of the PAR-HIST test file at S (``_Problem``)."""
+    try:
+        meta = json.loads(meta_raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise _Problem(f"the PAR-HIST log meta.json does not parse: {exc}") from exc
+    _need(isinstance(meta, dict) and meta.get("commit") == s_sha,
+          "the PAR-HIST log was not run at S (meta commit)")  # fmt: skip
+    _need(meta.get("git_status") == "", "the PAR-HIST log was run on a dirty tree")
+    _need(meta.get("exit_code") == 0, "the PAR-HIST log exit_code is not 0")
+    _need(bool(nodes), "the required PAR-HIST node set is empty")
+    lines = [ln.strip() for ln in log_raw.decode("utf-8", "replace").splitlines()]
+    for n in nodes:
+        pat = re.compile(rf"(PASSED {re.escape(n)}|{re.escape(n)} PASSED(\s+\[\s*\d+%\])?)")
+        bad = re.compile(rf"((SKIPPED|FAILED|ERROR|XFAIL|XPASS)\b.*{re.escape(n)}|{re.escape(n)} "
+                         r"(SKIPPED|FAILED|ERROR|XFAIL|XPASS))")  # fmt: skip
+        _need(not any(bad.match(ln) for ln in lines), f"required node {n} is not PASSED")
+        _need(any(pat.fullmatch(ln) for ln in lines), f"required node {n} has no PASSED line")
+    return {"logdir_name": logdir_name, "commit": s_sha, "nodes": list(nodes),
+            "n_nodes": len(nodes), "log_sha256": _sha(log_raw), "meta_sha256": _sha(meta_raw)}  # fmt: skip
+
+
+def forced_path_inputs(ci_json: Path | None, parhist_log: Path | None, s_sha: str
+                       ) -> tuple[dict[str, bytes], dict[str, Any], dict[str, Any]]:  # fmt: skip
+    """Read once and validate the two REQUIRED inputs of ``seal``: returns the files to copy
+    (relative to ``C3_REL``) and the two manifest blocks (``_Problem`` on any failure)."""
+    _need(ci_json is not None and ci_json.is_file(), "seal needs --ci-json <inspect_task_ci output file>")
+    _need(parhist_log is not None and parhist_log.is_dir(),
+          "seal needs --parhist-log <logged -rA run directory of the PAR-HIST tests>")  # fmt: skip
+    assert ci_json is not None and parhist_log is not None
+    raw = ci_json.read_bytes()
+    pfiles = {}
+    for nm in PARHIST_CI_FILES:
+        _need((parhist_log / nm).is_file(), f"the PAR-HIST log directory lacks {nm}")
+        pfiles[nm] = (parhist_log / nm).read_bytes()
+    files = {CI_NAME: raw, **{f"{PARHIST_CI_DIR}/{nm}": b for nm, b in pfiles.items()}}
+    blocks = _forced_blocks(lambda rel: files[rel], s_sha, parhist_log.name)
+    return files, blocks[0], blocks[1]
+
+
+def _forced_names() -> list[str]:
+    return [CI_NAME, *(f"{PARHIST_CI_DIR}/{n}" for n in PARHIST_CI_FILES)]
+
+
+def _forced_blocks(read: Callable[[str], bytes], s_sha: str, logdir_name: str
+                   ) -> tuple[dict[str, Any], dict[str, Any]]:  # fmt: skip
+    ci = ci_block(read(CI_NAME), s_sha)
+    ph = parhist_block(logdir_name, read(f"{PARHIST_CI_DIR}/log.txt"),
+                       read(f"{PARHIST_CI_DIR}/meta.json"), s_sha, _collect_parhist_nodes())  # fmt: skip
+    return ci, ph
+
+
+def build_manifest(t_sha: str, s_sha: str, c3dir_rel: str = C3_REL, *, rebuilt: Mapping[str, Any],
+                   ci: Mapping[str, Any], parhist: Mapping[str, Any]) -> dict[str, Any]:  # fmt: skip
+    """The seal manifest of memo section 3, read from the blobs at ``T`` (raises ``_Problem``);
+    ``rebuilt`` the per-file digests of ``rebuild_all`` (finding 3), ``ci`` / ``parhist`` the two
+    validated forced-path blocks (finding 4)."""
     show = lambda rel: _show(t_sha, f"{c3dir_rel}/{rel}")  # noqa: E731
     ledger_raw, bind_raw, reh_raw = show(LEDGER_NAME), show(BINDING_NAME), show(REHEARSAL_NAME)
+    hrec_raw = show(REHEARSAL_HOST_RECORD_NAME)
     ph_raw = show(PARHIST_LEDGER_NAME)
     binding = json.loads(bind_raw)
     reh = json.loads(reh_raw)
@@ -2252,6 +2848,7 @@ def build_manifest(t_sha: str, s_sha: str, c3dir_rel: str = C3_REL) -> dict[str,
                            "pkl_sha256": s["pkl_sha256"], "content_sha256": s["content_sha256"]}
                           for s in sm["shards"]],
             "summary": f"{c3dir_rel}/summary-{nm}.json", "summary_sha256": _sha(raw),
+            "summary_rebuilt_sha256": rebuilt["units"][nm],
             "cons5_within_bounds": sm["cons5"]["within_bounds"]}  # fmt: skip
         if "ion_candidate" in sm:
             ent["ion_candidate"] = sm["ion_candidate"]
@@ -2265,11 +2862,13 @@ def build_manifest(t_sha: str, s_sha: str, c3dir_rel: str = C3_REL) -> dict[str,
         par.append({"case": e["case"], "arm": e["arm"], "seed": e["seed"], "run_id": e["run_id"],
                     "host_record_sha256": e["host_record_sha256"],
                     "record_sha256": e["record_sha256"], "copy_sha256": _sha(raw),
+                    "copy_rebuilt_sha256": rebuilt["par_hist"][f"{e['case']}-{e['arm']}"],
                     "verdict": cp["verdict"]})  # fmt: skip
     par.sort(key=lambda r: (PARHIST_CASES.index(r["case"]), r["arm"]))
     b1r = {n: _sha(_show(t_sha, f"{B1_REL}/{n}")) for n in _b1r_names(t_sha)}
     _need(bool(b1r), "no b1 attempt-2 record is committed")
     topas = {**ledger["topas"], "no_topas_bundles": True, "no_topas_records": True}
+    lv = lv_accounting(binding, reh, json.loads(hrec_raw))
     _need(len(npz["M_B"]) == 1 and len(npz["M_K"]) == 1, "the npz sha256 of a table is not unique")
     return {
         "schema": SCHEMA_SEAL, "evidence_sha": s_sha, "bind_sha": t_sha,
@@ -2277,17 +2876,18 @@ def build_manifest(t_sha: str, s_sha: str, c3dir_rel: str = C3_REL) -> dict[str,
         "plan_sha256_at_S": _sha(plan_s), "plan_sha256_at_T": _sha(plan_t),
         "a13_rule_text_sha256": _a13_of(plan_t), "a13_rule_text_sha256_at_S": _a13_of(plan_s),
         "hold_marker_line": lines[0], "hold_marker_line_sha256": _sha(lines[0].encode("utf-8")),
+        "hold_outcome": binding["hold_outcome"], "hold_response_sha256": binding["hold_response_sha256"],
+        "lv_accounting": lv,
         "tables": {"baseline": {"table_id": DEFAULT_TABLE_ID, "npz_sha256": next(iter(npz["M_B"]))},
                    "candidate": {"table_id": CANDIDATE_TABLE_ID, "npz_sha256": next(iter(npz["M_K"]))}},
         "ledger_sha256": _sha(ledger_raw),
         "files_sha256": {LEDGER_NAME: _sha(ledger_raw), PRED_NAME: _sha(show(PRED_NAME)),
                          REHEARSAL_NAME: _sha(reh_raw), BINDING_NAME: _sha(bind_raw),
+                         REHEARSAL_HOST_RECORD_NAME: _sha(hrec_raw),
                          PARHIST_LEDGER_NAME: _sha(ph_raw)},
         "rehearsal_run_id": reh["run_id"], "rehearsal_host_record_sha256": reh["host_record_sha256"],
-        "units": units, "par_hist": par,
-        "ci_forced_path_run_id": None,
-        "ci_forced_path_note": "recorded in the Status entry (clarification 3 (e) reading); "
-                               "records are machine-written only",
+        "units": units, "par_hist": par, "summaries_rebuilt": True,
+        "ci_forced_path": dict(ci), "parhist_forced_path": dict(parhist),
         "b1r_attempt2_records": b1r, "topas": topas, "labels": list(LABELS),
         "k1_status": K1_STATUS, "domain_disclosure": DOMAIN_DISCLOSURE,
         "seen_adjacent": {"label": SEEN_ADJACENT, "cases": {"O 350 MeV/u": ["TD-FULL-N", "DIST", "LAT-FRAG"],
@@ -2298,7 +2898,8 @@ def build_manifest(t_sha: str, s_sha: str, c3dir_rel: str = C3_REL) -> dict[str,
 
 
 def _seal_check(m: Mapping[str, Any], head: str, generated: Path | None,
-                host_records: Path | None, verify_runs: bool) -> None:  # fmt: skip
+                host_records: Path | None, verify_runs: bool,
+                pending: Mapping[str, bytes] | None = None) -> None:  # fmt: skip
     _need(m.get("schema") == SCHEMA_SEAL, "the manifest schema differs")
     _need("source" not in _walk_keys(m), "the manifest carries a `source` key")
     _need(m.get("footer") == FOOTER and m.get("not_a_clinical_claim") is True, "footer missing")
@@ -2311,8 +2912,10 @@ def _seal_check(m: Mapping[str, Any], head: str, generated: Path | None,
     _need(_is_ancestor(r_sha, s_sha), "R is not an ancestor of S")
     if head_rev != t_sha:  # T -> U adds only the manifest
         _need(_is_ancestor(t_sha, head_rev), "T is not an ancestor of HEAD")
-        diff = _diff_status(t_sha, head_rev)
-        _need(diff == [("A", mrel)], f"T -> U is not exactly the addition of the manifest: {diff[:5]}")
+        diff = sorted(_diff_status(t_sha, head_rev))
+        want_u = sorted(("A", p) for p in (mrel, *(f"{C3_REL}/{n}" for n in _forced_names())))
+        _need(diff == want_u, "T -> U is not exactly the addition of the manifest and its forced-path "
+                              f"evidence files: {diff[:6]}")  # fmt: skip
         _need(json.loads(_show(head_rev, mrel)) == dict(m), "the committed manifest differs")
     _diff_rule_problem(s_sha, t_sha)
     _need(_rev(f"{s_sha}:src/ionmc") == C3_SRC_TREE == m["src_ionmc_tree"],
@@ -2330,12 +2933,16 @@ def _seal_check(m: Mapping[str, Any], head: str, generated: Path | None,
     _need(len(lines) == 1 and lines[0] == m["hold_marker_line"]
           and _sha(lines[0].encode("utf-8")) == m["hold_marker_line_sha256"],
           "the hold-marker line differs from the manifest's")  # fmt: skip
-    why = hold_cleared(text, datetime.now(UTC))
+    why, hinfo = hold_evaluate(text, datetime.now(UTC), blob=lambda rel: head_blob(rel, head_rev))
     _need(why is None, f"the hold of item (13) is not cleared: {why}")
+    _need((m.get("hold_outcome"), m.get("hold_response_sha256"))
+          == (hinfo["hold_outcome"], hinfo["hold_response_sha256"]),
+          "the manifest's hold outcome differs from the committed intervention resolution")  # fmt: skip
     # tracked records at HEAD
     blob = lambda name: _show(head_rev, f"{C3_REL}/{name}")  # noqa: E731
     fs = m["files_sha256"]
-    for name in (LEDGER_NAME, PRED_NAME, REHEARSAL_NAME, BINDING_NAME, PARHIST_LEDGER_NAME):
+    for name in (LEDGER_NAME, PRED_NAME, REHEARSAL_NAME, REHEARSAL_HOST_RECORD_NAME, BINDING_NAME,
+                 PARHIST_LEDGER_NAME):  # fmt: skip
         _need(_sha(blob(name)) == fs.get(name), f"sha256 of {name} at HEAD differs from the manifest")
     _need(fs[LEDGER_NAME] == m["ledger_sha256"] == C3_LEDGER_SHA256, "the ledger sha256 differs")
     ledger, binding = json.loads(blob(LEDGER_NAME)), json.loads(blob(BINDING_NAME))
@@ -2345,6 +2952,18 @@ def _seal_check(m: Mapping[str, Any], head: str, generated: Path | None,
     _need(binding["code_sha"] == s_sha and reh["verdict"] == "PASS" and reh["code_sha"] == r_sha,
           "binding / rehearsal record disagree with S / R / PASS")  # fmt: skip
     _need(reh["hold_marker_line_sha256"] == m["hold_marker_line_sha256"], "marker differs from R's")
+    _need((reh.get("hold_outcome"), reh.get("hold_response_sha256"))
+          == (binding.get("hold_outcome"), binding.get("hold_response_sha256"))
+          == (hinfo["hold_outcome"], hinfo["hold_response_sha256"]),
+          "the hold outcome differs between the rehearsal record, the binding and the live marker")  # fmt: skip
+    # actual LV duration against the 16 h cap, recomputed from the binding and the rehearsal records
+    lv = m.get("lv_accounting")
+    want_lv = lv_accounting(binding, reh, json.loads(blob(REHEARSAL_HOST_RECORD_NAME)))
+    _need(isinstance(lv, dict) and lv.get("within_cap") is True and lv.get("cap_seconds") == LV_CAP_S
+          and lv.get("total_seconds") == want_lv["total_seconds"]
+          and sorted(lv.get("runs", []), key=lambda r: r["run_id"])
+          == sorted(want_lv["runs"], key=lambda r: r["run_id"]),
+          "the manifest's lv_accounting differs from the recomputed actual LV duration")  # fmt: skip
     # per unit
     _need(set(m["units"]) == {u["unit"] for u in c3_units()}, "the manifest units are not the 28")
     by_unit = {(e["unit"], e["shard"]): e for e in binding["entries"]}
@@ -2410,6 +3029,19 @@ def _seal_check(m: Mapping[str, Any], head: str, generated: Path | None,
     _need(m["labels"] == LABELS and m["k1_status"] == K1_STATUS
           and m["domain_disclosure"] == DOMAIN_DISCLOSURE and m["item10_reading"] == ITEM10_READING
           and m["allowed_diff_rule"] == ALLOWED_DIFF_RULE, "labels / disclosures differ")  # fmt: skip
+    # the bound exact-SHA forced-path evidence (clarification 3 (e), 4 (g)): copied files re-validated
+    _need("ci_forced_path_run_id" not in m and m.get("summaries_rebuilt") is True,
+          "the manifest is not the schema with rebuilt summaries and bound CI evidence")  # fmt: skip
+    extra = dict(pending or {})
+
+    def forced(rel: str) -> bytes:
+        return extra[rel] if rel in extra else _show(head_rev, f"{C3_REL}/{rel}")
+
+    ci_m, ph_m = m.get("ci_forced_path"), m.get("parhist_forced_path")
+    _need(isinstance(ci_m, dict) and isinstance(ph_m, dict), "a forced-path evidence block is missing")
+    want_ci, want_ph = _forced_blocks(forced, s_sha, str((ph_m or {}).get("logdir_name")))
+    _need(ci_m == want_ci, "the manifest's ci_forced_path differs from the copied CI evidence")
+    _need(ph_m == want_ph, "the manifest's parhist_forced_path differs from the copied PAR-HIST log")
     if not verify_runs:
         return
     gen = generated if generated is not None else D.generated_dir()
@@ -2433,34 +3065,77 @@ def _seal_check(m: Mapping[str, Any], head: str, generated: Path | None,
         _need(hsha == e["host_record_sha256"]
               and files.get(pkey(sub, f"par-hist-{e['case']}-{e['arm']}.json")) == e["record_sha256"],
               f"PAR-HIST {e['case']}-{e['arm']}: signed run differs")  # fmt: skip
+    # finding 3: every summary and PAR-HIST copy rebuilt from the signed partials equals the committed
+    rb = rebuild_all(binding, reh, blob, gen, hrs, s_sha)
+    for nm, ent in m["units"].items():
+        _need(ent.get("summary_rebuilt_sha256") == rb["units"][nm],
+              f"{nm}: the manifest's summary_rebuilt_sha256 differs from the rebuild")  # fmt: skip
+    for e in m["par_hist"]:
+        _need(e.get("copy_rebuilt_sha256") == rb["par_hist"][f"{e['case']}-{e['arm']}"],
+              f"PAR-HIST {e['case']}-{e['arm']}: copy_rebuilt_sha256 differs from the rebuild")  # fmt: skip
     _files, hsha = D.verify_host_run(m["rehearsal_run_id"], gen, hrs, r_sha,
                                      expected_argv_c3({"cmd": "rehearse"}))  # fmt: skip
     _need(hsha == m["rehearsal_host_record_sha256"], "the rehearsal host-record sha256 differs")
+    why = rehearsal_validate_c3(reh, blob(REHEARSAL_HOST_RECORD_NAME), ledger, trust=D.pinned_trust())
+    _need(why is None, f"the committed rehearsal record is not valid: {why}")
+    signed: list[dict[str, Any]] = []  # durations re-read from the signed record files
+    lvd: dict[str, Any] = lv or {}
+    for r in lvd["runs"]:
+        hb = hrs / f"{r['run_id']}.json"
+        _need(hb.is_file(), f"no host-run record file for {r['run_id']}")
+        signed.append(_lv_run(r["run_id"], r["kind"], json.loads(hb.read_text(encoding="utf-8")).get("duration_seconds")))
+    _need(_lv_block(sorted(signed, key=lambda r: r["run_id"]))["total_seconds"] == lvd["total_seconds"]
+          and sorted(signed, key=lambda r: r["run_id"]) == sorted(lvd["runs"], key=lambda r: r["run_id"]),
+          "the manifest's LV durations differ from the signed host-run records")  # fmt: skip
+
+
+def seal_verdict(manifest: Mapping[str, Any], head: str, *, generated: Path | None = None,
+                 host_records: Path | None = None, verify_runs: bool = True,
+                 pending: Mapping[str, bytes] | None = None) -> dict[str, Any]:  # fmt: skip
+    """``{"problem": None | reason, "rebuilt": bool}``: ``rebuilt`` is True only when the 28
+    summaries and 6 PAR-HIST copies were rebuilt from the signed partials (``verify_runs``)."""
+    try:
+        _seal_check(manifest, head, generated, host_records, verify_runs, pending)
+        why = None
+    except _Problem as exc:
+        why = str(exc)
+    except SystemExit as exc:  # a driver refusal carries its message
+        why = str(exc.code) if isinstance(exc.code, str) else f"refused (exit {exc.code})"
+    except (KeyError, TypeError, ValueError, IndexError, AttributeError) as exc:
+        why = f"malformed manifest or record: {type(exc).__name__}: {exc}"
+    return {"problem": why, "rebuilt": bool(verify_runs)}
 
 
 def seal_problem(manifest: Mapping[str, Any], head: str, *, generated: Path | None = None,
-                 host_records: Path | None = None, verify_runs: bool = True) -> str | None:  # fmt: skip
+                 host_records: Path | None = None, verify_runs: bool = True,
+                 pending: Mapping[str, bytes] | None = None) -> str | None:  # fmt: skip
     """Pure verifier of a seal manifest at ``head`` (U, or T before the manifest commit): ``None`` or
     the first reason.  Recomputes every digest against the ``head`` blobs, re-runs
-    ``D.verify_host_run`` for the 28 + 6 + 1 runs (roots default to the repository's), applies the
-    S -> T and T -> U diff rules and compares the a13 hash, the hold marker and the TOPAS absence."""
-    try:
-        _seal_check(manifest, head, generated, host_records, verify_runs)
-    except _Problem as exc:
-        return str(exc)
-    except SystemExit as exc:  # a driver refusal carries its message
-        return str(exc.code) if isinstance(exc.code, str) else f"refused (exit {exc.code})"
-    except (KeyError, TypeError, ValueError, IndexError, AttributeError) as exc:
-        return f"malformed manifest or record: {type(exc).__name__}: {exc}"
-    return None
+    ``D.verify_host_run`` for the 28 + 6 + 1 runs (roots default to the repository's), REBUILDS the
+    28 summaries and 6 PAR-HIST copies from the signed partials and requires equality with the
+    committed files, re-validates the bound CI / PAR-HIST forced-path evidence, applies the S -> T and
+    T -> U diff rules and compares the a13 hash, the hold marker and the TOPAS absence.
+    ``verify_runs=False`` is the digest-only mode: no rebuild (``seal_verdict`` reports
+    ``rebuilt: false``; a reason then ends with the marker ``[digest-only, not rebuilt]``)."""
+    v = seal_verdict(manifest, head, generated=generated, host_records=host_records,
+                     verify_runs=verify_runs, pending=pending)  # fmt: skip
+    if v["problem"] is not None and not v["rebuilt"]:
+        return f"{v['problem']} [digest-only, not rebuilt]"
+    return v["problem"]  # type: ignore[no-any-return]
 
 
-def cmd_seal(generated: Path | None = None, host_records: Path | None = None) -> int:
-    """Sandbox, HEAD = T: write ONCE ``c3/seal-manifest.json`` after the allowed-diff rule S -> T,
-    the hold marker, the a13 hash and the digests have been checked (``seal_problem``)."""
+def cmd_seal(generated: Path | None = None, host_records: Path | None = None,
+             ci_json: Path | None = None, parhist_log: Path | None = None) -> int:  # fmt: skip
+    """Sandbox, HEAD = T: write ONCE ``c3/seal-manifest.json`` (and the copied forced-path evidence
+    ``c3/ci-at-S.json``, ``c3/parhist-ci-at-S/``) after the allowed-diff rule S -> T, the hold
+    marker, the a13 hash, the digests, the REBUILD of every summary / PAR-HIST copy from the signed
+    partials and the validation of the two REQUIRED inputs (``--ci-json``, ``--parhist-log``)."""
     require_clean_tree("sandbox")
-    out = ROOT / C3_REL / SEAL_MANIFEST_NAME
+    c3dir = ROOT / C3_REL
+    out = c3dir / SEAL_MANIFEST_NAME
     _refuse_existing(out)
+    for rel in _forced_names():
+        _refuse_existing(c3dir / rel)
     try:
         t_sha = _rev("HEAD")
         _topas_problem(t_sha)
@@ -2469,14 +3144,27 @@ def cmd_seal(generated: Path | None = None, host_records: Path | None = None) ->
         _need(bool(_HEX40.fullmatch(s_sha)) and _is_ancestor(s_sha, t_sha) and s_sha != t_sha,
               "S (the binding's code sha) is not a proper ancestor of HEAD")  # fmt: skip
         _diff_rule_problem(s_sha, t_sha)
-        manifest = build_manifest(t_sha, s_sha)
+        files, ci, ph = forced_path_inputs(ci_json, parhist_log, s_sha)
+        gen = generated if generated is not None else D.generated_dir()
+        hrs = host_records if host_records is not None else D.host_records_dir()
+        reh = json.loads(_show(t_sha, f"{C3_REL}/{REHEARSAL_NAME}"))
+        rebuilt = rebuild_all(binding, reh, lambda n: _show(t_sha, f"{C3_REL}/{n}"), gen, hrs, s_sha)
+        manifest = build_manifest(t_sha, s_sha, rebuilt=rebuilt, ci=ci, parhist=ph)
     except _Problem as exc:
         raise refuse(str(exc)) from exc
-    why = seal_problem(manifest, t_sha, generated=generated, host_records=host_records)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise refuse(f"malformed record: {type(exc).__name__}: {exc}") from exc
+    why = seal_problem(manifest, t_sha, generated=generated, host_records=host_records, pending=files)
     if why is not None:
         raise refuse(why)
+    for rel, data in files.items():  # copied ONCE, before the manifest
+        p = c3dir / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with p.open("xb") as fh:
+            fh.write(data)
     _write_once(out, _dump(manifest))
-    print(f"seal: wrote {SEAL_MANIFEST_NAME} (S {s_sha[:12]}, T {t_sha[:12]}); commit it as U")
+    print(f"seal: wrote {SEAL_MANIFEST_NAME} and {len(files)} forced-path evidence files "
+          f"(S {s_sha[:12]}, T {t_sha[:12]}); commit it as U")  # fmt: skip
     return 0
 
 
@@ -2507,6 +3195,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--verify", action="store_true")
     ap.add_argument("--generated", type=Path)
     ap.add_argument("--host-records", type=Path)
+    ap.add_argument("--ci-json", type=Path)
+    ap.add_argument("--parhist-log", type=Path)
     a = ap.parse_args(argv)
     if a.cmd == "rehearse" and a.bind:  # sandbox: bind the published rehearsal (not a host job)
         if a.out.resolve() != canonical_c3_dir() or a.unit or a.par_hist or a.case or a.arm:
@@ -2515,13 +3205,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     if a.cmd == "seal":  # sandbox: `seal --bind`, `seal`, `seal --verify` (HEAD = S, T, U)
         if (a.out.resolve() != canonical_c3_dir() or a.unit or a.par_hist or a.case or a.arm
                 or (a.bind and a.verify)):  # fmt: skip
-            raise refuse("seal takes only --bind | --verify, --generated and --host-records")
+            raise refuse("seal takes only --bind | --verify, --generated, --host-records and, "
+                         "for the manifest, --ci-json and --parhist-log")  # fmt: skip
+        if (a.bind or a.verify) and (a.ci_json or a.parhist_log):
+            raise refuse("--ci-json and --parhist-log belong to the manifest-writing `seal` only")
         if a.bind:
             return cmd_seal_bind(a.generated, a.host_records)
         if a.verify:
             return cmd_seal_verify(a.generated, a.host_records)
-        return cmd_seal(a.generated, a.host_records)
-    if a.bind or a.verify or a.generated or a.host_records:
+        return cmd_seal(a.generated, a.host_records, a.ci_json, a.parhist_log)
+    if a.bind or a.verify or a.generated or a.host_records or a.ci_json or a.parhist_log:
         raise refuse("--bind, --verify, --generated and --host-records belong to `rehearse --bind` "
                      "and `seal` only")  # fmt: skip
     if a.cmd in HOST_CMDS:  # host jobs: no output / table option (S7a fix 5)

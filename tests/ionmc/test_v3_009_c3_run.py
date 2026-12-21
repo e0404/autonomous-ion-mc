@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import builtins
 import dataclasses
+import hashlib
 import importlib.util
 import json
 import pickle
@@ -49,6 +50,19 @@ def marker(body: str, lead: str = "- 2026-12-23 ") -> str:
     return f"{lead}Status: A-13 item (13) hold cleared ({IR}); {body}."
 
 
+IR_REQ = json.dumps({"request_id": IR, "status": "resolved"}).encode()
+IR_RESP = json.dumps({"request_id": IR, "resolved_at_utc": "2026-12-20T17:00:00+00:00",
+                      "response": "go", "operator_note": "n"}).encode()  # fmt: skip
+IR_SHA = hashlib.sha256(IR_RESP).hexdigest()
+ANSWERED = f"answered by the operator; no model change; response sha256 {IR_SHA}"
+IR_FILES = {C.HOLD_REQUEST_REL: IR_REQ, C.HOLD_RESPONSE_REL: IR_RESP}
+RESOLVED_BLOB = IR_FILES.get
+
+
+def no_ir(rel: str) -> bytes | None:
+    return None
+
+
 PLAN_OK = "intro\n" + marker("default (B) recorded at 2026-12-23T16:32:55Z") + "\nend\n"
 
 
@@ -78,6 +92,12 @@ def gate_root(tmp: Path, mp: pytest.MonkeyPatch) -> Path:
     (root / C.C3_REL / C.LEDGER_NAME).write_bytes(REAL_LEDGER.read_bytes())
     (root / C.C3_REL / C.PRED_NAME).write_text("{}")
     mp.setattr(C, "ROOT", root)
+
+    def blob(rel: str, rev: str = "HEAD") -> bytes | None:  # the working tree stands for HEAD here
+        f = root / rel
+        return IR_FILES[rel] if rel in IR_FILES else (f.read_bytes() if f.is_file() else None)
+
+    mp.setattr(C, "head_blob", blob)
     mp.setattr(C, "git_status_entries", lambda: [])
     ident = {"code_sha": "a" * 40, "src_ionmc_tree": C.C3_SRC_TREE}
     mp.setattr(C, "code_identity", lambda: dict(ident))
@@ -138,7 +158,7 @@ NOW = EARLIEST + timedelta(days=1)
     ("text", "now", "ok"),
     [
         ("no marker here\n- 2026-12-21 something else\n", NOW, False),
-        (PLAN_OK + marker("answered by the operator; no model change") + "\n", NOW, False),  # two
+        (PLAN_OK + marker(ANSWERED) + "\n", NOW, False),  # two
         ("- 2026-12-23 hold cleared (A-13 item (13) hold cleared; no IR)\n", NOW, False),
         (marker("default (B) recorded at 2026-12-23 16:32"), NOW, False),  # malformed instant
         (marker("default (B) recorded at 2026-12-23T16:32:54Z"), NOW, False),  # early instant
@@ -170,11 +190,11 @@ NOW = EARLIEST + timedelta(days=1)
         (marker("answered, data make H2 evaluable"), NOW, False),
         (PLAN_OK, EARLIEST, True),
         (PLAN_OK, NOW, True),
-        (marker("answered by the operator; no model change"), EARLIEST - timedelta(days=9), True),
+        (marker(ANSWERED), EARLIEST - timedelta(days=2), True),
     ],
 )
 def test_hold_cleared_cases(text: str, now: datetime, ok: bool) -> None:
-    why = C.hold_cleared(text, now)
+    why = C.hold_cleared(text, now, blob=RESOLVED_BLOB if "response sha256" in text else no_ir)
     assert (why is None) is ok, why
     if not ok:
         assert isinstance(why, str) and why
@@ -182,7 +202,70 @@ def test_hold_cleared_cases(text: str, now: datetime, ok: bool) -> None:
 
 def test_hold_naive_clock_is_a_programming_error() -> None:
     with pytest.raises(ValueError):
-        C.hold_cleared(PLAN_OK, datetime(2027, 1, 1))  # noqa: DTZ001
+        C.hold_cleared(PLAN_OK, datetime(2027, 1, 1), blob=no_ir)  # noqa: DTZ001
+
+
+# --- the marker is bound to the committed intervention resolution (forged-marker regressions)
+ANS_NOW = datetime(2026, 12, 21, 12, 0, tzinfo=UTC)  # after the resolution instant
+ANS_PLAN = "intro\n" + marker(ANSWERED) + "\n"
+
+
+def blob_of(**files: bytes | None) -> Any:
+    table = {C.HOLD_REQUEST_REL: files.get("req"), C.HOLD_RESPONSE_REL: files.get("resp")}
+    return table.get
+
+
+def resp_for(**kw: Any) -> bytes:
+    doc = {"request_id": IR, "resolved_at_utc": "2026-12-20T17:00:00+00:00", "response": "go", **kw}
+    return json.dumps(doc).encode()
+
+
+def test_hold_answered_is_cleared_only_with_the_bound_resolution_record() -> None:
+    why, info = C.hold_evaluate(ANS_PLAN, ANS_NOW, blob=RESOLVED_BLOB)
+    assert why is None and info == {"hold_outcome": "answered", "hold_response_sha256": IR_SHA}
+    open_req = json.dumps({"request_id": IR, "status": "open"}).encode()
+    other_resp = resp_for(request_id="IR-20261101-000000-AAAAAA")
+    other_sha = f"answered by the operator; no model change; response sha256 {'0' * 64}"
+    cases = {
+        "no response.json": blob_of(req=IR_REQ),
+        "response for another request": blob_of(req=IR_REQ, resp=other_resp),
+        "request still open": blob_of(req=open_req, resp=IR_RESP),
+        "no request.json": blob_of(resp=IR_RESP),
+        "response not committed (working tree only)": lambda rel: (
+            IR_REQ if rel == C.HOLD_REQUEST_REL else None
+        ),
+        "unparseable resolved_at_utc": blob_of(req=IR_REQ, resp=resp_for(resolved_at_utc="soon")),
+        "request.json for another id": blob_of(
+            req=json.dumps({"request_id": "IR-x", "status": "resolved"}).encode(), resp=IR_RESP
+        ),
+    }
+    for what, b in cases.items():
+        why, info = C.hold_evaluate(ANS_PLAN, ANS_NOW, blob=b)
+        assert why is not None and info["hold_outcome"] is None, what
+    # the quoted sha256 is not the committed response's
+    plan = "intro\n" + marker(other_sha) + "\n"
+    assert C.hold_cleared(plan, ANS_NOW, blob=RESOLVED_BLOB) is not None
+    # a marker without any sha, and one with a truncated sha
+    bare = "intro\n" + marker("answered by the operator; no model change") + "\n"
+    assert C.hold_cleared(bare, ANS_NOW, blob=RESOLVED_BLOB) is not None
+    short = "intro\n" + marker(f"{ANSWERED[:-1]}") + "\n"
+    assert C.hold_cleared(short, ANS_NOW, blob=RESOLVED_BLOB) is not None
+    # the clock must not be before the resolution
+    assert C.hold_cleared(ANS_PLAN, datetime(2026, 12, 20, 16, 0, tzinfo=UTC), blob=RESOLVED_BLOB)
+    # the committed blob is what counts, not the working tree: the default reader is `git show`
+    assert C.head_blob("no/such/file.json") is None
+
+
+def test_hold_default_b_is_closed_once_an_answer_is_committed() -> None:
+    why, info = C.hold_evaluate(PLAN_OK, NOW, blob=no_ir)
+    assert why is None and info == {"hold_outcome": "default-B", "hold_response_sha256": None}
+    assert (
+        C.hold_cleared(PLAN_OK, NOW, blob=RESOLVED_BLOB) is not None
+    )  # a response.json is committed
+    resolved_only = blob_of(req=IR_REQ)
+    assert C.hold_cleared(PLAN_OK, NOW, blob=resolved_only) is not None  # request resolved
+    open_req = json.dumps({"request_id": IR, "status": "open"}).encode()
+    assert C.hold_cleared(PLAN_OK, NOW, blob=blob_of(req=open_req)) is None  # still open: default-B
 
 
 def test_live_plan_hold_state_is_refused_until_the_marker_is_committed() -> None:
@@ -377,12 +460,7 @@ def test_run_unit_refusals_and_success_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root = gate_root(tmp_path, monkeypatch)
-    (root / C.PLAN_REL).write_text(
-        (root / C.PLAN_REL).read_text()
-        + "\n"
-        + marker("answered by the operator; no model change")
-        + "\n"
-    )
+    (root / C.PLAN_REL).write_text((root / C.PLAN_REL).read_text() + "\n" + marker(ANSWERED) + "\n")
     monkeypatch.setattr(C, "a13_rule_text_sha256", lambda *_a: C.A13_HASH_EXPECTED)
     ran: list[tuple[str, int, int]] = []
 
@@ -405,10 +483,19 @@ def test_run_unit_refusals_and_success_path(
            "units": {u["unit"]: {"eff_digest": "d" * 64} for u in C.c3_units()}}  # fmt: skip
     rpath = root / C.C3_REL / C.REHEARSAL_NAME
     rpath.write_text(json.dumps(reh))
+    refuses()  # no committed signed host-record copy
+    (root / C.C3_REL / C.REHEARSAL_HOST_RECORD_NAME).write_text("{}")
+    monkeypatch.setattr(D, "pinned_trust", lambda: {})
+    monkeypatch.setattr(
+        C, "rehearsal_validate_c3", lambda *a, **k: None
+    )  # tested apart (seal file)
     refuses()  # verdict STOP
     rpath.write_text(json.dumps({**reh, "verdict": "PASS", "src_ionmc_tree": "0" * 40}))
     refuses()  # rehearsed tree differs
     rpath.write_text(json.dumps({**reh, "verdict": "PASS"}))
+    with monkeypatch.context() as mp:
+        mp.setattr(C, "rehearsal_validate_c3", lambda *a, **k: "a flipped within_bounds")
+        refuses()  # the record is not a fully validated PASS
     with monkeypatch.context() as mp:
         mp.setattr(C, "_git_ok", lambda *a: False)
         refuses()  # code differs from the rehearsed code
@@ -440,6 +527,40 @@ def test_run_unit_refusals_and_success_path(
     assert C.cmd_run_unit("c3-case23-K") == 0
     ents = {e["shard"]: e["seed"] for e in C.evidence_entries() if e["unit"] == "c3-case23-K"}
     assert ran == [("c3-case23-K", 0, ents[0]), ("c3-case23-K", 1, ents[1])]
+
+
+def test_run_unit_reads_the_head_blob_not_the_working_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = gate_root(tmp_path, monkeypatch)
+    committed = {"verdict": "PASS", "code_sha": "e" * 40, "src_ionmc_tree": C.C3_SRC_TREE}
+    seen: list[bytes] = []
+    blobs = {
+        f"{C.C3_REL}/{C.REHEARSAL_NAME}": json.dumps(committed).encode(),
+        f"{C.C3_REL}/{C.REHEARSAL_HOST_RECORD_NAME}": b"{}",
+        f"{C.C3_REL}/{C.LEDGER_NAME}": REAL_LEDGER.read_bytes(),
+    }
+    monkeypatch.setattr(C, "head_blob", lambda rel, rev="HEAD": blobs.get(rel))
+    monkeypatch.setattr(D, "pinned_trust", lambda: {})
+    monkeypatch.setattr(C, "_git_ok", lambda *a: True)
+
+    def validate(rec: Any, hraw: bytes, ledger: Any, **kw: Any) -> str | None:
+        seen.append(hraw)
+        return None if rec == committed else "differs from the committed blob"
+
+    monkeypatch.setattr(C, "rehearsal_validate_c3", validate)
+    # a dirty working-tree edit (a forged STOP-free record) does not change the outcome
+    (root / C.C3_REL / C.REHEARSAL_NAME).write_text(json.dumps({**committed, "forged": 1}))
+    doc, sha = C.require_rehearsal_pass({"src_ionmc_tree": C.C3_SRC_TREE})
+    assert (
+        doc == committed
+        and sha == hashlib.sha256(blobs[f"{C.C3_REL}/{C.REHEARSAL_NAME}"]).hexdigest()
+    )
+    assert seen == [b"{}"]
+    del blobs[f"{C.C3_REL}/{C.REHEARSAL_NAME}"]  # not committed: the working-tree file is ignored
+    with pytest.raises(SystemExit) as exc:
+        C.require_rehearsal_pass({"src_ionmc_tree": C.C3_SRC_TREE})
+    assert exc.value.code == 2
 
 
 # --- seeds --par-hist ----------------------------------------------------------------------------
@@ -516,12 +637,7 @@ def test_cli_option_combinations_refused(tmp_path: Path) -> None:
 # --- run --par-hist (stubbed b1) -----------------------------------------------------------------
 def test_run_parhist_stubbed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = gate_root(tmp_path, monkeypatch)
-    (root / C.PLAN_REL).write_text(
-        (root / C.PLAN_REL).read_text()
-        + "\n"
-        + marker("answered by the operator; no model change")
-        + "\n"
-    )
+    (root / C.PLAN_REL).write_text((root / C.PLAN_REL).read_text() + "\n" + marker(ANSWERED) + "\n")
     monkeypatch.setattr(C, "a13_rule_text_sha256", lambda *_a: C.A13_HASH_EXPECTED)
     ph = root / C.C3_REL / C.PARHIST_LEDGER_NAME
     with pytest.raises(SystemExit) as exc:
@@ -552,6 +668,7 @@ def test_run_parhist_stubbed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
         "sources", ""
     )
     assert rec["a13_rule_text_sha256"] == C.A13_HASH_EXPECTED and rec["hold_marker_sha256"]
+    assert rec["hold_outcome"] == "answered" and rec["hold_response_sha256"] == IR_SHA
     with pytest.raises(SystemExit) as exc:
         C.cmd_run_parhist("c250", "K")  # one-shot
     assert exc.value.code == 2
@@ -632,12 +749,7 @@ def test_rehearse_loop_prints_cons5_and_refuses_a_consumed_rehearsal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     root = gate_root(tmp_path, monkeypatch)
-    (root / C.PLAN_REL).write_text(
-        (root / C.PLAN_REL).read_text()
-        + "\n"
-        + marker("answered by the operator; no model change")
-        + "\n"
-    )
+    (root / C.PLAN_REL).write_text((root / C.PLAN_REL).read_text() + "\n" + marker(ANSWERED) + "\n")
     monkeypatch.setattr(C, "a13_rule_text_sha256", lambda *_a: C.A13_HASH_EXPECTED)
     fractions = {k: 0.0 for k in C.GRADE.COUNT_BOUNDS}
     fractions[C.GRADE.ENERGY_FRACTION] = 0.0
