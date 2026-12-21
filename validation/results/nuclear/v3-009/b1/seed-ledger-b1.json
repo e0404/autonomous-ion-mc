@@ -368,13 +368,13 @@
    "k": 2,
    "purpose": "B1 engineering (non-evidence)",
    "r": 14,
-   "record_sha256": null,
+   "record_sha256": "5786a7f8e1c3e9b045c91be1ee9d6305aec8a07e615a9c4e0b02e53d76d789cb",
    "repeat": null,
    "row_use": "PAR-HIST",
-   "run_id": null,
+   "run_id": "RUN-20261221T021246Z-bd37a852",
    "seed": 20901402,
    "side": "python+warp",
-   "status": "planned"
+   "status": "consumed"
   },
   {
    "attempt": 2,
@@ -383,13 +383,13 @@
    "k": 12,
    "purpose": "B1 engineering (non-evidence)",
    "r": 14,
-   "record_sha256": null,
+   "record_sha256": "3685e00bc81bdca977f655d0dab0fd05713b48164b5bbb004b04019409df4d81",
    "repeat": null,
    "row_use": "PAR-HIST",
-   "run_id": null,
+   "run_id": "RUN-20261221T021442Z-08883ef3",
    "seed": 20901412,
    "side": "python+warp",
-   "status": "planned"
+   "status": "consumed"
   },
   {
    "attempt": 2,
@@ -398,13 +398,13 @@
    "k": 22,
    "purpose": "B1 engineering (non-evidence)",
    "r": 14,
-   "record_sha256": null,
+   "record_sha256": "3b717de8830e1dc2ad34adc15eac345ef048c6e42d7a6c48d82f9e32d2524ed5",
    "repeat": null,
    "row_use": "PAR-HIST",
-   "run_id": null,
+   "run_id": "RUN-20261221T021742Z-598f6b02",
    "seed": 20901422,
    "side": "python+warp",
-   "status": "planned"
+   "status": "consumed"
   },
   {
    "attempt": 2,
