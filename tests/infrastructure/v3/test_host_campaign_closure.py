@@ -1322,3 +1322,62 @@ def test_task_lock_failure_at_publication_is_a_pre_publication_failure(
     assert record["closure_error"] == (
         "closure registry write failed before publication: task lock unavailable"
     )
+
+
+@pytest.mark.parametrize("read_fails", [False, True])
+def test_unlink_failure_after_replace_raise_never_masks_the_ambiguity(
+    env: Env, monkeypatch: pytest.MonkeyPatch, read_fails: bool
+) -> None:
+    real_replace = host_runner.os.replace
+    real_read = Path.read_bytes
+    real_unlink = Path.unlink
+
+    def replace(src: object, dst: object) -> None:
+        real_replace(src, dst)  # type: ignore[arg-type]
+        if "host-closures" in str(dst):
+            raise OSError("replace raised")
+
+    def unlink(self: Path, missing_ok: bool = False) -> None:
+        if "host-closures" in str(self):
+            raise PermissionError("unlink raised")
+        real_unlink(self, missing_ok=missing_ok)
+
+    def read_bytes(self: Path) -> bytes:
+        if read_fails and "host-closures" in str(self):
+            raise PermissionError("read raised")
+        return real_read(self)
+
+    monkeypatch.setattr(host_runner.os, "replace", replace)
+    monkeypatch.setattr(Path, "unlink", unlink)
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    env.declare(_declaration())
+    record = env.run(DECL_ARGV)
+    monkeypatch.setattr(host_runner.os, "replace", real_replace)
+    monkeypatch.setattr(Path, "unlink", real_unlink)
+    monkeypatch.setattr(Path, "read_bytes", real_read)
+    assert record["closure"] is not None and record["closure_error"] is None
+    if read_fails:
+        assert record["succeeded"] is False
+        assert record["closure_registry_entry"]["status"] == "indeterminate"
+    else:
+        assert record["succeeded"] is True
+        assert record["closure_registry_entry"]["status"] == "published"
+    env.declaration = None
+    assert env.run(PREFIX)["launched"] is False  # the entry really is live
+
+
+def test_ambiguous_error_records_cleanup_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def replace(src: object, dst: object) -> None:
+        raise OSError("replace raised")
+
+    def unlink(self: Path, missing_ok: bool = False) -> None:
+        raise PermissionError("unlink raised")
+
+    monkeypatch.setattr(host_runner.os, "replace", replace)
+    monkeypatch.setattr(Path, "unlink", unlink)
+    with pytest.raises(host_runner.AmbiguousReplaceError) as info:
+        host_runner.publish_json(tmp_path / "x.json", b"{}")
+    assert info.value.cleanup_error == "PermissionError"
+    assert isinstance(info.value.__cause__, OSError)

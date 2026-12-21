@@ -775,10 +775,14 @@ def json_bytes(value: dict) -> bytes:
 class AmbiguousReplaceError(OSError):
     """os.replace itself raised: whether the final name exists is unknown.
 
-    ``__cause__`` is the original exception. Failures before os.replace
+    ``__cause__`` is the original exception; ``cleanup_error`` names an OSError
+    class raised while removing the temp file afterwards (never masks this
+    error). Failures before os.replace
     (temp write, fsync) are definite pre-publication failures and are raised
     unchanged.
     """
+
+    cleanup_error: str | None = None
 
 
 def publish_json(path: Path, data: bytes) -> None:
@@ -800,8 +804,14 @@ def publish_json(path: Path, data: bytes) -> None:
     try:
         os.replace(tmp, path)
     except OSError as exc:
-        tmp.unlink(missing_ok=True)
-        raise AmbiguousReplaceError(str(exc)) from exc
+        ambiguous = AmbiguousReplaceError(str(exc))
+        ambiguous.cleanup_error = None
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError as cleanup:
+            # Never let the cleanup mask the ambiguity of the replace failure.
+            ambiguous.cleanup_error = type(cleanup).__name__
+        raise ambiguous from exc
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise

@@ -346,9 +346,13 @@ def check_registry_entry(
 def closure_block(record: dict) -> dict | None:
     """The ``closure`` block of a *succeeded* run record, else None.
 
-    A failed run's declaration never takes effect, so a ``closure`` on a record
-    whose ``succeeded`` is not True is ignored. Raises nothing; a malformed
-    block is returned as found and refused by check_closure/closure_matches.
+    A failed run is never a usable witness or declaring record for check_closure,
+    so a ``closure`` on a record whose ``succeeded`` is not True is ignored here.
+    This does not mean no closure is enforced: an indeterminate registry
+    publication (``closure_registry_entry.status == "indeterminate"``) can leave
+    a live, enforced closure on a failed record; the runner's registry, not this
+    helper, decides enforcement. Raises nothing; a malformed block is returned
+    as found and refused by check_closure/closure_matches.
     """
     if record.get("succeeded") is not True:
         return None
