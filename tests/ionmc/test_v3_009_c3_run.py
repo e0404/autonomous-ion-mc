@@ -984,3 +984,35 @@ def test_witness_writes_one_artifact_and_respects_the_host_gate(
     assert set(doc) == {"schema", "code_sha", "utc", "ledger_sha256", "a13_hash", "note"}
     with pytest.raises(SystemExit):  # one witness only
         C.cmd_witness()
+
+
+# --- W24: the second witness at T ---
+def test_witness_at_t_is_allowed_once_and_refused_after_seal_witness(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = gate_root(tmp_path, monkeypatch)
+    monkeypatch.setattr(C, "a13_rule_text_sha256", lambda *_a: C.A13_HASH_EXPECTED)
+    (root / C.PLAN_REL).write_text((root / C.PLAN_REL).read_text() + ANS_SUFFIX)
+    gen = root / "validation" / "generated"
+    prior = gen / "RUN-20261221T000000Z-aaaaaaaa" / "v3009" / C.WITNESS_SUBDIR / C.WITNESS_NAME
+    prior.parent.mkdir(parents=True)
+    prior.write_text("{}")  # W_S materialized
+    with pytest.raises(SystemExit):  # S-like (no binding committed): one witness only
+        C.cmd_witness()
+    (root / C.C3_REL / C.BINDING_NAME).write_text("{}")  # T-like: the binding is committed
+    assert C.cmd_witness() == 0  # W_T
+    with pytest.raises(SystemExit):  # one per phase
+        C.cmd_witness()
+    out = gen / "v3009" / C.WITNESS_SUBDIR / C.WITNESS_NAME
+    out.unlink()
+    manifest = root / C.C3_REL / C.SEAL_MANIFEST_NAME
+    manifest.write_text(
+        json.dumps({"schema": "x"})
+    )  # a manifest without seal_witness: still T-like
+    assert C.cmd_witness() == 0
+    out.unlink()
+    manifest.write_text(json.dumps({"seal_witness": {"run_id": "RUN-x"}}))  # U
+    capsys.readouterr()
+    with pytest.raises(SystemExit):
+        C.cmd_witness()
+    assert "seal_witness" in capsys.readouterr().err

@@ -951,7 +951,10 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     rp["parhist_log"] = make_log(tmp_path, s_sha)
     rp["val_json"] = make_val(tmp_path, s_sha, rp["ci_json"], rp["parhist_log"])
     monkeypatch.setattr(D, "pinned_trust", lambda: VAL_TRUST)
+    _STATE.clear()
     _STATE["S"] = s_sha
+    monkeypatch.setattr(C, "_verify_run_record", lambda *a, **k: ("verified", ""))
+    monkeypatch.setattr(C, "_witness_inventory", stub_witness_inventory)
     monkeypatch.setattr(
         C, "lv_inventory", stub_inventory
     )  # the real window is tested apart (F4 tests)
@@ -963,7 +966,19 @@ WIT_DURATION = 3.0
 _STATE: dict[str, Any] = {}
 
 
-def stub_inventory(host_records: Path, reh_run_id: str) -> dict[str, Any]:
+WIT_T_ID = "RUN-zzzz-sealwit"  # the seal witness (W_T): greatest C3 run id, at T
+WIT_T_DURATION = 5.0
+
+
+def stub_witness_inventory(rec: dict[str, Any]) -> dict[str, str | None]:
+    """Stand-in for ``C._witness_inventory``: W_T lists every materialized run except itself."""
+    inv: dict[str, str | None] = dict(_STATE["wt_inv"])
+    if _STATE.get("wt_mut"):
+        _STATE["wt_mut"](inv)
+    return inv
+
+
+def stub_inventory(host_records: Path, reh_run_id: str, t_sha: str | None = None) -> dict[str, Any]:
     """Stand-in for ``C.lv_inventory`` on the synthetic (non-RUN-pattern) host records:
     the window is every materialized record file; no signed archive inventory."""
     recs: dict[str, Any] = {}
@@ -981,10 +996,18 @@ def stub_inventory(host_records: Path, reh_run_id: str) -> dict[str, Any]:
                 }
             )
         )
+    tfile = host_records / f"{WIT_T_ID}.json"
+    if t_sha is not None and not tfile.is_file() and not _STATE.get("no_wt"):
+        tfile.write_text(  # the seal witness: ``witness`` at HEAD == T, after every other C3 run
+            json.dumps({"argv": C.expected_argv_c3({"cmd": "witness"}), "succeeded": True,
+                        "exit_code": 0, "timed_out": False, "sha": t_sha,
+                        "duration_seconds": WIT_T_DURATION}))  # fmt: skip
     for f in sorted(host_records.glob("*.json")):
         if f.name.endswith(".inputs.json"):
             continue  # the materialized input manifests are not run records
         rec = json.loads(f.read_text())
+        if t_sha is None and f.stem == WIT_T_ID:
+            continue  # the campaign window ends at W_S: W_T belongs to ``seal_witness``
         if "argv" not in rec:  # minimal fixture record: infer the planned argv from the run id
             st = f.stem
             if st == reh_run_id:
@@ -1002,8 +1025,9 @@ def stub_inventory(host_records: Path, reh_run_id: str) -> dict[str, Any]:
                "timed_out": False, "duration_seconds": REH_RUN_DURATION}  # fmt: skip
         recs[reh_run_id] = (rec, json.dumps(rec).encode())
     inv = {
-        r: _sha(raw) for r, (_, raw) in recs.items() if r != WIT_ID
+        r: _sha(raw) for r, (_, raw) in recs.items() if r != WIT_ID and r != WIT_T_ID
     }  # the witness lists only earlier runs
+    _STATE["wt_inv"] = {r: _sha(raw) for r, (_, raw) in recs.items() if r != WIT_T_ID}
     return {"source": WIT_ID, "window": dict.fromkeys(recs), "inventory": inv, "records": recs}
 
 
@@ -1365,6 +1389,7 @@ def sealed_repo(rp: Any, extra: Any = None) -> tuple[Path, Path]:
     if extra is not None:
         extra(rp["root"])
     rp["T"] = commit(rp["root"], "T")
+    _STATE["T"] = rp["T"]
     return gen, hr
 
 
@@ -2190,7 +2215,7 @@ def _window(binding: Any, reh: Any, hr: Path) -> dict[str, Any]:
 
 
 def _with_inv(repo: Any, inv: dict[str, Any]) -> None:
-    repo["mp"].setattr(C, "lv_inventory", lambda *a: inv)
+    repo["mp"].setattr(C, "lv_inventory", lambda *a, **k: inv)
 
 
 def test_lv_window_genuine_and_cap_boundary(repo: Any) -> None:
@@ -2626,3 +2651,144 @@ def test_real_lv_inventory_selects_the_witness_and_refuses_late_runs(tmp_path: P
     (tmp_path / f"{ids[2]}.json").write_text(json.dumps({"argv": _unit_argv()}))
     with pytest.raises(C._Problem, match="launched after the witness"):
         REAL_LV_INVENTORY(tmp_path, ids[0])
+
+
+# --- W24: the seal witness W_T (archive finality) ---
+def _wt_fixture(repo: Any) -> tuple[Any, Any, Path, dict[str, Any], str]:
+    gen, hr, m, u_sha = _seal_setup(repo)
+    repo["gen"] = gen
+    root = repo["root"]
+    binding = json.loads((root / C.C3_REL / C.BINDING_NAME).read_text())
+    reh = json.loads((root / C.C3_REL / C.REHEARSAL_NAME).read_text())
+    assert (hr / f"{WIT_T_ID}.json").is_file()  # written by the seal run
+    return binding, reh, hr, m, u_sha
+
+
+def _wt_rec(hr: Path, rid: str = WIT_T_ID) -> dict[str, Any]:
+    out: dict[str, Any] = json.loads((hr / f"{rid}.json").read_text())
+    return out
+
+
+def test_seal_witness_genuine_fixture_passes_at_t_and_u(repo: Any) -> None:
+    binding, reh, hr, m, u_sha = _wt_fixture(repo)
+    gen = repo["gen"]
+    sw = m["seal_witness"]
+    assert sw["run_id"] == WIT_T_ID and sw["sha"] == repo["T"]
+    assert set(sw) == {"run_id", "record_sha256", "archive_digest", "total_runs", "sha",
+                       "duration_seconds"}  # fmt: skip
+    assert sw["duration_seconds"] == WIT_T_DURATION
+    lv = m["lv_accounting"]  # W_T is outside the campaign window and cap
+    assert [x["run_id"] for x in lv["extra_runs"]] == [WIT_ID] and WIT_T_ID not in lv[
+        "window_run_ids"
+    ]
+    assert C.seal_witness(binding, reh, hr, repo["T"]) == sw
+    assert C.seal_problem(m, u_sha, generated=gen, host_records=hr) is None
+
+
+def test_seal_witness_missing_wrong_sha_and_failed_are_refused(repo: Any) -> None:
+    binding, reh, hr, m, u_sha = _wt_fixture(repo)
+    t_sha, good = repo["T"], _wt_rec(hr)
+    path = hr / f"{WIT_T_ID}.json"
+    _STATE["no_wt"] = True
+    path.unlink()
+    with pytest.raises(C._Problem, match="no seal witness run"):
+        C.seal_witness(binding, reh, hr, t_sha)
+    for over, match in (({"sha": "0" * 40}, "no seal witness run"),
+                        ({"succeeded": False, "exit_code": 1}, "did not succeed"),
+                        ({"timed_out": True}, "did not succeed")):  # fmt: skip
+        path.write_text(json.dumps({**good, **over}))
+        with pytest.raises(C._Problem, match=match):
+            C.seal_witness(binding, reh, hr, t_sha)
+    path.write_text(json.dumps(good))
+    path.with_name("RUN-zzzzy-wit2.json").write_text(json.dumps(good))
+    with pytest.raises(C._Problem, match="more than one seal witness"):
+        C.seal_witness(binding, reh, hr, t_sha)
+
+
+def test_seal_witness_must_be_the_greatest_c3_run(repo: Any) -> None:
+    binding, reh, hr, m, u_sha = _wt_fixture(repo)
+    unit = {"argv": C.expected_argv_c3({"cmd": "run", "unit": "c3-case22-B"}), "succeeded": True,
+            "exit_code": 0, "timed_out": False, "duration_seconds": 1.0}  # fmt: skip
+    (hr / "RUN-zzzzzz-after.json").write_text(json.dumps(unit))  # a C3 record after W_T
+    with pytest.raises(C._Problem, match="after the seal witness"):
+        C.seal_witness(binding, reh, hr, repo["T"])
+    (hr / "RUN-zzzzzz-after.json").unlink()
+    (hr / "RUN-aaa-early-seal.json").write_text(json.dumps(_wt_rec(hr)))  # not W_T: a witness at T
+    with pytest.raises(C._Problem, match="more than one seal witness"):
+        C.seal_witness(binding, reh, hr, repo["T"])
+    (hr / "RUN-aaa-early-seal.json").unlink()
+    # W_T older than the campaign witness (id order)
+    older = _wt_rec(hr)
+    (hr / f"{WIT_T_ID}.json").unlink()
+    _STATE["no_wt"] = True
+    (hr / "RUN-aaa-oldwit.json").write_text(json.dumps(older))
+    with pytest.raises(C._Problem, match="seal witness"):
+        C.seal_witness(binding, reh, hr, repo["T"])
+
+
+def test_seal_witness_inventory_must_list_exactly_the_campaign(repo: Any) -> None:
+    binding, reh, hr, m, u_sha = _wt_fixture(repo)
+    t_sha = repo["T"]
+    unit_id = next(iter(_STATE["wt_inv"]))
+
+    def case(mut: Any, match: str) -> None:
+        _STATE["wt_mut"] = mut
+        with pytest.raises(C._Problem, match=match):
+            C.seal_witness(binding, reh, hr, t_sha)
+
+    case(
+        lambda inv: inv.update({"RUN-zzy-lost": _sha(b"x")}),
+        "materialize_host_run_records: RUN-zzy-lost",
+    )
+    case(lambda inv: inv.pop(unit_id), "lacks known campaign runs")
+    case(lambda inv: inv.pop(WIT_ID), "lacks known campaign runs")
+    case(
+        lambda inv: inv.update({unit_id: "0" * 64}),
+        "differs from the seal witness inventory digest",
+    )
+    # a materialized C3 attempt after the campaign witness, listed by W_T
+    extra = {"argv": C.expected_argv_c3({"cmd": "run", "unit": "c3-case22-B"}), "succeeded": False,
+             "exit_code": 1, "timed_out": False, "duration_seconds": 1.0}  # fmt: skip
+    raw = json.dumps(extra)
+    (hr / "RUN-zzza-extra.json").write_text(raw)
+    amend = "a C3 attempt was launched after the campaign witness: dated amendment required"
+    case(lambda inv: inv.update({"RUN-zzza-extra": _sha(raw.encode())}), amend)
+    # ... and one that W_T does not list at all
+    case(lambda inv: inv.pop("RUN-zzza-extra"), "does not contain every materialized C3 record")
+    _STATE["wt_mut"] = None
+    (hr / "RUN-zzza-extra.json").unlink()
+    assert C.seal_witness(binding, reh, hr, t_sha)["run_id"] == WIT_T_ID
+
+
+def test_seal_at_u_requires_the_seal_witness(repo: Any) -> None:
+    binding, reh, hr, m, u_sha = _wt_fixture(repo)
+    gen = repo["gen"]
+    bad = json.loads(json.dumps(m))
+    del bad["seal_witness"]
+    why = C.seal_problem(bad, repo["T"], generated=gen, host_records=hr, pending=repo["pending"])
+    assert why is not None and "seal_witness" in why
+    bad = json.loads(json.dumps(m))
+    bad["seal_witness"]["record_sha256"] = "0" * 64
+    why = C.seal_problem(bad, repo["T"], generated=gen, host_records=hr, pending=repo["pending"])
+    assert why is not None and "seal_witness" in why
+    _STATE["no_wt"] = True
+    (hr / f"{WIT_T_ID}.json").unlink()
+    why = C.seal_problem(m, repo["T"], generated=gen, host_records=hr, pending=repo["pending"])
+    assert why is not None and "no seal witness run" in why
+
+
+def test_real_lv_inventory_exempts_only_the_witness_at_t(tmp_path: Path) -> None:
+    ids = [
+        "RUN-20261221T100000Z-aaaaaaaa",
+        "RUN-20261221T110000Z-bbbbbbbb",
+        "RUN-20261221T120000Z-cccccccc",
+    ]
+    t_sha = "7" * 40
+    rows = [(ids[0], C.expected_argv_c3({"cmd": "rehearse"}), "1" * 40),
+            (ids[1], _wit_argv(), "2" * 40), (ids[2], _wit_argv(), t_sha)]  # fmt: skip
+    for rid, argv, sha in rows:
+        (tmp_path / f"{rid}.json").write_text(json.dumps({"argv": argv, "sha": sha}))
+    with pytest.raises(C._Problem, match="more than one terminal witness"):
+        REAL_LV_INVENTORY(tmp_path, ids[0])  # without T both are campaign witnesses
+    with pytest.raises(C._Problem, match="not verified"):  # with T: W_S is the source, W_T exempt
+        REAL_LV_INVENTORY(tmp_path, ids[0], t_sha)
