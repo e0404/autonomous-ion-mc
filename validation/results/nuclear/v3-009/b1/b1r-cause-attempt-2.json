@@ -1,0 +1,17 @@
+{
+ "amendment": "A-13 (12)",
+ "attempt": 2,
+ "attempt1_trees": {
+  "14": "07a9beea7acdc2a4bfab0dc58ebdf961ef57128f",
+  "17": "07a9beea7acdc2a4bfab0dc58ebdf961ef57128f",
+  "18": "07a9beea7acdc2a4bfab0dc58ebdf961ef57128f",
+  "19": "07a9beea7acdc2a4bfab0dc58ebdf961ef57128f",
+  "20": "07a9beea7acdc2a4bfab0dc58ebdf961ef57128f"
+ },
+ "cause": "A-13 selector commit, A-8 (d) condition (1)",
+ "code_sha": "ab73c160a99141f4c27287ed02e6f943b69f6b4c",
+ "footer": "Not a clinical claim.",
+ "phase": "B1-R",
+ "src_change": "ea14b449..5a0435ad",
+ "src_ionmc_tree": "f272f9f96a68b1c45bab835561b75fe80cb76a0c"
+}
