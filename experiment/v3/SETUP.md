@@ -573,7 +573,13 @@ raised but the destination holds the expected bytes) the closure is in effect: a
 failure (the directory fsync) leaves `succeeded` as the job's outcome, embeds the
 closure and sets `closure_registry_warning` "registry entry published; post-publication
 step failed: <OSError class>" (otherwise null). The declaring record gains
-`closure_registry_entry` {`path`, `sha256` of the exact serialized bytes}. The registry is written only by the runner,
+`closure_registry_entry` {`path`, `sha256` of the exact serialized bytes}. `closure_registry_entry.status` is `published` normally. If `os.replace` raised and
+the destination could then not be read, the state is `indeterminate`: the closure
+block stays embedded (it may be live), the entry has `status: "indeterminate"`,
+`closure_registry_warning` names both exceptions and `succeeded` is false, so the run
+is unusable as a witness (a consumer requiring a published closure must check
+`status == "published"`). If the destination exists with other bytes the runner raises
+"registry entry path collision" (fail closed). The registry is written only by the runner,
 outside the run archive, and is authoritative: a closure is enforced from its own
 registry write onward (there is no activation gap; the registry starts empty), even if
 the declaring run's archive directory is renamed, rewritten or removed.

@@ -479,6 +479,7 @@ def test_registry_entry_is_signed_and_written_before_the_record(
     assert record["closure_registry_entry"] == {
         "path": str(path),
         "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        "status": "published",
     }
     assert hrr.check_registry_entry(entry, task_id=TASK, run_id=record["run_id"]) == (
         True,
@@ -567,6 +568,97 @@ def test_post_publication_fsync_failure_keeps_the_closure_in_effect(
     assert entry["closure"] == record["closure"]
     env.declaration = None
     assert env.run(PREFIX)["launched"] is False
+
+
+def _indeterminate(
+    env: Env, monkeypatch: pytest.MonkeyPatch, *, really_published: bool
+) -> tuple[dict, Callable[[], None]]:
+    real_replace = host_runner.os.replace
+    real_read = Path.read_bytes
+
+    def replace(src: object, dst: object) -> None:
+        if "host-closures" in str(dst):
+            if really_published:
+                real_replace(src, dst)  # type: ignore[arg-type]
+            raise OSError("replace raised")
+        real_replace(src, dst)  # type: ignore[arg-type]
+
+    def read_bytes(self: Path) -> bytes:
+        if "host-closures" in str(self):
+            raise PermissionError("read raised")
+        return real_read(self)
+
+    monkeypatch.setattr(host_runner.os, "replace", replace)
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+
+    def restore() -> None:
+        monkeypatch.setattr(host_runner.os, "replace", real_replace)
+        monkeypatch.setattr(Path, "read_bytes", real_read)
+
+    env.declare(_declaration())
+    record = env.run(DECL_ARGV)
+    restore()
+    env.declaration = None
+    return record, restore
+
+
+@pytest.mark.parametrize("really_published", [True, False])
+def test_indeterminate_publication_is_modelled_explicitly(
+    env: Env, monkeypatch: pytest.MonkeyPatch, really_published: bool
+) -> None:
+    record, _ = _indeterminate(env, monkeypatch, really_published=really_published)
+    assert record["succeeded"] is False and record["closure_error"] is None
+    assert record["closure"] is not None  # a possibly live closure stays visible
+    assert record["closure_registry_entry"]["status"] == "indeterminate"
+    assert record["closure_registry_warning"] == (
+        "registry publication indeterminate: os.replace raised OSError; "
+        "verification read raised PermissionError"
+    )
+    assert attest.classify_record(record, env.trust, "host-runner")[0] == "verified"
+    entries = list(_registry_dir(env).glob("*"))
+    assert [e.name for e in entries] == (
+        [f"{record['run_id']}.json"] if really_published else []
+    )  # no stale temp file either way
+    later = env.run(PREFIX)
+    assert later["launched"] is (not really_published)
+    if really_published:
+        assert later["refused_by_closure"]["declared_by"] == record["run_id"]
+
+
+def test_replace_failure_with_missing_destination_is_pre_publication(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = host_runner.os.replace
+
+    def replace(src: object, dst: object) -> None:
+        if "host-closures" in str(dst):
+            raise OSError("replace raised")
+        real(src, dst)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(host_runner.os, "replace", replace)
+    env.declare(_declaration())
+    record = env.run(DECL_ARGV)
+    assert record["closure"] is None and record["closure_registry_entry"] is None
+    assert "before publication" in record["closure_error"]
+
+
+def test_destination_with_other_bytes_is_a_path_collision(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = host_runner.os.replace
+    holder: dict[str, str] = {}
+
+    def replace(src: object, dst: object) -> None:
+        if "host-closures" in str(dst):
+            Path(str(dst)).write_text("other bytes")
+            holder["dst"] = str(dst)
+            raise OSError("replace raised")
+        real(src, dst)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(host_runner.os, "replace", replace)
+    env.declare(_declaration())
+    with pytest.raises(RuntimeError, match="registry entry path collision"):
+        env.run(DECL_ARGV)
 
 
 def test_clean_publication_has_no_warning(env: Env) -> None:

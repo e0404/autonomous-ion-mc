@@ -333,13 +333,18 @@ def write_closure_registry_entry(
 ) -> tuple[dict, str | None]:
     """Write the signed registry entry of a declared closure.
 
-    Returns ({path, sha256}, warning). Called BEFORE the declaring run's
+    Returns ({path, sha256, status}, warning); status is "published" or
+    "indeterminate". Called BEFORE the declaring run's
     record.json is written. The sha256 is that of the exact bytes serialized in
     memory (identical to the file). An OSError before publication (serialize,
     sign, temp write/fsync, os.replace) propagates: no entry exists. Once the
     entry is published (also when os.replace raised but the destination holds the
     expected bytes) the closure is in effect: a later failure (directory fsync)
-    is returned as the warning string, never raised.
+    is returned as the warning string, never raised. If os.replace raised and the
+    destination cannot be read, the state is "indeterminate" (the entry may be
+    live; warning names both exceptions). If it raised and the destination exists
+    with other bytes, RuntimeError "registry entry path collision" (fail closed);
+    if it does not exist the OSError propagates (pre-publication failure).
     """
     from infrastructure.experiment_v3.attest import sign_with_service_key
 
@@ -355,17 +360,30 @@ def write_closure_registry_entry(
     }
     path = directory / f"{run_id}.json"
     data = json_bytes(sign_with_service_key(entry, "host-runner"))
+    info = {
+        "path": str(path),
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "status": "published",
+    }
     try:
         publish_json(path, data)
-    except OSError:
-        # Ambiguous failure: published if the destination holds the expected bytes.
+    except OSError as replace_exc:
+        # Ambiguous failure: look at the destination.
         try:
-            published = path.read_bytes() == data
-        except OSError:
-            published = False
-        if not published:
-            raise
-    info = {"path": str(path), "sha256": hashlib.sha256(data).hexdigest()}
+            on_disk = path.read_bytes()
+        except FileNotFoundError:
+            raise replace_exc from None  # nothing published
+        except OSError as read_exc:
+            info["status"] = "indeterminate"
+            return info, (
+                "registry publication indeterminate: os.replace raised "
+                f"{type(replace_exc).__name__}; verification read raised "
+                f"{type(read_exc).__name__}"
+            )
+        if on_disk != data:
+            raise RuntimeError(
+                f"registry entry path collision: {path} holds other bytes"
+            ) from replace_exc
     try:
         fsync_directory(directory)
     except OSError as exc:
@@ -503,6 +521,13 @@ def find_closure(
                 f"archived record {name} is not verified: {exc}; "
                 "launch refused (fail closed)"
             ) from exc
+        marker = record.get("closure_registry_entry")
+        if (
+            record.get("succeeded") is False
+            and isinstance(marker, dict)
+            and marker.get("status") == "indeterminate"
+        ):
+            continue  # verified record of an indeterminate publication: the registry decides
         if name not in registry or registry[name][0]["closure"] != record["closure"]:
             raise RuntimeError(
                 f"archived closure record {name} has no matching registry entry"
@@ -959,6 +984,10 @@ def run_validation(
                 registry_entry, registry_warning = write_closure_registry_entry(
                     task_id, run_id, closure
                 )
+                if registry_entry["status"] != "published":
+                    # The closure may be live: keep it visible, but the declaring
+                    # run is not usable as a witness.
+                    succeeded = False
             except OSError as exc:
                 closure = None
                 closure_error = (
