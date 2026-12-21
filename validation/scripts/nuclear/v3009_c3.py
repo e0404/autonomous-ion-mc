@@ -3189,12 +3189,24 @@ WINDOW_LAUNCH_MSG = "a host run was launched while the seal witness executed: da
 _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 
 
+def _has_closure_prefix(rec: Mapping[str, Any]) -> bool:
+    """Task V3-009 and an argv beginning with ``CLOSURE_PREFIX``: exactly what the server closure
+    covers (any spelling, not only the planned argv of ``_c3_argv_kinds``)."""
+    argv = rec.get("argv")
+    return (rec.get("task_id", "V3-009") == "V3-009" and isinstance(argv, list)
+            and list(argv[:len(CLOSURE_PREFIX)]) == list(CLOSURE_PREFIX))  # fmt: skip
+
+
 def _late_scan(recs: Mapping[str, tuple[Mapping[str, Any], bytes]], kinds: Mapping[Any, Any],
                known: set[str]) -> list[str]:  # fmt: skip
-    """Materialized LAUNCHED C3-argv records of task V3-009 that are not in ``known`` (W_T, W_T's
-    inventory and W_P's inventory) at ANY sha: under the closure such a record can exist only if the
-    runner was bypassed (addendum 3 (d)).  Refusal records are never late records."""
-    return sorted(r for r in recs if r not in known and _is_c3_rec(recs[r][0], kinds))
+    """Materialized launched records of task V3-009 whose argv begins with ``CLOSURE_PREFIX`` (any
+    spelling) that are not in ``known`` (W_T, W_T's and W_P's inventories) at ANY sha: under the closure
+    such a record can exist only if the runner was bypassed (addendum 3 (d)).  A record is launched
+    unless ``launched`` is false; refusal records are never late records.  ``kinds`` is kept for the
+    call signature."""
+    del kinds
+    return sorted(r for r in recs if r not in known and _has_closure_prefix(recs[r][0])
+                  and recs[r][0].get("launched") is not False)  # fmt: skip
 
 
 def _runner_problem(what: str, rec: Mapping[str, Any]) -> str | None:
@@ -3247,9 +3259,7 @@ def _closure_probe(recs: Mapping[str, tuple[Mapping[str, Any], bytes]], kinds: M
     for r in window:
         rc, raw = recs[r]
         _need(pinv[r] == _sha(raw), f"host-run record {r}: sha256 differs from the closure probe inventory digest")
-        c3 = tuple(rc.get("argv") or ())[:len(CLOSURE_PREFIX)] == tuple(CLOSURE_PREFIX) \
-            and rc.get("task_id", "V3-009") == "V3-009"  # fmt: skip
-        if not c3:
+        if not _has_closure_prefix(rc):
             other.append(r)
         elif rc.get("launched") is False:
             by = (rc.get("refused_by_closure") or {}).get("declared_by") if hrr.is_refusal(dict(rc)) else None

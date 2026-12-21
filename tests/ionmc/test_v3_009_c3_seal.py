@@ -3151,3 +3151,26 @@ def test_refusal_after_u_does_not_change_verify(repo: Any) -> None:
     assert C.seal_witness(binding, reh, hr, repo["T"], u_sha, []) == m["seal_witness"]
     assert C.refused_after_closure(repo["T"], u_sha, hr) == sorted([late, WIT_P_ID])
     assert C.cmd_seal_verify(gen, hr) == 0
+
+
+def test_unplanned_prefix_spelling_is_a_bypass(repo: Any) -> None:
+    """The closure covers every argv beginning with the prefix: a launched record with a non-planned
+    spelling (the witness argv with a duplicated option) refuses outside the inventories (LATE_MSG)
+    and inside W_P's window (WINDOW_LAUNCH_MSG); a non-prefix run still lands in window_other_runs."""  # noqa: E501
+    binding, reh, hr, m, u_sha = _wt_fixture(repo)
+    t_sha = repo["T"]
+    rid = "RUN-20261221T230030Z-33333333"
+    argv = [*C.expected_argv_c3({"cmd": "witness"}), "--x", "--x"]
+    assert tuple(argv) not in C._c3_argv_kinds()
+    rec = {"argv": argv, "succeeded": True, "exit_code": 0, "timed_out": False,
+           "duration_seconds": 1.0, "sha": "9" * 40, "launched": True}  # fmt: skip
+    _late(repo, hr, rid, "9" * 40, argv)  # outside W_T's and W_P's inventories
+    with pytest.raises(C._Problem, match=LATE_MSG + r" \(" + rid):
+        C.seal_witness(binding, reh, hr, t_sha)
+    assert C.seal_problem(m, u_sha, generated=repo["gen"], host_records=hr) is not None
+    _STATE["wp_mut"] = None  # inside W_P's window
+    with pytest.raises(C._Problem, match=C.WINDOW_LAUNCH_MSG + r" \(" + rid):
+        C.seal_witness(binding, reh, hr, t_sha)
+    _put_rec(hr, rid, {**rec, "argv": ["python", "other.py"]})  # not a prefix match: other run
+    sw = C.seal_witness(binding, reh, hr, t_sha)
+    assert sw["window_other_runs"] == [rid] and sw["refused_after_closure"] == []
