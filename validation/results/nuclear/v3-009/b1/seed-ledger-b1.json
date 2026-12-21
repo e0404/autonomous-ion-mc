@@ -413,13 +413,13 @@
    "k": 4,
    "purpose": "B1 engineering (non-evidence)",
    "r": 17,
-   "record_sha256": null,
+   "record_sha256": "3d90e092c0faf879899810ce24397c225fd2a8c25d26cd70acc9121f5d6a0817",
    "repeat": 1,
    "row_use": "PERF",
-   "run_id": null,
+   "run_id": "RUN-20261221T042120Z-aa26da70",
    "seed": 20901704,
    "side": "python+warp",
-   "status": "planned"
+   "status": "consumed"
   },
   {
    "attempt": 2,
@@ -428,13 +428,13 @@
    "k": 5,
    "purpose": "B1 engineering (non-evidence)",
    "r": 17,
-   "record_sha256": null,
+   "record_sha256": "3d90e092c0faf879899810ce24397c225fd2a8c25d26cd70acc9121f5d6a0817",
    "repeat": 2,
    "row_use": "PERF",
-   "run_id": null,
+   "run_id": "RUN-20261221T042120Z-aa26da70",
    "seed": 20901705,
    "side": "python+warp",
-   "status": "planned"
+   "status": "consumed"
   },
   {
    "attempt": 2,
@@ -443,13 +443,13 @@
    "k": 6,
    "purpose": "B1 engineering (non-evidence)",
    "r": 17,
-   "record_sha256": null,
+   "record_sha256": "3d90e092c0faf879899810ce24397c225fd2a8c25d26cd70acc9121f5d6a0817",
    "repeat": 3,
    "row_use": "PERF",
-   "run_id": null,
+   "run_id": "RUN-20261221T042120Z-aa26da70",
    "seed": 20901706,
    "side": "python+warp",
-   "status": "planned"
+   "status": "consumed"
   },
   {
    "attempt": 2,
@@ -458,13 +458,13 @@
    "k": 14,
    "purpose": "B1 engineering (non-evidence)",
    "r": 17,
-   "record_sha256": null,
+   "record_sha256": "02963ea6bba42de9d5b9c5ca2028070a8f3a901755b9d988ad57686e79ec7afe",
    "repeat": 1,
    "row_use": "PERF",
-   "run_id": null,
+   "run_id": "RUN-20261221T042349Z-443122ea",
    "seed": 20901714,
    "side": "python+warp",
-   "status": "planned"
+   "status": "consumed"
   },
   {
    "attempt": 2,
@@ -473,13 +473,13 @@
    "k": 15,
    "purpose": "B1 engineering (non-evidence)",
    "r": 17,
-   "record_sha256": null,
+   "record_sha256": "02963ea6bba42de9d5b9c5ca2028070a8f3a901755b9d988ad57686e79ec7afe",
    "repeat": 2,
    "row_use": "PERF",
-   "run_id": null,
+   "run_id": "RUN-20261221T042349Z-443122ea",
    "seed": 20901715,
    "side": "python+warp",
-   "status": "planned"
+   "status": "consumed"
   },
   {
    "attempt": 2,
@@ -488,13 +488,13 @@
    "k": 16,
    "purpose": "B1 engineering (non-evidence)",
    "r": 17,
-   "record_sha256": null,
+   "record_sha256": "02963ea6bba42de9d5b9c5ca2028070a8f3a901755b9d988ad57686e79ec7afe",
    "repeat": 3,
    "row_use": "PERF",
-   "run_id": null,
+   "run_id": "RUN-20261221T042349Z-443122ea",
    "seed": 20901716,
    "side": "python+warp",
-   "status": "planned"
+   "status": "consumed"
   },
   {
    "attempt": 2,
@@ -503,13 +503,13 @@
    "k": 24,
    "purpose": "B1 engineering (non-evidence)",
    "r": 17,
-   "record_sha256": null,
+   "record_sha256": "81fc75fa3fcbb21b4fb77ee9dd88dc269639c74beb1c283c188675ad1329b6dd",
    "repeat": 1,
    "row_use": "PERF",
-   "run_id": null,
+   "run_id": "RUN-20261221T042812Z-f7b3ce9a",
    "seed": 20901724,
    "side": "python+warp",
-   "status": "planned"
+   "status": "consumed"
   },
   {
    "attempt": 2,
@@ -518,13 +518,13 @@
    "k": 25,
    "purpose": "B1 engineering (non-evidence)",
    "r": 17,
-   "record_sha256": null,
+   "record_sha256": "81fc75fa3fcbb21b4fb77ee9dd88dc269639c74beb1c283c188675ad1329b6dd",
    "repeat": 2,
    "row_use": "PERF",
-   "run_id": null,
+   "run_id": "RUN-20261221T042812Z-f7b3ce9a",
    "seed": 20901725,
    "side": "python+warp",
-   "status": "planned"
+   "status": "consumed"
   },
   {
    "attempt": 2,
@@ -533,13 +533,13 @@
    "k": 26,
    "purpose": "B1 engineering (non-evidence)",
    "r": 17,
-   "record_sha256": null,
+   "record_sha256": "81fc75fa3fcbb21b4fb77ee9dd88dc269639c74beb1c283c188675ad1329b6dd",
    "repeat": 3,
    "row_use": "PERF",
-   "run_id": null,
+   "run_id": "RUN-20261221T042812Z-f7b3ce9a",
    "seed": 20901726,
    "side": "python+warp",
-   "status": "planned"
+   "status": "consumed"
   },
   {
    "attempt": 2,

@@ -1,0 +1,138 @@
+{
+ "attempt": 2,
+ "backend_qualification": "b1-unqualified",
+ "case": "c400",
+ "cmd": "perf",
+ "code_sha": "0a2529e80e370f1e3ec12f785baa764943c2cd8b",
+ "compile_cold_s": 4.18177570507396,
+ "compile_s": 0.054389555007219315,
+ "content_sha256": "8474ad5e22cddf56405d010a1d663f643f84d6b284396be13f8cfcbf05a10ebe",
+ "cpu_workers": 1,
+ "device": "cpu",
+ "dirty": false,
+ "eff_digest": "1d3847fa68941023226446d98ea51abdfa9325982ac43efb53889820b4fff963",
+ "footer": "Not a clinical claim.",
+ "gating_threads": {
+  "cpu_workers": 1,
+  "device": "cpu",
+  "single_process": true
+ },
+ "hardware": {
+  "cpu_model": "13th Gen Intel(R) Core(TM) i9-13900K",
+  "libc": "glibc 2.39",
+  "logical_cpus": 32,
+  "machine": "x86_64",
+  "platform": "Linux-6.18.40.1-microsoft-standard-WSL2-x86_64-with-glibc2.39"
+ },
+ "host_env": {
+  "IONMC_CACHE_DIR": ".ionmc-cache/ionmc-data",
+  "IONMC_REQUIRE_DATA": "1",
+  "IONMC_SINGLE_PROCESS": "1",
+  "MKL_NUM_THREADS": "1",
+  "NUMEXPR_NUM_THREADS": "1",
+  "OMP_NUM_THREADS": "1",
+  "OPENBLAS_NUM_THREADS": "1"
+ },
+ "host_env_before_numpy": true,
+ "host_record_sha256": "422e9ba2b2dcbcf57f7013cb5f141216ba5439eedb260e154dc9ba526602ca15",
+ "ion_candidate": {
+  "evidence_class": "a13-candidate",
+  "k1_status": "UNVALIDATED",
+  "labels": [
+   "single-node",
+   "same-technique"
+  ],
+  "name": "a12-k",
+  "table_id": "d89fb4213fd1bfdb78f5b6d662fa7b2a5877002ce60c2b75fca3202d95587f8a"
+ },
+ "median_hist_s": 71.19097147493034,
+ "n": 3000,
+ "n_batches": 60,
+ "npz_sha256": "160def0dec458c58be67b67f95b64da0555aed5c44680b91c44c698915a7a815",
+ "overhead_3x300_report_only": [
+  {
+   "r": 1,
+   "wall_s": 4.219061653944664
+  },
+  {
+   "r": 2,
+   "wall_s": 4.098759279004298
+  },
+  {
+   "r": 3,
+   "wall_s": 4.087494269013405
+  }
+ ],
+ "phase": "B1-R",
+ "precision": "float64",
+ "process_threads_report_only": {
+  "after_last": 3,
+  "after_warmup": 3
+ },
+ "published_sha256": "8474ad5e22cddf56405d010a1d663f643f84d6b284396be13f8cfcbf05a10ebe",
+ "repeats": [
+  {
+   "hist_s": 71.53938448210977,
+   "r": 1,
+   "seed": 20901714,
+   "wall_s": 41.93494285305496
+  },
+  {
+   "hist_s": 70.51534731443043,
+   "r": 2,
+   "seed": 20901715,
+   "wall_s": 42.543929998995736
+  },
+  {
+   "hist_s": 71.19097147493034,
+   "r": 3,
+   "seed": 20901716,
+   "wall_s": 42.14017505093943
+  }
+ ],
+ "row": 17,
+ "run_id": "RUN-20261221T042349Z-443122ea",
+ "schema": "v3009-b1-1",
+ "seeds": [
+  {
+   "k": 10,
+   "r": 0,
+   "seed": 20901710
+  },
+  {
+   "k": 14,
+   "r": 1,
+   "seed": 20901714
+  },
+  {
+   "k": 15,
+   "r": 2,
+   "seed": 20901715
+  },
+  {
+   "k": 16,
+   "r": 3,
+   "seed": 20901716
+  }
+ ],
+ "side": "warp",
+ "src_ionmc_tree": "f272f9f96a68b1c45bab835561b75fe80cb76a0c",
+ "table_id": "d89fb4213fd1bfdb78f5b6d662fa7b2a5877002ce60c2b75fca3202d95587f8a",
+ "thread_probe": {
+  "blas_shape": [
+   512,
+   512
+  ],
+  "method": "proc-status-threads-after-blas-matmul-v1",
+  "threads": 3
+ },
+ "threads_after_warmup": 3,
+ "verdict": "RECORDED",
+ "versions": {
+  "numpy": "2.5.3",
+  "python": "3.12.0",
+  "warp": "1.17.0"
+ },
+ "wall_s": 216.49290397099685,
+ "warmup_s": 27.899624511017464
+}
