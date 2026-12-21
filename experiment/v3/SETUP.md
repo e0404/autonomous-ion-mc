@@ -560,22 +560,33 @@ accepted for release validation", `succeeded` false); enforcement still runs the
 release MCP imports `run_validation` in process, so it needs a restart to pick up this
 change; the host-runner MCP spawns `host_runner.py` per call and needs none.
 
-**Enforcement.** Before creating a run directory, `run_validation` reads every
-`record.json` of the task archive. Every record whose run id sorts at or after
-`ATTESTED_ARCHIVE_EPOCH` (`RUN-20261221T150000Z` in `host_runner.py`; all such records
-were written by a signing runner) must pass `attest.verify_record` (REPO trust file)
-before anything is read from it; the decision depends only on the run id (the
-directory name, bound to the record's `run_id`), never on the untrusted `closure`
-field, so a signed record cannot be downgraded by nulling or removing the block or the
-attestation. Older records are legacy: they are verified only when they carry a
-non-null `closure`, and legacy unsigned records without one never block. Any
-verification failure, missing attestation or missing trust file refuses the launch with
-`archived record <RUN-id> is not verified: <reason>; launch refused (fail closed)`.
-Closure blocks are read only from verified records and must pass
-`host_run_records.validate_closure_block` (the same field rules the runner applies to
-declarations); an invalid block refuses the launch with `archived closure record
-<RUN-id> has an invalid closure block: <first problem>`. A record whose `task_id` differs from its directory refuses. A launch
-is closed when a succeeded record's closure matches the task, some prefix equals
+**Closure registry.** When a succeeded run's declaration is valid, the runner writes,
+before the run's `record.json`, one signed entry
+`<host-closures>/<TASK>/<RUN-id>.json` (`host-closures` is a sibling of `host-runs`,
+mode 0700, created by `ensure_runtime_dirs`): schema `ionmc-host-closure-registry-1`,
+`task_id`, `run_id`, `closure` (the embedded block), `recorded_at`, attested by the
+`host-runner` key and written atomically. If that write fails the run fails closed
+(`succeeded` false, `closure_error` "closure registry write failed: <OSError class>",
+`closure` null, and the declaration takes effect nowhere). The declaring record gains
+`closure_registry_entry` {`path`, `sha256`}. The registry is written only by the runner,
+outside the run archive, and is authoritative: a closure is enforced from its own
+registry write onward (there is no activation gap; the registry starts empty), even if
+the declaring run's archive directory is renamed, rewritten or removed.
+
+**Enforcement.** Before creating a run directory, `run_validation` loads every registry
+entry of the task. Each must pass `attest.verify_record` (REPO trust file) and
+`host_run_records.check_registry_entry` (schema, task, run id equal to the file name,
+valid closure block via `validate_closure_block`); otherwise the launch is refused with
+`closure registry entry <name> is not verified: <reason>; launch refused (fail closed)`.
+A matching verified entry refuses the launch (`refused_by_closure.declared_by` is the
+entry's run id, plus `registry_entry_sha256`). As defense in depth, every archived
+record that carries a non-null `closure` must verify (`archived record <RUN-id> is not
+verified: <reason>; launch refused (fail closed)`) and have a registry entry of the
+same run id with a byte-equal closure block (`archived closure record <RUN-id> has no
+matching registry entry`). Records without a closure, legacy included, are not
+attestation-checked and never block. A record whose `task_id` or `run_id` differs from
+its directory refuses. A launch
+is closed when a registry closure matches the task, some prefix equals
 `argv[:len(prefix)]`, and `shas` is empty or contains the worktree sha. A closed launch
 executes nothing: it writes a signed refusal record (`launched: false`, `succeeded:
 false`, `exit_code: null`, `timed_out: false`, `timeout_seconds`,

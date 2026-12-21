@@ -50,12 +50,12 @@ INVENTORY_ENV = "IONMC_HOST_ARCHIVE_INVENTORY"
 CLOSURE_SCHEMA = "ionmc-host-closure-1"
 CLOSURE_RELATIVE_PATH = "validation/generated/host-closure.json"
 CLOSURE_MAX_BYTES = 65536
-# Every record of an archive whose run id sorts at or after this value was written
-# by a signing runner (V3-INFRA-002 attestation): find_closure REQUIRES a verifiable
-# attestation of each such record before reading anything from it, so a record cannot
-# be downgraded (closure nulled, attestation removed) to escape a closure. Older
-# records are legacy and are verified only when they carry a closure.
-ATTESTED_ARCHIVE_EPOCH = "RUN-20261221T150000Z"
+# The closure registry lives OUTSIDE the per-run archive (written only by the
+# runner, one signed entry per declaring run) and is authoritative: archive
+# directory names and record contents cannot weaken a closure. Default location
+# RUN_ROOT.parent / "host-closures"; tests may set this override.
+CLOSURE_REGISTRY_ROOT: Path | None = None
+CLOSURE_REGISTRY_SCHEMA = "ionmc-host-closure-registry-1"
 
 SAFE_ENV = {
     "HOME": "/tmp/home",
@@ -135,6 +135,17 @@ def ensure_runtime_dirs() -> None:
     os.chmod(RUN_ROOT, 0o700)
     os.chmod(CACHE_ROOT, 0o700)
     (RUN_ROOT.parent / "host-cache").mkdir(mode=0o700, exist_ok=True)
+    registry = closure_registry_root()
+    registry.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(registry, 0o700)
+
+
+def closure_registry_root() -> Path:
+    """Directory of the signed closure registry (``<root>/<TASK>/<RUN-id>.json``)."""
+    if CLOSURE_REGISTRY_ROOT is not None:
+        return CLOSURE_REGISTRY_ROOT
+    default: Path = RUN_ROOT.parent / "host-closures"
+    return default
 
 
 def create_run_dir(task_id: str) -> tuple[str, Path]:
@@ -317,31 +328,125 @@ def load_archive_trust() -> dict | None:
     return attest.load_trusted() if default.is_file() else None
 
 
-def find_closure(
-    task_id: str, argv: list[str], sha: str, *, run_root: Path | None = None
-) -> dict | None:
-    """The first archived closure forbidding this launch, as a refusal block.
+def write_closure_registry_entry(task_id: str, run_id: str, closure: dict) -> dict:
+    """Write the signed registry entry of a declared closure; return {path, sha256}.
 
-    Reads every ``record.json`` of the task archive (same listing as
-    archive_inventory). Only records carrying a non-null ``closure`` are
-    attestation-checked (attest.verify_record with the REPO trust file); an
-    unsigned, altered or untrusted closure-bearing record, or an unavailable
-    trust file, refuses the launch (RuntimeError, fail closed). Legacy records
-    without a closure are not attestation-checked and never block. A record
-    whose task_id differs from its directory, an unreadable or malformed
-    record also refuses. Only closures of records with ``succeeded`` True count.
+    Called BEFORE the declaring run's record.json is written. Atomic (write_json).
+    """
+    from infrastructure.experiment_v3.attest import sign_with_service_key
+
+    task = normalize_task_id(task_id)
+    directory = closure_registry_root() / task
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    entry = {
+        "schema": CLOSURE_REGISTRY_SCHEMA,
+        "task_id": task,
+        "run_id": run_id,
+        "closure": closure,
+        "recorded_at": utc_now(),
+    }
+    path = directory / f"{run_id}.json"
+    write_json(path, sign_with_service_key(entry, "host-runner"))
+    return {"path": str(path), "sha256": file_sha256(path)}
+
+
+def _trusted_for_closures(cache: list) -> dict:
+    """Trust file for verifying closure evidence; fail closed when unavailable."""
+    from infrastructure.experiment_v3 import attest
+
+    if not cache:
+        cache.append(load_archive_trust())
+    if cache[0] is None:
+        raise attest.AttestationError("trusted-keys file unavailable")
+    trust: dict = cache[0]
+    return trust
+
+
+def load_registry_entries(task_id: str) -> dict[str, tuple[dict, str]]:
+    """Every verified registry entry of the task: run id -> (entry, file sha256).
+
+    Any entry that is not a regular ``<RUN-id>.json`` file, fails attestation
+    (REPO trust file), has the wrong schema, task or run id, or an invalid closure
+    block raises RuntimeError "closure registry entry <name> is not verified:
+    <reason>; launch refused (fail closed)".
     """
     from infrastructure.experiment_v3 import attest
     from infrastructure.validation import host_run_records as hrr
 
-    root = RUN_ROOT if run_root is None else run_root
     task = normalize_task_id(task_id)
+    directory = closure_registry_root() / task
+    try:
+        names = sorted(os.listdir(directory))
+    except FileNotFoundError:
+        return {}
+    cache: list = []
+    entries: dict[str, tuple[dict, str]] = {}
+    for name in names:
+        if name.endswith(".json") is False and ".json.tmp-" in name:
+            continue  # an interrupted atomic write never counts (as for records)
+        try:
+            path = directory / name
+            if not stat.S_ISREG(os.lstat(path).st_mode):
+                raise ValueError("not a regular file")
+            data = path.read_bytes()
+            entry = json.loads(data)
+            if not isinstance(entry, dict):
+                raise ValueError("not a JSON object")
+            attest.verify_record(entry, _trusted_for_closures(cache), "host-runner")
+            if not name.endswith(".json") or not RUN_PATTERN.fullmatch(name[:-5]):
+                raise ValueError("file name is not <RUN-id>.json")
+            ok, reason = hrr.check_registry_entry(
+                entry, task_id=task, run_id=name[:-5]
+            )
+            if not ok:
+                raise ValueError(reason)
+        except (attest.AttestationError, ValueError, OSError) as exc:
+            raise RuntimeError(
+                f"closure registry entry {name} is not verified: {exc}; "
+                "launch refused (fail closed)"
+            ) from exc
+        entries[name[:-5]] = (entry, hashlib.sha256(data).hexdigest())
+    return entries
+
+
+def find_closure(
+    task_id: str, argv: list[str], sha: str, *, run_root: Path | None = None
+) -> dict | None:
+    """The first closure forbidding this launch, as a refusal block.
+
+    Authoritative source: the signed closure registry (load_registry_entries),
+    independent of the run archive. A matching verified entry refuses the launch.
+    Defense in depth: every archived record carrying a non-null ``closure`` must
+    pass attestation and have a registry entry of the same run id with a
+    byte-equal closure block, else RuntimeError "archived closure record <RUN-id>
+    has no matching registry entry" (fail closed). Records without a closure are
+    not attestation-checked and never block (legacy included). An unreadable or
+    malformed record, or one whose run_id or task_id does not match, also refuses.
+    """
+    from infrastructure.experiment_v3 import attest
+    from infrastructure.validation import host_run_records as hrr
+
+    task = normalize_task_id(task_id)
+    registry = load_registry_entries(task)
+    for run, (entry, entry_sha) in registry.items():
+        closure = entry["closure"]
+        if hrr.closure_matches(closure, task, argv, sha):
+            matched = next(p for p in closure["argv_prefixes"] if argv[: len(p)] == p)
+            return {
+                "declared_by": run,
+                "closure_file_sha256": closure["file_sha256"],
+                "matched_prefix": matched,
+                "reason": closure["reason"],
+                "registry_entry_sha256": entry_sha,
+            }
+
+    root = RUN_ROOT if run_root is None else run_root
     task_dir = root / task
     try:
         names = sorted(os.listdir(task_dir))
     except FileNotFoundError:
         return None
-    trust: dict | None | bool = False
+    cache: list = []
     for name in names:
         if not RUN_PATTERN.fullmatch(name):
             continue
@@ -363,40 +468,19 @@ def find_closure(
             raise ValueError(f"archived record run_id does not match: {record_path}")
         if "task_id" in record and record["task_id"] != task:
             raise ValueError(f"archived record task_id does not match: {record_path}")
-        # The decision to verify never reads the untrusted closure field of a
-        # post-epoch record (a tamperer could null it): the run id decides.
-        attested = name >= ATTESTED_ARCHIVE_EPOCH
-        if not attested and record.get("closure") is None:
+        if record.get("closure") is None:
             continue
-        if trust is False:
-            trust = load_archive_trust()
         try:
-            if trust is None:
-                raise attest.AttestationError("trusted-keys file unavailable")
-            attest.verify_record(record, trust, "host-runner")
+            attest.verify_record(record, _trusted_for_closures(cache), "host-runner")
         except attest.AttestationError as exc:
             raise RuntimeError(
                 f"archived record {name} is not verified: {exc}; "
                 "launch refused (fail closed)"
             ) from exc
-        raw = record.get("closure")
-        if raw is None or record.get("succeeded") is not True:
-            continue
-        problems = hrr.validate_closure_block(raw, task_id=task, run_id=name)
-        if problems:
+        if name not in registry or registry[name][0]["closure"] != record["closure"]:
             raise RuntimeError(
-                f"archived closure record {name} has an invalid closure block: "
-                f"{problems[0]}"
+                f"archived closure record {name} has no matching registry entry"
             )
-        closure = raw
-        if hrr.closure_matches(closure, task, argv, sha):
-            matched = next(p for p in closure["argv_prefixes"] if argv[: len(p)] == p)
-            return {
-                "declared_by": name,
-                "closure_file_sha256": closure.get("file_sha256"),
-                "matched_prefix": matched,
-                "reason": closure.get("reason"),
-            }
     return None
 
 
@@ -817,6 +901,7 @@ def run_validation(
     succeeded = (not timed_out and exit_code == 0 and unchanged and publication_error is None)
     closure = None
     closure_error = None
+    registry_entry = None
     if succeeded:
         # A failed run's declaration is ignored; an invalid one fails the run closed.
         closure, closure_error = read_closure_declaration(
@@ -824,6 +909,12 @@ def run_validation(
         )
         if closure is not None:
             closure["declared_by"] = run_id
+            try:
+                # Registry entry first: the closure exists from this write onward.
+                registry_entry = write_closure_registry_entry(task_id, run_id, closure)
+            except OSError as exc:
+                closure = None
+                closure_error = f"closure registry write failed: {type(exc).__name__}"
         if closure_error is not None:
             succeeded = False
 
@@ -863,6 +954,7 @@ def run_validation(
         **provenance,
         "closure": closure,
         "closure_error": closure_error,
+        "closure_registry_entry": registry_entry,
     }
 
     result["stdout_sha256"] = hashlib.sha256(stdout.encode("utf-8")).hexdigest()

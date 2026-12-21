@@ -102,8 +102,6 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Env:
         return ""
 
     monkeypatch.setattr(host_runner, "RUN_ROOT", root)
-    # Runs created by these tests (stamped now) are post-epoch; legacy ids are 2026-01.
-    monkeypatch.setattr(host_runner, "ATTESTED_ARCHIVE_EPOCH", "RUN-20260601T000000Z")
     monkeypatch.setattr(host_runner, "ensure_runtime_dirs", lambda: None)
     monkeypatch.setattr(
         host_runner,
@@ -275,6 +273,7 @@ def test_refusal_by_exact_prefix(env: Env) -> None:
         "closure_file_sha256": closing["closure"]["file_sha256"],
         "matched_prefix": PREFIX,
         "reason": "campaign sealed",
+        "registry_entry_sha256": closing["closure_registry_entry"]["sha256"],
     }
     assert env.launches == []
     exact = env.run(PREFIX)  # the prefix itself is matched too
@@ -418,46 +417,142 @@ def test_missing_trust_file_blocks_when_a_closure_exists(
         env.run(["true"])
 
 
-def test_pre_epoch_unsigned_record_without_closure_does_not_block(
+def _registry_dir(env: Env) -> Path:
+    return env.root.parent / "host-closures" / TASK
+
+
+def _entry_path(env: Env, record: dict) -> Path:
+    return _registry_dir(env) / f"{record['run_id']}.json"
+
+
+def test_legacy_unsigned_records_without_closure_never_block(
     env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("RUN-20260101T000000Z-aaaaaaaa", "RUN-29990101T000000Z-bbbbbbbb"):
+        legacy = env.root / TASK / name
+        legacy.mkdir(parents=True)
+        (legacy / "record.json").write_text(json.dumps({"run_id": name}))
+    monkeypatch.setattr(host_runner, "load_archive_trust", lambda: None)
+    assert env.run(["true"])["launched"] is True  # empty registry needs no trust
+
+
+def test_archive_record_with_closure_but_no_registry_entry_fails_closed(
+    env: Env,
 ) -> None:
     legacy = env.root / TASK / "RUN-20260101T000000Z-aaaaaaaa"
     legacy.mkdir(parents=True)
-    (legacy / "record.json").write_text(json.dumps({"run_id": legacy.name}))
-    monkeypatch.setattr(host_runner, "load_archive_trust", lambda: None)
-    assert env.run(["true"])["launched"] is True
-
-
-def test_pre_epoch_unsigned_record_with_closure_blocks(env: Env) -> None:
-    legacy = env.root / TASK / "RUN-20260101T000000Z-aaaaaaaa"
-    legacy.mkdir(parents=True)
-    (legacy / "record.json").write_text(
-        json.dumps({"run_id": legacy.name, "succeeded": True, "closure": _block()})
-    )
+    unsigned = {"run_id": legacy.name, "succeeded": True, "closure": _block()}
+    (legacy / "record.json").write_text(json.dumps(unsigned))
     with pytest.raises(
         RuntimeError, match="is not verified: record has no attestation"
     ):
         env.run(["true"])
-
-
-def test_epoch_constant_and_boundary(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
-    source = Path(host_runner.__file__).read_text()
-    assert '\nATTESTED_ARCHIVE_EPOCH = "RUN-20261221T150000Z"\n' in source
-    monkeypatch.setattr(host_runner, "ATTESTED_ARCHIVE_EPOCH", "RUN-20261221T150000Z")
-    for name, blocks in (
-        ("RUN-20261221T145959Z-aaaaaaaa", False),
-        ("RUN-20261221T150000Z-aaaaaaaa", True),
+    signed = attest.sign_record(unsigned, env.key, "host-runner")
+    (legacy / "record.json").write_text(json.dumps(signed))
+    with pytest.raises(
+        RuntimeError,
+        match=f"archived closure record {legacy.name} has no matching registry entry",
     ):
-        run = env.root / TASK / name
-        run.mkdir(parents=True)
-        (run / "record.json").write_text(json.dumps({"run_id": name}))
-        if blocks:
-            with pytest.raises(
-                RuntimeError, match=f"archived record {name} is not verified"
-            ):
-                env.run(["true"])
-        else:
-            host_runner.find_closure(TASK, ["true"], SHA1)
+        env.run(["true"])
+
+
+def test_registry_entry_is_signed_and_written_before_the_record(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: dict[str, object] = {}
+    real = host_runner.write_json
+
+    def spy(path: Path, value: dict) -> None:
+        if path.name == "record.json":
+            seen["entry_existed"] = any(_registry_dir(env).glob("RUN-*.json"))
+        real(path, value)
+
+    monkeypatch.setattr(host_runner, "write_json", spy)
+    record = _close(env)
+    assert seen["entry_existed"] is True
+    path = _entry_path(env, record)
+    entry = json.loads(path.read_text())
+    assert attest.classify_record(entry, env.trust, "host-runner")[0] == "verified"
+    assert entry["schema"] == "ionmc-host-closure-registry-1"
+    assert (entry["task_id"], entry["run_id"]) == (TASK, record["run_id"])
+    assert entry["closure"] == record["closure"] and entry["recorded_at"]
+    assert record["closure_registry_entry"] == {
+        "path": str(path),
+        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+    }
+    assert hrr.check_registry_entry(entry, task_id=TASK, run_id=record["run_id"]) == (
+        True,
+        "ok",
+    )
+
+
+def test_registry_write_failure_fails_closed_without_any_closure(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def boom(*a: object, **k: object) -> None:
+        raise PermissionError("denied")
+
+    real = host_runner.write_closure_registry_entry
+    monkeypatch.setattr(host_runner, "write_closure_registry_entry", boom)
+    env.declare(_declaration())
+    record = env.run(DECL_ARGV)
+    assert record["succeeded"] is False and record["closure"] is None
+    assert record["closure_error"] == "closure registry write failed: PermissionError"
+    assert record["closure_registry_entry"] is None
+    monkeypatch.setattr(host_runner, "write_closure_registry_entry", real)
+    env.declaration = None
+    assert env.run(PREFIX)["launched"] is True  # nothing was closed
+
+
+def test_refusal_carries_the_registry_entry_sha(env: Env) -> None:
+    closing = _close(env)
+    refused = env.run(PREFIX)
+    assert (
+        refused["refused_by_closure"]["registry_entry_sha256"]
+        == (closing["closure_registry_entry"]["sha256"])
+    )
+    assert refused["refused_by_closure"]["declared_by"] == closing["run_id"]
+
+
+@pytest.mark.parametrize("how", ["rename", "rewrite", "delete"])
+def test_closure_survives_changes_to_the_declaring_run_directory(
+    env: Env, how: str
+) -> None:
+    import shutil
+
+    closing = _close(env)
+    run_dir = Path(closing["run_directory"])
+    if how == "rename":
+        run_dir.rename(run_dir.parent / "RUN-20200101T000000Z-aaaaaaaa")
+    elif how == "rewrite":
+        (run_dir / "record.json").write_text(
+            json.dumps({"run_id": run_dir.name, "succeeded": True})
+        )
+    else:
+        shutil.rmtree(run_dir)
+    if how == "rename":
+        # the renamed record's run_id no longer matches its directory: fail closed
+        with pytest.raises(ValueError, match="run_id does not match"):
+            env.run(PREFIX)
+    else:
+        refused = env.run(PREFIX)
+        assert refused["launched"] is False
+        assert refused["refused_by_closure"]["declared_by"] == closing["run_id"]
+    assert env.launches == []
+
+
+def test_rename_with_rewritten_record_is_still_refused_by_the_registry(
+    env: Env,
+) -> None:
+    closing = _close(env)
+    run_dir = Path(closing["run_directory"])
+    old = "RUN-20200101T000000Z-aaaaaaaa"
+    renamed = run_dir.parent / old
+    run_dir.rename(renamed)
+    (renamed / "record.json").write_text(json.dumps({"run_id": old}))
+    refused = env.run(PREFIX)
+    assert refused["launched"] is False
+    assert refused["refused_by_closure"]["declared_by"] == closing["run_id"]
 
 
 @pytest.mark.parametrize(
@@ -466,87 +561,140 @@ def test_epoch_constant_and_boundary(env: Env, monkeypatch: pytest.MonkeyPatch) 
         lambda r: r.update(closure=None),
         lambda r: r.pop("closure"),
         lambda r: r.pop("attestation"),
-        lambda r: r.update(reason_extra="x"),
         lambda r: r.update(launched=False),
     ],
-    ids=["null-closure", "remove-closure", "remove-attestation", "add-field", "alter"],
+    ids=["null-closure", "remove-closure", "remove-attestation", "alter"],
 )
-def test_signed_post_epoch_record_cannot_be_downgraded(
+def test_archive_record_downgrade_is_still_refused(
     env: Env, tamper: Callable[[dict], object]
 ) -> None:
-    path = _closing_record_path(env)
+    closing = _close(env)
+    path = Path(closing["run_directory"]) / "record.json"
     record = json.loads(path.read_text())
     tamper(record)
     path.write_text(json.dumps(record))
-    with pytest.raises(RuntimeError, match="is not verified"):
-        env.run(PREFIX)
-    assert env.launches == []
+    refused = env.run(PREFIX)  # the registry is authoritative
+    assert refused["launched"] is False
+    assert refused["refused_by_closure"]["declared_by"] == closing["run_id"]
 
 
-def test_post_epoch_record_without_closure_is_verified_too(env: Env) -> None:
-    plain = env.run(["true"])
-    path = Path(plain["run_directory"]) / "record.json"
-    altered = json.loads(path.read_text())
-    altered["exit_code"] = 5
-    path.write_text(json.dumps(altered))
-    with pytest.raises(RuntimeError, match="is not verified"):
+def test_archive_closure_mismatching_the_registry_fails_closed(env: Env) -> None:
+    closing = _close(env)
+    path = Path(closing["run_directory"]) / "record.json"
+    record = json.loads(path.read_text())
+    record["closure"]["reason"] = "other"
+    record.pop("attestation")
+    path.write_text(json.dumps(attest.sign_record(record, env.key, "host-runner")))
+    with pytest.raises(RuntimeError, match="has no matching registry entry"):
         env.run(["true"])
 
 
-def test_post_epoch_record_blocks_without_trust_file(
+@pytest.mark.parametrize(
+    "tamper",
+    [
+        lambda e: e.update(recorded_at="x"),
+        lambda e: e.pop("attestation"),
+        lambda e: e["closure"].update(reason="other"),
+    ],
+    ids=["altered", "unsigned", "closure-altered"],
+)
+def test_tampered_registry_entry_refuses_launches(
+    env: Env, tamper: Callable[[dict], object]
+) -> None:
+    closing = _close(env)
+    path = _entry_path(env, closing)
+    entry = json.loads(path.read_text())
+    tamper(entry)
+    path.write_text(json.dumps(entry))
+    for argv in (PREFIX, ["true"]):
+        with pytest.raises(
+            RuntimeError,
+            match=rf"closure registry entry {closing['run_id']}\.json is not "
+            r"verified: .*; launch refused \(fail closed\)",
+        ):
+            env.run(argv)
+    assert env.launches == []
+
+
+def _resign_entry(env: Env, path: Path, **over: object) -> None:
+    entry = json.loads(path.read_text())
+    entry.pop("attestation")
+    entry.update(over)
+    path.write_text(json.dumps(attest.sign_record(entry, env.key, "host-runner")))
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"schema": "x"},
+        {"task_id": "V3-OTHER"},
+        {"run_id": "RUN-20261221T160000Z-abcdef01"},
+        {"closure": "nope"},
+    ],
+)
+def test_registry_entry_with_wrong_content_refuses(env: Env, over: dict) -> None:
+    closing = _close(env)
+    _resign_entry(env, _entry_path(env, closing), **over)
+    with pytest.raises(RuntimeError, match="closure registry entry .* is not verified"):
+        env.run(["true"])
+
+
+def test_registry_entry_with_wrong_file_name_refuses(env: Env) -> None:
+    closing = _close(env)
+    path = _entry_path(env, closing)
+    path.rename(path.with_name("RUN-20261221T160000Z-abcdef01.json"))
+    with pytest.raises(
+        RuntimeError, match="closure registry entry RUN-.* is not verified"
+    ):
+        env.run(["true"])
+
+
+def test_registry_entry_without_trust_file_refuses(
     env: Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    env.run(["true"])
+    _close(env)
     monkeypatch.setattr(host_runner, "load_archive_trust", lambda: None)
     with pytest.raises(RuntimeError, match="trusted-keys file unavailable"):
         env.run(["true"])
 
 
-def _signed_record_with_closure(env: Env, closure: object) -> None:
-    run_id = "RUN-20261221T160000Z-abcdef01"
-    run = env.root / TASK / run_id
-    run.mkdir(parents=True)
-    record = {"run_id": run_id, "task_id": TASK, "succeeded": True, "closure": closure}
-    signed = attest.sign_record(record, env.key, "host-runner")
-    (run / "record.json").write_text(json.dumps(signed))
+def test_registry_is_per_task(env: Env) -> None:
+    _close(env)
+    assert env.run(PREFIX, task="V3-OTHER")["launched"] is True
 
 
-@pytest.mark.parametrize(
-    "bad",
-    [
-        {"schema": "x"},
-        {"task_id": ""},
-        {"argv_prefixes": [["python"]]},
-        {"shas": ["1" * 40, "1" * 40]},
-        {"declared_by": "RUN-x"},
-        {"file_sha256": "A" * 64},
-        "not-an-object",
-        {"extra": 1},
-    ],
-)
-def test_invalid_closure_block_on_verified_record_refuses(
-    env: Env, bad: object
-) -> None:
-    block = _block(declared_by="RUN-20261221T160000Z-abcdef01")
-    if isinstance(bad, dict):
-        block.update(bad)
-    else:
-        block = bad  # type: ignore[assignment]
-    _signed_record_with_closure(env, block)
-    with pytest.raises(
-        RuntimeError,
-        match=r"archived closure record RUN-20261221T160000Z-abcdef01 "
-        r"has an invalid closure block: ",
+def test_registry_entry_schema_helper_refusals() -> None:
+    entry = {
+        "schema": hrr.CLOSURE_REGISTRY_SCHEMA,
+        "task_id": TASK,
+        "run_id": RUN,
+        "closure": _block(),
+        "recorded_at": "t",
+    }
+    assert hrr.check_registry_entry(entry, task_id=TASK, run_id=RUN)[0]
+    for over, why in (
+        ({"schema": "x"}, "schema"),
+        ({"task_id": "O"}, "task_id"),
+        ({"run_id": "R"}, "run_id"),
+        ({"recorded_at": 1}, "recorded_at"),
+        ({"closure": _block(shas=["x"])}, "invalid"),
     ):
-        env.run(PREFIX)
-    assert env.launches == []
+        ok, reason = hrr.check_registry_entry(
+            {**entry, **over}, task_id=TASK, run_id=RUN
+        )
+        assert not ok and why in reason
+    assert not hrr.check_registry_entry("x", task_id=TASK, run_id=RUN)[0]
 
 
-def test_valid_hand_signed_closure_record_enforces(env: Env) -> None:
-    _signed_record_with_closure(
-        env, _block(declared_by="RUN-20261221T160000Z-abcdef01")
-    )
-    assert env.run(PREFIX)["launched"] is False
+def test_registry_dir_is_created_with_mode_0700(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(host_runner, "RUN_ROOT", tmp_path / "share" / "host-runs")
+    monkeypatch.setattr(host_runner, "CACHE_ROOT", tmp_path / "cache")
+    host_runner.ensure_runtime_dirs()
+    registry = tmp_path / "share" / "host-closures"
+    assert registry == host_runner.closure_registry_root()
+    assert registry.stat().st_mode & 0o777 == 0o700
 
 
 # --- validate_closure_block ------------------------------------------------------

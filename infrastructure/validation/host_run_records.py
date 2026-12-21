@@ -312,6 +312,37 @@ def validate_closure_block(
     return problems
 
 
+CLOSURE_REGISTRY_SCHEMA = "ionmc-host-closure-registry-1"
+
+
+def check_registry_entry(
+    entry: object, *, task_id: str, run_id: str
+) -> tuple[bool, str]:
+    """Structural check of a closure registry entry (V3-INFRA-010).
+
+    Schema ionmc-host-closure-registry-1, ``task_id`` and ``run_id`` as given,
+    ``recorded_at`` a string and a valid ``closure`` block (validate_closure_block
+    bound to the same task and run id). The service-key attestation must be
+    verified separately (attest.verify_record with signer "host-runner").
+    """
+    if not isinstance(entry, dict):
+        return False, "registry entry is not an object"
+    if entry.get("schema") != CLOSURE_REGISTRY_SCHEMA:
+        return False, f"registry schema is {entry.get('schema')!r}"
+    if entry.get("task_id") != task_id.strip().upper():
+        return False, f"registry task_id is {entry.get('task_id')!r}"
+    if entry.get("run_id") != run_id:
+        return False, f"registry run_id is {entry.get('run_id')!r}, expected {run_id!r}"
+    if not isinstance(entry.get("recorded_at"), str):
+        return False, "registry recorded_at is not a string"
+    problems = validate_closure_block(
+        entry.get("closure"), task_id=task_id, run_id=run_id
+    )
+    if problems:
+        return False, f"registry closure block invalid: {problems[0]}"
+    return True, "ok"
+
+
 def closure_block(record: dict) -> dict | None:
     """The ``closure`` block of a *succeeded* run record, else None.
 
