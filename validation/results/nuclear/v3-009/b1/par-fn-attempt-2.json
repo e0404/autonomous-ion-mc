@@ -1,0 +1,2542 @@
+{
+ "attempt": 2,
+ "backend_qualification": "b1-unqualified",
+ "candidate_provenance": {
+  "c250": {
+   "c12_arrays": [
+    "calib_factor",
+    "chan_cdf",
+    "chan_origin",
+    "chan_sigma_mb",
+    "chan_za",
+    "dropped_sigma_mb",
+    "n_r",
+    "part_counts",
+    "part_w",
+    "partition_excluded_mb",
+    "sigma_eff_mb",
+    "sigma_r_mb",
+    "unregistered_dropped_mb"
+   ],
+   "c12_differs_from_default": true,
+   "c12_equal_candidate_bitwise": true,
+   "candidate_npz_sha256": "160def0dec458c58be67b67f95b64da0555aed5c44680b91c44c698915a7a815",
+   "candidate_table_id": "d89fb4213fd1bfdb78f5b6d662fa7b2a5877002ce60c2b75fca3202d95587f8a",
+   "default_table_id": "d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095",
+   "id_and_sha_equal_candidate": true,
+   "npz_sha256": "160def0dec458c58be67b67f95b64da0555aed5c44680b91c44c698915a7a815",
+   "pass": true,
+   "table_id": "d89fb4213fd1bfdb78f5b6d662fa7b2a5877002ce60c2b75fca3202d95587f8a"
+  },
+  "he150": {
+   "c12_arrays": [
+    "calib_factor",
+    "chan_cdf",
+    "chan_origin",
+    "chan_sigma_mb",
+    "chan_za",
+    "dropped_sigma_mb",
+    "n_r",
+    "part_counts",
+    "part_w",
+    "partition_excluded_mb",
+    "sigma_eff_mb",
+    "sigma_r_mb",
+    "unregistered_dropped_mb"
+   ],
+   "c12_differs_from_default": true,
+   "c12_equal_candidate_bitwise": true,
+   "candidate_npz_sha256": "160def0dec458c58be67b67f95b64da0555aed5c44680b91c44c698915a7a815",
+   "candidate_table_id": "d89fb4213fd1bfdb78f5b6d662fa7b2a5877002ce60c2b75fca3202d95587f8a",
+   "default_table_id": "d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095",
+   "id_and_sha_equal_candidate": true,
+   "npz_sha256": "160def0dec458c58be67b67f95b64da0555aed5c44680b91c44c698915a7a815",
+   "pass": true,
+   "table_id": "d89fb4213fd1bfdb78f5b6d662fa7b2a5877002ce60c2b75fca3202d95587f8a"
+  },
+  "o300": {
+   "c12_arrays": [
+    "calib_factor",
+    "chan_cdf",
+    "chan_origin",
+    "chan_sigma_mb",
+    "chan_za",
+    "dropped_sigma_mb",
+    "n_r",
+    "part_counts",
+    "part_w",
+    "partition_excluded_mb",
+    "sigma_eff_mb",
+    "sigma_r_mb",
+    "unregistered_dropped_mb"
+   ],
+   "c12_differs_from_default": true,
+   "c12_equal_candidate_bitwise": true,
+   "candidate_npz_sha256": "160def0dec458c58be67b67f95b64da0555aed5c44680b91c44c698915a7a815",
+   "candidate_table_id": "d89fb4213fd1bfdb78f5b6d662fa7b2a5877002ce60c2b75fca3202d95587f8a",
+   "default_table_id": "d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095",
+   "id_and_sha_equal_candidate": true,
+   "npz_sha256": "160def0dec458c58be67b67f95b64da0555aed5c44680b91c44c698915a7a815",
+   "pass": true,
+   "table_id": "d89fb4213fd1bfdb78f5b6d662fa7b2a5877002ce60c2b75fca3202d95587f8a"
+  }
+ },
+ "cases": {
+  "c250": {
+   "calls": {
+    "k0": 151293,
+    "m_step": 226515,
+    "sigma": 151637,
+    "stop": 878186
+   },
+   "calls_sweep": {
+    "element_rates": 114952,
+    "k0": 11645,
+    "m_step": 1752,
+    "majorant": 11645,
+    "sigma": 11645
+   },
+   "class_reach": {
+    "node": {
+     "above_last": {
+      "sweep": true,
+      "transport": false
+     },
+     "below_floor": {
+      "sweep": true,
+      "transport": true
+     },
+     "exact_node": {
+      "sweep": true,
+      "transport": false
+     },
+     "floor_node": {
+      "sweep": true,
+      "transport": false
+     },
+     "interior": {
+      "sweep": true,
+      "transport": true
+     },
+     "last_node": {
+      "sweep": true,
+      "transport": false
+     }
+    },
+    "z1": {
+     "z1_high_clamp": {
+      "sweep": true,
+      "transport": false
+     },
+     "z1_interior": {
+      "sweep": true,
+      "transport": true
+     },
+     "z1_low_clamp": {
+      "sweep": true,
+      "transport": false
+     }
+    }
+   },
+   "element_dimension": {
+    "element_rates_twin": "host-only (identity-asserted)",
+    "expected": [
+     "2-3:H",
+     "2-3:O",
+     "2-4:H",
+     "2-4:O",
+     "3-6:H",
+     "3-6:O",
+     "3-7:H",
+     "3-7:O",
+     "3-8:H",
+     "3-8:O",
+     "3-9:H",
+     "3-9:O",
+     "4-10:H",
+     "4-10:O",
+     "4-11:H",
+     "4-11:O",
+     "4-12:H",
+     "4-12:O",
+     "4-7:H",
+     "4-7:O",
+     "4-9:H",
+     "4-9:O",
+     "5-10:H",
+     "5-10:O",
+     "5-11:H",
+     "5-11:O",
+     "5-12:H",
+     "5-12:O",
+     "6-10:H",
+     "6-10:O",
+     "6-11:H",
+     "6-11:O",
+     "6-12:H",
+     "6-12:O"
+    ],
+    "sweep": {
+     "evaluated": {
+      "2-3:H": 3347,
+      "2-3:O": 3347,
+      "2-4:H": 3229,
+      "2-4:O": 3229,
+      "3-6:H": 3425,
+      "3-6:O": 3425,
+      "3-7:H": 3358,
+      "3-7:O": 3358,
+      "3-8:H": 3425,
+      "3-8:O": 3425,
+      "3-9:H": 3425,
+      "3-9:O": 3425,
+      "4-10:H": 3425,
+      "4-10:O": 3425,
+      "4-11:H": 3425,
+      "4-11:O": 3425,
+      "4-12:H": 3425,
+      "4-12:O": 3425,
+      "4-7:H": 3397,
+      "4-7:O": 3397,
+      "4-9:H": 3425,
+      "4-9:O": 3425,
+      "5-10:H": 3425,
+      "5-10:O": 3425,
+      "5-11:H": 3313,
+      "5-11:O": 3313,
+      "5-12:H": 3425,
+      "5-12:O": 3425,
+      "6-10:H": 3425,
+      "6-10:O": 3425,
+      "6-11:H": 3336,
+      "6-11:O": 3336,
+      "6-12:H": 3246,
+      "6-12:O": 3246
+     },
+     "selected": {
+      "2-3:H": 1155,
+      "2-3:O": 2192,
+      "2-4:H": 961,
+      "2-4:O": 2268,
+      "3-6:H": 1338,
+      "3-6:O": 2087,
+      "3-7:H": 1236,
+      "3-7:O": 2122,
+      "3-8:H": 1370,
+      "3-8:O": 2055,
+      "3-9:H": 1370,
+      "3-9:O": 2055,
+      "4-10:H": 1344,
+      "4-10:O": 2081,
+      "4-11:H": 1370,
+      "4-11:O": 2055,
+      "4-12:H": 1370,
+      "4-12:O": 2055,
+      "4-7:H": 1313,
+      "4-7:O": 2084,
+      "4-9:H": 1286,
+      "4-9:O": 2139,
+      "5-10:H": 1336,
+      "5-10:O": 2089,
+      "5-11:H": 1146,
+      "5-11:O": 2167,
+      "5-12:H": 1370,
+      "5-12:O": 2055,
+      "6-10:H": 1354,
+      "6-10:O": 2071,
+      "6-11:H": 1191,
+      "6-11:O": 2145,
+      "6-12:H": 1010,
+      "6-12:O": 2236
+     }
+    },
+    "transport": {
+     "evaluated": {
+      "2-3:H": 10,
+      "2-3:O": 10,
+      "2-4:H": 54,
+      "2-4:O": 54,
+      "3-6:H": 12,
+      "3-6:O": 12,
+      "3-7:H": 1,
+      "3-7:O": 1,
+      "4-7:H": 2,
+      "4-7:O": 2,
+      "4-9:H": 1,
+      "4-9:O": 1,
+      "5-10:H": 4,
+      "5-10:O": 4,
+      "5-11:H": 5,
+      "5-11:O": 5,
+      "6-11:H": 10,
+      "6-11:O": 10,
+      "6-12:H": 240,
+      "6-12:O": 240
+     },
+     "selected": {
+      "2-3:H": 2,
+      "2-3:O": 8,
+      "2-4:H": 12,
+      "2-4:O": 42,
+      "3-6:H": 2,
+      "3-6:O": 10,
+      "3-7:O": 1,
+      "4-7:H": 1,
+      "4-7:O": 1,
+      "4-9:H": 1,
+      "5-10:O": 4,
+      "5-11:H": 1,
+      "5-11:O": 4,
+      "6-11:H": 2,
+      "6-11:O": 8,
+      "6-12:H": 71,
+      "6-12:O": 169
+     },
+     "thinning_note": "thinning is decided per (species, material) before the element is drawn; its counts are in `thinning`"
+    }
+   },
+   "event_element_counts": {
+    "0": 92,
+    "1": 247
+   },
+   "functions": {
+    "k0": {
+     "calls": 151293,
+     "discrete_mismatch": 0,
+     "pass": true
+    },
+    "k0_edges": {
+     "calls": 11645,
+     "discrete_mismatch": 0,
+     "pass": true
+    },
+    "m_step": {
+     "calls": 226515,
+     "max_rel": 0.0,
+     "max_ulp": 0,
+     "n_bad": 0,
+     "pass": true
+    },
+    "majorant": {
+     "calls": 11645,
+     "max_rel": 0.0,
+     "max_ulp": 0,
+     "n_bad": 0,
+     "pass": true
+    },
+    "range": {
+     "calls": 878186,
+     "max_rel": 0.0,
+     "max_ulp": 0,
+     "n_bad": 0,
+     "pass": true
+    },
+    "sigma": {
+     "calls": 151637,
+     "max_rel": 0.0,
+     "max_ulp": 0,
+     "n_bad": 0,
+     "pass": true
+    },
+    "sigma_edges": {
+     "calls": 11645,
+     "max_rel": 0.0,
+     "max_ulp": 0,
+     "n_bad": 0,
+     "pass": true
+    },
+    "stopping": {
+     "calls": 878186,
+     "max_rel": 0.0,
+     "max_ulp": 0,
+     "n_bad": 0,
+     "pass": true
+    },
+    "thinning": {
+     "calls": 151646,
+     "calls_sweep": 9,
+     "calls_transport": 151637,
+     "discrete_mismatch": 0,
+     "first_mismatches": [],
+     "pass": true
+    },
+    "z1_clamps": {
+     "calls": 1752,
+     "max_rel": 0.0,
+     "max_ulp": 0,
+     "n_bad": 0,
+     "pass": true,
+     "rate_finite_nonneg": true
+    }
+   },
+   "host_event_functions_shared": true,
+   "k0_negative_seen": true,
+   "k0_negative_sweep": true,
+   "k0_nonnegative_seen": true,
+   "majorant_orders_seen": [
+    true,
+    true
+   ],
+   "majorant_violation": 0,
+   "n_elements": 2,
+   "n_events": 339,
+   "n_rec": 500,
+   "node_classes": [
+    "above_last",
+    "below_floor",
+    "exact_node",
+    "floor_node",
+    "interior",
+    "last_node"
+   ],
+   "pairs_expected": [
+    [
+     2,
+     3,
+     "water"
+    ],
+    [
+     2,
+     4,
+     "water"
+    ],
+    [
+     3,
+     6,
+     "water"
+    ],
+    [
+     3,
+     7,
+     "water"
+    ],
+    [
+     3,
+     8,
+     "water"
+    ],
+    [
+     3,
+     9,
+     "water"
+    ],
+    [
+     4,
+     7,
+     "water"
+    ],
+    [
+     4,
+     9,
+     "water"
+    ],
+    [
+     4,
+     10,
+     "water"
+    ],
+    [
+     4,
+     11,
+     "water"
+    ],
+    [
+     4,
+     12,
+     "water"
+    ],
+    [
+     5,
+     10,
+     "water"
+    ],
+    [
+     5,
+     11,
+     "water"
+    ],
+    [
+     5,
+     12,
+     "water"
+    ],
+    [
+     6,
+     10,
+     "water"
+    ],
+    [
+     6,
+     11,
+     "water"
+    ],
+    [
+     6,
+     12,
+     "water"
+    ]
+   ],
+   "pairs_missing_transport": [
+    [
+     3,
+     8,
+     "water"
+    ],
+    [
+     3,
+     9,
+     "water"
+    ],
+    [
+     4,
+     10,
+     "water"
+    ],
+    [
+     4,
+     11,
+     "water"
+    ],
+    [
+     4,
+     12,
+     "water"
+    ],
+    [
+     5,
+     12,
+     "water"
+    ],
+    [
+     6,
+     10,
+     "water"
+    ]
+   ],
+   "pairs_reached_by_sweep": [
+    [
+     2,
+     3,
+     "water"
+    ],
+    [
+     2,
+     4,
+     "water"
+    ],
+    [
+     3,
+     6,
+     "water"
+    ],
+    [
+     3,
+     7,
+     "water"
+    ],
+    [
+     3,
+     8,
+     "water"
+    ],
+    [
+     3,
+     9,
+     "water"
+    ],
+    [
+     4,
+     7,
+     "water"
+    ],
+    [
+     4,
+     9,
+     "water"
+    ],
+    [
+     4,
+     10,
+     "water"
+    ],
+    [
+     4,
+     11,
+     "water"
+    ],
+    [
+     4,
+     12,
+     "water"
+    ],
+    [
+     5,
+     10,
+     "water"
+    ],
+    [
+     5,
+     11,
+     "water"
+    ],
+    [
+     5,
+     12,
+     "water"
+    ],
+    [
+     6,
+     10,
+     "water"
+    ],
+    [
+     6,
+     11,
+     "water"
+    ],
+    [
+     6,
+     12,
+     "water"
+    ]
+   ],
+   "pairs_reached_by_transport": [
+    [
+     2,
+     3,
+     "water"
+    ],
+    [
+     2,
+     4,
+     "water"
+    ],
+    [
+     3,
+     6,
+     "water"
+    ],
+    [
+     3,
+     7,
+     "water"
+    ],
+    [
+     4,
+     7,
+     "water"
+    ],
+    [
+     4,
+     9,
+     "water"
+    ],
+    [
+     5,
+     10,
+     "water"
+    ],
+    [
+     5,
+     11,
+     "water"
+    ],
+    [
+     6,
+     11,
+     "water"
+    ],
+    [
+     6,
+     12,
+     "water"
+    ]
+   ],
+   "species_names": {
+    "1-1": "proton",
+    "1-2": "deuteron",
+    "1-3": "triton",
+    "2-3": "helium3",
+    "2-4": "alpha",
+    "3-6": "lithium6",
+    "3-7": "lithium7",
+    "3-8": "lithium8",
+    "3-9": "lithium9",
+    "4-10": "beryllium10",
+    "4-11": "beryllium11",
+    "4-12": "beryllium12",
+    "4-7": "beryllium7",
+    "4-9": "beryllium9",
+    "5-10": "boron10",
+    "5-11": "boron11",
+    "5-12": "boron12",
+    "6-10": "carbon10",
+    "6-11": "carbon11",
+    "6-12": "carbon12"
+   },
+   "sweep": true,
+   "table_readback_mismatch": [],
+   "thinning": {
+    "accepted": 339,
+    "accepted_suppressed_by_cap": 0,
+    "branches": {
+     "accept_transport": true,
+     "reject_transport": true,
+     "violation_sweep": true,
+     "violation_transport": false
+    },
+    "events": 339,
+    "majorant_check_calls": 151293,
+    "majorant_check_violations": 0,
+    "other_species_accepted": 0,
+    "other_species_calls": 0,
+    "per_species_material": {
+     "2-3/water": {
+      "accepted": 10,
+      "calls": 10,
+      "rejected": 0,
+      "violations": 0
+     },
+     "2-4/water": {
+      "accepted": 54,
+      "calls": 55,
+      "rejected": 1,
+      "violations": 0
+     },
+     "3-6/water": {
+      "accepted": 12,
+      "calls": 12,
+      "rejected": 0,
+      "violations": 0
+     },
+     "3-7/water": {
+      "accepted": 1,
+      "calls": 1,
+      "rejected": 0,
+      "violations": 0
+     },
+     "4-7/water": {
+      "accepted": 2,
+      "calls": 2,
+      "rejected": 0,
+      "violations": 0
+     },
+     "4-9/water": {
+      "accepted": 1,
+      "calls": 1,
+      "rejected": 0,
+      "violations": 0
+     },
+     "5-10/water": {
+      "accepted": 4,
+      "calls": 5,
+      "rejected": 1,
+      "violations": 0
+     },
+     "5-11/water": {
+      "accepted": 5,
+      "calls": 6,
+      "rejected": 1,
+      "violations": 0
+     },
+     "6-11/water": {
+      "accepted": 10,
+      "calls": 10,
+      "rejected": 0,
+      "violations": 0
+     },
+     "6-12/water": {
+      "accepted": 240,
+      "calls": 242,
+      "rejected": 2,
+      "violations": 0
+     }
+    },
+    "reconciled": true
+   },
+   "z1_classes": [
+    "z1_high_clamp",
+    "z1_interior",
+    "z1_low_clamp"
+   ]
+  },
+  "he150": {
+   "calls": {
+    "k0": 118008,
+    "m_step": 55355,
+    "sigma": 118185,
+    "stop": 382738
+   },
+   "calls_sweep": {
+    "element_rates": 13152,
+    "k0": 1370,
+    "m_step": 1752,
+    "majorant": 1370,
+    "sigma": 1370
+   },
+   "class_reach": {
+    "node": {
+     "above_last": {
+      "sweep": true,
+      "transport": false
+     },
+     "below_floor": {
+      "sweep": true,
+      "transport": true
+     },
+     "exact_node": {
+      "sweep": true,
+      "transport": false
+     },
+     "floor_node": {
+      "sweep": true,
+      "transport": false
+     },
+     "interior": {
+      "sweep": true,
+      "transport": true
+     },
+     "last_node": {
+      "sweep": true,
+      "transport": false
+     }
+    },
+    "z1": {
+     "z1_high_clamp": {
+      "sweep": true,
+      "transport": false
+     },
+     "z1_interior": {
+      "sweep": true,
+      "transport": true
+     },
+     "z1_low_clamp": {
+      "sweep": true,
+      "transport": false
+     }
+    }
+   },
+   "element_dimension": {
+    "element_rates_twin": "host-only (identity-asserted)",
+    "expected": [
+     "2-3:H",
+     "2-3:O",
+     "2-4:H",
+     "2-4:O"
+    ],
+    "sweep": {
+     "evaluated": {
+      "2-3:H": 3347,
+      "2-3:O": 3347,
+      "2-4:H": 3229,
+      "2-4:O": 3229
+     },
+     "selected": {
+      "2-3:H": 1155,
+      "2-3:O": 2192,
+      "2-4:H": 961,
+      "2-4:O": 2268
+     }
+    },
+    "transport": {
+     "evaluated": {
+      "2-3:H": 4,
+      "2-3:O": 4,
+      "2-4:H": 167,
+      "2-4:O": 167
+     },
+     "selected": {
+      "2-3:O": 4,
+      "2-4:H": 42,
+      "2-4:O": 125
+     },
+     "thinning_note": "thinning is decided per (species, material) before the element is drawn; its counts are in `thinning`"
+    }
+   },
+   "event_element_counts": {
+    "0": 42,
+    "1": 129
+   },
+   "functions": {
+    "k0": {
+     "calls": 118008,
+     "discrete_mismatch": 0,
+     "pass": true
+    },
+    "k0_edges": {
+     "calls": 1370,
+     "discrete_mismatch": 0,
+     "pass": true
+    },
+    "m_step": {
+     "calls": 55355,
+     "max_rel": 0.0,
+     "max_ulp": 0,
+     "n_bad": 0,
+     "pass": true
+    },
+    "majorant": {
+     "calls": 1370,
+     "max_rel": 0.0,
+     "max_ulp": 0,
+     "n_bad": 0,
+     "pass": true
+    },
+    "range": {
+     "calls": 382738,
+     "max_rel": 0.0,
+     "max_ulp": 0,
+     "n_bad": 0,
+     "pass": true
+    },
+    "sigma": {
+     "calls": 118185,
+     "max_rel": 0.0,
+     "max_ulp": 0,
+     "n_bad": 0,
+     "pass": true
+    },
+    "sigma_edges": {
+     "calls": 1370,
+     "max_rel": 0.0,
+     "max_ulp": 0,
+     "n_bad": 0,
+     "pass": true
+    },
+    "stopping": {
+     "calls": 382738,
+     "max_rel": 0.0,
+     "max_ulp": 0,
+     "n_bad": 0,
+     "pass": true
+    },
+    "thinning": {
+     "calls": 118194,
+     "calls_sweep": 9,
+     "calls_transport": 118185,
+     "discrete_mismatch": 0,
+     "first_mismatches": [],
+     "pass": true
+    },
+    "z1_clamps": {
+     "calls": 1752,
+     "max_rel": 0.0,
+     "max_ulp": 0,
+     "n_bad": 0,
+     "pass": true,
+     "rate_finite_nonneg": true
+    }
+   },
+   "host_event_functions_shared": true,
+   "k0_negative_seen": true,
+   "k0_negative_sweep": true,
+   "k0_nonnegative_seen": true,
+   "majorant_orders_seen": [
+    true,
+    true
+   ],
+   "majorant_violation": 0,
+   "n_elements": 2,
+   "n_events": 171,
+   "n_rec": 500,
+   "node_classes": [
+    "above_last",
+    "below_floor",
+    "exact_node",
+    "floor_node",
+    "interior",
+    "last_node"
+   ],
+   "pairs_expected": [
+    [
+     2,
+     3,
+     "water"
+    ],
+    [
+     2,
+     4,
+     "water"
+    ]
+   ],
+   "pairs_missing_transport": [],
+   "pairs_reached_by_sweep": [
+    [
+     2,
+     3,
+     "water"
+    ],
+    [
+     2,
+     4,
+     "water"
+    ]
+   ],
+   "pairs_reached_by_transport": [
+    [
+     2,
+     3,
+     "water"
+    ],
+    [
+     2,
+     4,
+     "water"
+    ]
+   ],
+   "species_names": {
+    "1-1": "proton",
+    "1-2": "deuteron",
+    "1-3": "triton",
+    "2-3": "helium3",
+    "2-4": "alpha"
+   },
+   "sweep": true,
+   "table_readback_mismatch": [],
+   "thinning": {
+    "accepted": 171,
+    "accepted_suppressed_by_cap": 0,
+    "branches": {
+     "accept_transport": true,
+     "reject_transport": true,
+     "violation_sweep": true,
+     "violation_transport": false
+    },
+    "events": 171,
+    "majorant_check_calls": 118008,
+    "majorant_check_violations": 0,
+    "other_species_accepted": 0,
+    "other_species_calls": 0,
+    "per_species_material": {
+     "2-3/water": {
+      "accepted": 4,
+      "calls": 4,
+      "rejected": 0,
+      "violations": 0
+     },
+     "2-4/water": {
+      "accepted": 167,
+      "calls": 173,
+      "rejected": 6,
+      "violations": 0
+     }
+    },
+    "reconciled": true
+   },
+   "z1_classes": [
+    "z1_high_clamp",
+    "z1_interior",
+    "z1_low_clamp"
+   ]
+  },
+  "o300": {
+   "calls": {
+    "k0": 238239,
+    "m_step": 199135,
+    "sigma": 238778,
+    "stop": 1057588
+   },
+   "calls_sweep": {
+    "element_rates": 189342,
+    "k0": 19180,
+    "m_step": 1752,
+    "majorant": 19180,
+    "sigma": 19180
+   },
+   "class_reach": {
+    "node": {
+     "above_last": {
+      "sweep": true,
+      "transport": false
+     },
+     "below_floor": {
+      "sweep": true,
+      "transport": true
+     },
+     "exact_node": {
+      "sweep": true,
+      "transport": false
+     },
+     "floor_node": {
+      "sweep": true,
+      "transport": false
+     },
+     "interior": {
+      "sweep": true,
+      "transport": true
+     },
+     "last_node": {
+      "sweep": true,
+      "transport": false
+     }
+    },
+    "z1": {
+     "z1_high_clamp": {
+      "sweep": true,
+      "transport": false
+     },
+     "z1_interior": {
+      "sweep": true,
+      "transport": true
+     },
+     "z1_low_clamp": {
+      "sweep": true,
+      "transport": false
+     }
+    }
+   },
+   "element_dimension": {
+    "element_rates_twin": "host-only (identity-asserted)",
+    "expected": [
+     "2-3:H",
+     "2-3:O",
+     "2-4:H",
+     "2-4:O",
+     "3-6:H",
+     "3-6:O",
+     "3-7:H",
+     "3-7:O",
+     "3-8:H",
+     "3-8:O",
+     "3-9:H",
+     "3-9:O",
+     "4-10:H",
+     "4-10:O",
+     "4-11:H",
+     "4-11:O",
+     "4-12:H",
+     "4-12:O",
+     "4-7:H",
+     "4-7:O",
+     "4-9:H",
+     "4-9:O",
+     "5-10:H",
+     "5-10:O",
+     "5-11:H",
+     "5-11:O",
+     "5-12:H",
+     "5-12:O",
+     "5-13:H",
+     "5-13:O",
+     "6-10:H",
+     "6-10:O",
+     "6-11:H",
+     "6-11:O",
+     "6-12:H",
+     "6-12:O",
+     "6-13:H",
+     "6-13:O",
+     "6-14:H",
+     "6-14:O",
+     "7-12:H",
+     "7-12:O",
+     "7-13:H",
+     "7-13:O",
+     "7-14:H",
+     "7-14:O",
+     "7-15:H",
+     "7-15:O",
+     "8-13:H",
+     "8-13:O",
+     "8-14:H",
+     "8-14:O",
+     "8-15:H",
+     "8-15:O",
+     "8-16:H",
+     "8-16:O"
+    ],
+    "sweep": {
+     "evaluated": {
+      "2-3:H": 3347,
+      "2-3:O": 3347,
+      "2-4:H": 3229,
+      "2-4:O": 3229,
+      "3-6:H": 3425,
+      "3-6:O": 3425,
+      "3-7:H": 3358,
+      "3-7:O": 3358,
+      "3-8:H": 3425,
+      "3-8:O": 3425,
+      "3-9:H": 3425,
+      "3-9:O": 3425,
+      "4-10:H": 3425,
+      "4-10:O": 3425,
+      "4-11:H": 3425,
+      "4-11:O": 3425,
+      "4-12:H": 3425,
+      "4-12:O": 3425,
+      "4-7:H": 3397,
+      "4-7:O": 3397,
+      "4-9:H": 3425,
+      "4-9:O": 3425,
+      "5-10:H": 3425,
+      "5-10:O": 3425,
+      "5-11:H": 3313,
+      "5-11:O": 3313,
+      "5-12:H": 3425,
+      "5-12:O": 3425,
+      "5-13:H": 3425,
+      "5-13:O": 3425,
+      "6-10:H": 3425,
+      "6-10:O": 3425,
+      "6-11:H": 3336,
+      "6-11:O": 3336,
+      "6-12:H": 3246,
+      "6-12:O": 3246,
+      "6-13:H": 3425,
+      "6-13:O": 3425,
+      "6-14:H": 3341,
+      "6-14:O": 3341,
+      "7-12:H": 3425,
+      "7-12:O": 3425,
+      "7-13:H": 3425,
+      "7-13:O": 3425,
+      "7-14:H": 3353,
+      "7-14:O": 3353,
+      "7-15:H": 3308,
+      "7-15:O": 3308,
+      "8-13:H": 3425,
+      "8-13:O": 3425,
+      "8-14:H": 3425,
+      "8-14:O": 3425,
+      "8-15:H": 3358,
+      "8-15:O": 3358,
+      "8-16:H": 3285,
+      "8-16:O": 3285
+     },
+     "selected": {
+      "2-3:H": 1155,
+      "2-3:O": 2192,
+      "2-4:H": 961,
+      "2-4:O": 2268,
+      "3-6:H": 1338,
+      "3-6:O": 2087,
+      "3-7:H": 1236,
+      "3-7:O": 2122,
+      "3-8:H": 1370,
+      "3-8:O": 2055,
+      "3-9:H": 1370,
+      "3-9:O": 2055,
+      "4-10:H": 1344,
+      "4-10:O": 2081,
+      "4-11:H": 1370,
+      "4-11:O": 2055,
+      "4-12:H": 1370,
+      "4-12:O": 2055,
+      "4-7:H": 1313,
+      "4-7:O": 2084,
+      "4-9:H": 1286,
+      "4-9:O": 2139,
+      "5-10:H": 1336,
+      "5-10:O": 2089,
+      "5-11:H": 1146,
+      "5-11:O": 2167,
+      "5-12:H": 1370,
+      "5-12:O": 2055,
+      "5-13:H": 1370,
+      "5-13:O": 2055,
+      "6-10:H": 1354,
+      "6-10:O": 2071,
+      "6-11:H": 1191,
+      "6-11:O": 2145,
+      "6-12:H": 1010,
+      "6-12:O": 2236,
+      "6-13:H": 1343,
+      "6-13:O": 2082,
+      "6-14:H": 1200,
+      "6-14:O": 2141,
+      "7-12:H": 1370,
+      "7-12:O": 2055,
+      "7-13:H": 1348,
+      "7-13:O": 2077,
+      "7-14:H": 1218,
+      "7-14:O": 2135,
+      "7-15:H": 1096,
+      "7-15:O": 2212,
+      "8-13:H": 1370,
+      "8-13:O": 2055,
+      "8-14:H": 1370,
+      "8-14:O": 2055,
+      "8-15:H": 1219,
+      "8-15:O": 2139,
+      "8-16:H": 1043,
+      "8-16:O": 2242
+     }
+    },
+    "transport": {
+     "evaluated": {
+      "2-3:H": 35,
+      "2-3:O": 35,
+      "2-4:H": 145,
+      "2-4:O": 145,
+      "3-6:H": 10,
+      "3-6:O": 10,
+      "3-7:H": 2,
+      "3-7:O": 2,
+      "4-10:H": 2,
+      "4-10:O": 2,
+      "4-7:H": 3,
+      "4-7:O": 3,
+      "5-10:H": 6,
+      "5-10:O": 6,
+      "5-11:H": 16,
+      "5-11:O": 16,
+      "5-12:H": 1,
+      "5-12:O": 1,
+      "6-11:H": 3,
+      "6-11:O": 3,
+      "6-12:H": 6,
+      "6-12:O": 6,
+      "6-13:H": 7,
+      "6-13:O": 7,
+      "7-13:H": 2,
+      "7-13:O": 2,
+      "7-14:H": 8,
+      "7-14:O": 8,
+      "7-15:H": 15,
+      "7-15:O": 15,
+      "8-15:H": 2,
+      "8-15:O": 2,
+      "8-16:H": 265,
+      "8-16:O": 265
+     },
+     "selected": {
+      "2-3:H": 5,
+      "2-3:O": 30,
+      "2-4:H": 37,
+      "2-4:O": 108,
+      "3-6:H": 2,
+      "3-6:O": 8,
+      "3-7:O": 2,
+      "4-10:H": 1,
+      "4-10:O": 1,
+      "4-7:O": 3,
+      "5-10:O": 6,
+      "5-11:H": 2,
+      "5-11:O": 14,
+      "5-12:O": 1,
+      "6-11:O": 3,
+      "6-12:H": 1,
+      "6-12:O": 5,
+      "6-13:H": 4,
+      "6-13:O": 3,
+      "7-13:H": 1,
+      "7-13:O": 1,
+      "7-14:H": 2,
+      "7-14:O": 6,
+      "7-15:H": 5,
+      "7-15:O": 10,
+      "8-15:O": 2,
+      "8-16:H": 101,
+      "8-16:O": 164
+     },
+     "thinning_note": "thinning is decided per (species, material) before the element is drawn; its counts are in `thinning`"
+    }
+   },
+   "event_element_counts": {
+    "0": 161,
+    "1": 367
+   },
+   "functions": {
+    "k0": {
+     "calls": 238239,
+     "discrete_mismatch": 0,
+     "pass": true
+    },
+    "k0_edges": {
+     "calls": 19180,
+     "discrete_mismatch": 0,
+     "pass": true
+    },
+    "m_step": {
+     "calls": 199135,
+     "max_rel": 0.0,
+     "max_ulp": 0,
+     "n_bad": 0,
+     "pass": true
+    },
+    "majorant": {
+     "calls": 19180,
+     "max_rel": 0.0,
+     "max_ulp": 0,
+     "n_bad": 0,
+     "pass": true
+    },
+    "range": {
+     "calls": 1057588,
+     "max_rel": 0.0,
+     "max_ulp": 0,
+     "n_bad": 0,
+     "pass": true
+    },
+    "sigma": {
+     "calls": 238778,
+     "max_rel": 0.0,
+     "max_ulp": 0,
+     "n_bad": 0,
+     "pass": true
+    },
+    "sigma_edges": {
+     "calls": 19180,
+     "max_rel": 0.0,
+     "max_ulp": 0,
+     "n_bad": 0,
+     "pass": true
+    },
+    "stopping": {
+     "calls": 1057588,
+     "max_rel": 0.0,
+     "max_ulp": 0,
+     "n_bad": 0,
+     "pass": true
+    },
+    "thinning": {
+     "calls": 238787,
+     "calls_sweep": 9,
+     "calls_transport": 238778,
+     "discrete_mismatch": 0,
+     "first_mismatches": [],
+     "pass": true
+    },
+    "z1_clamps": {
+     "calls": 1752,
+     "max_rel": 0.0,
+     "max_ulp": 0,
+     "n_bad": 0,
+     "pass": true,
+     "rate_finite_nonneg": true
+    }
+   },
+   "host_event_functions_shared": true,
+   "k0_negative_seen": true,
+   "k0_negative_sweep": true,
+   "k0_nonnegative_seen": true,
+   "majorant_orders_seen": [
+    true,
+    true
+   ],
+   "majorant_violation": 0,
+   "n_elements": 2,
+   "n_events": 528,
+   "n_rec": 500,
+   "node_classes": [
+    "above_last",
+    "below_floor",
+    "exact_node",
+    "floor_node",
+    "interior",
+    "last_node"
+   ],
+   "pairs_expected": [
+    [
+     2,
+     3,
+     "water"
+    ],
+    [
+     2,
+     4,
+     "water"
+    ],
+    [
+     3,
+     6,
+     "water"
+    ],
+    [
+     3,
+     7,
+     "water"
+    ],
+    [
+     3,
+     8,
+     "water"
+    ],
+    [
+     3,
+     9,
+     "water"
+    ],
+    [
+     4,
+     7,
+     "water"
+    ],
+    [
+     4,
+     9,
+     "water"
+    ],
+    [
+     4,
+     10,
+     "water"
+    ],
+    [
+     4,
+     11,
+     "water"
+    ],
+    [
+     4,
+     12,
+     "water"
+    ],
+    [
+     5,
+     10,
+     "water"
+    ],
+    [
+     5,
+     11,
+     "water"
+    ],
+    [
+     5,
+     12,
+     "water"
+    ],
+    [
+     5,
+     13,
+     "water"
+    ],
+    [
+     6,
+     10,
+     "water"
+    ],
+    [
+     6,
+     11,
+     "water"
+    ],
+    [
+     6,
+     12,
+     "water"
+    ],
+    [
+     6,
+     13,
+     "water"
+    ],
+    [
+     6,
+     14,
+     "water"
+    ],
+    [
+     7,
+     12,
+     "water"
+    ],
+    [
+     7,
+     13,
+     "water"
+    ],
+    [
+     7,
+     14,
+     "water"
+    ],
+    [
+     7,
+     15,
+     "water"
+    ],
+    [
+     8,
+     13,
+     "water"
+    ],
+    [
+     8,
+     14,
+     "water"
+    ],
+    [
+     8,
+     15,
+     "water"
+    ],
+    [
+     8,
+     16,
+     "water"
+    ]
+   ],
+   "pairs_missing_transport": [
+    [
+     3,
+     8,
+     "water"
+    ],
+    [
+     3,
+     9,
+     "water"
+    ],
+    [
+     4,
+     11,
+     "water"
+    ],
+    [
+     4,
+     12,
+     "water"
+    ],
+    [
+     5,
+     13,
+     "water"
+    ],
+    [
+     6,
+     10,
+     "water"
+    ],
+    [
+     7,
+     12,
+     "water"
+    ],
+    [
+     8,
+     13,
+     "water"
+    ],
+    [
+     8,
+     14,
+     "water"
+    ]
+   ],
+   "pairs_reached_by_sweep": [
+    [
+     2,
+     3,
+     "water"
+    ],
+    [
+     2,
+     4,
+     "water"
+    ],
+    [
+     3,
+     6,
+     "water"
+    ],
+    [
+     3,
+     7,
+     "water"
+    ],
+    [
+     3,
+     8,
+     "water"
+    ],
+    [
+     3,
+     9,
+     "water"
+    ],
+    [
+     4,
+     7,
+     "water"
+    ],
+    [
+     4,
+     9,
+     "water"
+    ],
+    [
+     4,
+     10,
+     "water"
+    ],
+    [
+     4,
+     11,
+     "water"
+    ],
+    [
+     4,
+     12,
+     "water"
+    ],
+    [
+     5,
+     10,
+     "water"
+    ],
+    [
+     5,
+     11,
+     "water"
+    ],
+    [
+     5,
+     12,
+     "water"
+    ],
+    [
+     5,
+     13,
+     "water"
+    ],
+    [
+     6,
+     10,
+     "water"
+    ],
+    [
+     6,
+     11,
+     "water"
+    ],
+    [
+     6,
+     12,
+     "water"
+    ],
+    [
+     6,
+     13,
+     "water"
+    ],
+    [
+     6,
+     14,
+     "water"
+    ],
+    [
+     7,
+     12,
+     "water"
+    ],
+    [
+     7,
+     13,
+     "water"
+    ],
+    [
+     7,
+     14,
+     "water"
+    ],
+    [
+     7,
+     15,
+     "water"
+    ],
+    [
+     8,
+     13,
+     "water"
+    ],
+    [
+     8,
+     14,
+     "water"
+    ],
+    [
+     8,
+     15,
+     "water"
+    ],
+    [
+     8,
+     16,
+     "water"
+    ]
+   ],
+   "pairs_reached_by_transport": [
+    [
+     2,
+     3,
+     "water"
+    ],
+    [
+     2,
+     4,
+     "water"
+    ],
+    [
+     3,
+     6,
+     "water"
+    ],
+    [
+     3,
+     7,
+     "water"
+    ],
+    [
+     4,
+     7,
+     "water"
+    ],
+    [
+     4,
+     9,
+     "water"
+    ],
+    [
+     4,
+     10,
+     "water"
+    ],
+    [
+     5,
+     10,
+     "water"
+    ],
+    [
+     5,
+     11,
+     "water"
+    ],
+    [
+     5,
+     12,
+     "water"
+    ],
+    [
+     6,
+     11,
+     "water"
+    ],
+    [
+     6,
+     12,
+     "water"
+    ],
+    [
+     6,
+     13,
+     "water"
+    ],
+    [
+     6,
+     14,
+     "water"
+    ],
+    [
+     7,
+     13,
+     "water"
+    ],
+    [
+     7,
+     14,
+     "water"
+    ],
+    [
+     7,
+     15,
+     "water"
+    ],
+    [
+     8,
+     15,
+     "water"
+    ],
+    [
+     8,
+     16,
+     "water"
+    ]
+   ],
+   "species_names": {
+    "1-1": "proton",
+    "1-2": "deuteron",
+    "1-3": "triton",
+    "2-3": "helium3",
+    "2-4": "alpha",
+    "3-6": "lithium6",
+    "3-7": "lithium7",
+    "3-8": "lithium8",
+    "3-9": "lithium9",
+    "4-10": "beryllium10",
+    "4-11": "beryllium11",
+    "4-12": "beryllium12",
+    "4-7": "beryllium7",
+    "4-9": "beryllium9",
+    "5-10": "boron10",
+    "5-11": "boron11",
+    "5-12": "boron12",
+    "5-13": "boron13",
+    "6-10": "carbon10",
+    "6-11": "carbon11",
+    "6-12": "carbon12",
+    "6-13": "carbon13",
+    "6-14": "carbon14",
+    "7-12": "nitrogen12",
+    "7-13": "nitrogen13",
+    "7-14": "nitrogen14",
+    "7-15": "nitrogen15",
+    "8-13": "oxygen13",
+    "8-14": "oxygen14",
+    "8-15": "oxygen15",
+    "8-16": "oxygen16"
+   },
+   "sweep": true,
+   "table_readback_mismatch": [],
+   "thinning": {
+    "accepted": 528,
+    "accepted_suppressed_by_cap": 0,
+    "branches": {
+     "accept_transport": true,
+     "reject_transport": true,
+     "violation_sweep": true,
+     "violation_transport": false
+    },
+    "events": 528,
+    "majorant_check_calls": 238239,
+    "majorant_check_violations": 0,
+    "other_species_accepted": 0,
+    "other_species_calls": 0,
+    "per_species_material": {
+     "2-3/water": {
+      "accepted": 35,
+      "calls": 36,
+      "rejected": 1,
+      "violations": 0
+     },
+     "2-4/water": {
+      "accepted": 145,
+      "calls": 149,
+      "rejected": 4,
+      "violations": 0
+     },
+     "3-6/water": {
+      "accepted": 10,
+      "calls": 10,
+      "rejected": 0,
+      "violations": 0
+     },
+     "3-7/water": {
+      "accepted": 2,
+      "calls": 2,
+      "rejected": 0,
+      "violations": 0
+     },
+     "4-10/water": {
+      "accepted": 2,
+      "calls": 3,
+      "rejected": 1,
+      "violations": 0
+     },
+     "4-7/water": {
+      "accepted": 3,
+      "calls": 3,
+      "rejected": 0,
+      "violations": 0
+     },
+     "5-10/water": {
+      "accepted": 6,
+      "calls": 6,
+      "rejected": 0,
+      "violations": 0
+     },
+     "5-11/water": {
+      "accepted": 16,
+      "calls": 17,
+      "rejected": 1,
+      "violations": 0
+     },
+     "5-12/water": {
+      "accepted": 1,
+      "calls": 1,
+      "rejected": 0,
+      "violations": 0
+     },
+     "6-11/water": {
+      "accepted": 3,
+      "calls": 3,
+      "rejected": 0,
+      "violations": 0
+     },
+     "6-12/water": {
+      "accepted": 6,
+      "calls": 7,
+      "rejected": 1,
+      "violations": 0
+     },
+     "6-13/water": {
+      "accepted": 7,
+      "calls": 7,
+      "rejected": 0,
+      "violations": 0
+     },
+     "7-13/water": {
+      "accepted": 2,
+      "calls": 2,
+      "rejected": 0,
+      "violations": 0
+     },
+     "7-14/water": {
+      "accepted": 8,
+      "calls": 8,
+      "rejected": 0,
+      "violations": 0
+     },
+     "7-15/water": {
+      "accepted": 15,
+      "calls": 15,
+      "rejected": 0,
+      "violations": 0
+     },
+     "8-15/water": {
+      "accepted": 2,
+      "calls": 2,
+      "rejected": 0,
+      "violations": 0
+     },
+     "8-16/water": {
+      "accepted": 265,
+      "calls": 268,
+      "rejected": 3,
+      "violations": 0
+     }
+    },
+    "reconciled": true
+   },
+   "z1_classes": [
+    "z1_high_clamp",
+    "z1_interior",
+    "z1_low_clamp"
+   ]
+  }
+ },
+ "cmd": "par-fn-record",
+ "code_sha": "65dfeaa9e5296b8dc8d0ef7d5b7ed187058fc32e",
+ "content_sha256": "5c32a73484f236be4ca05f7746eb0a19e67e9bc5dc9a327d26bb1e19ded5d432",
+ "coverage": {
+  "calls_total": {
+   "k0": 507540,
+   "m_step": 481005,
+   "sigma": 508600,
+   "stop": 2318512,
+   "sweep": 419287
+  },
+  "elements_sweep_only": [
+   "3-7:H",
+   "3-8:H",
+   "3-8:O",
+   "3-9:H",
+   "3-9:O",
+   "4-11:H",
+   "4-11:O",
+   "4-12:H",
+   "4-12:O",
+   "4-9:O",
+   "5-10:H",
+   "5-12:H",
+   "5-13:H",
+   "5-13:O",
+   "6-10:H",
+   "6-10:O",
+   "6-14:H",
+   "6-14:O",
+   "7-12:H",
+   "7-12:O",
+   "8-13:H",
+   "8-13:O",
+   "8-14:H",
+   "8-14:O",
+   "8-15:H"
+  ],
+  "failures": [],
+  "node_classes": [
+   "above_last",
+   "below_floor",
+   "exact_node",
+   "floor_node",
+   "interior",
+   "last_node"
+  ],
+  "pairs_expected": [
+   [
+    2,
+    3,
+    "water"
+   ],
+   [
+    2,
+    4,
+    "water"
+   ],
+   [
+    3,
+    6,
+    "water"
+   ],
+   [
+    3,
+    7,
+    "water"
+   ],
+   [
+    3,
+    8,
+    "water"
+   ],
+   [
+    3,
+    9,
+    "water"
+   ],
+   [
+    4,
+    7,
+    "water"
+   ],
+   [
+    4,
+    9,
+    "water"
+   ],
+   [
+    4,
+    10,
+    "water"
+   ],
+   [
+    4,
+    11,
+    "water"
+   ],
+   [
+    4,
+    12,
+    "water"
+   ],
+   [
+    5,
+    10,
+    "water"
+   ],
+   [
+    5,
+    11,
+    "water"
+   ],
+   [
+    5,
+    12,
+    "water"
+   ],
+   [
+    5,
+    13,
+    "water"
+   ],
+   [
+    6,
+    10,
+    "water"
+   ],
+   [
+    6,
+    11,
+    "water"
+   ],
+   [
+    6,
+    12,
+    "water"
+   ],
+   [
+    6,
+    13,
+    "water"
+   ],
+   [
+    6,
+    14,
+    "water"
+   ],
+   [
+    7,
+    12,
+    "water"
+   ],
+   [
+    7,
+    13,
+    "water"
+   ],
+   [
+    7,
+    14,
+    "water"
+   ],
+   [
+    7,
+    15,
+    "water"
+   ],
+   [
+    8,
+    13,
+    "water"
+   ],
+   [
+    8,
+    14,
+    "water"
+   ],
+   [
+    8,
+    15,
+    "water"
+   ],
+   [
+    8,
+    16,
+    "water"
+   ]
+  ],
+  "pairs_reached_by_transport": [
+   [
+    2,
+    3,
+    "water"
+   ],
+   [
+    2,
+    4,
+    "water"
+   ],
+   [
+    3,
+    6,
+    "water"
+   ],
+   [
+    3,
+    7,
+    "water"
+   ],
+   [
+    4,
+    7,
+    "water"
+   ],
+   [
+    4,
+    9,
+    "water"
+   ],
+   [
+    4,
+    10,
+    "water"
+   ],
+   [
+    5,
+    10,
+    "water"
+   ],
+   [
+    5,
+    11,
+    "water"
+   ],
+   [
+    5,
+    12,
+    "water"
+   ],
+   [
+    6,
+    11,
+    "water"
+   ],
+   [
+    6,
+    12,
+    "water"
+   ],
+   [
+    6,
+    13,
+    "water"
+   ],
+   [
+    6,
+    14,
+    "water"
+   ],
+   [
+    7,
+    13,
+    "water"
+   ],
+   [
+    7,
+    14,
+    "water"
+   ],
+   [
+    7,
+    15,
+    "water"
+   ],
+   [
+    8,
+    15,
+    "water"
+   ],
+   [
+    8,
+    16,
+    "water"
+   ]
+  ],
+  "pairs_sweep_only": [
+   {
+    "a": 8,
+    "material": "water",
+    "name": "lithium8",
+    "z": 3
+   },
+   {
+    "a": 9,
+    "material": "water",
+    "name": "lithium9",
+    "z": 3
+   },
+   {
+    "a": 11,
+    "material": "water",
+    "name": "beryllium11",
+    "z": 4
+   },
+   {
+    "a": 12,
+    "material": "water",
+    "name": "beryllium12",
+    "z": 4
+   },
+   {
+    "a": 13,
+    "material": "water",
+    "name": "boron13",
+    "z": 5
+   },
+   {
+    "a": 10,
+    "material": "water",
+    "name": "carbon10",
+    "z": 6
+   },
+   {
+    "a": 12,
+    "material": "water",
+    "name": "nitrogen12",
+    "z": 7
+   },
+   {
+    "a": 13,
+    "material": "water",
+    "name": "oxygen13",
+    "z": 8
+   },
+   {
+    "a": 14,
+    "material": "water",
+    "name": "oxygen14",
+    "z": 8
+   }
+  ],
+  "pass": true,
+  "transport_gaps": [
+   "pair not reached by transport: (3, 8, 'water')",
+   "pair not reached by transport: (3, 9, 'water')",
+   "pair not reached by transport: (4, 11, 'water')",
+   "pair not reached by transport: (4, 12, 'water')",
+   "pair not reached by transport: (5, 13, 'water')",
+   "pair not reached by transport: (6, 10, 'water')",
+   "pair not reached by transport: (7, 12, 'water')",
+   "pair not reached by transport: (8, 13, 'water')",
+   "pair not reached by transport: (8, 14, 'water')"
+  ],
+  "z1_classes": [
+   "z1_high_clamp",
+   "z1_interior",
+   "z1_low_clamp"
+  ]
+ },
+ "cpu_workers": 1,
+ "device": "cpu",
+ "dirty": false,
+ "eff_digest": {
+  "c250": "c82c10c82cb80d0f2a2a872ad8791f714ce7529627b0b272e134e65a929275f1",
+  "he150": "cac5b1e8692e9b35c62fa1fd2e3c723b763d705beaa49cb90386f1aaadf5fc14",
+  "o300": "d7c084d9427c47315eb33d61511bb92c08dde500fa6c3f67c5cea57dd731359c"
+ },
+ "footer": "Not a clinical claim.",
+ "hardware": {
+  "cpu_model": "13th Gen Intel(R) Core(TM) i9-13900K",
+  "libc": "glibc 2.39",
+  "logical_cpus": 32,
+  "machine": "x86_64",
+  "platform": "Linux-6.18.40.1-microsoft-standard-WSL2-x86_64-with-glibc2.39"
+ },
+ "host_env": {
+  "IONMC_CACHE_DIR": ".ionmc-cache/ionmc-data",
+  "IONMC_REQUIRE_DATA": "1",
+  "IONMC_SINGLE_PROCESS": "1",
+  "MKL_NUM_THREADS": "1",
+  "NUMEXPR_NUM_THREADS": "1",
+  "OMP_NUM_THREADS": "1",
+  "OPENBLAS_NUM_THREADS": "1"
+ },
+ "host_env_before_numpy": true,
+ "host_record_sha256": "ed609648403913b3387438a18afc93de35650ae251d14cd39f6caa9a4015fea1",
+ "ion_candidate": {
+  "evidence_class": "a13-candidate",
+  "k1_status": "UNVALIDATED",
+  "labels": [
+   "single-node",
+   "same-technique"
+  ],
+  "name": "a12-k",
+  "table_id": "d89fb4213fd1bfdb78f5b6d662fa7b2a5877002ce60c2b75fca3202d95587f8a"
+ },
+ "n": 500,
+ "n_batches": 10,
+ "n_rec": 500,
+ "n_rec_ladder": [
+  {
+   "n_rec": 20,
+   "pairs_unreached_by_transport": 16,
+   "transport_coverage_failures": [
+    "pair not reached by transport: (3, 7, 'water')",
+    "pair not reached by transport: (3, 8, 'water')",
+    "pair not reached by transport: (3, 9, 'water')",
+    "pair not reached by transport: (4, 9, 'water')",
+    "pair not reached by transport: (4, 10, 'water')",
+    "pair not reached by transport: (4, 11, 'water')",
+    "pair not reached by transport: (4, 12, 'water')",
+    "pair not reached by transport: (5, 12, 'water')",
+    "pair not reached by transport: (5, 13, 'water')",
+    "pair not reached by transport: (6, 10, 'water')",
+    "pair not reached by transport: (7, 12, 'water')",
+    "pair not reached by transport: (7, 14, 'water')",
+    "pair not reached by transport: (7, 15, 'water')",
+    "pair not reached by transport: (8, 13, 'water')",
+    "pair not reached by transport: (8, 14, 'water')",
+    "pair not reached by transport: (8, 15, 'water')"
+   ]
+  },
+  {
+   "n_rec": 50,
+   "pairs_unreached_by_transport": 13,
+   "transport_coverage_failures": [
+    "pair not reached by transport: (3, 8, 'water')",
+    "pair not reached by transport: (3, 9, 'water')",
+    "pair not reached by transport: (4, 9, 'water')",
+    "pair not reached by transport: (4, 10, 'water')",
+    "pair not reached by transport: (4, 11, 'water')",
+    "pair not reached by transport: (4, 12, 'water')",
+    "pair not reached by transport: (5, 12, 'water')",
+    "pair not reached by transport: (5, 13, 'water')",
+    "pair not reached by transport: (6, 10, 'water')",
+    "pair not reached by transport: (7, 12, 'water')",
+    "pair not reached by transport: (8, 13, 'water')",
+    "pair not reached by transport: (8, 14, 'water')",
+    "pair not reached by transport: (8, 15, 'water')"
+   ]
+  },
+  {
+   "n_rec": 100,
+   "pairs_unreached_by_transport": 11,
+   "transport_coverage_failures": [
+    "pair not reached by transport: (3, 8, 'water')",
+    "pair not reached by transport: (3, 9, 'water')",
+    "pair not reached by transport: (4, 11, 'water')",
+    "pair not reached by transport: (4, 12, 'water')",
+    "pair not reached by transport: (5, 12, 'water')",
+    "pair not reached by transport: (5, 13, 'water')",
+    "pair not reached by transport: (6, 10, 'water')",
+    "pair not reached by transport: (7, 12, 'water')",
+    "pair not reached by transport: (8, 13, 'water')",
+    "pair not reached by transport: (8, 14, 'water')",
+    "pair not reached by transport: (8, 15, 'water')"
+   ]
+  },
+  {
+   "n_rec": 200,
+   "pairs_unreached_by_transport": 11,
+   "transport_coverage_failures": [
+    "pair not reached by transport: (3, 8, 'water')",
+    "pair not reached by transport: (3, 9, 'water')",
+    "pair not reached by transport: (4, 11, 'water')",
+    "pair not reached by transport: (4, 12, 'water')",
+    "pair not reached by transport: (5, 12, 'water')",
+    "pair not reached by transport: (5, 13, 'water')",
+    "pair not reached by transport: (6, 10, 'water')",
+    "pair not reached by transport: (7, 12, 'water')",
+    "pair not reached by transport: (8, 13, 'water')",
+    "pair not reached by transport: (8, 14, 'water')",
+    "pair not reached by transport: (8, 15, 'water')"
+   ]
+  },
+  {
+   "n_rec": 500,
+   "pairs_unreached_by_transport": 9,
+   "transport_coverage_failures": [
+    "pair not reached by transport: (3, 8, 'water')",
+    "pair not reached by transport: (3, 9, 'water')",
+    "pair not reached by transport: (4, 11, 'water')",
+    "pair not reached by transport: (4, 12, 'water')",
+    "pair not reached by transport: (5, 13, 'water')",
+    "pair not reached by transport: (6, 10, 'water')",
+    "pair not reached by transport: (7, 12, 'water')",
+    "pair not reached by transport: (8, 13, 'water')",
+    "pair not reached by transport: (8, 14, 'water')"
+   ]
+  }
+ ],
+ "npz_sha256": "160def0dec458c58be67b67f95b64da0555aed5c44680b91c44c698915a7a815",
+ "pass": true,
+ "phase": "B1-R",
+ "precision": "float64",
+ "published_sha256": "5c32a73484f236be4ca05f7746eb0a19e67e9bc5dc9a327d26bb1e19ded5d432",
+ "row": 18,
+ "run_id": "RUN-20261221T014559Z-fe3cb13b",
+ "schema": "v3009-b1-1",
+ "seeds": {
+  "c250": 20901812,
+  "he150": 20901802,
+  "o300": 20901822
+ },
+ "src_ionmc_tree": "f272f9f96a68b1c45bab835561b75fe80cb76a0c",
+ "table_id": "d89fb4213fd1bfdb78f5b6d662fa7b2a5877002ce60c2b75fca3202d95587f8a",
+ "thread_probe": {
+  "blas_shape": [
+   512,
+   512
+  ],
+  "method": "proc-status-threads-after-blas-matmul-v1",
+  "threads": 3
+ },
+ "verdict": "PASS",
+ "versions": {
+  "numpy": "2.5.3",
+  "python": "3.12.0",
+  "warp": "1.17.0"
+ },
+ "wall_s": 1523.0978614320047
+}
