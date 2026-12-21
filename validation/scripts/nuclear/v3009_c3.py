@@ -3355,6 +3355,14 @@ def seal_witness(binding: Mapping[str, Any], reh: Mapping[str, Any], host_record
     _need(not after_s, "a C3 attempt was launched after the campaign witness: dated amendment required ("
           + ", ".join(after_s) + ")")  # fmt: skip
     _need(not foreign, "the seal witness inventory lists a C3 run outside the campaign: " + ", ".join(foreign))
+    refused_in = sorted(r for r in winv if _has_closure_prefix(recs[r][0])
+                        and recs[r][0].get("launched") is False)  # fmt: skip
+    _need(not refused_in, "a refusal declared by W_T inside W_T's own inventory (closure refusals cannot "
+          "precede W_T): " + ", ".join(refused_in))  # fmt: skip
+    unbound = sorted(r for r in winv if _has_closure_prefix(recs[r][0])
+                     and (r not in known or not _is_c3_rec(recs[r][0], kinds)))  # fmt: skip
+    _need(not unbound, "a campaign-3 prefix record in the seal witness inventory is not a bound campaign "
+          "record: " + ", ".join(unbound))  # fmt: skip
     lacking = sorted(known - set(winv))
     _need(not lacking, "the seal witness inventory lacks known campaign runs: " + ", ".join(lacking))
     for r, dig in sorted(winv.items()):

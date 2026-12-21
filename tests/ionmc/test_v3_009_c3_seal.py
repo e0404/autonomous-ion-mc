@@ -3128,9 +3128,11 @@ def test_closure_probe_is_required_and_must_be_refused_by_w_t(repo: Any) -> None
     _put_rec(
         hr, "RUN-20261221T230020Z-99999999", {**good, "run_id": "RUN-20261221T230020Z-99999999"}
     )
+    _STATE["wt_mut"] = lambda inv: inv.pop("RUN-20261221T230020Z-99999999", None)  # after W_T
     with pytest.raises(C._Problem, match="more than one closure probe"):
         C.seal_witness(binding, reh, hr, t_sha)
     (hr / "RUN-20261221T230020Z-99999999.json").unlink()
+    _STATE["wt_mut"] = None
     _STATE["wp_mut"] = lambda inv: inv.pop(WIT_T_ID)  # W_P's inventory must list W_T
     with pytest.raises(C._Problem, match="does not list the seal witness"):
         C.seal_witness(binding, reh, hr, t_sha)
@@ -3174,3 +3176,30 @@ def test_unplanned_prefix_spelling_is_a_bypass(repo: Any) -> None:
     _put_rec(hr, rid, {**rec, "argv": ["python", "other.py"]})  # not a prefix match: other run
     sw = C.seal_witness(binding, reh, hr, t_sha)
     assert sw["window_other_runs"] == [rid] and sw["refused_after_closure"] == []
+
+
+def test_prefix_records_inside_w_t_inventory_must_be_bound(repo: Any) -> None:
+    """An in-W_T-inventory launched prefix record with an alternate spelling or a refusal refuses;
+    a bound planned unit passes."""
+    binding, reh, hr, m, u_sha = _wt_fixture(repo)
+    _STATE["T"] = repo["T"]
+    t_sha = repo["T"]
+    rid = "RUN-20261221T230040Z-44444444"
+    dup = [*_unit_argv(), "--unit", "c3-case22-B"]
+    rec = {"argv": dup, "succeeded": True, "exit_code": 0, "timed_out": False,
+           "duration_seconds": 1.0, "sha": repo["S"], "launched": True}  # fmt: skip
+    msg = "a campaign-3 prefix record in the seal witness inventory is not a bound campaign record"
+    _put_rec(hr, rid, rec)  # listed by W_T (and W_P): the stub lists every materialized file
+    _drop_from_ws(repo, rid)  # launched after W_S
+    with pytest.raises(C._Problem, match=msg + ": " + rid):
+        C.seal_witness(binding, reh, hr, t_sha)
+    assert C.seal_problem(m, u_sha, generated=repo["gen"], host_records=hr) is not None
+    _put_rec(hr, rid, {**rec, "argv": ["python", C.SELF_REL, "bogus"]})
+    with pytest.raises(C._Problem, match=msg):
+        C.seal_witness(binding, reh, hr, t_sha)
+    _put_rec(hr, rid, _refusal())  # a refusal inside W_T's own inventory cannot occur
+    with pytest.raises(C._Problem, match="a refusal declared by W_T inside W_T's own inventory"):
+        C.seal_witness(binding, reh, hr, t_sha)
+    (hr / f"{rid}.json").unlink()
+    assert C.seal_witness(binding, reh, hr, t_sha)["run_id"] == WIT_T_ID  # bound units pass
+    assert C.seal_problem(m, u_sha, generated=repo["gen"], host_records=hr) is None
