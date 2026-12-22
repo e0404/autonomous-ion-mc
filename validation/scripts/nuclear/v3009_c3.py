@@ -4262,7 +4262,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     a = ap.parse_args(argv)
     if a.gates:  # sandbox pre-flight: validated before ANY dispatch; bare `rehearse`, every other option default
         defaults = vars(ap.parse_args(["rehearse"]))
-        if a.cmd != "rehearse" or {**vars(a), "gates": False} != {**defaults, "gates": False}:
+        raw = list(argv if argv is not None else sys.argv[1:])  # option PRESENCE is the authority
+        if (len(raw) != 2 or set(raw) != {"rehearse", "--gates"} or a.cmd != "rehearse"
+                or {**vars(a), "gates": False} != {**defaults, "gates": False}):  # fmt: skip
             raise refuse("--gates belongs to a bare `rehearse` only (no other option)")
         return cmd_rehearse_gates()  # host env applied at import; no transport; writes nothing
     if a.cmd == "rehearse" and a.bind:  # sandbox: bind the published rehearsal (not a host job)

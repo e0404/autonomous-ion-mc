@@ -1125,6 +1125,8 @@ def test_gates_option_is_a_bare_rehearse_only(monkeypatch: pytest.MonkeyPatch) -
         ["rehearse", "--gates", "--case", "he150"],
         ["rehearse", "--gates", "--arm", "B"],
         ["rehearse", "--gates", "--out", "x"],
+        ["rehearse", "--gates", "--out", str(C.ROOT / C.C3_REL)],  # the canonical default path
+        ["rehearse", "--gates", "--gates"],
         ["rehearse", "--gates", "--generated", "x"],
         ["rehearse", "--gates", "--host-records", "x"],
         ["rehearse", "--gates", "--ci-json", "x"],
