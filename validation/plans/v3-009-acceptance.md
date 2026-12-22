@@ -1883,7 +1883,7 @@ The REG-4 regression test `tests/ionmc/test_v3_009_reg4.py` caps every V3-009 re
 
 With the participant kinematics these are co-causes, not separable with two nodes (0047 limitation 20).
 
-(2) **Condition (i): search (2026-12-22).** Full record, verbatim with fetch dates: `validation/plans/v3-009-a15-source-search.md`, sha256 `70d7f3ab0f6b40de76dd8ae730d4f5570b3e8be1f076bb32ec6f964eb11f3363`. No admissible form; R3 holds, R2 fails for every candidate.
+(2) **Condition (i): search (2026-12-22).** Full record, verbatim with fetch dates: `validation/plans/v3-009-a15-source-search.md`, sha256 `f6738de007f0c59ee80f377f78d40138e4c1c23fe5554ab8a16e8b20deb15b8f` (record revised 2026-12-22 after Codex REVIEW-c8bf88eb: rows C15 PourArsalan–Townsend 2013 and C16 added, both inadmissible; earlier revision `70d7f3ab…`). No admissible form; R3 holds, R2 fails for every candidate.
 
 Inadmissible (R2): NUCFRG3 (Adamczyk 2012; inclusive, no central-channel rule); RAADFRG (de Wet 2017; formalism-specific fit, 290-2100 MeV/u); Norbury NASA TPs 2018/2020 (inclusive, fitted at ~1 GeV/n); TP-3533 eqs.(33)-(37) on central cells (TP prescribes eqs.(38)-(39); ENG); Gutbrod 1976/Nagamiya 1981 (250-2100 MeV/u; uncited transfer); Fermi break-up/SMM (E* undefined) and Geant4 (excluded, 0047 §3). Not adoptable: Westfall/Gosset fireball (≥ 250 MeV/u; uncited mapping; kinematics only). Data, no form: De Napoli 2012, FAZIA arXiv:2609.03636, IMP arXiv:2106.00983, Divay 2017 (reserved `evaluation`, (6)). Not candidates: Toshito 2007, O1044, S3/S4, O2218, thick targets.
 

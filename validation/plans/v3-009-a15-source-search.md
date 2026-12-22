@@ -2,7 +2,8 @@
 
 Status: COMPLETE (2026-12-22). Revision 2026-12-22 (review T4/T5): Expected-D1-effect paragraphs marked
 information only and stripped of data comparisons; local paths removed (sources cited by URL and fetch date); rows
-C11-C14 added; sections (a)/(b) updated. Read-only research memo; no project file changed; no transport,
+C11-C14 added; sections (a)/(b) updated. Revision 2026-12-22 (Codex REVIEW-c8bf88eb): row C15
+(PourArsalan-Townsend 2013) and classification table C16 (other named models) added; sections (a)/(b) updated. Read-only research memo; no project file changed; no transport,
 no model evaluation, no EXFOR O2170/O2218 value used. UNVERIFIED = not checked against a fetched primary source.
 Not a clinical claim.
 
@@ -53,7 +54,7 @@ the form alone; they select no candidate, set no magnitude and are not a compari
   coalescence radius p0), not a per-channel (0,0) breakup rule. Printed p0 values and their fit data: UNVERIFIED
   (full text not obtained). NTRS 20200002751 says a "further correction to the light ion production channels was
   provided by integrating a coalescence model developed by PourArsalan and Townsend (2013)" (J. Phys. Conf. Ser. 420,
-  012063), a thermodynamic coalescence model.
+  012063), a thermodynamic coalescence model (evaluated in row C15).
 - Parameter provenance (bounded by what was verified): DOI 10.1016/j.nima.2012.02.021 (verified via Crossref API,
   https://api.crossref.org/works?query.bibliographic=NUCFRG3…; issued 2012-06). Open access: none (OpenAlex
   `is_oa` false, `any_repository_has_fulltext` false; Semantic Scholar marks its OA link CLOSED). The OpenAlex
@@ -380,12 +381,62 @@ the form alone; they select no candidate, set no magnitude and are not a compari
   EPAX is also outside its domain for a 12C projectile at 95 MeV/u. R3: clean.
 - Expected D1 effect (information only): none derivable (no Z = 1 prediction).
 
+### C15. PourArsalan-Townsend thermodynamic coalescence model (2013), the stated follow-on correction to NUCFRG3
+- Citation: M. PourArsalan, L.W. Townsend, "Emitted High Energy Light Particle Data Base Development Using a
+  Thermodynamic Coalescence Model", J. Phys.: Conf. Ser. 420 (2013) 012063 (NN2012 proceedings), DOI
+  10.1088/1742-6596/420/1/012063 (Crossref verified 2026-12-22). Full text fetched 2026-12-22 from
+  https://iopscience.iop.org/article/10.1088/1742-6596/420/1/012063/pdf (11 pp., sha256 0385f010…e879; free to read;
+  "Published under licence by IOP Publishing Ltd"; reuse licence UNVERIFIED, cited only). It is cited as the
+  coalescence correction to NUCFRG3 in Norbury et al., NTRS 20200002751, §3.1.
+- What it provides: a thermodynamic (Mekjian-type) coalescence model in which the momentum-space coalescence radius P0
+  is derived analytically from an emitting-source radius (eq. 4.2.5). The source radius is parametrised as
+  R = a·A_part^(1/3) + b (separate constants for 2H, 3H, 3He, 4He; eq. 4.1.1), with A_part the average participant mass.
+  Power-law scaling of light-ion yields with the proton yield to the A-th power (sect. 1). It states that light
+  particles are "mainly emitted from the participant region". It is a coalescence-RADIUS estimator only: "The
+  coalescence radius estimates in turn will be integrated into the coalescence model in the NUCFRG series …";
+  "Total light ion production cross sections can be estimated after the present model of the coalescence radius is
+  integrated into the NUCFRG code … in the near future". It gives no light-ion yields, no α/p and no kinematics.
+- Parameters: the constants a-h are NOT printed in the paper (symbols only; the values are in PourArsalan's 2012 UTK
+  dissertation, ref. [21], not fetched: UNVERIFIED). They are grouped into seven classes of collision-system average
+  mass (A_P + A_T)/2, and "the constants are chosen such that the coalescence radius estimates are comparable to
+  estimates from other analyses for the same system". The comparison anchors (Table 1) are Lemaire et al. (PLB 85B
+  (1979) 38) for 12C+12C at 800 MeV/u and Mekjian (PRC 17 (1978) 1051) for 20Ne+238U at 400 MeV/u; the stated
+  agreement is ±10 % (source radii) and ±17 % (coalescence radii). Its reference list also cites Gutbrod 1976,
+  Gosset 1977 and Nagamiya 1981.
+- Domain: source radii energy-independent by construction; the "beam energy per nucleon investigated ranged from 100
+  MeV/nucleon to 4 GeV/nucleon for C+C and Ne+U"; P0 "increase[s] by only 6 % for beam energies from 100 MeV per
+  nucleon to 4 GeV per nucleon". The claimed validity "from tens of MeV per nucleon" is not supported by any
+  comparison below 400 MeV/u in the paper.
+- Provenance vs the fired data: no Dudouet/GANIL, Divay or De Napoli datum. The paper (2013-03; NN2012, May 2012)
+  cites none of them, and its only anchors are Bevalac 400-800 MeV/u analyses. R3: clean.
+- Admissibility: INADMISSIBLE under R2. (i) It provides no yields: it is an input (P0) to a coalescence calculation it
+  does not itself specify for the NUCFRG model, and its constants are unprinted (magnitude not fixed by the cited text).
+  (ii) It applies to the averaged participant source, so mapping it onto the projectile-only TP-3533 (0,0) row needs
+  the same uncited participant mapping as C5. (iii) Its anchors are at 400-800 MeV/u, and 95 MeV/u lies inside only
+  the stated "investigated" range, not a compared one. Whether NUCFRG3 as distributed adopted these radii, and with
+  which constants, is UNVERIFIED.
+- Expected D1 effect (information only): as C1. A coalescence radius by itself has no D1 effect until it is combined
+  with a nucleon phase-space source and a channel mapping that this source does not supply.
+
+### C16. Other models named in this record or in its sources without a row of their own (classification)
+| model (where named) | citation (verification) | classification |
+|---|---|---|
+| Weisskopf-Ewing EMD in NUCFRG3; EMDFRG (C1) | A.M. Adamczyk, J.W. Norbury, Nucl. Tech. 175 (2011) 216-227 (reference list of NTRS 20200002751, fetched) | Electromagnetic dissociation acts at impact parameters without nuclear overlap (NTRS 20200002751 §3.1). It cannot alter the central (0,0) channel, and TP-3533's EMD eqs. (40)-(43) are outside the transcription. Not a candidate (wrong mechanism). |
+| Butler-Pearson (1963) and Schwarzschild-Zupančič (1963) coalescence (C4) | Phys. Rev. 129 (1963) 836 and 854 (as cited in PourArsalan 2013, fetched; not separately verified) | The original coalescence form for p-induced reactions at 25-30 GeV; it is the form underlying C1, C2, C4 and C15 and gives no magnitude for 12C at 95 MeV/u. INADMISSIBLE under R2 (domain; inclusive). |
+| Mekjian thermodynamic model (C15) | A. Mekjian, PRL 38 (1977) 640; PRC 17 (1978) 1051 (as cited in PourArsalan 2013) | Base of C15; equilibrium source at Bevalac energies; same R2 reasons as C15. |
+| Awes et al. and Auble et al. coalescence analyses (C1 reference list) | Awes et al., PLB 87 (1979) 43 (O+U, 20 MeV/u; Crossref verified); Auble et al., PRC 28 (1983) 1552 (16O at 0.8-2.4 GeV; Crossref verified) | System-specific coalescence fits (O+U at 20 MeV/u, central and peripheral; 16O on heavy targets). No 12C + H/C/O at ≈ 95 MeV/u. INADMISSIBLE under R2 (system and domain transfer uncited). |
+| Sriprisan knockout-ablation-coalescence model, code UBERNSPEC (cited by C15) | S. Sriprisan, PhD dissertation, University of Tennessee, Aug 2008, https://trace.tennessee.edu/utk_graddiss/524 (search-result record only; full text not read) | Per the record abstract: Glauber knockout plus Weisskopf-Ewing ablation plus coalescence extended to α, for nucleon- and nucleus-nucleus spectra. A different formalism (knockout, not TP-3533 geometric abrasion); parameters and fit data UNVERIFIED. INADMISSIBLE under R2 for the same reason as C11-C13 (a model-specific light-ion content cannot be spliced into the (0,0) row without an uncited mapping). R3 clean by chronology (2008). |
+| 3-source / 4-source thermal proton models (C2) | part of Norbury TP-2018/TP-2020 (fetched) | Covered by C2. |
+| GEM2 evaporation (C12); Kopylov sampling (C6) | parts of C12 and C6 | Covered by those rows. |
+| Goldhaber momentum model; Tripathi σ_R; Rudstam charge dispersion | the current 0047 construction | Not corrections; they are the existing model components. |
+
 ## 2. (a) Admissible forms
 
 **None identified.** No candidate supplies, from a cited source or `calibration`-role data, both the cluster content
 and the kinematics of the TP-3533 central (ΔA ≥ A_P - 0.5) channel at 95 MeV/u, and none that could be made to fit
 does so without an uncited mapping step (R2). This includes the complete alternative models C11-C14 (QMSFRG, CEM03/LAQGSM,
-ABRABLA/ABLA07, Sihver/EPAX). R3 is not the binding constraint: no candidate form was fitted to
+ABRABLA/ABLA07, Sihver/EPAX), the PourArsalan-Townsend thermodynamic coalescence radii (C15) and the further
+named model components classified in C16. R3 is not the binding constraint: no candidate form was fitted to
 Dudouet/GANIL 95 MeV/u data or to reserved data (NUCFRG3 and the Norbury TPs by chronology and reference lists or text;
 RAADFRG by its stated fit set; the classical sources by date).
 
@@ -452,6 +503,16 @@ Held-out discriminator to freeze BEFORE any corrected value (for that later amen
 - C14 Sihver 1993 / EPAX (Sümmerer-Blank 2000): inadmissible under R2. They give σ_R and heavy-fragment partials
   (Z_F ≥ 2), with no proton yield, no α/p and no content for the full-disintegration channel. EPAX is outside its
   domain for 12C at 95 MeV/u.
+- C15 PourArsalan-Townsend thermodynamic coalescence (J. Phys. Conf. Ser. 420 (2013) 012063, DOI
+  10.1088/1742-6596/420/1/012063): inadmissible under R2. It supplies only a coalescence-radius estimator for later
+  integration into NUCFRG, with no yields, α/p or kinematics. Its source-radius constants are not printed in the cited
+  text, and they were chosen to match Bevalac analyses (12C+12C at 800 MeV/u, 20Ne+238U at 400 MeV/u). Applying it to
+  the projectile-only (0,0) row needs an uncited participant mapping. R3 is satisfied (no Dudouet, Divay or De Napoli
+  data).
+- C16 other named components (Weisskopf-Ewing EMD: wrong mechanism, non-overlapping impact parameters;
+  Butler-Pearson / Schwarzschild-Zupančič and Mekjian: base forms of C1/C4/C15, inadmissible for the same domain
+  reasons; Awes/Auble: system-specific fits, transfer uncited; Sriprisan knockout-ablation-coalescence: different
+  formalism, parameters unverified, splice uncited): inadmissible under R2.
 - C9 Geant4 QMD/BIC/INCL: excluded as construction for the default table and arm A (0047 l.137-138; 0048 §2.7), and
   circular with the TOPAS acceptance target.
 - C10 Toshito 2007, O1044: calibration role but no α/p content. Zeitlin 2007/2011: consumed evaluation (R4).
