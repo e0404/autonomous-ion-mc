@@ -5,7 +5,14 @@ information only and stripped of data comparisons; local paths removed (sources 
 C11-C14 added; sections (a)/(b) updated. Revision 2026-12-22 (Codex REVIEW-c8bf88eb): row C15
 (PourArsalan-Townsend 2013) and classification table C16 (other named models) added; sections (a)/(b) updated. Revision
 2026-12-22 (Codex REVIEW-a2a5ae41): C15 re-examined with the 2012 PourArsalan dissertation (constants, anchors,
-domain, NUCFRG3 integration) and NTRS 20200002751; verdict unchanged (R2), missing elements named; (a)/(b) updated. Read-only research memo; no project file changed; no transport,
+domain, NUCFRG3 integration) and NTRS 20200002751; verdict unchanged (R2), missing elements named; (a)/(b) updated. Revision 2026-12-22 (Codex
+REVIEW-5f117520): C1 settled on public sources (NTRS 20200005597, citation contexts, PourArsalan 2012 ch. 2-3,
+RAADFRG record): not admissible on the public record (magnitude not fixed by an accessible cited source), R3 satisfied,
+reference-request paragraph added; (a)/(b) updated. Revision 2026-12-22 (independent-reviewer
+R2 ruling on Codex REVIEW-5f117520, Branch I): C1 INADMISSIBLE on the public record on the transfer ground (magnitude
+not relied on; residual stated; reference request non-blocking); energy domain demoted to a caveat where the source
+gives a definite value; C1b, C2, C4, C5, C6 (wording), C11-C16 re-grounded; central-channel wording removed as a ground; (a)/(b)
+rewritten. Read-only research memo; no project file changed; no transport,
 no model evaluation, no EXFOR O2170/O2218 value used. UNVERIFIED = not checked against a fetched primary source.
 Not a clinical claim.
 
@@ -69,18 +76,109 @@ the form alone; they select no candidate, set no magnitude and are not a compari
   12C datum entered NUCFRG3 (established by chronology plus the reference list). Whether the coalescence p0 values
   come from Gutbrod/Nagamiya/Awes (Bevalac 250-2100 MeV/u, or 20 MeV/u O+U) and whether S3/S4 entered any NUCFRG3
   fit or only its validation: UNVERIFIED (full text not read).
-- Admissibility: UNDETERMINED, leaning inadmissible as a correction of the (0,0) row. Missing: (a) the printed
-  coalescence form and p0 values (paywalled full text; a reference request or library copy would settle it);
-  (b) NUCFRG3 coalescence is impact-parameter averaged and inclusive (de Wet), i.e. it redistributes the total proton
-  cross section into d/t/3He/α; it does not prescribe the cluster content or kinematics of the central (0,0) channel
-  of TP-3533, so mapping it onto the (0,0) row would be an uncited engineering choice (R2); (c) the source energies of
-  its p0 (Bevalac ≥ 250 MeV/u) are outside 95 MeV/u unless the paper prints an energy dependence (UNVERIFIED);
-  (d) if S3/S4 (our evaluation sets) were used to fit any NUCFRG3 light-ion parameter, that is a lineage flag (not an
-  R3 violation, because S3/S4 did not fire H1 and carry no α/p). R3 itself is satisfied (no Dudouet data).
+- Notes from the first assessment (the verdict is in "C1 verdict" below):
+  - the printed coalescence equations and p0 values are in the closed full text;
+  - NUCFRG3 coalescence is impact-parameter averaged and inclusive (de Wet): it redistributes the total proton cross
+    section into d/t/3He/α;
+  - if S3/S4 (our evaluation sets) were used to fit any NUCFRG3 light-ion parameter, that is a lineage flag, not an R3
+    violation (S3/S4 did not fire H1 and carry no α/p).
 - Expected D1 effect (information only; from the coalescence principle σ_A ∝ C_A σ_p^A): coalescence converts free
   nucleons into clusters, so the model α/p rises most where the model emits many free nucleons (the r_P < r_T
   (0,0) branch, O target) and also rises where it is already α-rich (r_P ≥ r_T, C target) unless the dropped
   central region is restored. One coalescence step alone does not change the two radius branches differently.
+
+- C1 settlement (2026-12-22, Codex REVIEW-5f117520; public sources only). Additional fetches:
+  - NTRS full-text API search https://ntrs.nasa.gov/api/citations/search?q=NUCFRG3 (HTTP 200; 2 hits: the 2011 APS-DNP
+    presentation 20200005597 and an unrelated 2016 EMD presentation). Searches for "coalescence NUCFRG light ion
+    production", "light ion coalescence Adamczyk" and "Validation of nuclear models used in space radiation shielding
+    applications" found no further NUCFRG3 coalescence document (HTTP 200).
+  - Record https://ntrs.nasa.gov/api/citations/20200005597 and slides
+    https://ntrs.nasa.gov/api/citations/20200005597/downloads/20200005597.pdf (HTTP 200, 17 pp., sha256 7706ea5a…d377):
+    Adamczyk et al., "NUCFRG3: Light ion improvements to the nuclear fragmentation model", APS-DNP, 2011-10-29.
+  - Semantic Scholar citation contexts
+    https://api.semanticscholar.org/graph/v1/paper/DOI:10.1016/j.nima.2012.02.021/citations (HTTP 200; 50 citing works).
+  - RAADFRG record https://aquila.usm.edu/fac_pubs/18811 (HTTP 200): Werneth, de Wet, Townsend, Maung, Norbury, Slaba,
+    Norman, Blattnig, Ford, NIM B 502 (2021) 118-135, DOI 10.1016/j.nimb.2021.06.016. Abstract only; no NUCFRG3
+    coalescence description; full text not open.
+  - The PourArsalan 2012 dissertation (C15-D, already fetched), ch. 2-3 (PDF 18-23 / printed p. 10-15).
+- What the public record establishes about the NUCFRG3 light-ion model:
+  (1) Existence and kind. "replacement of the simple light ion production model with the coalescence model and improved
+      EMD cross sections" (slides p. 4; NTRS abstract). The coalescence is "separate[d] … into projectile and target
+      contributions, but the coalescence calculation still averages over all impact parameters"; it "relies only on the
+      coalescence radius, projectile nucleon multiplicities, and the total proton cross section" (de Wet 2017, p. 9).
+      Independent descriptions say the same ("a coalescence model to describe light ion production", citing context of
+      the 2014 lunar radiation paper).
+  (2) Output kind. Total (4π) light-ion yields only. NUCFRG predictions "are in the form of total yields and production
+      cross sections. The model does not include the calculations of spectral or angular distributions" (PourArsalan
+      2012, PDF 22-23 / p. 14-15, describing NUCFRG2/NUCFRG3). No light-ion kinematics are prescribed.
+  (3) Magnitudes. NO public document reproduces the NUCFRG3 coalescence radii p0, their per-cluster values, their energy
+      dependence or the data they were fitted to. The slides show no equation or parameter. PourArsalan (2012)
+      supplies a separate, later radius estimator (C15) and states that NUCFRG2 already carried "a simple version of the
+      coalescence model" for total yields (PDF 21 / p. 13).
+  (4) What NASA compared. A light-ion validation database of "386 cross sections" that "sparsely populates the phase
+      space of interest", scored by a median-uncertainty metric (slides p. 8-10, citing Norman & Blattnig, "Validation of
+      nuclear models used in space radiation shielding applications", submitted to J. Comput. Phys. 2011; systems and
+      references of the 386 not listed on the slides). Median uncertainty by beam energy (slide table): 0-300 MeV/n
+      NUCFRG2 767 mb, NUCFRG3 721 mb; 300-1000 MeV/n 342 / 287 mb; > 1000 MeV/n 174 / 110 mb. Conclusion (slide p. 17):
+      "For light ion production, it was observed that NUCFRG3 has a smaller median uncertainty than NUCFRG2, for most
+      cases." No stated energy domain for the coalescence parameters; the lowest-energy bin carries the largest median
+      uncertainty (information on the source's own validation state; not project data).
+  (5) Fit lineage regarding the fired data: as established above (chronology, reference list), no Dudouet, Divay or De
+      Napoli datum is possible. Whether Zeitlin 2007/2011 (S3/S4, our `evaluation`) are among the 386 light-ion cross
+      sections or entered any fit is UNVERIFIED.
+- C1 verdict (2026-12-22; independent-reviewer R2 ruling on Codex REVIEW-5f117520, Branch I): INADMISSIBLE on the
+  public record. Transfer ground; the magnitude is unverified and not relied on.
+  - Rule (section 0): A-8 (g) rule (1), "A correction is admissible only where its trigger fired, with form and magnitude
+    fixed by a cited source or by `calibration`-role data". A-14 (4): "form and magnitude from a cited source or
+    `calibration`-role data (rule R2; never from E1, never from a B2 excess, R3)". R2 is applied as in A-12 (0)(b) and
+    A-12 addendum 1 (4): the step from the source to the model value must itself be in the source (A-12 rejected the
+    "ΔA = 1 charge split by Z_P/A_P" as "NOT source-authorised" and a 16O factor transferred across targets as
+    "uncited (R2)").
+  - "Where its trigger fired" means the fired (hypothesis, projectile), H1-12C. A correction of the 12C α/p split need
+    not act on any particular channel, so the absence of a central-channel rule in NUCFRG3 is NOT a ground.
+  - Ground (R2, transfer). NUCFRG3's light-ion model is inclusive and averaged over impact parameter (de Wet 2017,
+    p. 9), while this model's ion events are exclusive, Z/A-conserving channel partitions (ion_partition.py) with
+    kinematics from ion_events.py. Applying NUCFRG3 coalescence here needs three choices the source does not make:
+    - (a) the nucleon-yield input: NUCFRG3's own nucleon yields (not computed here; its abrasion differs from the
+      TP-3533 transcription) or this model's table yields;
+    - (b) which channels' nucleons coalesce (all free nucleons, abraded only, particular channels, projectile side only);
+    - (c) a Z/A-conserving exclusive realisation of an inclusive σ_A (which partition candidates lose 2p + 2n to an α,
+      with which weights).
+    Each choice sets the corrected D1 value. Coalescence scales as σ_p^A, so (a) is strongly non-linear, and the
+    windowed D1 depends on which channels gain α. The corrected value would therefore not be "fixed by a cited
+    source". This ground does not depend on the unseen p0 values.
+  - R3: SATISFIED (no Dudouet, Divay or De Napoli data; no reserved data; chronology and reference list).
+  - Residual (stated): the ground falls only if the full text prints an exclusive, per-channel prescription that
+    settles (a)-(c). That would contradict de Wet's description.
+  - Caveats (not grounds):
+    - Energy domain: the p0 sources in the reference list are Bevalac-energy and the stated domain is UNVERIFIED. If
+      NUCFRG3 prints energy-independent p0 with no domain limit, use at 95 MeV/u would be a declared extrapolation, as
+      for QUAL-7 (0047 §3) and K2 (A-13 (17)).
+    - Kinematics: NUCFRG3 gives 4π totals only. Keeping the existing 0047 §4 light-piece kinematics is an
+      implementation choice, although coalescence's p_A = A·p_p differs from the Goldhaber rule.
+    - The source's own light-ion validation has its largest median uncertainty in the 0-300 MeV/n bin (721 mb).
+  - Implementation note (not a ground): where in the TP-3533 channel set a correction would be booked (the
+    full-disintegration (0,0) row, the r_P ≥ r_T missed region, or eq. (35) ablation) is part of choices (b)-(c).
+- Reference request (NON-BLOCKING; it tests the residual and settles the magnitude provenance, but the verdict does not
+  depend on it). Item: A.M. Adamczyk et al., "NUCFRG3: Light ion improvements to the nuclear fragmentation model",
+  Nucl. Instrum. Meth. A 678 (2012) 21-32, DOI 10.1016/j.nima.2012.02.021 (closed access; no open copy found in
+  OpenAlex, Semantic Scholar or NTRS). The copy should let us read and record, with page numbers:
+  (a) the light-ion coalescence equation(s) as implemented: which inclusive quantities enter (total proton cross
+      section, projectile and target nucleon multiplicities, abraded or ablated nucleons) and how coalesced nucleons are
+      removed from the p and n yields;
+  (b) the coalescence radius p0 (or equivalent coefficient) for d, t, 3He and 4He, with any dependence on energy,
+      projectile or target;
+  (c) the provenance of (b): adopted from which publications (e.g. Gutbrod 1976, Nagamiya 1981, Awes 1979/1981) or
+      fitted to which data (systems, energies, references);
+  (d) the stated energy and system domain of the light-ion model;
+  (e) the light-ion validation set (the "386 cross sections"): systems, energies and references, in particular any
+      12C-projectile data at ≤ 150 MeV/u and whether Zeitlin 2007/2011 are included;
+  (f) whether any spectral or angular (kinematic) prescription for light ions is given;
+  (g) the treatment of the r_P ≥ r_T missed region and of the eqs. (38)-(39) single-nucleon rule in NUCFRG3, i.e.
+      whether NUCFRG3 changes them.
+  Optional companion: R.B. Norman, S.R. Blattnig, "Validation of nuclear models used in space radiation shielding
+  applications", J. Comput. Phys. (2013) (journal details UNVERIFIED), for the light-ion database. Only an exclusive,
+  per-channel prescription under (a)/(g) would reopen C1 (residual); the other items are provenance information.
 
 ### C1b. RAADFRG coalescence (de Wet 2017 dissertation; Werneth et al. 2021 NIM B) - found in the search
 - Citation: W.C. de Wet, "Nuclear Fragmentation Cross Section Modeling for Space Radiation Applications", PhD
@@ -99,9 +197,12 @@ the form alone; they select no candidate, set no magnitude and are not a compari
   formalism", and "It is not clear however, how well this parameterization will hold for systems with beam energies
   less than 100 MeV/A". No Dudouet/De Napoli/Divay data (none cited in the fit; Dudouet not in the bibliography,
   grep-verified on the extracted text).
-- Admissibility: INADMISSIBLE. R2: the magnitude is formalism-specific by the source's own statement (fitted inside
-  RAADFRG's eikonal abrasion and its nucleon multiplicity distributions; transplanting it into the TP-3533 geometry
-  is not "form and magnitude fixed by a cited source"); outside its stated energy domain (< 100 MeV/u). R3: clean.
+- Admissibility: INADMISSIBLE (R2). Ground: the source disclaims transfer. The author states that the
+  parametrisation is formalism-specific ("values that yield reasonable agreement … with one model will likely not
+  perform as well when implemented using another formalism") and that it is untested "for systems with beam energies
+  less than 100 MeV/A". So the source fixes no magnitude for this model at 95 MeV/u (ruling item 2: a domain ground
+  where the source disclaims transfer). Applying it here would also need the uncited transfer choices (a)-(c) of C1
+  (nucleon input, which nucleons coalesce, exclusive realisation). R3: clean.
 - Expected D1 effect (information only): as C1; not quantifiable without the RAADFRG abrasion.
 
 ### C2. Norbury NASA TPs (titles verified)
@@ -124,14 +225,18 @@ the form alone; they select no candidate, set no magnitude and are not a compari
   Parameters printed. Provenance: Nagamiya 1981 (800 MeV/n Ar+KCl, C+C, large angles) and Anderson et al. (C+C and
   α+C at 1.05 GeV/n, small angles); the report lists "Tune model parameters to obtain best fits to all data" as future
   work. No Dudouet/De Napoli/Divay (grep: no hit).
-- Admissibility (C2a, C2b): INADMISSIBLE as an (0,0)-row correction. R2: (i) these are inclusive DDCS models whose
-  temperatures and weights were fitted at 0.8-1.05 GeV/n; neither report gives an energy dependence of Θ_C, Θ_P or
-  w, so use at 95 MeV/u is an uncited extrapolation by a factor ≈ 8-11 in beam energy (A-12 addendum 1 (3) precedent:
-  extending a cited model beyond its domain is out of scope); (ii) they prescribe inclusive spectra scaled from proton
-  spectra, not an exclusive channel partition with A/Z conservation, so mapping onto the (0,0) row of the event
-  sampler is an uncited engineering step. R3: clean (no Dudouet). Usable as a cited QUALITATIVE source for the
-  physics statement that central-collision light ions come from a fireball source at intermediate rapidity
-  (C2a §3, Fig. 1).
+- Admissibility (C2a, C2b): INADMISSIBLE (R2). Grounds:
+  - (i) No definite value at 95 MeV/u. The thermal-source parameters (Θ_C, Θ_P = Θ_T, source weights w) were fixed at
+    0.8-1.05 GeV/n, and neither report gives an energy dependence. Moreover the fireball temperature Θ_C = 110 MeV is
+    physically inapplicable at 95 MeV/u: it exceeds the centre-of-mass kinetic energy available per nucleon
+    (≈ 23 MeV for 12C + 12C at 94.6 MeV/u, the T_mid of D1). The light-ion yields depend on the proton DDCS through
+    the A-th power, so the source gives no definite light-ion value at 95 MeV/u (ruling item 2: physical
+    inapplicability, not mere extrapolation).
+  - (ii) Transfer. The models are inclusive DDCS scaled from proton spectra. Applying them to this exclusive,
+    Z/A-conserving event model needs the uncited choices (a)-(c) of C1.
+  - R3: clean (no Dudouet).
+  - Usable as a cited QUALITATIVE source for the physics statement that central-collision light ions come from a
+    fireball source at intermediate rapidity (C2a §3, Fig. 1).
 - Expected D1 effect (information only): a fireball source at intermediate rapidity moves central-collision nucleons
   to lower laboratory energies and wider angles, so the model's windowed proton yield from the (0,0) branch (O target)
   falls and its α/p rises; no effect on the C target (no (0,0) row for r_P = r_T).
@@ -174,10 +279,12 @@ the form alone; they select no candidate, set no magnitude and are not a compari
   composite fragments to protons strongly depends on the projectile and target masses and the beam energy".
 - Provenance vs 95 MeV/u: NOT obtained at 95 MeV/u-class energies (lowest 250 MeV/u, U target; 400 MeV/u for
   Nagamiya). No Dudouet/De Napoli/Divay (they postdate by 30+ years).
-- Admissibility: INADMISSIBLE. R2: (i) the source itself reports a strong beam-energy and system dependence of the
-  composite-to-proton ratio, so transferring C_A or p0 from ≥ 250-800 MeV/u heavy systems to 12C at 95 MeV/u is an
-  uncited extrapolation; (ii) the form is inclusive (mid-rapidity, large-angle) and does not define an exclusive
-  partition of the (0,0) channel. R3 clean.
+- Admissibility: INADMISSIBLE (R2). Grounds:
+  - (i) The source disclaims transfer. Nagamiya et al. report that "the yield ratio of composite fragments to protons
+    strongly depends on the projectile and target masses and the beam energy". Their C_A / p0 values (≥ 250-800 MeV/u,
+    heavy or U-target systems) therefore fix no value for 12C + H/C/O at 95 MeV/u (ruling item 2).
+  - (ii) Transfer: the form is inclusive (mid-rapidity, large angle), so the uncited choices (a)-(c) of C1 are needed.
+  - R3: clean.
 - Expected D1 effect (information only): as C1 (model α/p rises where the model emits many free nucleons).
 
 ### C5. Participant-spectator fireball kinematics (Westfall 1976; Gosset 1977) for the (0,0) row momenta
@@ -193,15 +300,20 @@ the form alone; they select no candidate, set no magnitude and are not a compari
   Data: 4He and 20Ne on Al and U, 0.25-2.1 GeV/u, 25°-150°. Finds two sources, the high-temperature one "propagating
   at a velocity intermediate between target and projectile"; light-cluster emission discussed with statistical models.
 - Provenance: Bevalac ≥ 250 MeV/u; no Dudouet/De Napoli/Divay.
-- Admissibility: UNDETERMINED-to-INADMISSIBLE. In favour: a cited, parameter-free kinematic form (R2 "form and
-  magnitude fixed by a cited source" is arguably met for the fireball velocity and temperature). Against: (i) R2 domain:
-  validated at ≥ 250 MeV/u; at 95 MeV/u the fireball assumption (full equilibration of participants, no Pauli/Fermi
-  effects, no transparency) is outside the source's tested range; no cited source validates it at ≤ 100 MeV/u
-  (UNVERIFIED that none exists); (ii) the fireball consists of projectile AND target participants, while the TP-3533
-  (0,0) row books only the 12 projectile nucleons and none of the target participants; joining the two requires an
-  uncited mapping (the TP ignores target fragments, eq. (39) text); (iii) it changes kinematics only, not the α
-  content, so it addresses the participant-kinematics cause (ion_events.py Goldhaber-plus-boost for (0,0) nucleons) but not the α-poor partition, and it has no
-  effect on the C node (no (0,0) row for r_P = r_T). R3 clean.
+- Admissibility: INADMISSIBLE (R2). Ground (transfer, uncited step):
+  - The fireball is the set of geometric participants from BOTH projectile and target, with a velocity and
+    temperature fixed by that combined set.
+  - This model's exclusive partitions book no target participants and do not identify a participant set. Deciding
+    which of the model's nucleons receive fireball kinematics (the full-disintegration channel only, all abraded
+    nucleons, or projectile participants per channel), and how target participants enter, is a choice the source does
+    not make.
+  - That choice sets the windowed D1 value (4°-39°, > T_mid), so the corrected value would not be fixed by the cited
+    source (A-12 (0)(b) reading of R2).
+  - R3: clean.
+  - Caveats (not grounds): the parameter-free form gives a definite temperature and velocity at 95 MeV/u, so its use
+    below the tested ≥ 250 MeV/u is a declared extrapolation (ruling item 2); the equilibrium assumption is physically
+    questionable there. The form changes kinematics only, not cluster content; this is information, not a rule
+    criterion.
 - Expected D1 effect (information only): O target: (0,0) nucleons move from beam velocity to mid-rapidity, so the
   model's windowed proton yield falls and its α/p rises, while its windowed α yield is unchanged (kinematics only).
   C target: none.
@@ -222,15 +334,17 @@ the form alone; they select no candidate, set no magnitude and are not a compari
 - What it provides: 3α, 8Be + α, α + light nuclei and nucleon channels of excited 12C by phase space, given U.
 - Provenance: κ and r0 are model constants (fit provenance UNVERIFIED); level data from evaluated compilations; no
   Dudouet/De Napoli/Divay fit known (UNVERIFIED for Geant4 tuning history).
-- Admissibility: INADMISSIBLE. R2: the channel mix depends entirely on U (excitation energy of the disintegrating
-  projectile system), and neither TP-3533 nor 0047 §4 defines U for the (0,0) row (in TP-3533 the abraded nucleons
-  are removed and only the prefragment is excited, eqs. (16)-(23); for (0,0) there is no prefragment); any U
-  prescription would be uncited ENG. Lineage: G4FermiBreakUp is part of G4ExcitationHandler, which de-excites the
-  QMD prefragments in the TOPAS acceptance target; a Geant4-derived form is excluded for the default table and arm A
-  (0047 l.137-138; 0048 §2.7 l.293-296). A literature (non-Geant4) implementation from Fermi 1950 / Épherre 1967 is not
-  formally excluded but shares physics lineage with the reference and still needs the uncited U. SMM: same U
-  dependence; designed for A ≳ 20-200 systems at E*/A ≈ 2-10 MeV; parameters (freeze-out volume etc.) not tied to the
-  12C (0,0) case. R3 clean.
+- Admissibility: INADMISSIBLE (R2). Ground: missing quantity.
+  - The channel mix depends entirely on U, the excitation energy of the breaking-up system. No candidate source
+    supplies U for any system in this model.
+  - TP-3533 excites only prefragments (eqs. (16)-(23)); the full-disintegration channel has no prefragment, and 0047 §4
+    defines no U. Any U prescription would be uncited, and U sets the corrected D1.
+  - Lineage: G4FermiBreakUp is part of G4ExcitationHandler, which de-excites the QMD prefragments in the TOPAS
+    acceptance target; a Geant4-derived form is excluded for the default table and arm A (0047 l.137-138; 0048 §2.7
+    l.293-296). A literature (non-Geant4) implementation from Fermi 1950 / Épherre 1967 is not formally excluded, but it
+    still needs the uncited U.
+  - SMM: same U dependence (caveat: designed for A ≳ 20-200 systems at E*/A ≈ 2-10 MeV).
+  - R3: clean.
 - Expected D1 effect (information only): strongly U-dependent. At low U (≲ 3 MeV/u) 12C* → 3α / 8Be + α (model α/p
   up sharply); at the U of a fully participant system (tens of MeV/u) phase space favours nucleons and d/t (model α/p
   low). Even the sign of the change on the O target is not fixed without the uncited U; no C-target effect unless the
@@ -316,10 +430,11 @@ the form alone; they select no candidate, set no magnitude and are not a compari
   data are UNVERIFIED (full texts not read). No open NASA implementation or table was found in this search.
 - Provenance: predates Dudouet 2013, Divay 2017 and De Napoli 2012 (1998, 2007), so no GANIL/LNS 12C datum entered its
   published form (chronology); later QMSFRG versions UNVERIFIED.
-- Admissibility: INADMISSIBLE. R2: QMSFRG is a different abrasion formalism (quantum multiple scattering), not
-  TP-3533. Its light-ion yields are outputs of that whole model, not a portable form and magnitude for the TP-3533
-  (0,0) row, and its parameters and domain could not be verified. Taking its outputs as a table would be the
-  "precomputed generator library" route, not a cited correction of the transcribed model. R3: clean by chronology.
+- Admissibility: INADMISSIBLE (R2). Ground: different formalism (transfer). QMSFRG's light-ion yields are outputs of
+  its own quantum-multiple-scattering abrasion and de-excitation chain. Carrying them into this TP-3533-based exclusive
+  partition needs the uncited choices (a)-(c) of C1, or replacement of the model; taking its outputs as a table is the
+  decision-0048 library route, not a cited correction of the transcribed model. R3: clean by chronology. Caveat: its
+  light-ion parameters and domain could not be verified (full texts not read).
 - Expected D1 effect (information only): not assessable without the model.
 
 ### C12. CEM03.03 / LAQGSM03.03 (Mashnik et al.)
@@ -336,11 +451,14 @@ the form alone; they select no candidate, set no magnitude and are not a compari
   text not read).
 - Provenance: event generator tuned on broad nucleon- and nucleus-induced data. Whether any 12C 50-100 MeV/u
   light-fragment data entered is UNVERIFIED; the 2008 version predates Dudouet/Divay/De Napoli.
-- Admissibility: INADMISSIBLE. R2: as for C11, its coalescence radii belong to its own cascade (the coalescence input
-  is the LAQGSM cascade nucleon phase space, which TP-3533 does not produce). Its Fermi break-up needs an excitation
-  energy that the transcribed model does not define (C6). Taking generator outputs would be a library-arm route, not
-  a cited correction. Lineage: an independent (non-Geant4) generator, so not excluded by 0048 §2.7; it is still not a
-  form for the analytic model. R3: clean for the 2008 version.
+- Admissibility: INADMISSIBLE (R2). Grounds:
+  - (i) Transfer / different formalism. Its coalescence input is the LAQGSM cascade nucleon phase space, which
+    TP-3533 does not produce, so the choices (a)-(c) of C1 are needed.
+  - (ii) Missing quantity. Its Fermi break-up needs an excitation energy that the transcribed model does not define
+    (C6).
+  - Taking generator outputs would be a library-arm route, not a cited correction. Lineage: an independent (non-Geant4)
+    generator, so not excluded by 0048 §2.7.
+  - R3: clean for the 2008 version.
 - Expected D1 effect (information only): not assessable without the generator.
 
 ### C13. ABRABLA / ABLA07 (Gaimard-Schmidt 1991; Kelić, Ricciardi, Schmidt 2008)
@@ -357,11 +475,13 @@ the form alone; they select no candidate, set no magnitude and are not a compari
   residues from relativistic heavy-ion fragmentation and spallation, ≥ several hundred MeV/u), "one set of model
   parameters ... for all systems and energies" (abstract). No GANIL/LNS 12C light-fragment data (UNVERIFIED for later
   ABLA versions; ABLA07 predates them).
-- Admissibility: INADMISSIBLE. R2: (i) ABRABLA is designed and validated for heavy residues at relativistic energies,
-  and its de-excitation of a fully participant 12C at 95 MeV/u is untested (outside the source domain); (ii) replacing
-  the TP-3533 central-region rule with ABRABLA's excitation-energy prescription plus ABLA07 de-excitation would be a
-  new model, not a cited correction of the transcribed one. Using it for the (0,0) row alone would need an uncited
-  splice. R3: clean.
+- Admissibility: INADMISSIBLE (R2). Ground: transfer / different formalism. ABRABLA's excitation energy is defined
+  per abraded nucleon within its own abrasion geometry, and ABLA07 de-excites the resulting prefragment. Using either
+  inside the TP-3533 partition needs choices the source does not make (which channels' prefragments get which
+  excitation, and how the ABLA07 output is mapped onto Z/A-conserving partition candidates), and these set the
+  corrected D1. R3: clean. Caveat (not a ground): ABLA07 uses "one set of model parameters … for all systems and
+  energies", so it gives a definite value at 95 MeV/u; its validation on heavy residues at relativistic energies makes
+  that a declared extrapolation.
 - Expected D1 effect (information only): depends on the excitation energy given to the (0,0) system (as C6).
 
 ### C14. Sihver 1993 and EPAX (Sümmerer-Blank 2000)
@@ -378,9 +498,9 @@ the form alone; they select no candidate, set no magnitude and are not a compari
   ≥ several hundred MeV/u) residue data, mainly heavier projectiles. No Dudouet data (chronology).
 - Role in the project: Sihver is registered as "report-only theory" (0047 §12) and was the fallback construction
   route (b) (0047 §3); EPAX is not registered.
-- Admissibility: INADMISSIBLE. R2: neither source defines proton or α multiplicities or the content of a
-  full-disintegration channel. An α/p for the (0,0) row cannot be derived from them without an uncited assumption.
-  EPAX is also outside its domain for a 12C projectile at 95 MeV/u. R3: clean.
+- Admissibility: INADMISSIBLE (R2). Ground: missing quantity. Neither source gives proton yields or α/p (Sihver: partials
+  from Z_P down to Z = 2; EPAX: residues near the projectile), so no α/p correction is fixed by them. R3: clean.
+  Caveat: EPAX is parametrised on high-energy residue data.
 - Expected D1 effect (information only): none derivable (no Z = 1 prediction).
 
 ### C15. PourArsalan-Townsend thermodynamic coalescence model (2012 dissertation; 2013 paper), the stated follow-on correction to NUCFRG3
@@ -443,19 +563,18 @@ the form alone; they select no candidate, set no magnitude and are not a compari
     whether this is in the distributed NUCFRG3 (NIM A 2012, which predates C15-P) or a later NASA-internal version.
   - Neither TP-2018 nor TP-2020 (C2) cites PourArsalan (grep: no hit). The integrated form, its version and its
     validation energies are UNVERIFIED; no further open source was found within the fetch budget.
-- Admissibility, re-judged with the dissertation: INADMISSIBLE under R2. A complete admissible form for the TP-3533
-  central channel at 95 MeV/u does NOT exist. The missing elements are:
-  (1) Yields. The source fixes only a momentum-space coalescence radius P0. The α (and d, t, 3He) yields need, in
-      addition, the proton/nucleon momentum-space density of the central source. C15 does not supply it, and the
-      TP-3533 (0,0) row has none (it has beam-velocity Goldhaber kinematics, ion_events.py). The only integration on
-      record (a "simplified" NUCFRG3) underestimated the 12C+12C 4He total about fourfold, by the author's own
-      comparison.
-  (2) Kinematics. No momentum or angular prescription for the coalesced clusters or for the leftover nucleons.
-  (3) Domain. The group-1 constants are anchored to one analysis at 800 MeV/u (12C+12C, Lemaire 1979). The temperature
-      kT = (2/3)·E_lab/A is uncited and, at 95 MeV/u, extrapolated eightfold below the anchor energy.
-  (4) Mapping. A participant-source quantity (projectile plus target participants) would have to be attached to the
-      projectile-only (0,0) row; that step is uncited, as for C5.
-  R3: clean (no Dudouet, Divay or De Napoli data; anchors are 1976-1981 Bevalac analyses).
+- Admissibility, re-judged with the dissertation: INADMISSIBLE (R2). Grounds:
+  - (1) Missing quantity. The source fixes only a momentum-space coalescence radius P0. Light-ion yields need, in
+    addition, a nucleon momentum-space source density, which C15 does not supply. The only integration on record
+    (a "simplified" NUCFRG3) is not specified as a reusable prescription; it underestimated the 12C+12C 4He total about
+    fourfold by the author's own comparison.
+  - (2) Transfer. Even with a nucleon source, attaching a participant-source radius (projectile plus target
+    participants) to this exclusive partition needs the uncited choices (a)-(c) of C1.
+  - R3: clean (no Dudouet, Divay or De Napoli data; anchors are 1976-1981 Bevalac analyses).
+  - Caveats (not grounds): the code gives a definite P0 at 95 MeV/u (kT = (2/3)·E_lab/A; group-1 constants), and the
+    source claims validity "from tens of MeV per nucleon". Its single group-1 anchor at 800 MeV/u (Lemaire 1979) and
+    the unexplained use of the lab energy in kT make use at 95 MeV/u a declared extrapolation (ruling item 2). No
+    kinematic prescription is given; that is an implementation matter.
 - Expected D1 effect (information only): a P0 by itself has no D1 effect. Combined with a nucleon source it would move
   model α/p up where the model emits many free nucleons (as C1). The magnitude cannot be stated without the missing
   source density.
@@ -464,112 +583,141 @@ the form alone; they select no candidate, set no magnitude and are not a compari
 | model (where named) | citation (verification) | classification |
 |---|---|---|
 | Weisskopf-Ewing EMD in NUCFRG3; EMDFRG (C1) | A.M. Adamczyk, J.W. Norbury, Nucl. Tech. 175 (2011) 216-227 (reference list of NTRS 20200002751, fetched) | Electromagnetic dissociation acts at impact parameters without nuclear overlap (NTRS 20200002751 §3.1). It cannot alter the central (0,0) channel, and TP-3533's EMD eqs. (40)-(43) are outside the transcription. Not a candidate (wrong mechanism). |
-| Butler-Pearson (1963) and Schwarzschild-Zupančič (1963) coalescence (C4) | Phys. Rev. 129 (1963) 836 and 854 (as cited in PourArsalan 2013, fetched; not separately verified) | The original coalescence form for p-induced reactions at 25-30 GeV; it is the form underlying C1, C2, C4 and C15 and gives no magnitude for 12C at 95 MeV/u. INADMISSIBLE under R2 (domain; inclusive). |
-| Mekjian thermodynamic model (C15) | A. Mekjian, PRL 38 (1977) 640; PRC 17 (1978) 1051 (as cited in PourArsalan 2013) | Base of C15; equilibrium source at Bevalac energies; same R2 reasons as C15. |
-| Awes et al. and Auble et al. coalescence analyses (C1 reference list) | Awes et al., PLB 87 (1979) 43 (O+U, 20 MeV/u; Crossref verified); Auble et al., PRC 28 (1983) 1552 (16O at 0.8-2.4 GeV; Crossref verified) | System-specific coalescence fits (O+U at 20 MeV/u, central and peripheral; 16O on heavy targets). No 12C + H/C/O at ≈ 95 MeV/u. INADMISSIBLE under R2 (system and domain transfer uncited). |
-| Sriprisan knockout-ablation-coalescence model, code UBERNSPEC (cited by C15) | S. Sriprisan, PhD dissertation, University of Tennessee, Aug 2008, https://trace.tennessee.edu/utk_graddiss/524 (search-result record only; full text not read) | Per the record abstract: Glauber knockout plus Weisskopf-Ewing ablation plus coalescence extended to α, for nucleon- and nucleus-nucleus spectra. A different formalism (knockout, not TP-3533 geometric abrasion); parameters and fit data UNVERIFIED. INADMISSIBLE under R2 for the same reason as C11-C13 (a model-specific light-ion content cannot be spliced into the (0,0) row without an uncited mapping). R3 clean by chronology (2008). |
+| Butler-Pearson (1963) and Schwarzschild-Zupančič (1963) coalescence (C4) | Phys. Rev. 129 (1963) 836 and 854 (as cited in PourArsalan 2013, fetched; not separately verified) | The original coalescence form for p-induced reactions at 25-30 GeV; it is the form underlying C1, C2, C4 and C15. INADMISSIBLE under R2: its fitted p0 values are for p + A systems, so it gives no value for 12C + H/C/O (no value for this system), and as an inclusive form it needs the transfer choices (a)-(c) of C1. |
+| Mekjian thermodynamic model (C15) | A. Mekjian, PRL 38 (1977) 640; PRC 17 (1978) 1051 (as cited in PourArsalan 2013) | Base of C15. INADMISSIBLE under R2 for the same grounds as C15 (missing nucleon-source density; transfer choices (a)-(c)); its Bevalac-energy anchors are a caveat. |
+| Awes et al. and Auble et al. coalescence analyses (C1 reference list) | Awes et al., PLB 87 (1979) 43 (O+U, 20 MeV/u; Crossref verified); Auble et al., PRC 28 (1983) 1552 (16O at 0.8-2.4 GeV; Crossref verified) | System-specific coalescence fits (O+U at 20 MeV/u, central and peripheral; 16O on heavy targets). INADMISSIBLE under R2: they give no value for 12C + H/C/O (the source fixes no magnitude for this system), and as inclusive forms they need the transfer choices (a)-(c) of C1. |
+| Sriprisan knockout-ablation-coalescence model, code UBERNSPEC (cited by C15) | S. Sriprisan, PhD dissertation, University of Tennessee, Aug 2008, https://trace.tennessee.edu/utk_graddiss/524 (search-result record only; full text not read) | Per the record abstract: Glauber knockout plus Weisskopf-Ewing ablation plus coalescence extended to α, for nucleon- and nucleus-nucleus spectra. A different formalism (knockout, not TP-3533 geometric abrasion); parameters and fit data UNVERIFIED. INADMISSIBLE under R2 for the same ground as C11-C13 (different formalism: its light-ion content cannot be carried into this exclusive partition without uncited transfer choices). R3 clean by chronology (2008). |
 | 3-source / 4-source thermal proton models (C2) | part of Norbury TP-2018/TP-2020 (fetched) | Covered by C2. |
 | GEM2 evaporation (C12); Kopylov sampling (C6) | parts of C12 and C6 | Covered by those rows. |
 | Goldhaber momentum model; Tripathi σ_R; Rudstam charge dispersion | the current 0047 construction | Not corrections; they are the existing model components. |
 
 ## 2. (a) Admissible forms
 
-**None identified.** No candidate supplies, from a cited source or `calibration`-role data, both the cluster content
-and the kinematics of the TP-3533 central (ΔA ≥ A_P - 0.5) channel at 95 MeV/u, and none that could be made to fit
-does so without an uncited mapping step (R2). This includes the complete alternative models C11-C14 (QMSFRG, CEM03/LAQGSM,
-ABRABLA/ABLA07, Sihver/EPAX), the PourArsalan-Townsend thermodynamic coalescence radii (C15; re-examined with the 2012 dissertation: a
-radius only, with no nucleon source density, yields or kinematics) and the further
-named model components classified in C16. R3 is not the binding constraint: no candidate form was fitted to
-Dudouet/GANIL 95 MeV/u data or to reserved data (NUCFRG3 and the Norbury TPs by chronology and reference lists or text;
-RAADFRG by its stated fit set; the classical sources by date).
+**None identified on the public record.** Residual: NUCFRG3 (C1) would become a candidate only if its closed-access full
+text (NIM A 678 (2012) 21) printed an exclusive, per-channel coalescence prescription that settles the transfer choices
+(a)-(c) of row C1, contrary to de Wet's description. This is tested by the non-blocking reference request in row C1.
 
-Closest candidates, and what would be needed to make them admissible (for a LATER amendment, not for campaign 3):
-1. NUCFRG3 coalescence (C1): obtain the NIM A 678 (2012) 21 full text; admissible only if it prints p0 values with a
-   stated validity at ≤ 100 MeV/u AND prescribes how coalescence applies to central (participant) nucleons. Even then
-   it fixes cluster content only.
-2. Fireball kinematics (C5): cited and parameter-free, but validated at ≥ 250 MeV/u and needs an uncited
-   projectile/target participant mapping; fixes kinematics only and leaves the C node untouched.
-A minimal correction implied by 1 + 2 together would be: treat both radius branches alike (remove the r_P = r_T drop
-and the C/N discontinuity); give the central-region nucleons mid-rapidity fireball kinematics (C5) and a cited
-coalescence cluster content (C1); leave eq. (35), the peripheral channels, σ_R, K factors and 4He/16O unchanged; land it
-in the Python reference, rebuild the table (new id), B1-R, fresh blind cases of its own after campaign 3.
+Under A-8 (g) rule (1) ("form and magnitude fixed by a cited source or by `calibration`-role data"), with R2 applied as
+in A-12 (0)(b) and A-12 addendum 1 (4) (the step from source to model value must be in the source), the grounds are:
+- Transfer (uncited choices that set the corrected D1): C1, C2, C4, C5, C15, C16 (inclusive or participant-source forms
+  carried into this exclusive, Z/A-conserving partition).
+- Source disclaims transfer, or gives no value at 95 MeV/u for 12C + H/C/O: C1b, C2 (Θ_C = 110 MeV physically
+  inapplicable; thermal parameters fixed at ≈ 1 GeV/n with no energy dependence), C4, C16 (Butler-Pearson, Awes/Auble:
+  other systems).
+- Missing quantity: C6 (excitation energy), C12 (excitation energy), C14 (no Z = 1 / α/p), C15 (nucleon source
+  density).
+- Different formalism (outputs or parameters internal to another model): C11, C12, C13, C16 (Sriprisan).
+- Not source-authorised (contradicts the source's own prescription): C3.
+- Data without a form: C7, C8. Excluded construction: C9. No α/p form: C10.
+Energy-domain extrapolation is recorded as a caveat wherever the source's form gives a definite value at 95 MeV/u (C1,
+C5, C13, C14, C15), and as a ground only where the source gives no value or disclaims transfer (ruling item 2; A-12
+addendum 1 (3) precedent). R3 holds for every candidate: no candidate form was fitted to Dudouet/GANIL 95 MeV/u data or
+to reserved data (NUCFRG3 and the Norbury TPs by chronology and reference lists or text; RAADFRG by its stated fit set;
+the classical sources by date).
+
+Closest candidates, and what a LATER amendment would need (not for campaign 3):
+1. NUCFRG3 coalescence (C1): inadmissible on the public record on the transfer ground. A later amendment would first
+   have to freeze and justify the choices (a)-(c) itself (nucleon input, which nucleons coalesce, Z/A-conserving
+   exclusive realisation) under its own review; that is a new form, not a transcription of NUCFRG3.
+2. Fireball kinematics (C5): cited and parameter-free, but which of this model's nucleons receive fireball kinematics
+   is an uncited choice (transfer ground).
+Implementation note for such a later amendment (not a ground): a combined change would treat both radius branches
+alike (remove the r_P = r_T drop and the C/N discontinuity), give a pre-declared nucleon set a coalescence step and
+mid-rapidity kinematics, and leave eq. (35), the peripheral channels, σ_R, K factors and 4He/16O unchanged. It would
+then land in the Python reference, rebuild the table (new id) and run B1-R, with fresh blind cases of its own after
+campaign 3.
 
 Held-out discriminator to freeze BEFORE any corrected value (for that later amendment):
 - D1-type α/p (4He over p, above T_mid, inside the paper's own acceptance) at a different experiment and energy, role
-  `evaluation`, acquired and two-reader transcribed before any model value: De Napoli 2012 (12C + C, 62 MeV/u, LNS)
-  or FAZIA arXiv:2609.03636 (12C + C, 62 MeV/u, 2°-8°, CC BY 4.0) for the equal-radius branch; Divay 2017 (12C + O and
-  + C, 50 MeV/u, GANIL) for the r_P < r_T branch, labelled "same-technique"; graded once with the A-14 d-rule and
-  threshold form (u_rel + 0.25).
-- A participant-kinematics discriminator: IMP 80.5 MeV/u 12C + C light-particle yields at 30°/60°/120° (arXiv:2106.00983),
-  or the large-angle Divay data, as a check that central-collision Z = 1 lies at mid-rapidity (role `evaluation`).
+  `evaluation`, acquired and two-reader transcribed before any model value. Candidates: De Napoli 2012 (12C + C,
+  62 MeV/u, LNS) or FAZIA arXiv:2609.03636 (12C + C, 62 MeV/u, 2°-8°, CC BY 4.0) for the equal-radius branch; Divay 2017
+  (12C + O and + C, 50 MeV/u, GANIL) for the r_P < r_T branch, labelled "same-technique". Graded once with the A-14 d-rule
+  and threshold form (u_rel + 0.25).
+- A participant-kinematics discriminator: IMP 80.5 MeV/u 12C + C light-particle yields at 30°/60°/120°
+  (arXiv:2106.00983), or the large-angle Divay data (role `evaluation`).
 - A table-only DEFECT gate (not a trigger): |α/p(12C+N)/α/p(12C+C) - 1| below a pre-set bound at 94.6 and
   150-400 MeV/u (removes the r_P = r_T step).
 - O2218 and the reserved O2170 subentries stay reserved for 0048 library arms (A-14 (8); 0048 §2.2).
 
 ## 3. (b) Per-candidate inadmissibility reasons (phrasing for the A-15 record; search date 2026-12-22)
-- C1 NUCFRG3 (Adamczyk et al., NIM A 678 (2012) 21, DOI 10.1016/j.nima.2012.02.021): inadmissible under R2. Its light-ion
-  coalescence is impact-parameter averaged and inclusive (de Wet 2017, p. 9). It prescribes neither the cluster content
-  nor the kinematics of the TP-3533 central (0,0) channel, so applying it there would be an uncited mapping. The printed
-  p0 values and their fit data could not be verified (full text closed access), and its coalescence references are
-  Bevalac-energy (≥ 250 MeV/u). R3 is satisfied: it predates all Dudouet, Divay and De Napoli data.
-- C1b RAADFRG coalescence (de Wet 2017): inadmissible under R2. The coalescence radius is fitted inside RAADFRG's own
-  abrasion formalism to Olson et al. data at 290-2100 MeV/u. The author states that it is formalism-specific and
-  untested below 100 MeV/u.
-- C2a/C2b Norbury NASA/TP-2018-220077 and NASA/TP-2020-5001740: inadmissible under R2. They are inclusive DDCS
-  coalescence and thermal-source models with temperatures and weights fitted at 0.8-1.05 GeV/n (Nagamiya 1981;
-  Anderson et al.). Neither gives an energy dependence, so use at 95 MeV/u is an uncited extrapolation, and neither
-  defines an exclusive (0,0) partition. R3 is satisfied.
-- C3 TP-3533 eqs. (33)-(37) on the central cells: inadmissible under R2. The source explicitly prescribes eqs.
+- C1 NUCFRG3 (Adamczyk et al., NIM A 678 (2012) 21, DOI 10.1016/j.nima.2012.02.021): inadmissible on the public record
+  (R2).
+  - The printed p0 values are not verified (closed access); the inadmissibility does not rest on them.
+  - Its coalescence is inclusive and averaged over impact parameter (de Wet 2017, p. 9). Applying it to the exclusive
+    event partitions of this model needs three choices the source does not make: the nucleon-yield input, which
+    channels' nucleons coalesce, and the Z/A-conserving exclusive realisation.
+  - Each choice sets the corrected D1 value, so the corrected value would not be fixed by the cited source (R2 as
+    applied in A-12 (0)(b) and A-12 addendum 1 (4)).
+  - R3 is satisfied (it predates all Dudouet, Divay and De Napoli data).
+  - Residual: only an exclusive, per-channel prescription in the full text would remove this ground (non-blocking
+    reference request, row C1 items (a)-(g)).
+  - Caveat, not a ground: energy domain unverified.
+- C1b RAADFRG coalescence (de Wet 2017): inadmissible (R2). The source disclaims transfer: its coalescence radius is
+  fitted inside RAADFRG's own formalism (Olson et al. data, 290-2100 MeV/u), stated by the author to be
+  formalism-specific and untested below 100 MeV/u. R3 is satisfied.
+- C2a/C2b Norbury NASA/TP-2018-220077 and NASA/TP-2020-5001740: inadmissible (R2).
+  - No definite value at 95 MeV/u: the thermal-source parameters were fixed at 0.8-1.05 GeV/n with no energy
+    dependence, and the fireball temperature Θ_C = 110 MeV is physically inapplicable at 95 MeV/u (it exceeds the
+    ≈ 23 MeV per nucleon of available c.m. kinetic energy).
+  - Transfer: as inclusive DDCS models they need the uncited choices of C1.
+  - R3 is satisfied.
+- C3 TP-3533 eqs. (33)-(37) on the ΔA ≥ A_P - 0.5 cells: inadmissible (R2). The source explicitly prescribes eqs.
   (38)-(39) (single nucleons) or omission for these cells, so the extension is not source-authorised (A-12 (0)(b)
   precedent).
-- C4 Gutbrod 1976 / Nagamiya 1981 coalescence parameters: inadmissible under R2. They were measured at 250-2100 MeV/u in
-  heavy or U-target systems, and the source reports a strong dependence on beam energy and system, so transfer to
-  12C at 95 MeV/u is uncited. The form is inclusive, not a channel partition.
-- C5 Westfall 1976 / Gosset 1977 fireball: not adoptable under R2. It is cited and parameter-free, but validated only
-  at ≥ 250 MeV/u. Mapping the projectile-plus-target fireball onto the projectile-only (0,0) row is uncited. It fixes
-  participant kinematics only (not α content) and does not touch the C node.
-- C6 Fermi break-up / SMM: inadmissible under R2. The channel mix is set by an excitation energy that neither TP-3533
-  nor 0047 §4 defines for the (0,0) row, so any value would be uncited. The Geant4 implementation is also excluded for
-  the default table and arm A (0047 l.137-138; 0048 §2.7).
+- C4 Gutbrod 1976 / Nagamiya 1981 coalescence parameters: inadmissible (R2). The source disclaims transfer: the
+  composite-to-proton ratio "strongly depends on the projectile and target masses and the beam energy", so the values
+  measured at 250-2100 MeV/u fix none for 12C + H/C/O at 95 MeV/u. The inclusive form would also need the transfer
+  choices of C1.
+- C5 Westfall 1976 / Gosset 1977 fireball: inadmissible (R2, transfer). The fireball is the combined projectile and
+  target participant set. Which of this model's nucleons receive fireball kinematics, and how target participants
+  (not booked by this model) enter, are choices the source does not make, and they set the windowed D1. Caveat: use
+  below the tested ≥ 250 MeV/u is an extrapolation of a parameter-free form.
+- C6 Fermi break-up / SMM: inadmissible (R2, missing quantity). The channel mix is set by an excitation energy that
+  neither the source nor TP-3533/0047 §4 supplies for the disintegrating system, so any value would be uncited. The
+  Geant4 implementation is also excluded for the default table and arm A (0047 l.137-138; 0048 §2.7).
 - C7 De Napoli 2012; FAZIA arXiv:2609.03636; IMP arXiv:2106.00983, and C8 Divay 2017: these are data, not forms. With
   no admissible form to calibrate, a calibration-role use would require an uncited new form (R2). Divay additionally
   shares the technique that fired H1. They are reserved as prospective `evaluation` discriminators for a later
   correction.
 - C11 QMSFRG (Cucinotta et al. 1998/2007), C12 CEM03.03/LAQGSM03.03 (Mashnik et al. 2008) and C13 ABRABLA/ABLA07
-  (Gaimard-Schmidt 1991; Kelić et al. 2008): inadmissible under R2. Each is a different complete model (microscopic
-  multiple scattering; cascade plus coalescence plus Fermi break-up; abrasion plus statistical de-excitation). Its
-  light-ion content follows from that model's own nucleon phase space or excitation-energy prescription, which
-  TP-3533 does not provide. Splicing one piece into the transcribed (0,0) row is an uncited step. C12 and C13 also
-  lie outside their validated domain (C13 heavy residues at relativistic energies), and C11's light-ion parameters
-  could not be verified. Taking their outputs as tables is the library-arm route (decision 0048), not a cited
-  correction. R3 is satisfied by chronology for the published versions.
-- C14 Sihver 1993 / EPAX (Sümmerer-Blank 2000): inadmissible under R2. They give σ_R and heavy-fragment partials
-  (Z_F ≥ 2), with no proton yield, no α/p and no content for the full-disintegration channel. EPAX is outside its
-  domain for 12C at 95 MeV/u.
+  (Gaimard-Schmidt 1991; Kelić et al. 2008): inadmissible (R2, different formalism / transfer).
+  - Each light-ion content follows from that model's own nucleon phase space or excitation-energy prescription.
+    Carrying it into this TP-3533-based exclusive partition needs choices the sources do not make (C12 additionally
+    lacks the excitation energy, as C6).
+  - Taking their outputs as tables is the library-arm route (decision 0048), not a cited correction.
+  - R3 is satisfied by chronology for the published versions.
+  - Caveats: the C11 light-ion parameters are unverified; C13 is validated on relativistic heavy residues.
+- C14 Sihver 1993 / EPAX (Sümmerer-Blank 2000): inadmissible (R2, missing quantity). They give σ_R and heavy-fragment
+  partials (Z_F ≥ 2), with no proton yield and no α/p.
 - C15 PourArsalan-Townsend thermodynamic coalescence (PhD dissertation, University of Tennessee, 2012; J. Phys. Conf.
-  Ser. 420 (2013) 012063, DOI 10.1088/1742-6596/420/1/012063; both read in full 2026-12-22): inadmissible under R2.
-  The source supplies only a coalescence radius P0. The group-1 constants (0.25/0.25/0.26/0.30 fm plus 2.0/1.6/1.55/
-  1.0 fm, dissertation App. I.2) are anchored to a single coalescence-radius analysis of 12C+12C at 800 MeV/u (Lemaire
-  1979), and the temperature kT = (2/3)·E_lab/A is uncited. It gives no nucleon source density, no yields and no
-  kinematics for the TP-3533 central channel. Its only recorded NUCFRG3 integration (a "simplified version")
-  underestimated the 12C+12C 4He total by about a factor 4 in the author's own comparison. The later NASA integration
-  (NTRS 20200002751) is unspecified as to quantities, version and energies (UNVERIFIED). Attaching it to the
-  projectile-only (0,0) row requires an uncited participant mapping. R3 is satisfied.
-- C16 other named components (Weisskopf-Ewing EMD: wrong mechanism, non-overlapping impact parameters;
-  Butler-Pearson / Schwarzschild-Zupančič and Mekjian: base forms of C1/C4/C15, inadmissible for the same domain
-  reasons; Awes/Auble: system-specific fits, transfer uncited; Sriprisan knockout-ablation-coalescence: different
-  formalism, parameters unverified, splice uncited): inadmissible under R2.
+  Ser. 420 (2013) 012063, DOI 10.1088/1742-6596/420/1/012063; both read in full 2026-12-22): inadmissible (R2).
+  - Missing quantity: it supplies only a coalescence radius P0 (group-1 constants 0.25/0.25/0.26/0.30 fm plus
+    2.0/1.6/1.55/1.0 fm, dissertation App. I.2), with no nucleon source density and hence no yields.
+  - Transfer: attaching a participant-source radius to this exclusive partition needs the uncited choices of C1.
+  - R3 is satisfied.
+  - Caveats: the single 800 MeV/u group-1 anchor (Lemaire 1979) and the unexplained kT = (2/3)·E_lab/A. Its only
+    recorded NUCFRG3 integration underestimated the 12C+12C 4He total about fourfold (author's comparison), and the
+    later NASA integration is unspecified (NTRS 20200002751; UNVERIFIED).
+- C16 other named components: inadmissible (R2) or not candidates.
+  - Weisskopf-Ewing EMD: wrong mechanism (non-overlapping impact parameters).
+  - Butler-Pearson / Schwarzschild-Zupančič: p + A values, no value for this system; inclusive transfer.
+  - Mekjian: grounds as C15.
+  - Awes/Auble: system-specific fits giving no value for 12C + H/C/O; inclusive transfer.
+  - Sriprisan knockout-ablation-coalescence: different formalism.
 - C9 Geant4 QMD/BIC/INCL: excluded as construction for the default table and arm A (0047 l.137-138; 0048 §2.7), and
   circular with the TOPAS acceptance target.
 - C10 Toshito 2007, O1044: calibration role but no α/p content. Zeitlin 2007/2011: consumed evaluation (R4).
   Dudouet 2014/O2218: reserved and the same experiment family as the fired data (R3/R4). Haettner 2013, Matsufuji
   2003/2005, Gunzert-Marx 2008: thick-target yields that need transport and provide no form. Rovituso 2017: 4He
   projectile. Toppi 2016: Au target.
-- Non-schedule structural reason (for the A-14 (4) record): every candidate correction needs participant kinematics
-  and a central-collision cluster or excitation prescription that the 0047 §4 event model lacks and that no cited source
-  supplies for the TP-3533 central channel at 95 MeV/u. Keeping the A-13 pre-registered B/K comparison interpretable is a
-  supporting campaign-design reason. It must not be argued as "the library replaces the sampler" (decision 0048 keeps
-  the analytic sampler as default and arm A, 0048 l.54, l.296).
+- Ground statement for the A-14 (4) record (ruling wording): no cited source or `calibration`-role data fixes a
+  correction of the 12C α/p split as it would act in this exclusive event model at 95 MeV/u. Every cited light-ion
+  form is inclusive, or needs an excitation energy, a participant mapping or a nucleon-source density that the source
+  does not supply. Energy-domain extrapolation is recorded as a caveat where the source fixes a value, and as a ground
+  only where the source gives no value or disclaims transfer (A-12 addendum 1 (3) precedent).
+  - Context only, not a ground: keeping the A-13 pre-registered B/K comparison interpretable. This must not be argued
+    as "the library replaces the sampler" (decision 0048 keeps the analytic sampler as default and arm A, 0048 l.54,
+    l.296), nor as schedule.
 
 ## 4. Licensing and provenance notes
 - Nothing was copied into the repository. NASA TPs: US-government works (public-domain status UNVERIFIED); cited only.

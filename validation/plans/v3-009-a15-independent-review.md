@@ -367,3 +367,178 @@ Write "Proposed discriminator, to be frozen by the later amendment before any co
 complete in substance, honest about UNVERIFIED items, and no schedule-based dismissal. Apply the should-fix edits
 T2-T10 (wording, traceability, disclosure, one test); after that the text is ready to insert without a further
 substantive B2 review. Codex review of the edited bytes still applies.
+
+## Review 3 — R2 rule ruling (Codex REVIEW-5f117520 question: is the central-channel wording a rule criterion?)
+
+# R2 ruling on the A-15 search record, NUCFRG3 row C1 (answer to Codex REVIEW-5f117520)
+
+Read-only; 2026-12-22; worktree HEAD 6b6a4999. Not a clinical claim.
+
+Texts read:
+- `validation/plans/v3-009-acceptance.md`: A-8 (g) rule (1) at l.1393-1394; A-12 (0)(b), (1), (2) at l.1139-1143;
+  A-12 addendum 1 (3), (4) at l.1193-1195; A-14 (4) at l.1660-1694; A-15 (2) and (6) as committed (section from
+  l.1876).
+- The committed record `validation/plans/v3-009-a15-source-search.md`: C1 l.41-84; C15 l.386-462; §2 l.475-507;
+  §3 l.509-573.
+
+## 1. Is "it does not prescribe the (0,0)-row cluster content or kinematics" an admissibility criterion?
+
+**No, not as phrased.** Codex is right about the wording. Rule (1) says "where its trigger fired, with form and magnitude
+fixed by a cited source or by calibration-role data". "Where its trigger fired" means the (hypothesis, projectile),
+here H1-12C (A-11 (6) wording at l.1065-1067: "corrections only for the fired (hypothesis, projectile)"). It does not
+mean the diagnosed model component. A correction of the 12C α/p split need not act on the (0,0) row. The A-15 (1)
+diagnosis is information, not an admissibility condition. Rejecting C1 because it "does not address the central
+channel" adds a criterion the rule does not contain.
+
+**There is a criterion inside the rule that reaches nearly the same result for a different reason.** A-12 applied R2 as
+"the correction as applied in this model must be authorised by the source text". It rejected:
+- the "ΔA = 1 charge split by Z_P/A_P" as "NOT source-authorised" (l.1139 (0)(b));
+- the "book the below share as non-mass-changing" form because the source sentence "does not state" it (same line);
+- a 16O factor on carbon derived from hydrogen-target rows as "uncited (R2)" (l.1195).
+
+None of these lacked a cited ingredient. Each was rejected because the step from the source to the model value was not
+in the source. So the operative test is: **after adoption, is the corrected value of the fired observable fixed by the
+source, or by choices the source does not make?**
+
+**What "adopting NUCFRG3 coalescence" would require.** This is the public-record form: inclusive, averaged over impact
+parameter, σ_A from the proton cross section and nucleon multiplicities through a momentum-space radius p0 (de Wet 2017
+p. 9, quoted at record l.51-56). IonMC's ion model is an exclusive event generator: per-channel partitions with exact
+Z/A conservation (`ion_partition.py:346-374`, `:396-429`), and kinematics from `ion_events.py`. Adoption needs:
+- (a) **The σ_p input.** Either NUCFRG3's own nucleon yields, which IonMC does not compute (NUCFRG3's abrasion differs
+  from the TP-3533 transcription), or IonMC's table yields. IonMC's yields include the H1-implicated 3.9 beam-velocity
+  protons per 12C + O reaction and no target participants. The source makes neither choice for IonMC, and the choice
+  sets σ_α (coalescence goes as σ_p^A, so it is strongly non-linear).
+- (b) **Which nucleons coalesce.** All free nucleons of every channel candidate, only abraded ones, only the (0,0) row,
+  projectile side only? NUCFRG3 averages over b and separates projectile and target contributions. That fixes an
+  inclusive total, not an assignment to channels.
+- (c) **An exclusive realisation.** Turning an inclusive σ_A into per-channel partition candidates that conserve Z and A
+  (which candidates lose 2p + 2n to an α, with what weights) has many solutions. The windowed D1 depends on which
+  channels gain α, because channel kinematics differ (`ion_events.py:6-11`).
+- (d) **Kinematics.** These are not a new choice if the existing 0047 §4 light-piece kinematics are kept. That is an
+  implementation choice already in the model, not an R2 matter. So kinematics are not an admissibility criterion.
+  (Coalescence itself sets p_A = A·p_p, which the existing Goldhaber-of-mass-a rule does not reproduce. That is a caveat,
+  not a ground.)
+
+Steps (a)-(c) are unavoidable and uncited, and each sets the corrected D1 value. Under the A-12 reading, that is exactly
+what R2 forbids: the form applied in the model, and hence the magnitude of the correction, would not be "fixed by a cited
+source". **C1 is therefore inadmissible on the public record, but the ground is "transfer from an inclusive source to
+the exclusive event partition requires uncited choices that set the fired observable". It is not "no central-channel
+rule".** This ground does not depend on the unseen p0 values. It falls only if the NIM A full text prints an exclusive,
+per-channel prescription that settles (a)-(c), which contradicts de Wet's description. That residual must be stated.
+
+## 2. Is "outside the source's tested energy domain" an inadmissibility reason in A-12, or a caveat?
+
+**It depends, and the precedents fix the line.**
+- **Inadmissibility when the source fixes no value there.** A-12 addendum 1 (3), l.1193: "No source-backed form exists
+  above 250 MeV (extending 0041 is out of scope, A-11 (4)/(9) Q5)". The 0041 model has no values above 250 MeV. Also
+  when the source itself disclaims transfer: de Wet's "not clear … below 100 MeV/A" (C1b), and Nagamiya's "yield ratio …
+  strongly depends on … beam energy" (C4). In these cases the source does not fix the magnitude at 95 MeV/u.
+- **Caveat when the source's form gives a definite value there.** The frozen QUAL-7 algorithm applies energy-independent
+  factors "at every grid node (extrapolation beyond the data energies is declared)" (0047 §3, l.140-160). A-12 (4)/A-13
+  carry K2's out-of-domain use at C 350 as a reported "domain extrapolation" (A-13 (17)), not as inadmissibility.
+- **For C1:** if NUCFRG3 prints energy-independent p0 constants with no stated domain limit, using them at 95 MeV/u is a
+  caveat, not a ground. Whether it states a domain is UNVERIFIED. Record reason (c) for C1 (l.76-77) must be demoted to a
+  caveat. The domain grounds stay valid for C1b, C4 and C2 only where the source disclaims or the parameter is physically
+  inapplicable. For example, a fireball Θ_C = 110 MeV at 95 MeV/u exceeds the c.m. kinetic energy available per nucleon
+  (≈ 23 MeV): physical inapplicability, not mere extrapolation.
+
+## 3. If C1 were admissible: what A-14 (4) requires
+
+- **Adoption before campaign 3 is not mandatory.** A-14 (4), l.1675-1677: "must either adopt it before any fresh-case
+  transport (disposition `model_changed`) or record, before any fresh-case transport, why it is deferred to a later
+  campaign with fresh cases; deferral for schedule reasons alone is not admissible". `model_changed` keeps the A-13 hold
+  in force and forces B1-R (l.1678-1680).
+- **Minimal implementation.**
+  - A coalescence step in `ion_partition.py` over a pre-declared nucleon set (a)-(c), Z/A conserving.
+  - A table rebuild with a new id. The QUAL-7 and K factors are untouched, because coalescence does not change Z_F; the
+    groups are bitwise but the arrays are rebuilt. K would be rebuilt with the same factors.
+  - The PY-REF physics-transition route, the warp-cpu partition arrays, and B1-R.
+  - A-13 re-registered for the new base (the B/K pair as registered no longer exists).
+- **Held-out discriminator, frozen first.** α/p above T_mid in each paper's acceptance, using the A-14 d-rule, on
+  De Napoli 2012 or FAZIA 2026 (12C + C, 62 MeV/u) and Divay 2017 (12C + O, "same-technique"). Acquire them as
+  `evaluation` and transcribe with two readers before any corrected value. Add the C/N continuity DEFECT gate.
+- **"No held-out α/p data except the fired and reserved sets" is NOT a valid reason: it is false.** Unseen, unassigned
+  independent sets exist (record C7/C8: De Napoli, FAZIA, IMP, Divay). Valid non-schedule reasons would be:
+  - (i) the uncited choices (a)-(c) must themselves be frozen and justified by a separate amendment. This reason makes
+    C1 inadmissible rather than deferred, so it is §1's ground, not a deferral.
+  - (ii) adoption replaces the base table under the pre-registered A-13 B/K comparison, which was registered before H1
+    was graded. Running a different base would turn a pre-registered test into a post-hoc one. This is a design-integrity
+    reason and arguably non-schedule, but it is the weakest and must not stand alone.
+
+## 4. Is "R2 fails for every candidate" (A-15 (2)) supportable now?
+
+**Not as worded.** The committed record is internally inconsistent:
+- C1's own row says "Admissibility: UNDETERMINED, leaning inadmissible" (l.72);
+- §2/§3 say inadmissible (l.477-480, l.541-545);
+- the §3 C1 ground is the central-channel criterion Codex rejects;
+- reason (c) is a domain caveat presented as a ground.
+
+The statement becomes supportable if C1's ground is restated as the transfer ground of §1, with the residual stated.
+That is the branch I recommend: **inadmissible on the public record**, because the ground does not depend on the unseen
+magnitude. The A-15 text should still distinguish "inadmissible (public record)" from "unsettled".
+
+### Replacement wording
+
+**Branch I (recommended): inadmissible on the public record.**
+
+A-15 (2), replace the last sentence of the first paragraph:
+"No admissible form: R3 holds for every candidate. R2 fails for every candidate on the public record. For NUCFRG3 (C1)
+the printed p0 values are not verified (closed access), and its inadmissibility does not rest on them. Its coalescence
+is inclusive and averaged over impact parameter (de Wet 2017, p. 9), so applying it to the exclusive event partitions
+of this model needs three choices the source does not make: the nucleon-yield input, which channels' nucleons
+coalesce, and the Z/A-conserving exclusive realisation. Each of them sets the corrected D1 value, so the corrected value
+would not be fixed by the cited source (R2 as applied in A-12 (0)(b) and A-12 addendum 1 (4)). Residual: only an
+exclusive, per-channel prescription in the full text would remove this ground."
+
+A-15 (2), in the "Inadmissible (R2)" list, replace "NUCFRG3 (Adamczyk 2012; inclusive, no central-channel rule)" with:
+"NUCFRG3 (Adamczyk 2012; inclusive source, uncited transfer to the exclusive partition; p0 unverified, not a ground)".
+
+A-15 (6), replace the "Structural reason" sentence:
+"Ground: no cited source or `calibration`-role data fixes a correction of the 12C α/p split as it would act in this
+exclusive event model at 95 MeV/u. Every cited light-ion form is inclusive, or needs an excitation energy, a participant
+mapping or a nucleon-source density that the source does not supply (search record §3). Energy-domain extrapolation is
+recorded as a caveat where the source fixes a value, and as a ground only where the source gives no value or disclaims
+transfer (A-12 addendum 1 (3) precedent)."
+Keep "Context only, not a ground: …" and the 0048/schedule sentence.
+
+Record edits, same commit, re-pinned sha in A-15 (2) and the writer:
+- C1 row l.72: "UNDETERMINED, leaning inadmissible" → "INADMISSIBLE on the public record (transfer ground; magnitude
+  unverified and not relied on)".
+- Demote reason (c) to "Caveat (not a ground): …".
+- Rewrite §3 C1 (l.541-545) with the Branch I sentence.
+- Check C2's ground the same way: rest it on inclusive transfer plus the physical inapplicability of Θ_C at 95 MeV/u,
+  not on "fitted at ~1 GeV/n" alone.
+
+**Branch A: admissible (only if a full text shows a per-channel prescription and printed magnitudes).**
+
+A-15 (2):
+"Admissible form identified: NUCFRG3 coalescence (C1), form and magnitude from NIM A 678 (2012) 21 [section/equation,
+table]; R3 holds. All other candidates are inadmissible (R2), as recorded."
+
+A-15 (6):
+"(6) **Admissible form deferred to a later campaign with fresh cases (A-14 (4)).** Non-schedule reason: adoption
+replaces the base table of the pre-registered A-13 B/K comparison (registered before H1 was graded), which would convert
+it into an unregistered test; the adoption amendment freezes its held-out discriminator (De Napoli 2012 or FAZIA 2026;
+Divay 2017, "same-technique"; `evaluation`, two-reader, before any corrected value) and its own fresh cases. Schedule
+and decision 0048 are not grounds."
+Then the disposition stays `no_model_change`, but H1-12C reads "FIRED; admissible correction deferred", not
+"uncorrected without an admissible form". The H1_CAVEAT and limitation 26 must say so, and the reviewers must accept the
+design-integrity reason as non-schedule. I judge that reason defensible but contestable.
+
+**Branch U: unsettled pending a reference request for the NIM A full text.**
+
+A-15 (2):
+"Unsettled: NUCFRG3 (C1). Its admissibility depends on the closed-access full text (reference request
+<IR id>/<date>). Every other candidate is inadmissible (R2); R3 holds."
+
+Consequence under A-14 (4): condition (i) requires "the R2/R3 reason each candidate is inadmissible" (l.1669-1670). An
+unsettled candidate does not meet (i), so `no_model_change` cannot be recorded and the A-13 hold stays in force until
+the text is obtained. Only choose this branch if the transfer ground of §1 is rejected by the reviewers.
+
+## Ruling
+- The central-channel/kinematics wording is not a rule criterion. Codex's objection to the wording is correct.
+- C1 is still inadmissible under R2 as A-12 applied it, on a different, magnitude-independent ground: the inclusive form
+  needs uncited transfer choices (a)-(c) that set D1.
+- An energy-domain extrapolation is a ground only where the source gives no value or disclaims transfer (A-12 addendum 1
+  (3)); otherwise it is a caveat.
+- Recommended: Branch I, with the record and A-15 (2)/(6) edits above.
