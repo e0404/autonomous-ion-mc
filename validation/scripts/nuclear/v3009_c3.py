@@ -1497,6 +1497,60 @@ file.  Hence ``run --unit`` and ``seal --bind`` both require full equality; any 
 after computation must be listed here with its justification."""
 
 
+REHEARSAL_VOID_RUNS: tuple[str, ...] = ("RUN-20261222T133002Z-60888a08",)
+"""Host runs declared VOID by A-13 clarification 7 (2026-12-22): the first rehearsal job failed at
+``D.require_a7_frozen`` with ``ModuleNotFoundError: ionmc`` (no ``src`` on ``sys.path``) before any
+history was transported, so it observed nothing and consumes no seed.  Exactly one run; any later
+rehearsal attempt that prints a CONS-5 line or publishes an artifact consumes the seeds."""
+
+VOID_REHEARSAL_SHA = "f7848e64e0625904fa42f54b090da2ca5c6db09b"
+REHEARSAL_VOID_RECORD_SHA256: dict[str, str] = {
+    "RUN-20261222T133002Z-60888a08": "79f8151ffe4421ec389ba0120a6432b7fef5d47738457c0510802171ed7b6e71"}
+"""sha256 of the signed record bytes of each void run (A-13 clarification 7 (a))."""
+
+
+def void_rehearsal_problem(rid: str, rec: Mapping[str, Any], raw: bytes) -> str | None:
+    """``None`` if (``rec``, ``raw``) is the VOID rehearsal run of A-13 clarification 7, else the first
+    reason it is not.  ``raw`` are the verified record bytes: their sha256 is pinned in
+    ``REHEARSAL_VOID_RECORD_SHA256``; the field checks are cross-checks (launched, exit 1, empty
+    stdout, nothing published, sha == sha_after == R).  ``output_paths`` is NOT required empty: it
+    lists the two runner-created (empty) publication directories; ``output_manifest_sha256`` is null."""
+    if rid not in REHEARSAL_VOID_RUNS or rid not in REHEARSAL_VOID_RECORD_SHA256:
+        return f"{rid} is not in REHEARSAL_VOID_RUNS"
+    if B.sha256_bytes(raw) != REHEARSAL_VOID_RECORD_SHA256[rid]:
+        return "the record bytes differ from the pinned void-record sha256"
+    if rec.get("argv") != expected_argv_c3({"cmd": "rehearse"}):
+        return "argv is not the planned rehearse command"
+    checks = (("launched", True), ("exit_code", 1), ("succeeded", False), ("timed_out", False),
+              ("stdout_total_chars", 0), ("stdout_truncated", False), ("stderr_truncated", False),
+              ("output_manifest_sha256", None), ("output_publication_error", None),
+              ("sha", VOID_REHEARSAL_SHA), ("sha_after", VOID_REHEARSAL_SHA),
+              ("committed_state_unchanged", True))  # fmt: skip
+    for key, want in checks:
+        got = rec.get(key, "<absent>")
+        if got != want or type(got) is not type(want):
+            return f"{key} is {got!r}, not {want!r}"
+    if rec.get("stdout") not in ("", None):
+        return "stdout is not empty (a CONS-5 line may have been printed)"
+    return None
+
+
+def void_rehearsal_runs_present(host_records: Path) -> list[str]:
+    """Sorted ids of ``REHEARSAL_VOID_RUNS`` whose record file is in ``host_records``; a present
+    record that fails ``void_rehearsal_problem`` raises a refusal."""
+    out: list[str] = []
+    for rid in REHEARSAL_VOID_RUNS:
+        path = host_records / f"{rid}.json"
+        if not path.is_file():
+            continue
+        raw = path.read_bytes()
+        why = void_rehearsal_problem(rid, json.loads(raw.decode("utf-8")), raw)
+        if why is not None:
+            raise refuse(f"void rehearsal run {rid} is not acceptable: {why}")
+        out.append(rid)
+    return sorted(out)
+
+
 def _rehearsal_recompute_problem(doc: Mapping[str, Any], stage: Path | None,
                                  host_records: Path | None) -> str | None:  # fmt: skip
     """Recompute the rehearsal record from the STAGED signed artifacts (``REH_STAGE_REL``, the
@@ -2060,6 +2114,7 @@ def compute_rehearsal_record(generated: Path, host_records: Path, *,
            "hold_disposition_sha256": first.get("hold_disposition_sha256"),
            "hold_amendment_heading": first.get("hold_amendment_heading"), "units": units_rec,
            "cons5_table": rows, "projection": proj, "consumed_seeds": consumed,
+           "void_rehearsal_runs": void_rehearsal_runs_present(host_records),
            "not_a_clinical_claim": True, "footer": FOOTER}  # fmt: skip
     _walk_no_source(rec)
     return rec
@@ -3139,7 +3194,7 @@ def lv_accounting(binding: Mapping[str, Any], reh: Mapping[str, Any],
                      "total_runs": w_total}  # fmt: skip
     attempts: dict[str, list[str]] = {}
     extras: list[dict[str, Any]] = []
-    classified = {"rehearsal": 0, "unit": 0, "par-hist": 0, "witness": 0, "other": 0}
+    classified = {"rehearsal": 0, "rehearsal_void": 0, "unit": 0, "par-hist": 0, "witness": 0, "other": 0}
     pre_other: list[str] = []
     c3_ids: list[str] = []
     for rid in sorted(window):
@@ -3153,10 +3208,18 @@ def lv_accounting(binding: Mapping[str, Any], reh: Mapping[str, Any],
             classified["other"] += 1
             pre_other.append(rid)  # before the bound rehearsal: not a C3 job, outside the cap
             continue
+        if kind[0] == "rehearse" and rid != reh_id:
+            why = void_rehearsal_problem(rid, rec, raw)
+            _need(why is None,
+                  f"a rehearsal attempt other than the bound run exists ({rid}): the plan requires a "
+                  f"prospective amendment (seeds consumed); not a void run: {why}")  # fmt: skip
+            classified["rehearsal_void"] += 1  # A-13 clarification 7: counted in the cap, not an attempt
+            extras.append({"run_id": rid, "argv_kind": "rehearsal_void", "unit": kind[1],
+                           "succeeded": rec.get("succeeded"), "exit_code": rec.get("exit_code"),
+                           "timed_out": rec.get("timed_out"),
+                           "duration_seconds": _lv_run(rid, "extra", rec.get("duration_seconds"))["duration_seconds"]})  # fmt: skip
+            continue
         classified[{"rehearse": "rehearsal"}.get(kind[0], kind[0])] += 1
-        _need(kind[0] != "rehearse" or rid == reh_id,
-              f"a rehearsal attempt other than the bound run exists ({rid}): the plan requires a "
-              "prospective amendment (seeds consumed)")  # fmt: skip
         c3_ids.append(rid)
         attempts.setdefault(kind[1], []).append(rid)  # EVERY C3 run counts, wherever it sits
         if rid not in runs:
@@ -3169,7 +3232,7 @@ def lv_accounting(binding: Mapping[str, Any], reh: Mapping[str, Any],
     bad = [rid for rid in c3_ids if not (recs[rid][0].get("succeeded") is True
            and recs[rid][0].get("exit_code") == 0 and recs[rid][0].get("timed_out") is False)]  # fmt: skip
     _need(not bad, "a failed unit attempt exists: campaign STOP per A-13 item (15) (" + ", ".join(bad) + ")")
-    _need(len(attempts) == 28 + N_PARHIST + 2 and [x["run_id"] for x in extras] == [wid],
+    _need(len(attempts) == 28 + N_PARHIST + 2 and [x["run_id"] for x in extras if x["argv_kind"] != "rehearsal_void"] == [wid],
           "the campaign window is not exactly the 28 unit, six PAR-HIST, one rehearsal and one "
           "terminal witness run")  # fmt: skip
     return _lv_block(list(runs.values()), extras, inv["source"], sorted(window),
@@ -4119,6 +4182,12 @@ def cmd_seal_verify(generated: Path | None = None, host_records: Path | None = N
 
 # --- CLI ---------------------------------------------------------------------------------------
 def main(argv: Sequence[str] | None = None) -> int:
+    # The controlled host venv has no installed ``ionmc`` (A-13 clarification 7): put ``src`` first on
+    # sys.path before any ionmc import (the imports are inside functions), as v3009_b1.main does.
+    src = str(ROOT / "src")
+    if src in sys.path:
+        sys.path.remove(src)
+    sys.path.insert(0, src)
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("cmd", choices=("seeds", "predicates", "rehearse", "run", "seal", "witness"))
     ap.add_argument("--out", type=Path, default=ROOT / C3_REL)

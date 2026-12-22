@@ -2566,7 +2566,8 @@ def test_lv_inventory_classifies_every_run_of_the_inventory(repo: Any) -> None:
 
     lv = run(lambda inv: None, None)  # the genuine fixture
     assert lv["inventory_total_runs"] == 36 and lv["pre_rehearsal_other_runs"] == 0
-    assert lv["classified"] == {"rehearsal": 1, "unit": 28, "par-hist": 6, "witness": 1, "other": 0}
+    assert lv["classified"] == {"rehearsal": 1, "rehearsal_void": 0, "unit": 28, "par-hist": 6,
+                                "witness": 1, "other": 0}  # fmt: skip
     seeds = "a rehearsal attempt other than the bound run exists"
     run(lambda inv: _add_run(inv, "RUN-aa-rehfail", reh_argv, succeeded=False, exit_code=1), seeds)
     run(lambda inv: _add_run(inv, "RUN-aa-rehok", reh_argv), seeds)
@@ -3214,3 +3215,128 @@ def test_prefix_records_inside_w_t_inventory_must_be_bound(repo: Any) -> None:
     (hr / f"{rid}.json").unlink()
     assert C.seal_witness(binding, reh, hr, t_sha)["run_id"] == WIT_T_ID  # bound units pass
     assert C.seal_problem(m, u_sha, generated=repo["gen"], host_records=hr) is None
+
+
+# --- A-13 clarification 7: the void first rehearsal run -----------------------------------------
+VOID_ID = C.REHEARSAL_VOID_RUNS[0]
+REAL_VOID_RECORD = ROOT / ".ionmc-cache" / "host-run-records" / f"{VOID_ID}.json"
+
+
+def _void_rec(**over: Any) -> dict[str, Any]:
+    rec = {"argv": C.expected_argv_c3({"cmd": "rehearse"}), "launched": True, "succeeded": False,
+           "exit_code": 1, "timed_out": False, "duration_seconds": 0.96, "stdout": "",
+           "stdout_total_chars": 0, "stdout_truncated": False, "stderr_truncated": False,
+           "output_manifest_sha256": None, "output_publication_error": None,
+           "output_paths": ["validation/generated/x", "benchmarks/generated/x"],
+           "sha": C.VOID_REHEARSAL_SHA, "sha_after": C.VOID_REHEARSAL_SHA,
+           "committed_state_unchanged": True}  # fmt: skip
+    rec.update(over)
+    return rec
+
+
+def _pin(monkeypatch: pytest.MonkeyPatch, rec: dict[str, Any]) -> bytes:
+    """Pin the sha256 of a synthetic void record (the real pin is for the real signed bytes)."""
+    raw = json.dumps(rec).encode()
+    monkeypatch.setitem(C.REHEARSAL_VOID_RECORD_SHA256, VOID_ID, _sha(raw))
+    return raw
+
+
+@pytest.mark.skipif(not REAL_VOID_RECORD.is_file(), reason="void host record not materialized")
+def test_void_rehearsal_real_record_is_accepted() -> None:
+    raw = REAL_VOID_RECORD.read_bytes()
+    rec = json.loads(raw)
+    assert C.void_rehearsal_problem(VOID_ID, rec, raw) is None
+    assert C.void_rehearsal_problem(VOID_ID, rec, raw + b" ") is not None  # byte-altered copy
+    assert C.void_rehearsal_problem("RUN-other", rec, raw) is not None
+    for key, val in (
+        ("stdout", "x"),
+        ("exit_code", 0),
+        ("launched", False),
+        ("succeeded", True),
+        ("timed_out", True),
+        ("stdout_total_chars", 3),
+        ("stdout_truncated", True),
+        ("stderr_truncated", True),
+        ("output_manifest_sha256", "a" * 64),
+        ("output_publication_error", "e"),
+        ("sha", "0" * 40),
+        ("sha_after", "0" * 40),
+        ("committed_state_unchanged", False),
+        ("argv", ["python", "x.py"]),
+    ):
+        assert C.void_rehearsal_problem(VOID_ID, {**rec, key: val}, raw) is not None, (
+            key
+        )  # sha ok, field altered
+
+
+def test_void_rehearsal_problem_refuses_every_deviation(monkeypatch: pytest.MonkeyPatch) -> None:
+    good = _void_rec()
+    raw = _pin(monkeypatch, good)
+    assert C.void_rehearsal_problem(VOID_ID, good, raw) is None  # output_paths non-empty is fine
+    assert C.void_rehearsal_problem("RUN-other", good, raw) is not None
+    assert C.void_rehearsal_problem(VOID_ID, good, raw + b" ") is not None
+    for over in ({"stdout": "x"}, {"exit_code": 0}, {"exit_code": True}, {"launched": False},
+                 {"argv": ["python", "x.py"]}, {"output_manifest_sha256": "a" * 64},
+                 {"sha": "0" * 40}, {"timed_out": True}, {"stdout_truncated": True}):  # fmt: skip
+        assert C.void_rehearsal_problem(VOID_ID, {**good, **over}, raw) is not None, over
+
+
+def test_main_puts_root_src_first_on_sys_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    src = str(ROOT / "src")
+    monkeypatch.setattr(sys, "path", ["a", src, "b"])
+    with pytest.raises(SystemExit) as exc:
+        C.main(["seeds", "--bind"])  # refuses at argument validation, after the path fix
+    assert exc.value.code == 2 and sys.path[0] == src and sys.path.count(src) == 1
+
+
+def test_seal_classifies_the_void_run_and_refuses_a_second_attempt(
+    repo: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    binding, reh, hrec, hr = _lv_fixture(repo)
+    reh_argv = C.expected_argv_c3({"cmd": "rehearse"})
+
+    def run(mutate: Any, match: str | None) -> Any:
+        inv = _window(binding, reh, hr)
+        mutate(inv)
+        _with_inv(repo, inv)
+        if match is None:
+            return C.lv_accounting(binding, reh, hrec, hr)
+        with pytest.raises(C._Problem, match=match):
+            C.lv_accounting(binding, reh, hrec, hr)
+        return None
+
+    base = run(lambda inv: None, None)
+
+    def add_void(inv: dict[str, Any], **over: Any) -> None:
+        rec = {k: v for k, v in _void_rec(duration_seconds=7.0, **over).items() if k != "argv"}
+        _add_run(inv, VOID_ID, reh_argv, **rec)
+        monkeypatch.setitem(C.REHEARSAL_VOID_RECORD_SHA256, VOID_ID, inv["inventory"][VOID_ID])
+
+    lv = run(add_void, None)
+    assert lv["classified"]["rehearsal_void"] == 1 and lv["classified"]["rehearsal"] == 1
+    assert lv["inventory_total_runs"] == base["inventory_total_runs"] + 1
+    assert lv["total_seconds"] == pytest.approx(base["total_seconds"] + 7.0)
+    assert VOID_ID in [x["run_id"] for x in lv["extra_runs"]]
+    assert VOID_ID not in [r["run_id"] for r in lv["runs"]]
+    seeds = "a rehearsal attempt other than the bound run exists"
+    run(lambda inv: (add_void(inv), _add_run(inv, "RUN-zz-reh2", reh_argv)), seeds)
+    run(lambda inv: add_void(inv, stdout="CONS-5 ..."), seeds)
+    run(lambda inv: _add_run(inv, "RUN-aa-rehfail", reh_argv, succeeded=False, exit_code=1), seeds)
+
+
+def test_void_run_is_listed_in_the_rehearsal_record_and_recomputes(bindw: Any) -> None:
+    raw = _pin(bindw["mp"], _void_rec())
+    (bindw["hr"] / f"{VOID_ID}.json").write_bytes(raw)
+    assert C.cmd_rehearse_bind(bindw["gen"], bindw["hr"]) == 0
+    rec = json.loads(bindw["out"].read_text())
+    assert rec["void_rehearsal_runs"] == [VOID_ID] and rec["run_id"] == "RUN-1"
+    again = json.loads(C._dump_rehearsal(C.compute_rehearsal_record(bindw["gen"], bindw["hr"])))
+    assert C._first_diff(again, rec) is None
+    (
+        bindw["hr"] / f"{VOID_ID}.json"
+    ).unlink()  # computed, not post-hoc: the record differs without it
+    gone = json.loads(C._dump_rehearsal(C.compute_rehearsal_record(bindw["gen"], bindw["hr"])))
+    assert gone["void_rehearsal_runs"] == [] and C._first_diff(gone, rec) is not None
+    (bindw["hr"] / f"{VOID_ID}.json").write_bytes(raw + b" ")  # bytes differ from the pin
+    with pytest.raises(SystemExit):
+        C.compute_rehearsal_record(bindw["gen"], bindw["hr"])
