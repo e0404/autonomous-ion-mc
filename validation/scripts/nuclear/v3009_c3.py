@@ -4260,6 +4260,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--parhist-log", type=Path)
     ap.add_argument("--val-json", type=Path)
     a = ap.parse_args(argv)
+    if a.gates:  # sandbox pre-flight: validated before ANY dispatch; bare `rehearse`, every other option default
+        defaults = vars(ap.parse_args(["rehearse"]))
+        if a.cmd != "rehearse" or {**vars(a), "gates": False} != {**defaults, "gates": False}:
+            raise refuse("--gates belongs to a bare `rehearse` only (no other option)")
+        return cmd_rehearse_gates()  # host env applied at import; no transport; writes nothing
     if a.cmd == "rehearse" and a.bind:  # sandbox: bind the published rehearsal (not a host job)
         if a.out.resolve() != canonical_c3_dir() or a.unit or a.par_hist or a.case or a.arm:
             raise refuse("rehearse --bind takes only --generated and --host-records")
@@ -4276,10 +4281,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         if a.verify:
             return cmd_seal_verify(a.generated, a.host_records)
         return cmd_seal(a.generated, a.host_records, a.ci_json, a.parhist_log, a.val_json)
-    if a.gates and (a.cmd != "rehearse" or a.bind or a.unit or a.par_hist or a.case or a.arm):
-        raise refuse("--gates belongs to a bare `rehearse` only")
-    if a.cmd == "rehearse" and a.gates:  # sandbox pre-flight (host env applied at import), no transport
-        return cmd_rehearse_gates()
     if a.bind or a.verify or a.ci_json or a.parhist_log or a.val_json or a.generated or a.host_records:
         raise refuse("--bind, --verify, --generated and --host-records belong to `rehearse --bind` "
                      "and `seal` only (the host argv is canonical)")  # fmt: skip

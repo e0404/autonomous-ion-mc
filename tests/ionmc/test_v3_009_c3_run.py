@@ -1100,13 +1100,38 @@ def test_rehearse_gates_preflight_passes_and_refuses_a_tree_mismatch(
     assert exc.value.code == 2 and not built
 
 
-def test_gates_option_is_a_bare_rehearse_only() -> None:
+def test_gates_option_is_a_bare_rehearse_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    called: list[str] = []
+
+    def trap(name: str) -> Any:
+        def f(*_a: Any, **_k: Any) -> int:
+            called.append(name)
+            raise AssertionError("must not be called")
+
+        return f
+
+    for h in ("cmd_rehearse_bind", "cmd_seal", "cmd_seal_bind", "cmd_seal_verify", "cmd_rehearse",
+              "cmd_run_unit", "cmd_run_parhist", "cmd_witness", "cmd_rehearse_gates"):  # fmt: skip
+        monkeypatch.setattr(C, h, trap(h))
     for argv in (
         ["run", "--unit", "c3-case22-B", "--gates"],
-        ["rehearse", "--gates", "--bind"],
-        ["rehearse", "--gates", "--unit", "c3-case22-B"],
         ["seeds", "--gates"],
+        ["seal", "--gates"],
+        ["witness", "--gates"],
+        ["rehearse", "--gates", "--bind"],
+        ["rehearse", "--gates", "--verify"],
+        ["rehearse", "--gates", "--unit", "c3-case22-B"],
+        ["rehearse", "--gates", "--par-hist"],
+        ["rehearse", "--gates", "--case", "he150"],
+        ["rehearse", "--gates", "--arm", "B"],
+        ["rehearse", "--gates", "--out", "x"],
+        ["rehearse", "--gates", "--generated", "x"],
+        ["rehearse", "--gates", "--host-records", "x"],
+        ["rehearse", "--gates", "--ci-json", "x"],
+        ["rehearse", "--gates", "--parhist-log", "x"],
+        ["rehearse", "--gates", "--val-json", "x"],
     ):
         with pytest.raises(SystemExit) as exc:
             C.main(argv)
         assert exc.value.code == 2, argv
+    assert called == []
