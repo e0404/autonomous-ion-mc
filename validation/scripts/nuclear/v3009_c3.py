@@ -3102,6 +3102,16 @@ def lv_inventory(host_records: Path, reh_run_id: str, t_sha: str | None = None,
     return {"source": src, "window": window, "inventory": inv, "records": recs, "id_order_note": note}
 
 
+def _rehearsal_prelaunch_ids(rec: Mapping[str, Any]) -> set[str]:
+    """Run ids archived when the bound rehearsal was launched: the membership of the signed
+    ``archive_inventory`` block of its host record (V3-INFRA-009).  Missing / malformed -> refusal."""
+    try:
+        return set(D._host_modules()[1].inventory_entries(dict(rec)))
+    except Exception as exc:  # noqa: BLE001  (ArchiveInventoryError)
+        raise _Problem("the bound rehearsal record has no usable pre-launch archive inventory "
+                       f"(pre-rehearsal membership cannot be decided): {exc}") from exc
+
+
 def lv_accounting(binding: Mapping[str, Any], reh: Mapping[str, Any],
                   host_rec: Mapping[str, Any], host_records: Path | None = None,
                   t_sha: str | None = None) -> dict[str, Any]:  # fmt: skip
@@ -3118,7 +3128,9 @@ def lv_accounting(binding: Mapping[str, Any], reh: Mapping[str, Any],
     unit / par-hist / other): any rehearsal attempt other than the bound one, or any C3 unit /
     PAR-HIST run anywhere in the inventory (also before the rehearsal run), counts; non-C3 runs
     before the bound rehearsal are outside the cap and only counted (``pre_rehearsal_other_runs``);
-    a non-C3 run after it (up to the witness) is refused.  Recorded: ``inventory_total_runs``, ``classified``, ``inventory_source_run_id``,
+    "before" is MEMBERSHIP in the pre-launch ``archive_inventory`` of the bound rehearsal's signed
+    record (``_rehearsal_prelaunch_ids``, fail closed), never run-id order (ids are non-authoritative);
+    any other non-C3 run (up to the witness) is refused.  Recorded: ``inventory_total_runs``, ``classified``, ``inventory_source_run_id``,
     ``window_run_ids`` (sorted) and ``extra_runs`` (window runs beyond the 35 bound ones: the witness).
 
     Terminal witness (membership, A-13 clarification 5, addendum 2): the inventory source is W_S, the
@@ -3161,6 +3173,8 @@ def lv_accounting(binding: Mapping[str, Any], reh: Mapping[str, Any],
                "inventory": {r: v for r, v in inv["inventory"].items() if r not in sw}}  # fmt: skip
     window, recs = inv["window"], inv["records"]
     reh_id = str(reh["run_id"])
+    _need(reh_id in recs, f"the bound rehearsal record {reh_id} is not materialized in the window")
+    pre_reh = _rehearsal_prelaunch_ids(recs[reh_id][0])  # membership, never run-id order
     missing = sorted((set(window) - set(recs)) | {r for r, d in inv["inventory"].items() if d is None})
     _need(not missing, "materialize_host_run_records: " + ", ".join(missing))
     _need(set(runs) <= set(inv["inventory"]), "a bound run is absent from the W_S archive inventory: "
@@ -3204,7 +3218,8 @@ def lv_accounting(binding: Mapping[str, Any], reh: Mapping[str, Any],
               f"host-run record {rid}: sha256 differs from the inventory digest")  # fmt: skip
         kind = None if rec.get("launched") is False else kinds.get(tuple(rec.get("argv") or ()))
         if kind is None:
-            _need(rid < reh_id, f"foreign host run in the campaign window: {rid} argv {rec.get('argv')!r}")
+            _need(rid in pre_reh, f"foreign host run in the campaign window: {rid} argv {rec.get('argv')!r}"
+                  " (not in the bound rehearsal's pre-launch archive inventory)")  # fmt: skip
             classified["other"] += 1
             pre_other.append(rid)  # before the bound rehearsal: not a C3 job, outside the cap
             continue

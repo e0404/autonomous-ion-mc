@@ -974,9 +974,12 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(
         C, "lv_inventory", stub_inventory
     )  # the real window is tested apart (F4 tests)
+    _STATE.pop("pre_reh", None)  # the rehearsal's pre-launch inventory membership (synthetic ids)
+    monkeypatch.setattr(C, "_rehearsal_prelaunch_ids", lambda rec: set(_STATE.get("pre_reh", ())))
     return rp
 
 
+REAL_PRELAUNCH_IDS = C._rehearsal_prelaunch_ids  # before the repo fixture swaps in the stub
 WIT_ID = "RUN-zzz-witness"
 WIT_DURATION = 3.0
 _STATE: dict[str, Any] = {}
@@ -2579,6 +2582,7 @@ def test_lv_inventory_classifies_every_run_of_the_inventory(repo: Any) -> None:
         "one-shot violated",
     )
     # a non-C3 run before the rehearsal is outside the cap (counted only); after it, foreign
+    _STATE["pre_reh"] = {"RUN-aa-other"}  # membership of the rehearsal's pre-launch inventory
     lv = run(
         lambda inv: _add_run(inv, "RUN-aa-other", ["python", "other.py"], duration_seconds=1e6),
         None,
@@ -2593,6 +2597,49 @@ def test_lv_inventory_classifies_every_run_of_the_inventory(repo: Any) -> None:
         inv["window"]["RUN-aa-missing"] = _sha(b"x")
 
     run(missing, "materialize_host_run_records: RUN-aa-missing")
+
+
+def test_pre_rehearsal_membership_is_the_signed_inventory_not_id_order(repo: Any) -> None:
+    binding, reh, hrec, hr = _lv_fixture(repo)
+    other = ["python", "other.py"]
+
+    def run(rid: str, member: bool) -> Any:
+        _STATE["pre_reh"] = {rid} if member else set()
+        inv = _window(binding, reh, hr)
+        _add_run(inv, rid, other, duration_seconds=1e6)
+        _with_inv(repo, inv)
+        return C.lv_accounting(binding, reh, hrec, hr)
+
+    assert "RUN-aa-inverted" < reh["run_id"] < "RUN-zz-late"  # the ids sort around the rehearsal
+    # (a) smaller id, NOT in the inventory (launched after the rehearsal): refused
+    with pytest.raises(C._Problem, match="foreign host run in the campaign window"):
+        run("RUN-aa-inverted", False)
+    # (b) larger id, in the inventory: pre-rehearsal, outside the cap, counted only
+    lv = run("RUN-zz-late", True)
+    assert lv["pre_rehearsal_other_runs"] == 1 and lv["classified"]["other"] == 1
+    assert [x["run_id"] for x in lv["extra_runs"]] == [WIT_ID]
+
+
+def test_prelaunch_inventory_missing_or_malformed_is_a_refusal() -> None:
+    rid = "RUN-20261201T000000Z-0123abcd"
+    good = {
+        "schema": "ionmc-host-archive-inventory-1",
+        "records": [[rid, None]],
+        "total_runs": 1,
+        "complete_runs": 0,
+        "incomplete_run_ids": [rid],
+    }
+    good["digest"] = C.D._host_modules()[1].archive_digest({rid: None})
+    assert REAL_PRELAUNCH_IDS({"archive_inventory": good}) == {rid}
+    for rec in (
+        {},
+        {"archive_inventory": "x"},
+        {"archive_inventory": {**good, "schema": "x"}},
+        {"archive_inventory": {**good, "records": [["bad-id", None]]}},
+        {"archive_inventory": {**good, "digest": "0" * 64}},
+    ):
+        with pytest.raises(C._Problem, match="pre-launch archive inventory"):
+            REAL_PRELAUNCH_IDS(rec)
 
 
 # --- W23: the terminal witness (archive finality) ---
