@@ -1499,6 +1499,7 @@ def test_seal_writes_the_manifest_once_and_seal_problem_accepts_it(
     capsys.readouterr()
     assert C.cmd_seal_verify(gen, hr) == 0 and capsys.readouterr().out.splitlines() == [
         "OK",
+        f"h1_caveat: {C.H1_CAVEAT}",
         f'refused_after_closure: ["{WIT_P_ID}"]',
     ]
     assert C.seal_verdict(m, u_sha, generated=gen, host_records=hr) == {

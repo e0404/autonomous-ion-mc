@@ -2381,6 +2381,11 @@ CLOSURE_REASON = (
 FINALITY_DISCLOSURE = (  # A-13 clarification 5, addendum 3 (e), byte-exact
     "After the seal witness W_T, the host runner refused every campaign-3 launch of task V3-009 (closure declared by W_T, probe W_P); runs launched while W_T executed are classified through W_P's signed inventory. Other argv spellings, other tasks, TOPAS reference runs and the seal-time CI, PAR-HIST-log and validation inputs are outside the host-run archive closure."
 )
+H1_CAVEAT = (  # A-15 (4) (c), byte-exact (a test pins it to the plan section)
+    "H1-12C FIRED and uncorrected (A-14, A-15; 12C only; 4He and 16O NOT_EVALUABLE): the ion model's alpha/proton split of 12C fragmentation deviates from held-out thin-target data (EXFOR O2170, 94.6 MeV/u; too alpha-rich on carbon, too proton-rich on oxygen), and campaign-3 verdicts apply to the uncorrected model. K-arm differences in BUILD-Z-C Z = 1, 2 components are not evidence on alpha/p and cannot support the A-13 (11) default switch (A-15 (5))."
+)
+# A-15 (5): BUILD-Z-C components at Z = 1, 2 never count toward A-13 (11) (a) or (b)
+A15_SWITCH_SUPPORT_EXCLUDED = (("BUILD-Z", "C", 1), ("BUILD-Z", "C", 2))
 ALLOWED_DIFF_RULE = (
     "git diff --no-renames --name-status S T contains only A lines for c3/seed-binding-c3.json, "
     "the 28 c3/summary-<unit>.json and the 6 c3/par-hist-<case>-<arm>.json (no plan, decision, "
@@ -3774,7 +3779,7 @@ def build_manifest(t_sha: str, s_sha: str, c3dir_rel: str = C3_REL, *, rebuilt: 
         "rehearsal_run_id": reh["run_id"], "rehearsal_host_record_sha256": reh["host_record_sha256"],
         "units": units, "par_hist": par, "summaries_rebuilt": True,
         "ci_forced_path": dict(ci), "parhist_forced_path": dict(parhist),
-        "forced_path_validation": dict(validation), "finality_disclosure": FINALITY_DISCLOSURE,
+        "forced_path_validation": dict(validation), "finality_disclosure": FINALITY_DISCLOSURE, "h1_caveat": H1_CAVEAT,
         "b1r_attempt2_records": b1r, "topas": topas, "labels": list(LABELS),
         "k1_status": K1_STATUS, "domain_disclosure": DOMAIN_DISCLOSURE,
         "seen_adjacent": {"label": SEEN_ADJACENT, "cases": {"O 350 MeV/u": ["TD-FULL-N", "DIST", "LAT-FRAG"],
@@ -3925,7 +3930,8 @@ def _seal_check(m: Mapping[str, Any], head: str, generated: Path | None,
     _need(m["labels"] == LABELS and m["k1_status"] == K1_STATUS
           and m["domain_disclosure"] == DOMAIN_DISCLOSURE and m["item10_reading"] == ITEM10_READING
           and m["allowed_diff_rule"] == ALLOWED_DIFF_RULE
-          and m.get("finality_disclosure") == FINALITY_DISCLOSURE, "labels / disclosures differ")  # fmt: skip
+          and m.get("finality_disclosure") == FINALITY_DISCLOSURE
+          and m.get("h1_caveat") == H1_CAVEAT, "labels / disclosures differ")  # fmt: skip
     # the bound exact-SHA forced-path evidence (clarification 3 (e), 4 (g)): copied files re-validated
     _need("ci_forced_path_run_id" not in m and m.get("summaries_rebuilt") is True,
           "the manifest is not the schema with rebuilt summaries and bound CI evidence")  # fmt: skip
@@ -4106,6 +4112,7 @@ def cmd_seal_verify(generated: Path | None = None, host_records: Path | None = N
     if why is not None:
         raise refuse(why)
     print("OK")
+    print(f"h1_caveat: {manifest['h1_caveat']}")
     _print_refused(str(manifest["bind_sha"]), head, host_records)
     return 0
 
