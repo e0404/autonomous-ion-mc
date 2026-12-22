@@ -3266,31 +3266,34 @@ def test_prefix_records_inside_w_t_inventory_must_be_bound(repo: Any) -> None:
 
 # --- A-13 clarification 7: the void first rehearsal run -----------------------------------------
 VOID_ID = C.REHEARSAL_VOID_RUNS[0]
-REAL_VOID_RECORD = ROOT / ".ionmc-cache" / "host-run-records" / f"{VOID_ID}.json"
+VOID_IDS = C.REHEARSAL_VOID_RUNS
 
 
-def _void_rec(**over: Any) -> dict[str, Any]:
+def _void_rec(_rid: str = VOID_ID, **over: Any) -> dict[str, Any]:
     rec = {"argv": C.expected_argv_c3({"cmd": "rehearse"}), "launched": True, "succeeded": False,
            "exit_code": 1, "timed_out": False, "duration_seconds": 0.96, "stdout": "",
            "stdout_total_chars": 0, "stdout_truncated": False, "stderr_truncated": False,
            "output_manifest_sha256": None, "output_publication_error": None,
            "output_paths": ["validation/generated/x", "benchmarks/generated/x"],
-           "sha": C.VOID_REHEARSAL_SHA, "sha_after": C.VOID_REHEARSAL_SHA,
+           "sha": C.REHEARSAL_VOID_SHA[_rid], "sha_after": C.REHEARSAL_VOID_SHA[_rid],
            "committed_state_unchanged": True}  # fmt: skip
     rec.update(over)
     return rec
 
 
-def _pin(monkeypatch: pytest.MonkeyPatch, rec: dict[str, Any]) -> bytes:
+def _pin(monkeypatch: pytest.MonkeyPatch, rec: dict[str, Any], rid: str = VOID_ID) -> bytes:
     """Pin the sha256 of a synthetic void record (the real pin is for the real signed bytes)."""
     raw = json.dumps(rec).encode()
-    monkeypatch.setitem(C.REHEARSAL_VOID_RECORD_SHA256, VOID_ID, _sha(raw))
+    monkeypatch.setitem(C.REHEARSAL_VOID_RECORD_SHA256, rid, _sha(raw))
     return raw
 
 
-@pytest.mark.skipif(not REAL_VOID_RECORD.is_file(), reason="void host record not materialized")
-def test_void_rehearsal_real_record_is_accepted() -> None:
-    raw = REAL_VOID_RECORD.read_bytes()
+@pytest.mark.parametrize("VOID_ID", VOID_IDS)
+def test_void_rehearsal_real_record_is_accepted(VOID_ID: str) -> None:
+    real = ROOT / ".ionmc-cache" / "host-run-records" / f"{VOID_ID}.json"
+    if not real.is_file():
+        pytest.skip("void host record not materialized")
+    raw = real.read_bytes()
     rec = json.loads(raw)
     assert C.void_rehearsal_problem(VOID_ID, rec, raw) is None
     assert C.void_rehearsal_problem(VOID_ID, rec, raw + b" ") is not None  # byte-altered copy
@@ -3316,9 +3319,19 @@ def test_void_rehearsal_real_record_is_accepted() -> None:
         )  # sha ok, field altered
 
 
-def test_void_rehearsal_problem_refuses_every_deviation(monkeypatch: pytest.MonkeyPatch) -> None:
-    good = _void_rec()
-    raw = _pin(monkeypatch, good)
+def test_void_rehearsal_pins_cover_both_runs() -> None:
+    assert len(VOID_IDS) == 2
+    assert set(C.REHEARSAL_VOID_SHA) == set(C.REHEARSAL_VOID_RECORD_SHA256) == set(VOID_IDS)
+
+
+@pytest.mark.parametrize("VOID_ID", VOID_IDS)
+def test_void_rehearsal_problem_refuses_every_deviation(
+    monkeypatch: pytest.MonkeyPatch, VOID_ID: str
+) -> None:
+    good = _void_rec(VOID_ID)
+    raw = _pin(monkeypatch, good, VOID_ID)
+    other = next(i for i in VOID_IDS if i != VOID_ID)
+    assert C.void_rehearsal_problem(VOID_ID, _void_rec(other), raw) is not None  # other run's sha
     assert C.void_rehearsal_problem(VOID_ID, good, raw) is None  # output_paths non-empty is fine
     assert C.void_rehearsal_problem("RUN-other", good, raw) is not None
     assert C.void_rehearsal_problem(VOID_ID, good, raw + b" ") is not None

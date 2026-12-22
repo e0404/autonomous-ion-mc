@@ -841,7 +841,7 @@ def test_shard_record_and_partial_files(tmp_path: Path, monkeypatch: pytest.Monk
     part = types.SimpleNamespace(meta={"backend_qualification": "q"})
     pickled = {"edep": np.zeros(3)}
     monkeypatch.setattr(C, "build_eff", lambda p: eff)
-    monkeypatch.setattr(D, "require_a7_frozen", lambda what: None)
+    monkeypatch.setattr(C, "require_c3_frozen", lambda what: None)
     monkeypatch.setattr(D, "_finish", lambda e, parts: res)
     monkeypatch.setattr(D, "_sig", lambda e: [])
     monkeypatch.setattr(D, "_accounting", lambda r: {"cons5": None})
@@ -1036,3 +1036,77 @@ def test_witness_at_t_is_allowed_once_and_refused_after_seal_witness(
     with pytest.raises(SystemExit):
         C.cmd_witness()
     assert "seal_witness" in capsys.readouterr().err
+
+
+# --- A-13 clarification 8: campaign-3 freeze and the `rehearse --gates` pre-flight ---------------
+def test_require_c3_frozen_passes_at_head_and_refuses_tree_or_cap_mismatch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(D, "git_src_tree", lambda: C.C3_SRC_TREE)
+    C.require_c3_frozen("c3 shard")  # the real cap check, the (stubbed) campaign-3 tree
+    with monkeypatch.context() as mp:
+        mp.setattr(D, "git_src_tree", lambda: "c" * 40)
+        with pytest.raises(SystemExit) as exc:
+            C.require_c3_frozen("c3 shard")
+        assert exc.value.code == 2
+    with monkeypatch.context() as mp:
+        mp.setattr(D, "frozen_cap", lambda: 5)
+        with pytest.raises(SystemExit) as exc:
+            C.require_c3_frozen("c3 shard")
+        assert exc.value.code == 2
+    with monkeypatch.context() as mp:
+        mp.setattr(D, "frozen_cap", lambda: None)
+        with pytest.raises(SystemExit):
+            C.require_c3_frozen("c3 shard")
+
+
+def test_require_c3_frozen_binds_the_driver_bytes(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(D, "git_src_tree", lambda: C.C3_SRC_TREE)
+    monkeypatch.setattr(C, "ROOT", ROOT)
+    C.require_c3_frozen("c3 shard")  # passes at HEAD (the real driver bytes)
+    monkeypatch.setattr(C, "C3_DRIVER_SHA256", "0" * 64)
+    with pytest.raises(SystemExit) as exc:
+        C.require_c3_frozen("c3 shard")
+    assert exc.value.code == 2
+
+
+def test_require_c3_frozen_at_the_real_tree() -> None:
+    if D.git_src_tree() != C.C3_SRC_TREE:
+        pytest.skip("src/ionmc is not the campaign-3 tree in this checkout")
+    C.require_c3_frozen("c3 shard")
+
+
+def test_rehearse_gates_preflight_passes_and_refuses_a_tree_mismatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = gate_root(tmp_path, monkeypatch)
+    (root / C.PLAN_REL).write_text((root / C.PLAN_REL).read_text() + ANS_SUFFIX)
+    monkeypatch.setattr(C, "a13_rule_text_sha256", lambda *_a: C.A13_HASH_EXPECTED)
+    monkeypatch.setattr(D, "git_src_tree", lambda: C.C3_SRC_TREE)
+    drv = root / "validation/scripts/nuclear/v3009_driver.py"
+    drv.parent.mkdir(parents=True)
+    drv.write_bytes((SCRIPTS / "v3009_driver.py").read_bytes())
+    built: list[Any] = []
+    monkeypatch.setattr(C, "build_eff", lambda p: built.append(p))
+    before = sorted(p.relative_to(root) for p in root.rglob("*"))
+    assert C.main(["rehearse", "--gates"]) == 0
+    assert "gates OK (56 unit plans)" in capsys.readouterr().out
+    assert len(built) == 56 and {b["shard"] for b in built} == {0, 1}
+    assert sorted(p.relative_to(root) for p in root.rglob("*")) == before  # writes nothing
+    monkeypatch.setattr(D, "git_src_tree", lambda: "c" * 40)
+    built.clear()
+    with pytest.raises(SystemExit) as exc:
+        C.main(["rehearse", "--gates"])
+    assert exc.value.code == 2 and not built
+
+
+def test_gates_option_is_a_bare_rehearse_only() -> None:
+    for argv in (
+        ["run", "--unit", "c3-case22-B", "--gates"],
+        ["rehearse", "--gates", "--bind"],
+        ["rehearse", "--gates", "--unit", "c3-case22-B"],
+        ["seeds", "--gates"],
+    ):
+        with pytest.raises(SystemExit) as exc:
+            C.main(argv)
+        assert exc.value.code == 2, argv

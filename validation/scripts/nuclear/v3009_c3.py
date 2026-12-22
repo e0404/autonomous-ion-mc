@@ -91,6 +91,8 @@ C3_WRITE_ONCE_NAMES = (REHEARSAL_NAME, REHEARSAL_HOST_RECORD_NAME, BINDING_NAME,
 FOOTER = "Not a clinical claim."
 # --- A-13 clarification 4 literals (frozen; a change needs a dated clarification) ---------------
 C3_SRC_TREE = "f272f9f96a68b1c45bab835561b75fe80cb76a0c"  # the B1-R src/ionmc tree
+C3_DRIVER_SHA256 = "37b8b8eda3b92ac82cc689b9c36efc90365afc43e061a17e29d4d9a1be1018c4"
+"""sha256 of ``v3009_driver.py`` (not edited in campaign 3, A-10); required by ``require_c3_frozen``."""
 C3_LEDGER_SHA256 = "0c470112fab29f41f9135949caa2a21831a09ae2c1083ab7cde598f329569d2c"
 A13_HASH_EXPECTED = "12640639e116a4117afdf3b31129ff8751b940895786e8fc12385bc32e2d672d"
 REH_HIST_PER_BATCH = 50
@@ -1389,12 +1391,27 @@ def out_dir_of(mode: str) -> Path:
     return ROOT / "validation" / "generated" / "v3009" / GENERATED_SUBDIR[mode]
 
 
+def require_c3_frozen(what: str) -> None:
+    """Campaign-3 freeze (A-13 clarification 8 (c)): the A-7 generation cap and the B1-R source tree
+    ``C3_SRC_TREE``.  The campaign-2 probe binding is not a campaign-3 gate."""
+    reference = importlib.import_module("ionmc.transport.reference")  # no static transport import (AST test)
+    cap = D.frozen_cap()
+    if cap is None or reference.ION_GENERATION_CAP != cap:
+        raise refuse(f"{what}: A-7 is not frozen (cap) or the generation cap is not the frozen {cap}")
+    tree = D.git_src_tree()
+    if tree != C3_SRC_TREE:
+        raise refuse(f"{what}: src/ionmc tree {tree} != frozen C3_SRC_TREE {C3_SRC_TREE}")
+    dsha = B.sha256_bytes((ROOT / "validation/scripts/nuclear/v3009_driver.py").read_bytes())
+    if dsha != C3_DRIVER_SHA256:
+        raise refuse(f"{what}: v3009_driver.py sha256 {dsha} != frozen C3_DRIVER_SHA256 {C3_DRIVER_SHA256}")
+
+
 def run_shard_c3(p: Mapping[str, Any], mode: str, ctx: Mapping[str, Any],
                  extra: Mapping[str, Any] | None = None) -> tuple[Path, dict[str, Any]]:  # fmt: skip
     """Transport histories ``[0, n)`` of one shard on warp-cpu float64 and write the partial (json +
     pkl) through the driver's ``write_partial``.  The transport module is imported here, after the
     hold marker and the gates (the AST of the file names no transport import)."""
-    D.require_a7_frozen("c3 shard")
+    require_c3_frozen("c3 shard")
     eff = build_eff(p)
     run_range = importlib.import_module("ionmc.transport.run").run_range
     t0 = time.perf_counter()
@@ -1463,6 +1480,23 @@ def require_rehearsal_unconsumed(ctx: Mapping[str, Any]) -> None:
         raise refuse("a rehearsal record or a published / local rehearsal artifact already exists")
 
 
+def cmd_rehearse_gates() -> int:
+    """Sandbox pre-flight (A-13 clarification 8 (c)): every host gate and all 56 rehearsal unit plans,
+    without transport; writes nothing."""
+    ctx = c3_host_gate("rehearsal")
+    ctx.update(require_hold_info())
+    require_rehearsal_unconsumed(ctx)
+    require_c3_frozen("c3 shard")
+    importlib.import_module("ionmc.transport.run")
+    n = 0
+    for u in c3_units():
+        for sh in (0, 1):
+            build_eff(unit_plan(u, sh, "rehearsal"))
+            n += 1
+    print(f"gates OK ({n} unit plans)", flush=True)
+    return 0
+
+
 def cmd_rehearse() -> int:
     ctx = c3_host_gate("rehearsal")
     ctx.update(require_hold_info())
@@ -1497,15 +1531,21 @@ file.  Hence ``run --unit`` and ``seal --bind`` both require full equality; any 
 after computation must be listed here with its justification."""
 
 
-REHEARSAL_VOID_RUNS: tuple[str, ...] = ("RUN-20261222T133002Z-60888a08",)
+REHEARSAL_VOID_RUNS: tuple[str, ...] = ("RUN-20261222T133002Z-60888a08", "RUN-20261222T181932Z-d00b2039")
 """Host runs declared VOID by A-13 clarification 7 (2026-12-22): the first rehearsal job failed at
 ``D.require_a7_frozen`` with ``ModuleNotFoundError: ionmc`` (no ``src`` on ``sys.path``) before any
-history was transported, so it observed nothing and consumes no seed.  Exactly one run; any later
-rehearsal attempt that prints a CONS-5 line or publishes an artifact consumes the seeds."""
+history was transported, so it observed nothing and consumes no seed.  The second (A-13
+clarification 8) failed at the campaign-2 ``D.require_a7_frozen`` tree check, also before transport.
+Exactly these two runs; any later rehearsal attempt that prints a CONS-5 line or publishes an
+artifact consumes the seeds."""
 
-VOID_REHEARSAL_SHA = "f7848e64e0625904fa42f54b090da2ca5c6db09b"
+REHEARSAL_VOID_SHA: dict[str, str] = {
+    "RUN-20261222T133002Z-60888a08": "f7848e64e0625904fa42f54b090da2ca5c6db09b",
+    "RUN-20261222T181932Z-d00b2039": "c5e2c17d6775e13160f8b911c65caa8a29d7b0ce"}
+"""Code sha of each void run (``sha`` == ``sha_after``)."""
 REHEARSAL_VOID_RECORD_SHA256: dict[str, str] = {
-    "RUN-20261222T133002Z-60888a08": "79f8151ffe4421ec389ba0120a6432b7fef5d47738457c0510802171ed7b6e71"}
+    "RUN-20261222T133002Z-60888a08": "79f8151ffe4421ec389ba0120a6432b7fef5d47738457c0510802171ed7b6e71",
+    "RUN-20261222T181932Z-d00b2039": "b39203a1dec74d1e4d8df6f1e3cbd2876d8c3dcb36cb726cb5a9c9140649e189"}
 """sha256 of the signed record bytes of each void run (A-13 clarification 7 (a))."""
 
 
@@ -1515,7 +1555,8 @@ def void_rehearsal_problem(rid: str, rec: Mapping[str, Any], raw: bytes) -> str 
     ``REHEARSAL_VOID_RECORD_SHA256``; the field checks are cross-checks (launched, exit 1, empty
     stdout, nothing published, sha == sha_after == R).  ``output_paths`` is NOT required empty: it
     lists the two runner-created (empty) publication directories; ``output_manifest_sha256`` is null."""
-    if rid not in REHEARSAL_VOID_RUNS or rid not in REHEARSAL_VOID_RECORD_SHA256:
+    if (rid not in REHEARSAL_VOID_RUNS or rid not in REHEARSAL_VOID_RECORD_SHA256
+            or rid not in REHEARSAL_VOID_SHA):  # fmt: skip
         return f"{rid} is not in REHEARSAL_VOID_RUNS"
     if B.sha256_bytes(raw) != REHEARSAL_VOID_RECORD_SHA256[rid]:
         return "the record bytes differ from the pinned void-record sha256"
@@ -1524,7 +1565,7 @@ def void_rehearsal_problem(rid: str, rec: Mapping[str, Any], raw: bytes) -> str 
     checks = (("launched", True), ("exit_code", 1), ("succeeded", False), ("timed_out", False),
               ("stdout_total_chars", 0), ("stdout_truncated", False), ("stderr_truncated", False),
               ("output_manifest_sha256", None), ("output_publication_error", None),
-              ("sha", VOID_REHEARSAL_SHA), ("sha_after", VOID_REHEARSAL_SHA),
+              ("sha", REHEARSAL_VOID_SHA[rid]), ("sha_after", REHEARSAL_VOID_SHA[rid]),
               ("committed_state_unchanged", True))  # fmt: skip
     for key, want in checks:
         got = rec.get(key, "<absent>")
@@ -4211,6 +4252,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--case")
     ap.add_argument("--arm")
     ap.add_argument("--bind", action="store_true")
+    ap.add_argument("--gates", action="store_true")
     ap.add_argument("--verify", action="store_true")
     ap.add_argument("--generated", type=Path)
     ap.add_argument("--host-records", type=Path)
@@ -4234,6 +4276,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         if a.verify:
             return cmd_seal_verify(a.generated, a.host_records)
         return cmd_seal(a.generated, a.host_records, a.ci_json, a.parhist_log, a.val_json)
+    if a.gates and (a.cmd != "rehearse" or a.bind or a.unit or a.par_hist or a.case or a.arm):
+        raise refuse("--gates belongs to a bare `rehearse` only")
+    if a.cmd == "rehearse" and a.gates:  # sandbox pre-flight (host env applied at import), no transport
+        return cmd_rehearse_gates()
     if a.bind or a.verify or a.ci_json or a.parhist_log or a.val_json or a.generated or a.host_records:
         raise refuse("--bind, --verify, --generated and --host-records belong to `rehearse --bind` "
                      "and `seal` only (the host argv is canonical)")  # fmt: skip
