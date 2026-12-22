@@ -105,13 +105,25 @@ def test_ledger_constant_matches_committed_bytes() -> None:
     assert C.C3_SRC_TREE == "f272f9f96a68b1c45bab835561b75fe80cb76a0c"
 
 
+def plan_without_hold(text: str) -> str:
+    """The real plan minus its committed A-13 item (13) hold-marker lines (those ``C._hold_lines``
+    matches); fixtures add their own synthetic marker."""
+    return "".join(
+        ln
+        for ln in text.splitlines(keepends=True)
+        if not (ln.startswith("- 2026-12-") and C.HOLD_LITERAL in ln and C.HOLD_IR in ln)
+    )
+
+
 def gate_root(tmp: Path, mp: pytest.MonkeyPatch) -> Path:
     """A temporary root with the real plan, the real ledger bytes and a predicates stub, and every
     gate input monkeypatched to its passing value."""
     root = tmp / "root"
     (root / C.C3_REL).mkdir(parents=True)
     (root / C.PLAN_REL).parent.mkdir(parents=True)
-    (root / C.PLAN_REL).write_bytes(PLAN.read_bytes())
+    (root / C.PLAN_REL).write_text(
+        plan_without_hold(PLAN.read_text(encoding="utf-8")), encoding="utf-8"
+    )
     (root / C.C3_REL / C.LEDGER_NAME).write_bytes(REAL_LEDGER.read_bytes())
     (root / C.C3_REL / C.PRED_NAME).write_text("{}")
     mp.setattr(C, "ROOT", root)

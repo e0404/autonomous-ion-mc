@@ -898,6 +898,16 @@ def _put(root: Path, rel: str, data: bytes | str) -> None:
     p.write_bytes(data if isinstance(data, bytes) else data.encode())
 
 
+def plan_without_hold(text: str) -> str:
+    """The real plan minus its committed A-13 item (13) hold-marker lines (those ``C._hold_lines``
+    matches); fixtures add their own synthetic marker."""
+    return "".join(
+        ln
+        for ln in text.splitlines(keepends=True)
+        if not (ln.startswith("- 2026-12-") and C.HOLD_LITERAL in ln and C.HOLD_IR in ln)
+    )
+
+
 @pytest.fixture
 def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     """A real temporary git repository R -> S (records), the plan with a cleared hold marker, the
@@ -905,7 +915,7 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     root = tmp_path / "repo"
     root.mkdir()
     git(root, "init", "-q")
-    plan = PLAN.read_text(encoding="utf-8")
+    plan = plan_without_hold(PLAN.read_text(encoding="utf-8"))
     assert C._hold_lines(plan) == []
     _put(root, C.PLAN_REL, plan.rstrip("\n") + "\n" + MARKER + "\n\n" + AMEND_SECTION)
     _put(root, C.HOLD_DISPOSITION_REL, DISP_BYTES)

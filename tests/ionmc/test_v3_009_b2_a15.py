@@ -8,6 +8,7 @@ import importlib.util
 import json
 import re
 import shutil
+import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -32,7 +33,20 @@ def _load(name: str) -> Any:
 M = _load("v3009_b2_a15")
 C3 = M.C3
 ROOT = M.ROOT
-REAL_PLAN = (ROOT / M.PLAN_REL).read_text(encoding="utf-8")
+RAW_PLAN = (ROOT / M.PLAN_REL).read_text(encoding="utf-8")
+
+
+def plan_without_hold(text: str) -> str:
+    """The real plan with its committed A-13 item (13) hold-marker lines removed (exactly the lines
+    ``C3._hold_lines`` matches); fixtures add their own synthetic marker."""
+    return "".join(
+        ln
+        for ln in text.splitlines(keepends=True)
+        if not (ln.startswith("- 2026-12-") and C3.HOLD_LITERAL in ln and C3.HOLD_IR in ln)
+    )
+
+
+REAL_PLAN = plan_without_hold(RAW_PLAN)
 REVIEW = "REVIEW-" + "ab" * 16
 STATUS_LINE = f"- 2026-12-22 (A-15 condition (ii): Codex {REVIEW}; B2 reviewer; H1-12C FIRED and uncorrected). Not a clinical claim."
 SECTION = C3.plan_section_bytes(REAL_PLAN, M.A15_HEADING)
@@ -92,6 +106,27 @@ def test_success_record_validates_and_hold_clears_after_marker(env: dict[str, An
     why, info = C3.hold_evaluate(marker_plan(blob, plan_text), now, blob=files.get)
     assert why is None and info["hold_outcome"] == "answered"
     assert info["hold_amendment_heading"] == M.A15_HEADING
+
+
+def test_real_plan_hold_marker_is_bound_to_the_committed_disposition() -> None:
+    lines = C3._hold_lines(RAW_PLAN)
+    assert len(lines) == 1 and C3._hold_lines(REAL_PLAN) == []
+    (ln,) = lines
+    assert "H1-12C" in ln and "uncorrected" in ln
+    disp = (ROOT / C3.HOLD_DISPOSITION_REL).read_bytes()
+    dsha = M.sha256_bytes(disp)
+    assert dsha in ln and M.RESPONSE_SHA256 in ln
+
+    def head_blob(rel: str) -> bytes | None:
+        r = subprocess.run(
+            ["git", "show", f"HEAD:{rel}"], cwd=ROOT, capture_output=True, check=False
+        )
+        return r.stdout if r.returncode == 0 else None
+
+    assert head_blob(C3.HOLD_DISPOSITION_REL) == disp
+    why, info = C3.hold_evaluate(RAW_PLAN, datetime.now(UTC) + timedelta(days=1), blob=head_blob)
+    assert why is None and info["hold_outcome"] == "answered"
+    assert info["hold_disposition_sha256"] == dsha
 
 
 def test_disposition_written_once(env: dict[str, Any]) -> None:
