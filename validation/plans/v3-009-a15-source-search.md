@@ -3,7 +3,9 @@
 Status: COMPLETE (2026-12-22). Revision 2026-12-22 (review T4/T5): Expected-D1-effect paragraphs marked
 information only and stripped of data comparisons; local paths removed (sources cited by URL and fetch date); rows
 C11-C14 added; sections (a)/(b) updated. Revision 2026-12-22 (Codex REVIEW-c8bf88eb): row C15
-(PourArsalan-Townsend 2013) and classification table C16 (other named models) added; sections (a)/(b) updated. Read-only research memo; no project file changed; no transport,
+(PourArsalan-Townsend 2013) and classification table C16 (other named models) added; sections (a)/(b) updated. Revision
+2026-12-22 (Codex REVIEW-a2a5ae41): C15 re-examined with the 2012 PourArsalan dissertation (constants, anchors,
+domain, NUCFRG3 integration) and NTRS 20200002751; verdict unchanged (R2), missing elements named; (a)/(b) updated. Read-only research memo; no project file changed; no transport,
 no model evaluation, no EXFOR O2170/O2218 value used. UNVERIFIED = not checked against a fetched primary source.
 Not a clinical claim.
 
@@ -381,42 +383,82 @@ the form alone; they select no candidate, set no magnitude and are not a compari
   EPAX is also outside its domain for a 12C projectile at 95 MeV/u. R3: clean.
 - Expected D1 effect (information only): none derivable (no Z = 1 prediction).
 
-### C15. PourArsalan-Townsend thermodynamic coalescence model (2013), the stated follow-on correction to NUCFRG3
-- Citation: M. PourArsalan, L.W. Townsend, "Emitted High Energy Light Particle Data Base Development Using a
-  Thermodynamic Coalescence Model", J. Phys.: Conf. Ser. 420 (2013) 012063 (NN2012 proceedings), DOI
-  10.1088/1742-6596/420/1/012063 (Crossref verified 2026-12-22). Full text fetched 2026-12-22 from
-  https://iopscience.iop.org/article/10.1088/1742-6596/420/1/012063/pdf (11 pp., sha256 0385f010…e879; free to read;
-  "Published under licence by IOP Publishing Ltd"; reuse licence UNVERIFIED, cited only). It is cited as the
-  coalescence correction to NUCFRG3 in Norbury et al., NTRS 20200002751, §3.1.
-- What it provides: a thermodynamic (Mekjian-type) coalescence model in which the momentum-space coalescence radius P0
-  is derived analytically from an emitting-source radius (eq. 4.2.5). The source radius is parametrised as
-  R = a·A_part^(1/3) + b (separate constants for 2H, 3H, 3He, 4He; eq. 4.1.1), with A_part the average participant mass.
-  Power-law scaling of light-ion yields with the proton yield to the A-th power (sect. 1). It states that light
-  particles are "mainly emitted from the participant region". It is a coalescence-RADIUS estimator only: "The
-  coalescence radius estimates in turn will be integrated into the coalescence model in the NUCFRG series …";
-  "Total light ion production cross sections can be estimated after the present model of the coalescence radius is
-  integrated into the NUCFRG code … in the near future". It gives no light-ion yields, no α/p and no kinematics.
-- Parameters: the constants a-h are NOT printed in the paper (symbols only; the values are in PourArsalan's 2012 UTK
-  dissertation, ref. [21], not fetched: UNVERIFIED). They are grouped into seven classes of collision-system average
-  mass (A_P + A_T)/2, and "the constants are chosen such that the coalescence radius estimates are comparable to
-  estimates from other analyses for the same system". The comparison anchors (Table 1) are Lemaire et al. (PLB 85B
-  (1979) 38) for 12C+12C at 800 MeV/u and Mekjian (PRC 17 (1978) 1051) for 20Ne+238U at 400 MeV/u; the stated
-  agreement is ±10 % (source radii) and ±17 % (coalescence radii). Its reference list also cites Gutbrod 1976,
-  Gosset 1977 and Nagamiya 1981.
-- Domain: source radii energy-independent by construction; the "beam energy per nucleon investigated ranged from 100
-  MeV/nucleon to 4 GeV/nucleon for C+C and Ne+U"; P0 "increase[s] by only 6 % for beam energies from 100 MeV per
-  nucleon to 4 GeV per nucleon". The claimed validity "from tens of MeV per nucleon" is not supported by any
-  comparison below 400 MeV/u in the paper.
-- Provenance vs the fired data: no Dudouet/GANIL, Divay or De Napoli datum. The paper (2013-03; NN2012, May 2012)
-  cites none of them, and its only anchors are Bevalac 400-800 MeV/u analyses. R3: clean.
-- Admissibility: INADMISSIBLE under R2. (i) It provides no yields: it is an input (P0) to a coalescence calculation it
-  does not itself specify for the NUCFRG model, and its constants are unprinted (magnitude not fixed by the cited text).
-  (ii) It applies to the averaged participant source, so mapping it onto the projectile-only TP-3533 (0,0) row needs
-  the same uncited participant mapping as C5. (iii) Its anchors are at 400-800 MeV/u, and 95 MeV/u lies inside only
-  the stated "investigated" range, not a compared one. Whether NUCFRG3 as distributed adopted these radii, and with
-  which constants, is UNVERIFIED.
-- Expected D1 effect (information only): as C1. A coalescence radius by itself has no D1 effect until it is combined
-  with a nucleon phase-space source and a channel mapping that this source does not supply.
+### C15. PourArsalan-Townsend thermodynamic coalescence model (2012 dissertation; 2013 paper), the stated follow-on correction to NUCFRG3
+- Citations and fetches (all 2026-12-22):
+  - C15-P: M. PourArsalan, L.W. Townsend, "Emitted High Energy Light Particle Data Base Development Using a
+    Thermodynamic Coalescence Model", J. Phys.: Conf. Ser. 420 (2013) 012063 (NN2012), DOI 10.1088/1742-6596/420/1/012063
+    (Crossref verified). Full text https://iopscience.iop.org/article/10.1088/1742-6596/420/1/012063/pdf, HTTP 200,
+    11 pp., sha256 0385f010…e879; free to read, "Published under licence by IOP Publishing Ltd"; reuse licence
+    UNVERIFIED, cited only.
+  - C15-D: M. PourArsalan, "Secondary Light Particle Data Base Development Using a Thermodynamic Coalescence Model",
+    PhD dissertation, University of Tennessee, 2012 (major professor L.W. Townsend). Landing page
+    https://trace.tennessee.edu/utk_graddiss/1420 (HTTP 200; redirects to
+    https://trace.tennessee.edu/entities/publication/89c5b273-39b7-4e2c-ba98-bf4bc5ac9552). Full text
+    https://trace.tennessee.edu/bitstreams/d1c07ba1-a5c6-42b7-aa3d-5303c411c3fc/download, HTTP 200, 87 PDF pages,
+    sha256 41c41974…cf13. Page numbers below are "PDF page / printed page".
+  - C15-N: Norbury et al., "Advances in Space Radiation Physics and Transport", NTRS 20200002751 (preprint PDF fetched,
+    see C1; journal identity UNVERIFIED), §3 and §3.1.
+- What it provides (verified in C15-D):
+  - Source radius: R = coef·A_part^(1/3) + const, with separate constants for 2H, 3H, 3He, 4He (eq. 5.1.7, PDF 37/p.29).
+    A_part is the geometric average participant number from projectile and target (eqs. 5.1.2-5.1.6, PDF 36-37/p.28-29;
+    r0 = 1.2 fm "from Nagamiya 1981").
+  - Group-1 constants (collision-system average mass (A_P + A_T)/2 ≤ 30, which contains 12C + H, C and O), from the
+    printed FORTRAN SourceRadius subroutine (Appendix I.2, PDF 67/p.59): coef1 = 0.25, coef3 = 0.25, coef5 = 0.26,
+    coef7 = 0.30 (multiplying A_part^(1/3)); additive constants 2.0, 1.6, 1.55, 1.0 for 2H, 3H, 3He, 4He; R in fm. The code
+    comment says "group 1 was validated with C-12 C-12 (Lamaire 1979)", and for group 2 it says "not validated because no
+    estimates are available".
+  - Coalescence radius P0 (MeV/c) from R through the thermodynamic relation (eqs. 5.2.1.1-5.2.1.2, PDF 39/p.31), with
+    binding energy, spin and n/p factors. The temperature is set in the code as Tave = 2·EpN/(3k), i.e. kT = (2/3) × the
+    LABORATORY beam energy per nucleon (Appendix I.3, PDF 72/p.64). This is an ideal-gas assumption printed only as code.
+    No source for using the lab energy is given in the fetched text.
+  - Output: a coalescence-radius table only (Appendix I.5-I.6). The model itself gives no yields, no α/p and no
+    kinematics or angular prescription. The power law (proton yield to the A-th power) is quoted as the standard
+    coalescence relation (sect. 4.4, PDF ~34-40).
+- Data the constants were tuned to (C15-D sect. 5.1 and 7, PDF 38/p.30 and PDF 43-52/p.35-44): "The constant are chosen
+  such that our coalescence radius estimates are comparable to other analyses estimates for the same system". The
+  comparison anchors are coalescence-radius ANALYSES, not cross-section data:
+  - Lemaire et al. 1979 (PLB 85B 38): 12C+12C at 800 MeV/u (group 1), 20Ne+NaF at 400 and 800 MeV/u, 20Ne+207Pb at
+    800 MeV/u (Tables 3, 4, 8, 9, 10).
+  - Mekjian (PRC 17 (1978) 1051): 20Ne+238U at 400 MeV/u (Table 5).
+  - Awes et al.: 16O+238U at 315 MeV/u (Table 11).
+  - Gutbrod 1976: 20Ne+238U at 400 MeV/u (Table 12).
+  - No Dudouet, Divay or De Napoli data (the 2012 dissertation predates them and cites none: grep of the extracted text).
+- Stated energy domain: "The source radii do not depend on beam energy. The beam energy per nucleon investigated ranged
+  from 100 Mev/nucleon to 4 GeV/nucleon for Ne+NaF and Ne+U" (PDF 43/p.35). The paper claims validity "from tens of MeV
+  per nucleon to tens of GeV per nucleon" (C15-P sect. 6). Every comparison is at 315-800 MeV/u; none is at ≤ 100 MeV/u.
+- NUCFRG integration (what is verifiable):
+  - C15-D sect. 7.3 (PDF 51/p.43): the coalescence radii for 12C+12C, 16O+12C and 12C+64Cu were "used with a simplified
+    version of recently released NUCFRG3 in order to estimate the total cross sections". Tables 13-14 (PDF 52-53/p.44-45)
+    compare these totals with Lindstrom et al. (LBL fragmentation of 12C and 16O; beam energy of the comparison not
+    stated in the table: UNVERIFIED). For 12C+12C the comparisons are 2H 188.9 vs 292 ± 26 mb, 3H 74.7 vs 118 ± 7,
+    3He 81.2 vs 135 ± 8 and 4He 99.3 vs 404 ± 36 mb. (These are relativistic-energy LBL data, not project data in any
+    role; quoted only to show the source's own validation state.)
+  - The dissertation concludes (sect. 8.3, PDF 55/p.47): "Total cross sections estimates do not quite compare with the
+    experimental results but needed improvements are unclear due to the lack of sufficient experimental measurements".
+  - C15-P states that the radii "will be integrated into the coalescence model in the NUCFRG series … in the near
+    future".
+  - C15-N §3 and §3.1 state only that NUCFRG3 had corrections for coalescence "(PourArsalan and Townsend, 2013)" and that
+    "Further correction to the light ion production channels was provided by integrating a coalescence model developed by
+    PourArsalan and Townsend (2013)". It does not say which quantities are set, at which energies it was compared, or
+    whether this is in the distributed NUCFRG3 (NIM A 2012, which predates C15-P) or a later NASA-internal version.
+  - Neither TP-2018 nor TP-2020 (C2) cites PourArsalan (grep: no hit). The integrated form, its version and its
+    validation energies are UNVERIFIED; no further open source was found within the fetch budget.
+- Admissibility, re-judged with the dissertation: INADMISSIBLE under R2. A complete admissible form for the TP-3533
+  central channel at 95 MeV/u does NOT exist. The missing elements are:
+  (1) Yields. The source fixes only a momentum-space coalescence radius P0. The α (and d, t, 3He) yields need, in
+      addition, the proton/nucleon momentum-space density of the central source. C15 does not supply it, and the
+      TP-3533 (0,0) row has none (it has beam-velocity Goldhaber kinematics, ion_events.py). The only integration on
+      record (a "simplified" NUCFRG3) underestimated the 12C+12C 4He total about fourfold, by the author's own
+      comparison.
+  (2) Kinematics. No momentum or angular prescription for the coalesced clusters or for the leftover nucleons.
+  (3) Domain. The group-1 constants are anchored to one analysis at 800 MeV/u (12C+12C, Lemaire 1979). The temperature
+      kT = (2/3)·E_lab/A is uncited and, at 95 MeV/u, extrapolated eightfold below the anchor energy.
+  (4) Mapping. A participant-source quantity (projectile plus target participants) would have to be attached to the
+      projectile-only (0,0) row; that step is uncited, as for C5.
+  R3: clean (no Dudouet, Divay or De Napoli data; anchors are 1976-1981 Bevalac analyses).
+- Expected D1 effect (information only): a P0 by itself has no D1 effect. Combined with a nucleon source it would move
+  model α/p up where the model emits many free nucleons (as C1). The magnitude cannot be stated without the missing
+  source density.
 
 ### C16. Other models named in this record or in its sources without a row of their own (classification)
 | model (where named) | citation (verification) | classification |
@@ -435,7 +477,8 @@ the form alone; they select no candidate, set no magnitude and are not a compari
 **None identified.** No candidate supplies, from a cited source or `calibration`-role data, both the cluster content
 and the kinematics of the TP-3533 central (ΔA ≥ A_P - 0.5) channel at 95 MeV/u, and none that could be made to fit
 does so without an uncited mapping step (R2). This includes the complete alternative models C11-C14 (QMSFRG, CEM03/LAQGSM,
-ABRABLA/ABLA07, Sihver/EPAX), the PourArsalan-Townsend thermodynamic coalescence radii (C15) and the further
+ABRABLA/ABLA07, Sihver/EPAX), the PourArsalan-Townsend thermodynamic coalescence radii (C15; re-examined with the 2012 dissertation: a
+radius only, with no nucleon source density, yields or kinematics) and the further
 named model components classified in C16. R3 is not the binding constraint: no candidate form was fitted to
 Dudouet/GANIL 95 MeV/u data or to reserved data (NUCFRG3 and the Norbury TPs by chronology and reference lists or text;
 RAADFRG by its stated fit set; the classical sources by date).
@@ -503,12 +546,15 @@ Held-out discriminator to freeze BEFORE any corrected value (for that later amen
 - C14 Sihver 1993 / EPAX (Sümmerer-Blank 2000): inadmissible under R2. They give σ_R and heavy-fragment partials
   (Z_F ≥ 2), with no proton yield, no α/p and no content for the full-disintegration channel. EPAX is outside its
   domain for 12C at 95 MeV/u.
-- C15 PourArsalan-Townsend thermodynamic coalescence (J. Phys. Conf. Ser. 420 (2013) 012063, DOI
-  10.1088/1742-6596/420/1/012063): inadmissible under R2. It supplies only a coalescence-radius estimator for later
-  integration into NUCFRG, with no yields, α/p or kinematics. Its source-radius constants are not printed in the cited
-  text, and they were chosen to match Bevalac analyses (12C+12C at 800 MeV/u, 20Ne+238U at 400 MeV/u). Applying it to
-  the projectile-only (0,0) row needs an uncited participant mapping. R3 is satisfied (no Dudouet, Divay or De Napoli
-  data).
+- C15 PourArsalan-Townsend thermodynamic coalescence (PhD dissertation, University of Tennessee, 2012; J. Phys. Conf.
+  Ser. 420 (2013) 012063, DOI 10.1088/1742-6596/420/1/012063; both read in full 2026-12-22): inadmissible under R2.
+  The source supplies only a coalescence radius P0. The group-1 constants (0.25/0.25/0.26/0.30 fm plus 2.0/1.6/1.55/
+  1.0 fm, dissertation App. I.2) are anchored to a single coalescence-radius analysis of 12C+12C at 800 MeV/u (Lemaire
+  1979), and the temperature kT = (2/3)·E_lab/A is uncited. It gives no nucleon source density, no yields and no
+  kinematics for the TP-3533 central channel. Its only recorded NUCFRG3 integration (a "simplified version")
+  underestimated the 12C+12C 4He total by about a factor 4 in the author's own comparison. The later NASA integration
+  (NTRS 20200002751) is unspecified as to quantities, version and energies (UNVERIFIED). Attaching it to the
+  projectile-only (0,0) row requires an uncited participant mapping. R3 is satisfied.
 - C16 other named components (Weisskopf-Ewing EMD: wrong mechanism, non-overlapping impact parameters;
   Butler-Pearson / Schwarzschild-Zupančič and Mekjian: base forms of C1/C4/C15, inadmissible for the same domain
   reasons; Awes/Auble: system-specific fits, transfer uncited; Sriprisan knockout-ablation-coalescence: different

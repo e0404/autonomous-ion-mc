@@ -30,7 +30,7 @@ A15_HEADING = (
     "### Amendment A-15 — disposition of the A-14 FIRED row: H1-12C FIRED and uncorrected (2026-12-22)"
 )
 A15_SEARCH_RECORD_REL = "validation/plans/v3-009-a15-source-search.md"
-A15_SEARCH_RECORD_SHA256 = "f6738de007f0c59ee80f377f78d40138e4c1c23fe5554ab8a16e8b20deb15b8f"
+A15_SEARCH_RECORD_SHA256 = "ccebfafd7f3253027ec2517fbfcb8c9114f856ec0c9a70893e05d5f35cf70295"
 A14_RECORD_SHA256 = {
     "d1-a14.json": "45d8d16d5cb8732cad585fb3a8d1b6de719a5cb70c69925602c6b0e52229641a",
     "d2-a14.json": "877b884485a9e392e364c6fc261c0e91c47bd019a0e0477cce6b459873b6f842",
