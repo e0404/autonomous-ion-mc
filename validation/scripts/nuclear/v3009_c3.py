@@ -23,7 +23,9 @@ The sandbox subcommands refuse a tree that is dirty outside ``C3_RECORD_NAMES`` 
 names of ``C3_WRITE_ONCE_NAMES`` (exit 2) and an existing output (written once, never overwritten).  The helpers of ``v3009_b2.py`` are imported READ-ONLY
 by path; ``v3009_driver.py``, ``v3009_b1.py``, ``v3009_b2.py`` and ``v3009_grade.py`` are not edited.
 
-Seal order (A-13 clarification 5, addendum 3): commit T -> witness W_T at T (declares the closure) ->
+Seal order (A-13 clarification 5, addendum 3, clarification 9): the postprocessing commit P (S -> P
+obeys ``POSTPROC_RULE``; S is the evidence commit named by the records) -> ``seal --bind`` at P (one
+unit at a time, bounded memory; ``--probe-unit`` first) -> commit T (single parent P) -> witness W_T at T (declares the closure) ->
 materialize -> closure probe W_P (the ``witness`` argv at T, refused by W_T's closure) -> materialize ->
 ``seal`` at T -> commit U.  ``seal`` binds W_T (closure, registry entry, runner at or after the
 V3-INFRA-010 merge) and W_P (its signed inventory is the seal-time snapshot); refusal records
@@ -34,6 +36,7 @@ Not a clinical claim.
 from __future__ import annotations
 
 import argparse
+import gc
 import hashlib
 import importlib.util
 import json
@@ -44,6 +47,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -116,6 +120,19 @@ PARHIST_CASES = ("he150", "c250", "o300")  # i = 1, 2, 3 (b1.PC)
 PARHIST_ARMS = ("B", "K")  # a = 0, 1
 EXIT_REFUSED = 2
 EXIT_STOP = 3
+# --- A-13 clarification 9: bounded-memory `seal --bind` / `seal` / `seal --verify` (procedural recovery) ----
+SEAL_PEAK_BUDGET = 20 * 2**30  # clarification 9 (e): VmHWM refusal threshold of the per-unit passes
+SEAL_RLIMIT_AS = 24 * 2**30  # soft RLIMIT_AS of the sandbox seal commands (MemoryError instead of an OOM kill)
+SEAL_MIN_AVAILABLE = SEAL_RLIMIT_AS  # refuse to start with less MemAvailable than the address-space limit
+PROBE_UNIT_DEFAULT = "c3-case24-B"  # informational: `--probe-unit` takes any unit
+POSTPROC_ALLOWED: tuple[tuple[str, str], ...] = (  # (path or regex, allowed statuses); D is never allowed
+    (SELF_REL, "M"), ("validation/scripts/nuclear/bounded_memory.py", "A"),
+    (r"tests/ionmc/test_v3_009_c3_[a-z0-9_]+\.py", "AM"), ("tests/ionmc/test_bounded_memory.py", "A"),
+    ("tests/ionmc/data/v3009_c3_at_87b9f250.py.txt", "A"), (PLAN_REL, "M"))  # fmt: skip
+POSTPROC_RULE = (  # clarification 9 (b), byte-exact (a test pins it to the plan paragraph)
+    'The diff `git diff --no-renames --name-status S P` may contain only these entries: M `validation/scripts/nuclear/v3009_c3.py`; A `validation/scripts/nuclear/bounded_memory.py`; A or M `tests/ionmc/test_v3_009_c3_*.py`; A `tests/ionmc/test_bounded_memory.py`; A `tests/ionmc/data/v3009_c3_at_87b9f250.py.txt` (the byte copy of the S script, sha256 20a44ec4…); M `validation/plans/v3-009-acceptance.md`. The plan change must be insertion-only (`git diff --numstat S P` shows 0 deleted lines for the plan).'
+)
+DRIVER_REL = "validation/scripts/nuclear/v3009_driver.py"
 
 
 def _load_by_path(name: str, path: Path) -> Any:
@@ -133,6 +150,7 @@ B = _load_by_path("v3009_b2", HERE / "v3009_b2.py")  # READ-ONLY helpers (OPEN-1
 D = B.D  # the driver, imported read-only by b2
 assert D.HOST_ENV == _BOOT_ENV, "the bootstrap environment differs from the driver's HOST_ENV"
 GRADE = _load_by_path("v3009_grade", HERE / "v3009_grade.py")  # tolerances and the ATT formula
+MEM = _load_by_path("bounded_memory", HERE / "bounded_memory.py")  # A-13 clarification 9: memory monitor, budget, RLIMIT_AS
 
 # --- frozen A-13 literals ---------------------------------------------------------------------
 SCHEMA_LEDGER = 1
@@ -1593,13 +1611,15 @@ def void_rehearsal_runs_present(host_records: Path) -> list[str]:
 
 
 def _rehearsal_recompute_problem(doc: Mapping[str, Any], stage: Path | None,
-                                 host_records: Path | None) -> str | None:  # fmt: skip
+                                 host_records: Path | None,
+                                 evidence_sha: str | None = None) -> str | None:  # fmt: skip
     """Recompute the rehearsal record from the STAGED signed artifacts (``REH_STAGE_REL``, the
     ``.ionmc-cache`` copy the controlled host job sees; ``validation/generated`` is empty there) and
     return the first differing key path, else ``None``."""
     stage = stage if stage is not None else ROOT / REH_STAGE_REL
     host_records = host_records if host_records is not None else ROOT / ".ionmc-cache" / "host-run-records"
-    want = json.loads(_dump_rehearsal(compute_rehearsal_record(stage, host_records, manifest_from_stage=True)))
+    want = json.loads(_dump_rehearsal(compute_rehearsal_record(stage, host_records, manifest_from_stage=True,
+                                                         evidence_sha=evidence_sha)))
     have = {k: v for k, v in doc.items() if k not in REHEARSAL_POST_FIELDS}
     return _first_diff(want, have)
 
@@ -1607,14 +1627,17 @@ def _rehearsal_recompute_problem(doc: Mapping[str, Any], stage: Path | None,
 def require_rehearsal_pass(ctx: Mapping[str, Any],
                            blob: Callable[[str], bytes | None] | None = None,
                            stage: Path | None = None,
-                           host_records: Path | None = None) -> tuple[dict[str, Any], str]:  # fmt: skip
+                           host_records: Path | None = None,
+                           evidence_sha: str | None = None) -> tuple[dict[str, Any], str]:  # fmt: skip
     """Read the rehearsal record and the signed host-record copy as HEAD blobs, validate them
     completely (``rehearsal_validate_c3``: signed record, manifest, structure, CONS-5, projection),
     RECOMPUTE the record from the staged signed artifacts (``compute_rehearsal_record(stage,
     host_records, manifest_from_stage=True)``; the stage ``ROOT/REH_STAGE_REL`` is what the host job
     sees, so the canonical argv needs no option) and require equality on every key except
     ``REHEARSAL_POST_FIELDS`` (a fabricated but self-consistent PASS differs), and check that the
-    code between the rehearsed commit and HEAD is unchanged."""
+    code between the rehearsed commit and HEAD is unchanged.  ``evidence_sha`` (clarification 9 (c),
+    ``seal --bind`` only) evaluates that clause at the evidence commit S and the S -> HEAD
+    postprocessing rule instead of R -> HEAD."""
     blob = blob or head_blob
     rel = f"{C3_REL}/{REHEARSAL_NAME}"
     raw = blob(rel)
@@ -1639,14 +1662,18 @@ def require_rehearsal_pass(ctx: Mapping[str, Any],
     why = rehearsal_validate_c3(doc, hraw, ledger, trust=D.pinned_trust())
     if why is not None:
         raise refuse(f"the rehearsal record is not valid: {why}")
-    diff = _rehearsal_recompute_problem(doc, stage, host_records)
+    diff = _rehearsal_recompute_problem(doc, stage, host_records, evidence_sha)
     if diff is not None:
         raise refuse(f"the committed rehearsal record differs from its recomputation from the signed "
                      f"artifacts (first differing key path: {diff})")  # fmt: skip
-    if not _git_ok("diff", "--quiet", r, "HEAD", "--", "src", "validation/scripts", "infrastructure",
-                   "tests"):  # fmt: skip
-        raise refuse(f"src / validation/scripts / infrastructure / tests differ between the "
-                     f"rehearsed commit {r[:12]} and HEAD (the evidence code must be the rehearsed code)")
+    if evidence_sha is None:
+        if not _git_ok("diff", "--quiet", r, "HEAD", "--", "src", "validation/scripts", "infrastructure",
+                       "tests"):  # fmt: skip
+            raise refuse(f"src / validation/scripts / infrastructure / tests differ between the "
+                         f"rehearsed commit {r[:12]} and HEAD (the evidence code must be the rehearsed code)")
+    elif not _repo_code_ok(r, evidence_sha):
+        raise refuse(f"R..S code or the S -> HEAD postprocessing diff is not allowed (clarification 9 (c); "
+                     f"R {r[:12]}, S {evidence_sha[:12]})")  # fmt: skip
     return doc, B.sha256_bytes(raw)
 
 
@@ -1933,10 +1960,21 @@ def format_cons5_table(rows: Sequence[Mapping[str, Any]]) -> str:
     return "\n".join(lines)
 
 
-def _repo_code_ok(r: str) -> bool:
-    """``R`` is HEAD or an ancestor of it with only records between (clarification 4 (c))."""
-    return _git_ok("merge-base", "--is-ancestor", r, "HEAD") and _git_ok(
-        "diff", "--quiet", r, "HEAD", "--", "src", "validation/scripts", "infrastructure", "tests")
+def _repo_code_ok(r: str, evidence_sha: str | None = None) -> bool:
+    """``R`` is HEAD or an ancestor of it with only records between (clarification 4 (c)).  With
+    ``evidence_sha`` = S (``seal --bind`` / ``seal`` / ``seal --verify`` only, clarification 9 (c)):
+    ``R`` is an ancestor of S, ``R..S`` has no code difference, and the ``S -> HEAD`` diff obeys the
+    postprocessing rule (``_postproc_diff_problem``).  The host gates never pass ``evidence_sha``."""
+    if evidence_sha is None:
+        return _git_ok("merge-base", "--is-ancestor", r, "HEAD") and _git_ok(
+            "diff", "--quiet", r, "HEAD", "--", "src", "validation/scripts", "infrastructure", "tests")
+    if not (_git_ok("merge-base", "--is-ancestor", r, evidence_sha) and _git_ok(
+            "diff", "--quiet", r, evidence_sha, "--", "src", "validation/scripts", "infrastructure", "tests")):
+        return False  # fmt: skip
+    try:
+        return _postproc_diff_problem(evidence_sha, _rev("HEAD")) is None
+    except _Problem:
+        return False
 
 
 def _manifest_digest(files: Mapping[str, str]) -> str:
@@ -2021,7 +2059,8 @@ def _stage_host_run(rid: str, stage: Path, host_records: Path, sha: str,
 
 
 def compute_rehearsal_record(generated: Path, host_records: Path, *,
-                             manifest_from_stage: bool = False) -> dict[str, Any]:  # fmt: skip
+                             manifest_from_stage: bool = False,
+                             evidence_sha: str | None = None) -> dict[str, Any]:  # fmt: skip
     """Bind the 112 rehearsal artifacts to ONE verified signed host run, combine per unit, evaluate
     CONS-5, project the LV time and return the rehearsal record (nothing is written).  Used by
     ``rehearse --bind`` and recomputed by ``seal --bind``; refuses (exit 2) on any inconsistency.
@@ -2066,7 +2105,7 @@ def compute_rehearsal_record(generated: Path, host_records: Path, *,
         rsha = {rid: fsha0}
     else:
         rsha = _as_refusal(D.bind_artifacts, items, True, generated, host_records, r_sha, argv, sub)
-    if not _repo_code_ok(r_sha):
+    if not _repo_code_ok(r_sha, evidence_sha):
         raise refuse(f"HEAD is not the rehearsed commit {r_sha[:12]} or a records-only descendant "
                      "(src / validation/scripts / infrastructure / tests differ)")  # fmt: skip
     if manifest_from_stage:
@@ -2482,14 +2521,8 @@ H1_CAVEAT = (  # A-15 (4) (c), byte-exact (a test pins it to the plan section)
 )
 # A-15 (5): BUILD-Z-C components at Z = 1, 2 never count toward A-13 (11) (a) or (b)
 A15_SWITCH_SUPPORT_EXCLUDED = (("BUILD-Z", "C", 1), ("BUILD-Z", "C", 2))
-ALLOWED_DIFF_RULE = (
-    "git diff --no-renames --name-status S T contains only A lines for c3/seed-binding-c3.json, "
-    "the 28 c3/summary-<unit>.json and the 6 c3/par-hist-<case>-<arm>.json (no plan, decision, "
-    "src, tests, scripts, infrastructure or contract path); git diff --name-status T U adds only "
-    "c3/seal-manifest.json and its five bound forced-path evidence files (c3/ci-at-S.json, "
-    "c3/val-at-S.json and c3/parhist-ci-at-S/{log.txt,meta.json,command.txt}); the manifest "
-    "carries the signed seal witness (``seal_witness``: the witness host run at T whose archive "
-    "inventory lists every run launched after the campaign witness at S)"
+ALLOWED_DIFF_RULE = (  # clarification 9 (c), byte-exact (a test pins it to the plan paragraph)
+    "The seal's diff rule of clarification 4 (h) becomes: S -> P as in (b); P -> T contains only A lines, exactly the binding, the 28 summaries and the six PAR-HIST copies (the rule formerly applied to S -> T); T -> U unchanged."
 )
 
 
@@ -2513,7 +2546,13 @@ def _obs() -> Any:
 
 
 def _sha_file(path: Path) -> str:
-    return str(B.sha256_bytes(path.read_bytes()))
+    """sha256 of a file streamed in 1 MiB blocks (the digest is that of ``path.read_bytes()``; no
+    transient copy of a multi-GB pickle, clarification 9 (e))."""
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
 
 
 def _sha(data: bytes) -> str:
@@ -2722,14 +2761,106 @@ def _bound_record(src: Mapping[str, Any], **keys: Any) -> dict[str, Any]:
             "code_sha": src["code_sha"], "record_sha256": src["record_sha256"]}  # fmt: skip
 
 
-def cmd_seal_bind(generated: Path | None = None, host_records: Path | None = None) -> int:
-    """Sandbox, HEAD = S: bind the 112 evidence artifacts and the six PAR-HIST records to 34
-    verified signed runs at S, combine per unit (CONS-5 fail-closed), and write ONCE the seed
+@dataclass(frozen=True)
+class UnitBound:
+    """What ``seal --bind`` keeps of one unit after its partials are released (compact items only,
+    clarification 9 (e)): the bound record sha256 values, seeds, run id, host-record sha256, the CONS-5
+    row, ``n``, ``hist_per_s`` and the serialised summary (or the deferred refusal text)."""
+
+    unit: str
+    run_id: str
+    host_sha: str
+    rec_sha: tuple[str, str]
+    seeds: tuple[int, int]
+    row: dict[str, Any]
+    n: int
+    hist_per_s: float
+    summary_text: str | None
+    deferred: str | None
+
+
+def _bind_unit(u: Mapping[str, Any], run_id: str, generated: Path, host_records: Path,
+               reh: Mapping[str, Any], s_sha: str, live: Mapping[str, Any], want_host_sha: str,
+               want_rec_sha: tuple[str, str]) -> UnitBound:  # fmt: skip
+    """One unit at bounded memory (clarification 9 (d), (e)): the same primitives as
+    ``rebuild_unit_summary`` (``D.verify_host_run``, ``D.load_partial``, ``c3_combine``,
+    ``cons5_table``, ``unit_summary``), but ONLY this unit's two partials are alive, and only compact
+    data is returned.  A summary refusal is deferred so that a STOP elsewhere still wins (as at S)."""
+    nm, sub = u["unit"], GENERATED_SUBDIR["evidence"]
+    files, host_sha = _as_refusal(D.verify_host_run, run_id, generated, host_records, s_sha,
+                                  expected_argv_c3({"cmd": "run", "unit": nm}))  # fmt: skip
+    if host_sha != want_host_sha:
+        raise refuse(f"{nm}: the host record of {run_id} changed between the checks")
+    want_dig = ((reh.get("units") or {}).get(nm) or {}).get("eff_digest")
+    parts: list[tuple[dict[str, Any], Any]] = []
+    shards: list[tuple[dict[str, Any], str]] = []
+    seeds: list[int] = []
+    for sh in (0, 1):
+        jp = generated / run_id / "v3009" / sub / f"{nm}-s{sh}.json"
+        if not jp.is_file():
+            raise refuse(f"{nm}: the published shard {sh} is missing")
+        jsha = _sha_file(jp)
+        if files.get(_gkey(sub, jp.name)) != jsha or jsha != want_rec_sha[sh]:
+            raise refuse(f"{nm}: shard {sh} json differs from the signed run's manifest or the bound digest")
+        rec, part = _as_refusal(D.load_partial, jp)
+        if not (isinstance(rec.get("pkl"), str)
+                and files.get(_gkey(sub, rec["pkl"])) == _sha_file(jp.parent / rec["pkl"])):  # fmt: skip
+            raise refuse(f"{nm}: shard {sh} pickle differs from the signed run's manifest")
+        bad = [k for k, want in live.items() if rec.get(k) != want]
+        if bad or rec.get("mode") != "evidence" or rec.get("dirty") is not False:
+            raise refuse(f"{jp.name}: provenance differs from the rehearsal / live values in "
+                         f"{bad or ['mode / dirty']}")  # fmt: skip
+        if rec.get("eff_digest") != want_dig:
+            raise refuse(f"{jp.name}: eff_digest differs from the rehearsal digest of the unit")
+        parts.append((rec, part))
+        shards.append((rec, jsha))
+        seeds.append(int(rec["plan"]["seed"]))
+        del rec, part
+    comb = c3_combine(parts, "evidence", run_ids={0: run_id, 1: run_id})
+    del parts
+    gc.collect()
+    row = cons5_table({nm: comb})[nm]
+    summary_text: str | None = None
+    deferred: str | None = None
+    try:
+        summary_text = _dump(unit_summary(u, comb, shards, run_id, host_sha, row))
+    except SystemExit as exc:
+        deferred = str(exc.code) if isinstance(exc.code, str) else f"refused (exit {exc.code})"
+    n, hps = int(comb["meta"]["n"]), float(comb["meta"]["hist_per_s"])
+    del comb, shards
+    return UnitBound(nm, run_id, host_sha, (want_rec_sha[0], want_rec_sha[1]), (seeds[0], seeds[1]),
+                     row, n, hps, summary_text, deferred)  # fmt: skip
+
+
+def _mem_preflight() -> None:
+    """Refuse (exit 2) when the budget cannot be enforced or too little memory is available."""
+    try:
+        MEM.read_status()
+        avail = MEM.mem_available()
+    except OSError as exc:
+        raise refuse(f"memory: /proc is unreadable ({exc}); the peak budget cannot be enforced "
+                     "(clarification 9 (e))") from exc  # fmt: skip
+    if avail < SEAL_MIN_AVAILABLE:
+        raise refuse(f"memory: MemAvailable {avail / MEM.GIB:.1f} GiB is below the required "
+                     f"{SEAL_MIN_AVAILABLE / MEM.GIB:.0f} GiB (clarification 9 (e)); close other heavy "
+                     "processes")  # fmt: skip
+
+
+def _mem_refusal(exc: BaseException) -> SystemExit:
+    return refuse(f"memory: {type(exc).__name__}: {exc} (clarification 9 (e)); nothing written")
+
+
+def cmd_seal_bind(generated: Path | None = None, host_records: Path | None = None,
+                  probe_unit: str | None = None) -> int:  # fmt: skip
+    """Sandbox, HEAD = P (clarification 9; P = S or a descendant obeying the S -> P rule): bind the
+    112 evidence artifacts and the six PAR-HIST records to 34 verified signed runs at the evidence
+    commit S, combine ONE UNIT AT A TIME (CONS-5 fail-closed, bounded memory), and write ONCE the seed
     binding, the six PAR-HIST copies and the 28 summaries.  A CONS-5 violation or a PAR-HIST FAIL
-    writes ONCE ``c3/seal-stop.json`` and exits ``EXIT_STOP`` (nothing else is written)."""
+    writes ONCE ``c3/seal-stop.json`` and exits ``EXIT_STOP`` (nothing else is written).
+    ``probe_unit``: process only that unit, write nothing, print memory and timing only."""
     require_clean_tree("sandbox")
     ident = code_identity()
-    s_sha = ident["code_sha"]
+    p_sha = ident["code_sha"]
     plan_path, c3dir, lraw = _constants_gate()
     for nm in (BINDING_NAME, SEAL_STOP_NAME, SEAL_MANIFEST_NAME):
         _refuse_existing(c3dir / nm)
@@ -2739,8 +2870,22 @@ def cmd_seal_bind(generated: Path | None = None, host_records: Path | None = Non
     if ident["src_ionmc_tree"] != C3_SRC_TREE:
         raise refuse(f"HEAD:src/ionmc {ident['src_ionmc_tree']} != frozen C3_SRC_TREE")
     hold = require_hold_info()
+    if probe_unit is not None and probe_unit not in {u["unit"] for u in c3_units()}:
+        raise refuse(f"--probe-unit {probe_unit!r} is not a campaign-3 unit")
+    _mem_preflight()
+    with MEM.address_space_limit(SEAL_RLIMIT_AS):
+        try:
+            return _seal_bind_body(ident, p_sha, c3dir, lraw, hold, generated, host_records, probe_unit)
+        except (MemoryError, MEM.BudgetExceeded) as exc:
+            raise _mem_refusal(exc) from exc
+        except _Problem as exc:
+            raise refuse(str(exc)) from exc
+
+
+def _seal_bind_body(ident: Mapping[str, str], p_sha: str, c3dir: Path, lraw: bytes,
+                    hold: Mapping[str, Any], generated: Path | None, host_records: Path | None,
+                    probe_unit: str | None) -> int:  # fmt: skip
     hold_sha = hold["hold_marker_sha256"]
-    reh, reh_sha = require_rehearsal_pass(ident, None, None, host_records)
     ph_path = c3dir / PARHIST_LEDGER_NAME
     if not ph_path.is_file():
         raise refuse(f"{PARHIST_LEDGER_NAME} is missing")
@@ -2753,20 +2898,11 @@ def cmd_seal_bind(generated: Path | None = None, host_records: Path | None = Non
     generated = generated if generated is not None else D.generated_dir()
     host_records = host_records if host_records is not None else D.host_records_dir()
     sub = GENERATED_SUBDIR["evidence"]
-    plan_sha = _sha(plan_path.read_bytes())
-    # the committed rehearsal record is RECOMPUTED from the signed rehearsal artifacts (all keys)
-    want_reh = json.loads(_dump_rehearsal(compute_rehearsal_record(generated, host_records)))
-    for k in sorted({*want_reh, *reh} - REHEARSAL_POST_FIELDS):
-        if want_reh.get(k) != reh.get(k):
-            raise refuse(f"the committed rehearsal record differs from its recomputation from the "
-                         f"signed artifacts (first differing key: {k})")  # fmt: skip
-    if tuple(reh.get(k) for k in HOLD_KEYS) != tuple(hold[k] for k in HOLD_KEYS):
-        raise refuse("the live hold outcome differs from the rehearsal record's")
 
     def find(name: str) -> tuple[Path, str]:
         return _as_refusal(D.discover, generated, False, name, sub)  # type: ignore[no-any-return]
 
-    # -- discover: 28 units x 4 artifacts, one run per unit; six PAR-HIST records, one run each
+    # -- phase 1 (JSON only: no pickle is opened or loaded) -------------------------------------
     unit_files: dict[str, tuple[dict[int, tuple[Path, Path]], str]] = {}
     ph_files: dict[tuple[str, str], tuple[Path, str]] = {}
     for u in c3_units():
@@ -2790,20 +2926,36 @@ def cmd_seal_bind(generated: Path | None = None, host_records: Path | None = Non
     if total != N_EVIDENCE_ARTIFACTS + N_PARHIST:
         raise refuse(f"the published evidence directories hold {total} artifacts, not the planned "
                      f"{N_EVIDENCE_ARTIFACTS + N_PARHIST}")  # fmt: skip
-    # -- one evidence sha S for all 34 runs, and HEAD is S
+    # -- one evidence sha S for all 34 runs; HEAD = P obeys the S -> P rule (clarification 9 (b), (c))
     first = {p: json.loads(p.read_text(encoding="utf-8")) for p in
              [jp for fs, _ in unit_files.values() for jp, _ in fs.values()]
              + [jp for jp, _ in ph_files.values()]}  # fmt: skip
     shas = {r.get("code_sha") for r in first.values()}
     if len(shas) != 1:
         raise refuse(f"the 34 runs carry {len(shas)} different code shas (one S is required)")
-    if next(iter(shas)) != s_sha:
-        raise refuse(f"HEAD {s_sha[:12]} is not the evidence sha {str(next(iter(shas)))[:12]} "
-                     "(`seal --bind` runs at HEAD = S)")  # fmt: skip
+    s_sha = next(iter(shas))
+    if not (isinstance(s_sha, str) and _HEX40.fullmatch(s_sha)):
+        raise refuse(f"the evidence sha {s_sha!r} is not a 40-hex commit")
+    why = _postproc_diff_problem(s_sha, p_sha)
+    if why is not None:
+        raise refuse(f"HEAD {p_sha[:12]} is not the evidence sha {s_sha[:12]} or an allowed "
+                     f"postprocessing descendant (`seal --bind` runs at HEAD = P): {why}")  # fmt: skip
+    reh, reh_sha = require_rehearsal_pass(ident, None, None, host_records, evidence_sha=s_sha)
+    # the committed rehearsal record is RECOMPUTED from the signed rehearsal artifacts (all keys)
+    want_reh = json.loads(_dump_rehearsal(compute_rehearsal_record(generated, host_records,
+                                                                   evidence_sha=s_sha)))  # fmt: skip
+    for k in sorted({*want_reh, *reh} - REHEARSAL_POST_FIELDS):
+        if want_reh.get(k) != reh.get(k):
+            raise refuse(f"the committed rehearsal record differs from its recomputation from the "
+                         f"signed artifacts (first differing key: {k})")  # fmt: skip
+    del want_reh
+    gc.collect()
+    if tuple(reh.get(k) for k in HOLD_KEYS) != tuple(hold[k] for k in HOLD_KEYS):
+        raise refuse("the live hold outcome differs from the rehearsal record's")
     host_sha: dict[str, str] = {}
     for u in c3_units():
         by_shard, rid = unit_files[u["unit"]]
-        items = [(p, rid) for jp, pp in by_shard.values() for p in (jp, pp)]
+        items = [(jp, rid) for jp, _pp in by_shard.values()]  # JSON items; pickles are checked per unit
         host_sha.update(_as_refusal(D.bind_artifacts, items, False, generated, host_records, s_sha,
                                     expected_argv_c3({"cmd": "run", "unit": u["unit"]}), sub))  # fmt: skip
     for (case, arm), (jp, rid) in ph_files.items():
@@ -2820,20 +2972,19 @@ def cmd_seal_bind(generated: Path | None = None, host_records: Path | None = Non
         rehearsal_stage_block(reh, host_records, sorted(host_sha))
     except _Problem as exc:
         raise refuse(str(exc)) from exc
-    # -- uniform provenance equal to the rehearsal record's (the plan: to the live plan at S)
+    # -- uniform provenance equal to the rehearsal record's (the plan: the plan blob at S, the plan of every record)
+    plan_sha_s = _sha(_show(s_sha, PLAN_REL))
     live = {"src_ionmc_tree": C3_SRC_TREE, "ledger_sha256": C3_LEDGER_SHA256,
-            "a13_rule_text_sha256": A13_HASH_EXPECTED, "plan_sha256": plan_sha,
+            "a13_rule_text_sha256": A13_HASH_EXPECTED, "plan_sha256": plan_sha_s,
             "predicates_sha256": reh["predicates_sha256"], "hold_marker_sha256": hold_sha,
             **{k: hold[k] for k in HOLD_KEYS}}  # fmt: skip
     if reh["hold_marker_line_sha256"] != hold_sha:
         raise refuse("the live hold-marker line differs from the rehearsal record's")
-    loaded: dict[tuple[str, int], tuple[dict[str, Any], Any]] = {}
     rec_sha: dict[tuple[str, int], str] = {}
     for u in c3_units():
         by_shard, _rid = unit_files[u["unit"]]
         for sh, (jp, _pp) in by_shard.items():
-            rec, part = _as_refusal(D.load_partial, jp)
-            loaded[(u["unit"], sh)] = (rec, part)
+            rec = first[jp]
             rec_sha[(u["unit"], sh)] = _sha_file(jp)
             bad = [k for k, want in live.items() if rec.get(k) != want]
             if bad or rec.get("mode") != "evidence" or rec.get("dirty") is not False:
@@ -2854,14 +3005,39 @@ def cmd_seal_bind(generated: Path | None = None, host_records: Path | None = Non
             raise refuse(f"{jp.name}: provenance / seed / verdict field differs from the ledger "
                          f"({bad})")  # fmt: skip
         ph_recs[key] = rec
-    # -- combine (CONS-5 recomputed, fail-closed) and the table
-    combined: dict[str, dict[str, Any]] = {}
-    for u in c3_units():
-        rid = unit_files[u["unit"]][1]
-        combined[u["unit"]] = c3_combine([loaded[(u["unit"], 0)], loaded[(u["unit"], 1)]],
-                                         "evidence", run_ids={0: rid, 1: rid})  # fmt: skip
-    table = cons5_table(combined)
-    rows = [{"unit": nm, "n": combined[nm]["meta"]["n"], "hist_per_s": float(combined[nm]["meta"]["hist_per_s"]),
+    seed_of = {(u["unit"], sh): int(first[unit_files[u["unit"]][0][sh][0]]["plan"]["seed"])
+               for u in c3_units() for sh in (0, 1)}  # fmt: skip
+    del first
+    gc.collect()
+    st1 = MEM.read_status()
+    print(f"[seal-bind phase 1] rss {st1['VmRSS'] / MEM.GIB:.2f} GiB peak {st1['VmHWM'] / MEM.GIB:.2f} GiB "
+          f"budget {SEAL_PEAK_BUDGET / MEM.GIB:.2f} GiB (JSON checks, rehearsal recomputation)",
+          file=sys.stderr, flush=True)  # fmt: skip
+    if st1["VmHWM"] > SEAL_PEAK_BUDGET:
+        raise MEM.BudgetExceeded(f"phase 1: VmHWM {st1['VmHWM'] / MEM.GIB:.2f} GiB exceeds the budget")
+
+    # -- phase 2: one unit at a time; only compact UnitBound items survive a unit --------------
+    todo = [u for u in c3_units() if probe_unit is None or u["unit"] == probe_unit]
+    mon = MEM.Monitor("seal-bind", len(todo), SEAL_PEAK_BUDGET)
+
+    def work(u: dict[str, Any]) -> UnitBound:
+        nm = u["unit"]
+        rid = unit_files[nm][1]
+        return _bind_unit(u, rid, generated, host_records, reh, s_sha, live, host_sha[rid],
+                          (rec_sha[(nm, 0)], rec_sha[(nm, 1)]))  # fmt: skip
+
+    bounds = MEM.sequential(todo, work, mon, name=lambda u: str(u["unit"]))
+    if probe_unit is not None:  # feasibility probe: nothing written, nothing of the unit's content printed
+        peak = max(mon.peak, st1["VmHWM"])
+        note = " (the unit's summary was refused; text withheld)" if bounds[0].deferred else ""
+        print(f"probe OK: unit {probe_unit} VmHWM {peak / MEM.GIB:.2f} GiB <= "
+              f"{SEAL_PEAK_BUDGET / MEM.GIB:.2f} GiB{note}")  # fmt: skip
+        return 0
+    bu = {b.unit: b for b in bounds}
+
+    # -- phase 3: assemble, stop rule, write (everything is built in memory before the first write) --
+    table = {nm: bu[nm].row for nm in (u["unit"] for u in c3_units())}  # == cons5_table(combined)
+    rows = [{"unit": nm, "n": bu[nm].n, "hist_per_s": bu[nm].hist_per_s,
              "nuclear_off": t["nuclear_off"], "within_bounds": t["within_bounds"],
              "violations": t["violations"], "counters": t["counters"]}
             for nm, t in table.items()]  # fmt: skip
@@ -2879,15 +3055,14 @@ def cmd_seal_bind(generated: Path | None = None, host_records: Path | None = Non
         _write_once(c3dir / SEAL_STOP_NAME, _dump(stop))
         print(f"STOP: {'; '.join(sorted(viol)) or 'PAR-HIST FAIL'} (seal-stop.json written)")
         return EXIT_STOP
-    # -- the records, all built in memory before the first write
     entries = []
     for u in c3_units():
-        rid = unit_files[u["unit"]][1]
+        b = bu[u["unit"]]
         for sh in (0, 1):
-            src = {"run_id": rid, "host_record_sha256": host_sha[rid], "code_sha": s_sha,
+            src = {"run_id": b.run_id, "host_record_sha256": host_sha[b.run_id], "code_sha": s_sha,
                    "record_sha256": rec_sha[(u["unit"], sh)]}  # fmt: skip
-            entries.append(_bound_record(src, seed=int(loaded[(u["unit"], sh)][0]["plan"]["seed"]),
-                                         unit=u["unit"], shard=sh, duration_seconds=duration[rid]))
+            entries.append(_bound_record(src, seed=seed_of[(u["unit"], sh)], unit=u["unit"], shard=sh,
+                                         duration_seconds=duration[b.run_id]))
     ph_entries, ph_copies = [], {}
     for (case, arm), (jp, rid) in ph_files.items():
         rsha = _sha_file(jp)
@@ -2901,29 +3076,26 @@ def cmd_seal_bind(generated: Path | None = None, host_records: Path | None = Non
     binding = {"schema": SCHEMA_BINDING, "code_sha": s_sha, "src_ionmc_tree": C3_SRC_TREE,
                "ledger_sha256": C3_LEDGER_SHA256, "parhist_ledger_sha256": _sha(ph_raw),
                "rehearsal_record_sha256": reh_sha, "rehearsal_code_sha": reh["code_sha"],
-               "a13_rule_text_sha256": A13_HASH_EXPECTED, "plan_sha256": plan_sha,
+               "a13_rule_text_sha256": A13_HASH_EXPECTED, "plan_sha256": plan_sha_s,
                "hold_marker_line_sha256": hold_sha, **{k: hold[k] for k in HOLD_KEYS},
                "entries": entries,
                "parhist_entries": ph_entries, "not_a_clinical_claim": True, "footer": FOOTER}  # fmt: skip
     why = binding_validate_c3(ledger, binding, ph_doc)
     if why is not None:
         raise refuse(f"the seed binding is not valid: {why}")
-    summaries = {}
-    for u in c3_units():
-        rid = unit_files[u["unit"]][1]
-        shards = [(loaded[(u["unit"], sh)][0], rec_sha[(u["unit"], sh)]) for sh in (0, 1)]
-        summaries[u["unit"]] = unit_summary(u, combined[u["unit"]], shards, rid, host_sha[rid],
-                                            table[u["unit"]])  # fmt: skip
+    for nm in table:  # a deferred summary refusal (never masks a STOP, which returned above)
+        if bu[nm].deferred is not None:
+            raise refuse(str(bu[nm].deferred))
     _walk_no_source(binding)
     for cp in ph_copies.values():
         _walk_no_source(cp)
     _write_once(c3dir / BINDING_NAME, _dump(binding))
     for (case, arm), cp in ph_copies.items():
         _write_once(c3dir / f"par-hist-{case}-{arm}.json", _dump(cp))
-    for nm, sm in summaries.items():
-        _write_once(c3dir / f"summary-{nm}.json", _dump(sm))
+    for nm in table:
+        _write_once(c3dir / f"summary-{nm}.json", str(bu[nm].summary_text))
     print(f"seal --bind: wrote {BINDING_NAME}, {len(ph_copies)} PAR-HIST records and "
-          f"{len(summaries)} summaries at S = {s_sha[:12]}")  # fmt: skip
+          f"{len(table)} summaries at S = {s_sha[:12]} (postprocessing P = {p_sha[:12]})")  # fmt: skip
     return 0
 
 
@@ -2972,13 +3144,57 @@ def _bind_paths() -> set[str]:
             | {f"{p}par-hist-{c}-{a}.json" for c in PARHIST_CASES for a in PARHIST_ARMS})  # fmt: skip
 
 
-def _diff_rule_problem(s_sha: str, t_sha: str) -> None:
-    """S -> T: only ``A`` lines, exactly the binding, the 28 summaries and the six PAR-HIST copies."""
-    diff = _diff_status(s_sha, t_sha)
+def _diff_rule_problem(p_sha: str, t_sha: str) -> None:
+    """P -> T (clarification 9 (c)): only ``A`` lines, exactly the binding, the 28 summaries and the six
+    PAR-HIST copies."""
+    diff = _diff_status(p_sha, t_sha)
     bad = [f"{st} {p}" for st, p in diff if st != "A" or p not in _bind_paths()]
-    _need(not bad, f"S -> T changes more than the allowed additions: {bad[:5]}")
+    _need(not bad, f"P -> T changes more than the allowed additions: {bad[:5]}")
     _need({p for _, p in diff} == _bind_paths(),
-          "S -> T does not add exactly the binding, 28 summaries and 6 PAR-HIST records")  # fmt: skip
+          "P -> T does not add exactly the binding, 28 summaries and 6 PAR-HIST records")  # fmt: skip
+
+
+def _postproc_allowed(st: str, path: str) -> bool:
+    return any((path == pat or ("[" in pat and re.fullmatch(pat, path) is not None)) and st in sts
+               for pat, sts in POSTPROC_ALLOWED)  # fmt: skip
+
+
+def _postproc_diff_problem(s_sha: str, p_sha: str) -> str | None:
+    """The S -> P rule of clarification 9 (b), (c): ``None`` or the first reason.  P descends from S
+    (or is S); only the ``POSTPROC_ALLOWED`` paths with their statuses (D never); the plan change is
+    insertion-only; ``src`` and ``infrastructure`` are unchanged; ``P:src/ionmc`` is ``C3_SRC_TREE`` and
+    the driver is the pinned file."""
+    try:
+        if not _is_ancestor(s_sha, p_sha):
+            return f"S {s_sha[:12]} is not an ancestor of (or equal to) P {p_sha[:12]}"
+        bad = [f"{st} {p}" for st, p in _diff_status(s_sha, p_sha) if not _postproc_allowed(st, p)]
+        if bad:
+            return f"S -> P changes more than the allowed postprocessing paths: {bad[:5]}"
+        ns = _git_raw("diff", "--numstat", s_sha, p_sha, "--", PLAN_REL)
+        if ns.returncode != 0:
+            return "git diff --numstat of the plan failed"
+        for line in ns.stdout.decode().splitlines():
+            if line.split("\t")[1] != "0":
+                return "S -> P deletes plan lines (the plan change must be insertion-only)"
+        if not _git_ok("diff", "--quiet", s_sha, p_sha, "--", "src", "infrastructure"):
+            return "src / infrastructure differ between S and P"
+        if _rev(f"{p_sha}:src/ionmc") != C3_SRC_TREE:
+            return "P:src/ionmc is not the frozen C3_SRC_TREE"
+        if _sha(_show(p_sha, DRIVER_REL)) != C3_DRIVER_SHA256:
+            return "the driver at P is not the pinned file (C3_DRIVER_SHA256)"
+    except _Problem as exc:
+        return str(exc)
+    return None
+
+
+def _post_of(t_sha: str) -> str:
+    """The postprocessing commit P = the single parent of the bind commit T."""
+    r = _git_raw("rev-list", "--parents", "-n", "1", t_sha)
+    _need(r.returncode == 0, f"git rev-list of {t_sha[:12]} failed")
+    parts = r.stdout.decode().split()
+    _need(len(parts) == 2 and parts[0] == t_sha,
+          f"the bind commit T {t_sha[:12]} must have exactly one parent P (found {max(len(parts) - 1, 0)})")  # fmt: skip
+    return parts[1]
 
 
 def _a13_of(plan_bytes: bytes) -> str:
@@ -3624,21 +3840,36 @@ def rebuild_parhist_copy(case: str, arm: str, run_id: str, generated: Path, host
 
 
 def rebuild_all(binding: Mapping[str, Any], reh: Mapping[str, Any], read: Callable[[str], bytes],
-                generated: Path, host_records: Path, s_sha: str) -> dict[str, Any]:  # fmt: skip
+                generated: Path, host_records: Path, s_sha: str,
+                monitor: Any = None) -> dict[str, Any]:  # fmt: skip
     """All 28 summaries and 6 PAR-HIST copies rebuilt from the signed partials and compared with
-    the committed files (``read(name)``); returns the per-file rebuilt sha256 digests."""
+    the committed files (``read(name)``); returns the per-file rebuilt sha256 digests.  ``monitor``
+    (a ``bounded_memory.Monitor``, optional; clarification 9 (e)): one progress line and budget check
+    per unit and per copy."""
     run_of = {e["unit"]: e["run_id"] for e in binding["entries"]}
     units: dict[str, str] = {}
+    i = 0
     for u in c3_units():
         nm = u["unit"]
         _need(nm in run_of, f"{nm}: the binding names no run")
+        i += 1
+        if monitor is not None:
+            monitor.start_unit()
         sm = rebuild_unit_summary(u, run_of[nm], generated, host_records, reh, s_sha)
         units[nm] = _compare_rebuilt(f"summary-{nm}", sm, read(f"summary-{nm}.json"))
+        del sm
+        if monitor is not None:
+            monitor.done(i, nm)
     par: dict[str, str] = {}
     for e in binding["parhist_entries"]:
         key = f"{e['case']}-{e['arm']}"
+        i += 1
+        if monitor is not None:
+            monitor.start_unit()
         cp = rebuild_parhist_copy(e["case"], e["arm"], e["run_id"], generated, host_records, s_sha)
         par[key] = _compare_rebuilt(f"par-hist-{key}", cp, read(f"par-hist-{key}.json"))
+        if monitor is not None:
+            monitor.done(i, f"par-hist-{key}")
     return {"units": units, "par_hist": par}
 
 
@@ -3832,7 +4063,8 @@ def build_manifest(t_sha: str, s_sha: str, c3dir_rel: str = C3_REL, *, rebuilt: 
     binding = json.loads(bind_raw)
     reh = json.loads(reh_raw)
     ledger = json.loads(ledger_raw)
-    plan_s, plan_t = _show(s_sha, PLAN_REL), _show(t_sha, PLAN_REL)
+    p_sha = _post_of(t_sha)  # clarification 9: T has exactly one parent, the postprocessing commit P
+    plan_s, plan_p, plan_t = _show(s_sha, PLAN_REL), _show(p_sha, PLAN_REL), _show(t_sha, PLAN_REL)
     text_t = plan_t.decode("utf-8")
     lines = _hold_lines(text_t)
     _need(len(lines) == 1, f"{len(lines)} hold-marker lines in the plan")
@@ -3879,8 +4111,10 @@ def build_manifest(t_sha: str, s_sha: str, c3dir_rel: str = C3_REL, *, rebuilt: 
     _need(len(npz["M_B"]) == 1 and len(npz["M_K"]) == 1, "the npz sha256 of a table is not unique")
     return {
         "schema": SCHEMA_SEAL, "evidence_sha": s_sha, "bind_sha": t_sha,
+        "postprocessing_sha": p_sha, "postprocessing_script_sha256": _sha(_show(p_sha, SELF_REL)),
+        "postprocessing_rule": POSTPROC_RULE,
         "rehearsal_sha": reh["code_sha"], "src_ionmc_tree": C3_SRC_TREE, "plan_rel": PLAN_REL,
-        "plan_sha256_at_S": _sha(plan_s), "plan_sha256_at_T": _sha(plan_t),
+        "plan_sha256_at_S": _sha(plan_s), "plan_sha256_at_P": _sha(plan_p), "plan_sha256_at_T": _sha(plan_t),
         "a13_rule_text_sha256": _a13_of(plan_t), "a13_rule_text_sha256_at_S": _a13_of(plan_s),
         "hold_marker_line": lines[0], "hold_marker_line_sha256": _sha(lines[0].encode("utf-8")),
         **{k: binding.get(k) for k in HOLD_KEYS},
@@ -3919,7 +4153,14 @@ def _seal_check(m: Mapping[str, Any], head: str, generated: Path | None,
         _need(isinstance(v, str) and bool(_HEX40.fullmatch(v)), f"{nm} is not a 40-hex commit")
     head_rev = _rev(head)
     mrel = f"{C3_REL}/{SEAL_MANIFEST_NAME}"
-    _need(_is_ancestor(s_sha, t_sha) and s_sha != t_sha, "S is not a proper ancestor of T")
+    p_sha = _post_of(t_sha)  # exactly one parent (clarification 9 (b)); a merge is refused
+    _need(isinstance(m.get("postprocessing_sha"), str) and _HEX40.fullmatch(m["postprocessing_sha"]) is not None
+          and m["postprocessing_sha"] == p_sha, "postprocessing_sha is not T's single parent")  # fmt: skip
+    _need(m.get("postprocessing_script_sha256") == _sha(_show(p_sha, SELF_REL)),
+          "postprocessing_script_sha256 differs from the script at P")  # fmt: skip
+    _need(m.get("postprocessing_rule") == POSTPROC_RULE, "the postprocessing rule text differs")
+    _need(_is_ancestor(s_sha, p_sha) and _is_ancestor(p_sha, t_sha) and p_sha != t_sha
+          and s_sha != t_sha, "S is not an ancestor of (or equal to) P, or P is not a proper ancestor of T")  # fmt: skip
     _need(_is_ancestor(r_sha, s_sha), "R is not an ancestor of S")
     if head_rev != t_sha:  # T -> U adds only the manifest
         _need(_is_ancestor(t_sha, head_rev), "T is not an ancestor of HEAD")
@@ -3928,19 +4169,24 @@ def _seal_check(m: Mapping[str, Any], head: str, generated: Path | None,
         _need(diff == want_u, "T -> U is not exactly the addition of the manifest and its forced-path "
                               f"evidence files: {diff[:6]}")  # fmt: skip
         _need(json.loads(_show(head_rev, mrel)) == dict(m), "the committed manifest differs")
-    _diff_rule_problem(s_sha, t_sha)
+    why_p = _postproc_diff_problem(s_sha, p_sha)
+    _need(why_p is None, f"S -> P: {why_p}")
+    _diff_rule_problem(p_sha, t_sha)
     _need(_rev(f"{s_sha}:src/ionmc") == C3_SRC_TREE == m["src_ionmc_tree"],
           "HEAD:src/ionmc at S is not the frozen C3_SRC_TREE")  # fmt: skip
     # plan, a13, hold marker
-    plan_s, plan_t, plan_h = (_show(r, PLAN_REL) for r in (s_sha, t_sha, head_rev))
-    psha = _sha(plan_s)
-    _need(psha == _sha(plan_t) == _sha(plan_h) == m["plan_sha256_at_S"] == m["plan_sha256_at_T"],
-          "the plan blob differs between S, T, HEAD or the manifest")  # fmt: skip
-    for what, pb in (("S", plan_s), ("HEAD", plan_h)):
+    plan_s, plan_p, plan_t, plan_h = (_show(r, PLAN_REL) for r in (s_sha, p_sha, t_sha, head_rev))
+    _need(_sha(plan_s) == m["plan_sha256_at_S"]
+          == json.loads(_show(head_rev, f"{C3_REL}/{BINDING_NAME}")).get("plan_sha256"),
+          "the plan blob at S differs from the manifest or the binding")  # fmt: skip
+    _need(_sha(plan_p) == _sha(plan_t) == _sha(plan_h) == m["plan_sha256_at_P"] == m["plan_sha256_at_T"],
+          "the plan blob differs between P, T, HEAD or the manifest")  # fmt: skip
+    for what, pb in (("S", plan_s), ("P", plan_p), ("HEAD", plan_h)):
         _need(_a13_of(pb) == A13_HASH_EXPECTED == m["a13_rule_text_sha256"]
               == m["a13_rule_text_sha256_at_S"], f"the a13 hash at {what} differs")  # fmt: skip
     text = plan_h.decode("utf-8")
     lines = _hold_lines(text)
+    _need(_hold_lines(plan_s.decode("utf-8")) == lines, "the hold-marker line at S differs from HEAD's")
     _need(len(lines) == 1 and lines[0] == m["hold_marker_line"]
           and _sha(lines[0].encode("utf-8")) == m["hold_marker_line_sha256"],
           "the hold-marker line differs from the manifest's")  # fmt: skip
@@ -4186,28 +4432,41 @@ def cmd_seal(generated: Path | None = None, host_records: Path | None = None,
     _refuse_existing(out)
     for rel in _forced_names():
         _refuse_existing(c3dir / rel)
+    _mem_preflight()
     try:
-        t_sha = _rev("HEAD")
-        _topas_problem(t_sha)
-        binding = json.loads(_show(t_sha, f"{C3_REL}/{BINDING_NAME}"))
-        s_sha = str(binding["code_sha"])
-        _need(bool(_HEX40.fullmatch(s_sha)) and _is_ancestor(s_sha, t_sha) and s_sha != t_sha,
-              "S (the binding's code sha) is not a proper ancestor of HEAD")  # fmt: skip
-        _diff_rule_problem(s_sha, t_sha)
-        files, ci, ph, val = forced_path_inputs(ci_json, parhist_log, s_sha, val_json)
-        gen = generated if generated is not None else D.generated_dir()
-        hrs = host_records if host_records is not None else D.host_records_dir()
-        reh = json.loads(_show(t_sha, f"{C3_REL}/{REHEARSAL_NAME}"))
-        rebuilt = rebuild_all(binding, reh, lambda n: _show(t_sha, f"{C3_REL}/{n}"), gen, hrs, s_sha)
-        manifest = build_manifest(t_sha, s_sha, rebuilt=rebuilt, ci=ci, parhist=ph, validation=val,
-                                 host_records=hrs, generated=gen)
-    except _Problem as exc:
-        raise refuse(str(exc)) from exc
-    except (KeyError, TypeError, ValueError) as exc:
-        raise refuse(f"malformed record: {type(exc).__name__}: {exc}") from exc
-    why = seal_problem(manifest, t_sha, generated=generated, host_records=host_records, pending=files)
-    if why is not None:
-        raise refuse(why)
+        with MEM.address_space_limit(SEAL_RLIMIT_AS):
+            try:
+                t_sha = _rev("HEAD")
+                _topas_problem(t_sha)
+                binding = json.loads(_show(t_sha, f"{C3_REL}/{BINDING_NAME}"))
+                s_sha = str(binding["code_sha"])
+                p_sha = _post_of(t_sha)
+                _need(bool(_HEX40.fullmatch(s_sha)) and _is_ancestor(s_sha, p_sha),
+                      "S (the binding's code sha) is not an ancestor of (or equal to) P")  # fmt: skip
+                _need(p_sha != t_sha and _is_ancestor(p_sha, t_sha), "P is not a proper ancestor of T")
+                why_p = _postproc_diff_problem(s_sha, p_sha)
+                _need(why_p is None, f"S -> P: {why_p}")
+                _diff_rule_problem(p_sha, t_sha)
+                files, ci, ph, val = forced_path_inputs(ci_json, parhist_log, s_sha, val_json)
+                gen = generated if generated is not None else D.generated_dir()
+                hrs = host_records if host_records is not None else D.host_records_dir()
+                reh = json.loads(_show(t_sha, f"{C3_REL}/{REHEARSAL_NAME}"))
+                mon = MEM.Monitor("seal-rebuild", len(c3_units()) + len(binding["parhist_entries"]),
+                                  SEAL_PEAK_BUDGET)  # fmt: skip
+                rebuilt = rebuild_all(binding, reh, lambda n: _show(t_sha, f"{C3_REL}/{n}"), gen, hrs,
+                                      s_sha, monitor=mon)  # fmt: skip
+                manifest = build_manifest(t_sha, s_sha, rebuilt=rebuilt, ci=ci, parhist=ph,
+                                          validation=val, host_records=hrs, generated=gen)  # fmt: skip
+            except _Problem as exc:
+                raise refuse(str(exc)) from exc
+            except (KeyError, TypeError, ValueError) as exc:
+                raise refuse(f"malformed record: {type(exc).__name__}: {exc}") from exc
+            why = seal_problem(manifest, t_sha, generated=generated, host_records=host_records,
+                               pending=files)  # fmt: skip
+            if why is not None:
+                raise refuse(why)
+    except (MemoryError, MEM.BudgetExceeded) as exc:
+        raise _mem_refusal(exc) from exc
     for rel, data in files.items():  # copied ONCE, before the manifest
         p = c3dir / rel
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -4222,12 +4481,17 @@ def cmd_seal(generated: Path | None = None, host_records: Path | None = None,
 
 def cmd_seal_verify(generated: Path | None = None, host_records: Path | None = None) -> int:
     """``seal --verify`` at HEAD = U: print OK, or the reason (exit 2)."""
+    _mem_preflight()
     try:
         head = _rev("HEAD")
         manifest = json.loads(_show(head, f"{C3_REL}/{SEAL_MANIFEST_NAME}"))
     except _Problem as exc:
         raise refuse(str(exc)) from exc
-    why = seal_problem(manifest, head, generated=generated, host_records=host_records)
+    try:
+        with MEM.address_space_limit(SEAL_RLIMIT_AS):
+            why = seal_problem(manifest, head, generated=generated, host_records=host_records)
+    except (MemoryError, MEM.BudgetExceeded) as exc:
+        raise _mem_refusal(exc) from exc
     if why is not None:
         raise refuse(why)
     print("OK")
@@ -4259,6 +4523,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--ci-json", type=Path)
     ap.add_argument("--parhist-log", type=Path)
     ap.add_argument("--val-json", type=Path)
+    ap.add_argument("--probe-unit")  # `seal --bind` only: process one unit, write nothing (clarification 9 (e))
     a = ap.parse_args(argv)
     if a.gates:  # sandbox pre-flight: validated before ANY dispatch; bare `rehearse`, every other option default
         defaults = vars(ap.parse_args(["rehearse"]))
@@ -4266,7 +4531,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise refuse("--gates belongs to a bare `rehearse` only (no other option)")
         return cmd_rehearse_gates()  # host env applied at import; no transport; writes nothing
     if a.cmd == "rehearse" and a.bind:  # sandbox: bind the published rehearsal (not a host job)
-        if a.out.resolve() != canonical_c3_dir() or a.unit or a.par_hist or a.case or a.arm:
+        if a.out.resolve() != canonical_c3_dir() or a.unit or a.par_hist or a.case or a.arm or a.probe_unit:
             raise refuse("rehearse --bind takes only --generated and --host-records")
         return cmd_rehearse_bind(a.generated, a.host_records)
     if a.cmd == "seal":  # sandbox: `seal --bind`, `seal`, `seal --verify` (HEAD = S, T, U)
@@ -4276,11 +4541,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                          "for the manifest, --ci-json, --parhist-log and --val-json")  # fmt: skip
         if (a.bind or a.verify) and (a.ci_json or a.parhist_log or a.val_json):
             raise refuse("--ci-json, --parhist-log and --val-json belong to the manifest-writing `seal` only")
+        if a.probe_unit is not None and not a.bind:
+            raise refuse("--probe-unit belongs to `seal --bind` only")
         if a.bind:
-            return cmd_seal_bind(a.generated, a.host_records)
+            return cmd_seal_bind(a.generated, a.host_records, a.probe_unit)
         if a.verify:
             return cmd_seal_verify(a.generated, a.host_records)
         return cmd_seal(a.generated, a.host_records, a.ci_json, a.parhist_log, a.val_json)
+    if a.probe_unit is not None:
+        raise refuse("--probe-unit belongs to `seal --bind` only")
     if a.bind or a.verify or a.ci_json or a.parhist_log or a.val_json or a.generated or a.host_records:
         raise refuse("--bind, --verify, --generated and --host-records belong to `rehearse --bind` "
                      "and `seal` only (the host argv is canonical)")  # fmt: skip

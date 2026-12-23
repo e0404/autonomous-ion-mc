@@ -1130,6 +1130,15 @@ def test_gates_option_is_a_bare_rehearse_only(monkeypatch: pytest.MonkeyPatch) -
         ["rehearse", "--gates", "--ci-json", "x"],
         ["rehearse", "--gates", "--parhist-log", "x"],
         ["rehearse", "--gates", "--val-json", "x"],
+        ["rehearse", "--gates", "--probe-unit", "c3-case24-B"],
+        ["seal", "--probe-unit", "c3-case24-B"],
+        ["seal", "--verify", "--probe-unit", "c3-case24-B"],
+        ["rehearse", "--bind", "--probe-unit", "c3-case24-B"],
+        ["rehearse", "--probe-unit", "c3-case24-B"],
+        ["run", "--unit", "c3-case22-B", "--probe-unit", "c3-case24-B"],
+        ["witness", "--probe-unit", "c3-case24-B"],
+        ["seeds", "--probe-unit", "c3-case24-B"],
+        ["predicates", "--probe-unit", "c3-case24-B"],
     ):
         with pytest.raises(SystemExit) as exc:
             C.main(argv)

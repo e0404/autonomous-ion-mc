@@ -898,6 +898,16 @@ def _put(root: Path, rel: str, data: bytes | str) -> None:
     p.write_bytes(data if isinstance(data, bytes) else data.encode())
 
 
+SELF_PLACEHOLDER = "# placeholder for validation/scripts/nuclear/v3009_c3.py\n"
+DRIVER_PLACEHOLDER = "# placeholder for the pinned validation/scripts/nuclear/v3009_driver.py\n"
+
+
+@pytest.fixture(autouse=True)
+def _enough_memory(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The MemAvailable floor of clarification 9 (e) is about the host, not the synthetic tests."""
+    monkeypatch.setattr(C.MEM, "mem_available", lambda text=None: 64 * C.MEM.GIB)
+
+
 def plan_without_hold(text: str) -> str:
     """The real plan minus its committed A-13 item (13) hold-marker lines (those ``C._hold_lines``
     matches); fixtures add their own synthetic marker."""
@@ -921,6 +931,10 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     _put(root, C.HOLD_DISPOSITION_REL, DISP_BYTES)
     _put(root, "src/ionmc/x.py", "x = 1\n")
     _put(root, "validation/scripts/y.py", "y = 1\n")
+    _put(
+        root, C.SELF_REL, SELF_PLACEHOLDER
+    )  # clarification 9: M SELF_REL is an allowed S -> P entry
+    _put(root, C.DRIVER_REL, DRIVER_PLACEHOLDER)  # the driver pin of the S -> P rule
     _put(root, "tests/z.py", "z = 1\n")
     _put(root, C.HOLD_REQUEST_REL, IR_REQ)
     _put(root, C.HOLD_RESPONSE_REL, IR_RESP)
@@ -932,6 +946,7 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     r_sha = commit(root, "R")
     tree = git(root, "rev-parse", f"{r_sha}:src/ionmc")
     monkeypatch.setattr(C, "C3_SRC_TREE", tree)
+    monkeypatch.setattr(C, "C3_DRIVER_SHA256", _sha(DRIVER_PLACEHOLDER.encode()))
     plan_b = (root / C.PLAN_REL).read_bytes()
     ident = {"code_sha": r_sha, "src_ionmc_tree": tree}
     ph = C.parhist_doc({}, ident, root / C.PLAN_REL)
@@ -1407,9 +1422,88 @@ def test_seal_bind_two_evidence_shas_refuse(tmp_path: Path, repo: Any) -> None:
     refused(repo, gen, hr)
 
 
-def test_seal_bind_head_is_not_s_refuses(repo: Any) -> None:
+def _plan_insert_top(root: Path, new: str) -> None:
+    """An insertion-only plan change before the A-13 text and the amendment section."""
+    plan = root / C.PLAN_REL
+    lines = plan.read_text().splitlines(keepends=True)
+    plan.write_text("".join([lines[0], new, *lines[1:]]))
+
+
+def _p_allowed(root: Path) -> None:
+    """An allowed S -> P diff: M SELF_REL, a plan insertion, A tests/ionmc/test_v3_009_c3_*.py."""
+    (root / C.SELF_REL).write_text(SELF_PLACEHOLDER + "# postprocessing edit\n")
+    _plan_insert_top(root, "- 2026-12-23 (clarification 9 test insertion; no marker literals)\n")
+    _put(root, "tests/ionmc/test_v3_009_c3_dummy.py", "# dummy\n")
+
+
+def _plan_insert_after(root: Path, needle: str, new: str) -> None:
+    plan = root / C.PLAN_REL
+    lines = plan.read_text().splitlines(keepends=True)
+    i = next(k for k, ln in enumerate(lines) if ln.startswith(needle))
+    plan.write_text("".join([*lines[: i + 1], new, *lines[i + 1 :]]))
+
+
+def _plan_delete_first_line(root: Path) -> None:
+    plan = root / C.PLAN_REL
+    plan.write_text("".join(plan.read_text().splitlines(keepends=True)[1:]))
+
+
+P_ACCEPTED: dict[str, Any] = {
+    "empty-commit": lambda root: None,
+    "self-modified": lambda root: (root / C.SELF_REL).write_text(SELF_PLACEHOLDER + "# edit\n"),
+    "c3-test-added": lambda root: _put(root, "tests/ionmc/test_v3_009_c3_dummy.py", "# d\n"),
+    "plan-insert": lambda root: _plan_insert_top(root, "- 2026-12-23 (an insertion)\n"),
+    "all-allowed": _p_allowed,
+}  # fmt: skip
+P_REFUSED: dict[str, Any] = {
+    "src": lambda root: _put(root, "src/ionmc/x.py", "x = 2\n"),
+    "infrastructure": lambda root: _put(root, "infrastructure/a.txt", "i\n"),
+    "driver-edit": lambda root: (root / C.DRIVER_REL).write_text(DRIVER_PLACEHOLDER + "# edit\n"),
+    "other-script": lambda root: _put(root, "validation/scripts/y.py", "y = 2\n"),
+    "other-test": lambda root: _put(root, "tests/z.py", "z = 2\n"),
+    "decision": lambda root: _put(root, "decisions/0047-x.md", "edit\n"),
+    "c3-record": lambda root: _put(root, f"{C.C3_REL}/notes.json", "{}"),
+    "plan-line-deleted": _plan_delete_first_line,
+    "self-deleted": lambda root: (root / C.SELF_REL).unlink(),
+    "second-hold-line": lambda root: (root / C.PLAN_REL).write_text(
+        (root / C.PLAN_REL).read_text() + MARKER.replace("2026-12-24", "2026-12-25") + "\n"),
+    "a13-region-insert": lambda root: _plan_insert_after(root, C.RULE_HEADER, "an inserted line\n"),
+    "non-c3-test-added": lambda root: _put(root, "tests/ionmc/test_other.py", "# d\n"),
+}  # fmt: skip
+
+
+def make_p(rp: Any, edit: Any) -> str:
+    """The postprocessing commit P after S (clarification 9): ``edit(root)`` then commit."""
+    edit(rp["root"])
+    rp["P"] = commit(rp["root"], "P")
+    return str(rp["P"])
+
+
+@pytest.mark.parametrize("what", sorted(P_ACCEPTED))
+def test_seal_bind_s_to_p_rule_accepts(repo: Any, what: str) -> None:
     gen, hr = bound(repo)
-    commit(repo["root"], "an extra commit: HEAD is no longer S")
+    p_sha = make_p(repo, P_ACCEPTED[what])
+    assert (p_sha == repo["S"]) is False
+    assert run_bind(repo, gen, hr) == 0
+    c3 = repo["root"] / C.C3_REL
+    binding = json.loads((c3 / C.BINDING_NAME).read_text())
+    assert binding["code_sha"] == repo["S"] and binding["plan_sha256"] == repo["plan_sha"]
+    assert all(e["code_sha"] == repo["S"] for e in binding["entries"])
+    for f in c3files(repo, "summary-*.json"):
+        assert json.loads(f.read_text())["code_sha"] == repo["S"]
+
+
+@pytest.mark.parametrize("what", sorted(P_REFUSED))
+def test_seal_bind_s_to_p_rule_refuses(repo: Any, what: str) -> None:
+    gen, hr = bound(repo)
+    make_p(repo, P_REFUSED[what])
+    refused(repo, gen, hr)
+
+
+def test_seal_bind_head_is_not_a_descendant_of_s_refuses(repo: Any) -> None:
+    gen, hr = bound(repo)
+    git(repo["root"], "checkout", "-q", repo["R"])  # a sibling of S: S is not an ancestor of HEAD
+    commit(repo["root"], "a commit on R, not on S")
     refused(repo, gen, hr)
 
 
@@ -1443,9 +1537,12 @@ def test_seal_bind_dirty_tree_and_missing_rehearsal_refuse(repo: Any) -> None:
 
 
 # --- seal --------------------------------------------------------------------------------------
-def sealed_repo(rp: Any, extra: Any = None) -> tuple[Path, Path]:
-    """Run ``seal --bind`` at S, optionally edit the tree (``extra``), commit T."""
+def sealed_repo(rp: Any, extra: Any = None, post: Any = None) -> tuple[Path, Path]:
+    """Optionally commit P (``post(root)``, clarification 9), run ``seal --bind`` at P (or S),
+    optionally edit the tree (``extra``), commit T."""
     gen, hr = bound(rp)
+    if post is not None:
+        make_p(rp, post)
     assert run_bind(rp, gen, hr) == 0
     if extra is not None:
         extra(rp["root"])
@@ -1464,7 +1561,11 @@ def test_seal_writes_the_manifest_once_and_seal_problem_accepts_it(
     m = json.loads(mp.read_text())
     assert m["evidence_sha"] == repo["S"] and m["bind_sha"] == repo["T"]
     assert m["rehearsal_sha"] == repo["R"] and m["src_ionmc_tree"] == repo["tree"]
-    assert m["plan_sha256_at_S"] == m["plan_sha256_at_T"] == repo["plan_sha"]
+    assert m["plan_sha256_at_S"] == repo["plan_sha"]
+    assert m["plan_sha256_at_P"] == m["plan_sha256_at_T"] == repo["plan_sha"]  # P = S here
+    assert m["postprocessing_sha"] == repo["S"] and m["postprocessing_rule"] == C.POSTPROC_RULE
+    assert m["postprocessing_script_sha256"] == _sha(SELF_PLACEHOLDER.encode())
+    assert m["allowed_diff_rule"] == C.ALLOWED_DIFF_RULE
     assert m["a13_rule_text_sha256"] == m["a13_rule_text_sha256_at_S"] == C.A13_HASH_EXPECTED
     assert m["hold_marker_line"] == MARKER and m["hold_marker_line_sha256"] == _sha(MARKER.encode())
     assert m["files_sha256"][C.LEDGER_NAME] == C.C3_LEDGER_SHA256 == m["ledger_sha256"]
@@ -1528,10 +1629,16 @@ def test_seal_writes_the_manifest_once_and_seal_problem_accepts_it(
     assert exc.value.code == 2
 
 
-@pytest.mark.parametrize("what", ["extra-file", "plan-edit", "script-edit", "src-edit", "decision"])
-def test_seal_refuses_a_forbidden_s_to_t_diff(repo: Any, what: str) -> None:
+@pytest.mark.parametrize("post", [None, "p"])
+@pytest.mark.parametrize("what", ["extra-file", "plan-edit", "script-edit", "src-edit", "decision",
+                                  "c3-script-edit"])  # fmt: skip
+def test_seal_refuses_a_forbidden_s_to_t_diff(repo: Any, what: str, post: str | None) -> None:
+    """Every case is a forbidden P -> T diff, with P = S and with a P that edits SELF_REL."""
+
     def edit(root: Path) -> None:
-        if what == "extra-file":
+        if what == "c3-script-edit":
+            (root / C.SELF_REL).write_text(SELF_PLACEHOLDER + "# edited between P and T\n")
+        elif what == "extra-file":
             _put(root, f"{C.C3_REL}/notes.json", "{}")
         elif what == "plan-edit":
             (root / C.PLAN_REL).write_text((root / C.PLAN_REL).read_text() + "an edit\n")
@@ -1542,7 +1649,7 @@ def test_seal_refuses_a_forbidden_s_to_t_diff(repo: Any, what: str) -> None:
         else:
             _put(root, "decisions/0047-x.md", "edit\n")
 
-    gen, hr = sealed_repo(repo, edit)
+    gen, hr = sealed_repo(repo, edit, post=_p_allowed if post else None)
     with pytest.raises(SystemExit) as exc:
         seal_cmd(repo, gen, hr)
     assert exc.value.code == 2 and not (repo["root"] / C.C3_REL / C.SEAL_MANIFEST_NAME).exists()
@@ -1612,8 +1719,34 @@ def _flip_a13(m: dict[str, Any]) -> None:
     m["a13_rule_text_sha256"] = "0" * 64
 
 
+def _flip_post_sha(m: dict[str, Any]) -> None:
+    m["postprocessing_sha"] = "0" * 40
+
+
+def _flip_post_script(m: dict[str, Any]) -> None:
+    m["postprocessing_script_sha256"] = "0" * 64
+
+
+def _flip_plan_p(m: dict[str, Any]) -> None:
+    m["plan_sha256_at_P"] = "0" * 64
+
+
+def _flip_plan_s(m: dict[str, Any]) -> None:
+    m["plan_sha256_at_S"] = "0" * 64
+
+
+def _flip_post_rule(m: dict[str, Any]) -> None:
+    m["postprocessing_rule"] = m["postprocessing_rule"] + " "
+
+
+def _flip_diff_rule(m: dict[str, Any]) -> None:
+    m["allowed_diff_rule"] = m["allowed_diff_rule"] + " "
+
+
 @pytest.mark.parametrize("flip", [_flip_summary, _flip_binding, _flip_b1, _flip_published,
-                                  _flip_host, _flip_a13])  # fmt: skip
+                                  _flip_host, _flip_a13, _flip_post_sha, _flip_post_script,
+                                  _flip_plan_p, _flip_plan_s, _flip_post_rule,
+                                  _flip_diff_rule])  # fmt: skip
 def test_seal_problem_detects_a_flipped_digest(repo: Any, flip: Any) -> None:
     gen, hr, m, _u = _seal_setup(repo)
     t_sha, pend = repo["T"], repo["pending"]
@@ -1649,7 +1782,10 @@ def test_seal_problem_is_total_on_garbage() -> None:
 def test_cli_seal_flags(repo: Any) -> None:
     for argv in (["seal", "--bind", "--verify"], ["seeds", "--verify"],
                  ["seal", "--unit", "c3-att-C"],
-                 ["predicates", "--bind"], ["seal", "--par-hist"]):  # fmt: skip
+                 ["predicates", "--bind"], ["seal", "--par-hist"],
+                 ["seal", "--probe-unit", "c3-case24-B"],
+                 ["seal", "--verify", "--probe-unit", "c3-case24-B"],
+                 ["seal", "--bind", "--probe-unit", "no-such-unit"]):  # fmt: skip
         with pytest.raises(SystemExit) as exc:
             C.main(argv)
         assert exc.value.code == 2, argv
@@ -3400,3 +3536,333 @@ def test_void_run_is_listed_in_the_rehearsal_record_and_recomputes(bindw: Any) -
     (bindw["hr"] / f"{VOID_ID}.json").write_bytes(raw + b" ")  # bytes differ from the pin
     with pytest.raises(SystemExit):
         C.compute_rehearsal_record(bindw["gen"], bindw["hr"])
+
+
+# --- A-13 clarification 9: bounded-memory `seal --bind`, the S -> P rule, the P-based seal ----
+import gc  # noqa: E402
+import itertools  # noqa: E402
+import weakref  # noqa: E402
+from importlib.machinery import SourceFileLoader  # noqa: E402
+
+SNAP = HERE / "data" / "v3009_c3_at_87b9f250.py.txt"
+SNAP_SHA = "20a44ec4224fef7910ff14c450a3e7ff6874c35cb1f36c541d672eb35bd835e6"
+GIB = C.MEM.GIB
+
+
+def test_rules_are_pinned_to_the_plan_paragraph_and_the_s_script_snapshot() -> None:
+    para = next(ln for ln in PLAN.read_text(encoding="utf-8").splitlines()
+                if ln.startswith("**[2026-12-23, A-13 clarification 9"))  # fmt: skip
+    assert C.POSTPROC_RULE in para and C.ALLOWED_DIFF_RULE in para
+    assert C.SEAL_PEAK_BUDGET == 20 * GIB and C.SEAL_RLIMIT_AS == 24 * GIB
+    assert hashlib.sha256(SNAP.read_bytes()).hexdigest() == SNAP_SHA
+    assert SNAP_SHA[:8] in C.POSTPROC_RULE
+
+
+def load_s_module(mp: pytest.MonkeyPatch) -> Any:
+    """The byte copy of the S script as a module; the stubs of ``install_stubs`` are mirrored."""
+    assert hashlib.sha256(SNAP.read_bytes()).hexdigest() == SNAP_SHA
+    name = "v3009_c3_S"
+    loader = SourceFileLoader(name, str(SNAP))
+    spec = importlib.util.spec_from_loader(name, loader)
+    assert spec is not None
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+def mirror(smod: Any, mp: pytest.MonkeyPatch) -> None:
+    names = ("ROOT", "C3_SRC_TREE", "rehearsal_validate_c3", "compute_rehearsal_record",
+             "c3_combine", "unit_summary", "_collect_parhist_nodes")  # fmt: skip
+    for nm in names:
+        mp.setattr(smod, nm, getattr(C, nm))
+
+
+def _bind_names() -> list[str]:
+    return [C.BINDING_NAME, *(f"summary-{u['unit']}.json" for u in C.c3_units()),
+            *(f"par-hist-{c}-{a}.json" for c in C.PARHIST_CASES
+              for a in C.PARHIST_ARMS)]  # fmt: skip
+
+
+def test_bounded_bind_is_byte_equal_to_the_retained_all_s_script(
+    repo: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """E1: the S script (HEAD = S) and this script (HEAD = P) write the same 35 files."""
+    smod = load_s_module(repo["mp"])
+    gen, hr = bound(repo)
+    mirror(smod, repo["mp"])
+    c3 = repo["root"] / C.C3_REL
+    capsys.readouterr()
+    assert smod.cmd_seal_bind(gen, hr) == 0
+    out_s = capsys.readouterr().out
+    names = _bind_names()
+    assert len(names) == 35
+    s_bytes = {n: (c3 / n).read_bytes() for n in names}
+    for n in names:
+        (c3 / n).unlink()
+    make_p(repo, _p_allowed)
+    assert run_bind(repo, gen, hr) == 0
+    out_p = capsys.readouterr().out
+    assert {n: (c3 / n).read_bytes() for n in names} == s_bytes
+    assert (
+        out_s.split("seal --bind: wrote")[0] == out_p.split("seal --bind: wrote")[0]
+    )  # the CONS-5 table
+
+
+class _Tracked:
+    __slots__ = ("obj", "__weakref__")
+
+
+def _tracking_load(refs: list[Any], peaks: list[int]) -> Any:
+    real = D.load_partial
+
+    def load(path: Path) -> Any:
+        rec, part = real(path)
+        t = _Tracked()
+        t.obj = part
+        gc.collect()
+        refs.append(weakref.ref(t))
+        peaks.append(sum(1 for r in refs if r() is not None))
+        return rec, t
+
+    return load
+
+
+def test_bind_keeps_at_most_one_units_partials_alive_and_the_s_script_keeps_all(repo: Any) -> None:
+    gen, hr = bound(repo)
+    refs: list[Any] = []
+    peaks: list[int] = []
+    repo["mp"].setattr(D, "load_partial", _tracking_load(refs, peaks))
+    assert run_bind(repo, gen, hr) == 0
+    assert len(peaks) == 56 and max(peaks) <= 2
+    smod = load_s_module(repo["mp"])
+    mirror(smod, repo["mp"])
+    c3 = repo["root"] / C.C3_REL
+    for n in _bind_names():
+        (c3 / n).unlink()
+    refs.clear()
+    peaks.clear()
+    assert smod.cmd_seal_bind(gen, hr) == 0
+    assert max(peaks) == 56  # the retained-all defect: the test discriminates
+
+
+def test_bind_stops_when_the_peak_exceeds_the_budget(
+    repo: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    gen, hr = bound(repo)
+    k = 3
+    calls = itertools.count()
+
+    def status(
+        text: str | None = None,
+    ) -> dict[str, int]:  # preflight, phase 1, then one call per unit
+        hwm = 21 * GIB if next(calls) >= 1 + k else GIB
+        return {"VmRSS": GIB, "VmHWM": hwm, "VmSize": 2 * GIB, "VmPeak": 2 * GIB}
+
+    repo["mp"].setattr(C.MEM, "read_status", status)
+    capsys.readouterr()
+    refused(repo, gen, hr)
+    err = capsys.readouterr().err
+    assert f"[seal-bind {k:02d}/28]" in err and f"[seal-bind {k + 1:02d}/28]" not in err
+    assert "memory:" in err and "nothing written" in err
+
+
+def test_bind_memory_error_is_a_refusal(repo: Any, capsys: pytest.CaptureFixture[str]) -> None:
+    gen, hr, argv_of = evidence_tree(repo)
+    install_stubs(repo, argv_of)
+    inner, n = C.c3_combine, itertools.count(1)
+
+    def boom(parts: Any, mode: str, **kw: Any) -> Any:
+        if next(n) == 3:
+            raise MemoryError("synthetic")
+        return inner(parts, mode, **kw)
+
+    repo["mp"].setattr(C, "c3_combine", boom)
+    capsys.readouterr()
+    refused(repo, gen, hr)
+    assert "memory: MemoryError" in capsys.readouterr().err
+
+
+def test_bind_refuses_when_too_little_memory_is_available(repo: Any, capsys: Any) -> None:
+    gen, hr = bound(repo)
+    repo["mp"].setattr(C.MEM, "mem_available", lambda text=None: 23 * GIB)
+    refused(repo, gen, hr)
+    assert "MemAvailable" in capsys.readouterr().err
+    repo["mp"].setattr(
+        C.MEM, "read_status", lambda text=None: (_ for _ in ()).throw(OSError("no /proc"))
+    )
+    refused(repo, gen, hr)  # the budget cannot be enforced
+
+
+def test_deferred_summary_refusal_never_masks_a_stop(repo: Any) -> None:
+    gen, hr, argv_of = evidence_tree(repo)
+    install_stubs(repo, argv_of, bad_unit="c3-case24-K")
+
+    def summary(u: Any, *a: Any, **k: Any) -> Any:
+        if u["unit"] == "c3-att-C":
+            raise SystemExit("refused: synthetic summary refusal")
+        return fake_summary(u, *a, **k)
+
+    repo["mp"].setattr(C, "unit_summary", summary)
+    assert run_bind(repo, gen, hr) == C.EXIT_STOP
+    assert (repo["root"] / C.C3_REL / C.SEAL_STOP_NAME).is_file()
+    assert not c3files(repo, "summary-*.json")
+    (repo["root"] / C.C3_REL / C.SEAL_STOP_NAME).unlink()
+    repo["mp"].setattr(
+        C, "c3_combine", stub_combine()
+    )  # no STOP now: the deferred refusal is raised
+    refused(repo, gen, hr)
+
+
+def test_probe_unit_writes_nothing_and_prints_memory_only(
+    repo: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    gen, hr = bound(repo)
+    before = git(repo["root"], "status", "--porcelain")
+    capsys.readouterr()
+    assert C.main(["seal", "--bind", "--probe-unit", "c3-case24-B", "--generated", str(gen),
+                   "--host-records", str(hr)]) == 0  # fmt: skip
+    cap = capsys.readouterr()
+    text = (cap.out + cap.err).lower()
+    assert "probe ok" in text and "[seal-bind 1/1] c3-case24-b" in text
+    for word in ("within bounds", "within_bounds", "violation", "r80", "hist_per_s", "counters"):
+        assert word not in text, word
+    assert git(repo["root"], "status", "--porcelain") == before
+    assert (
+        not c3files(repo, "summary-*.json")
+        and not (repo["root"] / C.C3_REL / C.BINDING_NAME).exists()
+    )
+
+
+def test_seal_commands_refuse_low_memory_and_memory_errors(repo: Any, capsys: Any) -> None:
+    gen, hr = sealed_repo(repo)
+    repo["mp"].setattr(C.MEM, "mem_available", lambda text=None: GIB)
+    with pytest.raises(SystemExit) as exc:
+        seal_cmd(repo, gen, hr)
+    assert exc.value.code == 2 and "MemAvailable" in capsys.readouterr().err
+    repo["mp"].setattr(C.MEM, "mem_available", lambda text=None: 64 * GIB)
+
+    def boom(*a: Any, **k: Any) -> Any:
+        raise MemoryError("synthetic")
+
+    real = C.rebuild_unit_summary
+    repo["mp"].setattr(C, "rebuild_unit_summary", boom)
+    with pytest.raises(SystemExit) as exc:
+        seal_cmd(repo, gen, hr)
+    assert exc.value.code == 2 and "memory: MemoryError" in capsys.readouterr().err
+    repo["mp"].setattr(C, "rebuild_unit_summary", real)
+    capsys.readouterr()
+    assert seal_cmd(repo, gen, hr) == 0
+    assert "[seal-rebuild 34/34]" in capsys.readouterr().err
+
+
+def test_seal_with_a_postprocessing_commit_records_p_only_in_the_manifest(repo: Any) -> None:
+    (
+        gen,
+        hr,
+    ) = sealed_repo(repo, post=_p_allowed)
+    assert seal_cmd(repo, gen, hr) == 0
+    c3 = repo["root"] / C.C3_REL
+    m = json.loads((c3 / C.SEAL_MANIFEST_NAME).read_text())
+    assert m["evidence_sha"] == repo["S"] and m["postprocessing_sha"] == repo["P"] != repo["S"]
+    assert m["bind_sha"] == repo["T"] and m["postprocessing_rule"] == C.POSTPROC_RULE
+    assert m["postprocessing_script_sha256"] == _sha(
+        (SELF_PLACEHOLDER + "# postprocessing edit\n").encode()
+    )
+    assert (
+        m["plan_sha256_at_S"] == repo["plan_sha"] != m["plan_sha256_at_P"] == m["plan_sha256_at_T"]
+    )
+    binding = json.loads((c3 / C.BINDING_NAME).read_text())
+    assert binding["code_sha"] == repo["S"] and binding["plan_sha256"] == m["plan_sha256_at_S"]
+    assert "postprocessing_sha" not in binding
+    u_sha = commit(repo["root"], "U")
+    assert C.seal_problem(m, u_sha, generated=gen, host_records=hr) is None
+    assert C.cmd_seal_verify(gen, hr) == 0
+
+
+def test_seal_refuses_a_bind_commit_with_two_parents(repo: Any, capsys: Any) -> None:
+    gen, hr = bound(repo)
+    assert run_bind(repo, gen, hr) == 0
+    root = repo["root"]
+    git(root, "add", "-A")
+    tree = git(root, "write-tree")
+    other = git(root, "commit-tree", "-m", "side", "-p", repo["S"], f"{repo['S']}^{{tree}}")
+    t = git(root, "commit-tree", "-m", "T", "-p", repo["S"], "-p", other, tree)
+    git(root, "reset", "-q", "--soft", t)
+    _STATE["T"] = t
+    with pytest.raises(SystemExit) as exc:
+        seal_cmd(repo, gen, hr)
+    assert exc.value.code == 2 and "exactly one parent" in capsys.readouterr().err
+
+
+def test_seal_refuses_a_forbidden_s_to_p_diff_that_bind_never_saw(repo: Any, capsys: Any) -> None:
+    gen, hr = bound(repo)
+    assert run_bind(repo, gen, hr) == 0  # at S
+    root = repo["root"]
+    _put(root, "validation/scripts/y.py", "y = 2\n")
+    git(root, "add", "validation/scripts/y.py")
+    git(root, "commit", "-q", "-m", "P with a forbidden path")
+    repo["T"] = commit(root, "T")
+    _STATE["T"] = repo["T"]
+    with pytest.raises(SystemExit) as exc:
+        seal_cmd(repo, gen, hr)
+    assert exc.value.code == 2 and "S -> P" in capsys.readouterr().err
+
+
+def test_host_gates_keep_r_to_head_and_the_seal_side_evaluates_at_s(repo: Any, capsys: Any) -> None:
+    hrd = repo["tmp"] / "hr"
+    hrd.mkdir()
+    ident = {"code_sha": repo["S"], "src_ionmc_tree": repo["tree"]}
+    make_p(repo, _p_allowed)
+    assert C._repo_code_ok(repo["R"]) is False  # the host rule R..HEAD sees SELF_REL modified
+    with pytest.raises(SystemExit) as exc:
+        C.require_rehearsal_pass(ident, None, None, hrd)
+    assert exc.value.code == 2 and "differ between the rehearsed commit" in capsys.readouterr().err
+    doc, _sha_reh = C.require_rehearsal_pass(ident, None, None, hrd, evidence_sha=repo["S"])
+    assert doc["verdict"] == "PASS" and C._repo_code_ok(repo["R"], repo["S"]) is True
+    _put(repo["root"], "validation/scripts/y.py", "y = 3\n")  # an R..S script diff
+    s2 = commit(repo["root"], "S2 with a script change")
+    assert C._repo_code_ok(repo["R"], s2) is False
+    with pytest.raises(SystemExit) as exc:
+        C.require_rehearsal_pass(ident, None, None, hrd, evidence_sha=s2)
+    assert exc.value.code == 2 and "R..S code" in capsys.readouterr().err
+
+
+def test_bind_unit_equals_the_explicit_composition_on_the_real_engine_path(
+    patched: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """E2: ``_bind_unit``'s summary text is ``_dump(unit_summary(c3_combine -> cons5_table))``."""
+    s_sha, rid = "5" * 40, "RUN-e2"
+    d = tmp_path / "generated" / rid / "v3009" / C.GENERATED_SUBDIR["evidence"]
+    for rec, part in patched["parts"]:
+        r = copy.deepcopy(rec)
+        r.update(mode="evidence", dirty=False, code_sha=s_sha)
+        D.write_partial(r, part, False, d)
+    real = C.unit_summary
+    monkeypatch.setattr(
+        C, "unit_summary", lambda u, comb, sh, rid_, hs, row: real(u, comb, sh, rid_, hs, row, b=2)
+    )
+    sub = C.GENERATED_SUBDIR["evidence"]
+    files = {f"validation/generated/v3009/{sub}/{f.name}": _sha(f.read_bytes())
+             for f in d.iterdir()}  # fmt: skip
+    monkeypatch.setattr(D, "verify_host_run", lambda *a, **k: (files, "h" * 64))
+    u = C.unit_by_name(UNIT)
+    jsha = tuple(_sha((d / f"{UNIT}-s{sh}.json").read_bytes()) for sh in (0, 1))
+    eff = patched["parts"][0][0]["eff_digest"]
+    reh = {"units": {UNIT: {"eff_digest": eff}}}
+    ub = C._bind_unit(u, rid, tmp_path / "generated", tmp_path, reh, s_sha, {}, "h" * 64, jsha)
+    loaded = [D.load_partial(d / f"{UNIT}-s{sh}.json") for sh in (0, 1)]
+    comb = C.c3_combine(loaded, "evidence", run_ids={0: rid, 1: rid})
+    row = C.cons5_table({UNIT: comb})[UNIT]
+    want = C._dump(
+        real(
+            u,
+            comb,
+            [(r, j) for (r, _), j in zip(loaded, jsha, strict=True)],
+            rid,
+            "h" * 64,
+            row,
+            b=2,
+        )
+    )
+    assert ub.deferred is None and ub.summary_text == want and ub.row == row
+    assert ub.n == comb["meta"]["n"] and ub.rec_sha == jsha and ub.host_sha == "h" * 64
