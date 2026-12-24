@@ -1,0 +1,137 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.0, pytest-9.1.1, pluggy-1.6.0
+rootdir: /home/wahln/aiprojects/ion-mc-worktrees/v3-009
+configfile: pyproject.toml
+plugins: platformdirs-4.12.2, cov-7.1.0
+collected 16 items / 5 deselected / 11 selected
+
+tests/ionmc/test_v3_009_b1_par_hist.py ...........                       [100%]
+
+==================================== PASSES ====================================
+_____________________________ test_par_hist[C250] ______________________________
+---------------------------- Captured stderr setup -----------------------------
+Warp CUDA error: Failed to get driver entry point 'cuDriverGetVersion' (CUDA error 100)
+Warp CUDA warning: Unable to determine CUDA driver version
+Warp CUDA error: Failed to get driver entry point 'cuGetErrorString' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuGetErrorName' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuInit' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuDeviceGet' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuDeviceGetCount' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuDeviceGetName' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuDeviceGetAttribute' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuDeviceGetUuid' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuDevicePrimaryCtxRetain' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuDevicePrimaryCtxRelease' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuDeviceCanAccessPeer' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuMemGetInfo' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuCtxSetCurrent' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuCtxGetCurrent' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuCtxPushCurrent' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuCtxPopCurrent' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuCtxSynchronize' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuCtxGetDevice' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuCtxCreate' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuCtxDestroy' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuCtxEnablePeerAccess' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuCtxDisablePeerAccess' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuStreamCreate' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuStreamDestroy' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuStreamQuery' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuStreamSynchronize' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuStreamWaitEvent' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuStreamGetCtx' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuStreamGetCaptureInfo' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuStreamUpdateCaptureDependencies' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuStreamCreateWithPriority' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuStreamGetPriority' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuEventCreate' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuEventDestroy' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuEventQuery' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuEventRecord' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuEventRecordWithFlags' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuEventSynchronize' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuGraphNodeGetDependentNodes' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuGraphNodeGetType' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuModuleLoadDataEx' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuModuleUnload' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuModuleGetFunction' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuLaunchKernel' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuOccupancyMaxPotentialBlockSize' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuOccupancyMaxActiveClusters' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuMemcpyPeerAsync' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuPointerGetAttribute' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuGraphicsMapResources' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuGraphicsUnmapResources' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuGraphicsResourceGetMappedPointer' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuGraphicsGLRegisterBuffer' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuGraphicsGLRegisterImage' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuGraphicsSubResourceGetMappedArray' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuGraphicsUnregisterResource' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuModuleGetGlobal' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuFuncSetAttribute' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuFuncGetAttribute' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuIpcGetEventHandle' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuIpcOpenEventHandle' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuIpcGetMemHandle' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuIpcOpenMemHandle' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuIpcCloseMemHandle' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuProfilerStart' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuProfilerStop' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuArrayCreate' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuArrayDestroy' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuArray3DCreate' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuArray3DGetDescriptor' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuMemcpy2D' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuMemcpy2DAsync' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuMemcpy3D' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuMemcpy3DAsync' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuTexObjectCreate' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuTexObjectDestroy' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuMipmappedArrayCreate' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuMipmappedArrayDestroy' (CUDA error 100)
+Warp CUDA error: Failed to get driver entry point 'cuMipmappedArrayGetLevel' (CUDA error 100)
+----------------------------- Captured stdout call -----------------------------
+PAR-HIST C250: n=8 events=2 tally_rows_bitwise=yes max_rel_dev=0.000e+00 rounds=[2] python_s=2.25 warp_s=25.92 compile_s=0.06
+______________________________ test_par_hist[P4] _______________________________
+----------------------------- Captured stdout call -----------------------------
+PAR-HIST P4: n=16 events=2 tally_rows_bitwise=yes max_rel_dev=0.000e+00 rounds=[2] python_s=0.06 warp_s=0.07 compile_s=0.03
+______________________________ test_par_hist[P5] _______________________________
+----------------------------- Captured stdout call -----------------------------
+PAR-HIST P5: n=16 events=2 tally_rows_bitwise=yes max_rel_dev=0.000e+00 rounds=[2] python_s=0.05 warp_s=0.00 compile_s=0.00
+______________________________ test_par_hist[P6] _______________________________
+----------------------------- Captured stdout call -----------------------------
+PAR-HIST P6: n=16 events=2 tally_rows_bitwise=yes max_rel_dev=0.000e+00 rounds=[2] python_s=0.06 warp_s=0.01 compile_s=0.00
+______________________________ test_par_hist[P7] _______________________________
+----------------------------- Captured stdout call -----------------------------
+PAR-HIST P7: n=16 events=2 tally_rows_bitwise=yes max_rel_dev=0.000e+00 rounds=[2] python_s=0.05 warp_s=0.00 compile_s=0.00
+______________________________ test_par_hist[P8] _______________________________
+----------------------------- Captured stdout call -----------------------------
+PAR-HIST P8: n=16 events=9 tally_rows_bitwise=yes max_rel_dev=0.000e+00 rounds=[2] python_s=0.35 warp_s=0.01 compile_s=0.00
+____________________________ test_par_hist[sigma40] ____________________________
+----------------------------- Captured stdout call -----------------------------
+PAR-HIST sigma40: n=8 events=14 tally_rows_bitwise=yes max_rel_dev=0.000e+00 rounds=[5] python_s=0.17 warp_s=0.01 compile_s=0.00
+__________________________ test_par_hist[untabulated] __________________________
+----------------------------- Captured stdout call -----------------------------
+PAR-HIST untabulated: n=16 events=3 tally_rows_bitwise=yes max_rel_dev=0.000e+00 rounds=[2] python_s=0.05 warp_s=0.01 compile_s=0.00
+________________________ test_par_hist[lambda_fallback] ________________________
+----------------------------- Captured stdout call -----------------------------
+PAR-HIST lambda_fallback: n=16 events=32 tally_rows_bitwise=yes max_rel_dev=0.000e+00 rounds=[5] python_s=0.35 warp_s=0.02 compile_s=0.00
+_________________________ test_par_hist[below_cutoff] __________________________
+----------------------------- Captured stdout call -----------------------------
+PAR-HIST below_cutoff: n=16 events=32 tally_rows_bitwise=yes max_rel_dev=0.000e+00 rounds=[5] python_s=0.24 warp_s=0.02 compile_s=0.00
+________________________ test_par_hist[fragment_escape] ________________________
+----------------------------- Captured stdout call -----------------------------
+PAR-HIST fragment_escape: n=16 events=2 tally_rows_bitwise=yes max_rel_dev=0.000e+00 rounds=[2] python_s=0.07 warp_s=0.01 compile_s=0.00
+=========================== short test summary info ============================
+PASSED tests/ionmc/test_v3_009_b1_par_hist.py::test_par_hist[C250]
+PASSED tests/ionmc/test_v3_009_b1_par_hist.py::test_par_hist[P4]
+PASSED tests/ionmc/test_v3_009_b1_par_hist.py::test_par_hist[P5]
+PASSED tests/ionmc/test_v3_009_b1_par_hist.py::test_par_hist[P6]
+PASSED tests/ionmc/test_v3_009_b1_par_hist.py::test_par_hist[P7]
+PASSED tests/ionmc/test_v3_009_b1_par_hist.py::test_par_hist[P8]
+PASSED tests/ionmc/test_v3_009_b1_par_hist.py::test_par_hist[sigma40]
+PASSED tests/ionmc/test_v3_009_b1_par_hist.py::test_par_hist[untabulated]
+PASSED tests/ionmc/test_v3_009_b1_par_hist.py::test_par_hist[lambda_fallback]
+PASSED tests/ionmc/test_v3_009_b1_par_hist.py::test_par_hist[below_cutoff]
+PASSED tests/ionmc/test_v3_009_b1_par_hist.py::test_par_hist[fragment_escape]
+====================== 11 passed, 5 deselected in 35.61s =======================
