@@ -4513,7 +4513,7 @@ def cmd_seal_verify(generated: Path | None = None, host_records: Path | None = N
         raise refuse(str(exc)) from exc
     try:
         with MEM.address_space_limit(SEAL_RLIMIT_AS):
-            n_items = len(c3_units()) + len(manifest.get("par_hist", ()))
+            n_items = len(c3_units()) + N_PARHIST  # the planned count (a malformed manifest is seal_problem's)
             why = seal_problem(manifest, head, generated=generated, host_records=host_records,
                                monitor=MEM.Monitor("seal-verify", n_items, SEAL_PEAK_BUDGET))
     except (MemoryError, MEM.BudgetExceeded) as exc:

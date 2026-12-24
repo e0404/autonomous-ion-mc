@@ -3956,3 +3956,20 @@ def test_seal_prints_both_the_rebuild_and_the_check_progress(
     assert seal_cmd(repo, gen, hr) == 0
     err = capsys.readouterr().err
     assert "[seal-rebuild 34/34]" in err and "[seal-check 34/34]" in err
+
+
+@pytest.mark.parametrize("doc", ["[]", '{"par_hist": null}', '{"schema": "x"}'])
+def test_seal_verify_refuses_a_malformed_manifest_with_exit_2(
+    repo: Any, capsys: pytest.CaptureFixture[str], doc: str
+) -> None:
+    """REVIEW-b43f8c0a minor: a manifest that is not the expected mapping is an exit-2 refusal
+    (never an uncaught AttributeError / TypeError); the monitor is sized from the planned counts."""
+    gen, hr = sealed_repo(repo)
+    assert seal_cmd(repo, gen, hr) == 0
+    commit(repo["root"], "U")
+    (repo["root"] / C.C3_REL / C.SEAL_MANIFEST_NAME).write_text(doc)
+    commit(repo["root"], "U-bad")
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as exc:
+        C.cmd_seal_verify(gen, hr)
+    assert exc.value.code == 2
