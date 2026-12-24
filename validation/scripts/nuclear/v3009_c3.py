@@ -36,6 +36,7 @@ Not a clinical claim.
 from __future__ import annotations
 
 import argparse
+import ast
 import copy
 import gc
 import hashlib
@@ -132,6 +133,12 @@ POSTPROC_ALLOWED: tuple[tuple[str, str], ...] = (  # (path or regex, allowed sta
     ("tests/ionmc/data/v3009_c3_at_87b9f250.py.txt", "A"), (PLAN_REL, "M"))  # fmt: skip
 POSTPROC_RULE = (  # clarification 9 (b), byte-exact (a test pins it to the plan paragraph)
     'The diff `git diff --no-renames --name-status S P` may contain only these entries: M `validation/scripts/nuclear/v3009_c3.py`; A `validation/scripts/nuclear/bounded_memory.py`; A or M `tests/ionmc/test_v3_009_c3_*.py`; A `tests/ionmc/test_bounded_memory.py`; A `tests/ionmc/data/v3009_c3_at_87b9f250.py.txt` (the byte copy of the S script, sha256 20a44ec4…); M `validation/plans/v3-009-acceptance.md`. The plan change must be insertion-only (`git diff --numstat S P` shows 0 deleted lines for the plan).'
+)
+POSTPROC2_ALLOWED: tuple[tuple[str, str], ...] = (  # clarification 10 (b): T -> P2; D is never allowed
+    (SELF_REL, "M"), (r"tests/ionmc/test_v3_009_c3_[a-z0-9_]+\.py", "AM"), (PLAN_REL, "M"))  # fmt: skip
+SEAL_DEFS_ALLOWED: tuple[str, ...] = ("seal_witness", "build_manifest", "_seal_check", "cmd_seal")
+POSTPROC2_RULE = (  # clarification 10 (b), byte-exact (a test pins it to the plan paragraph)
+    'The diff `git diff --no-renames --name-status T P2` may contain only these entries: M `validation/scripts/nuclear/v3009_c3.py`; A or M `tests/ionmc/test_v3_009_c3_*.py`; M `validation/plans/v3-009-acceptance.md`. The plan change must be insertion-only (`git diff --numstat T P2` shows 0 deleted lines for the plan), no commit in T..P2 has more than one parent, and in `v3009_c3.py` (module docstring excepted) no top-level definition of T is removed and only `seal_witness`, `build_manifest`, `_seal_check` and `cmd_seal` may differ in their syntax trees (new top-level definitions and new imports are allowed; a new top-level assignment contains no call, lambda, walrus or await; no changed or new definition uses `global` or `nonlocal` or calls `setattr`, `delattr`, `globals`, `vars`, `exec`, `eval` or `__import__`).'
 )
 DRIVER_REL = "validation/scripts/nuclear/v3009_driver.py"
 
@@ -3226,6 +3233,176 @@ def _a13_of(plan_bytes: bytes) -> str:
         raise _Problem("the A-13 rule text cannot be located in the plan") from exc
 
 
+def _allowed_in(table: Sequence[tuple[str, str]], st: str, path: str) -> bool:
+    """``_postproc_allowed`` parameterised by the table (clarification 10 (b))."""
+    return any((path == pat or ("[" in pat and re.fullmatch(pat, path) is not None)) and st in sts
+               for pat, sts in table)  # fmt: skip
+
+
+def _bind_commit_of(rev: str) -> str:
+    """T (clarification 10 (a)) = the unique first-parent commit of ``rev`` that ADDS the seed binding;
+    no merge commit lies between T and ``rev``."""
+    r = _git_raw("log", "--first-parent", "--no-renames", "--diff-filter=A", "--format=%H", rev, "--",
+                 f"{C3_REL}/{BINDING_NAME}")  # fmt: skip
+    found = r.stdout.decode().split() if r.returncode == 0 else []
+    _need(r.returncode == 0 and len(found) == 1,
+          f"exactly one commit must add the seed binding (found {len(found)})")  # fmt: skip
+    t = found[0]
+    m = _git_raw("rev-list", "--min-parents=2", f"{t}..{rev}")
+    _need(m.returncode == 0 and not m.stdout.strip(), "a merge commit lies between T and HEAD")
+    return t
+
+
+def _seal_parse(blob: bytes) -> tuple[dict[str, str], set[str], list[str], dict[str, ast.stmt]]:
+    """Top-level syntax of the script: name -> ``ast.dump`` of every function, class and single-name
+    assignment (a bare string statement right after one is its docstring and is part of its dump), the
+    set of import dumps, the ordered dumps of every other statement (module docstring skipped), and
+    name -> node.  A syntax error or a duplicate name raises ``_Problem``."""
+    try:
+        tree = ast.parse(blob.decode("utf-8"))
+    except (SyntaxError, ValueError) as exc:
+        raise _Problem(f"the script does not parse: {exc}") from exc
+    defs: dict[str, str] = {}
+    nodes: dict[str, ast.stmt] = {}
+    imports: set[str] = set()
+    others: list[str] = []
+    last: str | None = None
+    for i, node in enumerate(tree.body):
+        name: str | None = None
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            name = node.name
+        elif isinstance(node, ast.Assign) and len(node.targets) == 1 \
+                and isinstance(node.targets[0], ast.Name):  # fmt: skip
+            name = node.targets[0].id
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            name = node.target.id
+        is_str = (isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)
+                  and isinstance(node.value.value, str))  # fmt: skip
+        if name is not None:
+            _need(name not in defs, f"duplicate top-level name {name}")
+            defs[name], nodes[name], last = ast.dump(node), node, name
+            continue
+        if is_str and i == 0:
+            continue  # the module docstring
+        if is_str and last is not None:
+            defs[last] += "|docstring:" + ast.dump(node)
+            last = None
+            continue
+        last = None
+        if isinstance(node, ast.Import | ast.ImportFrom):
+            imports.add(ast.dump(node))
+        else:
+            others.append(ast.dump(node))
+    return defs, imports, others, nodes
+
+
+def _seal_defs(blob: bytes) -> tuple[dict[str, str], set[str], list[str]]:
+    """``_seal_parse`` without the nodes (clarification 10 (b))."""
+    defs, imports, others, _ = _seal_parse(blob)
+    return defs, imports, others
+
+
+_SEAL_FORBIDDEN_CALLS = ("setattr", "delattr", "globals", "vars", "exec", "eval", "__import__")
+
+
+def _seal_def_misuse(name: str, node: ast.AST, new_assign: bool) -> str | None:
+    """Reason a changed or new definition breaks clarification 10 (b), else ``None``."""
+    if new_assign and isinstance(node, ast.Assign | ast.AnnAssign) and node.value is not None:
+        for sub in ast.walk(node.value):
+            if isinstance(sub, ast.Call | ast.Lambda | ast.NamedExpr | ast.Await):
+                return f"the new top-level assignment {name} contains a call, lambda, walrus or await"
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.Global | ast.Nonlocal):
+            return f"the changed or new definition {name} uses global or nonlocal"
+        if (isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name)
+                and sub.func.id in _SEAL_FORBIDDEN_CALLS):  # fmt: skip
+            return f"the changed or new definition {name} calls {sub.func.id}"
+    return None
+
+
+def _seal_defs_problem(t_blob: bytes, p2_blob: bytes) -> tuple[str | None, list[str], list[str]]:
+    """The definition-level freeze of ``v3009_c3.py`` between T and P2 (clarification 10 (b)):
+    ``(reason or None, changed names, added names)``.  No top-level definition of T is removed, only
+    the ``SEAL_DEFS_ALLOWED`` names may change their syntax tree, no T import is removed, the other
+    top-level statements are identical, and the misuse checks of ``_seal_def_misuse`` hold."""
+    try:
+        t_defs, t_imp, t_oth, _ = _seal_parse(t_blob)
+        p_defs, p_imp, p_oth, p_nodes = _seal_parse(p2_blob)
+    except _Problem as exc:
+        return str(exc), [], []
+    missing = sorted(set(t_defs) - set(p_defs))
+    changed = sorted(n for n in t_defs if n in p_defs and t_defs[n] != p_defs[n])
+    added = sorted(set(p_defs) - set(t_defs))
+    why: str | None = None
+    if missing:
+        why = f"a top-level definition of T is removed: {missing[:5]}"
+    elif [n for n in changed if n not in SEAL_DEFS_ALLOWED]:
+        why = ("a frozen top-level definition changes its syntax tree: "
+               f"{[n for n in changed if n not in SEAL_DEFS_ALLOWED][:5]}")  # fmt: skip
+    elif t_imp - p_imp:
+        why = "an import of T is removed"
+    elif t_oth != p_oth:
+        why = "the other top-level statements differ between T and P2"
+    else:
+        for n in (*changed, *added):
+            why = _seal_def_misuse(n, p_nodes[n], n in added)
+            if why is not None:
+                break
+    return why, changed, added
+
+
+def _seal_diff_problem(t_sha: str, p2_sha: str) -> str | None:
+    """The T -> P2 rule of clarification 10 (b): ``None`` or the first reason (P2 = T is allowed)."""
+    if p2_sha == t_sha:
+        return None
+    try:
+        if not _is_ancestor(t_sha, p2_sha):
+            return f"T {t_sha[:12]} is not an ancestor of P2 {p2_sha[:12]}"
+        mg = _git_raw("rev-list", "--min-parents=2", f"{t_sha}..{p2_sha}")
+        if mg.returncode != 0 or mg.stdout.strip():
+            return "a merge commit lies between T and P2"
+        bad = [f"{st} {p}" for st, p in _diff_status(t_sha, p2_sha)
+               if not _allowed_in(POSTPROC2_ALLOWED, st, p)]  # fmt: skip
+        if bad:
+            return f"T -> P2 changes more than the allowed paths: {bad[:5]}"
+        ns = _git_raw("diff", "--numstat", t_sha, p2_sha, "--", PLAN_REL)
+        if ns.returncode != 0:
+            return "git diff --numstat of the plan failed"
+        for line in ns.stdout.decode().splitlines():
+            if line.split("\t")[1] != "0":
+                return "T -> P2 deletes plan lines (the plan change must be insertion-only)"
+        if not _git_ok("diff", "--quiet", t_sha, p2_sha, "--", "src", "infrastructure"):
+            return "src / infrastructure differ between T and P2"
+        if _rev(f"{p2_sha}:src/ionmc") != C3_SRC_TREE:
+            return "P2:src/ionmc is not the frozen C3_SRC_TREE"
+        if _sha(_show(p2_sha, DRIVER_REL)) != C3_DRIVER_SHA256:
+            return "the driver at P2 is not the pinned file (C3_DRIVER_SHA256)"
+        why, _, _ = _seal_defs_problem(_show(t_sha, SELF_REL), _show(p2_sha, SELF_REL))
+        if why is not None:
+            return f"v3009_c3.py: {why}"
+    except _Problem as exc:
+        return str(exc)
+    return None
+
+
+def _void_ids(reh: Mapping[str, Any], recs: Mapping[str, tuple[dict[str, Any], bytes]],
+              inv_w_s: Iterable[str]) -> list[str]:
+    """The VOID rehearsal runs the rehearsal record lists (clarification 10 (c)): a sorted list of
+    ``REHEARSAL_VOID_RUNS`` ids, each materialized, passing ``void_rehearsal_problem`` and inside W_S's
+    inventory."""
+    ids: Any = reh.get("void_rehearsal_runs")
+    _need(isinstance(ids, list) and all(isinstance(r, str) for r in ids) and ids == sorted(set(ids)),
+          "the rehearsal record's void_rehearsal_runs is not a sorted list of run ids")  # fmt: skip
+    inv = set(inv_w_s)
+    for r in ids:
+        _need(r in REHEARSAL_VOID_RUNS, f"void rehearsal run {r} is not acceptable: not in REHEARSAL_VOID_RUNS")
+        _need(r in recs, f"materialize_host_run_records: {r}")
+        why = void_rehearsal_problem(r, *recs[r])
+        _need(why is None, f"void rehearsal run {r} is not acceptable: {why}")
+        _need(r in inv, f"void rehearsal run {r} is not acceptable: not in the campaign witness inventory")
+    return list(ids)
+
+
 def _topas_problem(rev: str) -> None:
     names = [n for n in _ls_names(rev, C3_REL) if "topas" in n.lower()]
     _need(not names, f"a c3 TOPAS bundle / record exists at {rev[:12]}: {names[:3]}")
@@ -3665,7 +3842,9 @@ def seal_witness(binding: Mapping[str, Any], reh: Mapping[str, Any], host_record
     materialized launched C3-argv record of V3-009 outside W_T's inventory, W_P's inventory and W_T is a
     refusal at ANY sha (``LATE_MSG``); a materialized refusal declared by W_T is disclosure only and is
     appended to ``refused_log`` (never part of the manifest).  Returns the manifest block; the duration of
-    W_T is recorded and is NOT part of ``lv_accounting``."""
+    W_T is recorded and is NOT part of ``lv_accounting``.  The VOID rehearsal runs listed by the
+    rehearsal record (``void_rehearsal_runs``, each in ``REHEARSAL_VOID_RUNS``, pinned, in W_S's
+    inventory) are known campaign runs (clarification 10 (c)); the block lists them."""
     hrr = D._host_modules()[1]
     hrdir = host_records if host_records is not None else D.host_records_dir()
     inv = lv_inventory(hrdir, str(reh["run_id"]), t_sha, str(binding["code_sha"]))
@@ -3711,7 +3890,8 @@ def seal_witness(binding: Mapping[str, Any], reh: Mapping[str, Any], host_record
     winv = _witness_inventory(trec)
     unusable = sorted({r for r, d in winv.items() if d is None} | {r for r in winv if r not in recs})
     _need(not unusable, "materialize_host_run_records: " + ", ".join(unusable))
-    known = {*_binding_run_ids(binding), str(reh["run_id"]), wid}
+    void = _void_ids(reh, recs, inv["inventory"])  # clarification 10 (c): the VOID rehearsal runs
+    known = {*_binding_run_ids(binding), str(reh["run_id"]), wid, *void}
     foreign = sorted(r for r in winv if _is_c3_rec(recs[r][0], kinds) and r not in known)
     after_s = [r for r in foreign if r not in inv["inventory"]]
     _need(not after_s, "a C3 attempt was launched after the campaign witness: dated amendment required ("
@@ -3753,7 +3933,8 @@ def seal_witness(binding: Mapping[str, Any], reh: Mapping[str, Any], host_record
             "runner_checkout_sha": trec["runner_checkout_sha"],
             "probe_run_id": probe["run_id"], "probe_record_sha256": probe["record_sha256"],
             "probe_archive_digest": probe["archive_digest"],
-            "refused_after_closure": probe["refused"], "window_other_runs": probe["other"]}  # fmt: skip
+            "refused_after_closure": probe["refused"], "window_other_runs": probe["other"],
+            "rehearsal_void_runs": sorted(void)}  # fmt: skip
 
 
 def _lv_block(runs: list[dict[str, Any]], extras: Sequence[Mapping[str, Any]] = (),
@@ -4073,11 +4254,13 @@ def _forced_blocks(read: Callable[[str], bytes], s_sha: str, logdir_name: str
 
 def build_manifest(t_sha: str, s_sha: str, c3dir_rel: str = C3_REL, *, rebuilt: Mapping[str, Any],
                    ci: Mapping[str, Any], parhist: Mapping[str, Any],
-                   validation: Mapping[str, Any], host_records: Path | None = None,
+                   validation: Mapping[str, Any], seal_sha: str, host_records: Path | None = None,
                    generated: Path | None = None) -> dict[str, Any]:  # fmt: skip
     """The seal manifest of memo section 3, read from the blobs at ``T`` (raises ``_Problem``);
     ``rebuilt`` the per-file digests of ``rebuild_all`` (finding 3), ``ci`` / ``parhist`` the two
-    validated forced-path blocks (finding 4)."""
+    validated forced-path blocks (finding 4).  ``seal_sha`` is P2 (clarification 10): the commit the
+    seal runs at (``t_sha`` itself when P2 = T); the records are read at ``t_sha``, the plan and the
+    script at ``seal_sha``."""
     show = lambda rel: _show(t_sha, f"{c3dir_rel}/{rel}")  # noqa: E731
     ledger_raw, bind_raw, reh_raw = show(LEDGER_NAME), show(BINDING_NAME), show(REHEARSAL_NAME)
     hrec_raw = show(REHEARSAL_HOST_RECORD_NAME)
@@ -4087,8 +4270,8 @@ def build_manifest(t_sha: str, s_sha: str, c3dir_rel: str = C3_REL, *, rebuilt: 
     ledger = json.loads(ledger_raw)
     p_sha = _post_of(t_sha)  # clarification 9: T has exactly one parent, the postprocessing commit P
     plan_s, plan_p, plan_t = _show(s_sha, PLAN_REL), _show(p_sha, PLAN_REL), _show(t_sha, PLAN_REL)
-    text_t = plan_t.decode("utf-8")
-    lines = _hold_lines(text_t)
+    plan_p2 = _show(seal_sha, PLAN_REL)
+    lines = _hold_lines(plan_p2.decode("utf-8"))
     _need(len(lines) == 1, f"{len(lines)} hold-marker lines in the plan")
     units: dict[str, Any] = {}
     npz: dict[str, set[Any]] = {"M_B": set(), "M_K": set()}
@@ -4130,14 +4313,20 @@ def build_manifest(t_sha: str, s_sha: str, c3dir_rel: str = C3_REL, *, rebuilt: 
     _need(bool(b1r), "no b1 attempt-2 record is committed")
     topas = {**ledger["topas"], "no_topas_bundles": True, "no_topas_records": True}
     lv = lv_accounting(binding, reh, json.loads(hrec_raw), host_records, t_sha)
+    why2, changed, added = (None, [], []) if seal_sha == t_sha else _seal_defs_problem(
+        _show(t_sha, SELF_REL), _show(seal_sha, SELF_REL))  # fmt: skip
+    _need(why2 is None, f"T -> P2: {why2}")
     _need(len(npz["M_B"]) == 1 and len(npz["M_K"]) == 1, "the npz sha256 of a table is not unique")
     return {
         "schema": SCHEMA_SEAL, "evidence_sha": s_sha, "bind_sha": t_sha,
         "postprocessing_sha": p_sha, "postprocessing_script_sha256": _sha(_show(p_sha, SELF_REL)),
         "postprocessing_rule": POSTPROC_RULE,
+        "seal_sha": seal_sha, "seal_script_sha256": _sha(_show(seal_sha, SELF_REL)),
+        "seal_rule": POSTPROC2_RULE, "seal_changed_defs": changed, "seal_added_defs": added,
         "rehearsal_sha": reh["code_sha"], "src_ionmc_tree": C3_SRC_TREE, "plan_rel": PLAN_REL,
         "plan_sha256_at_S": _sha(plan_s), "plan_sha256_at_P": _sha(plan_p), "plan_sha256_at_T": _sha(plan_t),
-        "a13_rule_text_sha256": _a13_of(plan_t), "a13_rule_text_sha256_at_S": _a13_of(plan_s),
+        "plan_sha256_at_P2": _sha(plan_p2),
+        "a13_rule_text_sha256": _a13_of(plan_p2), "a13_rule_text_sha256_at_S": _a13_of(plan_s),
         "hold_marker_line": lines[0], "hold_marker_line_sha256": _sha(lines[0].encode("utf-8")),
         **{k: binding.get(k) for k in HOLD_KEYS},
         "lv_accounting": lv,
@@ -4171,9 +4360,12 @@ def _seal_check(m: Mapping[str, Any], head: str, generated: Path | None,
     _need("source" not in _walk_keys(m), "the manifest carries a `source` key")
     _need(m.get("footer") == FOOTER and m.get("not_a_clinical_claim") is True, "footer missing")
     s_sha, t_sha, r_sha = m["evidence_sha"], m["bind_sha"], m["rehearsal_sha"]
-    for nm, v in (("evidence_sha", s_sha), ("bind_sha", t_sha), ("rehearsal_sha", r_sha)):
+    p2 = m["seal_sha"]  # clarification 10: the commit the seal ran at (P2; T itself when P2 = T)
+    for nm, v in (("evidence_sha", s_sha), ("bind_sha", t_sha), ("rehearsal_sha", r_sha),
+                  ("seal_sha", p2)):  # fmt: skip
         _need(isinstance(v, str) and bool(_HEX40.fullmatch(v)), f"{nm} is not a 40-hex commit")
     head_rev = _rev(head)
+    _need(_bind_commit_of(head_rev) == t_sha, "bind_sha is not the commit that adds the seed binding")
     mrel = f"{C3_REL}/{SEAL_MANIFEST_NAME}"
     p_sha = _post_of(t_sha)  # exactly one parent (clarification 9 (b)); a merge is refused
     _need(isinstance(m.get("postprocessing_sha"), str) and _HEX40.fullmatch(m["postprocessing_sha"]) is not None
@@ -4184,11 +4376,23 @@ def _seal_check(m: Mapping[str, Any], head: str, generated: Path | None,
     _need(_is_ancestor(s_sha, p_sha) and _is_ancestor(p_sha, t_sha) and p_sha != t_sha
           and s_sha != t_sha, "S is not an ancestor of (or equal to) P, or P is not a proper ancestor of T")  # fmt: skip
     _need(_is_ancestor(r_sha, s_sha), "R is not an ancestor of S")
-    if head_rev != t_sha:  # T -> U adds only the manifest
-        _need(_is_ancestor(t_sha, head_rev), "T is not an ancestor of HEAD")
-        diff = sorted(_diff_status(t_sha, head_rev))
+    _need(m.get("seal_script_sha256") == _sha(_show(p2, SELF_REL)),
+          "seal_script_sha256 differs from the script at P2")  # fmt: skip
+    _need(m.get("seal_rule") == POSTPROC2_RULE, "the T -> P2 rule text differs")
+    why2 = _seal_diff_problem(t_sha, p2)
+    _need(why2 is None, f"T -> P2: {why2}")
+    _need(_is_ancestor(t_sha, p2) and _is_ancestor(p2, head_rev), "P2 is not between T and HEAD")
+    if p2 == t_sha:
+        want_defs: tuple[list[str], list[str]] = ([], [])
+    else:
+        _, want_ch, want_ad = _seal_defs_problem(_show(t_sha, SELF_REL), _show(p2, SELF_REL))
+        want_defs = (want_ch, want_ad)
+    _need((m.get("seal_changed_defs"), m.get("seal_added_defs")) == want_defs,
+          "seal_changed_defs / seal_added_defs differ from the recomputed definition diff")  # fmt: skip
+    if head_rev != p2:  # P2 -> U adds only the manifest
+        diff = sorted(_diff_status(p2, head_rev))
         want_u = sorted(("A", p) for p in (mrel, *(f"{C3_REL}/{n}" for n in _forced_names())))
-        _need(diff == want_u, "T -> U is not exactly the addition of the manifest and its forced-path "
+        _need(diff == want_u, "P2 -> U is not exactly the addition of the manifest and its forced-path "
                               f"evidence files: {diff[:6]}")  # fmt: skip
         _need(json.loads(_show(head_rev, mrel)) == dict(m), "the committed manifest differs")
     why_p = _postproc_diff_problem(s_sha, p_sha)
@@ -4197,13 +4401,16 @@ def _seal_check(m: Mapping[str, Any], head: str, generated: Path | None,
     _need(_rev(f"{s_sha}:src/ionmc") == C3_SRC_TREE == m["src_ionmc_tree"],
           "HEAD:src/ionmc at S is not the frozen C3_SRC_TREE")  # fmt: skip
     # plan, a13, hold marker
-    plan_s, plan_p, plan_t, plan_h = (_show(r, PLAN_REL) for r in (s_sha, p_sha, t_sha, head_rev))
+    plan_s, plan_p, plan_t, plan_p2, plan_h = (
+        _show(r, PLAN_REL) for r in (s_sha, p_sha, t_sha, p2, head_rev))  # fmt: skip
     _need(_sha(plan_s) == m["plan_sha256_at_S"]
           == json.loads(_show(head_rev, f"{C3_REL}/{BINDING_NAME}")).get("plan_sha256"),
           "the plan blob at S differs from the manifest or the binding")  # fmt: skip
-    _need(_sha(plan_p) == _sha(plan_t) == _sha(plan_h) == m["plan_sha256_at_P"] == m["plan_sha256_at_T"],
-          "the plan blob differs between P, T, HEAD or the manifest")  # fmt: skip
-    for what, pb in (("S", plan_s), ("P", plan_p), ("HEAD", plan_h)):
+    _need(_sha(plan_p) == _sha(plan_t) == m["plan_sha256_at_P"] == m["plan_sha256_at_T"],
+          "the plan blob differs between P, T or the manifest")  # fmt: skip
+    _need(_sha(plan_p2) == _sha(plan_h) == m["plan_sha256_at_P2"],
+          "the plan blob differs between P2, HEAD or the manifest")  # fmt: skip
+    for what, pb in (("S", plan_s), ("P", plan_p), ("T", plan_t), ("P2", plan_p2), ("HEAD", plan_h)):
         _need(_a13_of(pb) == A13_HASH_EXPECTED == m["a13_rule_text_sha256"]
               == m["a13_rule_text_sha256_at_S"], f"the a13 hash at {what} differs")  # fmt: skip
     text = plan_h.decode("utf-8")
@@ -4442,7 +4649,8 @@ def _print_refused(t_sha: str, head: str, hrs: Path | None) -> None:
 def cmd_seal(generated: Path | None = None, host_records: Path | None = None,
              ci_json: Path | None = None, parhist_log: Path | None = None,
              val_json: Path | None = None) -> int:  # fmt: skip
-    """Sandbox, HEAD = T: write ONCE ``c3/seal-manifest.json`` (and the copied forced-path evidence
+    """Sandbox, HEAD = P2 (clarification 10: T itself, or a later commit obeying the T -> P2 rule; T is the
+    unique first-parent commit that adds the seed binding): write ONCE ``c3/seal-manifest.json`` (and the copied forced-path evidence
     ``c3/ci-at-S.json``, ``c3/parhist-ci-at-S/``) after the allowed-diff rule S -> T, the hold
     marker, the a13 hash, the digests, the REBUILD of every summary / PAR-HIST copy from the signed
     partials and the validation of the two REQUIRED inputs (``--ci-json``, ``--parhist-log``).
@@ -4458,8 +4666,9 @@ def cmd_seal(generated: Path | None = None, host_records: Path | None = None,
     try:
         with MEM.address_space_limit(SEAL_RLIMIT_AS):
             try:
-                t_sha = _rev("HEAD")
-                _topas_problem(t_sha)
+                head = _rev("HEAD")  # P2 (clarification 10); T itself when P2 = T
+                t_sha = _bind_commit_of(head)
+                _topas_problem(head)
                 binding = json.loads(_show(t_sha, f"{C3_REL}/{BINDING_NAME}"))
                 s_sha = str(binding["code_sha"])
                 p_sha = _post_of(t_sha)
@@ -4469,6 +4678,8 @@ def cmd_seal(generated: Path | None = None, host_records: Path | None = None,
                 why_p = _postproc_diff_problem(s_sha, p_sha)
                 _need(why_p is None, f"S -> P: {why_p}")
                 _diff_rule_problem(p_sha, t_sha)
+                why2 = _seal_diff_problem(t_sha, head)  # before any rebuild: a violation costs none
+                _need(why2 is None, f"T -> P2: {why2}")
                 files, ci, ph, val = forced_path_inputs(ci_json, parhist_log, s_sha, val_json)
                 gen = generated if generated is not None else D.generated_dir()
                 hrs = host_records if host_records is not None else D.host_records_dir()
@@ -4478,12 +4689,13 @@ def cmd_seal(generated: Path | None = None, host_records: Path | None = None,
                 rebuilt = rebuild_all(binding, reh, lambda n: _show(t_sha, f"{C3_REL}/{n}"), gen, hrs,
                                       s_sha, monitor=mon)  # fmt: skip
                 manifest = build_manifest(t_sha, s_sha, rebuilt=rebuilt, ci=ci, parhist=ph,
-                                          validation=val, host_records=hrs, generated=gen)  # fmt: skip
+                                          validation=val, seal_sha=head, host_records=hrs,
+                                          generated=gen)  # fmt: skip
             except _Problem as exc:
                 raise refuse(str(exc)) from exc
             except (KeyError, TypeError, ValueError) as exc:
                 raise refuse(f"malformed record: {type(exc).__name__}: {exc}") from exc
-            why = seal_problem(manifest, t_sha, generated=generated, host_records=host_records,
+            why = seal_problem(manifest, head, generated=generated, host_records=host_records,
                                pending=files, monitor=MEM.Monitor(
                                    "seal-check", len(c3_units()) + len(binding["parhist_entries"]),
                                    SEAL_PEAK_BUDGET))  # fmt: skip
@@ -4497,9 +4709,9 @@ def cmd_seal(generated: Path | None = None, host_records: Path | None = None,
         with p.open("xb") as fh:
             fh.write(data)
     _write_once(out, _dump(manifest))
-    _print_refused(t_sha, t_sha, hrs)
+    _print_refused(t_sha, head, hrs)
     print(f"seal: wrote {SEAL_MANIFEST_NAME} and {len(files)} forced-path evidence files "
-          f"(S {s_sha[:12]}, T {t_sha[:12]}); commit it as U")  # fmt: skip
+          f"(S {s_sha[:12]}, T {t_sha[:12]}, P2 {head[:12]}); commit it as U")  # fmt: skip
     return 0
 
 

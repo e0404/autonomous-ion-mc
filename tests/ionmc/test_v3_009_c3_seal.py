@@ -14,6 +14,7 @@ import hashlib
 import importlib.util
 import json
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -899,7 +900,10 @@ def _put(root: Path, rel: str, data: bytes | str) -> None:
     p.write_bytes(data if isinstance(data, bytes) else data.encode())
 
 
-SELF_PLACEHOLDER = "# placeholder for validation/scripts/nuclear/v3009_c3.py\n"
+SELF_PLACEHOLDER = (  # real top-level definitions: the T -> P2 definition rule parses the script
+    "# placeholder for validation/scripts/nuclear/v3009_c3.py\nimport os\n\nX = 1\n\n\n"
+    "def seal_witness():\n    return 1\n\n\ndef rebuild_all():\n    return 1\n"
+)
 DRIVER_PLACEHOLDER = "# placeholder for the pinned validation/scripts/nuclear/v3009_driver.py\n"
 
 
@@ -932,9 +936,13 @@ def plan_without_hold(text: str) -> str:
 
 
 @pytest.fixture
-def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> Any:
     """A real temporary git repository R -> S (records), the plan with a cleared hold marker, the
-    real ledger, a PAR-HIST ledger, b1 attempt-2 stubs; ``C.ROOT`` and the src tree are patched."""
+    real ledger, a PAR-HIST ledger, b1 attempt-2 stubs; ``C.ROOT`` and the src tree are patched.
+    ``request.param`` (indirect, a dict): ``{"void": [ids], "real": bool}`` lists the VOID rehearsal
+    runs in the rehearsal record; ``evidence_tree`` then writes their records (synthetic and pinned,
+    or the real signed bytes when ``real``)."""
+    param = dict(getattr(request, "param", None) or {})
     root = tmp_path / "repo"
     root.mkdir()
     git(root, "init", "-q")
@@ -973,7 +981,8 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
            "hold_response_sha256": IR_RESP_SHA, "hold_disposition_sha256": DISP_SHA,
            "hold_amendment_heading": AMEND_HEADING,
            "duration_seconds": REH_RUN_DURATION, "footer": C.FOOTER,
-           "published_manifest": REH_PUB, "stage_manifest_sha256": REH_STAGE_MANIFEST}  # fmt: skip
+           "published_manifest": REH_PUB, "stage_manifest_sha256": REH_STAGE_MANIFEST,
+           "void_rehearsal_runs": sorted(param.get("void", []))}  # fmt: skip
     _put(root, f"{C.C3_REL}/{C.REHEARSAL_NAME}", json.dumps(reh, indent=1) + "\n")
     _put(root, f"{C.C3_REL}/{C.REHEARSAL_HOST_RECORD_NAME}", REH_HREC)
     # the rehearsal validator / recomputation are tested apart (the rehearse --bind tests and
@@ -984,7 +993,7 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     s_sha = commit(root, "S")
     monkeypatch.setattr(C, "_collect_parhist_nodes", lambda: list(PH_NODES))
     rp = {"root": root, "tmp": tmp_path, "R": r_sha, "S": s_sha, "tree": tree, "hold": hold_sha,
-          "plan_sha": _sha(plan_b), "mp": monkeypatch, "reh": reh}  # fmt: skip
+          "plan_sha": _sha(plan_b), "mp": monkeypatch, "reh": reh, "param": param}  # fmt: skip
     rp["ci_json"] = make_ci(tmp_path, s_sha)
     rp["parhist_log"] = make_log(tmp_path, s_sha)
     rp["val_json"] = make_val(tmp_path, s_sha, rp["ci_json"], rp["parhist_log"])
@@ -1240,6 +1249,16 @@ def evidence_tree(
     for d in (gen, hr):
         shutil.rmtree(d, ignore_errors=True)
     hr.mkdir()
+    for vid in rp["param"].get(
+        "void", []
+    ):  # the VOID rehearsal runs listed by the rehearsal record
+        if rp["param"].get("real"):
+            real = ROOT / ".ionmc-cache" / "host-run-records" / f"{vid}.json"
+            if not real.is_file():
+                pytest.skip("void host record not materialized")
+            (hr / f"{vid}.json").write_bytes(real.read_bytes())
+        else:
+            (hr / f"{vid}.json").write_bytes(_pin(rp["mp"], _void_rec(vid), vid))
     sub = C.GENERATED_SUBDIR["evidence"]
     argv_of: dict[str, tuple[list[str], str]] = {
         "RUN-reh": (C.expected_argv_c3({"cmd": "rehearse"}), rp["R"])}  # fmt: skip
@@ -1698,7 +1717,7 @@ def test_seal_t_to_u_allows_only_the_manifest(repo: Any) -> None:
     _put(root, "stray.txt", "x")
     u_sha = commit(root, "U with a stray file")
     why = C.seal_problem(m, u_sha, generated=gen, host_records=hr)
-    assert why is not None and "T -> U" in why
+    assert why is not None and "P2 -> U" in why
     git(root, "reset", "-q", "--hard", t_sha)
     (root / C.C3_REL / C.SEAL_MANIFEST_NAME).write_text(json.dumps(m))
     for rel, data in repo["pending"].items():  # the reset removed the tracked evidence files
@@ -1756,10 +1775,19 @@ def _flip_diff_rule(m: dict[str, Any]) -> None:
     m["allowed_diff_rule"] = m["allowed_diff_rule"] + " "
 
 
+def _flip_seal_sha(m: dict[str, Any]) -> None:
+    m["seal_sha"] = "0" * 40
+
+
+def _flip_seal_rule(m: dict[str, Any]) -> None:
+    m["seal_rule"] = m["seal_rule"] + " "
+
+
 @pytest.mark.parametrize("flip", [_flip_summary, _flip_binding, _flip_b1, _flip_published,
                                   _flip_host, _flip_a13, _flip_post_sha, _flip_post_script,
                                   _flip_plan_p, _flip_plan_s, _flip_post_rule,
-                                  _flip_diff_rule])  # fmt: skip
+                                  _flip_diff_rule, _flip_seal_sha,
+                                  _flip_seal_rule])  # fmt: skip
 def test_seal_problem_detects_a_flipped_digest(repo: Any, flip: Any) -> None:
     gen, hr, m, _u = _seal_setup(repo)
     t_sha, pend = repo["T"], repo["pending"]
@@ -2132,7 +2160,7 @@ def test_seal_problem_detects_a_tampered_copied_evidence_file(repo: Any) -> None
     why = C.seal_problem(
         m, commit(root, "U-short"), generated=gen, host_records=hr, verify_runs=False
     )
-    assert why is not None and "T -> U" in why
+    assert why is not None and "P2 -> U" in why
 
 
 def test_cli_seal_takes_the_forced_path_inputs_only_for_the_manifest(repo: Any) -> None:
@@ -2935,7 +2963,7 @@ SEAL_WITNESS_KEYS = {
     "id_order_note", "closure_registry_entry_sha256", "probe_registry_entry_sha256",
     "closure_file_sha256", "closure_argv_prefixes", "closure_shas", "runner_checkout_sha",
     "probe_run_id", "probe_record_sha256", "probe_archive_digest", "refused_after_closure",
-    "window_other_runs",
+    "window_other_runs", "rehearsal_void_runs",
 }  # fmt: skip
 
 
@@ -3985,3 +4013,432 @@ def test_seal_verify_refuses_a_malformed_manifest_with_exit_2(
     with pytest.raises(SystemExit) as exc:
         C.cmd_seal_verify(gen, hr)
     assert exc.value.code == 2
+
+
+# --- A-13 clarification 10: the seal-time correction commit P2 (S -> P -> T -> P2 -> U) ---------
+T_C10 = "8e52a05ce418a301749670906c6b6f485d6e5a50"  # the campaign-3 bind commit named by the plan
+REAL_VOID_RECORDS = ROOT / ".ionmc-cache" / "host-run-records"
+
+
+def make_p2(rp: Any, edit: Any, n_commits: int = 1) -> str:
+    """P2 (clarification 10) on top of T: ``edit`` is a callable (run ``n_commits`` times, a commit
+    each), a list of callables (one commit each) or ``None`` (P2 = T)."""
+    edits = list(edit) if isinstance(edit, list | tuple) else [edit] * n_commits
+    rp["P2"] = rp["T"]
+    for e in edits if edit is not None else []:
+        e(rp["root"])
+        rp["P2"] = commit(rp["root"], "P2")
+    return str(rp["P2"])
+
+
+def p2_sealed(rp: Any, edit: Any, n_commits: int = 1) -> tuple[Path, Path]:
+    """``seal --bind`` at P (an allowed S -> P diff), commit T, then P2 after T."""
+    gen, hr = sealed_repo(rp, post=_p_allowed)
+    make_p2(rp, edit, n_commits)
+    return gen, hr
+
+
+def _self_edit(old: str, new: str) -> Any:
+    def edit(root: Path) -> None:
+        text = (root / C.SELF_REL).read_text()
+        assert old in text, old
+        (root / C.SELF_REL).write_text(text.replace(old, new, 1))
+
+    return edit
+
+
+def _self_append(text: str) -> Any:
+    def edit(root: Path) -> None:
+        (root / C.SELF_REL).write_text((root / C.SELF_REL).read_text() + text)
+
+    return edit
+
+
+# (edit, changed definitions, added definitions)
+P2_ACCEPTED: dict[str, Any] = {
+    "p2-equals-t": (None, [], []),
+    "self-modified": (_self_append("# a comment\n"), [], []),
+    "c3-test-added": (
+        lambda root: _put(root, "tests/ionmc/test_v3_009_c3_extra.py", "# e\n"), [], []),
+    "c3-test-modified": (
+        lambda root: _put(root, "tests/ionmc/test_v3_009_c3_dummy.py", "# changed\n"), [], []),
+    "plan-insert": (lambda root: _plan_insert_top(root, "- 2026-12-24 (a P2 insertion)\n"), [], []),
+    "allowed-def-changed": (
+        _self_edit("def seal_witness():\n    return 1", "def seal_witness():\n    return 2"),
+        ["seal_witness"], []),
+    "new-def-and-import": (
+        _self_append("import json\n\n\ndef helper_new():\n    return json.dumps(1)\n"),
+        [], ["helper_new"]),
+    "new-constant-with-docstring": (_self_append('NEW_C = 5\n"""A new constant."""\n'), [],
+                                    ["NEW_C"]),
+    "three-linear-commits": (
+        [_self_append("# 1\n"), _self_append("# 2\n"), _self_append("def h3():\n    return 3\n")],
+        [], ["h3"]),
+}  # fmt: skip
+
+
+def _rebind_at_another_commit(root: Path) -> None:
+    """A branch from P that adds the seed binding again (T is not an ancestor of the new tip)."""
+    t = git(root, "rev-parse", "HEAD")
+    rel = f"{C.C3_REL}/{C.BINDING_NAME}"
+    data = git(root, "show", f"{t}:{rel}")
+    git(root, "checkout", "-q", "-b", "rebound", f"{t}^")
+    _put(root, rel, data + "\n")
+
+
+def _merge_side_branch(root: Path) -> None:
+    base = git(root, "rev-parse", "--abbrev-ref", "HEAD")
+    git(root, "checkout", "-q", "-b", "side")
+    _put(root, "tests/ionmc/test_v3_009_c3_side.py", "# side\n")
+    commit(root, "side")
+    git(root, "checkout", "-q", base)
+    git(root, "merge", "-q", "--no-ff", "-m", "merge", "side")
+
+
+def _delete_then_readd_binding() -> list[Any]:
+    rel = f"{C.C3_REL}/{C.BINDING_NAME}"
+    keep: dict[str, str] = {}
+
+    def delete(root: Path) -> None:
+        keep["data"] = (root / rel).read_text()
+        (root / rel).unlink()
+
+    def readd(root: Path) -> None:
+        _put(root, rel, keep["data"])
+
+    return [delete, readd]
+
+
+P2_REFUSED: dict[str, tuple[Any, str]] = {
+    "extra-file": (lambda root: _put(root, "stray.txt", "x"), "more than the allowed paths"),
+    "src": (lambda root: _put(root, "src/ionmc/x.py", "x = 2\n"), "more than the allowed paths"),
+    "infrastructure": (lambda root: _put(root, "infrastructure/a.txt", "i\n"),
+                       "more than the allowed paths"),
+    "driver-edit": (lambda root: (root / C.DRIVER_REL).write_text(DRIVER_PLACEHOLDER + "# e\n"),
+                    "more than the allowed paths"),
+    "other-script": (lambda root: _put(root, "validation/scripts/y.py", "y = 2\n"),
+                     "more than the allowed paths"),
+    "bounded-memory-edit": (
+        lambda root: _put(root, "validation/scripts/nuclear/bounded_memory.py", "# b\n"),
+        "more than the allowed paths"),
+    "other-test": (lambda root: _put(root, "tests/z.py", "z = 2\n"), "more than the allowed paths"),
+    "non-c3-test-added": (lambda root: _put(root, "tests/ionmc/test_other.py", "# d\n"),
+                          "more than the allowed paths"),
+    "c3-record": (lambda root: _put(root, f"{C.C3_REL}/notes.json", "{}"),
+                  "more than the allowed paths"),
+    "c3-test-deleted": (lambda root: (root / "tests/ionmc/test_v3_009_c3_dummy.py").unlink(),
+                        "more than the allowed paths"),
+    "plan-line-deleted": (_plan_delete_first_line, "deletes plan lines"),
+    "self-deleted": (lambda root: (root / C.SELF_REL).unlink(), "more than the allowed paths"),
+    "second-hold-line": (
+        lambda root: (root / C.PLAN_REL).write_text(
+            (root / C.PLAN_REL).read_text() + MARKER.replace("2026-12-24", "2026-12-25") + "\n"),
+        "hold-marker lines"),
+    "a13-region-insert": (
+        lambda root: _plan_insert_after(root, C.RULE_HEADER, "an inserted line\n"),
+                          "a13 hash"),
+    "frozen-def-changed": (
+        _self_edit("def rebuild_all():\n    return 1", "def rebuild_all():\n    return 2"),
+        "frozen top-level definition"),
+    "constant-changed": (_self_edit("X = 1", "X = 2"), "frozen top-level definition"),
+    "def-removed": (_self_edit("def rebuild_all():\n    return 1\n", ""),
+                    "top-level definition of T is removed"),
+    "import-removed": (_self_edit("import os\n", ""), "an import of T is removed"),
+    "new-assignment-with-call": (_self_append("NEW_C = len('x')\n"), "contains a call"),
+    "global-in-changed-def": (
+        _self_edit("def seal_witness():\n    return 1",
+                   "def seal_witness():\n    global X\n    X = 2\n    return 1"),
+        "uses global or nonlocal"),
+    "setattr-in-new-def": (
+        _self_append("def helper_new():\n    setattr(object, 'a', 1)\n"), "calls setattr"),
+    "two-parent-p2": (_merge_side_branch, "a merge commit lies between T and HEAD"),
+    "rebound-at-another-commit": (_rebind_at_another_commit, "P -> T"),
+    "binding-added-twice": (_delete_then_readd_binding(),
+                            "exactly one commit must add the seed binding"),
+}  # fmt: skip
+
+
+def _p2_setup(repo: Any, edit: Any) -> tuple[Path, Path, dict[str, Any], str]:
+    gen, hr = p2_sealed(repo, edit)
+    assert seal_cmd(repo, gen, hr) == 0
+    m = json.loads((repo["root"] / C.C3_REL / C.SEAL_MANIFEST_NAME).read_text())
+    c3 = repo["root"] / C.C3_REL
+    repo["pending"] = {rel: (c3 / rel).read_bytes() for rel in C._forced_names()}
+    return gen, hr, m, commit(repo["root"], "U")
+
+
+def test_seal_at_t_is_the_p2_equals_t_case(repo: Any) -> None:
+    gen, hr, m, u_sha = _p2_setup(repo, None)
+    assert m["seal_sha"] == m["bind_sha"] == repo["T"]
+    assert m["seal_changed_defs"] == [] and m["seal_added_defs"] == []
+    assert m["plan_sha256_at_P2"] == m["plan_sha256_at_T"]
+    assert m["seal_rule"] == C.POSTPROC2_RULE
+    assert m["seal_script_sha256"] == _sha((SELF_PLACEHOLDER + "# postprocessing edit\n").encode())
+    assert C.seal_problem(m, u_sha, generated=gen, host_records=hr) is None
+
+
+@pytest.mark.parametrize("what", sorted(P2_ACCEPTED))
+def test_seal_t_to_p2_rule_accepts(repo: Any, what: str) -> None:
+    edit, changed, added = P2_ACCEPTED[what]
+    gen, hr, m, u_sha = _p2_setup(repo, edit)
+    assert m["bind_sha"] == repo["T"] and m["seal_sha"] == repo["P2"]
+    assert (m["seal_sha"] == m["bind_sha"]) is (what == "p2-equals-t")
+    assert m["postprocessing_sha"] == repo["P"] != repo["T"]
+    assert m["seal_changed_defs"] == changed and m["seal_added_defs"] == added
+    assert m["seal_script_sha256"] == _sha(_show_blob(repo["root"], repo["P2"], C.SELF_REL))
+    assert C.seal_problem(m, u_sha, generated=gen, host_records=hr) is None
+    assert C.cmd_seal_verify(gen, hr) == 0
+
+
+def _show_blob(root: Path, rev: str, rel: str) -> bytes:
+    return subprocess.run(["git", "show", f"{rev}:{rel}"], cwd=root, check=True,
+                          capture_output=True).stdout  # fmt: skip
+
+
+@pytest.mark.parametrize("what", sorted(P2_REFUSED))
+def test_seal_t_to_p2_rule_refuses(repo: Any, capsys: Any, what: str) -> None:
+    edit, needle = P2_REFUSED[what]
+    gen, hr = p2_sealed(repo, edit)
+    _refused_with(repo, gen, hr, capsys, needle)
+
+
+def test_cmd_seal_refuses_the_t_to_p2_rule_before_any_rebuild(
+    repo: Any, capsys: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def boom(*a: Any, **k: Any) -> Any:
+        raise AssertionError("rebuild_all ran before the T -> P2 rule")
+
+    gen, hr = p2_sealed(repo, lambda root: _put(root, "stray.txt", "x"))
+    monkeypatch.setattr(C, "rebuild_all", boom)
+    _refused_with(repo, gen, hr, capsys, "T -> P2: T -> P2 changes more than the allowed paths")
+
+
+def test_seal_p2_to_u_allows_only_the_manifest(repo: Any) -> None:
+    gen, hr, m, u_sha = _p2_setup(repo, _self_append("# a comment\n"))
+    root = repo["root"]
+    assert C.seal_problem(m, u_sha, generated=gen, host_records=hr) is None
+    for what, edit in (("stray", lambda: _put(root, "stray.txt", "x")),
+                       ("script", lambda: (root / C.SELF_REL).write_text("# changed after P2\n")),
+                       ("plan", lambda: (root / C.PLAN_REL).write_text(
+                           (root / C.PLAN_REL).read_text() + "an edit\n"))):  # fmt: skip
+        git(root, "reset", "-q", "--hard", u_sha)
+        edit()
+        why = C.seal_problem(m, commit(root, what), generated=gen, host_records=hr,
+                             verify_runs=False)  # fmt: skip
+        assert why is not None and "P2 -> U" in why, what
+
+
+def _flip_p2_script(m: dict[str, Any]) -> None:
+    m["seal_script_sha256"] = "0" * 64
+
+
+def _flip_p2_sha_to_t(m: dict[str, Any]) -> None:
+    m["seal_sha"] = m["bind_sha"]
+
+
+def _flip_p2_plan(m: dict[str, Any]) -> None:
+    m["plan_sha256_at_P2"] = "0" * 64
+
+
+def _flip_p2_changed(m: dict[str, Any]) -> None:
+    m["seal_changed_defs"] = ["x"]
+
+
+def _flip_p2_added(m: dict[str, Any]) -> None:
+    m["seal_added_defs"] = [*m["seal_added_defs"], "x"]
+
+
+def _flip_p2_void(m: dict[str, Any]) -> None:
+    m["seal_witness"]["rehearsal_void_runs"] = ["x"]
+
+
+@pytest.mark.parametrize("flip", [_flip_seal_sha, _flip_p2_sha_to_t, _flip_p2_script,
+                                  _flip_seal_rule, _flip_p2_plan, _flip_p2_changed,
+                                  _flip_p2_added, _flip_p2_void])  # fmt: skip
+def test_seal_problem_detects_a_flipped_p2_field(repo: Any, flip: Any) -> None:
+    edit = _self_edit("def seal_witness():\n    return 1", "def seal_witness():\n    return 2")
+    gen, hr, m, u_sha = _p2_setup(repo, edit)
+    assert repo["P2"] != repo["T"]
+    bad = json.loads(json.dumps(m))
+    flip(bad)
+    why = C.seal_problem(bad, u_sha, generated=gen, host_records=hr)
+    assert why is not None and why != ""
+
+
+def test_seal_problem_refuses_a_seal_sha_that_is_not_a_descendant_of_t(repo: Any) -> None:
+    gen, hr, m, u_sha = _seal_setup(repo)
+    bad = {**m, "seal_sha": repo["S"]}
+    why = C.seal_problem(bad, u_sha, generated=gen, host_records=hr, verify_runs=False)
+    assert why is not None and "T -> P2" in why
+
+
+def test_seal_defs_problem_pure() -> None:
+    base = SELF_PLACEHOLDER.encode()
+    ok = (None, [], [])
+    assert C._seal_defs_problem(base, base) == ok
+    assert C._seal_defs_problem(base, base + b"# comment\n") == ok
+    assert C._seal_defs_problem(base, base.replace(b"X = 1", b"X  =  1")) == ok  # formatting only
+    assert C._seal_defs_problem(base, b'"""A new module docstring."""\n' + base) == ok
+    why, _, _ = C._seal_defs_problem(base, base + b"def broken(:\n")
+    assert why is not None and "does not parse" in why
+    why, _, _ = C._seal_defs_problem(base, base + b"X = 2\n")
+    assert why is not None and "duplicate top-level name X" in why
+    why, _, _ = C._seal_defs_problem(base + b"X = 2\n", base)
+    assert why is not None and "duplicate top-level name X" in why
+    why, ch, ad = C._seal_defs_problem(
+        base, base.replace(b"return 1\n\n\ndef rebuild", b"return 2\n\n\ndef rebuild")
+    )
+    assert why is None and ch == ["seal_witness"] and ad == []  # fmt: skip
+    # a docstring of an existing constant counts as a change of that frozen definition
+    t = base + b'K = 1\n"""old"""\n'
+    why, _, _ = C._seal_defs_problem(t, base + b'K = 1\n"""new"""\n')
+    assert why is not None and "frozen top-level definition" in why
+    why, _, ad = C._seal_defs_problem(base, base + b'K = 1\n"""a docstring"""\n')
+    assert why is None and ad == ["K"]
+    for bad in (b"if True:\n    pass\n", b"print(1)\n"):  # another top-level statement
+        why, _, _ = C._seal_defs_problem(base, base + bad)
+        assert why is not None and "other top-level statements" in why
+    for bad_assign in (b"K = (lambda: 1)\n", b"K = [i for i in range(2)]\n", b"K = f()\n"):
+        why, _, _ = C._seal_defs_problem(base, base + bad_assign)
+        assert why is not None and "contains a call" in why, bad_assign
+    for call in (
+        "globals()",
+        "vars()",
+        "exec('1')",
+        "eval('1')",
+        "__import__('os')",
+        "delattr(1, 'a')",
+    ):
+        why, _, _ = C._seal_defs_problem(base, base + f"def n():\n    return {call}\n".encode())
+        assert why is not None and "calls" in why, call
+
+
+def test_seal_defs_accept_the_real_t_script_and_this_script() -> None:
+    r = subprocess.run(["git", "show", f"{T_C10}:{C.SELF_REL}"], cwd=ROOT, capture_output=True)
+    if r.returncode != 0:
+        pytest.skip("the campaign-3 bind commit is not in this clone")
+    defs, imports, others = C._seal_defs(r.stdout)
+    assert (
+        len(defs) > 300 and imports and others
+    )  # a genuine module, no syntax or duplicate problem
+    here = (ROOT / C.SELF_REL).read_bytes()
+    why, changed, _added = C._seal_defs_problem(r.stdout, here)
+    assert why is None and set(changed) <= set(C.SEAL_DEFS_ALLOWED), (why, changed)
+
+
+def test_bind_commit_of_requires_exactly_one_adding_commit_and_no_merge(repo: Any) -> None:
+    root = repo["root"]
+    with pytest.raises(C._Problem, match=r"found 0"):
+        C._bind_commit_of(repo["S"])  # the binding is not yet added
+    gen, hr = sealed_repo(repo, post=_p_allowed)
+    assert C._bind_commit_of("HEAD") == repo["T"]
+    _put(root, "tests/ionmc/test_v3_009_c3_x.py", "# x\n")
+    after = commit(root, "later")
+    assert C._bind_commit_of(after) == repo["T"]
+    _merge_side_branch(root)
+    with pytest.raises(C._Problem, match="a merge commit lies between T and HEAD"):
+        C._bind_commit_of("HEAD")
+    git(root, "reset", "-q", "--hard", after)
+    for e in _delete_then_readd_binding():
+        e(root)
+        commit(root, "toggle")
+    with pytest.raises(C._Problem, match=r"found 2"):
+        C._bind_commit_of("HEAD")
+
+
+# --- the VOID rehearsal runs of the rehearsal record (clarification 10 (c)) -----------------------
+@pytest.mark.parametrize("repo", [{"void": list(VOID_IDS)}], indirect=True)
+def test_seal_witness_lists_the_void_runs_of_the_rehearsal_record(repo: Any) -> None:
+    gen, hr, m, u_sha = _p2_setup(repo, None)
+    assert m["seal_witness"]["rehearsal_void_runs"] == sorted(VOID_IDS)
+    assert C.seal_problem(m, u_sha, generated=gen, host_records=hr) is None
+    assert C.cmd_seal_verify(gen, hr) == 0
+
+
+@pytest.mark.parametrize("repo", [{"void": list(VOID_IDS), "real": True}], indirect=True)
+def test_seal_witness_accepts_the_real_void_records(repo: Any) -> None:
+    gen, hr, m, u_sha = _p2_setup(repo, None)  # the real signed bytes, no pin monkeypatch
+    assert m["seal_witness"]["rehearsal_void_runs"] == sorted(VOID_IDS)
+    assert C.seal_problem(m, u_sha, generated=gen, host_records=hr) is None
+
+
+def test_seal_refuses_a_non_void_foreign_c3_run_in_the_seal_witness_inventory(
+    repo: Any, capsys: Any
+) -> None:
+    gen, hr = sealed_repo(repo)
+    # a second launched rehearsal run that is not one of the two pinned VOID runs
+    (hr / "RUN-zz-reh2.json").write_bytes(json.dumps(_void_rec(VOID_IDS[0])).encode())
+    _refused_with(repo, gen, hr, capsys, "a rehearsal attempt other than the bound run exists")
+
+
+@pytest.mark.parametrize("repo", [{"void": [VOID_IDS[0]]}], indirect=True)
+def test_seal_refuses_a_void_id_not_listed_by_the_rehearsal_record(repo: Any, capsys: Any) -> None:
+    gen, hr = sealed_repo(repo)
+    (hr / f"{VOID_IDS[1]}.json").write_bytes(_pin(repo["mp"], _void_rec(VOID_IDS[1]), VOID_IDS[1]))
+    _refused_with(repo, gen, hr, capsys, "outside the campaign")
+
+
+@pytest.mark.parametrize("repo", [{"void": list(VOID_IDS)}], indirect=True)
+def test_seal_refuses_a_listed_void_run_with_altered_record_bytes(repo: Any, capsys: Any) -> None:
+    gen, hr = sealed_repo(repo)
+    rid = VOID_IDS[0]
+    path = hr / f"{rid}.json"
+    path.write_bytes(path.read_bytes() + b" ")  # the pinned sha256 no longer matches
+    binding = json.loads((repo["root"] / C.C3_REL / C.BINDING_NAME).read_text())
+    with pytest.raises(C._Problem, match=f"void rehearsal run {rid} is not acceptable"):
+        C.seal_witness(binding, repo["reh"], hr, repo["T"])  # the witness check itself
+    _refused_with(
+        repo, gen, hr, capsys, "the record bytes differ from the pinned void-record sha256"
+    )
+
+
+@pytest.mark.parametrize(
+    "what", ["missing", "not-a-list", "unsorted", "unknown-id", "not-materialized"]
+)
+def test_seal_refuses_a_rehearsal_record_without_a_valid_void_rehearsal_runs(
+    repo: Any, what: str
+) -> None:
+    gen, hr = sealed_repo(repo)
+    reh = json.loads(json.dumps(repo["reh"]))
+    ids = list(VOID_IDS)
+    if what == "missing":
+        del reh["void_rehearsal_runs"]
+    elif what == "not-a-list":
+        reh["void_rehearsal_runs"] = ids[0]
+    elif what == "unsorted":
+        reh["void_rehearsal_runs"] = ids[::-1]
+    elif what == "unknown-id":
+        reh["void_rehearsal_runs"] = ["RUN-other"]
+    else:
+        reh["void_rehearsal_runs"] = [ids[0]]  # listed but no record in the host records
+    binding = json.loads((repo["root"] / C.C3_REL / C.BINDING_NAME).read_text())
+    with pytest.raises(C._Problem) as exc:
+        C.seal_witness(binding, reh, hr, repo["T"])
+    msg = str(exc.value)
+    assert (
+        ("sorted list" in msg)
+        if what in ("missing", "not-a-list", "unsorted")
+        else ("void rehearsal run" in msg or "materialize_host_run_records" in msg)
+    ), msg
+
+
+# --- the pins ---------------------------------------------------------------------------------
+def test_clarification_10_is_pinned_to_the_plan_paragraph() -> None:
+    text = PLAN.read_text(encoding="utf-8")
+    para = next(
+        ln for ln in text.splitlines() if ln.startswith("**[2026-12-24, A-13 clarification 10")
+    )
+    assert C.POSTPROC2_RULE in para
+    assert C.POSTPROC2_RULE.startswith("The diff `git diff --no-renames --name-status T P2`")
+    assert C.POSTPROC2_RULE.endswith("`exec`, `eval` or `__import__`).")
+    for name in C.SEAL_DEFS_ALLOWED:
+        assert f"`{name}`" in C.POSTPROC2_RULE
+    for needle in (T_C10, "RUN-20261224T102304Z-73426577", *C.REHEARSAL_VOID_RUNS):
+        assert needle in para, needle
+    assert len(C._hold_lines(text)) == 1
+    assert C._a13_of(text.encode("utf-8")) == C.A13_HASH_EXPECTED
+    why, info = C.hold_evaluate(text, datetime.now(UTC), blob=lambda rel: C.head_blob(rel, "HEAD"))
+    assert why is None, why
+    disp = json.loads(C.head_blob(C.HOLD_DISPOSITION_REL, "HEAD") or b"{}")
+    section = C.plan_section_bytes(text, disp["amendment_heading"])
+    assert section is not None and _sha(section) == disp["amendment_text_sha256"]
