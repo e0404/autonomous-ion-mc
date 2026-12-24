@@ -939,7 +939,8 @@ def plan_without_hold(text: str) -> str:
 def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> Any:
     """A real temporary git repository R -> S (records), the plan with a cleared hold marker, the
     real ledger, a PAR-HIST ledger, b1 attempt-2 stubs; ``C.ROOT`` and the src tree are patched.
-    ``request.param`` (indirect, a dict): ``{"void": [ids], "real": bool}`` lists the VOID rehearsal
+    ``request.param`` (indirect, a dict): ``{"precommit": bytes}`` carries a configuration
+    file at the base commit; ``{"void": [ids], "real": bool}`` lists the VOID rehearsal
     runs in the rehearsal record; ``evidence_tree`` then writes their records (synthetic and pinned,
     or the real signed bytes when ``real``)."""
     param = dict(getattr(request, "param", None) or {})
@@ -957,6 +958,8 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fixtur
     )  # clarification 9: M SELF_REL is an allowed S -> P entry
     _put(root, C.DRIVER_REL, DRIVER_PLACEHOLDER)  # the driver pin of the S -> P rule
     _put(root, "tests/z.py", "z = 1\n")
+    if "precommit" in param:  # clarification 11: the configuration at the base commit, before S
+        _put(root, C.PRECOMMIT_REL, param["precommit"])
     _put(root, C.HOLD_REQUEST_REL, IR_REQ)
     _put(root, C.HOLD_RESPONSE_REL, IR_RESP)
     _put(root, f"{C.C3_REL}/{C.LEDGER_NAME}", REAL_LEDGER.read_bytes())
@@ -4420,6 +4423,108 @@ def test_seal_refuses_a_rehearsal_record_without_a_valid_void_rehearsal_runs(
         if what in ("missing", "not-a-list", "unsorted")
         else ("void rehearsal run" in msg or "materialize_host_run_records" in msg)
     ), msg
+
+
+# --- clarification 11: the P3 -> U configuration change --------------------------------------
+_CFG_HEAD = "".join(
+    PLAN.parents[2].joinpath(C.PRECOMMIT_REL).read_text().splitlines(keepends=True)[:16]
+)
+CFG = _CFG_HEAD.encode()
+(OLD1, NEW1), (OLD2, NEW2) = C.PRECOMMIT_U_SUBST
+CFG_U = CFG.replace(OLD1, NEW1).replace(OLD2, NEW2)
+CFG_DUP = CFG + OLD1 + b"\n"
+_CFG = [{"precommit": CFG}]
+
+
+def _u_with(
+    repo: Any, cfg: bytes | None, six: bool = True
+) -> tuple[dict[str, Any], str, Path, Path]:
+    """Seal at P2 = T, then write ``cfg`` as the configuration (``None``: leave it) and commit U."""
+    gen, hr = p2_sealed(repo, None)
+    assert seal_cmd(repo, gen, hr) == 0
+    m = json.loads((repo["root"] / C.C3_REL / C.SEAL_MANIFEST_NAME).read_text())
+    repo["pending"] = {
+        rel: (repo["root"] / C.C3_REL / rel).read_bytes() for rel in C._forced_names()
+    }
+    if cfg is not None:
+        _put(repo["root"], C.PRECOMMIT_REL, cfg)
+    return m, commit(repo["root"], "U"), gen, hr
+
+
+def _u_why(repo: Any, cfg: bytes | None) -> str | None:
+    m, u, gen, hr = _u_with(repo, cfg)
+    return C.seal_problem(m, u, generated=gen, host_records=hr, verify_runs=False)
+
+
+def test_the_substitution_constant_matches_the_real_configuration() -> None:
+    lines = PLAN.parents[2].joinpath(C.PRECOMMIT_REL).read_bytes().split(b"\n")
+    assert lines.count(OLD1) == lines.count(OLD2) == 1
+
+
+@pytest.mark.parametrize("repo", _CFG, indirect=True)
+def test_c11_u_without_the_config_entry_is_refused(repo: Any) -> None:
+    why = _u_why(repo, None)
+    assert why is not None and "P3 -> U" in why and C.PRECOMMIT_REL in why
+
+
+@pytest.mark.parametrize("repo", _CFG, indirect=True)
+def test_c11_u_with_the_exact_substitutions_is_accepted(repo: Any) -> None:
+    assert CFG_U != CFG and _u_why(repo, CFG_U) is None
+
+
+@pytest.mark.parametrize("what", ["extra-exclusion", "hook-line", "trailing-newline", "only-first",
+                                  "only-second", "crlf", "unchanged-ws"])  # fmt: skip
+@pytest.mark.parametrize("repo", _CFG, indirect=True)
+def test_c11_u_with_any_other_byte_is_refused(repo: Any, what: str) -> None:
+    cfg = {"extra-exclusion": CFG_U.replace(b"parhist-ci-at-S/)", b"parhist-ci-at-S/|x/)", 1),
+           "hook-line": CFG_U.replace(b"id: ", b"id:  ", 1),
+           "trailing-newline": CFG_U + b"\n",
+           "only-first": CFG.replace(OLD1, NEW1),
+           "only-second": CFG.replace(OLD2, NEW2),
+           "crlf": CFG_U.replace(NEW1 + b"\n", NEW1 + b"\r\n"),
+           "unchanged-ws": CFG_U.replace(b"\n", b" \n", 1)}[what]  # fmt: skip
+    assert cfg != CFG_U
+    why = _u_why(repo, cfg)
+    assert why is not None and "P3 -> U" in why and C.PRECOMMIT_REL in why
+
+
+@pytest.mark.parametrize("repo", [{"precommit": CFG_DUP}], indirect=True)
+def test_c11_a_target_line_twice_forbids_the_config_entry(repo: Any) -> None:
+    why = _u_why(repo, CFG_DUP.replace(OLD1, NEW1).replace(OLD2, NEW2))
+    assert why is not None and "P3 -> U" in why and C.PRECOMMIT_REL in why
+
+
+@pytest.mark.parametrize("repo", [{"precommit": CFG_DUP}], indirect=True)
+def test_c11_a_target_line_twice_accepts_the_six_entries(repo: Any) -> None:
+    assert _u_why(repo, None) is None
+
+
+@pytest.mark.parametrize(
+    "repo", [{"precommit": CFG.replace(OLD2, b"        exclude: ^x$")}], indirect=True
+)
+def test_c11_a_missing_target_line_forbids_the_config_entry(repo: Any) -> None:
+    why = _u_why(repo, CFG_U)
+    assert why is not None and "P3 -> U" in why and C.PRECOMMIT_REL in why
+
+
+def test_c11_no_file_at_p3_and_u_adds_it_is_refused(repo: Any) -> None:
+    why = _u_why(repo, CFG_U)
+    assert why is not None and "P3 -> U" in why and C.PRECOMMIT_REL in why
+
+
+def test_c11_clarification_11_is_pinned_to_the_plan_paragraph() -> None:
+    text = PLAN.read_text(encoding="utf-8")
+    paras = [
+        ln for ln in text.splitlines() if ln.startswith("**[2026-12-24, A-13 clarification 11")
+    ]
+    assert len(paras) == 1
+    for old, new in C.PRECOMMIT_U_SUBST:
+        assert old.decode() in paras[0] and new.decode() in paras[0]
+    assert C.PRECOMMIT_REL in paras[0]
+    assert C.a13_rule_text_sha256().startswith("12640639")
+    assert len(C._hold_lines(text)) == 1
+    why, _ = C.hold_evaluate(text, datetime.now(UTC), blob=lambda rel: C.head_blob(rel, "HEAD"))
+    assert why is None, why
 
 
 # --- the pins ---------------------------------------------------------------------------------

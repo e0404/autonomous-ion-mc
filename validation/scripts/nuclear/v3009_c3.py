@@ -4353,6 +4353,36 @@ def build_manifest(t_sha: str, s_sha: str, c3dir_rel: str = C3_REL, *, rebuilt: 
     }  # fmt: skip
 
 
+PRECOMMIT_REL = ".pre-commit-config.yaml"
+# A-13 clarification 11 (b): the two whole-line substitutions of the P3 -> U configuration change
+# (literals only; eight leading spaces; single backslashes in the file).
+PRECOMMIT_U_SUBST: tuple[tuple[bytes, bytes], ...] = (
+    (b"        exclude: ^experiment/prompts/prepare-v2\\.md$",
+     b"        exclude: ^(?:experiment/prompts/prepare-v2\\.md$|validation/results/nuclear/v3-009/c3/parhist-ci-at-S/)"),
+    (b"        exclude: ^(?:\\.claude/(?:agents|hooks)/|\\.claude/settings\\.json$|\\.mcp\\.json$)",
+     b"        exclude: ^(?:\\.claude/(?:agents|hooks)/|\\.claude/settings\\.json$|\\.mcp\\.json$"
+     b"|validation/results/nuclear/v3-009/c3/parhist-ci-at-S/)"),
+)  # fmt: skip
+
+
+def _precommit_u_problem(p3: str, u: str, diff: list[tuple[str, str]]) -> str | None:
+    """Clarification 11 (b): the `.pre-commit-config.yaml` entry rule of P3 -> U; None when it holds."""
+    entries = [e for e in diff if e[1] == PRECOMMIT_REL]
+    if _git_raw("cat-file", "-e", f"{p3}:{PRECOMMIT_REL}").returncode != 0:
+        return None if not entries else f"P3 -> U: {PRECOMMIT_REL} is absent at P3 and U may carry no entry for it"
+    old = _git_raw("show", f"{p3}:{PRECOMMIT_REL}").stdout
+    lines = old.split(b"\n")
+    if not all(lines.count(a) == 1 for a, _ in PRECOMMIT_U_SUBST):
+        return None if not entries else f"P3 -> U: {PRECOMMIT_REL} lacks the two target lines once each, so no entry is allowed"
+    if entries != [("M", PRECOMMIT_REL)]:
+        return f"P3 -> U: {PRECOMMIT_REL} must have exactly one M entry, got {entries}"
+    want = [dict(PRECOMMIT_U_SUBST).get(ln, ln) for ln in lines]
+    new = _git_raw("show", f"{u}:{PRECOMMIT_REL}").stdout
+    if new != b"\n".join(want):
+        return f"P3 -> U: {PRECOMMIT_REL} at U is not P3's blob with exactly the two whole-line substitutions"
+    return None
+
+
 def _seal_check(m: Mapping[str, Any], head: str, generated: Path | None,
                 host_records: Path | None, verify_runs: bool,
                 pending: Mapping[str, bytes] | None = None, monitor: Any = None) -> None:  # fmt: skip
@@ -4392,6 +4422,9 @@ def _seal_check(m: Mapping[str, Any], head: str, generated: Path | None,
     if head_rev != p2:  # P2 -> U adds only the manifest
         diff = sorted(_diff_status(p2, head_rev))
         want_u = sorted(("A", p) for p in (mrel, *(f"{C3_REL}/{n}" for n in _forced_names())))
+        why_c = _precommit_u_problem(p2, head_rev, diff)
+        _need(why_c is None, str(why_c))
+        diff = [e for e in diff if e[1] != PRECOMMIT_REL]
         _need(diff == want_u, "P2 -> U is not exactly the addition of the manifest and its forced-path "
                               f"evidence files: {diff[:6]}")  # fmt: skip
         _need(json.loads(_show(head_rev, mrel)) == dict(m), "the committed manifest differs")
