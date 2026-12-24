@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import gc
 import hashlib
 import importlib.util
 import json
@@ -903,9 +904,21 @@ DRIVER_PLACEHOLDER = "# placeholder for the pinned validation/scripts/nuclear/v3
 
 
 @pytest.fixture(autouse=True)
-def _enough_memory(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The MemAvailable floor of clarification 9 (e) is about the host, not the synthetic tests."""
+def _enough_memory(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """The MemAvailable floor of clarification 9 (e) is about the host, not the synthetic tests.
+
+    The pre-test heap (Warp, the loaded modules, the S-script snapshot) is frozen for the test:
+    the per-unit ``gc.collect()`` of the bounded chains (about 130 per full seal chain) then
+    walks only the objects the test itself creates. Without this, those collections cost about
+    3.6 s of a 7 s test here and pushed the CI shard past its 30 min cap (run 51515588843).
+    Production is unaffected; the objects a test creates are still collected normally."""
     monkeypatch.setattr(C.MEM, "mem_available", lambda text=None: 64 * C.MEM.GIB)
+    gc.collect()
+    gc.freeze()
+    try:
+        yield
+    finally:
+        gc.unfreeze()
 
 
 def plan_without_hold(text: str) -> str:
@@ -3539,7 +3552,6 @@ def test_void_run_is_listed_in_the_rehearsal_record_and_recomputes(bindw: Any) -
 
 
 # --- A-13 clarification 9: bounded-memory `seal --bind`, the S -> P rule, the P-based seal ----
-import gc  # noqa: E402
 import itertools  # noqa: E402
 import weakref  # noqa: E402
 from importlib.machinery import SourceFileLoader  # noqa: E402
