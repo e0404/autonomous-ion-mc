@@ -1720,7 +1720,7 @@ def test_seal_t_to_u_allows_only_the_manifest(repo: Any) -> None:
     _put(root, "stray.txt", "x")
     u_sha = commit(root, "U with a stray file")
     why = C.seal_problem(m, u_sha, generated=gen, host_records=hr)
-    assert why is not None and "P2 -> U" in why
+    assert why is not None and ("P2 -> U" in why or "sole parent" in why)
     git(root, "reset", "-q", "--hard", t_sha)
     (root / C.C3_REL / C.SEAL_MANIFEST_NAME).write_text(json.dumps(m))
     for rel, data in repo["pending"].items():  # the reset removed the tracked evidence files
@@ -4228,7 +4228,7 @@ def test_seal_p2_to_u_allows_only_the_manifest(repo: Any) -> None:
         edit()
         why = C.seal_problem(m, commit(root, what), generated=gen, host_records=hr,
                              verify_runs=False)  # fmt: skip
-        assert why is not None and "P2 -> U" in why, what
+        assert why is not None and ("P2 -> U" in why or "sole parent" in why), what
 
 
 def _flip_p2_script(m: dict[str, Any]) -> None:
@@ -4510,6 +4510,31 @@ def test_c11_a_missing_target_line_forbids_the_config_entry(repo: Any) -> None:
 def test_c11_no_file_at_p3_and_u_adds_it_is_refused(repo: Any) -> None:
     why = _u_why(repo, CFG_U)
     assert why is not None and "P3 -> U" in why and C.PRECOMMIT_REL in why
+
+
+@pytest.mark.parametrize("how", ["empty", "reverted"])
+def test_c11_u_must_be_a_single_commit_on_p3(repo: Any, how: str) -> None:
+    gen, hr = p2_sealed(repo, None)
+    assert seal_cmd(repo, gen, hr) == 0
+    root = repo["root"]
+    mf = json.loads((root / C.C3_REL / C.SEAL_MANIFEST_NAME).read_text())
+    repo["pending"] = {rel: (root / C.C3_REL / rel).read_bytes() for rel in C._forced_names()}
+    stash = {rel: (root / C.C3_REL / rel).read_bytes() for rel in C._forced_names()}
+    stash[C.SEAL_MANIFEST_NAME] = (root / C.C3_REL / C.SEAL_MANIFEST_NAME).read_bytes()
+    for rel in stash:
+        (root / C.C3_REL / rel).unlink()
+    if how == "empty":
+        commit(root, "empty")
+    else:
+        _put(root, "stray.txt", "x")
+        commit(root, "stray")
+        (root / "stray.txt").unlink()
+        commit(root, "revert")
+    for rel, data in stash.items():
+        _put(root, f"{C.C3_REL}/{rel}", data)
+    u = commit(root, "U")
+    why = C.seal_problem(mf, u, generated=gen, host_records=hr, verify_runs=False)
+    assert why is not None and "sole parent" in why
 
 
 def test_c11_clarification_11_is_pinned_to_the_plan_paragraph() -> None:

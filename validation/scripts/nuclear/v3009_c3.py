@@ -4420,6 +4420,9 @@ def _seal_check(m: Mapping[str, Any], head: str, generated: Path | None,
     _need((m.get("seal_changed_defs"), m.get("seal_added_defs")) == want_defs,
           "seal_changed_defs / seal_added_defs differ from the recomputed definition diff")  # fmt: skip
     if head_rev != p2:  # P2 -> U adds only the manifest
+        parents = _git_raw("rev-list", "--parents", "-n", "1", head_rev).stdout.decode().split()
+        _need(parents[1:] == [p2], f"U must be a single commit whose sole parent is P3 ({p2[:12]}); "
+                                   f"HEAD {head_rev[:12]} has parents {[x[:12] for x in parents[1:]]}")  # fmt: skip
         diff = sorted(_diff_status(p2, head_rev))
         want_u = sorted(("A", p) for p in (mrel, *(f"{C3_REL}/{n}" for n in _forced_names())))
         why_c = _precommit_u_problem(p2, head_rev, diff)
