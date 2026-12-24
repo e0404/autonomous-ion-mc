@@ -3866,3 +3866,93 @@ def test_bind_unit_equals_the_explicit_composition_on_the_real_engine_path(
     )
     assert ub.deferred is None and ub.summary_text == want and ub.row == row
     assert ub.n == comb["meta"]["n"] and ub.rec_sha == jsha and ub.host_sha == "h" * 64
+
+
+# --- Codex REVIEW-ee1ff083: bounded rehearsal recomputation, monitored seal check / verify -------
+def test_rehearsal_recompute_keeps_at_most_one_units_partials_and_equals_the_s_script(
+    bindw: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """compute_rehearsal_record (real, not stubbed) releases each unit's partials; the record is
+    byte-equal to the one the retained-all S script computes on the same tree."""
+    refs: list[Any] = []
+    peaks: list[int] = []
+    bindw["mp"].setattr(D, "load_partial", _tracking_load(refs, peaks))
+    capsys.readouterr()
+    rec = C.compute_rehearsal_record(bindw["gen"], bindw["hr"])
+    err = capsys.readouterr().err
+    assert len(peaks) == 56 and max(peaks) <= 2
+    assert "[rehearsal-recompute 28/28]" in err and "[rehearsal-recompute 01/28]" in err
+    smod = load_s_module(bindw["mp"])
+    for nm in ("ROOT", "C3_SRC_TREE", "c3_combine", "_verify_run_record", "_git_ok"):
+        bindw["mp"].setattr(smod, nm, getattr(C, nm))
+    refs.clear()
+    peaks.clear()
+    rec_s = smod.compute_rehearsal_record(bindw["gen"], bindw["hr"])
+    assert max(peaks) == 56  # the retained-all defect: the test discriminates
+    assert C._dump_rehearsal(rec) == smod._dump_rehearsal(rec_s)
+
+
+def test_rehearse_bind_budget_exceeded_refuses_and_writes_nothing(
+    bindw: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls = itertools.count()
+
+    def status(text: str | None = None) -> dict[str, int]:
+        hwm = 21 * GIB if next(calls) >= 3 else GIB  # preflight, then per unit
+        return {"VmRSS": GIB, "VmHWM": hwm, "VmSize": 2 * GIB, "VmPeak": 2 * GIB}
+
+    bindw["mp"].setattr(C.MEM, "read_status", status)
+    bindw["mp"].setattr(C.MEM, "mem_available", lambda text=None: 64 * GIB)
+    with pytest.raises(SystemExit) as exc:
+        C.cmd_rehearse_bind(bindw["gen"], bindw["hr"])
+    assert exc.value.code == 2
+    err = capsys.readouterr().err
+    assert "memory:" in err and "nothing written" in err
+    assert not bindw["out"].exists()
+    assert not (bindw["out"].parent / C.REHEARSAL_HOST_RECORD_NAME).exists()
+
+
+def test_rehearse_bind_memory_error_refuses_and_writes_nothing(bindw: Any) -> None:
+    def boom(*a: Any, **k: Any) -> Any:
+        raise MemoryError("synthetic")
+
+    bindw["mp"].setattr(C, "c3_combine", boom)
+    with pytest.raises(SystemExit) as exc:
+        C.cmd_rehearse_bind(bindw["gen"], bindw["hr"])
+    assert exc.value.code == 2 and not bindw["out"].exists()
+
+
+def test_seal_verify_is_monitored_and_a_budget_breach_refuses(
+    repo: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    gen, hr = sealed_repo(repo)
+    assert seal_cmd(repo, gen, hr) == 0
+    commit(repo["root"], "U")
+    capsys.readouterr()
+    assert C.cmd_seal_verify(gen, hr) == 0
+    lines = [ln for ln in capsys.readouterr().err.splitlines() if ln.startswith("[seal-verify ")]
+    assert len(lines) == 34 and lines[0].startswith("[seal-verify 01/34]")
+    assert lines[-1].startswith("[seal-verify 34/34]")
+    calls = itertools.count()
+
+    def status(text: str | None = None) -> dict[str, int]:
+        hwm = 21 * GIB if next(calls) >= 1 + 5 else GIB  # preflight, then one per item
+        return {"VmRSS": GIB, "VmHWM": hwm, "VmSize": 2 * GIB, "VmPeak": 2 * GIB}
+
+    repo["mp"].setattr(C.MEM, "read_status", status)
+    with pytest.raises(SystemExit) as exc:
+        C.cmd_seal_verify(gen, hr)
+    assert exc.value.code == 2
+    err = capsys.readouterr().err
+    assert "[seal-verify 05/34]" in err and "[seal-verify 06/34]" in err
+    assert "[seal-verify 07/34]" not in err and "memory:" in err
+
+
+def test_seal_prints_both_the_rebuild_and_the_check_progress(
+    repo: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    gen, hr = sealed_repo(repo)
+    capsys.readouterr()
+    assert seal_cmd(repo, gen, hr) == 0
+    err = capsys.readouterr().err
+    assert "[seal-rebuild 34/34]" in err and "[seal-check 34/34]" in err

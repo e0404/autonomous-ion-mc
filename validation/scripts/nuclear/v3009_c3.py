@@ -36,6 +36,7 @@ Not a clinical claim.
 from __future__ import annotations
 
 import argparse
+import copy
 import gc
 import hashlib
 import importlib.util
@@ -2124,36 +2125,48 @@ def compute_rehearsal_record(generated: Path, host_records: Path, *,
     stage_digest = _manifest_digest(files)
     if hjson.get("output_manifest_sha256") != stage_digest:
         raise refuse("the recomputed published-manifest digest differs from the signed output_manifest_sha256")
-    loaded: dict[tuple[str, int], tuple[dict[str, Any], Any]] = {
-        k: _as_refusal(D.load_partial, jp) for k, (jp, _) in where.items()}  # fmt: skip
-    first = next(iter(loaded.values()))[0]
-    for key, want in (("code_sha", r_sha), ("src_ionmc_tree", C3_SRC_TREE),
-                      ("ledger_sha256", C3_LEDGER_SHA256), ("a13_rule_text_sha256", A13_HASH_EXPECTED)):  # fmt: skip
-        if any(r.get(key) != want for r, _ in loaded.values()):
-            raise refuse(f"a rehearsal record's {key} is not {want}")
-    for key in ("plan_sha256", "predicates_sha256", "hold_marker_sha256"):
-        if any(r.get(key) != first.get(key) for r, _ in loaded.values()) or not first.get(key):
-            raise refuse(f"the rehearsal records differ in (or lack) {key}")
-    for key in ("hold_outcome", "hold_response_sha256", "hold_disposition_sha256",
-                "hold_amendment_heading"):  # fmt: skip
-        if any(r.get(key) != first.get(key) for r, _ in loaded.values()):
-            raise refuse(f"the rehearsal records differ in {key}")
-    bad_hold = _hold_fields_problem(first.get("hold_outcome"), first.get("hold_response_sha256"),
-                                    first.get("hold_disposition_sha256"), first.get("hold_amendment_heading"))  # fmt: skip
-    if bad_hold:
-        raise refuse(f"the rehearsal records' hold outcome is invalid: {bad_hold}")
-    pred = c3dir / PRED_NAME
-    if pred.is_file() and B.sha256_bytes(pred.read_bytes()) != first["predicates_sha256"]:
-        raise refuse("the records' predicates sha256 differs from the committed predicates.json")
-    combined: dict[str, dict[str, Any]] = {}
-    for u in c3_units():
-        combined[u["unit"]] = c3_combine([loaded[(u["unit"], 0)], loaded[(u["unit"], 1)]],
-                                         "rehearsal", run_ids={0: rid, 1: rid})  # fmt: skip
-    table = cons5_table(combined)
+    # one unit at a time (clarification 9): only compact per-unit values survive a unit
+    firsts: list[dict[str, Any]] = []  # the first shard record of the first unit (small JSON dict)
+    seed_of: dict[tuple[str, int], int] = {}
     rows, units_rec = [], {}
     rates: dict[str, float] = {}
-    for u in c3_units():
-        nm, c, t = u["unit"], combined[u["unit"]], table[u["unit"]]
+
+    def check_records(recs: Sequence[Mapping[str, Any]]) -> None:
+        for key, want in (("code_sha", r_sha), ("src_ionmc_tree", C3_SRC_TREE),
+                          ("ledger_sha256", C3_LEDGER_SHA256), ("a13_rule_text_sha256", A13_HASH_EXPECTED)):  # fmt: skip
+            if any(r.get(key) != want for r in recs):
+                raise refuse(f"a rehearsal record's {key} is not {want}")
+        for key in ("plan_sha256", "predicates_sha256", "hold_marker_sha256"):
+            if any(r.get(key) != first.get(key) for r in recs) or not first.get(key):
+                raise refuse(f"the rehearsal records differ in (or lack) {key}")
+        for key in ("hold_outcome", "hold_response_sha256", "hold_disposition_sha256",
+                    "hold_amendment_heading"):  # fmt: skip
+            if any(r.get(key) != first.get(key) for r in recs):
+                raise refuse(f"the rehearsal records differ in {key}")
+
+    first: dict[str, Any] = {}
+
+    def work(u: dict[str, Any]) -> None:
+        nonlocal first
+        nm = u["unit"]
+        pair = [_as_refusal(D.load_partial, where[(nm, sh)][0]) for sh in (0, 1)]
+        if not firsts:
+            first = pair[0][0]
+            firsts.append(first)
+            check_records([r for r, _ in pair])
+            bad_hold = _hold_fields_problem(first.get("hold_outcome"), first.get("hold_response_sha256"),
+                                            first.get("hold_disposition_sha256"), first.get("hold_amendment_heading"))  # fmt: skip
+            if bad_hold:
+                raise refuse(f"the rehearsal records' hold outcome is invalid: {bad_hold}")
+            pred = c3dir / PRED_NAME
+            if pred.is_file() and B.sha256_bytes(pred.read_bytes()) != first["predicates_sha256"]:
+                raise refuse("the records' predicates sha256 differs from the committed predicates.json")
+        else:
+            check_records([r for r, _ in pair])
+        for sh in (0, 1):
+            seed_of[(nm, sh)] = int(pair[sh][0]["plan"]["seed"])
+        c = c3_combine(pair, "rehearsal", run_ids={0: rid, 1: rid})
+        t = cons5_table({nm: c})[nm]
         m = c["meta"]
         rates[nm] = float(m["hist_per_s"])
         ent: dict[str, Any] = {
@@ -2167,10 +2180,15 @@ def compute_rehearsal_record(generated: Path, host_records: Path, *,
                                  "pkl": files[_pkey(where[(nm, sh)][1].name)]} for sh in (0, 1)]}  # fmt: skip
         if m["ion_candidate"] is not None:
             ent["ion_candidate"] = m["ion_candidate"]
-        units_rec[nm] = ent
-        rows.append({"unit": nm, "n": m["n"], "hist_per_s": rates[nm], "nuclear_off": t["nuclear_off"],
-                     "within_bounds": t["within_bounds"], "violations": t["violations"],
-                     "counters": t["counters"]})  # fmt: skip
+        units_rec[nm] = copy.deepcopy(ent)
+        rows.append(copy.deepcopy({"unit": nm, "n": m["n"], "hist_per_s": rates[nm],
+                                   "nuclear_off": t["nuclear_off"], "within_bounds": t["within_bounds"],
+                                   "violations": t["violations"], "counters": t["counters"]}))  # fmt: skip
+        del pair, c, t, m, ent  # release the partials and the combined unit before the next one
+        gc.collect()
+
+    MEM.sequential(c3_units(), work, MEM.Monitor("rehearsal-recompute", len(c3_units()), SEAL_PEAK_BUDGET),
+                   name=lambda u: str(u["unit"]))  # fmt: skip
     proj = project_c3(rates)
     stop = [r["unit"] for r in rows if r["violations"]]
     verdict = "STOP" if stop or not proj["within_cap"] or not proj["within_stop"] else "PASS"
@@ -2178,8 +2196,7 @@ def compute_rehearsal_record(generated: Path, host_records: Path, *,
     for u in c3_units():
         for sh in (0, 1):
             jp = where[(u["unit"], sh)][0]
-            r = loaded[(u["unit"], sh)][0]
-            consumed.append({"seed": int(r["plan"]["seed"]), "unit": u["unit"], "shard": sh,
+            consumed.append({"seed": seed_of[(u["unit"], sh)], "unit": u["unit"], "shard": sh,
                              "run_id": rid, "host_record_sha256": rsha[rid], "code_sha": r_sha,
                              "record_sha256": B.sha256_bytes(jp.read_bytes())})  # fmt: skip
     rec = {"schema": SCHEMA_REHEARSAL, "verdict": verdict, "stop_units": stop, "code_sha": r_sha,
@@ -2259,7 +2276,12 @@ def cmd_rehearse_bind(generated: Path | None = None, host_records: Path | None =
     _refuse_existing(hout)
     generated = generated if generated is not None else D.generated_dir()
     host_records = host_records if host_records is not None else D.host_records_dir()
-    rec = compute_rehearsal_record(generated, host_records)
+    _mem_preflight()
+    with MEM.address_space_limit(SEAL_RLIMIT_AS):
+        try:
+            rec = compute_rehearsal_record(generated, host_records)
+        except (MemoryError, MEM.BudgetExceeded) as exc:
+            raise _mem_refusal(exc) from exc
     rows, proj, verdict = rec["cons5_table"], rec["projection"], rec["verdict"]
     print(format_cons5_table(rows))
     print(f"projection: {proj['total_h']:.2f} h (cap {PROJ_CAP_H:g} h, STOP {PROJ_STOP_H:g} h); verdict {verdict}")
@@ -4144,7 +4166,7 @@ def build_manifest(t_sha: str, s_sha: str, c3dir_rel: str = C3_REL, *, rebuilt: 
 
 def _seal_check(m: Mapping[str, Any], head: str, generated: Path | None,
                 host_records: Path | None, verify_runs: bool,
-                pending: Mapping[str, bytes] | None = None) -> None:  # fmt: skip
+                pending: Mapping[str, bytes] | None = None, monitor: Any = None) -> None:  # fmt: skip
     _need(m.get("schema") == SCHEMA_SEAL, "the manifest schema differs")
     _need("source" not in _walk_keys(m), "the manifest carries a `source` key")
     _need(m.get("footer") == FOOTER and m.get("not_a_clinical_claim") is True, "footer missing")
@@ -4336,7 +4358,7 @@ def _seal_check(m: Mapping[str, Any], head: str, generated: Path | None,
               and files.get(pkey(sub, f"par-hist-{e['case']}-{e['arm']}.json")) == e["record_sha256"],
               f"PAR-HIST {e['case']}-{e['arm']}: signed run differs")  # fmt: skip
     # finding 3: every summary and PAR-HIST copy rebuilt from the signed partials equals the committed
-    rb = rebuild_all(binding, reh, blob, gen, hrs, s_sha)
+    rb = rebuild_all(binding, reh, blob, gen, hrs, s_sha, monitor=monitor)
     for nm, ent in m["units"].items():
         _need(ent.get("summary_rebuilt_sha256") == rb["units"][nm],
               f"{nm}: the manifest's summary_rebuilt_sha256 differs from the rebuild")  # fmt: skip
@@ -4366,11 +4388,11 @@ def _seal_check(m: Mapping[str, Any], head: str, generated: Path | None,
 
 def seal_verdict(manifest: Mapping[str, Any], head: str, *, generated: Path | None = None,
                  host_records: Path | None = None, verify_runs: bool = True,
-                 pending: Mapping[str, bytes] | None = None) -> dict[str, Any]:  # fmt: skip
+                 pending: Mapping[str, bytes] | None = None, monitor: Any = None) -> dict[str, Any]:  # fmt: skip
     """``{"problem": None | reason, "rebuilt": bool}``: ``rebuilt`` is True only when the 28
     summaries and 6 PAR-HIST copies were rebuilt from the signed partials (``verify_runs``)."""
     try:
-        _seal_check(manifest, head, generated, host_records, verify_runs, pending)
+        _seal_check(manifest, head, generated, host_records, verify_runs, pending, monitor)
         why = None
     except _Problem as exc:
         why = str(exc)
@@ -4383,7 +4405,7 @@ def seal_verdict(manifest: Mapping[str, Any], head: str, *, generated: Path | No
 
 def seal_problem(manifest: Mapping[str, Any], head: str, *, generated: Path | None = None,
                  host_records: Path | None = None, verify_runs: bool = True,
-                 pending: Mapping[str, bytes] | None = None) -> str | None:  # fmt: skip
+                 pending: Mapping[str, bytes] | None = None, monitor: Any = None) -> str | None:  # fmt: skip
     """Pure verifier of a seal manifest at ``head`` (U, or T before the manifest commit): ``None`` or
     the first reason.  Recomputes every digest against the ``head`` blobs, re-runs
     ``D.verify_host_run`` for the 28 + 6 + 1 runs (roots default to the repository's), REBUILDS the
@@ -4393,7 +4415,7 @@ def seal_problem(manifest: Mapping[str, Any], head: str, *, generated: Path | No
     ``verify_runs=False`` is the digest-only mode: no rebuild (``seal_verdict`` reports
     ``rebuilt: false``; a reason then ends with the marker ``[digest-only, not rebuilt]``)."""
     v = seal_verdict(manifest, head, generated=generated, host_records=host_records,
-                     verify_runs=verify_runs, pending=pending)  # fmt: skip
+                     verify_runs=verify_runs, pending=pending, monitor=monitor)  # fmt: skip
     if v["problem"] is not None and not v["rebuilt"]:
         return f"{v['problem']} [digest-only, not rebuilt]"
     return v["problem"]  # type: ignore[no-any-return]
@@ -4462,7 +4484,9 @@ def cmd_seal(generated: Path | None = None, host_records: Path | None = None,
             except (KeyError, TypeError, ValueError) as exc:
                 raise refuse(f"malformed record: {type(exc).__name__}: {exc}") from exc
             why = seal_problem(manifest, t_sha, generated=generated, host_records=host_records,
-                               pending=files)  # fmt: skip
+                               pending=files, monitor=MEM.Monitor(
+                                   "seal-check", len(c3_units()) + len(binding["parhist_entries"]),
+                                   SEAL_PEAK_BUDGET))  # fmt: skip
             if why is not None:
                 raise refuse(why)
     except (MemoryError, MEM.BudgetExceeded) as exc:
@@ -4489,7 +4513,9 @@ def cmd_seal_verify(generated: Path | None = None, host_records: Path | None = N
         raise refuse(str(exc)) from exc
     try:
         with MEM.address_space_limit(SEAL_RLIMIT_AS):
-            why = seal_problem(manifest, head, generated=generated, host_records=host_records)
+            n_items = len(c3_units()) + len(manifest.get("par_hist", ()))
+            why = seal_problem(manifest, head, generated=generated, host_records=host_records,
+                               monitor=MEM.Monitor("seal-verify", n_items, SEAL_PEAK_BUDGET))
     except (MemoryError, MEM.BudgetExceeded) as exc:
         raise _mem_refusal(exc) from exc
     if why is not None:
@@ -4527,7 +4553,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     a = ap.parse_args(argv)
     if a.gates:  # sandbox pre-flight: validated before ANY dispatch; bare `rehearse`, every other option default
         defaults = vars(ap.parse_args(["rehearse"]))
-        if a.cmd != "rehearse" or {**vars(a), "gates": False} != {**defaults, "gates": False}:
+        raw = list(argv if argv is not None else sys.argv[1:])  # option PRESENCE is the authority
+        if (len(raw) != 2 or set(raw) != {"rehearse", "--gates"} or a.cmd != "rehearse"
+                or {**vars(a), "gates": False} != {**defaults, "gates": False}):  # fmt: skip
             raise refuse("--gates belongs to a bare `rehearse` only (no other option)")
         return cmd_rehearse_gates()  # host env applied at import; no transport; writes nothing
     if a.cmd == "rehearse" and a.bind:  # sandbox: bind the published rehearsal (not a host job)
