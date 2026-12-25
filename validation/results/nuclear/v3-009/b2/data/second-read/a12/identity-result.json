@@ -1,0 +1,58 @@
+{
+ "schema": "ionmc-v3009-b2-transcription-identity-1",
+ "sources": {
+  "S10": {
+   "identity_rows_a": 6,
+   "identity_rows_b": 6,
+   "cells_compared": 36,
+   "only_a": [],
+   "only_b": [],
+   "fields_only_in_a": [],
+   "fields_only_in_b": [],
+   "value_mismatches": [],
+   "pdf_sha256_equal": true,
+   "result": "AGREE"
+  },
+  "S11": {
+   "identity_rows_a": 1,
+   "identity_rows_b": 1,
+   "cells_compared": 5,
+   "only_a": [],
+   "only_b": [],
+   "fields_only_in_a": [],
+   "fields_only_in_b": [],
+   "value_mismatches": [],
+   "pdf_sha256_equal": true,
+   "result": "AGREE"
+  },
+  "S12": {
+   "identity_rows_a": 2,
+   "identity_rows_b": 2,
+   "cells_compared": 14,
+   "only_a": [],
+   "only_b": [],
+   "fields_only_in_a": [
+    "ratio_exp_calc_carbon",
+    "ratio_exp_calc_hydrogen"
+   ],
+   "fields_only_in_b": [],
+   "value_mismatches": [],
+   "pdf_sha256_equal": true,
+   "result": "AGREE"
+  },
+  "S13": {
+   "identity_rows_a": 9,
+   "identity_rows_b": 9,
+   "cells_compared": 86,
+   "only_a": [],
+   "only_b": [],
+   "fields_only_in_a": [],
+   "fields_only_in_b": [],
+   "value_mismatches": [],
+   "pdf_sha256_equal": true,
+   "result": "AGREE"
+  }
+ },
+ "result": "AGREE",
+ "not_a_clinical_claim": true
+}

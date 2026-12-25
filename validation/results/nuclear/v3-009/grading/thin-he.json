@@ -1,0 +1,67 @@
+{
+ "case": 11,
+ "cons5_status": {
+  "case11": {
+   "has_counters": true,
+   "stored_violations": [],
+   "stored_within_bounds": true,
+   "violations": [],
+   "within_bounds": true
+  },
+  "thinctl-He": {
+   "has_counters": true,
+   "stored_violations": [],
+   "stored_within_bounds": true,
+   "violations": [],
+   "within_bounds": true
+  }
+ },
+ "control": {
+  "failed": true,
+  "result": {
+   "pass": false,
+   "points": [
+    {
+     "ionmc": 0.06064118755580607,
+     "pass": false,
+     "rel": 0.5530668621107417,
+     "tol": 0.35,
+     "topas": 0.13568290738564975,
+     "z": 1
+    }
+   ]
+  },
+  "unit": "thinctl-He"
+ },
+ "digest": "c97dec219fd139ca4d6c0fb83423619c32529cbd5b92f63e4ff2e803721b158d",
+ "input_digests": {
+  "summary-case11.json": "c08b3e99b7b95c1adcb261991b70c70d66142499995dadef44c3da89910baf5f",
+  "summary-thinctl-He.json": "7846fcb646e26c0adfae017357491cb822240ef65f1555d997373884fc3f63fd",
+  "topas/case-11.json": "b525de86d042fb715e780390b79be4db3a5d5d7c2e14e69476d95cf996195b4d",
+  "topas/index.json": "2227b097f81f860173f7ebc6938c1df44ffd36771ffcd64755605531d0ab6948"
+ },
+ "not_evaluable": "every other TOPAS-graded row: evidence failed closed (CONS-5)",
+ "result": {
+  "pass": false,
+  "points": [
+   {
+    "ionmc": 0.057444811450014496,
+    "pass": false,
+    "rel": 0.5766245538449448,
+    "tol": 0.35,
+    "topas": 0.13568290738564975,
+    "z": 1
+   }
+  ]
+ },
+ "schema": "ionmc-v3009-grading-1",
+ "set": "thin-he",
+ "sr1": {
+  "M_estimate": 0.0003487490113113536,
+  "approximation_dominant": false,
+  "threshold": 0.02
+ },
+ "tol": 0.35,
+ "tolerance_set": "calibrated",
+ "verdict": "FAIL"
+}

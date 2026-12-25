@@ -1,0 +1,2263 @@
+{
+  "code_sha": "c53e1fff790b8a4d89d74ed256897714b5e9cf08",
+  "d3a": "separate record d3a.json (A-11 clarification 2 (2))",
+  "d3b": {
+    "category_map_s3": {
+      "5": 5,
+      "Leading Be (sum)": 4,
+      "Li (estimated)": 3
+    },
+    "nodes": {
+      "C": [],
+      "He": [],
+      "O": [
+        {
+          "allowance_kind": "thin",
+          "d": 0.9577029037408409,
+          "data_flags": [
+            "large-acceptance"
+          ],
+          "delta_z": 1,
+          "deviates": true,
+          "deviation": {
+            "candidates": [
+              {
+                "a": 0.5,
+                "d": 0.9577029037408409,
+                "deviates": true,
+                "energy_label": "extraction",
+                "energy_mev_u": 290.0,
+                "m": 268.2052978124952,
+                "one_sided_below": false,
+                "threshold": 0.5291970802919708,
+                "u_rel": 0.029197080291970802,
+                "x": 137.0
+              }
+            ],
+            "chosen": {
+              "a": 0.5,
+              "d": 0.9577029037408409,
+              "deviates": true,
+              "energy_label": "extraction",
+              "energy_mev_u": 290.0,
+              "m": 268.2052978124952,
+              "one_sided_below": false,
+              "threshold": 0.5291970802919708,
+              "u_rel": 0.029197080291970802,
+              "x": 137.0
+            },
+            "deviates": true
+          },
+          "evaluable": true,
+          "node": "O+C@290:Z7",
+          "projectile": "O",
+          "target": "C",
+          "threshold": 0.5291970802919708,
+          "z_f": 7
+        },
+        {
+          "allowance_kind": "thin",
+          "d": 1.1826483373665257,
+          "data_flags": [
+            "large-acceptance"
+          ],
+          "delta_z": 1,
+          "deviates": true,
+          "deviation": {
+            "candidates": [
+              {
+                "a": 0.5,
+                "d": 1.1826483373665257,
+                "deviates": true,
+                "energy_label": "target_centre",
+                "energy_mev_u": 375.0,
+                "m": 270.6483938334492,
+                "one_sided_below": false,
+                "threshold": 0.532258064516129,
+                "u_rel": 0.03225806451612903,
+                "x": 124.0
+              }
+            ],
+            "chosen": {
+              "a": 0.5,
+              "d": 1.1826483373665257,
+              "deviates": true,
+              "energy_label": "target_centre",
+              "energy_mev_u": 375.0,
+              "m": 270.6483938334492,
+              "one_sided_below": false,
+              "threshold": 0.532258064516129,
+              "u_rel": 0.03225806451612903,
+              "x": 124.0
+            },
+            "deviates": true
+          },
+          "evaluable": true,
+          "node": "O+C@400:Z7",
+          "projectile": "O",
+          "target": "C",
+          "threshold": 0.532258064516129,
+          "z_f": 7
+        },
+        {
+          "allowance_kind": "thin",
+          "d": 0.20954639904296202,
+          "data_flags": [
+            "large-acceptance"
+          ],
+          "delta_z": 2,
+          "deviates": false,
+          "deviation": {
+            "candidates": [
+              {
+                "a": 0.5,
+                "d": 0.20954639904296202,
+                "deviates": false,
+                "energy_label": "extraction",
+                "energy_mev_u": 290.0,
+                "m": 179.01286705835838,
+                "one_sided_below": false,
+                "threshold": 0.527027027027027,
+                "u_rel": 0.02702702702702703,
+                "x": 148.0
+              }
+            ],
+            "chosen": {
+              "a": 0.5,
+              "d": 0.20954639904296202,
+              "deviates": false,
+              "energy_label": "extraction",
+              "energy_mev_u": 290.0,
+              "m": 179.01286705835838,
+              "one_sided_below": false,
+              "threshold": 0.527027027027027,
+              "u_rel": 0.02702702702702703,
+              "x": 148.0
+            },
+            "deviates": false
+          },
+          "evaluable": true,
+          "node": "O+C@290:Z6",
+          "projectile": "O",
+          "target": "C",
+          "threshold": 0.527027027027027,
+          "z_f": 6
+        },
+        {
+          "allowance_kind": "thin",
+          "d": 0.3789498868546306,
+          "data_flags": [
+            "large-acceptance"
+          ],
+          "delta_z": 2,
+          "deviates": false,
+          "deviation": {
+            "candidates": [
+              {
+                "a": 0.5,
+                "d": 0.3789498868546306,
+                "deviates": false,
+                "energy_label": "target_centre",
+                "energy_mev_u": 375.0,
+                "m": 180.6424351779566,
+                "one_sided_below": false,
+                "threshold": 0.5381679389312977,
+                "u_rel": 0.03816793893129771,
+                "x": 131.0
+              }
+            ],
+            "chosen": {
+              "a": 0.5,
+              "d": 0.3789498868546306,
+              "deviates": false,
+              "energy_label": "target_centre",
+              "energy_mev_u": 375.0,
+              "m": 180.6424351779566,
+              "one_sided_below": false,
+              "threshold": 0.5381679389312977,
+              "u_rel": 0.03816793893129771,
+              "x": 131.0
+            },
+            "deviates": false
+          },
+          "evaluable": true,
+          "node": "O+C@400:Z6",
+          "projectile": "O",
+          "target": "C",
+          "threshold": 0.5381679389312977,
+          "z_f": 6
+        },
+        {
+          "allowance_kind": "build_z_3up",
+          "d": 0.446646171143684,
+          "data_flags": [
+            "large-acceptance"
+          ],
+          "delta_z": 3,
+          "deviates": false,
+          "deviation": {
+            "candidates": [
+              {
+                "a": 0.5,
+                "d": 0.446646171143684,
+                "deviates": false,
+                "energy_label": "extraction",
+                "energy_mev_u": 290.0,
+                "m": 120.07163220492576,
+                "one_sided_below": false,
+                "threshold": 0.5240963855421686,
+                "u_rel": 0.024096385542168676,
+                "x": 83.0
+              }
+            ],
+            "chosen": {
+              "a": 0.5,
+              "d": 0.446646171143684,
+              "deviates": false,
+              "energy_label": "extraction",
+              "energy_mev_u": 290.0,
+              "m": 120.07163220492576,
+              "one_sided_below": false,
+              "threshold": 0.5240963855421686,
+              "u_rel": 0.024096385542168676,
+              "x": 83.0
+            },
+            "deviates": false
+          },
+          "evaluable": true,
+          "node": "O+C@290:Z5",
+          "projectile": "O",
+          "target": "C",
+          "threshold": 0.5240963855421686,
+          "z_f": 5
+        },
+        {
+          "allowance_kind": "build_z_3up",
+          "d": 0.7308905703329436,
+          "data_flags": [
+            "large-acceptance"
+          ],
+          "delta_z": 3,
+          "deviates": true,
+          "deviation": {
+            "candidates": [
+              {
+                "a": 0.5,
+                "d": 0.7308905703329436,
+                "deviates": true,
+                "energy_label": "target_centre",
+                "energy_mev_u": 375.0,
+                "m": 121.16233992330605,
+                "one_sided_below": false,
+                "threshold": 0.5428571428571428,
+                "u_rel": 0.04285714285714286,
+                "x": 70.0
+              }
+            ],
+            "chosen": {
+              "a": 0.5,
+              "d": 0.7308905703329436,
+              "deviates": true,
+              "energy_label": "target_centre",
+              "energy_mev_u": 375.0,
+              "m": 121.16233992330605,
+              "one_sided_below": false,
+              "threshold": 0.5428571428571428,
+              "u_rel": 0.04285714285714286,
+              "x": 70.0
+            },
+            "deviates": true
+          },
+          "evaluable": true,
+          "node": "O+C@400:Z5",
+          "projectile": "O",
+          "target": "C",
+          "threshold": 0.5428571428571428,
+          "z_f": 5
+        }
+      ]
+    },
+    "outcomes": {
+      "H3": {
+        "C": {
+          "deviations": [],
+          "n_deviating": 0,
+          "n_evaluable": 0,
+          "outcome": "NOT_EVALUABLE"
+        },
+        "He": {
+          "deviations": [],
+          "n_deviating": 0,
+          "n_evaluable": 0,
+          "outcome": "NOT_EVALUABLE"
+        },
+        "O": {
+          "deviations": [
+            {
+              "d": 0.9577029037408409,
+              "deviates": true,
+              "node": "O+C@290:Z7",
+              "threshold": 0.5291970802919708
+            },
+            {
+              "d": 1.1826483373665257,
+              "deviates": true,
+              "node": "O+C@400:Z7",
+              "threshold": 0.532258064516129
+            },
+            {
+              "d": 0.20954639904296202,
+              "deviates": false,
+              "node": "O+C@290:Z6",
+              "threshold": 0.527027027027027
+            },
+            {
+              "d": 0.3789498868546306,
+              "deviates": false,
+              "node": "O+C@400:Z6",
+              "threshold": 0.5381679389312977
+            },
+            {
+              "d": 0.446646171143684,
+              "deviates": false,
+              "node": "O+C@290:Z5",
+              "threshold": 0.5240963855421686
+            },
+            {
+              "d": 0.7308905703329436,
+              "deviates": true,
+              "node": "O+C@400:Z5",
+              "threshold": 0.5428571428571428
+            }
+          ],
+          "n_deviating": 3,
+          "n_evaluable": 6,
+          "outcome": "FIRED"
+        }
+      }
+    },
+    "report_only": [
+      {
+        "abs_ratio_minus_1": 0.24760060785388083,
+        "allowance_kind": "thin",
+        "d": 0.24760060785388083,
+        "data_category": "5",
+        "data_flags": [
+          "not acceptance-corrected",
+          "derived-from-CH2-minus-C"
+        ],
+        "delta_z": 1,
+        "deviates": false,
+        "deviation": {
+          "candidates": [
+            {
+              "a": 0.35,
+              "d": 0.24760060785388083,
+              "deviates": false,
+              "energy_label": "extraction",
+              "energy_mev_u": 290.0,
+              "m": 58.637228569132404,
+              "one_sided_below": false,
+              "threshold": 0.3925531914893617,
+              "u_rel": 0.0425531914893617,
+              "x": 47.0
+            }
+          ],
+          "chosen": {
+            "a": 0.35,
+            "d": 0.24760060785388083,
+            "deviates": false,
+            "energy_label": "extraction",
+            "energy_mev_u": 290.0,
+            "m": 58.637228569132404,
+            "one_sided_below": false,
+            "threshold": 0.3925531914893617,
+            "u_rel": 0.0425531914893617,
+            "x": 47.0
+          },
+          "deviates": false
+        },
+        "evaluable": false,
+        "label": "not like-for-like",
+        "node": "C+H@290:Z5@acc7.3",
+        "one_sided_info_m_below_lower_bound": false,
+        "projectile": "C",
+        "ratio_m_over_x": 1.2476006078538808,
+        "report_only": "S3 uncorrected Z_eff categories (A-11 clarification 2 (3))",
+        "target": "H",
+        "threshold": 0.3925531914893617,
+        "z_f": 5
+      },
+      {
+        "abs_ratio_minus_1": 1.3688450642832355,
+        "allowance_kind": "thin",
+        "d": 1.3688450642832355,
+        "data_category": "5",
+        "data_flags": [
+          "not acceptance-corrected"
+        ],
+        "delta_z": 1,
+        "deviates": true,
+        "deviation": {
+          "candidates": [
+            {
+              "a": 0.35,
+              "d": 1.3688450642832355,
+              "deviates": true,
+              "energy_label": "extraction",
+              "energy_mev_u": 290.0,
+              "m": 281.89256264970504,
+              "one_sided_below": false,
+              "threshold": 0.37521008403361344,
+              "u_rel": 0.025210084033613446,
+              "x": 119.0
+            }
+          ],
+          "chosen": {
+            "a": 0.35,
+            "d": 1.3688450642832355,
+            "deviates": true,
+            "energy_label": "extraction",
+            "energy_mev_u": 290.0,
+            "m": 281.89256264970504,
+            "one_sided_below": false,
+            "threshold": 0.37521008403361344,
+            "u_rel": 0.025210084033613446,
+            "x": 119.0
+          },
+          "deviates": true
+        },
+        "evaluable": false,
+        "label": "not like-for-like",
+        "node": "C+C@290:Z5@acc7.3",
+        "one_sided_info_m_below_lower_bound": false,
+        "projectile": "C",
+        "ratio_m_over_x": 2.3688450642832355,
+        "report_only": "S3 uncorrected Z_eff categories (A-11 clarification 2 (3))",
+        "target": "C",
+        "threshold": 0.37521008403361344,
+        "z_f": 5
+      },
+      {
+        "abs_ratio_minus_1": 0.9506256994214206,
+        "allowance_kind": "thin",
+        "d": 0.9506256994214206,
+        "data_category": "Leading Be (sum)",
+        "data_flags": [
+          "not acceptance-corrected",
+          "derived-from-CH2-minus-C"
+        ],
+        "delta_z": 2,
+        "deviates": true,
+        "deviation": {
+          "candidates": [
+            {
+              "a": 0.35,
+              "d": 0.9506256994214206,
+              "deviates": true,
+              "energy_label": "extraction",
+              "energy_mev_u": 290.0,
+              "m": 25.35813409247847,
+              "one_sided_below": false,
+              "threshold": 0.5807692307692307,
+              "u_rel": 0.23076923076923078,
+              "x": 13.0
+            }
+          ],
+          "chosen": {
+            "a": 0.35,
+            "d": 0.9506256994214206,
+            "deviates": true,
+            "energy_label": "extraction",
+            "energy_mev_u": 290.0,
+            "m": 25.35813409247847,
+            "one_sided_below": false,
+            "threshold": 0.5807692307692307,
+            "u_rel": 0.23076923076923078,
+            "x": 13.0
+          },
+          "deviates": true
+        },
+        "evaluable": false,
+        "label": "not like-for-like",
+        "node": "C+H@290:Z4@acc7.3",
+        "one_sided_info_m_below_lower_bound": false,
+        "projectile": "C",
+        "ratio_m_over_x": 1.9506256994214206,
+        "report_only": "S3 uncorrected Z_eff categories (A-11 clarification 2 (3))",
+        "target": "H",
+        "threshold": 0.5807692307692307,
+        "z_f": 4
+      },
+      {
+        "abs_ratio_minus_1": 0.2811356842388497,
+        "allowance_kind": "thin",
+        "d": 0.2811356842388497,
+        "data_category": "Leading Be (sum)",
+        "data_flags": [
+          "not acceptance-corrected"
+        ],
+        "delta_z": 2,
+        "deviates": false,
+        "deviation": {
+          "candidates": [
+            {
+              "a": 0.35,
+              "d": 0.2811356842388497,
+              "deviates": false,
+              "energy_label": "extraction",
+              "energy_mev_u": 290.0,
+              "m": 62.77564852770364,
+              "one_sided_below": false,
+              "threshold": 0.43163265306122445,
+              "u_rel": 0.08163265306122448,
+              "x": 49.0
+            }
+          ],
+          "chosen": {
+            "a": 0.35,
+            "d": 0.2811356842388497,
+            "deviates": false,
+            "energy_label": "extraction",
+            "energy_mev_u": 290.0,
+            "m": 62.77564852770364,
+            "one_sided_below": false,
+            "threshold": 0.43163265306122445,
+            "u_rel": 0.08163265306122448,
+            "x": 49.0
+          },
+          "deviates": false
+        },
+        "evaluable": false,
+        "label": "not like-for-like",
+        "node": "C+C@290:Z4@acc7.3",
+        "one_sided_info_m_below_lower_bound": false,
+        "projectile": "C",
+        "ratio_m_over_x": 1.2811356842388497,
+        "report_only": "S3 uncorrected Z_eff categories (A-11 clarification 2 (3))",
+        "target": "C",
+        "threshold": 0.43163265306122445,
+        "z_f": 4
+      },
+      {
+        "abs_ratio_minus_1": 2.0710051121564814,
+        "allowance_kind": "build_z_3up",
+        "d": 2.0710051121564814,
+        "data_category": "Li (estimated)",
+        "data_flags": [
+          "not acceptance-corrected",
+          "derived-from-CH2-minus-C",
+          "estimated"
+        ],
+        "delta_z": 3,
+        "deviates": true,
+        "deviation": {
+          "candidates": [
+            {
+              "a": 0.4,
+              "d": 2.0710051121564814,
+              "deviates": true,
+              "energy_label": "extraction",
+              "energy_mev_u": 290.0,
+              "m": 36.85206134587778,
+              "one_sided_below": false,
+              "threshold": 0.5666666666666667,
+              "u_rel": 0.16666666666666666,
+              "x": 12.0
+            }
+          ],
+          "chosen": {
+            "a": 0.4,
+            "d": 2.0710051121564814,
+            "deviates": true,
+            "energy_label": "extraction",
+            "energy_mev_u": 290.0,
+            "m": 36.85206134587778,
+            "one_sided_below": false,
+            "threshold": 0.5666666666666667,
+            "u_rel": 0.16666666666666666,
+            "x": 12.0
+          },
+          "deviates": true
+        },
+        "evaluable": false,
+        "label": "not like-for-like",
+        "node": "C+H@290:Z3@acc7.3",
+        "one_sided_info_m_below_lower_bound": false,
+        "projectile": "C",
+        "ratio_m_over_x": 3.0710051121564814,
+        "report_only": "S3 uncorrected Z_eff categories (A-11 clarification 2 (3))",
+        "target": "H",
+        "threshold": 0.5666666666666667,
+        "z_f": 3
+      },
+      {
+        "abs_ratio_minus_1": 0.6109617561191649,
+        "allowance_kind": "build_z_3up",
+        "d": 0.6109617561191649,
+        "data_category": "Li (estimated)",
+        "data_flags": [
+          "not acceptance-corrected",
+          "estimated"
+        ],
+        "delta_z": 3,
+        "deviates": true,
+        "deviation": {
+          "candidates": [
+            {
+              "a": 0.4,
+              "d": 0.6109617561191649,
+              "deviates": true,
+              "energy_label": "extraction",
+              "energy_mev_u": 290.0,
+              "m": 109.54539941610321,
+              "one_sided_below": false,
+              "threshold": 0.5764705882352942,
+              "u_rel": 0.17647058823529413,
+              "x": 68.0
+            }
+          ],
+          "chosen": {
+            "a": 0.4,
+            "d": 0.6109617561191649,
+            "deviates": true,
+            "energy_label": "extraction",
+            "energy_mev_u": 290.0,
+            "m": 109.54539941610321,
+            "one_sided_below": false,
+            "threshold": 0.5764705882352942,
+            "u_rel": 0.17647058823529413,
+            "x": 68.0
+          },
+          "deviates": true
+        },
+        "evaluable": false,
+        "label": "not like-for-like",
+        "node": "C+C@290:Z3@acc7.3",
+        "one_sided_info_m_below_lower_bound": false,
+        "projectile": "C",
+        "ratio_m_over_x": 1.610961756119165,
+        "report_only": "S3 uncorrected Z_eff categories (A-11 clarification 2 (3))",
+        "target": "C",
+        "threshold": 0.5764705882352942,
+        "z_f": 3
+      },
+      {
+        "abs_ratio_minus_1": 0.33266428566210005,
+        "allowance_kind": "thin",
+        "d": 0.33266428566210005,
+        "data_category": "5",
+        "data_flags": [
+          "not acceptance-corrected",
+          "derived-from-CH2-minus-C"
+        ],
+        "delta_z": 1,
+        "deviates": false,
+        "deviation": {
+          "candidates": [
+            {
+              "a": 0.35,
+              "d": 0.33266428566210005,
+              "deviates": false,
+              "energy_label": "extraction",
+              "energy_mev_u": 290.0,
+              "m": 58.637228569132404,
+              "one_sided_below": false,
+              "threshold": 0.41818181818181815,
+              "u_rel": 0.06818181818181818,
+              "x": 44.0
+            }
+          ],
+          "chosen": {
+            "a": 0.35,
+            "d": 0.33266428566210005,
+            "deviates": false,
+            "energy_label": "extraction",
+            "energy_mev_u": 290.0,
+            "m": 58.637228569132404,
+            "one_sided_below": false,
+            "threshold": 0.41818181818181815,
+            "u_rel": 0.06818181818181818,
+            "x": 44.0
+          },
+          "deviates": false
+        },
+        "evaluable": false,
+        "label": "not like-for-like",
+        "node": "C+H@290:Z5@acc3.9",
+        "one_sided_info_m_below_lower_bound": false,
+        "projectile": "C",
+        "ratio_m_over_x": 1.3326642856621,
+        "report_only": "S3 uncorrected Z_eff categories (A-11 clarification 2 (3)); small / intermediate acceptance",
+        "target": "H",
+        "threshold": 0.41818181818181815,
+        "z_f": 5
+      },
+      {
+        "abs_ratio_minus_1": 1.4301082987043539,
+        "allowance_kind": "thin",
+        "d": 1.4301082987043539,
+        "data_category": "5",
+        "data_flags": [
+          "not acceptance-corrected"
+        ],
+        "delta_z": 1,
+        "deviates": true,
+        "deviation": {
+          "candidates": [
+            {
+              "a": 0.35,
+              "d": 1.4301082987043539,
+              "deviates": true,
+              "energy_label": "extraction",
+              "energy_mev_u": 290.0,
+              "m": 281.89256264970504,
+              "one_sided_below": false,
+              "threshold": 0.3931034482758621,
+              "u_rel": 0.04310344827586207,
+              "x": 116.0
+            }
+          ],
+          "chosen": {
+            "a": 0.35,
+            "d": 1.4301082987043539,
+            "deviates": true,
+            "energy_label": "extraction",
+            "energy_mev_u": 290.0,
+            "m": 281.89256264970504,
+            "one_sided_below": false,
+            "threshold": 0.3931034482758621,
+            "u_rel": 0.04310344827586207,
+            "x": 116.0
+          },
+          "deviates": true
+        },
+        "evaluable": false,
+        "label": "not like-for-like",
+        "node": "C+C@290:Z5@acc3.9",
+        "one_sided_info_m_below_lower_bound": false,
+        "projectile": "C",
+        "ratio_m_over_x": 2.430108298704354,
+        "report_only": "S3 uncorrected Z_eff categories (A-11 clarification 2 (3)); small / intermediate acceptance",
+        "target": "C",
+        "threshold": 0.3931034482758621,
+        "z_f": 5
+      },
+      {
+        "abs_ratio_minus_1": 1.3052849174980428,
+        "allowance_kind": "thin",
+        "d": 1.3052849174980428,
+        "data_category": "Leading Be (sum)",
+        "data_flags": [
+          "not acceptance-corrected",
+          "derived-from-CH2-minus-C"
+        ],
+        "delta_z": 2,
+        "deviates": true,
+        "deviation": {
+          "candidates": [
+            {
+              "a": 0.35,
+              "d": 1.3052849174980428,
+              "deviates": true,
+              "energy_label": "extraction",
+              "energy_mev_u": 290.0,
+              "m": 25.35813409247847,
+              "one_sided_below": false,
+              "threshold": 0.7136363636363636,
+              "u_rel": 0.36363636363636365,
+              "x": 11.0
+            }
+          ],
+          "chosen": {
+            "a": 0.35,
+            "d": 1.3052849174980428,
+            "deviates": true,
+            "energy_label": "extraction",
+            "energy_mev_u": 290.0,
+            "m": 25.35813409247847,
+            "one_sided_below": false,
+            "threshold": 0.7136363636363636,
+            "u_rel": 0.36363636363636365,
+            "x": 11.0
+          },
+          "deviates": true
+        },
+        "evaluable": false,
+        "label": "not like-for-like",
+        "node": "C+H@290:Z4@acc3.9",
+        "one_sided_info_m_below_lower_bound": false,
+        "projectile": "C",
+        "ratio_m_over_x": 2.3052849174980428,
+        "report_only": "S3 uncorrected Z_eff categories (A-11 clarification 2 (3)); small / intermediate acceptance",
+        "target": "H",
+        "threshold": 0.7136363636363636,
+        "z_f": 4
+      },
+      {
+        "abs_ratio_minus_1": 0.5311133787244791,
+        "allowance_kind": "thin",
+        "d": 0.5311133787244791,
+        "data_category": "Leading Be (sum)",
+        "data_flags": [
+          "not acceptance-corrected"
+        ],
+        "delta_z": 2,
+        "deviates": true,
+        "deviation": {
+          "candidates": [
+            {
+              "a": 0.35,
+              "d": 0.5311133787244791,
+              "deviates": true,
+              "energy_label": "extraction",
+              "energy_mev_u": 290.0,
+              "m": 62.77564852770364,
+              "one_sided_below": false,
+              "threshold": 0.398780487804878,
+              "u_rel": 0.04878048780487805,
+              "x": 41.0
+            }
+          ],
+          "chosen": {
+            "a": 0.35,
+            "d": 0.5311133787244791,
+            "deviates": true,
+            "energy_label": "extraction",
+            "energy_mev_u": 290.0,
+            "m": 62.77564852770364,
+            "one_sided_below": false,
+            "threshold": 0.398780487804878,
+            "u_rel": 0.04878048780487805,
+            "x": 41.0
+          },
+          "deviates": true
+        },
+        "evaluable": false,
+        "label": "not like-for-like",
+        "node": "C+C@290:Z4@acc3.9",
+        "one_sided_info_m_below_lower_bound": false,
+        "projectile": "C",
+        "ratio_m_over_x": 1.531113378724479,
+        "report_only": "S3 uncorrected Z_eff categories (A-11 clarification 2 (3)); small / intermediate acceptance",
+        "target": "C",
+        "threshold": 0.398780487804878,
+        "z_f": 4
+      },
+      {
+        "abs_ratio_minus_1": 0.430176306564205,
+        "allowance_kind": "thin",
+        "d": 0.430176306564205,
+        "data_category": "5",
+        "data_flags": [
+          "not acceptance-corrected",
+          "derived-from-CH2-minus-C"
+        ],
+        "delta_z": 1,
+        "deviates": false,
+        "deviation": {
+          "candidates": [
+            {
+              "a": 0.35,
+              "d": 0.430176306564205,
+              "deviates": false,
+              "energy_label": "extraction",
+              "energy_mev_u": 290.0,
+              "m": 58.637228569132404,
+              "one_sided_below": false,
+              "threshold": 0.44756097560975605,
+              "u_rel": 0.0975609756097561,
+              "x": 41.0
+            }
+          ],
+          "chosen": {
+            "a": 0.35,
+            "d": 0.430176306564205,
+            "deviates": false,
+            "energy_label": "extraction",
+            "energy_mev_u": 290.0,
+            "m": 58.637228569132404,
+            "one_sided_below": false,
+            "threshold": 0.44756097560975605,
+            "u_rel": 0.0975609756097561,
+            "x": 41.0
+          },
+          "deviates": false
+        },
+        "evaluable": false,
+        "label": "not like-for-like",
+        "node": "C+H@290:Z5@acc2.5",
+        "one_sided_info_m_below_lower_bound": false,
+        "projectile": "C",
+        "ratio_m_over_x": 1.430176306564205,
+        "report_only": "S3 uncorrected Z_eff categories (A-11 clarification 2 (3)); small / intermediate acceptance",
+        "target": "H",
+        "threshold": 0.44756097560975605,
+        "z_f": 5
+      },
+      {
+        "abs_ratio_minus_1": 1.5861702995385785,
+        "allowance_kind": "thin",
+        "d": 1.5861702995385785,
+        "data_category": "5",
+        "data_flags": [
+          "not acceptance-corrected"
+        ],
+        "delta_z": 1,
+        "deviates": true,
+        "deviation": {
+          "candidates": [
+            {
+              "a": 0.35,
+              "d": 1.5861702995385785,
+              "deviates": true,
+              "energy_label": "extraction",
+              "energy_mev_u": 290.0,
+              "m": 281.89256264970504,
+              "one_sided_below": false,
+              "threshold": 0.3958715596330275,
+              "u_rel": 0.045871559633027525,
+              "x": 109.0
+            }
+          ],
+          "chosen": {
+            "a": 0.35,
+            "d": 1.5861702995385785,
+            "deviates": true,
+            "energy_label": "extraction",
+            "energy_mev_u": 290.0,
+            "m": 281.89256264970504,
+            "one_sided_below": false,
+            "threshold": 0.3958715596330275,
+            "u_rel": 0.045871559633027525,
+            "x": 109.0
+          },
+          "deviates": true
+        },
+        "evaluable": false,
+        "label": "not like-for-like",
+        "node": "C+C@290:Z5@acc2.5",
+        "one_sided_info_m_below_lower_bound": false,
+        "projectile": "C",
+        "ratio_m_over_x": 2.5861702995385785,
+        "report_only": "S3 uncorrected Z_eff categories (A-11 clarification 2 (3)); small / intermediate acceptance",
+        "target": "C",
+        "threshold": 0.3958715596330275,
+        "z_f": 5
+      },
+      {
+        "abs_ratio_minus_1": 1.5358134092478468,
+        "allowance_kind": "thin",
+        "d": 1.5358134092478468,
+        "data_category": "Leading Be (sum)",
+        "data_flags": [
+          "not acceptance-corrected",
+          "derived-from-CH2-minus-C"
+        ],
+        "delta_z": 2,
+        "deviates": true,
+        "deviation": {
+          "candidates": [
+            {
+              "a": 0.35,
+              "d": 1.5358134092478468,
+              "deviates": true,
+              "energy_label": "extraction",
+              "energy_mev_u": 290.0,
+              "m": 25.35813409247847,
+              "one_sided_below": false,
+              "threshold": 0.6499999999999999,
+              "u_rel": 0.3,
+              "x": 10.0
+            }
+          ],
+          "chosen": {
+            "a": 0.35,
+            "d": 1.5358134092478468,
+            "deviates": true,
+            "energy_label": "extraction",
+            "energy_mev_u": 290.0,
+            "m": 25.35813409247847,
+            "one_sided_below": false,
+            "threshold": 0.6499999999999999,
+            "u_rel": 0.3,
+            "x": 10.0
+          },
+          "deviates": true
+        },
+        "evaluable": false,
+        "label": "not like-for-like",
+        "node": "C+H@290:Z4@acc2.5",
+        "one_sided_info_m_below_lower_bound": false,
+        "projectile": "C",
+        "ratio_m_over_x": 2.535813409247847,
+        "report_only": "S3 uncorrected Z_eff categories (A-11 clarification 2 (3)); small / intermediate acceptance",
+        "target": "H",
+        "threshold": 0.6499999999999999,
+        "z_f": 4
+      },
+      {
+        "abs_ratio_minus_1": 0.8463426037559894,
+        "allowance_kind": "thin",
+        "d": 0.8463426037559894,
+        "data_category": "Leading Be (sum)",
+        "data_flags": [
+          "not acceptance-corrected"
+        ],
+        "delta_z": 2,
+        "deviates": true,
+        "deviation": {
+          "candidates": [
+            {
+              "a": 0.35,
+              "d": 0.8463426037559894,
+              "deviates": true,
+              "energy_label": "extraction",
+              "energy_mev_u": 290.0,
+              "m": 62.77564852770364,
+              "one_sided_below": false,
+              "threshold": 0.4088235294117647,
+              "u_rel": 0.058823529411764705,
+              "x": 34.0
+            }
+          ],
+          "chosen": {
+            "a": 0.35,
+            "d": 0.8463426037559894,
+            "deviates": true,
+            "energy_label": "extraction",
+            "energy_mev_u": 290.0,
+            "m": 62.77564852770364,
+            "one_sided_below": false,
+            "threshold": 0.4088235294117647,
+            "u_rel": 0.058823529411764705,
+            "x": 34.0
+          },
+          "deviates": true
+        },
+        "evaluable": false,
+        "label": "not like-for-like",
+        "node": "C+C@290:Z4@acc2.5",
+        "one_sided_info_m_below_lower_bound": false,
+        "projectile": "C",
+        "ratio_m_over_x": 1.8463426037559894,
+        "report_only": "S3 uncorrected Z_eff categories (A-11 clarification 2 (3)); small / intermediate acceptance",
+        "target": "C",
+        "threshold": 0.4088235294117647,
+        "z_f": 4
+      },
+      {
+        "abs_ratio_minus_1": 0.48344705038932223,
+        "allowance_kind": "thin",
+        "d": 0.48344705038932223,
+        "data_category": "5",
+        "data_flags": [
+          "not acceptance-corrected",
+          "derived-from-CH2-minus-C"
+        ],
+        "delta_z": 1,
+        "deviates": true,
+        "deviation": {
+          "candidates": [
+            {
+              "a": 0.35,
+              "d": 0.48344705038932223,
+              "deviates": true,
+              "energy_label": "extraction",
+              "energy_mev_u": 400.0,
+              "m": 59.33788201557289,
+              "one_sided_below": false,
+              "threshold": 0.44999999999999996,
+              "u_rel": 0.1,
+              "x": 40.0
+            }
+          ],
+          "chosen": {
+            "a": 0.35,
+            "d": 0.48344705038932223,
+            "deviates": true,
+            "energy_label": "extraction",
+            "energy_mev_u": 400.0,
+            "m": 59.33788201557289,
+            "one_sided_below": false,
+            "threshold": 0.44999999999999996,
+            "u_rel": 0.1,
+            "x": 40.0
+          },
+          "deviates": true
+        },
+        "evaluable": false,
+        "label": "not like-for-like",
+        "node": "C+H@400:Z5@acc7.3",
+        "one_sided_info_m_below_lower_bound": false,
+        "projectile": "C",
+        "ratio_m_over_x": 1.4834470503893222,
+        "report_only": "S3 uncorrected Z_eff categories (A-11 clarification 2 (3))",
+        "target": "H",
+        "threshold": 0.44999999999999996,
+        "z_f": 5
+      },
+      {
+        "abs_ratio_minus_1": 1.5706056242245623,
+        "allowance_kind": "thin",
+        "d": 1.5706056242245623,
+        "data_category": "5",
+        "data_flags": [
+          "not acceptance-corrected"
+        ],
+        "delta_z": 1,
+        "deviates": true,
+        "deviation": {
+          "candidates": [
+            {
+              "a": 0.35,
+              "d": 1.5706056242245623,
+              "deviates": true,
+              "energy_label": "extraction",
+              "energy_mev_u": 400.0,
+              "m": 285.3372242889264,
+              "one_sided_below": false,
+              "threshold": 0.377027027027027,
+              "u_rel": 0.02702702702702703,
+              "x": 111.0
+            }
+          ],
+          "chosen": {
+            "a": 0.35,
+            "d": 1.5706056242245623,
+            "deviates": true,
+            "energy_label": "extraction",
+            "energy_mev_u": 400.0,
+            "m": 285.3372242889264,
+            "one_sided_below": false,
+            "threshold": 0.377027027027027,
+            "u_rel": 0.02702702702702703,
+            "x": 111.0
+          },
+          "deviates": true
+        },
+        "evaluable": false,
+        "label": "not like-for-like",
+        "node": "C+C@400:Z5@acc7.3",
+        "one_sided_info_m_below_lower_bound": false,
+        "projectile": "C",
+        "ratio_m_over_x": 2.5706056242245623,
+        "report_only": "S3 uncorrected Z_eff categories (A-11 clarification 2 (3))",
+        "target": "C",
+        "threshold": 0.377027027027027,
+        "z_f": 5
+      },
+      {
+        "abs_ratio_minus_1": 0.7100340757487082,
+        "allowance_kind": "thin",
+        "d": 0.7100340757487082,
+        "data_category": "Leading Be (sum)",
+        "data_flags": [
+          "not acceptance-corrected",
+          "derived-from-CH2-minus-C"
+        ],
+        "delta_z": 2,
+        "deviates": true,
+        "deviation": {
+          "candidates": [
+            {
+              "a": 0.35,
+              "d": 0.7100340757487082,
+              "deviates": true,
+              "energy_label": "extraction",
+              "energy_mev_u": 400.0,
+              "m": 25.650511136230623,
+              "one_sided_below": false,
+              "threshold": 0.55,
+              "u_rel": 0.2,
+              "x": 15.0
+            }
+          ],
+          "chosen": {
+            "a": 0.35,
+            "d": 0.7100340757487082,
+            "deviates": true,
+            "energy_label": "extraction",
+            "energy_mev_u": 400.0,
+            "m": 25.650511136230623,
+            "one_sided_below": false,
+            "threshold": 0.55,
+            "u_rel": 0.2,
+            "x": 15.0
+          },
+          "deviates": true
+        },
+        "evaluable": false,
+        "label": "not like-for-like",
+        "node": "C+H@400:Z4@acc7.3",
+        "one_sided_info_m_below_lower_bound": false,
+        "projectile": "C",
+        "ratio_m_over_x": 1.7100340757487082,
+        "report_only": "S3 uncorrected Z_eff categories (A-11 clarification 2 (3))",
+        "target": "H",
+        "threshold": 0.55,
+        "z_f": 4
+      },
+      {
+        "abs_ratio_minus_1": 0.3812548233125541,
+        "allowance_kind": "thin",
+        "d": 0.3812548233125541,
+        "data_category": "Leading Be (sum)",
+        "data_flags": [
+          "not acceptance-corrected"
+        ],
+        "delta_z": 2,
+        "deviates": false,
+        "deviation": {
+          "candidates": [
+            {
+              "a": 0.35,
+              "d": 0.3812548233125541,
+              "deviates": false,
+              "energy_label": "extraction",
+              "energy_mev_u": 400.0,
+              "m": 63.53772187237749,
+              "one_sided_below": false,
+              "threshold": 0.39347826086956517,
+              "u_rel": 0.043478260869565216,
+              "x": 46.0
+            }
+          ],
+          "chosen": {
+            "a": 0.35,
+            "d": 0.3812548233125541,
+            "deviates": false,
+            "energy_label": "extraction",
+            "energy_mev_u": 400.0,
+            "m": 63.53772187237749,
+            "one_sided_below": false,
+            "threshold": 0.39347826086956517,
+            "u_rel": 0.043478260869565216,
+            "x": 46.0
+          },
+          "deviates": false
+        },
+        "evaluable": false,
+        "label": "not like-for-like",
+        "node": "C+C@400:Z4@acc7.3",
+        "one_sided_info_m_below_lower_bound": false,
+        "projectile": "C",
+        "ratio_m_over_x": 1.3812548233125541,
+        "report_only": "S3 uncorrected Z_eff categories (A-11 clarification 2 (3))",
+        "target": "C",
+        "threshold": 0.39347826086956517,
+        "z_f": 4
+      },
+      {
+        "abs_ratio_minus_1": 1.484874516516995,
+        "allowance_kind": "build_z_3up",
+        "d": 1.484874516516995,
+        "data_category": "Li (estimated)",
+        "data_flags": [
+          "not acceptance-corrected",
+          "derived-from-CH2-minus-C",
+          "estimated"
+        ],
+        "delta_z": 3,
+        "deviates": true,
+        "deviation": {
+          "candidates": [
+            {
+              "a": 0.4,
+              "d": 1.484874516516995,
+              "deviates": true,
+              "energy_label": "extraction",
+              "energy_mev_u": 400.0,
+              "m": 37.273117747754924,
+              "one_sided_below": false,
+              "threshold": 0.6000000000000001,
+              "u_rel": 0.2,
+              "x": 15.0
+            }
+          ],
+          "chosen": {
+            "a": 0.4,
+            "d": 1.484874516516995,
+            "deviates": true,
+            "energy_label": "extraction",
+            "energy_mev_u": 400.0,
+            "m": 37.273117747754924,
+            "one_sided_below": false,
+            "threshold": 0.6000000000000001,
+            "u_rel": 0.2,
+            "x": 15.0
+          },
+          "deviates": true
+        },
+        "evaluable": false,
+        "label": "not like-for-like",
+        "node": "C+H@400:Z3@acc7.3",
+        "one_sided_info_m_below_lower_bound": false,
+        "projectile": "C",
+        "ratio_m_over_x": 2.484874516516995,
+        "report_only": "S3 uncorrected Z_eff categories (A-11 clarification 2 (3))",
+        "target": "H",
+        "threshold": 0.6000000000000001,
+        "z_f": 3
+      },
+      {
+        "abs_ratio_minus_1": 0.5615915416414743,
+        "allowance_kind": "build_z_3up",
+        "d": 0.5615915416414743,
+        "data_category": "Li (estimated)",
+        "data_flags": [
+          "not acceptance-corrected",
+          "estimated"
+        ],
+        "delta_z": 3,
+        "deviates": false,
+        "deviation": {
+          "candidates": [
+            {
+              "a": 0.4,
+              "d": 0.5615915416414743,
+              "deviates": false,
+              "energy_label": "extraction",
+              "energy_mev_u": 400.0,
+              "m": 110.87299945654468,
+              "one_sided_below": false,
+              "threshold": 0.5690140845070423,
+              "u_rel": 0.16901408450704225,
+              "x": 71.0
+            }
+          ],
+          "chosen": {
+            "a": 0.4,
+            "d": 0.5615915416414743,
+            "deviates": false,
+            "energy_label": "extraction",
+            "energy_mev_u": 400.0,
+            "m": 110.87299945654468,
+            "one_sided_below": false,
+            "threshold": 0.5690140845070423,
+            "u_rel": 0.16901408450704225,
+            "x": 71.0
+          },
+          "deviates": false
+        },
+        "evaluable": false,
+        "label": "not like-for-like",
+        "node": "C+C@400:Z3@acc7.3",
+        "one_sided_info_m_below_lower_bound": false,
+        "projectile": "C",
+        "ratio_m_over_x": 1.5615915416414743,
+        "report_only": "S3 uncorrected Z_eff categories (A-11 clarification 2 (3))",
+        "target": "C",
+        "threshold": 0.5690140845070423,
+        "z_f": 3
+      },
+      {
+        "abs_ratio_minus_1": 0.4128067146564973,
+        "allowance_kind": "thin",
+        "d": 0.4128067146564973,
+        "data_category": "5",
+        "data_flags": [
+          "not acceptance-corrected",
+          "derived-from-CH2-minus-C"
+        ],
+        "delta_z": 1,
+        "deviates": false,
+        "deviation": {
+          "candidates": [
+            {
+              "a": 0.35,
+              "d": 0.4128067146564973,
+              "deviates": false,
+              "energy_label": "extraction",
+              "energy_mev_u": 400.0,
+              "m": 59.33788201557289,
+              "one_sided_below": false,
+              "threshold": 0.46904761904761905,
+              "u_rel": 0.11904761904761904,
+              "x": 42.0
+            }
+          ],
+          "chosen": {
+            "a": 0.35,
+            "d": 0.4128067146564973,
+            "deviates": false,
+            "energy_label": "extraction",
+            "energy_mev_u": 400.0,
+            "m": 59.33788201557289,
+            "one_sided_below": false,
+            "threshold": 0.46904761904761905,
+            "u_rel": 0.11904761904761904,
+            "x": 42.0
+          },
+          "deviates": false
+        },
+        "evaluable": false,
+        "label": "not like-for-like",
+        "node": "C+H@400:Z5@acc3.9",
+        "one_sided_info_m_below_lower_bound": false,
+        "projectile": "C",
+        "ratio_m_over_x": 1.4128067146564973,
+        "report_only": "S3 uncorrected Z_eff categories (A-11 clarification 2 (3)); small / intermediate acceptance",
+        "target": "H",
+        "threshold": 0.46904761904761905,
+        "z_f": 5
+      },
+      {
+        "abs_ratio_minus_1": 1.5706056242245623,
+        "allowance_kind": "thin",
+        "d": 1.5706056242245623,
+        "data_category": "5",
+        "data_flags": [
+          "not acceptance-corrected"
+        ],
+        "delta_z": 1,
+        "deviates": true,
+        "deviation": {
+          "candidates": [
+            {
+              "a": 0.35,
+              "d": 1.5706056242245623,
+              "deviates": true,
+              "energy_label": "extraction",
+              "energy_mev_u": 400.0,
+              "m": 285.3372242889264,
+              "one_sided_below": false,
+              "threshold": 0.38603603603603603,
+              "u_rel": 0.036036036036036036,
+              "x": 111.0
+            }
+          ],
+          "chosen": {
+            "a": 0.35,
+            "d": 1.5706056242245623,
+            "deviates": true,
+            "energy_label": "extraction",
+            "energy_mev_u": 400.0,
+            "m": 285.3372242889264,
+            "one_sided_below": false,
+            "threshold": 0.38603603603603603,
+            "u_rel": 0.036036036036036036,
+            "x": 111.0
+          },
+          "deviates": true
+        },
+        "evaluable": false,
+        "label": "not like-for-like",
+        "node": "C+C@400:Z5@acc3.9",
+        "one_sided_info_m_below_lower_bound": false,
+        "projectile": "C",
+        "ratio_m_over_x": 2.5706056242245623,
+        "report_only": "S3 uncorrected Z_eff categories (A-11 clarification 2 (3)); small / intermediate acceptance",
+        "target": "C",
+        "threshold": 0.38603603603603603,
+        "z_f": 5
+      },
+      {
+        "abs_ratio_minus_1": 0.7100340757487082,
+        "allowance_kind": "thin",
+        "d": 0.7100340757487082,
+        "data_category": "Leading Be (sum)",
+        "data_flags": [
+          "not acceptance-corrected",
+          "derived-from-CH2-minus-C"
+        ],
+        "delta_z": 2,
+        "deviates": true,
+        "deviation": {
+          "candidates": [
+            {
+              "a": 0.35,
+              "d": 0.7100340757487082,
+              "deviates": true,
+              "energy_label": "extraction",
+              "energy_mev_u": 400.0,
+              "m": 25.650511136230623,
+              "one_sided_below": false,
+              "threshold": 0.4833333333333333,
+              "u_rel": 0.13333333333333333,
+              "x": 15.0
+            }
+          ],
+          "chosen": {
+            "a": 0.35,
+            "d": 0.7100340757487082,
+            "deviates": true,
+            "energy_label": "extraction",
+            "energy_mev_u": 400.0,
+            "m": 25.650511136230623,
+            "one_sided_below": false,
+            "threshold": 0.4833333333333333,
+            "u_rel": 0.13333333333333333,
+            "x": 15.0
+          },
+          "deviates": true
+        },
+        "evaluable": false,
+        "label": "not like-for-like",
+        "node": "C+H@400:Z4@acc3.9",
+        "one_sided_info_m_below_lower_bound": false,
+        "projectile": "C",
+        "ratio_m_over_x": 1.7100340757487082,
+        "report_only": "S3 uncorrected Z_eff categories (A-11 clarification 2 (3)); small / intermediate acceptance",
+        "target": "H",
+        "threshold": 0.4833333333333333,
+        "z_f": 4
+      },
+      {
+        "abs_ratio_minus_1": 0.47762143889249975,
+        "allowance_kind": "thin",
+        "d": 0.47762143889249975,
+        "data_category": "Leading Be (sum)",
+        "data_flags": [
+          "not acceptance-corrected"
+        ],
+        "delta_z": 2,
+        "deviates": true,
+        "deviation": {
+          "candidates": [
+            {
+              "a": 0.35,
+              "d": 0.47762143889249975,
+              "deviates": true,
+              "energy_label": "extraction",
+              "energy_mev_u": 400.0,
+              "m": 63.53772187237749,
+              "one_sided_below": false,
+              "threshold": 0.3965116279069767,
+              "u_rel": 0.046511627906976744,
+              "x": 43.0
+            }
+          ],
+          "chosen": {
+            "a": 0.35,
+            "d": 0.47762143889249975,
+            "deviates": true,
+            "energy_label": "extraction",
+            "energy_mev_u": 400.0,
+            "m": 63.53772187237749,
+            "one_sided_below": false,
+            "threshold": 0.3965116279069767,
+            "u_rel": 0.046511627906976744,
+            "x": 43.0
+          },
+          "deviates": true
+        },
+        "evaluable": false,
+        "label": "not like-for-like",
+        "node": "C+C@400:Z4@acc3.9",
+        "one_sided_info_m_below_lower_bound": false,
+        "projectile": "C",
+        "ratio_m_over_x": 1.4776214388924998,
+        "report_only": "S3 uncorrected Z_eff categories (A-11 clarification 2 (3)); small / intermediate acceptance",
+        "target": "C",
+        "threshold": 0.3965116279069767,
+        "z_f": 4
+      },
+      {
+        "abs_ratio_minus_1": 0.44726541501397277,
+        "allowance_kind": "thin",
+        "d": 0.44726541501397277,
+        "data_category": "5",
+        "data_flags": [
+          "not acceptance-corrected",
+          "derived-from-CH2-minus-C"
+        ],
+        "delta_z": 1,
+        "deviates": false,
+        "deviation": {
+          "candidates": [
+            {
+              "a": 0.35,
+              "d": 0.44726541501397277,
+              "deviates": false,
+              "energy_label": "extraction",
+              "energy_mev_u": 400.0,
+              "m": 59.33788201557289,
+              "one_sided_below": false,
+              "threshold": 0.49634146341463414,
+              "u_rel": 0.14634146341463414,
+              "x": 41.0
+            }
+          ],
+          "chosen": {
+            "a": 0.35,
+            "d": 0.44726541501397277,
+            "deviates": false,
+            "energy_label": "extraction",
+            "energy_mev_u": 400.0,
+            "m": 59.33788201557289,
+            "one_sided_below": false,
+            "threshold": 0.49634146341463414,
+            "u_rel": 0.14634146341463414,
+            "x": 41.0
+          },
+          "deviates": false
+        },
+        "evaluable": false,
+        "label": "not like-for-like",
+        "node": "C+H@400:Z5@acc2.5",
+        "one_sided_info_m_below_lower_bound": false,
+        "projectile": "C",
+        "ratio_m_over_x": 1.4472654150139728,
+        "report_only": "S3 uncorrected Z_eff categories (A-11 clarification 2 (3)); small / intermediate acceptance",
+        "target": "H",
+        "threshold": 0.49634146341463414,
+        "z_f": 5
+      },
+      {
+        "abs_ratio_minus_1": 1.6667030307376298,
+        "allowance_kind": "thin",
+        "d": 1.6667030307376298,
+        "data_category": "5",
+        "data_flags": [
+          "not acceptance-corrected"
+        ],
+        "delta_z": 1,
+        "deviates": true,
+        "deviation": {
+          "candidates": [
+            {
+              "a": 0.35,
+              "d": 1.6667030307376298,
+              "deviates": true,
+              "energy_label": "extraction",
+              "energy_mev_u": 400.0,
+              "m": 285.3372242889264,
+              "one_sided_below": false,
+              "threshold": 0.3780373831775701,
+              "u_rel": 0.028037383177570093,
+              "x": 107.0
+            }
+          ],
+          "chosen": {
+            "a": 0.35,
+            "d": 1.6667030307376298,
+            "deviates": true,
+            "energy_label": "extraction",
+            "energy_mev_u": 400.0,
+            "m": 285.3372242889264,
+            "one_sided_below": false,
+            "threshold": 0.3780373831775701,
+            "u_rel": 0.028037383177570093,
+            "x": 107.0
+          },
+          "deviates": true
+        },
+        "evaluable": false,
+        "label": "not like-for-like",
+        "node": "C+C@400:Z5@acc2.5",
+        "one_sided_info_m_below_lower_bound": false,
+        "projectile": "C",
+        "ratio_m_over_x": 2.66670303073763,
+        "report_only": "S3 uncorrected Z_eff categories (A-11 clarification 2 (3)); small / intermediate acceptance",
+        "target": "C",
+        "threshold": 0.3780373831775701,
+        "z_f": 5
+      },
+      {
+        "abs_ratio_minus_1": 0.9731162412485095,
+        "allowance_kind": "thin",
+        "d": 0.9731162412485095,
+        "data_category": "Leading Be (sum)",
+        "data_flags": [
+          "not acceptance-corrected",
+          "derived-from-CH2-minus-C"
+        ],
+        "delta_z": 2,
+        "deviates": true,
+        "deviation": {
+          "candidates": [
+            {
+              "a": 0.35,
+              "d": 0.9731162412485095,
+              "deviates": true,
+              "energy_label": "extraction",
+              "energy_mev_u": 400.0,
+              "m": 25.650511136230623,
+              "one_sided_below": false,
+              "threshold": 0.5038461538461538,
+              "u_rel": 0.15384615384615385,
+              "x": 13.0
+            }
+          ],
+          "chosen": {
+            "a": 0.35,
+            "d": 0.9731162412485095,
+            "deviates": true,
+            "energy_label": "extraction",
+            "energy_mev_u": 400.0,
+            "m": 25.650511136230623,
+            "one_sided_below": false,
+            "threshold": 0.5038461538461538,
+            "u_rel": 0.15384615384615385,
+            "x": 13.0
+          },
+          "deviates": true
+        },
+        "evaluable": false,
+        "label": "not like-for-like",
+        "node": "C+H@400:Z4@acc2.5",
+        "one_sided_info_m_below_lower_bound": false,
+        "projectile": "C",
+        "ratio_m_over_x": 1.9731162412485095,
+        "report_only": "S3 uncorrected Z_eff categories (A-11 clarification 2 (3)); small / intermediate acceptance",
+        "target": "H",
+        "threshold": 0.5038461538461538,
+        "z_f": 4
+      },
+      {
+        "abs_ratio_minus_1": 0.7172357262804727,
+        "allowance_kind": "thin",
+        "d": 0.7172357262804727,
+        "data_category": "Leading Be (sum)",
+        "data_flags": [
+          "not acceptance-corrected"
+        ],
+        "delta_z": 2,
+        "deviates": true,
+        "deviation": {
+          "candidates": [
+            {
+              "a": 0.35,
+              "d": 0.7172357262804727,
+              "deviates": true,
+              "energy_label": "extraction",
+              "energy_mev_u": 400.0,
+              "m": 63.53772187237749,
+              "one_sided_below": false,
+              "threshold": 0.40405405405405403,
+              "u_rel": 0.05405405405405406,
+              "x": 37.0
+            }
+          ],
+          "chosen": {
+            "a": 0.35,
+            "d": 0.7172357262804727,
+            "deviates": true,
+            "energy_label": "extraction",
+            "energy_mev_u": 400.0,
+            "m": 63.53772187237749,
+            "one_sided_below": false,
+            "threshold": 0.40405405405405403,
+            "u_rel": 0.05405405405405406,
+            "x": 37.0
+          },
+          "deviates": true
+        },
+        "evaluable": false,
+        "label": "not like-for-like",
+        "node": "C+C@400:Z4@acc2.5",
+        "one_sided_info_m_below_lower_bound": false,
+        "projectile": "C",
+        "ratio_m_over_x": 1.7172357262804727,
+        "report_only": "S3 uncorrected Z_eff categories (A-11 clarification 2 (3)); small / intermediate acceptance",
+        "target": "C",
+        "threshold": 0.40405405405405403,
+        "z_f": 4
+      },
+      {
+        "allowance_kind": "thin",
+        "d": 1.3418839641799423,
+        "data_flags": [
+          "large-acceptance"
+        ],
+        "delta_z": 1,
+        "deviates": true,
+        "deviation": {
+          "candidates": [
+            {
+              "a": 0.5,
+              "d": 1.3418839641799423,
+              "deviates": true,
+              "energy_label": "target_centre",
+              "energy_mev_u": 578.0,
+              "m": 281.0260757015931,
+              "one_sided_below": false,
+              "threshold": 0.5416666666666666,
+              "u_rel": 0.041666666666666664,
+              "x": 120.0
+            }
+          ],
+          "chosen": {
+            "a": 0.5,
+            "d": 1.3418839641799423,
+            "deviates": true,
+            "energy_label": "target_centre",
+            "energy_mev_u": 578.0,
+            "m": 281.0260757015931,
+            "one_sided_below": false,
+            "threshold": 0.5416666666666666,
+            "u_rel": 0.041666666666666664,
+            "x": 120.0
+          },
+          "deviates": true
+        },
+        "evaluable": false,
+        "node": "O+C@600:Z7",
+        "projectile": "O",
+        "report_only": "600/1000 MeV/u",
+        "target": "C",
+        "threshold": 0.5416666666666666,
+        "z_f": 7
+      },
+      {
+        "allowance_kind": "thin",
+        "d": 1.804676855815961,
+        "data_flags": [
+          "large-acceptance"
+        ],
+        "delta_z": 1,
+        "deviates": true,
+        "deviation": {
+          "candidates": [
+            {
+              "a": 0.5,
+              "d": 1.804676855815961,
+              "deviates": true,
+              "energy_label": "target_centre",
+              "energy_mev_u": 980.0,
+              "m": 294.4910698606759,
+              "one_sided_below": false,
+              "threshold": 0.5380952380952381,
+              "u_rel": 0.0380952380952381,
+              "x": 105.0
+            }
+          ],
+          "chosen": {
+            "a": 0.5,
+            "d": 1.804676855815961,
+            "deviates": true,
+            "energy_label": "target_centre",
+            "energy_mev_u": 980.0,
+            "m": 294.4910698606759,
+            "one_sided_below": false,
+            "threshold": 0.5380952380952381,
+            "u_rel": 0.0380952380952381,
+            "x": 105.0
+          },
+          "deviates": true
+        },
+        "evaluable": false,
+        "node": "O+C@1000:Z7",
+        "projectile": "O",
+        "report_only": "600/1000 MeV/u",
+        "target": "C",
+        "threshold": 0.5380952380952381,
+        "z_f": 7
+      },
+      {
+        "allowance_kind": "thin",
+        "d": 0.43183420292623476,
+        "data_flags": [
+          "large-acceptance"
+        ],
+        "delta_z": 2,
+        "deviates": false,
+        "deviation": {
+          "candidates": [
+            {
+              "a": 0.5,
+              "d": 0.43183420292623476,
+              "deviates": false,
+              "energy_label": "target_centre",
+              "energy_mev_u": 578.0,
+              "m": 187.57028058333674,
+              "one_sided_below": false,
+              "threshold": 0.5381679389312977,
+              "u_rel": 0.03816793893129771,
+              "x": 131.0
+            }
+          ],
+          "chosen": {
+            "a": 0.5,
+            "d": 0.43183420292623476,
+            "deviates": false,
+            "energy_label": "target_centre",
+            "energy_mev_u": 578.0,
+            "m": 187.57028058333674,
+            "one_sided_below": false,
+            "threshold": 0.5381679389312977,
+            "u_rel": 0.03816793893129771,
+            "x": 131.0
+          },
+          "deviates": false
+        },
+        "evaluable": false,
+        "node": "O+C@600:Z6",
+        "projectile": "O",
+        "report_only": "600/1000 MeV/u",
+        "target": "C",
+        "threshold": 0.5381679389312977,
+        "z_f": 6
+      },
+      {
+        "allowance_kind": "thin",
+        "d": 0.624466919065257,
+        "data_flags": [
+          "large-acceptance"
+        ],
+        "delta_z": 2,
+        "deviates": true,
+        "deviation": {
+          "candidates": [
+            {
+              "a": 0.5,
+              "d": 0.624466919065257,
+              "deviates": true,
+              "energy_label": "target_centre",
+              "energy_mev_u": 980.0,
+              "m": 196.5604972068961,
+              "one_sided_below": false,
+              "threshold": 0.5330578512396694,
+              "u_rel": 0.03305785123966942,
+              "x": 121.0
+            }
+          ],
+          "chosen": {
+            "a": 0.5,
+            "d": 0.624466919065257,
+            "deviates": true,
+            "energy_label": "target_centre",
+            "energy_mev_u": 980.0,
+            "m": 196.5604972068961,
+            "one_sided_below": false,
+            "threshold": 0.5330578512396694,
+            "u_rel": 0.03305785123966942,
+            "x": 121.0
+          },
+          "deviates": true
+        },
+        "evaluable": false,
+        "node": "O+C@1000:Z6",
+        "projectile": "O",
+        "report_only": "600/1000 MeV/u",
+        "target": "C",
+        "threshold": 0.5330578512396694,
+        "z_f": 6
+      },
+      {
+        "allowance_kind": "build_z_3up",
+        "d": 0.7473287767124102,
+        "data_flags": [
+          "large-acceptance"
+        ],
+        "delta_z": 3,
+        "deviates": true,
+        "deviation": {
+          "candidates": [
+            {
+              "a": 0.5,
+              "d": 0.7473287767124102,
+              "deviates": true,
+              "energy_label": "target_centre",
+              "energy_mev_u": 578.0,
+              "m": 125.80767192329353,
+              "one_sided_below": false,
+              "threshold": 0.5416666666666666,
+              "u_rel": 0.041666666666666664,
+              "x": 72.0
+            }
+          ],
+          "chosen": {
+            "a": 0.5,
+            "d": 0.7473287767124102,
+            "deviates": true,
+            "energy_label": "target_centre",
+            "energy_mev_u": 578.0,
+            "m": 125.80767192329353,
+            "one_sided_below": false,
+            "threshold": 0.5416666666666666,
+            "u_rel": 0.041666666666666664,
+            "x": 72.0
+          },
+          "deviates": true
+        },
+        "evaluable": false,
+        "node": "O+C@600:Z5",
+        "projectile": "O",
+        "report_only": "600/1000 MeV/u",
+        "target": "C",
+        "threshold": 0.5416666666666666,
+        "z_f": 5
+      },
+      {
+        "allowance_kind": "build_z_3up",
+        "d": 1.354242993538167,
+        "data_flags": [
+          "large-acceptance"
+        ],
+        "delta_z": 3,
+        "deviates": true,
+        "deviation": {
+          "candidates": [
+            {
+              "a": 0.5,
+              "d": 1.354242993538167,
+              "deviates": true,
+              "energy_label": "target_centre",
+              "energy_mev_u": 980.0,
+              "m": 131.83760763813734,
+              "one_sided_below": false,
+              "threshold": 0.5357142857142857,
+              "u_rel": 0.03571428571428571,
+              "x": 56.0
+            }
+          ],
+          "chosen": {
+            "a": 0.5,
+            "d": 1.354242993538167,
+            "deviates": true,
+            "energy_label": "target_centre",
+            "energy_mev_u": 980.0,
+            "m": 131.83760763813734,
+            "one_sided_below": false,
+            "threshold": 0.5357142857142857,
+            "u_rel": 0.03571428571428571,
+            "x": 56.0
+          },
+          "deviates": true
+        },
+        "evaluable": false,
+        "node": "O+C@1000:Z5",
+        "projectile": "O",
+        "report_only": "600/1000 MeV/u",
+        "target": "C",
+        "threshold": 0.5357142857142857,
+        "z_f": 5
+      }
+    ],
+    "trigger_basis": "S4 Table VII only (16O, C, 290/400, Z_F = 7, 6, 5)",
+    "unmapped_s3_categories": [
+      "1",
+      "3.5 (3 He or Li+He)",
+      "3.5 (3xHe or Li+He)",
+      "4.0 (Be only)",
+      "4.4 (Be+He)",
+      "All He",
+      "All He (estimated)",
+      "Pedestals",
+      "\u2248 2",
+      "\u2248 3 (2 He or 1 Li)"
+    ]
+  },
+  "d3c": {
+    "pass": true,
+    "points": [
+      {
+        "e_per_u": 364.0,
+        "family": "water",
+        "group": 1,
+        "pass": true,
+        "recomputed_mb": 214.16543272663225,
+        "rel_diff": 1.1102230246251565e-16,
+        "sidecar_mb": 214.16543272663228
+      },
+      {
+        "e_per_u": 312.0,
+        "family": "water",
+        "group": 1,
+        "pass": true,
+        "recomputed_mb": 213.0014762484654,
+        "rel_diff": 2.220446049250313e-16,
+        "sidecar_mb": 213.00147624846537
+      },
+      {
+        "e_per_u": 255.0,
+        "family": "water",
+        "group": 1,
+        "pass": true,
+        "recomputed_mb": 213.2862031911758,
+        "rel_diff": 1.1102230246251565e-16,
+        "sidecar_mb": 213.28620319117582
+      },
+      {
+        "e_per_u": 241.0,
+        "family": "water",
+        "group": 1,
+        "pass": true,
+        "recomputed_mb": 213.725103946748,
+        "rel_diff": 2.220446049250313e-16,
+        "sidecar_mb": 213.72510394674794
+      },
+      {
+        "e_per_u": 175.0,
+        "family": "water",
+        "group": 1,
+        "pass": true,
+        "recomputed_mb": 218.9186633337759,
+        "rel_diff": 0.0,
+        "sidecar_mb": 218.9186633337759
+      },
+      {
+        "e_per_u": 113.0,
+        "family": "water",
+        "group": 1,
+        "pass": true,
+        "recomputed_mb": 232.2105284487283,
+        "rel_diff": 0.0,
+        "sidecar_mb": 232.2105284487283
+      },
+      {
+        "e_per_u": 364.0,
+        "family": "water",
+        "group": 2,
+        "pass": true,
+        "recomputed_mb": 83.76670685527861,
+        "rel_diff": 0.0,
+        "sidecar_mb": 83.76670685527861
+      },
+      {
+        "e_per_u": 312.0,
+        "family": "water",
+        "group": 2,
+        "pass": true,
+        "recomputed_mb": 83.32447107435873,
+        "rel_diff": 2.220446049250313e-16,
+        "sidecar_mb": 83.32447107435874
+      },
+      {
+        "e_per_u": 255.0,
+        "family": "water",
+        "group": 2,
+        "pass": true,
+        "recomputed_mb": 83.47701861707203,
+        "rel_diff": 0.0,
+        "sidecar_mb": 83.47701861707203
+      },
+      {
+        "e_per_u": 241.0,
+        "family": "water",
+        "group": 2,
+        "pass": true,
+        "recomputed_mb": 83.66543830138833,
+        "rel_diff": 2.220446049250313e-16,
+        "sidecar_mb": 83.66543830138832
+      },
+      {
+        "e_per_u": 175.0,
+        "family": "water",
+        "group": 2,
+        "pass": true,
+        "recomputed_mb": 85.8388615009734,
+        "rel_diff": 2.220446049250313e-16,
+        "sidecar_mb": 85.83886150097338
+      },
+      {
+        "e_per_u": 364.0,
+        "family": "water",
+        "group": 3,
+        "pass": true,
+        "recomputed_mb": 120.56501683101713,
+        "rel_diff": 2.220446049250313e-16,
+        "sidecar_mb": 120.56501683101712
+      },
+      {
+        "e_per_u": 312.0,
+        "family": "water",
+        "group": 3,
+        "pass": true,
+        "recomputed_mb": 119.93297203314407,
+        "rel_diff": 1.1102230246251565e-16,
+        "sidecar_mb": 119.93297203314408
+      },
+      {
+        "e_per_u": 255.0,
+        "family": "water",
+        "group": 3,
+        "pass": true,
+        "recomputed_mb": 120.1654204742443,
+        "rel_diff": 0.0,
+        "sidecar_mb": 120.1654204742443
+      }
+    ],
+    "tolerance_rel": 1e-09
+  },
+  "data_acquisitions": [
+    {
+      "acquisition_id": "3ef298d77caf421cb66e919249c76053",
+      "data_origin": "S3",
+      "file": "validation/results/nuclear/v3-009/b2/data/S3.json",
+      "role": "evaluation",
+      "sha256": "043f598fc9ed50c367a30a9071779e6a97021fddf2013d326a1627e38805581f",
+      "transcription_sha256": "141e1b8ac0f330c4c0d11b7f87178b6574115cff0f2ab97fbaa1e3fdcc72fefb"
+    },
+    {
+      "acquisition_id": "3edcf4504c4146c994e4b772d2faff13",
+      "data_origin": "S4",
+      "file": "validation/results/nuclear/v3-009/b2/data/S4.json",
+      "role": "evaluation",
+      "sha256": "ec18b11ef6d7ba7d41f0d249b28e607f17f4033010a92d60e0fce32c4b00ee9c",
+      "transcription_sha256": "bdc92e9915701e5c1db922ebdb6746ba284c8c53ae42802625aebf35b7369f30"
+    }
+  ],
+  "hypothesis": "H3",
+  "not_a_clinical_claim": true,
+  "outcomes": {
+    "H3": {
+      "C": {
+        "deviations": [],
+        "n_deviating": 0,
+        "n_evaluable": 0,
+        "outcome": "NOT_EVALUABLE"
+      },
+      "He": {
+        "deviations": [],
+        "n_deviating": 0,
+        "n_evaluable": 0,
+        "outcome": "NOT_EVALUABLE"
+      },
+      "O": {
+        "deviations": [
+          {
+            "d": 0.9577029037408409,
+            "deviates": true,
+            "node": "O+C@290:Z7",
+            "threshold": 0.5291970802919708
+          },
+          {
+            "d": 1.1826483373665257,
+            "deviates": true,
+            "node": "O+C@400:Z7",
+            "threshold": 0.532258064516129
+          },
+          {
+            "d": 0.20954639904296202,
+            "deviates": false,
+            "node": "O+C@290:Z6",
+            "threshold": 0.527027027027027
+          },
+          {
+            "d": 0.3789498868546306,
+            "deviates": false,
+            "node": "O+C@400:Z6",
+            "threshold": 0.5381679389312977
+          },
+          {
+            "d": 0.446646171143684,
+            "deviates": false,
+            "node": "O+C@290:Z5",
+            "threshold": 0.5240963855421686
+          },
+          {
+            "d": 0.7308905703329436,
+            "deviates": true,
+            "node": "O+C@400:Z5",
+            "threshold": 0.5428571428571428
+          }
+        ],
+        "n_deviating": 3,
+        "n_evaluable": 6,
+        "outcome": "FIRED"
+      }
+    }
+  },
+  "rule_text_sha256": "9cafc6253498818653128e2db87727e8abc4e1e608685f8a002dd43941305cac",
+  "schema": "ionmc-v3009-b2-diag-1",
+  "scripts_tree_sha256": "c94c6029bf5f9a6560dac4cee3956c4bf37a99e564c997b1cb4d810147f30763",
+  "seed_family": "b2diag",
+  "seeds": [],
+  "src_ionmc_tree": "0124d919c045cddeded6bf9bcb99bdbac8fabb43",
+  "status": "OK",
+  "subcommand": "d3",
+  "table_id": "d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095"
+}

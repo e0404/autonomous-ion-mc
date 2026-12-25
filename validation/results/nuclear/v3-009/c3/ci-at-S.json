@@ -1,0 +1,488 @@
+{
+  "status": "observed",
+  "task_id": "V3-009",
+  "branch": "task/v3-009-nuclear-reaction-cross-sections-and-projectile-fragmentation",
+  "head_sha": "87b9f250d0360e9854c92b039a43b21fbc35ff80",
+  "pr_number": 97,
+  "pr_url": "https://github.com/e0404/autonomous-ion-mc/pull/97",
+  "checks": [
+    {
+      "id": 158262024233,
+      "name": "tests",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-12-23T03:19:05Z",
+      "completed_at": "2026-12-23T03:19:07Z",
+      "details_url": "https://github.com/e0404/autonomous-ion-mc/actions/runs/51233271329/job/158262024233",
+      "app": "GitHub Actions"
+    },
+    {
+      "id": 158251631316,
+      "name": "docs",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-12-23T02:59:29Z",
+      "completed_at": "2026-12-23T02:59:43Z",
+      "details_url": "https://github.com/e0404/autonomous-ion-mc/actions/runs/51233271329/job/158251631316",
+      "app": "GitHub Actions"
+    },
+    {
+      "id": 158251631217,
+      "name": "pre-commit",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-12-23T02:59:45Z",
+      "completed_at": "2026-12-23T03:00:54Z",
+      "details_url": "https://github.com/e0404/autonomous-ion-mc/actions/runs/51233271329/job/158251631217",
+      "app": "GitHub Actions"
+    },
+    {
+      "id": 158251631214,
+      "name": "tests (0)",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-12-23T02:59:29Z",
+      "completed_at": "2026-12-23T03:06:49Z",
+      "details_url": "https://github.com/e0404/autonomous-ion-mc/actions/runs/51233271329/job/158251631214",
+      "app": "GitHub Actions"
+    },
+    {
+      "id": 158251631156,
+      "name": "tests (1)",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-12-23T02:59:30Z",
+      "completed_at": "2026-12-23T03:14:24Z",
+      "details_url": "https://github.com/e0404/autonomous-ion-mc/actions/runs/51233271329/job/158251631156",
+      "app": "GitHub Actions"
+    },
+    {
+      "id": 158251630786,
+      "name": "tests (2)",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-12-23T02:59:30Z",
+      "completed_at": "2026-12-23T03:18:58Z",
+      "details_url": "https://github.com/e0404/autonomous-ion-mc/actions/runs/51233271329/job/158251630786",
+      "app": "GitHub Actions"
+    }
+  ],
+  "workflow_runs": [
+    {
+      "id": 51233271329,
+      "name": "CI",
+      "workflow_name": "CI",
+      "event": "pull_request",
+      "status": "completed",
+      "conclusion": "success",
+      "head_sha": "87b9f250d0360e9854c92b039a43b21fbc35ff80",
+      "html_url": "https://github.com/e0404/autonomous-ion-mc/actions/runs/51233271329",
+      "created_at": "2026-12-23T02:59:22Z",
+      "updated_at": "2026-12-23T03:19:08Z",
+      "jobs": [
+        {
+          "id": 158251630786,
+          "name": "tests (2)",
+          "status": "completed",
+          "conclusion": "success",
+          "started_at": "2026-12-23T02:59:30Z",
+          "completed_at": "2026-12-23T03:18:58Z",
+          "html_url": "https://github.com/e0404/autonomous-ion-mc/actions/runs/51233271329/job/158251630786",
+          "steps": [
+            {
+              "name": "Set up job",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 1,
+              "started_at": "2026-12-23T02:59:31Z",
+              "completed_at": "2026-12-23T02:59:32Z"
+            },
+            {
+              "name": "Check out repository",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 2,
+              "started_at": "2026-12-23T02:59:32Z",
+              "completed_at": "2026-12-23T02:59:35Z"
+            },
+            {
+              "name": "Install uv",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 3,
+              "started_at": "2026-12-23T02:59:35Z",
+              "completed_at": "2026-12-23T02:59:38Z"
+            },
+            {
+              "name": "Install locked environment",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 4,
+              "started_at": "2026-12-23T02:59:38Z",
+              "completed_at": "2026-12-23T02:59:40Z"
+            },
+            {
+              "name": "Run lightweight tests",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 5,
+              "started_at": "2026-12-23T02:59:40Z",
+              "completed_at": "2026-12-23T03:18:54Z"
+            },
+            {
+              "name": "Post Install uv",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 9,
+              "started_at": "2026-12-23T03:18:54Z",
+              "completed_at": "2026-12-23T03:18:54Z"
+            },
+            {
+              "name": "Post Check out repository",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 10,
+              "started_at": "2026-12-23T03:18:54Z",
+              "completed_at": "2026-12-23T03:18:54Z"
+            },
+            {
+              "name": "Complete job",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 11,
+              "started_at": "2026-12-23T03:18:54Z",
+              "completed_at": "2026-12-23T03:18:54Z"
+            }
+          ]
+        },
+        {
+          "id": 158251631156,
+          "name": "tests (1)",
+          "status": "completed",
+          "conclusion": "success",
+          "started_at": "2026-12-23T02:59:30Z",
+          "completed_at": "2026-12-23T03:14:24Z",
+          "html_url": "https://github.com/e0404/autonomous-ion-mc/actions/runs/51233271329/job/158251631156",
+          "steps": [
+            {
+              "name": "Set up job",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 1,
+              "started_at": "2026-12-23T02:59:31Z",
+              "completed_at": "2026-12-23T02:59:32Z"
+            },
+            {
+              "name": "Check out repository",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 2,
+              "started_at": "2026-12-23T02:59:32Z",
+              "completed_at": "2026-12-23T02:59:34Z"
+            },
+            {
+              "name": "Install uv",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 3,
+              "started_at": "2026-12-23T02:59:34Z",
+              "completed_at": "2026-12-23T02:59:37Z"
+            },
+            {
+              "name": "Install locked environment",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 4,
+              "started_at": "2026-12-23T02:59:37Z",
+              "completed_at": "2026-12-23T02:59:40Z"
+            },
+            {
+              "name": "Run lightweight tests",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 5,
+              "started_at": "2026-12-23T02:59:40Z",
+              "completed_at": "2026-12-23T03:14:21Z"
+            },
+            {
+              "name": "Post Install uv",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 9,
+              "started_at": "2026-12-23T03:14:21Z",
+              "completed_at": "2026-12-23T03:14:21Z"
+            },
+            {
+              "name": "Post Check out repository",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 10,
+              "started_at": "2026-12-23T03:14:21Z",
+              "completed_at": "2026-12-23T03:14:21Z"
+            },
+            {
+              "name": "Complete job",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 11,
+              "started_at": "2026-12-23T03:14:21Z",
+              "completed_at": "2026-12-23T03:14:21Z"
+            }
+          ]
+        },
+        {
+          "id": 158251631214,
+          "name": "tests (0)",
+          "status": "completed",
+          "conclusion": "success",
+          "started_at": "2026-12-23T02:59:29Z",
+          "completed_at": "2026-12-23T03:06:49Z",
+          "html_url": "https://github.com/e0404/autonomous-ion-mc/actions/runs/51233271329/job/158251631214",
+          "steps": [
+            {
+              "name": "Set up job",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 1,
+              "started_at": "2026-12-23T02:59:30Z",
+              "completed_at": "2026-12-23T02:59:31Z"
+            },
+            {
+              "name": "Check out repository",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 2,
+              "started_at": "2026-12-23T02:59:31Z",
+              "completed_at": "2026-12-23T02:59:33Z"
+            },
+            {
+              "name": "Install uv",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 3,
+              "started_at": "2026-12-23T02:59:33Z",
+              "completed_at": "2026-12-23T02:59:36Z"
+            },
+            {
+              "name": "Install locked environment",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 4,
+              "started_at": "2026-12-23T02:59:36Z",
+              "completed_at": "2026-12-23T02:59:38Z"
+            },
+            {
+              "name": "Run lightweight tests",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 5,
+              "started_at": "2026-12-23T02:59:38Z",
+              "completed_at": "2026-12-23T03:06:46Z"
+            },
+            {
+              "name": "Post Install uv",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 9,
+              "started_at": "2026-12-23T03:06:46Z",
+              "completed_at": "2026-12-23T03:06:46Z"
+            },
+            {
+              "name": "Post Check out repository",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 10,
+              "started_at": "2026-12-23T03:06:46Z",
+              "completed_at": "2026-12-23T03:06:46Z"
+            },
+            {
+              "name": "Complete job",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 11,
+              "started_at": "2026-12-23T03:06:46Z",
+              "completed_at": "2026-12-23T03:06:46Z"
+            }
+          ]
+        },
+        {
+          "id": 158251631217,
+          "name": "pre-commit",
+          "status": "completed",
+          "conclusion": "success",
+          "started_at": "2026-12-23T02:59:45Z",
+          "completed_at": "2026-12-23T03:00:54Z",
+          "html_url": "https://github.com/e0404/autonomous-ion-mc/actions/runs/51233271329/job/158251631217",
+          "steps": [
+            {
+              "name": "Set up job",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 1,
+              "started_at": "2026-12-23T02:59:46Z",
+              "completed_at": "2026-12-23T02:59:48Z"
+            },
+            {
+              "name": "Check out repository",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 2,
+              "started_at": "2026-12-23T02:59:48Z",
+              "completed_at": "2026-12-23T02:59:50Z"
+            },
+            {
+              "name": "Install uv",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 3,
+              "started_at": "2026-12-23T02:59:50Z",
+              "completed_at": "2026-12-23T02:59:54Z"
+            },
+            {
+              "name": "Run pre-commit",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 4,
+              "started_at": "2026-12-23T02:59:54Z",
+              "completed_at": "2026-12-23T03:00:50Z"
+            },
+            {
+              "name": "Post Install uv",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 7,
+              "started_at": "2026-12-23T03:00:50Z",
+              "completed_at": "2026-12-23T03:00:51Z"
+            },
+            {
+              "name": "Post Check out repository",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 8,
+              "started_at": "2026-12-23T03:00:51Z",
+              "completed_at": "2026-12-23T03:00:51Z"
+            },
+            {
+              "name": "Complete job",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 9,
+              "started_at": "2026-12-23T03:00:51Z",
+              "completed_at": "2026-12-23T03:00:51Z"
+            }
+          ]
+        },
+        {
+          "id": 158251631316,
+          "name": "docs",
+          "status": "completed",
+          "conclusion": "success",
+          "started_at": "2026-12-23T02:59:29Z",
+          "completed_at": "2026-12-23T02:59:43Z",
+          "html_url": "https://github.com/e0404/autonomous-ion-mc/actions/runs/51233271329/job/158251631316",
+          "steps": [
+            {
+              "name": "Set up job",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 1,
+              "started_at": "2026-12-23T02:59:30Z",
+              "completed_at": "2026-12-23T02:59:31Z"
+            },
+            {
+              "name": "Check out repository",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 2,
+              "started_at": "2026-12-23T02:59:31Z",
+              "completed_at": "2026-12-23T02:59:33Z"
+            },
+            {
+              "name": "Install uv",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 3,
+              "started_at": "2026-12-23T02:59:33Z",
+              "completed_at": "2026-12-23T02:59:36Z"
+            },
+            {
+              "name": "Generate documentation sources",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 4,
+              "started_at": "2026-12-23T02:59:36Z",
+              "completed_at": "2026-12-23T02:59:36Z"
+            },
+            {
+              "name": "Build documentation",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 5,
+              "started_at": "2026-12-23T02:59:36Z",
+              "completed_at": "2026-12-23T02:59:39Z"
+            },
+            {
+              "name": "Post Install uv",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 9,
+              "started_at": "2026-12-23T02:59:39Z",
+              "completed_at": "2026-12-23T02:59:40Z"
+            },
+            {
+              "name": "Post Check out repository",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 10,
+              "started_at": "2026-12-23T02:59:40Z",
+              "completed_at": "2026-12-23T02:59:40Z"
+            },
+            {
+              "name": "Complete job",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 11,
+              "started_at": "2026-12-23T02:59:40Z",
+              "completed_at": "2026-12-23T02:59:40Z"
+            }
+          ]
+        },
+        {
+          "id": 158262024233,
+          "name": "tests",
+          "status": "completed",
+          "conclusion": "success",
+          "started_at": "2026-12-23T03:19:05Z",
+          "completed_at": "2026-12-23T03:19:07Z",
+          "html_url": "https://github.com/e0404/autonomous-ion-mc/actions/runs/51233271329/job/158262024233",
+          "steps": [
+            {
+              "name": "Set up job",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 1,
+              "started_at": "2026-12-23T03:19:06Z",
+              "completed_at": "2026-12-23T03:19:06Z"
+            },
+            {
+              "name": "Require every shard to succeed",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 2,
+              "started_at": "2026-12-23T03:19:06Z",
+              "completed_at": "2026-12-23T03:19:06Z"
+            },
+            {
+              "name": "Complete job",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 3,
+              "started_at": "2026-12-23T03:19:06Z",
+              "completed_at": "2026-12-23T03:19:06Z"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

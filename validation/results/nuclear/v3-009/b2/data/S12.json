@@ -1,0 +1,99 @@
+{
+  "source_id": "S12",
+  "acquisition_id": "7f3ce09cd51940c1ad5978ec660ca438",
+  "pdf_sha256": "0c94b137c247b051d629c81eb5c1ad95b074beef8d316e613a8a541269127bf9",
+  "reader": "A",
+  "pages_rendered": [
+    2
+  ],
+  "tables": {
+    "Table 1": {
+      "rows": [
+        {
+          "isotope": "12C",
+          "S1_MeV": 27.4,
+          "E_per_A_MeV": 928,
+          "sigma_cc_C_mb": 764,
+          "sigma_cc_C_err_mb": 5,
+          "sigma_cc_H_mb": 217,
+          "sigma_cc_H_err_mb": 4,
+          "ratio_exp_calc_carbon": "1.080(7)",
+          "ratio_exp_calc_hydrogen": "1.246(23)"
+        },
+        {
+          "isotope": "16O",
+          "S1_MeV": 23.0,
+          "E_per_A_MeV": 920,
+          "sigma_cc_C_mb": 898,
+          "sigma_cc_C_err_mb": 7,
+          "sigma_cc_H_mb": 284,
+          "sigma_cc_H_err_mb": 7,
+          "ratio_exp_calc_carbon": "1.088(8)",
+          "ratio_exp_calc_hydrogen": "1.269(31)"
+        }
+      ],
+      "notes": [
+        "Transcribed from the rendered image of PDF page 2 (printed page 2), right column. Both rows read with certainty (cross-checked against the text layer, which agrees).",
+        "A 16O row IS PRESENT in Table 1 (last row) — 16O is NOT absent from this table.",
+        "SPEC lists two fields both named 'err'; to keep JSON keys unique they are recorded as sigma_cc_C_err_mb (the parenthesised error of sigma_cc,C) and sigma_cc_H_err_mb (the parenthesised error of sigma_cc,H). Printed as 764(5), 217(4) for 12C and 898(7), 284(7) for 16O.",
+        "The ratio columns sigma_cc^exp/sigma_cc^calc (ZROLA; Carbon, Hydrogen) are recorded verbatim as strings for completeness; they are not requested and are model-dependent.",
+        "Targets: 4.01 g/cm2 carbon and 3.375 g/cm2 polyethylene; sigma_cc,H derived by CH2 minus C subtraction (text).",
+        "Isotopes listed in table order (24 rows): 8Li, 9Li, 10Be, 11Be, 12Be, 10B, 14B, 15B, 12C, 14C, 15C, 16C, 17C, 18C, 19C, 14N, 15N, 17N, 18N, 19N, 20N, 21N, 22N, 16O."
+      ],
+      "verbatim": {
+        "energy_convention_sentence": "Table 1: Separation energy S1, secondary beam energies at the middle of the target, measured σcc,C, σcc,H and the ratios of the measured CCCS to the ZROLA calculation.",
+        "target_sentence": "The σcc measurements were carried out with the transmission method on a 4.01 g/cm2 carbon target and a 3.375 g/cm2 polyethylene target. The cross sections on hydrogen were derived by subtracting the cross section on the C target from those for the polyethylene target."
+      },
+      "isotopes_present": [
+        "8Li",
+        "9Li",
+        "10Be",
+        "11Be",
+        "12Be",
+        "10B",
+        "14B",
+        "15B",
+        "12C",
+        "14C",
+        "15C",
+        "16C",
+        "17C",
+        "18C",
+        "19C",
+        "14N",
+        "15N",
+        "17N",
+        "18N",
+        "19N",
+        "20N",
+        "21N",
+        "22N",
+        "16O"
+      ]
+    }
+  },
+  "not_a_clinical_claim": true,
+  "schema": "ionmc-v3009-b2-transcription-1",
+  "role": "evaluation",
+  "second_read": {
+    "rule": "two independent readers (A, B) from the page images; full row identity (identifier fields) with exact value comparison of every field present in both readings; null cells not compared; fields present in one reading only are listed, never compared",
+    "script": "validation/results/nuclear/v3-009/b2/data/second-read/a12/compare_identity_a12.py",
+    "reader_a_file": "validation/results/nuclear/v3-009/b2/data/second-read/a12/reader-A/S12.json",
+    "reader_a_sha256": "1efa84625a62c0d6c4cb0e3748ae453b5250a5cc3ae8803f67a390e4272e8362",
+    "reader_b_file": "validation/results/nuclear/v3-009/b2/data/second-read/a12/reader-B/S12.json",
+    "reader_b_sha256": "781c0a96eed590d36f2eb0c2ef1b4bfdfcbe58441586a9d0c8d5cee4e826ae32",
+    "identity_rows_a": 2,
+    "identity_rows_b": 2,
+    "cells_compared": 14,
+    "only_a": [],
+    "only_b": [],
+    "fields_only_in_a": [
+      "ratio_exp_calc_carbon",
+      "ratio_exp_calc_hydrogen"
+    ],
+    "fields_only_in_b": [],
+    "value_mismatches": [],
+    "pdf_sha256_equal": true,
+    "result": "AGREE"
+  }
+}

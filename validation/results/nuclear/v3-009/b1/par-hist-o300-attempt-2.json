@@ -1,0 +1,223 @@
+{
+ "attempt": 2,
+ "backend_qualification": "b1-unqualified",
+ "case": "o300",
+ "cmd": "par-hist",
+ "code_sha": "e0d683ab39e35907abdd33381d536a07209f8968",
+ "compile_s": 0.05374840507283807,
+ "content_sha256": "998bf2dd301c7d4d9537d327c2df99633c62585285c8b5621ade00fd5629809c",
+ "cpu_workers": 1,
+ "device": "cpu",
+ "dirty": false,
+ "eff_digest": "88560e17c8599f9b8b55c1e94b4ce6072c216e153d4917a69d386ca9da5c9f72",
+ "events": 214,
+ "footer": "Not a clinical claim.",
+ "hardware": {
+  "cpu_model": "13th Gen Intel(R) Core(TM) i9-13900K",
+  "libc": "glibc 2.39",
+  "logical_cpus": 32,
+  "machine": "x86_64",
+  "platform": "Linux-6.18.40.1-microsoft-standard-WSL2-x86_64-with-glibc2.39"
+ },
+ "host_env": {
+  "IONMC_CACHE_DIR": ".ionmc-cache/ionmc-data",
+  "IONMC_REQUIRE_DATA": "1",
+  "IONMC_SINGLE_PROCESS": "1",
+  "MKL_NUM_THREADS": "1",
+  "NUMEXPR_NUM_THREADS": "1",
+  "OMP_NUM_THREADS": "1",
+  "OPENBLAS_NUM_THREADS": "1"
+ },
+ "host_env_before_numpy": true,
+ "host_record_sha256": "0ef17b783266bcdac75db6ae0472718a3573a0dbeed0004a0d1abe179e8e3b2a",
+ "ion_candidate": {
+  "evidence_class": "a13-candidate",
+  "k1_status": "UNVALIDATED",
+  "labels": [
+   "single-node",
+   "same-technique"
+  ],
+  "name": "a12-k",
+  "table_id": "d89fb4213fd1bfdb78f5b6d662fa7b2a5877002ce60c2b75fca3202d95587f8a"
+ },
+ "n": 200,
+ "n_batches": 10,
+ "npz_sha256": "160def0dec458c58be67b67f95b64da0555aed5c44680b91c44c698915a7a815",
+ "pass": true,
+ "phase": "B1-R",
+ "precision": "float64",
+ "published_sha256": "998bf2dd301c7d4d9537d327c2df99633c62585285c8b5621ade00fd5629809c",
+ "python_vs_warp_diag_off": {
+  "channel_acc": {
+   "bitwise": true,
+   "first": "",
+   "n_mismatch": 0,
+   "pass": true
+  },
+  "counter_rows": {
+   "bitwise": true,
+   "first": "",
+   "n_mismatch": 0,
+   "pass": true
+  },
+  "counter_sums": {
+   "bitwise": true,
+   "first": "",
+   "n_mismatch": 0,
+   "pass": true
+  },
+  "edep": {
+   "bitwise": true,
+   "first": "",
+   "n_mismatch": 0,
+   "pass": true
+  },
+  "edep_sp": {
+   "bitwise": true,
+   "first": "",
+   "n_mismatch": 0,
+   "pass": true
+  },
+  "events": {
+   "bitwise": true,
+   "first": "",
+   "n_mismatch": 0,
+   "pass": true
+  },
+  "max_rel_dev": 0.0,
+  "pass": true,
+  "tally_components": {
+   "bitwise": true,
+   "first": "",
+   "n_mismatch": 0,
+   "pass": true
+  },
+  "tally_rows": {
+   "bitwise": true,
+   "first": "",
+   "n_mismatch": 0,
+   "pass": true
+  },
+  "tally_rows_bitwise": true
+ },
+ "python_vs_warp_diag_on": {
+  "channel_acc": {
+   "bitwise": true,
+   "first": "",
+   "n_mismatch": 0,
+   "pass": true
+  },
+  "counter_rows": {
+   "bitwise": true,
+   "first": "",
+   "n_mismatch": 0,
+   "pass": true
+  },
+  "counter_sums": {
+   "bitwise": true,
+   "first": "",
+   "n_mismatch": 0,
+   "pass": true
+  },
+  "edep": {
+   "bitwise": true,
+   "first": "",
+   "n_mismatch": 0,
+   "pass": true
+  },
+  "edep_sp": {
+   "bitwise": true,
+   "first": "",
+   "n_mismatch": 0,
+   "pass": true
+  },
+  "end_code": {
+   "bitwise": true,
+   "first": "",
+   "n_mismatch": 0,
+   "pass": true
+  },
+  "end_direction": {
+   "bitwise": true,
+   "first": "",
+   "n_mismatch": 0,
+   "pass": true
+  },
+  "end_energy_mev": {
+   "bitwise": true,
+   "first": "",
+   "n_mismatch": 0,
+   "pass": true
+  },
+  "end_position_mm": {
+   "bitwise": true,
+   "first": "",
+   "n_mismatch": 0,
+   "pass": true
+  },
+  "events": {
+   "bitwise": true,
+   "first": "",
+   "n_mismatch": 0,
+   "pass": true
+  },
+  "max_rel_dev": 0.0,
+  "pass": true,
+  "tally_components": {
+   "bitwise": true,
+   "first": "",
+   "n_mismatch": 0,
+   "pass": true
+  },
+  "tally_rows": {
+   "bitwise": true,
+   "first": "",
+   "n_mismatch": 0,
+   "pass": true
+  },
+  "tally_rows_bitwise": true,
+  "trace_continuous": {
+   "bitwise": true,
+   "first": "",
+   "n_mismatch": 0,
+   "pass": true
+  },
+  "trace_discrete": {
+   "bitwise": true,
+   "first": "",
+   "n_mismatch": 0,
+   "pass": true
+  }
+ },
+ "rounds": 1,
+ "row": 14,
+ "run_id": "RUN-20261221T021742Z-598f6b02",
+ "schema": "v3009-b1-1",
+ "seeds": [
+  20901422
+ ],
+ "src_ionmc_tree": "f272f9f96a68b1c45bab835561b75fe80cb76a0c",
+ "table_id": "d89fb4213fd1bfdb78f5b6d662fa7b2a5877002ce60c2b75fca3202d95587f8a",
+ "thread_probe": {
+  "blas_shape": [
+   512,
+   512
+  ],
+  "method": "proc-status-threads-after-blas-matmul-v1",
+  "threads": 3
+ },
+ "verdict": "PASS",
+ "versions": {
+  "numpy": "2.5.3",
+  "python": "3.12.0",
+  "warp": "1.17.0"
+ },
+ "wall_python_s": 174.5822854390135,
+ "wall_s": 208.9177612690255,
+ "wall_warp_diag_off_s": 2.9028436510125175,
+ "wall_warp_diag_on_s": 25.26086849498097,
+ "warp_diag_on_vs_off_bitwise": {
+  "counter_rows": true,
+  "edep": true
+ }
+}

@@ -91,7 +91,9 @@ def build(out: Path = OUT) -> Path:
         with tempfile.TemporaryDirectory() as td:
             res = synthetic_result()
             os.chdir(td)
-            bundle = results.save(res, "golden", zlib_level=0)  # relative path
+            bundle = results.save(
+                res, "golden", zlib_level=0, schema_version="1.1"
+            )  # relative path
             if out.exists():
                 shutil.rmtree(out)
             out.mkdir(parents=True)

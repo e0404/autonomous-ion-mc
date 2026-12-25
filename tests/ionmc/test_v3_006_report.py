@@ -524,3 +524,43 @@ def test_rep4_band_crosses_zero_where_the_standard_error_exceeds_the_dose() -> N
     # the control: the committed arrays (std < mean everywhere defined) have no negative y tick
     control = report.render_plots(doc, arrays)["plots/dose__dose.svg"]
     assert y_ticks(control) and not any(t.startswith("-") for t in y_ticks(control))
+
+
+# -- A-13 candidate arm in the report (review REVIEW-076d80e2, F2) ------------------------------
+
+# sha256 of ``render_report`` of the golden inputs, computed BEFORE the A-13 report edit
+GOLDEN_REPORT_SHA256 = "378b3c2e67149250a91ccf826194bdd226acb96b027c98bc1a6bc3483fbb5871"
+CANDIDATE_BLOCK = {
+    "name": "a12-k",
+    "table_id": "d89fb4213fd1bfdb78f5b6d662fa7b2a5877002ce60c2b75fca3202d95587f8a",
+    "labels": ["single-node", "same-technique"],
+    "k1_status": "UNVALIDATED",
+    "evidence_class": "a13-candidate",
+}
+
+
+def test_a13_default_report_is_unchanged_and_carries_no_candidate_line() -> None:
+    doc, arrays = _golden_inputs()
+    text = render_report(doc, arrays)
+    assert hashlib.sha256(text.encode()).hexdigest() == GOLDEN_REPORT_SHA256
+    assert "candidate arm" not in text
+    doc["effective"]["nuclear"] = {}  # a block without ion_candidate renders identically
+    assert render_report(doc, arrays) == text
+
+
+def test_a13_candidate_report_renders_block_and_fixed_sentence() -> None:
+    doc, arrays = _golden_inputs()
+    base = render_report(doc, arrays)
+    doc["effective"]["nuclear"] = {"ion_candidate": dict(CANDIDATE_BLOCK)}
+    text = render_report(doc, arrays)
+    line = (
+        f"- ion-nuclear candidate arm: a12-k; table_id {CANDIDATE_BLOCK['table_id']}; labels "
+        "single-node, same-technique; k1_status UNVALIDATED; evidence_class a13-candidate"
+    )
+    note = (
+        "- Candidate arm selected explicitly (A-13); not a default; TOPAS agreement is not data "
+        "validation. Not a clinical claim."
+    )
+    assert line in text and note in text
+    assert text.replace(line + "\n" + note + "\n", "") == base  # nothing else changes
+    assert text.splitlines()[-1] == report.LAST_LINE

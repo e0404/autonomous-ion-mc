@@ -62,13 +62,17 @@ from typing import Any
 
 import numpy as np
 
+from ionmc._validate import choice
 from ionmc.config import (
     BEAMLET_LABEL_PATTERN,
+    NUCLEAR_ION_CANDIDATES,
     DiagnosticsOptions,
     InfluenceOptions,
     PhysicsOptions,
     RunOptions,
     SimulationConfig,
+    check_ion_candidate_pairing,
+    check_ion_candidate_projectile,
 )
 from ionmc.data import cache
 from ionmc.errors import UnsupportedCombinationError
@@ -80,6 +84,7 @@ from ionmc.physics.projectiles import PROJECTILES, Projectile
 from ionmc.physics.stopping_models import spec_sha256
 from ionmc.scoring import ScoringGrid, TallyRequest
 from ionmc.sources import Beamlet, BeamletSet, PencilBeamSource
+from ionmc.species import producible
 
 SCHEMA = "ionmc.config"
 SCHEMA_VERSION = "1.0"
@@ -221,6 +226,8 @@ PHYSICS_FIELDS: Schema = {
     "short_step_fraction": (_float, False),
     "truncated_hinge_diagnostic": (_bool, False),
     "e_cut_deuteron_mev": (_float, False),
+    "nuclear_control": (_str, False),
+    "nuclear_ion_candidate": (_str, False),  # [2026-12-20, V3-009 A-13] absent = "none"
     "nuclear_table_id": (_opt(_str), False),
     "e_cut_ion_mev_per_u": (_float, False),
     "mcs_mapping_eval": (_str, False),
@@ -588,6 +595,10 @@ def _array_record(
 
 def _physics_dict(ph: PhysicsOptions) -> dict[str, Any]:
     out = _fields_dict(ph, PHYSICS_FIELDS)
+    if ph.nuclear_control == "none":  # absent = the default: every existing record is unchanged
+        del out["nuclear_control"]
+    if ph.nuclear_ion_candidate == "none":  # absent = the default (A-13): records are unchanged
+        del out["nuclear_ion_candidate"]
     if ph.stopping is not None:
         sel = ph.selection
         out["stopping"] = {
@@ -825,7 +836,13 @@ class InputManifest:
                 self._check_geometry_file(f, config, kp)
             if f.path is not None and f.role.startswith("lookup:"):
                 try:
-                    reloaded = LookupTable.from_file(f.path, expected_sha256=f.sha256)
+                    reloaded = LookupTable.from_file(
+                        f.path,
+                        expected_sha256=f.sha256,
+                        producible_names=_producible_names(
+                            config.source.projectile, config.physics.nuclear
+                        ),
+                    )
                 except (
                     UnsupportedCombinationError,
                     OSError,
@@ -1213,8 +1230,21 @@ def _resolve_material(name: str, mats: Mapping[str, Material], kp: str) -> Mater
     return m
 
 
+def _producible_names(projectile: Projectile, nuclear: bool) -> tuple[str, ...]:
+    """Species a run of ``projectile`` can produce (the Z-key expansion set of a lookup file); empty
+    for a combination the validation refuses later with its own message."""
+    try:
+        return tuple(sorted({n for n, _ in producible(projectile, nuclear=nuclear)}))
+    except ValueError:
+        return ()
+
+
 def _lookups_from(
-    v: Any, manifest: InputManifest | None, base_dir: Path | None, built: _Built
+    v: Any,
+    manifest: InputManifest | None,
+    base_dir: Path | None,
+    built: _Built,
+    producible_names: tuple[str, ...] = (),
 ) -> tuple[LookupTable, ...]:
     out: list[LookupTable] = []
     for i, item in enumerate(_seq(v, "lookups")):
@@ -1225,7 +1255,9 @@ def _lookups_from(
             item = {k: x for k, x in item.items() if k != "units"}
         src = _read_source(item, kp, manifest, base_dir, None)
         try:
-            table = LookupTable.from_file(src.path, expected_sha256=src.sha256)
+            table = LookupTable.from_file(
+                src.path, expected_sha256=src.sha256, producible_names=producible_names
+            )
         except (UnsupportedCombinationError, OSError, ValueError, TypeError, KeyError) as exc:
             raise ConfigError(kp, f"{type(exc).__name__}: {exc}") from exc
         if declared is not None and declared != table.units:
@@ -1261,9 +1293,26 @@ def _dataset_ids(
     nuclear: bool,
     nuclear_table_id: str | None,
     cache_dir: str | Path | None,
+    nuclear_ion_candidate: str = "none",
+    projectile_z: int = 1,
 ) -> tuple[str, ...]:
-    """Verify every cache object the stopping pins and the nuclear table need (``DatasetError``)."""
+    """Verify every cache object the stopping pins and the nuclear table need (``DatasetError``).
+
+    ``nuclear_ion_candidate == "a12-k"`` (V3-009 A-13) verifies the candidate ion table through its
+    opt-in loader (sidecar ``nuclear-ion-a12cand-<id>``). Otherwise the table is chosen by the
+    projectile charge number: ``projectile_z == 1`` takes the unchanged proton-table probe, and
+    ``projectile_z >= 2`` (an ion run; [2026-12-20, V3-009, REVIEW-e696cf3e]) verifies the ion table
+    ``derived/nuclear-ion-<id>.*`` through ``NuclearIonTable.load``, as ``validate`` loads it."""
     del stopping_model
+    # [2026-12-20, V3-009 A-13, REVIEW-ccd8158d] the selector value and the selector/table pairing
+    # are refused (the single-sourced rule) BEFORE any dataset probe, so an invalid combination is
+    # never masked as a "missing dataset"; the default ("none" + default table) path is unchanged.
+    if nuclear:
+        check_ion_candidate_pairing(nuclear_ion_candidate, nuclear_table_id)
+        # [2026-12-20, REVIEW-7e20b836] the ion-only rule too, before the candidate loader
+        check_ion_candidate_projectile(nuclear_ion_candidate, projectile_z, nuclear)
+    else:
+        choice("nuclear_ion_candidate", nuclear_ion_candidate, NUCLEAR_ION_CANDIDATES)
     cdir = cache.resolve_cache_dir(cache_dir)
     ids: list[str] = []
 
@@ -1278,7 +1327,23 @@ def _dataset_ids(
     for pin in pins:
         if pin.use_role == "construction-permitted":
             verify(pin.dataset_id)
-    if nuclear and nuclear_table_id is not None:
+    if nuclear and nuclear_table_id is not None and nuclear_ion_candidate == "a12-k":
+        from ionmc.nuclear import ion_a12_candidate  # noqa: PLC0415
+
+        try:
+            ion_a12_candidate.load_candidate_a12(cdir, nuclear_table_id, allow_a12_candidate=True)
+        except Exception as exc:  # the frozen loader's refusals (stale/missing/unreadable table)
+            raise DatasetError(f"nuclear table {nuclear_table_id!r} in {cdir}: {exc}") from exc
+        ids.append(f"{ion_a12_candidate.FILE_PREFIX}{nuclear_table_id}")
+    elif nuclear and nuclear_table_id is not None and projectile_z >= 2:
+        from ionmc.nuclear.ion_tables import NuclearIonTable  # noqa: PLC0415
+
+        try:  # the same call as config._ion_nuclear_setup_checks (the loader re-hashes the table)
+            NuclearIonTable.load(nuclear_table_id, cdir)
+        except Exception as exc:  # the loader's refusals (missing/stale/pin/builder/unreadable)
+            raise DatasetError(f"nuclear table {nuclear_table_id!r} in {cdir}: {exc}") from exc
+        ids.append(f"nuclear-ion-{nuclear_table_id}")
+    elif nuclear and nuclear_table_id is not None:
         from ionmc.nuclear.tables import NuclearTable, NuclearTableError  # noqa: PLC0415
 
         sidecar = cdir / "derived" / f"nuclear-proton-{nuclear_table_id}.json"
@@ -1307,10 +1372,18 @@ def verify_datasets(
     stopping and nuclear loaders do (environment variable, then the default).
     """
     ph = config.physics
-    return _dataset_ids(None, ph.selection.spec.data, ph.nuclear, ph.nuclear_table_id, cache_dir)
+    return _dataset_ids(
+        None,
+        ph.selection.spec.data,
+        ph.nuclear,
+        ph.nuclear_table_id,
+        cache_dir,
+        ph.nuclear_ion_candidate,
+        projectile_z=config.source.projectile.z,
+    )
 
 
-def _physics_from(v: Any) -> PhysicsOptions:
+def _physics_from(v: Any, projectile_z: int = 1) -> PhysicsOptions:
     kp = "physics"
     t = _table(v, kp)
     if "stopping" in t:
@@ -1329,7 +1402,15 @@ def _physics_from(v: Any) -> PhysicsOptions:
     kw = _read(t, kp, PHYSICS_FIELDS)
     _check_stopping_model(kw)  # before PhysicsOptions is built
     spec = stopping_models.STOPPING_MODELS[kw["stopping_model"]]
-    _dataset_ids(kw["stopping_model"], spec.data, kw["nuclear"], kw.get("nuclear_table_id"), None)
+    _dataset_ids(
+        kw["stopping_model"],
+        spec.data,
+        kw["nuclear"],
+        kw.get("nuclear_table_id"),
+        None,
+        kw.get("nuclear_ion_candidate", "none"),
+        projectile_z=projectile_z,
+    )
     return _construct(PhysicsOptions, kp, kw, dataset=True)  # type: ignore[no-any-return]
 
 
@@ -1598,7 +1679,7 @@ def _from_dict(
         _construct(ScoringGrid, f"scoring[{i}]", _read(t, f"scoring[{i}]", SCORING_FIELDS))
         for i, t in enumerate(_table_list(top["scoring"], "scoring"))
     )
-    physics = _physics_from(top["physics"])
+    physics = _physics_from(top["physics"], source.projectile.z)
     run_tbl = dict(_table(top["run"], "run"))
     if isinstance(source, BeamletSet):  # [run] n_histories is optional: derived = sum of n_j
         total = source.n_histories_total
@@ -1620,7 +1701,15 @@ def _from_dict(
         _construct(TallyRequest, f"tallies[{i}]", _read(t, f"tallies[{i}]", TALLY_FIELDS))
         for i, t in enumerate(_table_list(top.get("tallies", []), "tallies"))
     )
-    lookups = _lookups_from(top.get("lookups", []), manifest, base_dir, built)
+    # [2026-12-02, V3-009 S6b-1] Z-keyed lookup entries (``Z=6``) expand to the species the run can
+    # produce from this source (LookupTable.z_key_expansion is derived from the file, never written)
+    lookups = _lookups_from(
+        top.get("lookups", []),
+        manifest,
+        base_dir,
+        built,
+        _producible_names(source.projectile, physics.nuclear),
+    )
     influence = None
     if "influence" in top:
         influence = _construct(

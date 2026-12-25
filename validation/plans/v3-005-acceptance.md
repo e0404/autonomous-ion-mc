@@ -121,3 +121,9 @@ this corrected sequence. No seed of either family has been drawn under this amen
 sequence also skips 20781004, 20791004 and 20801004, whose windows would overlap the V3-007 family `inf7`
 (20800000–20804999; plan v3-007 §C, guard test `tests/ionmc/test_v3_007_seed_families.py`); V3-005B must restate this
 exclusion when it merges. No seed drawn under this note. Not a clinical claim.
+
+**Dated note (2026-11-30; shared seed-base ledger, V3-009) — three more values reserved by V3-009.** The fresh-base
+sequence also skips 20881004, 20891004 and 20901004, whose windows would overlap the V3-009 family `frag9`
+(20900000–20909999: ionmc 20900000–20904999, rehearsal 20905000–20906999, TOPAS 20907001–20908940; plan v3-009 §C,
+guard test `tests/ionmc/test_v3_009_seed_families.py`); V3-005B must restate this exclusion when it merges. No seed
+drawn under this note. Not a clinical claim.

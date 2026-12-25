@@ -1,0 +1,105 @@
+{
+  "attempt": 1,
+  "case": "forced 12C -> fragment on 12C target at 2.1 GeV/u, synthetic fixture, kinematics only; source of widths: Greiner et al. as quoted by arXiv:2501.14354 Table 1",
+  "computed_at_head": "094b6442 + uncommitted S3a tree; bound at the S3a commit by the reproducibility test",
+  "criterion": ">= 3 of 4 within sqrt((2 sigma_exp)^2 + (0.10 w_exp)^2), the 4th within 25 %",
+  "module_sha256": {
+    "src/ionmc/nuclear/ion_events.py": "804df4ddede94f0c8878c069696f515a8148dabc1640a5b563ac002fc6ca2d34"
+  },
+  "module_sha256_note": "module_sha256 is that of ion_events.py at 7f0f42e4 (A-3 code); the file is not reproducible from the current tree",
+  "n_events_each": 20000,
+  "n_within_tolerance": 1,
+  "note": "Not a clinical claim.",
+  "reproducible_at_commit": "7f0f42e4",
+  "row": "EVT-6",
+  "rows": [
+    {
+      "exp_unc_mev_c": 4.0,
+      "exp_width_mev_c": 106.0,
+      "forced_partition": [
+        0,
+        1,
+        0,
+        0,
+        0,
+        0
+      ],
+      "fragment": "11B",
+      "model_width_mev_c": 88.01372447702835,
+      "n_ok": 20000,
+      "partition_failure": 0,
+      "ratio": 0.8303181554436636,
+      "tolerance_mev_c": 13.280060240827224,
+      "within_25_percent": true,
+      "within_tolerance": false
+    },
+    {
+      "exp_unc_mev_c": 3.0,
+      "exp_width_mev_c": 134.0,
+      "forced_partition": [
+        1,
+        1,
+        0,
+        0,
+        0,
+        0
+      ],
+      "fragment": "10B",
+      "model_width_mev_c": 113.7529835097508,
+      "n_ok": 20000,
+      "partition_failure": 0,
+      "ratio": 0.8489028620130658,
+      "tolerance_mev_c": 14.681961721786363,
+      "within_25_percent": true,
+      "within_tolerance": false
+    },
+    {
+      "exp_unc_mev_c": 3.0,
+      "exp_width_mev_c": 133.0,
+      "forced_partition": [
+        0,
+        0,
+        0,
+        0,
+        1,
+        0
+      ],
+      "fragment": "9Be",
+      "model_width_mev_c": 117.0539573476622,
+      "n_ok": 20000,
+      "partition_failure": 0,
+      "ratio": 0.8801049424636256,
+      "tolerance_mev_c": 14.590750494748377,
+      "within_25_percent": true,
+      "within_tolerance": false
+    },
+    {
+      "exp_unc_mev_c": 2.0,
+      "exp_width_mev_c": 145.0,
+      "forced_partition": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "fragment": "7Be",
+      "model_width_mev_c": 131.24459689744484,
+      "n_ok": 20000,
+      "partition_failure": 0,
+      "ratio": 0.9051351510168609,
+      "tolerance_mev_c": 15.041608956491324,
+      "within_25_percent": true,
+      "within_tolerance": true
+    }
+  ],
+  "seeds": {
+    "10B": 602,
+    "11B": 601,
+    "7Be": 604,
+    "9Be": 603
+  },
+  "superseded_by_amendment": "A-6",
+  "verdict": "FAIL"
+}

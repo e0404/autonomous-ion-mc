@@ -41,8 +41,9 @@ All arithmetic is float64.
 from __future__ import annotations
 
 import hashlib
+import itertools
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -191,24 +192,53 @@ def kinematics(
     return beta2, bg2, tmax
 
 
+# platform-deterministic: numpy's SIMD log/exp/log10/power kernels differ by ULPs across CPU
+# dispatch (AVX-512 SVML vs scalar), see CI run 47534624847. Every transcendental of the
+# source-to-transport table path (Bethe construction, grid, range) is evaluated element-wise with
+# scalar libm (``math``). ``np.sqrt`` and squares are IEEE correctly rounded and stay vectorised.
+def _scalar_map(fn: Callable[[float], float], x: ArrayLike) -> NDArray[np.float64]:
+    a = np.asarray(x, dtype=np.float64)
+    return np.fromiter(map(fn, a.ravel().tolist()), dtype=np.float64, count=a.size).reshape(a.shape)
+
+
+def _plog(x: ArrayLike) -> NDArray[np.float64]:
+    return _scalar_map(math.log, x)
+
+
+def _pexp(x: ArrayLike) -> NDArray[np.float64]:
+    return _scalar_map(math.exp, x)
+
+
+def _plog10(x: ArrayLike) -> NDArray[np.float64]:
+    return _scalar_map(math.log10, x)
+
+
+def _ppow(x: ArrayLike, p: float) -> NDArray[np.float64]:
+    """Element-wise ``x ** p`` (libm pow) for a scalar exponent."""
+    a = np.asarray(x, dtype=np.float64)
+    vals = map(math.pow, a.ravel().tolist(), itertools.repeat(p))
+    return np.fromiter(vals, dtype=np.float64, count=a.size).reshape(a.shape)
+
+
 def density_effect(bg2: NDArray[np.float64], material: Material) -> NDArray[np.float64]:
     """Sternheimer density-effect delta (dimensionless) at ``(beta*gamma)^2``; 0 if no data."""
     sp = material.sternheimer
     if sp is None:
         return np.zeros_like(bg2)
-    x = 0.5 * np.log10(bg2)
+    x = 0.5 * _plog10(bg2)
     ln10 = math.log(10.0)
     delta = np.where(x >= sp.x1, 2.0 * ln10 * x - sp.cbar, 0.0)
     mid = (x >= sp.x0) & (x < sp.x1)
-    delta_mid = 2.0 * ln10 * x - sp.cbar + sp.a * np.maximum(sp.x1 - x, 0.0) ** sp.m
+    delta_mid = 2.0 * ln10 * x - sp.cbar + sp.a * _ppow(np.maximum(sp.x1 - x, 0.0), sp.m)
     return np.where(mid, delta_mid, delta)
 
 
 def _shell_c(eta: NDArray[np.float64], i_ev: float) -> NDArray[np.float64]:
     """Bichsel/ICRU 49 shell correction C (dimensionless) for one atom, I in eV; eta >= 0.13."""
     e = np.maximum(eta, ETA_SHELL_MIN)
-    t1 = 0.422377 * e**-2 + 0.0304043 * e**-4 - 0.00038106 * e**-6
-    t2 = 3.858019 * e**-2 - 0.1667989 * e**-4 + 0.00157955 * e**-6
+    em2, em4, em6 = _ppow(e, -2.0), _ppow(e, -4.0), _ppow(e, -6.0)
+    t1 = 0.422377 * em2 + 0.0304043 * em4 - 0.00038106 * em6
+    t2 = 3.858019 * em2 - 0.1667989 * em4 + 0.00157955 * em6
     return t1 * 1e-6 * i_ev**2 + t2 * 1e-9 * i_ev**3
 
 
@@ -244,6 +274,68 @@ def barkas_term(
     return 1.29 * q * total / n_atoms
 
 
+def _pairwise_row_sum(t: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Row sums of ``t`` [rows, N] in numpy's pairwise order, written out with element-wise adds
+    (each exactly rounded, so the result is independent of any SIMD reduction kernel). The order
+    is that of ``np.sum(t, axis=1)`` (pairwise blocks of 128 with 8 interleaved accumulators), so
+    the production values are unchanged; the check against ``np.sum`` is in the tests.
+    The columns are taken from the contiguous transpose (one contiguous vector per summand)."""
+    return _pairwise_col_sum(np.ascontiguousarray(t.T))
+
+
+def _pairwise_col_sum(cols: NDArray[np.float64]) -> NDArray[np.float64]:
+    """:func:`_pairwise_row_sum` of ``cols.T`` given the summands as rows (``cols[i]`` = summand
+    ``i`` for every output): same order, no transpose copy.
+
+    The recursion of numpy's pairwise sum is resolved on the integer block sizes first; the leaf
+    blocks of equal size are then accumulated together (8 interleaved accumulators per leaf, each
+    add an exactly rounded element-wise add), and the leaf results are combined in tree order."""
+    leaves: list[tuple[int, int]] = []  # (lo, n) of every leaf block, in order
+
+    def split(lo: int, n: int) -> None:
+        if n <= 128:
+            leaves.append((lo, n))
+            return
+        n2 = n // 2
+        n2 -= n2 % 8
+        split(lo, n2)
+        split(lo + n2, n - n2)
+
+    n_total = cols.shape[0]
+    split(0, n_total)
+    leaf_sum: dict[int, NDArray[np.float64]] = {}
+    by_size: dict[int, list[int]] = {}
+    for lo, n in leaves:
+        by_size.setdefault(n, []).append(lo)
+    for n, los in by_size.items():
+        starts = np.asarray(los)[:, None]  # [leaves, 1]
+        if n < 8:
+            res = np.zeros((len(los), cols.shape[1]))
+            for i in range(n):
+                res += cols[starts[:, 0] + i]
+        else:
+            lane = np.arange(8)
+            r = cols[starts + lane]  # [leaves, 8, outputs]
+            for i in range(8, n - (n % 8), 8):
+                r += cols[starts + (i + lane)]
+            res = ((r[:, 0] + r[:, 1]) + (r[:, 2] + r[:, 3])) + (
+                (r[:, 4] + r[:, 5]) + (r[:, 6] + r[:, 7])
+            )
+            for i in range(n - (n % 8), n):
+                res += cols[starts[:, 0] + i]
+        for k, lo in enumerate(los):
+            leaf_sum[lo] = res[k]
+
+    def combine(lo: int, n: int) -> NDArray[np.float64]:
+        if n <= 128:
+            return leaf_sum[lo]
+        n2 = n // 2
+        n2 -= n2 % 8
+        return combine(lo, n2) + combine(lo + n2, n - n2)
+
+    return combine(0, n_total)
+
+
 def bloch_term(beta2: NDArray[np.float64], q: NDArray[np.float64]) -> NDArray[np.float64]:
     """Bloch term ``-y^2 sum_n 1/(n(n^2+y^2))`` (dimensionless), ``y = q alpha/beta``.
 
@@ -254,10 +346,10 @@ def bloch_term(beta2: NDArray[np.float64], q: NDArray[np.float64]) -> NDArray[np
     n = np.arange(1, n_terms + 1, dtype=np.float64)
     shape = y2.shape
     flat = y2.reshape(-1)
-    s = np.zeros_like(flat)
-    for start in range(0, flat.size, 256):
-        chunk = flat[start : start + 256, None]
-        s[start : start + 256] = np.sum(1.0 / (n * (n * n + chunk)), axis=1)
+    nn = n[:, None]
+    # summand i for every grid point is one contiguous row; each element is the same IEEE
+    # expression as before and each output keeps its own pairwise order
+    s = _pairwise_col_sum(1.0 / (nn * (nn * nn + flat[None, :])))
     s += 0.5 / (n_terms + 0.5) ** 2
     return (-flat * s).reshape(shape)
 
@@ -269,7 +361,7 @@ def pierce_blann_charge(beta: NDArray[np.float64], projectile: Projectile) -> ND
     The callable keeps its historical name.
     """
     z = float(projectile.z)
-    q: NDArray[np.float64] = z * (1.0 - np.exp(-125.0 * beta * z ** (-2.0 / 3.0)))
+    q: NDArray[np.float64] = z * (1.0 - _pexp(-125.0 * beta * z ** (-2.0 / 3.0)))
     return q
 
 
@@ -313,7 +405,7 @@ def bethe_mass_stopping(
     i_ev = material.mean_excitation_eV
     i_mev = i_ev * 1e-6
     bracket = (
-        0.5 * np.log(2.0 * ELECTRON_MASS_MEV * bg2 * tmax / i_mev**2)
+        0.5 * _plog(2.0 * ELECTRON_MASS_MEV * bg2 * tmax / i_mev**2)
         - beta2
         - 0.5 * density_effect(bg2, material)
     )
@@ -443,7 +535,29 @@ class StoppingTable:
 def log_grid(e_min: float, e_max: float, points_per_decade: int) -> NDArray[np.float64]:
     """Log-spaced energy grid [MeV/u] from ``e_min`` to ``e_max`` (inclusive)."""
     n = max(2, int(math.ceil(points_per_decade * math.log10(e_max / e_min))) + 1)
-    return np.geomspace(e_min, e_max, n)
+    # the algorithm of np.geomspace (10 ** linspace(log10 lo, log10 hi), exact end points) with
+    # scalar libm log10 / pow
+    y = np.linspace(math.log10(e_min), math.log10(e_max), n)
+    g = _scalar_map(lambda v: math.pow(10.0, v), y)
+    g[0], g[-1] = e_min, e_max
+    return g
+
+
+V3_BASE_E_MAX_PER_U = 500.0  # the top of the v2 grid: the v3 grid contains the v2 nodes up to here
+V3_E_MAX_PER_U = 1000.0  # the top of the ``bethe-ionmc-v3`` domain (decision 0047, amendment A-7)
+
+
+def log_grid_v3(
+    e_min: float, e_max: float, points_per_decade: int, e_base: float = V3_BASE_E_MAX_PER_U
+) -> NDArray[np.float64]:
+    """The ``bethe-ionmc-v3`` energy grid [MeV/u]: the v2 nodes ``log_grid(e_min, e_base, ppd)``
+    (541 nodes at 200 per decade, bitwise those of v2) followed by an extension segment
+    ``(e_base, e_max]`` built by ``log_grid`` with the same points per decade, starting after the
+    last v2 node (decision 0047 A-7, frozen construction rule).  ``log_grid`` itself is unchanged: a
+    fresh grid to ``e_max`` would share only one node with v2."""
+    base = log_grid(e_min, e_base, points_per_decade)
+    ext = log_grid(e_base, e_max, points_per_decade)
+    return np.concatenate((base, ext[1:]))
 
 
 RANGE_CONSTRUCTION = "exact-loglog-quadrature-v1"
@@ -469,8 +583,12 @@ def exact_loglog_range_increments(
     d = np.diff(ln_f)
     small = np.abs(d) < 1.0e-8
     safe = np.where(small, 1.0, d)
-    ratio = np.where(small, 1.0 + d * (0.5 + d / 6.0), np.expm1(safe) / safe)
-    return h * np.exp(ln_f[:-1]) * ratio
+    # platform-deterministic: numpy's SIMD exp/expm1 kernels differ by ULPs across CPU dispatch
+    # (AVX-512 SVML vs scalar), see CI run 47534624847; scalar libm is dispatch-independent.
+    expm1 = np.array([math.expm1(v) for v in safe.tolist()], dtype=np.float64)
+    exp_f = np.array([math.exp(v) for v in ln_f[:-1].tolist()], dtype=np.float64)
+    ratio = np.where(small, 1.0 + d * (0.5 + d / 6.0), expm1 / safe)
+    return h * exp_f * ratio
 
 
 def build_table(
@@ -498,7 +616,7 @@ def build_table(
         raise ValueError(
             "energies must be positive and increase; stopping powers and start range positive"
         )
-    inc = exact_loglog_range_increments(np.log(e), np.log(s), float(projectile.a))
+    inc = exact_loglog_range_increments(_plog(e), _plog(s), float(projectile.a))
     r = start_range_g_cm2 + np.concatenate(([0.0], np.cumsum(inc)))
     metadata = {**metadata, "range_construction": RANGE_CONSTRUCTION}
     rho = material.density_g_cm3
@@ -555,7 +673,10 @@ class BetheStoppingSource:
     def table(self, material: Material, projectile: Projectile) -> StoppingTable:
         """Build the table (float64) for ``projectile`` in ``material``."""
         o = self.options
-        e = log_grid(self.e_min_per_u, self.e_max_per_u, self.points_per_decade)
+        if self.name == "bethe-ionmc-v3":  # the v2 nodes + an extension segment (decision 0047 A-7)
+            e = log_grid_v3(self.e_min_per_u, self.e_max_per_u, self.points_per_decade)
+        else:
+            e = log_grid(self.e_min_per_u, self.e_max_per_u, self.points_per_decade)
         s = bethe_mass_stopping(
             e,
             projectile,
@@ -589,6 +710,11 @@ class BetheStoppingSource:
                 **({"ls": o.ls} if o.ls != "off" and projectile.z >= 2 else {}),
             },
             "start_range": "constant-S approximation a*E_min/S(E_min)",
+            # bethe-ionmc-v2 / -v3 (decision 0047): the v1 numerics, own identity in the metadata;
+            # every other source keeps its metadata (and table hash) byte-identical
+            **(
+                {"model_id": self.name} if self.name in ("bethe-ionmc-v2", "bethe-ionmc-v3") else {}
+            ),
         }
         return build_table(projectile, material, e, s, r0, meta)
 

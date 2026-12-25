@@ -157,7 +157,9 @@ _CHANNEL = rec(
         "offset": "int",
         "k": "int",
         "bound_per_history": "num",
-    }
+        "recombined_from": lst("int"),  # [2026-12-05, V3-009 S6b-2] LS2 recombination only
+    },
+    optional=("recombined_from",),
 )
 _QUANTITY = rec(
     {
@@ -205,6 +207,37 @@ NUCLEAR = rec(
     },
     ("cache_dir",),  # a path: stripped from provenance.data.nuclear, kept (null/str) in effective
 )
+ION_NUCLEAR = (
+    rec(  # effective.nuclear of an ion + nuclear run (schema 1.2, IonNuclearSetup.summary)
+        {
+            "table_id": "str",
+            "schema": "any",
+            "npz_sha256": "any",
+            "kappa_z1": "num",
+            "kinematics": "any",
+            "species": mapping("str"),
+            "e_cut_mev": mapping("num"),
+            "targets": mapping(lst("int", 2)),
+            "evidence_class": "str",
+            "nuclear_control": "str",
+            "nuclear_control_rule": "str",
+            "persisted": "bool",
+            "producible": lst(rec({"species": "str", "generation": "any"})),
+            # [2026-12-20, V3-009 A-13] only with the explicit candidate arm "a12-k"
+            "ion_candidate": rec(
+                {
+                    "name": "str",
+                    "table_id": "str",
+                    "labels": lst("str"),
+                    "k1_status": "str",
+                    "evidence_class": "str",
+                }
+            ),
+        },
+        ("ion_candidate",),
+    )
+)
+NUCLEAR_ANY = ("or", NUCLEAR, ION_NUCLEAR)  # proton nuclear or ion + nuclear (schema 1.2)
 _TABLE_SUMMARY = rec(
     {
         "kind": "str",
@@ -374,7 +407,7 @@ EFFECTIVE: dict[str, Spec] = {
     "scattering_length_g_cm2": lst("num"),
     "rng": rec({"generator": "str", "key": "str", "counter": "str", "u01": "str"}),
     "tallies": opt(TALLIES),
-    "nuclear": NUCLEAR,
+    "nuclear": NUCLEAR_ANY,
 }
 EFFECTIVE_OPTIONAL = frozenset({"nuclear"})  # present only for nuclear=True runs
 EFFECTIVE_TOP_KEYS = tuple(EFFECTIVE)
@@ -412,7 +445,7 @@ PROVENANCE_DATA = rec(
         "table_sha256": "str",
         "table_stopping_source": "str",
         "table_materials": lst(mapping("any")),
-        "nuclear": opt(NUCLEAR),
+        "nuclear": opt(NUCLEAR_ANY),
         "lookups": lst(LOOKUP_PROVENANCE),
     }
 )

@@ -1,0 +1,149 @@
+{
+ "bundle": "v3009c2-18-p3",
+ "bundle_files": {
+  "case.json": "4b9c8cb76c1d570cbe8357eaf815aea52671471e53993949b3b5e6eb8deaeecd",
+  "input.txt": "c13ac41770d3025f069e048726ca3a6e811cfd257667997bb57fb023f4ffe57a"
+ },
+ "log": {
+  "g4exception_blocks": 3,
+  "g4exception_by_id": {
+   "had012": 3
+  },
+  "histories_reported": 5000,
+  "killed_or_stuck_lines": 0
+ },
+ "record": {
+  "attestation": {
+   "alg": "ed25519",
+   "key_id": "303cce4c129d387c",
+   "payload_sha256": "3cc53d712e6d90da6c7a0004f5eea96e7610ec4f63468d6eba1fc720797ed735",
+   "public_key": "4ca28f27ff512758365bdd54799baaaaec661eeac507a7c6ff0785cf1ac417e9",
+   "schema": "ionmc-attestation-1",
+   "signature": "1c2398f78baebb00bfdc21ee69fe48f85b2629eb54e24bb6e6906d5b5874d278f2571a25f3b0073a16c6cc38c01250695006a0e48ae3c9a5ef621b2df52c6f06",
+   "signed_at_utc": "2026-12-15T09:16:27.948801+00:00",
+   "signer": "reference-runner"
+  },
+  "code_sha": "58c96901ac8090230b8aa91e45bcfdd6b937525a",
+  "configuration_id": "9230d108e0df60474359fc43f2223b3d1c382630aaac4f43a07e84aac137654a",
+  "engine": "topas",
+  "error": null,
+  "exit_code": 0,
+  "finished_at": "2026-12-15T09:16:27.946258+00:00",
+  "metadata_status": "declared; inspect native logs/outputs",
+  "missing_outputs": [],
+  "output_count": 16,
+  "output_files_sha256": "98770e70e753ff1c523c5fb873b64bd42879b4d236fde6ff7544b528642f37a7",
+  "request_sha256": "290d4d7a737c43188dd9070f8cfef151c9580e2df5137e95dec7467961db4197",
+  "run_id": "REF-9230d108e0df60474359-c1524d22",
+  "schema_version": 3,
+  "scientifically_validated": false,
+  "seconds": 357.3675806550018,
+  "started_at": "2026-12-15T09:10:30.578686+00:00",
+  "stderr": {
+   "bytes": 0,
+   "text": "",
+   "truncated": false
+  },
+  "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "stdout": {
+   "bytes": 306281,
+   "text": "y: 4986\nG4WT0 > Begin processing for Run: 0, History: 4987\nG4WT0 > Begin processing for Run: 0, History: 4988\nG4WT0 > Begin processing for Run: 0, History: 4989\nG4WT0 > Begin processing for Run: 0, History: 4990\nG4WT0 > Begin processing for Run: 0, History: 4991\nG4WT0 > Begin processing for Run: 0, History: 4992\nG4WT0 > Begin processing for Run: 0, History: 4993\nG4WT0 > Begin processing for Run: 0, History: 4994\nG4WT0 > Begin processing for Run: 0, History: 4995\nG4WT0 > Begin processing for Run: 0, History: 4996\nG4WT0 > Begin processing for Run: 0, History: 4997\nG4WT0 > Begin processing for Run: 0, History: 4998\nG4WT0 > Begin processing for Run: 0, History: 4999\n\nTOPAS run sequence complete.\nParticle source Beam: Total number of histories: 5000\nParticle source Demo: Total number of histories: 0\n\nScorer: FluPrimZ8\nResults have been written to file: flu_prim_z8.csv\n\nScorer: FluZ1\nResults have been written to file: flu_z1.csv\n\nScorer: FluZ2\nResults have been written to file: flu_z2.csv\n\nScorer: FluZ3\nResults have been written to file: flu_z3.csv\n\nScorer: FluZ4\nResults have been written to file: flu_z4.csv\n\nScorer: FluZ5\nResults have been written to file: flu_z5.csv\n\nScorer: FluZ6\nResults have been written to file: flu_z6.csv\n\nScorer: FluZ7\nResults have been written to file: flu_z7.csv\n\nScorer: FluZ8\nResults have been written to file: flu_z8.csv\n\nScorer: IDD\nResults have been written to file: idd_edep.csv\n\nScorer: LatZ1\nResults have been written to file: lat_z1.bin with header file: lat_z1.binheader\n\nScorer: LatZ2\nResults have been written to file: lat_z2.bin with header file: lat_z2.binheader\n\nElapsed times:\nParameter Reading : User=0.000000s Real=0.001600s Sys=0.000000s [Cpu=0.0%]\n    Initialization: User=0.090000s Real=0.100294s Sys=0.020000s [Cpu=109.7%]\n         Execution: User=356.950000s Real=357.120072s Sys=0.120000s [Cpu=100.0%]\n      Finalization: User=0.010000s Real=0.006241s Sys=0.000000s [Cpu=160.2%]\n             Total: User=357.05s Real=357.228s Sys=0.14s\n",
+   "truncated": true
+  },
+  "stdout_sha256": "44840c0aad6b15ea8f252ed5baec404fee0acb2bca0ec80ff9fc2607c84903af",
+  "succeeded": true,
+  "task_id": "v3-009",
+  "timed_out": false
+ },
+ "transfer_files": {
+  "inputs/case.json": {
+   "bytes": 3276,
+   "sha256": "4b9c8cb76c1d570cbe8357eaf815aea52671471e53993949b3b5e6eb8deaeecd"
+  },
+  "inputs/input.txt": {
+   "bytes": 6710,
+   "sha256": "c13ac41770d3025f069e048726ca3a6e811cfd257667997bb57fb023f4ffe57a"
+  },
+  "record.json": {
+   "bytes": 3728,
+   "sha256": "524e18e850235448f9f8c044419a66d7d960dd6a5fd73bf883b49c4aed930c61"
+  },
+  "request.json": {
+   "bytes": 4869,
+   "sha256": "290d4d7a737c43188dd9070f8cfef151c9580e2df5137e95dec7467961db4197"
+  },
+  "stderr.txt": {
+   "bytes": 0,
+   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "stdout.txt": {
+   "bytes": 306281,
+   "sha256": "44840c0aad6b15ea8f252ed5baec404fee0acb2bca0ec80ff9fc2607c84903af"
+  },
+  "work/case.json": {
+   "bytes": 3276,
+   "sha256": "4b9c8cb76c1d570cbe8357eaf815aea52671471e53993949b3b5e6eb8deaeecd"
+  },
+  "work/flu_prim_z8.csv": {
+   "bytes": 3388,
+   "sha256": "1546527f121e19c3de2e182eb2d777712909ef0f7a060afa2a82e4e138403cdd"
+  },
+  "work/flu_z1.csv": {
+   "bytes": 6239,
+   "sha256": "cb1f4e5cb5c47e63843f1c0ff81b7cc8a786008fecda274fe6b957072a81397c"
+  },
+  "work/flu_z2.csv": {
+   "bytes": 6301,
+   "sha256": "295bacbb92ff5afb50db323b155554a1a61975a27c13085fc601956b3b90d1d9"
+  },
+  "work/flu_z3.csv": {
+   "bytes": 4742,
+   "sha256": "2a592703dfe1a6e4ea5acfe4dd69819192d5d35cf4e55aa566e153a7967a1f67"
+  },
+  "work/flu_z4.csv": {
+   "bytes": 4436,
+   "sha256": "3f49c3d51ca202e0f8cf4d8fe9027eab27e6a82ecd3289704053da677d1606fc"
+  },
+  "work/flu_z5.csv": {
+   "bytes": 5057,
+   "sha256": "184b10f739cc277417ae348a96b2d6f97012b96344f868f176e5394062b7f96a"
+  },
+  "work/flu_z6.csv": {
+   "bytes": 5901,
+   "sha256": "985d2c892b62eace684252e9ef9d6df3fe247e7863f5b305dbee0d2993f526e7"
+  },
+  "work/flu_z7.csv": {
+   "bytes": 5915,
+   "sha256": "4cfb7f0bc2c625bb5ac49041753c9c433ce8f3720315a26eb4c60f42775c1e13"
+  },
+  "work/flu_z8.csv": {
+   "bytes": 6601,
+   "sha256": "fa3922159b5f105a276ef47b0651283931c6e6bf83348b9d05a5917f7fe54615"
+  },
+  "work/idd_edep.csv": {
+   "bytes": 11010,
+   "sha256": "7d68c2feee72ce30f19bab0e476a3e75bf962c3e62934e29eabbb9f752933642"
+  },
+  "work/input.txt": {
+   "bytes": 6710,
+   "sha256": "c13ac41770d3025f069e048726ca3a6e811cfd257667997bb57fb023f4ffe57a"
+  },
+  "work/lat_z1.bin": {
+   "bytes": 640000,
+   "sha256": "f2c998b8df1f25b77716f70e407672300781795f72c8cc3d9c2eda530c1763bf"
+  },
+  "work/lat_z1.binheader": {
+   "bytes": 290,
+   "sha256": "225baed95c884432c403d16eda10f6556ecd4a4e57387b2b1979465627e98247"
+  },
+  "work/lat_z2.bin": {
+   "bytes": 640000,
+   "sha256": "4067cbb622020b672e58b89dbaab55f72b8583c0d9a05ceb4de6568a3baba64a"
+  },
+  "work/lat_z2.binheader": {
+   "bytes": 290,
+   "sha256": "9e4b8b0dce6f5f143051e89024b8a27f061afa9396a7ef1c267901f4b33832c6"
+  }
+ },
+ "work_sha256": "98770e70e753ff1c523c5fb873b64bd42879b4d236fde6ff7544b528642f37a7"
+}

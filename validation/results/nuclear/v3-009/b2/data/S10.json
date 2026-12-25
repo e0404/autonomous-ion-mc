@@ -1,0 +1,99 @@
+{
+  "source_id": "S10",
+  "acquisition_id": "72e61d0be2474ba88bd01dcf6f68de97",
+  "pdf_sha256": "14561c847ca1c750d36e4b4f66a7cfd9cb3fe6ddf5ad21710e8c81f68e20639d",
+  "reader": "A",
+  "pages_rendered": [
+    8,
+    9,
+    10
+  ],
+  "tables": {
+    "Table I": {
+      "rows": [
+        {
+          "element": "He",
+          "sigma_mb": 671,
+          "stat_mb": 12,
+          "sys_mb": 25,
+          "stat_pct": 1.9,
+          "sys_pct": 3.7
+        },
+        {
+          "element": "Li",
+          "sigma_mb": 59,
+          "stat_mb": 3,
+          "sys_mb": 2,
+          "stat_pct": 5.6,
+          "sys_pct": 3.5
+        },
+        {
+          "element": "Be",
+          "sigma_mb": 37,
+          "stat_mb": 3,
+          "sys_mb": 1,
+          "stat_pct": 7.8,
+          "sys_pct": 3.0
+        },
+        {
+          "element": "B",
+          "sigma_mb": 63,
+          "stat_mb": 4,
+          "sys_mb": 2,
+          "stat_pct": 6,
+          "sys_pct": 3
+        },
+        {
+          "element": "C",
+          "sigma_mb": 136,
+          "stat_mb": 6,
+          "sys_mb": 4,
+          "stat_pct": 4.4,
+          "sys_pct": 3.1
+        },
+        {
+          "element": "N",
+          "sigma_mb": 117,
+          "stat_mb": 6,
+          "sys_mb": 4,
+          "stat_pct": 5.4,
+          "sys_pct": 3.0
+        }
+      ],
+      "notes": [
+        "Transcribed from the rendered image of PDF page 10 (printed page 10), top of left column. All cells read with certainty.",
+        "Column headers as printed: 'Element', 'sigma ± Delta_stat ± Delta_sys [mb]', 'Delta_stat/sigma', 'Delta_sys/sigma'. Percent columns printed with a % sign; numbers recorded without the sign, digits exactly as printed (B row printed '6%' and '3%', i.e. no decimal; Be/N sys printed '3.0%').",
+        "Caption: 'TABLE I. Elemental cross sections measured in this work. The contribution of the statistical and systematic uncertainties is reported separately.'",
+        "Table II (angular differential cross sections per Z and theta bin, PDF page 10, right column) is present; NOT transcribed per SPEC."
+      ],
+      "verbatim": {
+        "acceptance_sentence": "Taking into account also a 1 cm shift between the center of the upstream region (SC, BM and TG) with respect to the one of the TW, the polar angle acceptance for this analysis is θ ≤ 5.7°.",
+        "beam_and_target_sentence": "The fragmentation due to the interaction of a 16O beam of 400 MeV/nucleon with a 5 mm graphite target (TG) is studied.",
+        "target_thickness_sentence": "where ρ = 1.83 g/cm3 is the graphite target density, d = 0.5 cm is the target thickness, NA is the Avogadro number and A = 12.01 g/mol is the graphite mass number.",
+        "effective_energy_sentence": "Despite the 16O beam was delivered at an energy of 400 MeV/nucleon , the effective energy per nucleon at the target was a bit lower due to previous energy losses and it was estimated by MC simulation to be equal to 393 MeV/nucleon at the center of the target.",
+        "table_II_presence": "TABLE II. Angular differential cross section measured in this work. The contribution of the statistical and systematic uncertainties is reported separately."
+      }
+    }
+  },
+  "not_a_clinical_claim": true,
+  "schema": "ionmc-v3009-b2-transcription-1",
+  "role": "evaluation",
+  "second_read": {
+    "rule": "two independent readers (A, B) from the page images; full row identity (identifier fields) with exact value comparison of every field present in both readings; null cells not compared; fields present in one reading only are listed, never compared",
+    "script": "validation/results/nuclear/v3-009/b2/data/second-read/a12/compare_identity_a12.py",
+    "reader_a_file": "validation/results/nuclear/v3-009/b2/data/second-read/a12/reader-A/S10.json",
+    "reader_a_sha256": "98929d4e35f661ad4bedb549ed64d948bcf710ef4a024ebf551d7f9f51e320e2",
+    "reader_b_file": "validation/results/nuclear/v3-009/b2/data/second-read/a12/reader-B/S10.json",
+    "reader_b_sha256": "3591e9fc2e9f37fc13f5e473d2cda15f68949685784adc4a034efa97423f6b93",
+    "identity_rows_a": 6,
+    "identity_rows_b": 6,
+    "cells_compared": 36,
+    "only_a": [],
+    "only_b": [],
+    "fields_only_in_a": [],
+    "fields_only_in_b": [],
+    "value_mismatches": [],
+    "pdf_sha256_equal": true,
+    "result": "AGREE"
+  }
+}

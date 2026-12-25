@@ -1,0 +1,236 @@
+{
+ "date": "2026-11-30",
+ "head_sha": "a06ff479",
+ "module_file_sha256": "969e30d96bb5cad79d4ad01a97aba6b91e1e2af5e5a890262b3b975b9b92ba92",
+ "ame2020_source": {
+  "id": "ame2020-mass",
+  "sha256": "e8599c6d7f724fac91934e59f1b9de8fb8f63e820f4b39456b790665ed2a3307"
+ },
+ "cases": [
+  {
+   "projectile": [
+    6,
+    12
+   ],
+   "target": [
+    6,
+    12
+   ],
+   "e_mev_per_u": 250.0,
+   "quantity": [
+    6,
+    11
+   ],
+   "ours_mb": 10.577324772596326,
+   "printed_mb": 56.19,
+   "rel_diff": -0.8117578791137867,
+   "pass_10pct": false
+  },
+  {
+   "projectile": [
+    6,
+    12
+   ],
+   "target": [
+    6,
+    12
+   ],
+   "e_mev_per_u": 250.0,
+   "quantity": [
+    5,
+    10
+   ],
+   "ours_mb": 62.61610461735283,
+   "printed_mb": 57.46,
+   "rel_diff": 0.08973380816834031,
+   "pass_10pct": true
+  },
+  {
+   "projectile": [
+    6,
+    12
+   ],
+   "target": [
+    6,
+    12
+   ],
+   "e_mev_per_u": 250.0,
+   "quantity": [
+    4,
+    7
+   ],
+   "ours_mb": 35.75599776330426,
+   "printed_mb": 20.37,
+   "rel_diff": 0.7553263506776757,
+   "pass_10pct": false
+  },
+  {
+   "projectile": [
+    6,
+    12
+   ],
+   "target": [
+    6,
+    12
+   ],
+   "e_mev_per_u": 250.0,
+   "quantity": [
+    3,
+    6
+   ],
+   "ours_mb": 52.06195339693765,
+   "printed_mb": 30.8,
+   "rel_diff": 0.6903231622382355,
+   "pass_10pct": false
+  },
+  {
+   "projectile": [
+    6,
+    12
+   ],
+   "target": [
+    6,
+    12
+   ],
+   "e_mev_per_u": 403.0,
+   "quantity": "Z=5",
+   "ours_mb": 120.0745734577568,
+   "printed_mb": 114.62,
+   "rel_diff": 0.04758832191377427,
+   "pass_10pct": true
+  },
+  {
+   "projectile": [
+    6,
+    12
+   ],
+   "target": [
+    6,
+    12
+   ],
+   "e_mev_per_u": 403.0,
+   "quantity": "Z=4",
+   "ours_mb": 49.95927903437059,
+   "printed_mb": 40.79,
+   "rel_diff": 0.22479232739324817,
+   "pass_10pct": false
+  },
+  {
+   "projectile": [
+    6,
+    12
+   ],
+   "target": [
+    6,
+    12
+   ],
+   "e_mev_per_u": 418.0,
+   "quantity": "Z=5",
+   "ours_mb": 120.08160514146618,
+   "printed_mb": 114.5,
+   "rel_diff": 0.048747643156909826,
+   "pass_10pct": true
+  },
+  {
+   "projectile": [
+    5,
+    11
+   ],
+   "target": [
+    6,
+    12
+   ],
+   "e_mev_per_u": 326.0,
+   "quantity": "Z=4",
+   "ours_mb": 53.012807677311265,
+   "printed_mb": 99.31,
+   "rel_diff": -0.4661886247375766,
+   "pass_10pct": false
+  },
+  {
+   "projectile": [
+    8,
+    16
+   ],
+   "target": [
+    6,
+    12
+   ],
+   "e_mev_per_u": 441.0,
+   "quantity": "Z=7",
+   "ours_mb": 122.68396666247865,
+   "printed_mb": 133.8,
+   "rel_diff": -0.08307947187983078,
+   "pass_10pct": true
+  },
+  {
+   "projectile": [
+    8,
+    16
+   ],
+   "target": [
+    6,
+    12
+   ],
+   "e_mev_per_u": 441.0,
+   "quantity": "Z=6",
+   "ours_mb": 133.07401938038282,
+   "printed_mb": 111.3,
+   "rel_diff": 0.19563359730802188,
+   "pass_10pct": false
+  },
+  {
+   "projectile": [
+    8,
+    16
+   ],
+   "target": [
+    6,
+    12
+   ],
+   "e_mev_per_u": 491.0,
+   "quantity": "Z=5",
+   "ours_mb": 111.27186539910987,
+   "printed_mb": 75.5,
+   "rel_diff": 0.47379954171006444,
+   "pass_10pct": false
+  },
+  {
+   "projectile": [
+    8,
+    16
+   ],
+   "target": [
+    6,
+    12
+   ],
+   "e_mev_per_u": 491.0,
+   "quantity": "Z=4",
+   "ours_mb": 38.27928942930677,
+   "printed_mb": 32.8,
+   "rel_diff": 0.1670515069910603,
+   "pass_10pct": false
+  }
+ ],
+ "n_pass": 4,
+ "gate": "every one of the 12 values within 10 % relative -> PASS; otherwise FAIL",
+ "diagnostics": {
+  "12C+C_250_sigma_DeltaA_mb": {
+   "1": 67.893,
+   "2": 66.808,
+   "3": 66.631,
+   "4": 63.792,
+   "5": 59.593,
+   "6": 52.873,
+   "7": 43.546,
+   "8": 35.348
+  },
+  "11C_mb": 10.577,
+  "11B_mb": 57.316,
+  "dropped_sigma_mb": 13.022
+ },
+ "statement": "Not a clinical claim.",
+ "reproducible_at": "the module of commit 793cf8df (mean-E_x treatment, superseded by S2b fix 1)",
+ "superseded_by": "qual6-attempt-3.json",
+ "gate_note": "the earlier wording '6 of 12 -> verdict FAIL' was wrong (the gate is all 12 values); the recorded outcome (FAIL) is unchanged"
+}

@@ -1,0 +1,58 @@
+"""The CI test partition is deterministic, disjoint and complete."""
+
+from __future__ import annotations
+
+import importlib.util
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "infrastructure" / "ci" / "partition_tests.py"
+_spec = importlib.util.spec_from_file_location("partition_tests", SCRIPT)
+assert _spec is not None and _spec.loader is not None
+PT = importlib.util.module_from_spec(_spec)
+sys.modules["partition_tests"] = PT
+_spec.loader.exec_module(PT)
+
+
+def test_partition_complete_disjoint_deterministic_n3() -> None:
+    expected = sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "tests").rglob("test_*.py"))
+    parts = [PT.shard_files(3, i) for i in range(3)]
+    flat = [f for p in parts for f in p]
+    assert sorted(flat) == expected
+    assert len(flat) == len(set(flat))
+    assert all(parts)
+    assert parts == [PT.shard_files(3, i) for i in range(3)]
+    for f in PT.HEAVY_FILES:
+        assert f in expected
+
+
+def test_heavy_files_are_spread() -> None:
+    parts = [set(PT.shard_files(3, i)) for i in range(3)]
+    assert all(len(p & set(PT.HEAVY_FILES)) == 2 for p in parts)
+
+
+@pytest.mark.parametrize(("shards", "index"), [(0, 0), (-1, 0), (3, 3), (3, -1)])
+def test_invalid_arguments_refused(shards: int, index: int) -> None:
+    with pytest.raises(ValueError):
+        PT.shard_files(shards, index)
+    r = subprocess.run(
+        [sys.executable, str(SCRIPT), "--shards", str(shards), "--index", str(index)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert r.returncode != 0
+
+
+def test_cli_prints_shard() -> None:
+    r = subprocess.run(
+        [sys.executable, str(SCRIPT), "--shards", "3", "--index", "1"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert r.stdout.split() == PT.shard_files(3, 1)

@@ -1,0 +1,243 @@
+{
+  "a11_rule_text_sha256": "9cafc6253498818653128e2db87727e8abc4e1e608685f8a002dd43941305cac",
+  "a12_replication_rule_text_sha256": "5459a0ecbc89172bc36d03b5c61b0ecf35a8166d27c40ecce323e0e4b4cd5a61",
+  "code_sha": "3114022a6a097c62b48d83fc67e1e814406157d3",
+  "data_acquisitions": [
+    {
+      "acquisition_id": "72e61d0be2474ba88bd01dcf6f68de97",
+      "data_origin": "S10",
+      "file": "validation/results/nuclear/v3-009/b2/data/S10.json",
+      "pdf_sha256": "14561c847ca1c750d36e4b4f66a7cfd9cb3fe6ddf5ad21710e8c81f68e20639d",
+      "role": "evaluation",
+      "transcription_sha256": "0c7d8c2bb36b3344c02494474e3f3d47e11d29843e483c3d2fe2f94e3d617b42"
+    },
+    {
+      "acquisition_id": "7f3ce09cd51940c1ad5978ec660ca438",
+      "data_origin": "S12",
+      "file": "validation/results/nuclear/v3-009/b2/data/S12.json",
+      "pdf_sha256": "0c94b137c247b051d629c81eb5c1ad95b074beef8d316e613a8a541269127bf9",
+      "role": "evaluation",
+      "transcription_sha256": "efa3a5cbefe41cd4faf7029b1f99d29383de85ff9f5ceda943cdb599d0de0ce2"
+    },
+    {
+      "acquisition_id": "f86ac92cabe34ea99a767a0f9c4c0e46",
+      "data_origin": "S13",
+      "file": "validation/results/nuclear/v3-009/b2/data/S13.json",
+      "pdf_sha256": "d68037cc33f49592c0f3226dedd00101a5796ed1b8e98af5eab6edad9ade78ee",
+      "role": "evaluation",
+      "transcription_sha256": "f828393ccd22f064043e62be7cccbac38a8d88d36d4d02339bc29324bb6b68c4"
+    }
+  ],
+  "head_sha": "3114022a6a097c62b48d83fc67e1e814406157d3",
+  "labels": [
+    "replication",
+    "information only",
+    "changes no B2 outcome",
+    "baseline table only, no correction tested"
+  ],
+  "nodes": [
+    {
+      "a": 0.5,
+      "acceptance_matched": false,
+      "acceptance_quote": "Taking into account also a 1 cm shift between the center of the upstream region (SC, BM and TG) with respect to the one of the TW, the polar angle acceptance for this analysis is \u03b8 \u2264 5.7\u00b0.",
+      "allowance_kind": "thin",
+      "d": 1.3199104857912776,
+      "data_origin": "S10",
+      "deviates": true,
+      "energy_extraction_mev_u": 400.0,
+      "energy_label": "target_centre",
+      "energy_mev_u": 393.0,
+      "evaluable": false,
+      "hypothesis": "H3",
+      "labels": [
+        "not acceptance-matched",
+        "information only"
+      ],
+      "m": 271.4295268375795,
+      "model_function": "sigma_zf: retained channels with leading fragment Z_F",
+      "node": "R3-S10-Z7",
+      "projectile": "O",
+      "reason": "not acceptance-matched: the model sigma(Z_F) is the full angular integral, the data are theta <= 5.7 deg, and the table has no deterministic fragment angular acceptance (A-12 addendum 1 (5))",
+      "record": "S10 Table I row N",
+      "target": "C",
+      "threshold": 0.5616333551361365,
+      "u_rel": 0.06163335513613657,
+      "x_mb": 117.0,
+      "z_f": 7
+    },
+    {
+      "a": 0.5,
+      "acceptance_matched": false,
+      "acceptance_quote": "Taking into account also a 1 cm shift between the center of the upstream region (SC, BM and TG) with respect to the one of the TW, the polar angle acceptance for this analysis is \u03b8 \u2264 5.7\u00b0.",
+      "allowance_kind": "thin",
+      "d": 0.33208680450184547,
+      "data_origin": "S10",
+      "deviates": false,
+      "energy_extraction_mev_u": 400.0,
+      "energy_label": "target_centre",
+      "energy_mev_u": 393.0,
+      "evaluable": false,
+      "hypothesis": "H3",
+      "labels": [
+        "not acceptance-matched",
+        "information only"
+      ],
+      "m": 181.16380541225098,
+      "model_function": "sigma_zf: retained channels with leading fragment Z_F",
+      "node": "R3-S10-Z6",
+      "projectile": "O",
+      "reason": "not acceptance-matched: the model sigma(Z_F) is the full angular integral, the data are theta <= 5.7 deg, and the table has no deterministic fragment angular acceptance (A-12 addendum 1 (5))",
+      "record": "S10 Table I row C",
+      "target": "C",
+      "threshold": 0.5530228128744704,
+      "u_rel": 0.05302281287447043,
+      "x_mb": 136.0,
+      "z_f": 6
+    },
+    {
+      "a": 0.06,
+      "allowance_kind": "att",
+      "d": 0.15727703875222465,
+      "data_origin": "S12",
+      "deviates": true,
+      "energy_label": "mid_target",
+      "energy_mev_u": 920.0,
+      "evaluable": true,
+      "hypothesis": "H4",
+      "labels": [],
+      "m": [
+        1039.2347807994977,
+        1045.088861709074
+      ],
+      "model_function": "d4_model: sigma_cc interval [retained, retained + dropped]",
+      "node": "R4-S12-C",
+      "projectile": "O",
+      "reason": null,
+      "record": "S12 Table 1 16O row",
+      "same_experiment_as": "R4-S12-H",
+      "target": "C",
+      "threshold": 0.06779510022271715,
+      "u_rel": 0.0077951002227171495,
+      "x_mb": 898.0
+    },
+    {
+      "a": 0.06,
+      "allowance_kind": "att",
+      "d": 0.08508202048706548,
+      "data_origin": "S12",
+      "deviates": true,
+      "energy_label": "mid_target",
+      "energy_mev_u": 920.0,
+      "evaluable": true,
+      "hypothesis": "H4",
+      "labels": [],
+      "m": [
+        308.1632938183266,
+        312.857370322381
+      ],
+      "model_function": "d4_model: sigma_cc interval [retained, retained + dropped]",
+      "node": "R4-S12-H",
+      "projectile": "O",
+      "reason": null,
+      "record": "S12 Table 1 16O row",
+      "same_experiment_as": "R4-S12-C",
+      "target": "H",
+      "threshold": 0.08464788732394365,
+      "u_rel": 0.02464788732394366,
+      "x_mb": 284.0
+    },
+    {
+      "a": 0.06,
+      "allowance_kind": "att",
+      "d": 0.21323189492508443,
+      "data_origin": "S13",
+      "deviates": true,
+      "energy_label": "mid_target",
+      "energy_mev_u": 387.0,
+      "evaluable": true,
+      "hypothesis": "H4",
+      "labels": [],
+      "m": [
+        283.0470010860222,
+        287.73242438818124
+      ],
+      "model_function": "d4_model: sigma_cc interval [retained, retained + dropped]",
+      "node": "R4-S13-H",
+      "projectile": "O",
+      "reason": null,
+      "record": "S13 Table 1 16O row",
+      "target": "H",
+      "threshold": 0.08499999999999999,
+      "u_rel": 0.025,
+      "x_mb": 233.3
+    }
+  ],
+  "not_a_clinical_claim": true,
+  "plan_sha256": "d85da56ff7dd6db25454e0b3acffce9e1136d7966ca0545ce883d5d241e6ba1f",
+  "replication": true,
+  "replication_outcomes": {
+    "H3": {
+      "O": {
+        "deviations": [],
+        "label": "replication",
+        "n_deviating": 0,
+        "n_evaluable": 0,
+        "outcome": "NOT_EVALUABLE"
+      }
+    },
+    "H4": {
+      "O": {
+        "deviations": [
+          {
+            "d": 0.15727703875222465,
+            "deviates": true,
+            "node": "R4-S12-C",
+            "threshold": 0.06779510022271715
+          },
+          {
+            "d": 0.08508202048706548,
+            "deviates": true,
+            "node": "R4-S12-H",
+            "threshold": 0.08464788732394365
+          },
+          {
+            "d": 0.21323189492508443,
+            "deviates": true,
+            "node": "R4-S13-H",
+            "threshold": 0.08499999999999999
+          }
+        ],
+        "label": "replication",
+        "n_deviating": 3,
+        "n_evaluable": 3,
+        "outcome": "FIRED"
+      }
+    }
+  },
+  "report_only": {
+    "R4-S12-C": {
+      "dz0_share_of_sigma_eff": 0.01939009690624578,
+      "sigma_r_mb": 1065.6381780523714
+    },
+    "R4-S12-H": {
+      "dz0_share_of_sigma_eff": 0.014302178348740043,
+      "sigma_r_mb": 317.3287268496193
+    },
+    "R4-S13-H": {
+      "dz0_share_of_sigma_eff": 0.014324655441933534,
+      "sigma_r_mb": 291.8458992628599
+    }
+  },
+  "rule_text_sha256": "9cafc6253498818653128e2db87727e8abc4e1e608685f8a002dd43941305cac",
+  "schema": "ionmc-v3009-b2-diag-1",
+  "scripts_tree_sha256": "349f832b9a51ddf1274b43d899c94be152ca1d12d60effb1e426761f7cd4130a",
+  "seed_family": "b2diag",
+  "seeds": [],
+  "src_ionmc_tree": "43f0af5b53bfea02a79a0c966abf82751bd3b735",
+  "status": "OK",
+  "subcommand": "a12-replication",
+  "table_id": "d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095",
+  "table_ids": {
+    "default": "d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095"
+  }
+}

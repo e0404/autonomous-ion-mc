@@ -52,11 +52,16 @@ every MUST requirement to planned evidence is `validation/requirement-ledger.md`
 | V3-011 | Adversarial numerical falsification suite and uncertainty coverage tests | V3-007, V3-009 |
 | V3-012 | Performance measurement harness, calibration measurements of the three workload families, frozen release plan and targets (reviewed before merge) | V3-010, V3-011 |
 | V3-013 | Explicit selection of stopping-power models and tabulated sources: immutable registry, fail-closed domains and data roles, persisted model identity, configuration-specific validation (`icru90-water-v1`; decision 0044) — assigned on 2026-11-17 as the follow-up directed by the operator's V3-008 integration authorization (IR-20261116-204824-29B867); integrated 2026-11-23 | V3-008 |
+| V3-015 | Precomputed whole-event fragmentation library as an opt-in, lineage-labelled arm (decision 0048): feasibility gate FG-1 with OpenTOPAS phase-space capture, generator tooling outside the package, content-addressed banks outside Git, table-level grading on unconsumed independent data, python + warp-cpu sampler behind an explicit selector, fresh blind TOPAS cases | V3-009 |
 | V3-014+ | Optimisation within frozen targets; qualification runner producing the exact-SHA report; full qualification; promotion | V3-012 |
 
 Dated note (2026-11-23): the identifier V3-013 was taken by the stopping-selection follow-up (row above); the
 optimisation/qualification/promotion row that this table previously listed as "V3-013+" is now "V3-014+" with
 unchanged scope and dependencies.
+
+Dated note (2026-12-21): the identifier V3-015 is assigned to the fragmentation event library (decision 0048,
+operator response IR-20261220-163255-DFBCA9); the optimisation/qualification/promotion row keeps V3-014 and continues
+at V3-016+ with unchanged scope and dependencies. V3-015 is created from `v3/develop` after the V3-009 merge.
 
 Research supporting these tasks is delegated to scientific agents; their reports
 are preserved under `docs/research/` once used for a decision.
@@ -73,7 +78,22 @@ summary).
   recurring theme was that every quoted number must be reproducible from
   committed scripts and archived raw outputs at a clean SHA.
 
+- 2026-11-28, V3-007 merged as `7ecce78a` (PR #96; Codex REVIEW-01d32a15 at 09abacd2, VAL-20261128-223344-340E41,
+  CI run 46197283354): beamlet-resolved transport, sparse dose influence matrices (CSC, lossless at tau = 0, discarded
+  accounting), per-beamlet uncertainty, persisted influence bundles (result schema 1.1, written for every run until V3-009 S5, which writes schema 1.2), spot
+  files, `ionmc run` beamlet reports, LV evidence at dc6c8809 and HR evidence at 7b79878d (five signed host-runner
+  records); two driver failures preserved. M1 is NOT declared: proton nuclear transport runs on the python backend only
+  (V3-005B deferred by the operator) and heavy-ion nuclear physics is not implemented (V3-009). The develop commit subject
+  carries the S0 draft marker (integration tooling cannot retitle a PR; intervention IR-20261128-224507-47EB3C, answered
+  2026-11-30: accepted as a historical metadata artifact). Not a clinical claim.
+
 Dated note (2026-11-25): V3-007 started; its acceptance plan (`validation/plans/v3-007-acceptance.md`) and decision
 0046 are frozen at the S0 commit. M1 will not be declared reached by V3-007 alone: the M1 wording is end-to-end
 beamlet/influence runs on three backends with electromagnetic physics, with nuclear interactions on the python backend
 only (V3-005B deferred by the operator).
+
+Dated note (2026-11-30): V3-009 started; its acceptance plan (`validation/plans/v3-009-acceptance.md`) and decision
+0047 are frozen at the S0 commit; no implementation exists at that commit. Planned (in progress): ion nuclear
+interactions, fragmentation, transported secondaries and mixed-field LET on the python reference backend only
+(V3-005B owns warp nuclear); results will be described as agreement with the specified TOPAS configuration. Not a
+clinical claim.

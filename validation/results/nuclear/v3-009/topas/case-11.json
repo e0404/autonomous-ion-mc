@@ -1,0 +1,62 @@
+{
+ "case": 11,
+ "cuts": "CutForAllParticles = 0.05 mm; CutForElectron = 1 km (matched electron cut, delta electrons deposit locally); EMRangeMax = 10 GeV; Ts/MaxStepNumber = 1e7",
+ "e_per_u_mev": 220.0,
+ "histories_per_part": 5000,
+ "ion": "He",
+ "k_parts": 4,
+ "log_totals": {
+  "g4exception_blocks": 0,
+  "g4exception_by_id": {},
+  "histories_reported": 20000,
+  "killed_or_stuck_lines": 0
+ },
+ "n_total": 20000,
+ "per_part": [
+  {
+   "entrance_fluence_zp": 9.940456946690878e-05,
+   "thin_partial": {
+    "z1": 0.14300337796094248
+   }
+  },
+  {
+   "entrance_fluence_zp": 9.94895855585734e-05,
+   "thin_partial": {
+    "z1": 0.1234309107257015
+   }
+  },
+  {
+   "entrance_fluence_zp": 9.93294854958852e-05,
+   "thin_partial": {
+    "z1": 0.13998928114953893
+   }
+  },
+  {
+   "entrance_fluence_zp": 9.949288765589395e-05,
+   "thin_partial": {
+    "z1": 0.13632122390562743
+   }
+  }
+ ],
+ "point": {
+  "entrance_fluence_zp": 9.942913204431533e-05,
+  "thin_partial": {
+   "z1": 0.13568290738564975
+  }
+ },
+ "run_ids": [
+  "REF-6116c866af959db19875-31b517b4",
+  "REF-880138bc9155625d916b-bd334b88",
+  "REF-e631665a6c5bc04ca4d3-004b99af",
+  "REF-4426a3fdc559aef4c387-cf2b165a"
+ ],
+ "schema": "ionmc-v3009-topas-case-1",
+ "se_part_to_part": {
+  "entrance_fluence_zp": 3.900017117142475e-08,
+  "thin_partial": {
+   "z1": 0.004307483519498981
+  }
+ },
+ "thin": true,
+ "z_p": 2
+}

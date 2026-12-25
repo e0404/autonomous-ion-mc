@@ -1,0 +1,162 @@
+# Native OpenTOPAS 4.3 input. V3-009 TOPAS evidence, case 9, part 2 (seed = 20907000 + 100*part + case). No validation claim.
+i:Ts/NumberOfThreads = 1
+i:Ts/Seed = 20907209
+b:Ts/PauseBeforeQuit = "False"
+b:Ts/ShowCPUTime = "True"
+i:Ts/TrackingVerbosity = 0
+# Step cap raised from the TOPAS default (1e6); any killed track (stderr 'stuck'/'killed') makes the run invalid.
+i:Ts/MaxStepNumber = 10000000
+
+# Geometry (the sealed ionmc runs): 100 x 100 x 400 mm G4_WATER box, entrance face at z = 0, beam axis +z through the face centre; world G4_Galactic (no material outside the box).
+s:Ge/World/Material = "G4_Galactic"
+d:Ge/World/HLX = 20 cm
+d:Ge/World/HLY = 20 cm
+d:Ge/World/HLZ = 60 cm
+s:Ge/Water/Parent = "World"
+s:Ge/Water/Type = "TsBox"
+s:Ge/Water/Material = "G4_WATER"
+d:Ge/Water/HLX = 50 mm
+d:Ge/Water/HLY = 50 mm
+d:Ge/Water/HLZ = 200 mm
+d:Ge/Water/TransZ = 200 mm
+s:Ge/Source/Parent = "World"
+s:Ge/Source/Type = "Group"
+d:Ge/Source/TransZ = -5 mm
+
+# Source: pencil beam from z = -5 mm along +z, Gaussian lateral sigma 3 mm per axis (cutoff 60 mm = 20 sigma, required by TOPAS), no divergence, Gaussian energy spread sigma_E = 0.5 % of E_tot. BeamEnergy = TOTAL kinetic energy (12 x 300 MeV/u = 3600 MeV). Fully stripped ion (Z = 6, A = 12) of the ionmc registry.
+s:So/Beam/Type = "Beam"
+s:So/Beam/Component = "Source"
+s:So/Beam/BeamParticle = "GenericIon(6,12)"
+d:So/Beam/BeamEnergy = 3600 MeV
+u:So/Beam/BeamEnergySpread = 0.5
+s:So/Beam/BeamPositionDistribution = "Gaussian"
+s:So/Beam/BeamPositionCutoffShape = "Ellipse"
+d:So/Beam/BeamPositionCutoffX = 60 mm
+d:So/Beam/BeamPositionCutoffY = 60 mm
+d:So/Beam/BeamPositionSpreadX = 3 mm
+d:So/Beam/BeamPositionSpreadY = 3 mm
+s:So/Beam/BeamAngularDistribution = "None"
+i:So/Beam/NumberOfHistoriesInRun = 5000
+
+# Physics: the seven modules of the V3-008 FULL bundles (byte-identical line); CutForElectron = CutForAllParticles = 0.05 mm (P-CUT outcome: the IDD-type bundles revert from 1 km to 0.05 mm, plan B.7).
+s:Ph/Default/Type = "Geant4_Modular"
+sv:Ph/Default/Modules = 7 "g4em-standard_opt4" "g4h-phy_QGSP_BIC_HP" "g4decay" "g4h-elastic_HP" "g4stopping" "g4ion-QMD" "g4radioactivedecay"
+d:Ph/Default/CutForAllParticles = 0.05 mm
+d:Ph/Default/CutForElectron = 0.05 mm
+# Prints the per-particle process list so that the executed module set is verifiable from the log.
+b:Ph/ListProcesses = "True"
+d:Ph/Default/EMRangeMax = 10 GeV
+
+# IDD: energy deposit per 1 mm depth bin over the full 100 x 100 mm cross section (400 bins).
+s:Sc/IDD/Quantity = "EnergyDeposit"
+s:Sc/IDD/Component = "Water"
+i:Sc/IDD/XBins = 1
+i:Sc/IDD/YBins = 1
+i:Sc/IDD/ZBins = 400
+s:Sc/IDD/OutputType = "csv"
+s:Sc/IDD/OutputFile = "idd_edep"
+s:Sc/IDD/IfOutputFileAlreadyExists = "Overwrite"
+sv:Sc/IDD/Report = 1 "Sum"
+
+# Per-Z fluence, Z = 1..6, ALL generations (the ionmc z_slice_fluence_request default), 200 planes of 2 mm.
+s:Sc/FluZ1/Quantity = "Fluence"
+s:Sc/FluZ1/Component = "Water"
+i:Sc/FluZ1/XBins = 1
+i:Sc/FluZ1/YBins = 1
+i:Sc/FluZ1/ZBins = 200
+i:Sc/FluZ1/OnlyIncludeParticlesOfAtomicNumber = 1
+s:Sc/FluZ1/OutputType = "csv"
+s:Sc/FluZ1/OutputFile = "flu_z1"
+s:Sc/FluZ1/IfOutputFileAlreadyExists = "Overwrite"
+sv:Sc/FluZ1/Report = 1 "Sum"
+
+s:Sc/FluZ2/Quantity = "Fluence"
+s:Sc/FluZ2/Component = "Water"
+i:Sc/FluZ2/XBins = 1
+i:Sc/FluZ2/YBins = 1
+i:Sc/FluZ2/ZBins = 200
+i:Sc/FluZ2/OnlyIncludeParticlesOfAtomicNumber = 2
+s:Sc/FluZ2/OutputType = "csv"
+s:Sc/FluZ2/OutputFile = "flu_z2"
+s:Sc/FluZ2/IfOutputFileAlreadyExists = "Overwrite"
+sv:Sc/FluZ2/Report = 1 "Sum"
+
+s:Sc/FluZ3/Quantity = "Fluence"
+s:Sc/FluZ3/Component = "Water"
+i:Sc/FluZ3/XBins = 1
+i:Sc/FluZ3/YBins = 1
+i:Sc/FluZ3/ZBins = 200
+i:Sc/FluZ3/OnlyIncludeParticlesOfAtomicNumber = 3
+s:Sc/FluZ3/OutputType = "csv"
+s:Sc/FluZ3/OutputFile = "flu_z3"
+s:Sc/FluZ3/IfOutputFileAlreadyExists = "Overwrite"
+sv:Sc/FluZ3/Report = 1 "Sum"
+
+s:Sc/FluZ4/Quantity = "Fluence"
+s:Sc/FluZ4/Component = "Water"
+i:Sc/FluZ4/XBins = 1
+i:Sc/FluZ4/YBins = 1
+i:Sc/FluZ4/ZBins = 200
+i:Sc/FluZ4/OnlyIncludeParticlesOfAtomicNumber = 4
+s:Sc/FluZ4/OutputType = "csv"
+s:Sc/FluZ4/OutputFile = "flu_z4"
+s:Sc/FluZ4/IfOutputFileAlreadyExists = "Overwrite"
+sv:Sc/FluZ4/Report = 1 "Sum"
+
+s:Sc/FluZ5/Quantity = "Fluence"
+s:Sc/FluZ5/Component = "Water"
+i:Sc/FluZ5/XBins = 1
+i:Sc/FluZ5/YBins = 1
+i:Sc/FluZ5/ZBins = 200
+i:Sc/FluZ5/OnlyIncludeParticlesOfAtomicNumber = 5
+s:Sc/FluZ5/OutputType = "csv"
+s:Sc/FluZ5/OutputFile = "flu_z5"
+s:Sc/FluZ5/IfOutputFileAlreadyExists = "Overwrite"
+sv:Sc/FluZ5/Report = 1 "Sum"
+
+s:Sc/FluZ6/Quantity = "Fluence"
+s:Sc/FluZ6/Component = "Water"
+i:Sc/FluZ6/XBins = 1
+i:Sc/FluZ6/YBins = 1
+i:Sc/FluZ6/ZBins = 200
+i:Sc/FluZ6/OnlyIncludeParticlesOfAtomicNumber = 6
+s:Sc/FluZ6/OutputType = "csv"
+s:Sc/FluZ6/OutputFile = "flu_z6"
+s:Sc/FluZ6/IfOutputFileAlreadyExists = "Overwrite"
+sv:Sc/FluZ6/Report = 1 "Sum"
+
+# Diagnostic: Z = 6 fluence of the PRIMARY generation only (ATT like-for-like uses FluZ6).
+s:Sc/FluPrimZ6/Quantity = "Fluence"
+s:Sc/FluPrimZ6/Component = "Water"
+i:Sc/FluPrimZ6/XBins = 1
+i:Sc/FluPrimZ6/YBins = 1
+i:Sc/FluPrimZ6/ZBins = 200
+s:Sc/FluPrimZ6/OnlyIncludeParticlesOfGeneration = "Primary"
+i:Sc/FluPrimZ6/OnlyIncludeParticlesOfAtomicNumber = 6
+s:Sc/FluPrimZ6/OutputType = "csv"
+s:Sc/FluPrimZ6/OutputFile = "flu_prim_z6"
+s:Sc/FluPrimZ6/IfOutputFileAlreadyExists = "Overwrite"
+sv:Sc/FluPrimZ6/Report = 1 "Sum"
+
+# Lateral per-Z fluence, Z = 1 and 2, 20 x 20 bins of 5 mm (+-50 mm) x 2 mm depth planes. Binary, Sum only.
+s:Sc/LatZ1/Quantity = "Fluence"
+s:Sc/LatZ1/Component = "Water"
+i:Sc/LatZ1/XBins = 20
+i:Sc/LatZ1/YBins = 20
+i:Sc/LatZ1/ZBins = 200
+i:Sc/LatZ1/OnlyIncludeParticlesOfAtomicNumber = 1
+s:Sc/LatZ1/OutputType = "Binary"
+s:Sc/LatZ1/OutputFile = "lat_z1"
+s:Sc/LatZ1/IfOutputFileAlreadyExists = "Overwrite"
+sv:Sc/LatZ1/Report = 1 "Sum"
+
+s:Sc/LatZ2/Quantity = "Fluence"
+s:Sc/LatZ2/Component = "Water"
+i:Sc/LatZ2/XBins = 20
+i:Sc/LatZ2/YBins = 20
+i:Sc/LatZ2/ZBins = 200
+i:Sc/LatZ2/OnlyIncludeParticlesOfAtomicNumber = 2
+s:Sc/LatZ2/OutputType = "Binary"
+s:Sc/LatZ2/OutputFile = "lat_z2"
+s:Sc/LatZ2/IfOutputFileAlreadyExists = "Overwrite"
+sv:Sc/LatZ2/Report = 1 "Sum"
