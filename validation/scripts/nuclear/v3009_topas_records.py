@@ -117,6 +117,8 @@ class Git(NamedTuple):
     parents: Callable[[str], list[str]] | None = None
     adders: Callable[[str, str], list[str]] | None = None
     touching: Callable[[str, list[str]], list[str]] | None = None
+    # the paths a commit changes (run-head note resolution: the note commit touches only the plan)
+    changed: Callable[[str], list[str]] | None = None
 
 
 def default_git(root: Path = ROOT) -> Git:
@@ -162,7 +164,13 @@ def default_git(root: Path = ROOT) -> Git:
             raise RecordsError(f"git log failed for {specs} at {rev}")
         return r.stdout.decode().split()
 
-    return Git(blob, blob_id, rev_parse, is_ancestor, parents, adders, touching)
+    def changed(rev: str) -> list[str]:
+        r = run("diff-tree", "--no-commit-id", "--name-only", "-r", "--root", rev)
+        if r.returncode:
+            raise RecordsError(f"git diff-tree failed for {rev}")
+        return r.stdout.decode().split("\n")[:-1] if r.stdout else []
+
+    return Git(blob, blob_id, rev_parse, is_ancestor, parents, adders, touching, changed)
 
 
 def _load(name: str, path: Path) -> Any:
@@ -314,6 +322,114 @@ def verify_seal_c3(seal: dict[str, Any], git: Git, head: str = "HEAD") -> dict[s
         "manifest_sha256": hashlib.sha256(raw).hexdigest(),
         "seal_note_commit": note_c,
     }
+
+# The frozen chronological run order of campaign 3 (cases 25-27 first, then 22-24; parts 0-3 within a case)
+RUN_ORDER_C3: tuple[tuple[int, int], ...] = tuple(
+    (c, p) for c in (25, 26, 27, 22, 23, 24) for p in (0, 1, 2, 3)
+)
+
+
+def parse_run_head_notes(plan_text: str) -> list[dict[str, Any]]:
+    """Every fenced ```json block of the plan whose object has ``kind`` "run-head-note" and
+    ``campaign`` 3 (the "run-head note", the prospective designation of the run HEAD); the shape is
+    validated strictly and any malformed note raises ``RecordsError``."""
+    notes: list[dict[str, Any]] = []
+    for chunk in plan_text.split("```json")[1:]:
+        try:
+            d = json.loads(chunk.split("```", 1)[0])
+        except ValueError:
+            continue
+        if not (isinstance(d, dict) and d.get("kind") == "run-head-note" and d.get("campaign") == 3):
+            continue
+        if set(d) != {"campaign", "kind", "order", "parent_sha", "supersedes"}:
+            raise RecordsError("a run-head note must carry exactly campaign, kind, order, parent_sha, supersedes")
+        if d["order"] != [list(x) for x in RUN_ORDER_C3]:
+            raise RecordsError("a run-head note order is not the frozen run order RUN_ORDER_C3")
+        if not (isinstance(d["parent_sha"], str) and _HEX40.fullmatch(d["parent_sha"])):
+            raise RecordsError("a run-head note parent_sha is not a 40-hex commit id")
+        sup = d["supersedes"]
+        if not (isinstance(sup, list) and all(isinstance(x, str) and _HEX40.fullmatch(x) for x in sup)):
+            raise RecordsError("a run-head note supersedes is not a list of 40-hex commit ids")
+        notes.append(d)
+    return notes
+
+
+def _notes_at(git: Git, rev: str, plan_rel: str) -> list[dict[str, Any]]:
+    try:
+        return parse_run_head_notes(git.blob(rev, plan_rel).decode())
+    except (RecordsError, UnicodeDecodeError):  # historic plan unreadable or note malformed: no note
+        return []
+
+
+def adding_commit(git: Git, head: str, plan_rel: str, note: dict[str, Any]) -> str:
+    """The unique commit on the first-parent history of ``head`` whose plan carries ``note`` while
+    its first parent's plan does not."""
+    if git.parents is None or git.touching is None:
+        raise RecordsError("the git lookups parents/touching are required for the run-head note")
+    touched = set(git.touching(head, [plan_rel]))
+    found: list[str] = []
+    c: str | None = git.rev_parse(head)
+    while c is not None:
+        par = git.parents(c)
+        if c in touched and note in _notes_at(git, c, plan_rel) and not (
+            par and note in _notes_at(git, par[0], plan_rel)
+        ):
+            found.append(c)
+        c = par[0] if par else None
+    if len(found) != 1:
+        raise RecordsError(f"expected exactly one commit adding the run-head note, found {len(found)}")
+    return found[0]
+
+
+def active_run_head_note(
+    notes: list[dict[str, Any]], adding: Callable[[dict[str, Any]], str]
+) -> dict[str, Any]:
+    """The one note not superseded: a note is superseded when another note lists the SHA of the
+    commit that added it (``adding(note)``) in ``supersedes``; not exactly one active note refuses."""
+    void = {s for n in notes for s in n["supersedes"]}
+    active = [n for n in notes if adding(n) not in void]
+    if len(active) != 1:
+        raise RecordsError(f"expected exactly one active run-head note, found {len(active)}")
+    return active[0]
+
+
+def resolve_run_head(
+    git: Git, plan_rel: str, note: dict[str, Any], *, head: str = "HEAD", seal_review_head: str
+) -> str:
+    """The designated run HEAD: the commit adding ``note`` (see ``adding_commit``); its parents must
+    be ``[note parent_sha]``, it must touch only the plan, and descend from ``seal_review_head``."""
+    c = adding_commit(git, head, plan_rel, note)
+    if git.parents is None or git.changed is None:
+        raise RecordsError("the git lookups parents/changed are required for the run-head note")
+    if git.parents(c) != [note["parent_sha"]]:
+        raise RecordsError(f"the run-head note commit {c} does not have the sole parent {note['parent_sha']}")
+    if git.changed(c) != [plan_rel]:
+        raise RecordsError(f"the run-head note commit {c} touches more than {plan_rel}")
+    if c == seal_review_head or not git.is_ancestor(seal_review_head, c):
+        raise RecordsError(f"the run-head note commit {c} does not descend from the seal review head")
+    return c
+
+
+def designated_run_head(git: Git, seal_review_head: str, head: str = "HEAD", plan_rel: str = PLAN_REL) -> str:
+    """The prospectively designated run HEAD of the plan at ``head`` (notes, active note, commit)."""
+    notes = parse_run_head_notes(git.blob(head, plan_rel).decode())
+    if not notes:
+        raise RecordsError("the plan carries no run-head note")
+    note = active_run_head_note(notes, lambda n: adding_commit(git, head, plan_rel, n))
+    return resolve_run_head(git, plan_rel, note, head=head, seal_review_head=seal_review_head)
+
+
+def check_run_order_c3(events: list[tuple[Any, int, int, str, bool]]) -> list[tuple[int, int, str]]:
+    """The executed order: ``events`` are (start, case, part, run_id, failed) of all attempts. Sorted by the
+    signed start, the (case, part) sequence must be ``RUN_ORDER_C3`` with every failed attempt immediately
+    followed by its retry, and the bound (not failed) runs alone must equal ``RUN_ORDER_C3``."""
+    seq = sorted(events, key=lambda e: (e[0], e[3]))
+    for i, e in enumerate(seq):
+        if e[4] and not (i + 1 < len(seq) and seq[i + 1][1:3] == e[1:3] and not seq[i + 1][4]):
+            raise RecordsError(f"run order: the failed attempt {e[3]} is not immediately followed by its retry")
+    if [e[1:3] for e in seq if not e[4]] != list(RUN_ORDER_C3):
+        raise RecordsError("run order: the bound runs are not in the frozen RUN_ORDER_C3")
+    return [(e[1], e[2], e[3]) for e in seq]
 
 
 def seed_of(part: int, case: int) -> int:
@@ -1165,12 +1281,14 @@ def _build_records_c3(
     run_attempts: dict[tuple[int, int], list[str]] = {}
     spans: list[tuple[datetime.datetime, datetime.datetime, str]] = []
     failed_attempts: list[tuple[str, dict[str, Any]]] = []
+    events: list[tuple[Any, int, int, str, bool]] = []
     for c, p, rids in sorted(attempts):
         infos = []
         for rid in rids:
             info = _attempt(cache, rid, rrr, trust, common=common, frozen=manifest, name=f"v3009c3-{c}-p{p}")
             infos.append(info)
             spans.append((info["start"], info["finish"], rid))
+            events.append((info["start"], c, p, rid, bool(info["failed"])))
             if info["failed"]:
                 failed_attempts.append((rid, info))
             log.append(
@@ -1208,6 +1326,12 @@ def _build_records_c3(
     for rid, info in failed_attempts:  # a failed attempt authorising a retry ran at the common run head
         if info["rec"]["code_sha"] != run_head:
             raise _ref(f"{rid}: failed attempt code_sha differs from the common run head {run_head}")
+    designated = designated_run_head(git, seal["seal_review_head"], "HEAD")
+    if run_head != designated:
+        raise _ref(f"run head differs from the designated run HEAD {designated}")
+    executed = check_run_order_c3(events)
+    pos = {rid: i for i, (_c, _p, rid) in enumerate(executed)}
+    log.sort(key=lambda e: pos[e["run_id"]])  # the attempt log in executed (signed started_at) order
     out: dict[str, str] = {}
     index_runs: list[dict[str, Any]] = []
     summary: dict[str, Any] = {}
@@ -1277,6 +1401,8 @@ def _build_records_c3(
             "schema": INDEX_SCHEMA_C3, "campaign": 3, "runs": index_runs, "attempts": list(log),
             "seal": seal, "seal_topology": topo,
             "frozen_bundle_set_digest": manifest["bundle_set_digest"], "run_head": run_head,
+            "run_head_note_commit": run_head, "designated_run_head": designated,
+            "run_order": [[c, p] for c, p, _rid in executed],
             "ref_wall_time_s": ref_wall_time_s, "ref_cap_s": REF_CAP_S,
             "cache_scan": "only the runs materialised under --cache (clarification 6 (c))",
             "not_a_clinical_claim": True,

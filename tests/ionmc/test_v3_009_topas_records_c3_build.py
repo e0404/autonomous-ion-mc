@@ -64,7 +64,7 @@ T0 = datetime.datetime(2026, 12, 7, 10, 0, 0, tzinfo=datetime.UTC)
 
 def slot(c: int, p: int, attempt: int = 0) -> datetime.datetime:
     """Start of a synthetic attempt: serial, 12 s long, one slot per (case, part, attempt)."""
-    return T0 + datetime.timedelta(seconds=10000 * ((c - 22) * 4 + p) + 500 * attempt)
+    return T0 + datetime.timedelta(seconds=10000 * REC.RUN_ORDER_C3.index((c, p)) + 500 * attempt)
 
 
 def good(
@@ -215,7 +215,7 @@ def build(w: World, tmp: Path, *, fg: Any = None, spy: Any = None, **kw: Any) ->
 def refused(w: World, tmp: Path, match: str, stop: str = REF, **kw: Any) -> Any:
     with pytest.raises(REC.C3Refusal, match=match) as ei:
         build(w, tmp, **kw)
-    assert ei.value.stop == stop and str(ei.value).startswith(stop)
+    assert ei.value.stop == stop and str(ei.value).startswith(stop), str(ei.value)
     return ei.value
 
 
@@ -1050,8 +1050,7 @@ def test_f2_overlap_with_a_failed_attempt_is_refused(base: World, tmp_path: Path
 
 
 def test_f2_ref_cap_ten_hours(base: World, tmp_path: Path) -> None:
-    rid = base.attempts[-1][2][0]
-    c, p = base.attempts[-1][:2]
+    rid = next(r[0] for c, p, r in base.attempts if (c, p) == REC.RUN_ORDER_C3[-1])  # the last run
     start = T0 + datetime.timedelta(days=30)
     for extra, ok in ((36000 - 24 * 12 + 12, True), (36000 - 24 * 12 + 13, False)):
         w = base.copy(tmp_path / f"w{extra}")
@@ -1101,3 +1100,125 @@ def test_f4_refusal_never_sits_beside_old_evidence(base: World, tmp_path: Path) 
     assert REC.main([*args, "--out", str(out)]) == 2
     assert json.loads((out / "refusal.json").read_text())["stop"] == REF or True
     assert sorted(p.name for p in out.iterdir()) == ["refusal.json", "x.json"]
+
+
+# ---------------------------------------------------------------------------------- run-head note
+def _note_plan(*notes: dict[str, Any]) -> str:
+    return W.with_note(W.PLAN3, *notes)
+
+
+def _with_plan(*notes: dict[str, Any]) -> Any:
+    fg = W.FakeGit3()
+    fg.set_plan(_note_plan(*notes))
+    return fg
+
+
+def test_rh_positive_index_records_the_designation(base: World, tmp_path: Path) -> None:
+    idx = json.loads(build(base, tmp_path)["index.json"])
+    assert idx["run_head"] == idx["run_head_note_commit"] == idx["designated_run_head"] == W.CODE
+    assert idx["run_order"] == [list(x) for x in REC.RUN_ORDER_C3]
+    assert [(a["case"], a["part"]) for a in idx["attempts"]] == list(REC.RUN_ORDER_C3)
+    assert (
+        REC.RUN_ORDER_C3[:4] == ((25, 0), (25, 1), (25, 2), (25, 3)) and len(REC.RUN_ORDER_C3) == 24
+    )
+
+
+def test_rh_retry_follows_its_failed_attempt_in_the_index(base: World, tmp_path: Path) -> None:
+    w, f, s = _retry_world(base, tmp_path)
+    idx = json.loads(build(w, tmp_path / "o")["index.json"])
+    assert len(idx["run_order"]) == 25
+    assert [a["run_id"] for a in idx["attempts"]][idx["run_order"].index([22, 0]) :][:2] == [f, s]
+
+
+def test_rh_check_mode_applies_the_same_checks(base: World, tmp_path: Path) -> None:
+    w = base.copy(tmp_path / "w")
+    fg = W.FakeGit3()
+    fg.set_plan(_note_plan())  # no note
+    refused(w, tmp_path / "o", "no run-head note", fg=fg, verify_seal=False)
+
+
+@pytest.mark.parametrize("where", ["later", "earlier"])
+def test_rh_runs_at_another_sha_than_the_designated_run_head(
+    base: World, tmp_path: Path, where: str
+) -> None:
+    w = base.copy(tmp_path / "w")
+    sha_ = W.HEAD if where == "later" else W.PRE
+    for c, p, rids in w.attempts:
+        shutil.rmtree(w.cache / rids[0])
+        rids[:] = [good(w.cache, c, p, code=sha_)]
+    refused(w, tmp_path / "o", f"run head differs from the designated run HEAD {W.CODE}")
+
+
+@pytest.mark.parametrize("swap", [((22, 0), (23, 0)), ((25, 0), (25, 1)), ((24, 3), (25, 0))])
+def test_rh_reordered_runs_are_refused(base: World, tmp_path: Path, swap: Any) -> None:
+    w = base.copy(tmp_path / "w")
+    rid = {k: next(r[0] for c, p, r in w.attempts if (c, p) == k) for k in swap}
+    (ka, kb) = swap
+    ta, tb = slot(*ka), slot(*kb)
+    for k, t in ((ka, tb), (kb, ta)):
+        resign(w.cache, rid[k], started_at=t.isoformat(),
+               finished_at=(t + datetime.timedelta(seconds=12)).isoformat())  # fmt: skip
+    refused(w, tmp_path / "o", "run order: the bound runs are not in the frozen RUN_ORDER_C3")
+
+
+def test_rh_retry_not_immediately_after_the_failed_attempt(base: World, tmp_path: Path) -> None:
+    w, f, s = _retry_world(base, tmp_path)
+    t = slot(22, 1) + datetime.timedelta(seconds=100)  # the retry is run after part 1 started
+    resign(
+        w.cache,
+        s,
+        started_at=t.isoformat(),
+        finished_at=(t + datetime.timedelta(seconds=5)).isoformat(),
+    )
+    resign(w.cache, f, started_at=slot(22, 0).isoformat(),
+           finished_at=(slot(22, 0) + datetime.timedelta(seconds=3)).isoformat())  # fmt: skip
+    refused(w, tmp_path / "o", "run order")
+
+
+def test_rh_two_active_notes_and_superseded_note(base: World, tmp_path: Path) -> None:
+    other = W.run_head_note(parent_sha=W.sha("elsewhere"))
+    refused(base, tmp_path / "a", "exactly one commit adding|exactly one active", fg=_with_plan(
+        W.run_head_note(), other))  # fmt: skip
+    # the same commit added both notes: neither is superseded by a commit that is not theirs
+    fg = _with_plan(other, W.run_head_note(supersedes=[W.CODE]))
+    refused(base, tmp_path / "b", "exactly one active", fg=fg)
+    # a note added by an earlier commit PRE, superseded by the run-head note, is ignored
+    fg2 = W.FakeGit3()
+    old = W.run_head_note(parent_sha=W.sha("void"))
+    fg2.plan_at[W.PRE] = _note_plan(old).encode()
+    fg2.touches[W.PRE] = {REC.PLAN_REL}
+    fg2.set_plan(_note_plan(old, W.run_head_note(supersedes=[W.PRE])))
+    # CODE is now the commit that adds the superseding note (parent_sha must still be PRE)
+    build(base, tmp_path / "c", fg=fg2)
+
+
+@pytest.mark.parametrize("how", ["order", "parent", "other_file", "hex", "keys"])
+def test_rh_malformed_or_misplaced_note(base: World, tmp_path: Path, how: str) -> None:
+    fg = W.FakeGit3()
+    note = W.run_head_note()
+    if how == "order":
+        note["order"] = [list(x) for x in sorted(REC.RUN_ORDER_C3)]
+    elif how == "parent":
+        note["parent_sha"] = W.B  # the commit has the parent PRE
+    elif how == "other_file":
+        fg.touches[W.CODE] = {REC.PLAN_REL, "src/ionmc/x.py"}
+    elif how == "hex":
+        note["parent_sha"] = "xyz"
+    elif how == "keys":
+        note["extra"] = 1
+    fg.set_plan(_note_plan(note))
+    refused(
+        base,
+        tmp_path / "o",
+        "run-head note|run order|adding the run-head|descend|touches|parent",
+        fg=fg,
+    )
+
+
+def test_rh_resolve_requires_descent_from_the_seal_review_head() -> None:
+    g = W.FakeGit3().git()
+    note = W.run_head_note()
+    assert REC.resolve_run_head(g, REC.PLAN_REL, note, seal_review_head=W.R) == W.CODE
+    for bad in (W.CODE, W.HEAD):  # the commit itself, or a later one
+        with pytest.raises(REC.RecordsError, match="descend"):
+            REC.resolve_run_head(g, REC.PLAN_REL, note, seal_review_head=bad)

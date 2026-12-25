@@ -213,7 +213,12 @@ class Fx:
             for ln in REAL_PLAN.splitlines()
             if "A-13 clarification 5, addendum 3 (orchestrator" in ln
         ][0]
-        self.plan.write_text(f"{c6}\n{a3}\n```json\n{json.dumps(NOTE)}\n```\n")
+        rh = {"campaign": 3, "kind": "run-head-note", "order": [list(x) for x in REC.RUN_ORDER_C3],
+              "parent_sha": HEX["Q"], "supersedes": []}  # fmt: skip
+        self.plan.write_text(
+            f"{c6}\n{a3}\n```json\n{json.dumps(NOTE)}\n```\n"
+            f"```json\n{json.dumps(rh, sort_keys=True)}\n```\n"
+        )
         units: dict[str, Any] = {}
         for u in G.c3_units():
             if u.startswith("c3-case"):
@@ -250,9 +255,12 @@ class Fx:
         sm = sha(self.man_raw)
         runs = [{"case": c, "part": p, "run_id": rid(c, p), "code_sha": HEX["R"]}
                 for c in CASE_ION for p in range(4)]  # fmt: skip
+        by = {(r["case"], r["part"]): r["run_id"] for r in runs}
         self.index = {"seal": NOTE, "seal_topology": {"U": HEX["U"], "manifest_sha256": sm},
-                      "runs": runs, "run_head": HEX["R"],
-                      "attempts": [{"run_id": r["run_id"], "status": "bound"} for r in runs]}  # fmt: skip
+                      "runs": runs, "run_head": HEX["R"], "run_head_note_commit": HEX["R"],
+                      "designated_run_head": HEX["R"], "run_order": [list(x) for x in REC.RUN_ORDER_C3],
+                      "attempts": [{"case": c, "part": p, "run_id": by[(c, p)], "status": "bound"}
+                                   for c, p in REC.RUN_ORDER_C3]}  # fmt: skip
         (top / "index.json").write_text(json.dumps(self.index))
         (top / "runs").mkdir()
         for r in runs:
@@ -278,17 +286,28 @@ class Fx:
                         "h1_caveat": C.H1_CAVEAT}  # fmt: skip
         self.resync()
         self.adders = {REC.C3_SEAL_MANIFEST_REL: [HEX["U"]]}
-        self.parents = {HEX["U"]: [HEX["S"]]}
+        self.parents = {
+            HEX["U"]: [HEX["S"]],
+            "HEAD": [HEX["R"]],
+            HEX["R"]: [HEX["Q"]],
+            HEX["Q"]: [],
+        }
+        self.touched = {HEX["R"]: [REC.PLAN_REL]}
         self.blobs = {("HEAD", REC.PLAN_REL): self.plan.read_bytes(), (HEX["U"], REC.C3_SEAL_MANIFEST_REL): self.man_raw,
                       ("HEAD", REC.C3_SEAL_MANIFEST_REL): self.man_raw,
+                      (HEX["R"], REC.PLAN_REL): self.plan.read_bytes(),
+                      (HEX["Q"], REC.PLAN_REL): REAL_PLAN.encode(),
                       ("HEAD", f"{REC.C3_REL}/predicates.json"): pred.encode()}  # fmt: skip
 
     def git(self) -> Any:
         def blob(r: str, p: str) -> bytes:
             return self.blobs[(r, p)]
 
+        def touching(r: str, specs: list[str]) -> list[str]:
+            return [HEX["R"]] if specs == [REC.PLAN_REL] else []
+
         return REC.Git(blob, lambda r, p: "x", lambda r: r, lambda a, b: True, lambda r: self.parents[r],
-                       lambda r, p: self.adders[p], lambda r, s: [])  # fmt: skip
+                       lambda r, p: self.adders[p], touching, lambda r: self.touched.get(r, []))  # fmt: skip
 
     def resync(self) -> None:
         """Rewrite seal-outcome.json with the outputs_sha256 map of the current topas-c3 files."""
@@ -801,6 +820,13 @@ def _drop_run(d: dict[str, Any]) -> None:
         "missing_run_file",
         "bad_head",
         "not_bound",
+        "run_head",
+        "designated",
+        "note_commit",
+        "swap_cases",
+        "swap_parts",
+        "order_stale",
+        "retry_apart",
         "topo_u",
         "case_digest",
     ],
@@ -865,6 +891,38 @@ def test_topas_c3_authentication_refusals(tmp_path: Path, what: str, capsys: Any
         (top / "runs" / "RUN-22-0.json").unlink()
     elif what == "bad_head":
         fx.rewrite("topas-c3/index.json", lambda d: d.pop("run_head"))
+    elif what == "run_head":
+        fx.rewrite("topas-c3/index.json", lambda d: d.update(run_head=HEX["T"]))
+    elif what == "designated":
+        fx.rewrite("topas-c3/index.json", lambda d: d.update(designated_run_head=HEX["T"]))
+    elif what == "note_commit":
+        fx.rewrite("topas-c3/index.json", lambda d: d.update(run_head_note_commit=HEX["T"]))
+    elif what == "swap_cases":
+
+        def swap(d: Any) -> None:
+            a = d["attempts"]
+            a[0], a[12] = a[12], a[0]
+            d["run_order"] = [[x["case"], x["part"]] for x in a]
+
+        fx.rewrite("topas-c3/index.json", swap)
+    elif what == "swap_parts":
+
+        def swapp(d: Any) -> None:
+            a = d["attempts"]
+            a[0], a[1] = a[1], a[0]
+            d["run_order"] = [[x["case"], x["part"]] for x in a]
+
+        fx.rewrite("topas-c3/index.json", swapp)
+    elif what == "order_stale":
+        fx.rewrite("topas-c3/index.json", lambda d: d["run_order"].reverse())
+    elif what == "retry_apart":
+
+        def apart(d: Any) -> None:
+            a = d["attempts"]
+            a.insert(3, {**a[0], "run_id": "RUN-failed", "status": "failed-at-runner"})
+            d["run_order"] = [[x["case"], x["part"]] for x in a]
+
+        fx.rewrite("topas-c3/index.json", apart)
     elif what == "not_bound":
         fx.rewrite("topas-c3/index.json", lambda d: d["attempts"][0].update(status="accepted"))
     elif what == "topo_u":
@@ -992,3 +1050,35 @@ def test_plan_path_must_equal_head_blob_and_sentences_come_from_blob(tmp_path: P
     res = G.run_c3(fx.res, plan=None, git=fx.git())  # no --plan: the HEAD blob alone
     assert res["main"]["plan_sentences"] == G.c3_plan_sentences(REAL_PLAN)
     G.run_c3(fx.res, plan=fx.plan, git=fx.git())  # an identical file is accepted
+
+
+@pytest.mark.parametrize(
+    "how", ["two_active", "wrong_order", "other_parent", "other_file", "no_note"]
+)
+def test_run_head_note_refusals(tmp_path: Path, how: str) -> None:
+    fx = Fx(tmp_path, good=ALL_GOOD)
+    text = fx.plan.read_text()
+    note = json.loads(text.split("```json\n")[2].split("```", 1)[0])
+    block = "```json\n" + json.dumps(note, sort_keys=True) + "\n```\n"
+    assert block in text
+    if how == "two_active":
+        text += (
+            "```json\n" + json.dumps(note | {"parent_sha": HEX["T"]}, sort_keys=True) + "\n```\n"
+        )
+        fx.blobs[(HEX["R"], REC.PLAN_REL)] = text.encode()  # both added by the same commit
+    elif how == "wrong_order":
+        bad = note | {"order": note["order"][::-1]}
+        text = text.replace(block, "```json\n" + json.dumps(bad, sort_keys=True) + "\n```\n")
+    elif how == "other_parent":
+        fx.parents[HEX["R"]] = [HEX["H"]]  # not the note's parent_sha
+        fx.parents[HEX["H"]] = []
+        fx.blobs[(HEX["H"], REC.PLAN_REL)] = REAL_PLAN.encode()
+    elif how == "other_file":
+        fx.touched[HEX["R"]] = [REC.PLAN_REL, "src/ionmc/x.py"]
+    else:
+        text = text.replace(block, "")
+    fx.plan.write_text(text)
+    fx.blobs[("HEAD", REC.PLAN_REL)] = text.encode()
+    with pytest.raises(G.GradeError):
+        fx.run()
+    assert not (fx.res / "c3/main-c3.json").exists()

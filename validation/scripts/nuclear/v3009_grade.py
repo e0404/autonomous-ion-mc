@@ -1540,7 +1540,8 @@ C3_PARTS = (0, 1, 2, 3)
 C3_SEED_BASE = 20907000  # seed = 20907000 + 100 part + case (clarification 12 (f))
 
 
-def verify_topas_c3_outputs(top: Path, index: dict[str, Any], u: str, rec: Any) -> dict[str, bytes]:
+def verify_topas_c3_outputs(top: Path, index: dict[str, Any], u: str, rec: Any, *, git: Any = None,
+                            seal_review_head: str = "") -> dict[str, bytes]:  # fmt: skip
     """F1: ``topas-c3/`` is exactly the records builder's output for the 24 bound runs.  Returns the
     bytes of every output file except ``seal-outcome.json`` (keyed by path relative to ``topas-c3``)."""
     cases = (*C3_DEPTH_CASES, *C3_THIN_CASES)
@@ -1561,6 +1562,25 @@ def verify_topas_c3_outputs(top: Path, index: dict[str, Any], u: str, rec: Any) 
     bound = [a.get("run_id") for a in index.get("attempts") or [] if a.get("status") == "bound"]
     if sorted(bound) != sorted(ids):
         raise GradeError("topas-c3/index.json bound attempts are not exactly the 24 listed runs")
+    # the designated run HEAD and the frozen chronological order (run-head note, RUN_ORDER_C3)
+    try:
+        designated = rec.designated_run_head(git, seal_review_head, "HEAD")
+    except rec.RecordsError as exc:
+        raise GradeError(f"run-head note: {exc}") from exc
+    if not (head == index.get("designated_run_head") == index.get("run_head_note_commit") == designated):
+        raise GradeError("topas-c3/index.json run_head / designated_run_head differ from the designated run HEAD")
+    att = index.get("attempts")
+    seq = [(a.get("case"), a.get("part"), a.get("status"), a.get("run_id")) for a in att or []]
+    if index.get("run_order") != [[c, p] for c, p, _s, _r in seq]:
+        raise GradeError("topas-c3/index.json run_order differs from its attempts")
+    for i, (c, p, st, r) in enumerate(seq):
+        if st == "failed-at-runner":
+            if not (i + 1 < len(seq) and seq[i + 1][:3] == (c, p, "bound")):
+                raise GradeError("topas-c3/index.json: a failed attempt is not immediately followed by its retry")
+        elif st != "bound" or rid.get((c, p)) != r:
+            raise GradeError("topas-c3/index.json attempts hold an unexpected status or run id")
+    if [(c, p) for c, p, st, _r in seq if st == "bound"] != list(rec.RUN_ORDER_C3):
+        raise GradeError("topas-c3/index.json bound runs are not in the frozen run order RUN_ORDER_C3")
     if (index.get("seal_topology") or {}).get("U") != u:
         raise GradeError("topas-c3/index.json seal_topology.U differs from the manifest's U")
     want = {f"case-{c}.json" for c in cases} | {"summary.json", "index.json",
@@ -1662,7 +1682,8 @@ def verify_seal_c3_light(results: Path, *, plan: Path | None = None, git: Any = 
         raise GradeError("topas-c3/seal-outcome.json is not an OK outcome at U for this manifest")
     if out.get("h1_caveat") != _c3().H1_CAVEAT:
         raise GradeError("seal-outcome.json h1_caveat differs from the frozen H1_CAVEAT")
-    files = verify_topas_c3_outputs(top, index, u, rec)  # F1: 24 bound runs, bytes bound
+    files = verify_topas_c3_outputs(top, index, u, rec, git=g,
+                                    seal_review_head=note["seal_review_head"])  # F1: 24 bound runs, bytes bound
     texts = {k: v.decode() for k, v in files.items()}
     problems = rec.check_seal_outcome_c3(f.read_text(), texts, root=ROOT, log_root=log_root,
                                          wt_root=wt_root or ROOT)  # fmt: skip

@@ -34,9 +34,10 @@ def sha(name: str) -> str:
     return hashlib.sha1(name.encode()).hexdigest()
 
 
-OLD, T, P3, U, R, N, B, CODE, HEAD = (
-    sha(n) for n in ("old", "T", "P3", "U", "review-head", "note", "bundles", "code", "head")
-)
+OLD, T, P3, U, R, N, B, PRE, CODE, HEAD = (
+    sha(n)
+    for n in ("old", "T", "P3", "U", "review-head", "note", "bundles", "pre-run", "code", "head")
+)  # CODE is the designated run HEAD: the plan-only commit (parent PRE) that adds the run-head note
 EVID = sha("S")
 REVIEW_ID = "REVIEW-" + "ab12" * 8
 VAL_ID = "VAL-20261225-053651-77A645"
@@ -49,6 +50,21 @@ SEAL_MANIFEST3 = json.dumps(
 ).encode()
 PLAN_OLD = S.PLAN2
 PLAN3 = PLAN_OLD + "campaign 3\n```json\n" + json.dumps(NOTE3) + "\n```\n"
+RUN_ORDER = [list(x) for x in REC.RUN_ORDER_C3]
+
+
+def run_head_note(**kw: Any) -> dict[str, Any]:
+    return {"campaign": 3, "kind": "run-head-note", "order": RUN_ORDER, "parent_sha": PRE,
+            "supersedes": []} | kw  # fmt: skip
+
+
+def with_note(plan: str, *notes: dict[str, Any]) -> str:
+    return plan + "".join(
+        "run head\n```json\n" + json.dumps(n, sort_keys=True) + "\n```\n" for n in notes
+    )
+
+
+PLAN3R = with_note(PLAN3, run_head_note())
 
 
 def bundle_paths() -> list[str]:
@@ -66,7 +82,7 @@ class FakeGit3:
     frozen manifest) -> CODE -> HEAD. ``parent_of``, ``adds`` and ``touches`` are editable."""
 
     def __init__(self) -> None:
-        chain = [OLD, T, P3, U, R, N, B, CODE, HEAD]
+        chain = [OLD, T, P3, U, R, N, B, PRE, CODE, HEAD]
         self.parent_of: dict[str, list[str]] = {
             c: [p] for p, c in zip(chain, chain[1:], strict=False)
         }
@@ -74,16 +90,23 @@ class FakeGit3:
         self.adds: dict[str, list[str]] = {REC.C3_SEAL_MANIFEST_REL: [U]}
         for path in [REC.FROZEN_C3_REL, *bundle_paths()]:
             self.adds[path] = [B]
-        self.touches: dict[str, set[str]] = {OLD: {REC.PLAN_REL}, N: {REC.PLAN_REL}}
+        self.touches: dict[str, set[str]] = {
+            OLD: {REC.PLAN_REL},
+            N: {REC.PLAN_REL},
+            CODE: {REC.PLAN_REL},
+        }
         self.over: dict[tuple[str, str], bytes] = {}
         self.plan_at: dict[str, bytes] = {c: PLAN_OLD.encode() for c in (OLD, T, P3, U, R)}
+        self.plan_at |= {
+            c: PLAN3.encode() for c in (N, B, PRE)
+        }  # CODE and HEAD: PLAN3R (the default)
         self.seal_manifest = SEAL_MANIFEST3
 
     def blob(self, rev: str, path: str) -> bytes:
         if (rev, path) in self.over:
             return self.over[(rev, path)]
         if path == REC.PLAN_REL:
-            return self.plan_at.get(rev, PLAN3.encode())
+            return self.plan_at.get(self.rev_parse(rev), PLAN3R.encode())
         fixed = {
             REC.C3_SEAL_MANIFEST_REL: self.seal_manifest,
             REC.FROZEN_C3_REL: FROZEN_C3,
@@ -122,8 +145,15 @@ class FakeGit3:
             if self.is_ancestor(c, rev) and any(fnmatch.fnmatch(p, s) for p in paths for s in specs)
         ]
 
+    def set_plan(self, text: str) -> None:
+        """The plan at the run head and at HEAD."""
+        self.plan_at[CODE] = self.plan_at[HEAD] = text.encode()
+
+    def changed(self, rev: str) -> list[str]:
+        return sorted(self.touches.get(self.rev_parse(rev), set()))
+
     def git(self) -> Any:
         return REC.Git(
             self.blob, self.blob_id, self.rev_parse, self.is_ancestor,
-            self.parents, self.adders, self.touching,
+            self.parents, self.adders, self.touching, self.changed,
         )  # fmt: skip
