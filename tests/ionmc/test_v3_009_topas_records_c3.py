@@ -24,6 +24,7 @@ sys.modules["_v3009_synth_c3_t"] = W
 spec.loader.exec_module(W)
 REC, ROOT, TRUST = W.REC, W.ROOT, W.TRUST
 LABEL = "TOPAS bundle or run before the seal"
+REF = "REF infrastructure failure"
 SEAL = REC.parse_seal_note(W.PLAN3, 3)
 
 
@@ -194,10 +195,13 @@ def bind(
     )  # fmt: skip
 
 
-def refused(tmp_path: Path, match: str, **kw: Any) -> None:
+def refused(tmp_path: Path, match: str, label: str = LABEL, **kw: Any) -> None:
+    """The refusal carries ``label`` (STOP_C3 for a clarification 6 (b) check, else STOP_REF) and
+    not the other one (clarification 12 (d))."""
     with pytest.raises(REC.RecordsError, match=match) as ei:
         bind(tmp_path, **kw)
-    assert LABEL in str(ei.value)
+    other = REF if label == LABEL else LABEL
+    assert str(ei.value).startswith(label) and other not in str(ei.value)
 
 
 def test_accepted_single_run(tmp_path: Path) -> None:
@@ -243,10 +247,11 @@ def test_c7_binding_failures(tmp_path: Path) -> None:
     def setk(k: str, v: Any) -> Callable[[dict[str, Any]], None]:
         return lambda req: req.__setitem__(k, v)
 
-    refused(tmp_path / "dirty", "request code_sha/dirty", req_edit=setk("dirty", True))
+    refused(tmp_path / "dirty", "request code_sha/dirty", REF, req_edit=setk("dirty", True))
     refused(
-        tmp_path / "case", "request case != case.json", req_edit=lambda r: r["case"].update(x=1)
-    )
+        tmp_path / "case", "request case != case.json", REF,
+        req_edit=lambda r: r["case"].update(x=1),
+    )  # fmt: skip
     # the seed binding: the bundle of part 1 carries the part-1 seed; asking for part 2 differs
     rid = W.S.make_run(tmp_path / "seed", 22, 1, code=W.CODE, prefix="v3009c3")
     with pytest.raises(REC.RecordsError, match="bundle seed|work/") as ei:
@@ -254,9 +259,9 @@ def test_c7_binding_failures(tmp_path: Path) -> None:
             tmp_path / "seed" / rid, rid, 22, 2, manifest=json.loads(W.FROZEN_C3), seal=SEAL,
             git=W.FakeGit3().git(), trust=TRUST, root=ROOT, campaign=3,
         )  # fmt: skip
-    assert LABEL in str(ei.value)
+    assert str(ei.value).startswith(REF)
     # histories: the log must report the bundle's histories
-    refused(tmp_path / "hist", "histories reported", stdout=W.S.stdout_text(7))
+    refused(tmp_path / "hist", "histories reported", REF, stdout=W.S.stdout_text(7))
 
 
 @pytest.mark.parametrize(
@@ -283,18 +288,18 @@ def test_c7_record_fields(
             d, rid, 22, 0, manifest=json.loads(W.FROZEN_C3), seal=SEAL, git=W.FakeGit3().git(),
             trust=TRUST, root=ROOT, campaign=3,
         )  # fmt: skip
-    assert LABEL in str(ei.value)
+    assert str(ei.value).startswith(REF)
 
 
 def test_c7_unsigned_and_wrong_case_refused(tmp_path: Path) -> None:
-    refused(tmp_path / "u", "not verified", sign=False)
+    refused(tmp_path / "u", "not verified", REF, sign=False)
     rid = W.S.make_run(tmp_path / "c", 22, 0, code=W.CODE, prefix="v3009c3")
     with pytest.raises(REC.RecordsError, match="work/|bundle|case") as ei:
         REC.bind_run(
             tmp_path / "c" / rid, rid, 23, 0, manifest=json.loads(W.FROZEN_C3), seal=SEAL,
             git=W.FakeGit3().git(), trust=TRUST, root=ROOT, campaign=3,
         )  # fmt: skip
-    assert LABEL in str(ei.value)
+    assert str(ei.value).startswith(REF)
 
 
 def test_note_bind_sha_must_match_the_manifest_at_u(tmp_path: Path) -> None:
@@ -305,9 +310,60 @@ def test_note_bind_sha_must_match_the_manifest_at_u(tmp_path: Path) -> None:
     refused(tmp_path, "bind_sha != note", fg=fg)
 
 
-def test_campaign3_builder_not_in_this_unit() -> None:
-    with pytest.raises(REC.RecordsError, match=LABEL):
+def test_build_records_campaign3_goes_through_the_attempts_builder() -> None:
+    with pytest.raises(REC.RecordsError, match="build_records_c3"):
         REC.build_records([], Path("."), campaign=3)
+
+
+# R1: the STOP label is restricted to the clarification 6 (b) checks
+def test_r1_label_classification_of_6b_checks(tmp_path: Path) -> None:
+    refused(tmp_path / "u", "seal commit U itself", code=W.U)
+    refused(
+        tmp_path / "h",
+        "request input input.txt",
+        req_edit=lambda r: r["input_files"]["input.txt"].update(sha256="0" * 64),
+    )
+    fg = W.FakeGit3()
+    fg.over[(W.CODE, REC.C3_SEAL_MANIFEST_REL)] = W.SEAL_MANIFEST3 + b" "
+    refused(tmp_path / "b", "changed between the seal commit", fg=fg)
+
+
+def test_r1_label_classification_of_other_checks(tmp_path: Path) -> None:
+    refused(tmp_path / "s", "not verified", REF, sign=False)
+    refused(tmp_path / "d", "request code_sha/dirty", REF, req_edit=lambda r: r.update(dirty=True))
+    refused(tmp_path / "l", "histories reported", REF, stdout=W.S.stdout_text(7))
+
+
+# R2: the frozen run settings of clarification 12 (d) in the signed request
+@pytest.mark.parametrize(
+    ("edit", "match"),
+    [
+        (lambda r: r.pop("gpu"), "gpu must be present and False"),
+        (lambda r: r.update(gpu=True), "gpu must be present and False"),
+        (lambda r: r.update(gpu=0), "gpu must be present and False"),
+        (lambda r: r.pop("timeout_seconds"), "timeout_seconds must be present and 1800"),
+        (lambda r: r.update(timeout_seconds=900), "timeout_seconds must be present and 1800"),
+        (lambda r: r.update(timeout_seconds=1800.0), "timeout_seconds must be present and 1800"),
+        (lambda r: r.update(engine={"engine": "ionmc"}), "engine is not topas"),
+        (lambda r: r.pop("engine"), "engine is not topas"),
+        (lambda r: r.update(task_id="v3-008"), "task_id is not v3-009"),
+    ],
+)
+def test_r2_frozen_run_settings(
+    tmp_path: Path, edit: Callable[[dict[str, Any]], None], match: str
+) -> None:
+    refused(tmp_path, match, REF, req_edit=edit)
+
+
+def test_r2_accepted_request_carries_the_frozen_settings(tmp_path: Path) -> None:
+    rid = W.S.make_run(tmp_path, 22, 0, code=W.CODE, prefix="v3009c3")
+    req = json.loads((tmp_path / rid / "request.json").read_text())
+    assert (
+        req["gpu"] is False
+        and req["timeout_seconds"] == 1800
+        and req["engine"]["engine"] == "topas"
+    )
+    bind(tmp_path / "ok")
 
 
 def test_real_seal_note_3_parses_and_has_expected_formats() -> None:

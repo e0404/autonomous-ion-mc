@@ -141,6 +141,12 @@ def make_run(
         "code_sha": code,
         "dirty": False,
         "schema_version": 2,
+        # frozen run settings of A-13 clarification 12 (d) (campaign 3 only)
+        **(
+            {"engine": {"engine": "topas"}, "gpu": False, "timeout_seconds": 1800}
+            if prefix == "v3009c3"
+            else {}
+        ),
         "input_files": {
             f: {
                 "sha256": hashlib.sha256((bundle / f).read_bytes()).hexdigest(),
@@ -156,7 +162,7 @@ def make_run(
     d = cache / rid
     work = d / "work"
     TIO._write_part(work, case_json, z_p, thin, 1.0 + 0.01 * part, 5000)
-    if c2 and thin:
+    if (c2 or prefix == "v3009c3") and thin:
         TIO.write_pa_pv(work, z_p, 1.0 + 0.01 * part, pa=pa, pv=pv)
     for f in ("case.json", "input.txt"):
         (work / f).write_bytes((bundle / f).read_bytes())

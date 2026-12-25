@@ -1,0 +1,423 @@
+"""V3-009 campaign 3: the records builder `build_records_c3` (attempts and the retry policy, the
+single full-mode seal call with U, the seed binding, the output set; A-13 clarification 12
+(a)(d)(e)(f), decisions D-6 to D-11) on a synthetic world of 24 signed runs. The real
+`seal_problem` is a heavy job (about 17 GiB, 20 min) and is NOT run here: T-a7 uses a stub that
+mirrors the head-argument contract. T-e1 (deletion of materialised outputs) is manual (D-10).
+Not a clinical claim."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import shutil
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+HERE = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location("_v3009_synth_c3_b", HERE / "_v3_009_synth_c3.py")
+assert spec is not None and spec.loader is not None
+W = importlib.util.module_from_spec(spec)
+sys.modules["_v3009_synth_c3_b"] = W
+spec.loader.exec_module(W)
+REC, ROOT, TRUST = W.REC, W.ROOT, W.TRUST
+LABEL = "TOPAS bundle or run before the seal"
+REF = "REF infrastructure failure"
+LOG_NAME = "20261225T010000Z-c3-records"
+ALL = [(c, p) for c in REC.C3_CASES for p in REC.C3_PARTS]
+
+
+class Spy:
+    def __init__(self, result: str | None = None) -> None:
+        self.calls: list[tuple[str, bool]] = []
+        self.result = result
+
+    def __call__(self, manifest: dict[str, Any], head: str, *, verify_runs: bool) -> str | None:
+        self.calls.append((head, verify_runs))
+        return self.result
+
+
+class World:
+    def __init__(self, cache: Path, attempts: list[tuple[int, int, list[str]]]) -> None:
+        self.cache, self.attempts = cache, attempts
+
+    def copy(self, to: Path) -> World:
+        shutil.copytree(self.cache, to)
+        return World(to, [(c, p, list(r)) for c, p, r in self.attempts])
+
+    def set(self, c: int, p: int, ids: list[str]) -> None:
+        old = next(r for a, b, r in self.attempts if (a, b) == (c, p))
+        for rid in old:  # a replaced attempt is no longer materialised (the D-7 scan would flag it)
+            if rid not in ids:
+                shutil.rmtree(self.cache / rid, ignore_errors=True)
+        self.attempts = [(a, b, ids if (a, b) == (c, p) else r) for a, b, r in self.attempts]
+
+
+def good(cache: Path, c: int, p: int, *, attempt: int = 0, code: str = W.CODE, **kw: Any) -> str:
+    gen = REC._modules(ROOT)[3]
+    z_p = gen.registry(gen.case_ion(c)[0])[0]
+    return W.S.make_run(
+        cache, c, p, code=code, prefix="v3009c3", thin=c in REC.C3_THIN, z_p=z_p,
+        req_edit=lambda r: r.update(attempt=attempt) if attempt else None, **kw,
+    )  # fmt: skip
+
+
+def failed(cache: Path, c: int, p: int, *, attempt: int = 1, edit: Any = None) -> str:
+    """A signed record that failed at the runner (exit 1, or a timeout)."""
+    rid = good(cache, c, p, attempt=attempt, sign=False)
+    d = cache / rid
+    rec = json.loads((d / "record.json").read_text())
+    rec.update(succeeded=False, exit_code=1)
+    if edit:
+        edit(rec)
+    (d / "record.json").write_text(
+        json.dumps(W.S.attest.sign_record(rec, W.S.KEY, "reference-runner"))
+    )
+    return rid
+
+
+@pytest.fixture(scope="module")
+def base(tmp_path_factory: pytest.TempPathFactory) -> World:
+    cache = tmp_path_factory.mktemp("world") / "cache"
+    cache.mkdir()
+    return World(cache, [(c, p, [good(cache, c, p)]) for c, p in ALL])
+
+
+def build(w: World, tmp: Path, *, fg: Any = None, spy: Any = None, **kw: Any) -> dict[str, str]:
+    logs = tmp / "logs"
+    (logs / LOG_NAME).mkdir(parents=True, exist_ok=True)
+    kw.setdefault("log_dir_name", LOG_NAME)
+    return REC.build_records_c3(
+        w.attempts, w.cache, root=ROOT, git=(fg or W.FakeGit3()).git(), trust=TRUST,
+        seal_runner=spy or Spy(), log_root=logs, **kw,
+    )  # fmt: skip
+
+
+def refused(w: World, tmp: Path, match: str, stop: str = REF, **kw: Any) -> Any:
+    with pytest.raises(REC.C3Refusal, match=match) as ei:
+        build(w, tmp, **kw)
+    assert ei.value.stop == stop and str(ei.value).startswith(stop)
+    return ei.value
+
+
+# ---------------------------------------------------------------------------------- acceptance
+def test_acc1_builds_the_output_set_deterministically(base: World, tmp_path: Path) -> None:
+    spy = Spy()
+    a = build(base, tmp_path / "a", spy=spy)
+    assert spy.calls == [(W.U, True)]  # T-a5: once, with U (not HEAD), verify_runs=True
+    runs = [k for k in a if k.startswith("runs/")]
+    assert len(runs) == 24 and len(a) == 24 + 6 + 4
+    assert {f"case-{c}.json" for c in REC.C3_CASES} | {
+        "summary.json", "index.json", "seal-outcome.json", "seed-binding-topas-c3.json",
+    } == set(a) - set(runs)  # fmt: skip
+    out = json.loads(a["seal-outcome.json"])
+    assert out["result"] == "OK" and out["log_dir"] == LOG_NAME and out["head_arg"] == W.U
+    assert out["verify_runs"] is True and out["h1_caveat"] == "synthetic"
+    assert out["schema"] == "ionmc-v3009-topas-c3-seal-outcome-1"
+    case = json.loads(a["case-25.json"])
+    assert case["campaign"] == 3 and case["thin"] is True and case["n_total"] == 20000
+    assert case["histories_per_part"] == 5000 and "point" in case and len(case["run_ids"]) == 4
+    summ = json.loads(a["summary.json"])
+    assert summ["schema"] == "ionmc-v3009-topas-summary-c3-1" and set(summ["cases"]) == {
+        str(c) for c in REC.C3_CASES
+    }
+    idx = json.loads(a["index.json"])
+    assert idx["schema"] == "ionmc-v3009-topas-records-index-c3-1" and idx["campaign"] == 3
+    assert idx["run_head"] == W.CODE and len(idx["runs"]) == 24 and len(idx["attempts"]) == 24
+    assert idx["seal_topology"]["U"] == W.U and all(r["attempts"] for r in idx["runs"])
+    b = build(base, tmp_path / "b")
+    assert a == b  # a second build is byte-identical
+    # write, then check: the checker does not call the seal runner (D-11)
+    REC.write_records(a, tmp_path / "out")
+    spy2 = Spy()
+    chk = build(base, tmp_path / "c", spy=spy2, verify_seal=False)
+    assert spy2.calls == [] and "seal-outcome.json" not in chk
+    text = (tmp_path / "out/seal-outcome.json").read_text()
+    assert REC.check_seal_outcome_c3(text, chk) == []
+    chk["seal-outcome.json"] = text
+    assert REC.check_records(chk, tmp_path / "out") == []
+    for edit in (
+        lambda o: o.update(result="refused"),
+        lambda o: o.update(head_arg=W.HEAD),
+        lambda o: o.update(manifest_sha256="0" * 64),
+        lambda o: o.update(verify_runs=False),
+    ):
+        o = json.loads(text)
+        edit(o)
+        assert REC.check_seal_outcome_c3(json.dumps(o), chk) != []
+    assert REC.check_seal_outcome_c3("{", chk) == ["seal-outcome.json unreadable"]
+
+
+def test_f2_seed_binding_lists_the_24_seeds(base: World, tmp_path: Path) -> None:
+    a = build(base, tmp_path)
+    sb = json.loads(a["seed-binding-topas-c3.json"])
+    assert sb["ledger_sha256"] == REC._c3_module().C3_LEDGER_SHA256
+    assert sb["rule"] == "seed = 20907000 + 100 part + case" and len(sb["entries"]) == 24
+    rid_of = {(c, p): r[0] for c, p, r in base.attempts}
+    for e in sb["entries"]:
+        assert e["seed"] == 20907000 + 100 * e["part"] + e["case"]
+        assert e["run_id"] == rid_of[(e["case"], e["part"])] and e["bundle"].startswith("v3009c3-")
+        raw = (base.cache / e["run_id"] / "record.json").read_bytes()
+        import hashlib
+
+        assert e["record_sha256"] == hashlib.sha256(raw).hexdigest()
+
+
+@pytest.mark.parametrize("kind", ["missing", "extra", "mismatch"])
+def test_f2_ledger_crosscheck(base: World, tmp_path: Path, monkeypatch: Any, kind: str) -> None:
+    sha, ents = REC._read_ledger(ROOT)
+    ents = [dict(e) for e in ents]
+    if kind == "missing":
+        ents.pop()
+    elif kind == "extra":
+        ents.append({"case": 22, "part": 4, "seed": 20907422, "bundle": "v3009c3-22-p4"})
+    else:
+        ents[0]["seed"] += 1
+    monkeypatch.setattr(REC, "_read_ledger", lambda root: (sha, ents))
+    refused(base, tmp_path, "seed ledger")
+
+
+def test_f1_ledger_unchanged_and_never_written(
+    base: World, tmp_path: Path, monkeypatch: Any
+) -> None:
+    before = REC._read_ledger(ROOT)[0]
+    build(base, tmp_path / "a")
+    assert REC._read_ledger(ROOT)[0] == before == REC._c3_module().C3_LEDGER_SHA256
+    real = REC._read_ledger
+    calls: list[int] = []
+
+    def flaky(root: Path) -> tuple[str, list[dict[str, Any]]]:
+        calls.append(1)
+        sha, ents = real(root)
+        return ("0" * 64 if len(calls) > 1 else sha), ents  # the ledger changes during the build
+
+    monkeypatch.setattr(REC, "_read_ledger", flaky)
+    refused(base, tmp_path / "b", "changed during the build")
+    monkeypatch.setattr(REC, "_read_ledger", lambda root: ("1" * 64, real(root)[1]))
+    refused(base, tmp_path / "c", "frozen C3_LEDGER_SHA256")
+
+
+# ---------------------------------------------------------------------------------- seal call
+def test_a5_seal_runner_refusals(base: World, tmp_path: Path) -> None:
+    spy = Spy("the c3 summary differs")
+    refused(base, tmp_path / "a", "seal_problem refused at U: the c3 summary differs", spy=spy)
+    assert spy.calls == [(W.U, True)]
+    spy = Spy("plan differs [digest-only, not rebuilt]")
+    e = refused(base, tmp_path / "b", "digest-only result", spy=spy)
+    assert e.stop == REF and len(spy.calls) == 1
+
+
+def test_a7_head_argument_contract(base: World, tmp_path: Path) -> None:
+    """A world whose plan at HEAD differs from the plan at P2 (the note-3 commit changed it): a stub
+    that mirrors seal_problem's head contract passes with U and refuses with HEAD. The real function
+    is a heavy job and is not run in the synthetic suite."""
+    fg = W.FakeGit3()
+    assert fg.blob(W.P3, REC.PLAN_REL) != fg.blob("HEAD", REC.PLAN_REL)
+
+    def stub(manifest: dict[str, Any], head: str, *, verify_runs: bool) -> str | None:
+        return None if (head == W.U and verify_runs) else "plan differs at HEAD"
+
+    assert "seal-outcome.json" in build(base, tmp_path, fg=fg, spy=stub)
+    assert stub({}, "HEAD", verify_runs=True) is not None
+
+
+@pytest.mark.parametrize("name", [None, "", "c3-records", "2026-12-25-x", "20261225T010000Z-"])
+def test_log_dir_name_pattern(base: World, tmp_path: Path, name: str | None) -> None:
+    refused(base, tmp_path, "log-dir-name", log_dir_name=name)
+
+
+def test_log_dir_must_exist(base: World, tmp_path: Path) -> None:
+    refused(base, tmp_path, "does not exist", log_dir_name="20261225T010000Z-nothing")
+
+
+# ---------------------------------------------------------------------------------- run sets
+def test_c8_runs_file_parsing(base: World) -> None:
+    lines = [f"{c} {p} {r[0]}" for c, p, r in base.attempts]
+    assert len(REC.parse_runs_c3("\n".join(lines))) == 24
+    assert REC.parse_runs_c3("\n".join(lines) + "\n# c\n")[0] == (22, 0, [base.attempts[0][2][0]])
+    for bad in (
+        lines[:23],
+        lines + ["22 0 REF-x"],
+        [lines[0]] + lines[:-1],
+        lines[:23] + ["28 0 REF-z"],
+    ):
+        with pytest.raises(REC.RecordsError, match=REF):
+            REC.parse_runs_c3("\n".join(bad))
+    with pytest.raises(REC.RecordsError, match=REF):  # three ids for one part
+        REC.parse_runs_c3("\n".join([lines[0] + " REF-a REF-b", *lines[1:]]))
+    with pytest.raises(REC.RecordsError, match=REF):
+        REC.parse_runs_c3("\n".join(["x y z", *lines[1:]]))
+
+
+def test_c8_builder_refuses_other_run_sets(base: World, tmp_path: Path) -> None:
+    w = base.copy(tmp_path / "w")
+    w.attempts = w.attempts[:23]
+    refused(w, tmp_path / "a", "missing")
+    w = base.copy(tmp_path / "w2")
+    w.attempts.append((22, 4, [good(w.cache, 22, 0, attempt=7)]))
+    refused(w, tmp_path / "b", "extra")
+    w = base.copy(tmp_path / "w3")
+    w.attempts[-1] = w.attempts[0]
+    refused(w, tmp_path / "c", "duplicate")
+
+
+# ---------------------------------------------------------------------------------- attempts
+@pytest.mark.parametrize("how", ["exit", "timeout"])
+def test_d1_failed_then_succeeded(base: World, tmp_path: Path, how: str) -> None:
+    w = base.copy(tmp_path / "w")
+    edit = (lambda r: r.update(exit_code=0, timed_out=True)) if how == "timeout" else None
+    f = failed(w.cache, 22, 0, edit=edit)
+    s = good(w.cache, 22, 0, attempt=2)
+    w.set(22, 0, [f, s])
+    out = build(w, tmp_path / "o")
+    assert f"runs/{s}.json" in out and f"runs/{f}.json" not in out
+    idx = json.loads(out["index.json"])
+    row = next(r for r in idx["runs"] if (r["case"], r["part"]) == (22, 0))
+    assert row["run_id"] == s and row["attempts"] == [f, s]
+    st = {a["run_id"]: a["status"] for a in idx["attempts"]}
+    assert st[f] == "failed-at-runner" and st[s] == "bound"
+    assert next(a for a in idx["attempts"] if a["run_id"] == f)["reason"].startswith("exit_code")
+    sb = json.loads(out["seed-binding-topas-c3.json"])
+    assert next(e for e in sb["entries"] if (e["case"], e["part"]) == (22, 0))["run_id"] == s
+    assert len(sb["entries"]) == 24 and len(idx["runs"]) == 24
+
+
+def test_d2_two_failures_or_a_third_id(base: World, tmp_path: Path) -> None:
+    w = base.copy(tmp_path / "w")
+    f1, f2 = failed(w.cache, 22, 0, attempt=1), failed(w.cache, 22, 0, attempt=2)
+    w.set(22, 0, [f1, f2])
+    e = refused(w, tmp_path / "a", "no succeeded attempt")
+    assert [a["status"] for a in e.attempts] == ["failed-at-runner"] * 2
+    s = good(w.cache, 22, 0, attempt=3)
+    w.set(22, 0, [f1, f2, s])
+    refused(w, tmp_path / "b", "attempts listed")
+    with pytest.raises(REC.RecordsError, match=REF):
+        REC.parse_runs_c3(
+            "\n".join(f"{c} {p} {r[0]}" for c, p, r in base.attempts[1:]) + f"\n22 0 {f1} {f2} {s}"
+        )
+    # a single failed attempt is no success either
+    w.set(22, 0, [f1])
+    refused(w, tmp_path / "c", "no succeeded attempt")
+
+
+def test_d3_retry_with_another_bundle_or_seed(base: World, tmp_path: Path) -> None:
+    w = base.copy(tmp_path / "w")
+    f = failed(w.cache, 22, 0)
+    other = good(
+        w.cache, 22, 1, attempt=11
+    )  # the part-1 bundle (and seed) offered as the retry of part 0
+    w.set(22, 0, [f, other])
+    refused(w, tmp_path / "a", "retry differs")
+
+
+def test_d4_two_code_shas(base: World, tmp_path: Path) -> None:
+    w = base.copy(tmp_path / "w")
+    w.set(22, 0, [good(w.cache, 22, 0, attempt=5, code=W.B)])  # descends from R, ancestor of HEAD
+    refused(w, tmp_path / "a", "share one code_sha")
+
+
+def test_d5_accepted_by_the_runner_then_refused_by_the_builder(base: World, tmp_path: Path) -> None:
+    w = base.copy(tmp_path / "w")
+    bad = good(w.cache, 22, 0, attempt=6, code=W.U)  # 6 (b): code_sha is U
+    s = good(w.cache, 22, 0, attempt=7)
+    w.set(22, 0, [bad, s])
+    e = refused(
+        w, tmp_path / "a", "no retry is allowed", REF
+    )  # an accepted first attempt: no retry
+    assert "accepted by the runner" in e.reason
+    w.set(22, 0, [bad])
+    e = refused(w, tmp_path / "b", "seal commit U itself", LABEL)
+    assert e.stop == LABEL
+    w.set(22, 0, [good(w.cache, 22, 0, attempt=8, stdout=W.S.stdout_text(7))])
+    e = refused(w, tmp_path / "c", "histories reported", REF)
+    text = json.loads(REC.refusal_record_c3(e, W.HEAD))
+    assert text["stop"] == REF and "histories reported" in text["reason"] and text["head"] == W.HEAD
+    assert text["schema"] == "ionmc-v3009-topas-c3-refusal-1" and text["attempts"]
+
+
+def test_d6_unlisted_attempt_in_the_cache(base: World, tmp_path: Path) -> None:
+    w = base.copy(tmp_path / "w")
+    extra = good(w.cache, 22, 0, attempt=9)  # materialised, not listed
+    e = refused(w, tmp_path / "a", f"{extra}: a campaign-3 attempt")
+    assert e.stop == REF
+    shutil.rmtree(w.cache / extra)
+    build(w, tmp_path / "b")
+
+
+def test_unreadable_or_unsigned_attempts_are_refused(base: World, tmp_path: Path) -> None:
+    w = base.copy(tmp_path / "w")
+    shutil.rmtree(w.cache / w.attempts[0][2][0])
+    refused(w, tmp_path / "a", "unreadable")
+    w = base.copy(tmp_path / "w2")
+    w.set(22, 0, [good(w.cache, 22, 0, attempt=3, sign=False)])
+    refused(w, tmp_path / "b", "not verified")
+
+
+def test_6b_topology_refusal_keeps_the_stop_label(base: World, tmp_path: Path) -> None:
+    fg = W.FakeGit3()
+    fg.parent_of[W.U] = [W.T]
+    refused(base, tmp_path, "sole parent", LABEL, fg=fg)
+
+
+# ---------------------------------------------------------------------------------- CLI
+def test_cli_campaign3_refusals_write_only_refusal_json(base: World, tmp_path: Path) -> None:
+    runs = tmp_path / "runs.txt"
+    runs.write_text("\n".join(f"{c} {p} {r[0]}" for c, p, r in base.attempts))
+    out = tmp_path / "out"
+    assert (
+        REC.main(
+            [
+                "build",
+                "--campaign",
+                "3",
+                "--runs",
+                str(runs),
+                "--cache",
+                str(base.cache),
+                "--out",
+                str(out),
+            ]
+        )
+        == 2
+    )
+    assert [p.name for p in out.iterdir()] == ["refusal.json"]
+    rec = json.loads((out / "refusal.json").read_text())
+    assert rec["stop"] == REF and "log-dir-name" in rec["reason"]
+    out2 = tmp_path / "out2"
+    bad = tmp_path / "bad.txt"
+    bad.write_text("22 0 REF-x\n")
+    assert (
+        REC.main(
+            [
+                "check",
+                "--campaign",
+                "3",
+                "--runs",
+                str(bad),
+                "--cache",
+                str(base.cache),
+                "--out",
+                str(out2),
+            ]
+        )
+        == 2
+    )
+    assert not out2.exists()
+
+
+def test_cli_parser_accepts_campaign3(monkeypatch: Any, base: World, tmp_path: Path) -> None:
+    seen: dict[str, Any] = {}
+
+    def fake(attempts: Any, cache: Path, **kw: Any) -> dict[str, str]:
+        seen.update(kw, n=len(attempts))
+        return {"x.json": "{}\n"}
+
+    monkeypatch.setattr(REC, "build_records_c3", fake)
+    runs = tmp_path / "runs.txt"
+    runs.write_text("\n".join(f"{c} {p} {r[0]}" for c, p, r in base.attempts))
+    args = ["--runs", str(runs), "--cache", str(base.cache), "--out", str(tmp_path / "o")]
+    assert REC.main(["build", "--campaign", "3", "--log-dir-name", LOG_NAME, *args]) == 0
+    assert seen["n"] == 24 and seen["verify_seal"] is True and seen["log_dir_name"] == LOG_NAME
+    assert (tmp_path / "o/x.json").read_text() == "{}\n"

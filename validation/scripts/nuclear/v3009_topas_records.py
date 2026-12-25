@@ -22,9 +22,12 @@ the manifest at HEAD on 2026-12-15; campaign-1 runs bind to the sealed blob at t
 from __future__ import annotations
 
 import argparse
+import datetime
 import hashlib
+import importlib
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
@@ -65,8 +68,21 @@ C2_SMOKE_HISTORIES = 1000
 C3_CASES = (22, 23, 24, 25, 26, 27)
 C3_THIN = (25, 26, 27)
 C3_PARTS = (0, 1, 2, 3)
-# the STOP label of A-13 clarification 6 (b); every campaign-3 binding refusal carries it
+# the STOP labels of A-13 clarification 12 (d): a clarification 6 (b) refusal (code_sha ancestry or
+# descent, seal-manifest blob, request input hashes vs the frozen manifest, seal-note topology) is
+# STOP_C3; every other campaign-3 builder refusal is the item (15) STOP, STOP_REF
 STOP_C3 = "TOPAS bundle or run before the seal"
+STOP_REF = "REF infrastructure failure"
+C3_REL = f"{RESULTS_REL}/c3"
+C3_LEDGER_REL = f"{C3_REL}/seed-ledger-c3.json"
+C3_GPU = False  # frozen run settings of clarification 12 (d), enforced in the signed request.json
+C3_TIMEOUT_SECONDS = 1800
+INDEX_SCHEMA_C3 = "ionmc-v3009-topas-records-index-c3-1"
+SUMMARY_SCHEMA_C3 = "ionmc-v3009-topas-summary-c3-1"
+SEAL_OUTCOME_SCHEMA_C3 = "ionmc-v3009-topas-c3-seal-outcome-1"
+SEED_BINDING_SCHEMA_C3 = "ionmc-v3009-topas-c3-seed-binding-1"
+REFUSAL_SCHEMA_C3 = "ionmc-v3009-topas-c3-refusal-1"
+DIGEST_ONLY_MARK = "[digest-only, not rebuilt]"
 EVIDENCE_PARTS = (0, 1, 2, 3)
 EVIDENCE_HISTORIES = 5000
 THIN_CASES = (11, 12, 13)
@@ -315,16 +331,17 @@ def bind_run(
     campaign: int = 1,
 ) -> dict[str, Any]:
     """All bindings of one run (module docstring); returns the verified facts. Campaign 3 binds
-    to the c3 bundles, the c3 frozen and seal manifests (A-13 clarifications 6 (b) and 12) and
-    every refusal carries the STOP label ``STOP_C3``."""
+    to the c3 bundles, the c3 frozen and seal manifests (A-13 clarifications 6 (b) and 12). Only
+    the clarification 6 (b) refusals carry ``STOP_C3``; every other refusal carries ``STOP_REF``
+    (clarification 12 (d))."""
     try:
         return _bind_run(
             run_dir, run_id, case, part, manifest=manifest, seal=seal, git=git, trust=trust,
             root=root, head=head, campaign=campaign,
         )  # fmt: skip
     except RecordsError as exc:
-        if campaign == 3 and STOP_C3 not in str(exc):
-            raise RecordsError(f"{STOP_C3}: {exc}") from exc
+        if campaign == 3 and STOP_C3 not in str(exc) and STOP_REF not in str(exc):
+            raise RecordsError(f"{STOP_REF}: {exc}") from exc
         raise
 
 
@@ -363,6 +380,10 @@ def _bind_run(
         if not cond:
             raise RecordsError(f"{run_id} ({name}): {msg}")
 
+    def need6b(cond: bool, msg: str) -> None:  # a clarification 6 (b) check (campaign 3: STOP_C3)
+        if not cond:
+            raise RecordsError(f"{STOP_C3 + ': ' if campaign == 3 else ''}{run_id} ({name}): {msg}")
+
     need(rec.get("run_id") == run_id and run_dir.name == run_id, "run id differs from the record")
     status, why = rrr.verify_reference_record(
         rec, run_id, str(rec.get("code_sha")), str(rec.get("configuration_id")), trust
@@ -374,6 +395,20 @@ def _bind_run(
     sec = rec.get("seconds")
     need(isinstance(sec, int | float) and 0.0 <= sec < float("inf"), "seconds not finite")
     code_sha = rec["code_sha"]
+    if campaign == 3:  # clarification 12 (d): the frozen run settings, in the signed request
+        eng = req.get("engine")
+        need(
+            eng == "topas" or (isinstance(eng, dict) and eng.get("engine") == "topas"),
+            "request engine is not topas",
+        )
+        need("task_id" not in req or req["task_id"] == "v3-009", "request task_id is not v3-009")
+        need("gpu" in req and req["gpu"] is C3_GPU, "request gpu must be present and False")
+        need(
+            "timeout_seconds" in req
+            and type(req["timeout_seconds"]) is int
+            and req["timeout_seconds"] == C3_TIMEOUT_SECONDS,
+            f"request timeout_seconds must be present and {C3_TIMEOUT_SECONDS}",
+        )
     need(common.digest(req) == rec["configuration_id"], "request.json is not the configuration")
     need(hashlib.sha256(raw_req).hexdigest() == rec.get("request_sha256"), "request_sha256")
     need(req.get("code_sha") == code_sha and req.get("dirty") is False, "request code_sha/dirty")
@@ -401,7 +436,7 @@ def _bind_run(
         need(hashlib.sha256(data).hexdigest() == bundle_files[f], f"work/{f} != frozen manifest")
         need(data == (bdir / f).read_bytes(), f"work/{f} != committed bundle")
         need(data == git.blob(head, f"{BUNDLES_REL}/{name}/{f}"), f"work/{f} != bundle at {head}")
-        need(
+        need6b(
             req.get("input_files", {}).get(f, {}).get("sha256") == bundle_files[f],
             f"request input {f} != frozen manifest",
         )
@@ -412,27 +447,27 @@ def _bind_run(
     # seal
     sc = git.rev_parse(seal["seal_manifest_commit"])
     if campaign == 3:  # A-13 clarification 6 (b): code_sha is the clean worktree HEAD at the request
-        need(git.is_ancestor(code_sha, head), f"code_sha is not an ancestor of {head}")
-        need(code_sha != sc, "code_sha is the seal commit U itself")
-        need(
+        need6b(git.is_ancestor(code_sha, head), f"code_sha is not an ancestor of {head}")
+        need6b(code_sha != sc, "code_sha is the seal commit U itself")
+        need6b(
             git.is_ancestor(seal["seal_review_head"], code_sha),
             "code_sha does not descend from the seal review head",
         )
-    need(git.is_ancestor(sc, code_sha), "code_sha does not descend from the seal commit")
-    need(
+    need6b(git.is_ancestor(sc, code_sha), "code_sha does not descend from the seal commit")
+    need6b(
         git.blob_id(code_sha, seal_rel) == git.blob_id(sc, seal_rel),
         f"{seal_rel} changed between the seal commit and code_sha",
     )
     # the frozen-bundle manifest was first committed after its seal commit (S8a; campaign 2: the
     # c2 manifest after U; campaign 3: after the seal note), so it has no blob there; it stays
     # pinned to HEAD
-    need(
+    need6b(
         git.blob_id(code_sha, frozen_rel) == git.blob_id(head, frozen_rel),
         f"{frozen_rel} changed since code_sha",
     )
     sm = json.loads(git.blob(sc, seal_rel))
     if campaign == 3:  # clarification 12 (a): the note's sealing_head_sha is the manifest bind_sha T
-        need(sm.get("bind_sha") == seal["sealing_head_sha"], "seal-manifest bind_sha != note")
+        need6b(sm.get("bind_sha") == seal["sealing_head_sha"], "seal-manifest bind_sha != note")
     else:
         need(sm.get("seal_sha") == seal["sealing_head_sha"], "seal-manifest seal_sha != note")
     return {
@@ -546,7 +581,7 @@ def build_records(
     The run set must be EXACTLY the evidence set: cases 1-13 (``gen.CASES``), parts 0-3, 52 unique
     run ids (``cases`` narrows the expected set for synthetic tests only; the CLI never passes it)."""
     if campaign == 3:
-        raise RecordsError(f"{STOP_C3}: the campaign-3 records builder is not implemented here")
+        raise RecordsError(f"{STOP_REF}: campaign 3 is built by build_records_c3 (attempts, not runs)")
     if campaign == 2:
         return build_records_c2(runs, cache, root=root, git=git, trust=trust, cases=cases)
     git, manifest, seal, trust0 = _context(root, git, campaign)
@@ -837,6 +872,368 @@ def build_records_c2(
     return out
 
 
+class C3Refusal(RecordsError):
+    """A refused campaign-3 build: ``stop`` is ``STOP_C3`` or ``STOP_REF`` (clarification 12 (d)),
+    ``attempts`` the attempt log so far (written to ``refusal.json``; nothing else is written)."""
+
+    def __init__(self, stop: str, reason: str, attempts: list[dict[str, Any]]) -> None:
+        super().__init__(f"{stop}: {reason}")
+        self.stop, self.reason, self.attempts = stop, reason, attempts
+
+
+def _ref(reason: str) -> RecordsError:
+    return RecordsError(f"{STOP_REF}: {reason}")
+
+
+def _check_attempts_c3(items: list[tuple[int, int, list[str]]]) -> None:
+    """24 distinct (case, part) = cases 22-27 x parts 0-3, 1 or 2 distinct RUN ids each (D-6)."""
+    pairs = [(c, p) for c, p, _ in items]
+    if len(set(pairs)) != len(pairs):
+        raise _ref(f"duplicate (case, part): {sorted({x for x in pairs if pairs.count(x) > 1})}")
+    expected = {(c, p) for c in C3_CASES for p in C3_PARTS}
+    if set(pairs) != expected:
+        raise _ref(
+            f"the campaign-3 run set must be exactly the {len(expected)} parts of cases "
+            f"{list(C3_CASES)} x parts {list(C3_PARTS)}: missing {sorted(expected - set(pairs))}, "
+            f"extra {sorted(set(pairs) - expected)}"
+        )
+    ids = [r for _c, _p, rs in items for r in rs]
+    if len(set(ids)) != len(ids):
+        raise _ref(f"duplicate run ids: {sorted({r for r in ids if ids.count(r) > 1})}")
+    for c, p, rs in items:
+        if not 1 <= len(rs) <= 2:
+            raise _ref(f"case {c} part {p}: {len(rs)} attempts listed (one run and at most one retry)")
+
+
+def parse_runs_c3(text: str) -> list[tuple[int, int, list[str]]]:
+    """``<case> <part> <REF-id> [<REF-id-retry>]``, one line per part, exactly 24 lines (D-6: only
+    attempts with a RUN id are listed; a runner refusal without a RUN id consumes the retry)."""
+    out: list[tuple[int, int, list[str]]] = []
+    for ln in text.splitlines():
+        t = ln.split("#", 1)[0].split()
+        if not t:
+            continue
+        if len(t) < 3 or not t[0].isdigit() or not t[1].isdigit() or any(not x.startswith("REF-") for x in t[2:]):
+            raise _ref(f"cannot parse runs line {ln!r}")
+        if len(t) > 4:
+            raise _ref(f"more than two attempts listed on {ln!r}")
+        out.append((int(t[0]), int(t[1]), t[2:]))
+    if len(out) != len(C3_CASES) * len(C3_PARTS):
+        raise _ref(f"the runs file must list exactly 24 parts, found {len(out)} lines")
+    _check_attempts_c3(out)
+    return out
+
+
+_c3_cache: list[Any] = []
+
+
+def _c3_module() -> Any:
+    """The frozen campaign-3 module (import only; its definitions are pinned by the seal)."""
+    if not _c3_cache:
+        if str(HERE) not in sys.path:
+            sys.path.insert(0, str(HERE))
+        _c3_cache.append(importlib.import_module("v3009_c3"))
+    return _c3_cache[0]
+
+
+def _read_ledger(root: Path) -> tuple[str, list[dict[str, Any]]]:
+    """(sha256, ``topas.entries``) of ``c3/seed-ledger-c3.json``; opened read-only, never written."""
+    raw = (Path(root) / C3_LEDGER_REL).read_bytes()
+    return hashlib.sha256(raw).hexdigest(), list(json.loads(raw)["topas"]["entries"])
+
+
+def _default_seal_runner(manifest: dict[str, Any], head: str, *, verify_runs: bool) -> str | None:
+    """``seal_problem(manifest, head, verify_runs=True)`` under the clarification 9 memory guard,
+    like ``cmd_seal_verify`` (the only heavy job; run it under the logged runner, D-9)."""
+    c3 = _c3_module()
+    try:
+        c3._mem_preflight()
+        n_items = len(c3.c3_units()) + c3.N_PARHIST
+        with c3.MEM.address_space_limit(c3.SEAL_RLIMIT_AS):
+            return c3.seal_problem(  # type: ignore[no-any-return]
+                manifest, head, verify_runs=verify_runs,
+                monitor=c3.MEM.Monitor("seal-verify", n_items, c3.SEAL_PEAK_BUDGET),
+            )  # fmt: skip
+    except SystemExit as exc:
+        raise _ref(f"memory preflight refused the seal verification ({exc})") from exc
+    except (MemoryError, c3.MEM.BudgetExceeded) as exc:
+        raise _ref(f"seal verification memory refusal: {type(exc).__name__}: {exc}") from exc
+
+
+_LOG_DIR = re.compile(r"\d{8}T\d{6}Z-[a-z0-9][a-z0-9-]*")
+
+
+def _test_logs_root(root: Path) -> Path:
+    common = _modules(root)[0]
+    return Path(os.environ.get("IONMC_V3_EVENT_DIR", str(common.STATE / "telemetry"))) / "test-logs"
+
+
+def _attempt(cache: Path, rid: str, rrr: Any, trust: dict[str, Any]) -> dict[str, Any]:
+    """Load one attempt: verified signed record, request; ``failed`` = failed at the runner."""
+    d = Path(cache) / rid
+    try:
+        rec = json.loads((d / "record.json").read_bytes())
+        req = json.loads((d / "request.json").read_bytes())
+    except (OSError, ValueError) as exc:
+        raise _ref(f"{rid}: attempt unreadable ({exc})") from exc
+    status, why = rrr.verify_reference_record(
+        rec, rid, str(rec.get("code_sha")), str(rec.get("configuration_id")), trust
+    )
+    if status != "verified" or rec.get("run_id") != rid:
+        raise _ref(f"{rid}: record not verified: {status}: {why}")
+    failed = rec.get("succeeded") is False and (rec.get("exit_code") != 0 or rec.get("timed_out") is True)
+    reason = f"exit_code {rec.get('exit_code')}, timed_out {rec.get('timed_out')}" if failed else ""
+    return {"rec": rec, "req": req, "failed": failed, "reason": reason}
+
+
+def _scan_cache_c3(cache: Path, listed: set[str], frozen: dict[str, Any]) -> None:
+    """D-7: refuse a materialised run whose request names a campaign-3 bundle (input digests of the
+    frozen manifest, or a ``v3009c3-`` case path) that is not listed. Covers only what is
+    materialised under ``--cache`` (clarification 6 (c): no signed archive inventory)."""
+    hashes = {f: {b[f] for b in frozen["bundles"].values()} for f in ("case.json", "input.txt")}
+    for d in sorted(Path(cache).iterdir()) if Path(cache).is_dir() else []:
+        try:
+            req = json.loads((d / "request.json").read_bytes())
+        except (OSError, ValueError):
+            continue
+        files = req.get("input_files", {}) if isinstance(req, dict) else {}
+        is_c3 = "v3009c3-" in str(req.get("case_path", "")) or any(
+            isinstance(files.get(f), dict) and files[f].get("sha256") in hashes[f] for f in hashes
+        )
+        if is_c3 and d.name not in listed:
+            raise _ref(f"{d.name}: a campaign-3 attempt in the cache is not listed in the runs file")
+
+
+def build_records_c3(
+    attempts: list[tuple[int, int, list[str]]],
+    cache: Path,
+    *,
+    root: Path = ROOT,
+    git: Git | None = None,
+    trust: dict[str, Any] | None = None,
+    seal_runner: Callable[..., str | None] | None = None,
+    log_dir_name: str | None = None,
+    log_root: Path | None = None,
+    verify_seal: bool = True,
+) -> dict[str, str]:
+    """Campaign-3 records ``{relative path under topas-c3/: text}`` (A-13 clarification 12 (a)(d)(e)(f)).
+
+    Binds the one succeeded attempt of each of the 24 parts, runs ``seal_runner(manifest, U,
+    verify_runs=True)`` exactly once (``verify_seal=False``: ``check`` mode, no seal outcome in the
+    result) and returns every record including the seed binding. Any refusal raises ``C3Refusal``
+    (STOP label, reason, attempt log); nothing is written here."""
+    log: list[dict[str, Any]] = []
+    try:
+        return _build_records_c3(
+            attempts, cache, log, root=root, git=git, trust=trust, seal_runner=seal_runner,
+            log_dir_name=log_dir_name, log_root=log_root, verify_seal=verify_seal,
+        )  # fmt: skip
+    except C3Refusal:
+        raise
+    except ValueError as exc:  # RecordsError and the TOPAS reader's TopasIoError
+        msg = str(exc)
+        stop = STOP_C3 if STOP_C3 in msg else STOP_REF
+        reason = msg.split(f"{stop}: ", 1)[1] if f"{stop}: " in msg else msg
+        raise C3Refusal(stop, reason, log) from exc
+
+
+def _build_records_c3(
+    attempts: list[tuple[int, int, list[str]]],
+    cache: Path,
+    log: list[dict[str, Any]],
+    *,
+    root: Path,
+    git: Git | None,
+    trust: dict[str, Any] | None,
+    seal_runner: Callable[..., str | None] | None,
+    log_dir_name: str | None,
+    log_root: Path | None,
+    verify_seal: bool,
+) -> dict[str, str]:
+    _check_attempts_c3(attempts)
+    git = git or default_git(root)
+    manifest = json.loads(git.blob("HEAD", FROZEN_C3_REL))
+    try:
+        seal = parse_seal_note(git.blob("HEAD", PLAN_REL).decode(), 3)
+    except RecordsError as exc:
+        raise RecordsError(f"{STOP_C3}: {exc}") from exc
+    trust = trust if trust is not None else pinned_trust(git)
+    common, rrr, io, gen = _modules(root)
+    c3 = _c3_module()
+    ledger_sha, ledger_entries = _read_ledger(root)
+    if ledger_sha != c3.C3_LEDGER_SHA256:
+        raise _ref("c3/seed-ledger-c3.json differs from the frozen C3_LEDGER_SHA256")
+    topo = verify_seal_c3(seal, git, "HEAD")
+    u = topo["U"]
+    listed = {r for _c, _p, rs in attempts for r in rs}
+    _scan_cache_c3(cache, listed, manifest)
+    if verify_seal:
+        if not log_dir_name or not _LOG_DIR.fullmatch(log_dir_name):
+            raise _ref(f"--log-dir-name must be <UTC>-<label> (got {log_dir_name!r})")
+        logs_dir = (log_root if log_root is not None else _test_logs_root(root)) / log_dir_name
+        if not logs_dir.is_dir():
+            raise _ref(f"log directory {log_dir_name} does not exist under the test-logs root")
+    # attempts: the succeeded attempt of every part is bound; a failed-at-runner first attempt may
+    # be followed by exactly one retry with the identical bundle and seed (clarification 12 (d))
+    rid_of: dict[tuple[int, int], str] = {}
+    run_attempts: dict[tuple[int, int], list[str]] = {}
+    for c, p, rids in sorted(attempts):
+        infos = []
+        for rid in rids:
+            info = _attempt(cache, rid, rrr, trust)
+            infos.append(info)
+            log.append(
+                {"case": c, "part": p, "run_id": rid,
+                 "status": "failed-at-runner" if info["failed"] else "accepted",
+                 "reason": info["reason"]}
+            )  # fmt: skip
+        for rid, info in zip(rids[:-1], infos[:-1], strict=True):
+            if not info["failed"]:
+                raise _ref(f"case {c} part {p}: {rid} was accepted by the runner; no retry is allowed")
+        if infos[-1]["failed"]:
+            raise _ref(f"case {c} part {p}: no succeeded attempt (REF infrastructure failure)")
+        if len(rids) == 2:
+            a, b = infos[0]["req"], infos[1]["req"]
+            if a.get("case") != b.get("case") or a.get("input_files") != b.get("input_files"):
+                raise _ref(f"case {c} part {p}: the retry differs from the first attempt (bundle or seed)")
+        rid_of[(c, p)] = rids[-1]
+        run_attempts[(c, p)] = list(rids)
+    bound: dict[tuple[int, int], dict[str, Any]] = {}
+    for (c, p), rid in sorted(rid_of.items()):
+        bound[(c, p)] = bind_run(
+            Path(cache) / rid, rid, c, p, manifest=manifest, seal=seal, git=git, trust=trust,
+            root=root, campaign=3,
+        )  # fmt: skip
+        if bound[(c, p)]["case_json"]["histories"] != EVIDENCE_HISTORIES:
+            raise _ref(f"{rid}: expected {EVIDENCE_HISTORIES} histories")
+        entry = next(e for e in log if e["run_id"] == rid)
+        entry["status"] = "bound"
+    code_shas = {b["record"]["code_sha"] for b in bound.values()}
+    if len(code_shas) != 1:
+        raise _ref(f"the 24 bound runs do not share one code_sha: {sorted(code_shas)}")
+    (run_head,) = code_shas
+    out: dict[str, str] = {}
+    index_runs: list[dict[str, Any]] = []
+    summary: dict[str, Any] = {}
+    for c in C3_CASES:
+        ion, e_u = gen.case_ion(c)
+        z_p, _a = gen.registry(ion)
+        thin = c in C3_THIN
+        curves, run_ids, logs = [], [], []
+        for p in C3_PARTS:
+            b = bound[(c, p)]
+            rid = rid_of[(c, p)]
+            rec = b["record"]
+            out[f"runs/{rid}.json"] = io.dumps(
+                {k: b[k] for k in ("transfer_files", "work_sha256", "bundle", "bundle_files", "log")}
+                | {"record": rec}
+            )
+            index_runs.append(
+                {
+                    "case": c, "part": p, "run_id": rid, "code_sha": rec["code_sha"],
+                    "configuration_id": rec["configuration_id"], "seconds": rec["seconds"],
+                    "started_at": rec["started_at"], "finished_at": rec["finished_at"],
+                    "log": b["log"], "role": "evidence", "attempts": run_attempts[(c, p)],
+                }
+            )  # fmt: skip
+            logs.append(b["log"])
+            run_ids.append(rid)
+            curves.append(
+                io.part_curves(Path(b["work_dir"]), b["case_json"], z_p, thin, pa=thin, pv=thin)
+            )
+        res = io.combine_parts(curves, z_p, thin)
+        out[f"case-{c}.json"] = io.dumps(
+            {
+                "schema": CASE_SCHEMA, "campaign": 3, "seal": seal, "case": c, "ion": ion,
+                "z_p": z_p, "e_per_u_mev": e_u, "thin": thin, "run_ids": run_ids,
+                "histories_per_part": EVIDENCE_HISTORIES,
+                "n_total": EVIDENCE_HISTORIES * len(run_ids),
+                "cuts": bound[(c, 0)]["case_json"]["cuts"], "log_totals": log_totals(logs), **res,
+            }
+        )  # fmt: skip
+        summary[str(c)] = {"point": res["point"], "se_part_to_part": res["se_part_to_part"]}
+    # the seed binding (clarification 12 (f)): the 24 seeds, RUN ids and record digests
+    entries = [
+        {
+            "case": c, "part": p, "seed": seed_of(p, c), "bundle": f"v3009c3-{c}-p{p}",
+            "run_id": rid_of[(c, p)],
+            "record_sha256": hashlib.sha256((Path(cache) / rid_of[(c, p)] / "record.json").read_bytes()).hexdigest(),
+        }
+        for c in C3_CASES
+        for p in C3_PARTS
+    ]  # fmt: skip
+    want = sorted((e["case"], e["part"], e["seed"], e["bundle"]) for e in entries)
+    have = sorted((e["case"], e["part"], e["seed"], e["bundle"]) for e in ledger_entries)
+    if want != have:
+        raise _ref("the seed binding differs from the c3 seed ledger topas.entries")
+    out["seed-binding-topas-c3.json"] = io.dumps(
+        {
+            "schema": SEED_BINDING_SCHEMA_C3, "rule": "seed = 20907000 + 100 part + case",
+            "ledger_sha256": c3.C3_LEDGER_SHA256, "entries": entries, "not_a_clinical_claim": True,
+        }
+    )  # fmt: skip
+    out["summary.json"] = io.dumps(
+        {"schema": SUMMARY_SCHEMA_C3, "cases": summary, "not_a_clinical_claim": True}
+    )
+    out["index.json"] = io.dumps(
+        {
+            "schema": INDEX_SCHEMA_C3, "campaign": 3, "runs": index_runs, "attempts": list(log),
+            "seal": seal, "seal_topology": topo,
+            "frozen_bundle_set_digest": manifest["bundle_set_digest"], "run_head": run_head,
+            "cache_scan": "only the runs materialised under --cache (clarification 6 (c))",
+            "not_a_clinical_claim": True,
+        }
+    )  # fmt: skip
+    if verify_seal:  # clarification 12 (a): ONCE, with U (not HEAD), summaries rebuilt
+        sm = json.loads(git.blob(u, C3_SEAL_MANIFEST_REL))
+        if "h1_caveat" not in sm:
+            raise _ref("the seal manifest carries no h1_caveat")
+        why = (seal_runner or _default_seal_runner)(sm, u, verify_runs=True)
+        if why is not None:
+            digest_only = str(why).endswith(DIGEST_ONLY_MARK)
+            raise _ref(f"seal_problem refused at U{' (digest-only result)' if digest_only else ''}: {why}")
+        out["seal-outcome.json"] = io.dumps(
+            {
+                "schema": SEAL_OUTCOME_SCHEMA_C3, "head_arg": u, "verify_runs": True, "result": "OK",
+                "log_dir": log_dir_name, "manifest_sha256": topo["manifest_sha256"],
+                "h1_caveat": sm["h1_caveat"], "not_a_clinical_claim": True,
+            }
+        )  # fmt: skip
+    if _read_ledger(root)[0] != c3.C3_LEDGER_SHA256:
+        raise _ref("c3/seed-ledger-c3.json changed during the build")
+    return out
+
+
+def check_seal_outcome_c3(text: str, records: dict[str, str]) -> list[str]:
+    """D-11: ``check`` does not re-run ``seal_problem``; it verifies the committed outcome file."""
+    try:
+        o = json.loads(text)
+        topo = json.loads(records["index.json"])["seal_topology"]
+    except (ValueError, KeyError):
+        return ["seal-outcome.json unreadable"]
+    bad = []
+    if o.get("schema") != SEAL_OUTCOME_SCHEMA_C3 or o.get("result") != "OK":
+        bad.append("seal-outcome.json: schema or result is not OK")
+    if o.get("head_arg") != topo["U"] or o.get("verify_runs") is not True:
+        bad.append("seal-outcome.json: head_arg is not U or verify_runs is not true")
+    if o.get("manifest_sha256") != topo["manifest_sha256"]:
+        bad.append("seal-outcome.json: manifest_sha256 differs")
+    return bad
+
+
+def refusal_record_c3(exc: C3Refusal, head: str = "") -> str:
+    """The ``refusal.json`` text (D-8): the only file written on a refusal."""
+    return json.dumps(
+        {
+            "schema": REFUSAL_SCHEMA_C3, "stop": exc.stop, "reason": exc.reason,
+            "attempts": exc.attempts, "head": head,
+            "created_utc": datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),
+            "not_a_clinical_claim": True,
+        },
+        indent=2, sort_keys=True,
+    ) + "\n"  # fmt: skip
+
+
 def write_records(records: dict[str, str], out: Path) -> None:
     for rel, text in records.items():
         p = Path(out) / rel
@@ -921,6 +1318,48 @@ def _require_passed_smoke(out: Path, runs: list[tuple[int, int, str]]) -> None:
         raise RecordsError("PA smoke gate not passed before the blind runs")
 
 
+def _main_c3(a: argparse.Namespace) -> int:
+    """``build|check --campaign 3`` (a refusal writes only ``refusal.json`` on build; exit 2)."""
+    try:
+        if not a.runs:
+            raise _ref(f"{a.cmd} needs --runs FILE")
+        if a.cmd == "build" and not a.log_dir_name:
+            raise _ref("build --campaign 3 needs --log-dir-name <UTC>-<label> (the logged seal run)")
+        attempts = parse_runs_c3(a.runs.read_text())
+        recs = build_records_c3(
+            attempts, a.cache, log_dir_name=a.log_dir_name, verify_seal=a.cmd == "build"
+        )
+    except ValueError as exc:
+        c = exc if isinstance(exc, C3Refusal) else C3Refusal(
+            STOP_C3 if STOP_C3 in str(exc) else STOP_REF, str(exc), []
+        )
+        print(f"refused: {c}", file=sys.stderr)
+        if a.cmd == "build":
+            a.out.mkdir(parents=True, exist_ok=True)
+            (a.out / "refusal.json").write_text(refusal_record_c3(c, _head_or_empty()))
+        return 2
+    if a.cmd == "build":
+        write_records(recs, a.out)
+        print(f"wrote {len(recs)} records under {a.out}")
+        return 0
+    path = a.out / "seal-outcome.json"
+    bad = check_seal_outcome_c3(path.read_text(), recs) if path.is_file() else ["missing: seal-outcome.json"]
+    if path.is_file():
+        recs["seal-outcome.json"] = path.read_text()
+    bad += check_records(recs, a.out)
+    for b in bad:
+        print(b)
+    print("records match a fresh regeneration" if not bad else "RECORDS DIFFER")
+    return 1 if bad else 0
+
+
+def _head_or_empty() -> str:
+    try:
+        return default_git().rev_parse("HEAD")
+    except ValueError:
+        return ""
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("cmd", choices=("build", "check", "pfilt", "smoke"))
@@ -928,11 +1367,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--run")
     ap.add_argument("--cache", type=Path, default=ROOT / ".ionmc-cache/reference-runs")
     ap.add_argument("--out", type=Path, default=None)
-    ap.add_argument("--campaign", type=int, choices=(1, 2), default=1)
+    ap.add_argument("--campaign", type=int, choices=(1, 2, 3), default=1)
+    ap.add_argument("--log-dir-name", default=None)
     a = ap.parse_args(argv)
     if a.out is None:
-        a.out = ROOT / (OUT_C2_REL if a.campaign == 2 else OUT_REL)
+        a.out = ROOT / {2: OUT_C2_REL, 3: OUT_C3_REL}.get(a.campaign, OUT_REL)
     try:
+        if a.campaign == 3 and a.cmd in ("build", "check"):
+            return _main_c3(a)
         if a.cmd == "pfilt":
             if not a.run:
                 raise RecordsError("pfilt needs --run REF-id")
