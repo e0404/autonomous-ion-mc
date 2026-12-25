@@ -1497,6 +1497,7 @@ NON_DISC_NOPRED = "non-discriminating for K (no a-priori predictor)"
 RULE_O = "clarification 1 (b) (oxygen)"
 RULE_C_NOPRED = "item (6)/A-15 (carbon no-predictor row)"
 RULE_GENERAL = "item (9)"
+RULE_NO_K = "item (2) (helium: no K arm)"
 RES_NOT_APPLICABLE = "resolution not applicable (component not DISCRIMINATING)"
 RES_ATT_TEXT = "resolution on the scored survival estimator; sign mapped through S = exp(-mu*L)"
 RES_BUILDZ_TEXT = ("resolution on the scored plane fluence anchored at each unit's own R80 "
@@ -1829,11 +1830,14 @@ def c3_resolution(comp: dict[str, Any], s_b: dict[str, Any] | None,
 
 def contradiction_rule(comp: dict[str, Any]) -> str:
     """Which rule governs contradiction eligibility.  Every oxygen component is eligible (clarification
-    1 (b)), whatever the predicates flag; the carbon LAT-FRAG / TD-FULL-N rows have no a-priori
+    1 (b)), whatever the predicates flag; helium has no K arm (item (2)); the carbon LAT-FRAG /
+    TD-FULL-N rows have no a-priori
     predictor and are never K evidence for or against (item (6), A-15); all others follow item (9)."""
     if comp["proj"] == "O":
         return RULE_O
-    if comp["row"] in ("LAT-FRAG", "TD-FULL-N"):
+    if comp["proj"] == "He":  # no K arm (item (2)): no K evidence either way
+        return RULE_NO_K
+    if comp["proj"] == "C" and comp["row"] in ("LAT-FRAG", "TD-FULL-N"):
         return RULE_C_NOPRED
     return RULE_GENERAL
 

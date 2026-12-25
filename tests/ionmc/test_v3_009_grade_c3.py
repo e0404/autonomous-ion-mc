@@ -572,6 +572,13 @@ def test_contradiction_needs_no_resolution_and_blocks_for_o(tmp_path: Path) -> N
         assert cs[i]["counts_for_11c"] is False and cs[i]["contradiction_rule"] == G.RULE_C_NOPRED
     assert cs["TD-FULL-N-O"]["contradiction_rule"] == G.RULE_O
     assert cs["ATT-C"]["contradiction_rule"] == G.RULE_GENERAL
+    for i in (
+        "LAT-FRAG-He",
+        "TD-FULL-N-He",
+        "ATT-He",
+    ):  # helium: no K arm, never "carbon no-predictor"
+        if i in cs:
+            assert cs[i]["contradiction_rule"] == G.RULE_NO_K
     assert (
         res["main"]["counts_11"]["c_blocking"] >= 9
         and res["main"]["counts_11"]["a_b_supported"] == 0
