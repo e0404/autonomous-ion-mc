@@ -173,8 +173,11 @@ def finish(
     meta.update({"end_utc": "2026-12-25T01:30:00+00:00", "exit_code": 0, **end})
     meta = {k: v for k, v in meta.items() if v is not None}
     (d / "meta.json").write_text(json.dumps(meta))
-    sha = json.loads(outcome)["manifest_sha256"]
-    ok = REC.SEAL_OUTCOME_LINE.format(manifest_sha256=sha, log_dir=name)
+    o = json.loads(outcome)
+    om = o["outputs_manifest_sha256"]
+    ok = REC.SEAL_OUTCOME_LINE.format(
+        manifest_sha256=o["manifest_sha256"], log_dir=name, outputs_manifest_sha256=om
+    )
     (d / "log.txt").write_text("wrote 34 records\n" + (ok + "\n" if line else ""))
 
 
@@ -611,6 +614,32 @@ def test_f1_meta_missing_or_not_an_object(base: World, tmp_path: Path) -> None:
     refused(base, tmp_path, "meta.json")
 
 
+def test_f1_coherent_outputs_tamper_needs_the_logged_digest(base: World, tmp_path: Path) -> None:
+    """Edit a case point and its summary copy, regenerate outputs_sha256,
+    outputs_manifest_sha256 and seal-outcome.json consistently: refused unless the logged
+    completion line carries the new digest."""
+    a = build(base, tmp_path)
+    chk = build(base, tmp_path / "c", verify_seal=False)
+    lr, wt = tmp_path / "logs", wtof(tmp_path, base)
+    finish(lr, a["seal-outcome.json"])
+    assert REC.check_seal_outcome_c3(a["seal-outcome.json"], chk, log_root=lr, wt_root=wt) == []
+    forged = dict(chk)
+    case = json.loads(forged["case-25.json"])
+    case["point"] = {"tampered": 1}
+    forged["case-25.json"] = json.dumps(case, indent=2, sort_keys=True) + "\n"
+    summ = json.loads(forged["summary.json"])
+    summ["cases"]["25"]["point"] = {"tampered": 1}
+    forged["summary.json"] = json.dumps(summ, indent=2, sort_keys=True) + "\n"
+    o = json.loads(a["seal-outcome.json"])
+    o["outputs_sha256"] = REC.outputs_digest_map(forged)
+    o["outputs_manifest_sha256"] = REC.outputs_manifest_sha256(o["outputs_sha256"])
+    forged_text = json.dumps(o, indent=2, sort_keys=True) + "\n"
+    bad = REC.check_seal_outcome_c3(forged_text, forged, log_root=lr, wt_root=wt)
+    assert bad != [] and any("completion line" in b for b in bad)  # log.txt untouched: STOP_REF
+    finish(lr, forged_text)  # a logged run that really printed the new digest
+    assert REC.check_seal_outcome_c3(forged_text, forged, log_root=lr, wt_root=wt) == []
+
+
 def test_f1_check_requires_the_finished_logged_run(base: World, tmp_path: Path) -> None:
     a = build(base, tmp_path)
     chk = build(base, tmp_path / "c", verify_seal=False)
@@ -626,6 +655,7 @@ def test_f1_check_requires_the_finished_logged_run(base: World, tmp_path: Path) 
     finish(lr, text)
     assert ok() == []
     snap = {p: p.read_text() for p in d.iterdir()}
+    so = json.loads(text)
 
     def reset() -> None:
         for p, t in snap.items():
@@ -646,7 +676,21 @@ def test_f1_check_requires_the_finished_logged_run(base: World, tmp_path: Path) 
         lambda: meta(start_utc="2026-12-25T00:59:00+00:00"),
         lambda: (d / "log.txt").write_text("wrote 34 records\n"),
         lambda: (d / "log.txt").write_text(
-            REC.SEAL_OUTCOME_LINE.format(manifest_sha256="0" * 64, log_dir=LOG_NAME) + "\n"
+            REC.SEAL_OUTCOME_LINE.format(
+                manifest_sha256="0" * 64, log_dir=LOG_NAME, outputs_manifest_sha256="0" * 64
+            )
+            + "\n"
+        ),
+        lambda: (d / "log.txt").write_text(  # right manifest digest, wrong outputs digest
+            REC.SEAL_OUTCOME_LINE.format(
+                manifest_sha256=so["manifest_sha256"],
+                log_dir=LOG_NAME,
+                outputs_manifest_sha256="0" * 64,
+            )
+            + "\n"
+        ),
+        lambda: (d / "log.txt").write_text(  # the pre-F1 three-field line
+            f"SEAL-OUTCOME OK {so['manifest_sha256']} {LOG_NAME}\n"
         ),
         lambda: (d / "log.txt").unlink(),
         lambda: (d / "command.txt").write_text(std_cmd(tmp_path, base) + " --extra"),
@@ -695,11 +739,15 @@ def test_f1_completion_line_is_the_last_stdout_line(
     out = tmp_path / "out"
     assert run_main([*args, "--log-dir-name", LOG_NAME, "--out", str(out)]) == 0
     last = capsys.readouterr().out.strip().splitlines()[-1]
-    sha = json.loads((out / "seal-outcome.json").read_text())["manifest_sha256"]
+    so_out = json.loads((out / "seal-outcome.json").read_text())
+    sha, osha = so_out["manifest_sha256"], so_out["outputs_manifest_sha256"]
+    assert osha == REC.outputs_manifest_sha256(so_out["outputs_sha256"])
     assert (
         last
-        == f"SEAL-OUTCOME OK {sha} {LOG_NAME}"
-        == REC.SEAL_OUTCOME_LINE.format(manifest_sha256=sha, log_dir=LOG_NAME)
+        == f"SEAL-OUTCOME OK {sha} {LOG_NAME} {osha}"
+        == REC.SEAL_OUTCOME_LINE.format(
+            manifest_sha256=sha, log_dir=LOG_NAME, outputs_manifest_sha256=osha
+        )
     )
     # F2: a stale destination is refused untouched; a previous refusal is replaced
     (out / "x.json").write_text("{}")
@@ -898,7 +946,10 @@ def test_cli_parser_accepts_campaign3(monkeypatch: Any, base: World, tmp_path: P
 
     def fake(attempts: Any, cache: Path, **kw: Any) -> dict[str, str]:
         seen.update(kw, n=len(attempts))
-        return {"x.json": "{}\n", "seal-outcome.json": '{"manifest_sha256": "ab"}\n'}
+        return {
+            "x.json": "{}\n",
+            "seal-outcome.json": '{"manifest_sha256": "ab", "outputs_manifest_sha256": "cd"}\n',
+        }
 
     monkeypatch.setattr(REC, "build_records_c3", fake)
     runs = tmp_path / "runs.txt"

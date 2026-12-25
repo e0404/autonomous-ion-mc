@@ -1493,6 +1493,10 @@ NON_DISC_A15 = "non-discriminating (cannot support K: A-15 (5))"
 NON_DISC_PRE = "non-discriminating (pre-label, item (6))"
 NON_DISC_NO_K = "non-discriminating (no K arm: no K evidence)"
 NON_DISC_NOT_GRADED = "non-discriminating (not graded)"
+NON_DISC_NOPRED = "non-discriminating for K (no a-priori predictor)"
+RULE_O = "clarification 1 (b) (oxygen)"
+RULE_C_NOPRED = "item (6)/A-15 (carbon no-predictor row)"
+RULE_GENERAL = "item (9)"
 RES_NOT_APPLICABLE = "resolution not applicable (component not DISCRIMINATING)"
 RES_ATT_TEXT = "resolution on the scored survival estimator; sign mapped through S = exp(-mu*L)"
 RES_BUILDZ_TEXT = ("resolution on the scored plane fluence anchored at each unit's own R80 "
@@ -1602,6 +1606,9 @@ def verify_topas_c3_outputs(top: Path, index: dict[str, Any], u: str, rec: Any) 
     for name, raw in sorted(files.items()):
         if smap[name] != sha(raw):
             raise GradeError(f"topas-c3/{name}: sha256 differs from seal-outcome.json outputs_sha256")
+    if loads(outcome.decode()).get("outputs_manifest_sha256") != rec.outputs_manifest_sha256(
+            {n: sha(raw) for n, raw in files.items()}):  # fmt: skip
+        raise GradeError("seal-outcome.json outputs_manifest_sha256 differs from the recomputed outputs map")
     return files
 
 
@@ -1820,6 +1827,17 @@ def c3_resolution(comp: dict[str, Any], s_b: dict[str, Any] | None,
     return out
 
 
+def contradiction_rule(comp: dict[str, Any]) -> str:
+    """Which rule governs contradiction eligibility.  Every oxygen component is eligible (clarification
+    1 (b)), whatever the predicates flag; the carbon LAT-FRAG / TD-FULL-N rows have no a-priori
+    predictor and are never K evidence for or against (item (6), A-15); all others follow item (9)."""
+    if comp["proj"] == "O":
+        return RULE_O
+    if comp["row"] in ("LAT-FRAG", "TD-FULL-N"):
+        return RULE_C_NOPRED
+    return RULE_GENERAL
+
+
 def classify(comp: dict[str, Any], b: str, k: str, ctl: str,
              resolution: dict[str, Any]) -> str:  # fmt: skip
     """Class of one component.  ``b`` / ``k``: "pass", "fail", "not_evaluable", "not_graded" or
@@ -1830,6 +1848,8 @@ def classify(comp: dict[str, Any], b: str, k: str, ctl: str,
         return NOT_EVALUABLE
     if k == "none":
         return NON_DISC_NO_K
+    if contradiction_rule(comp) == RULE_C_NOPRED:  # information only: graded, never for or against K
+        return NON_DISC_NOPRED
     if "not_graded" in (b, k):
         return NON_DISC_NOT_GRADED
     if b == k:
@@ -1889,8 +1909,9 @@ def grade_components(preds: dict[str, Any], arms: dict[tuple[int, str], dict[str
                    ("not_evaluable", None) if unit_k in bad_units else _comp_verdict(comp, kres))  # fmt: skip
         resn = c3_resolution(comp, arm_sums.get((c, "B")), arm_sums.get((c, "K")) if has_k else None)
         klass = classify(comp, bv, kv, cv, resn)
-        # A-13 clarification 1 (b): the pre-label (flag can_contradict_K) means "cannot support K", never
-        # "cannot contradict K": every component with a K arm is contradiction-eligible; flag recorded only
+        # A-13 clarification 1 (b): every O component is contradiction-eligible whatever the flag; item (6)
+        # / A-15: the carbon no-predictor rows (LAT-FRAG-C, TD-FULL-N-C) never count for or against K
+        rule = contradiction_rule(comp)
         # section B.5 ATT gate: combined relative SE > ATT_GATE_SE in an arm -> report-only
         att_gated = r == "att" and any(
             isinstance(p, dict) and p.get("gating") is False for p in (bpt, kpt)
@@ -1905,10 +1926,10 @@ def grade_components(preds: dict[str, Any], arms: dict[tuple[int, str], dict[str
             "B": bv, "K": None if kv == "none" else kv, "control": cv,
             "est_B": resn["est_B"], "est_K": resn["est_K"], "se_B": resn["se_B"], "se_K": resn["se_K"],
             "resolved": resn["resolved"], "sign_ok": resn["sign_ok"], "resolution": resn,
-            "class": klass, "a15_excluded": a15,
+            "class": klass, "a15_excluded": a15, "contradiction_rule": rule,
             "report_only": att_gated,
             "counts_for_11ab": klass == K_SUPPORTED and not a15,
-            "counts_for_11c": has_k and not att_gated
+            "counts_for_11c": has_k and not att_gated and rule != RULE_C_NOPRED
             and klass not in (NOT_PROVEN, NOT_EVALUABLE),
             "blocks_default_switch": klass == K_CONTRADICTED and not att_gated,
             "point_B": bpt, "point_K": kpt,

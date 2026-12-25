@@ -1298,7 +1298,13 @@ def _build_records_c3(
     return out
 
 
-SEAL_OUTCOME_LINE = "SEAL-OUTCOME OK {manifest_sha256} {log_dir}"  # builder's last stdout line
+SEAL_OUTCOME_LINE = "SEAL-OUTCOME OK {manifest_sha256} {log_dir} {outputs_manifest_sha256}"  # last stdout line
+
+
+def outputs_manifest_sha256(outputs: dict[str, str]) -> str:
+    """sha256 of the canonical JSON (sorted keys, compact separators) of the ``outputs_sha256`` map;
+    it is carried by the logged completion line, which binds the outputs to the logged execution."""
+    return hashlib.sha256(json.dumps(outputs, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
 def _parse_utc(text: Any) -> datetime.datetime:
@@ -1462,13 +1468,14 @@ def _log_binding_c3(
             raise _ref("logged run has no parseable end_utc") from exc
         if not end > start:
             raise _ref("logged run end_utc is not later than start_utc")
-        want = SEAL_OUTCOME_LINE.format(manifest_sha256=rec.get("manifest_sha256"), log_dir=log_dir)
+        want = SEAL_OUTCOME_LINE.format(manifest_sha256=rec.get("manifest_sha256"), log_dir=log_dir,
+                                        outputs_manifest_sha256=rec.get("outputs_manifest_sha256"))  # fmt: skip
         try:
             lines = (logs_dir / "log.txt").read_text(errors="replace").splitlines()
         except OSError as exc:
             raise _ref("logged run log.txt unreadable") from exc
         if want not in [ln.strip() for ln in lines]:
-            raise _ref("logged run log.txt has no completion line for this manifest digest")
+            raise _ref("logged run log.txt has no completion line for this manifest digest and outputs digest")
     return {
         "log_command_sha256": hashlib.sha256(raw).hexdigest(), "log_start_utc": meta["start_utc"],
         "log_commit": commit, "build_head": commit, "log_runs_sha256": runs_sha,
@@ -1501,7 +1508,7 @@ def _seal_outcome_c3(topo: dict[str, Any], log_dir: str | None, bind: dict[str, 
         "log_cache_rel": bind["log_cache_rel"], "log_out_rel": bind["log_out_rel"],
         "log_interpreter_rel": bind["log_interpreter_rel"],
         "log_interpreter_in_worktree": bind["log_interpreter_in_worktree"],
-        "outputs_sha256": outputs,
+        "outputs_sha256": outputs, "outputs_manifest_sha256": outputs_manifest_sha256(outputs),
         "h1_caveat": _c3_module().H1_CAVEAT, "not_a_clinical_claim": True,
     }  # fmt: skip
 
@@ -1526,7 +1533,9 @@ def expected_seal_outcome_c3(
     logs_dir = (log_root if log_root is not None else _test_logs_root(root)) / ld
     if not logs_dir.is_dir():
         return None, ["seal-outcome.json: log_dir does not exist under the test-logs root"]
-    recorded = {**o, "manifest_sha256": topo["manifest_sha256"]}
+    # the completion line must carry the digest recomputed from the files on disk, not the stored one
+    recorded = {**o, "manifest_sha256": topo["manifest_sha256"],
+                "outputs_manifest_sha256": outputs_manifest_sha256(outputs_digest_map(records))}  # fmt: skip
     try:
         bind = _log_binding_c3(logs_dir, ld, "", building=False, wt_root=wt_root or root, recorded=recorded)
     except ValueError as exc:
@@ -1686,7 +1695,8 @@ def _main_c3(a: argparse.Namespace) -> int:
         write_records(recs, a.out)
         print(f"wrote {len(recs)} records under {a.out}")
         print(SEAL_OUTCOME_LINE.format(
-            manifest_sha256=json.loads(recs["seal-outcome.json"])["manifest_sha256"], log_dir=a.log_dir_name
+            manifest_sha256=json.loads(recs["seal-outcome.json"])["manifest_sha256"], log_dir=a.log_dir_name,
+            outputs_manifest_sha256=json.loads(recs["seal-outcome.json"])["outputs_manifest_sha256"],
         ))  # fmt: skip
         return 0
     path = a.out / "seal-outcome.json"

@@ -295,7 +295,15 @@ class Fx:
         top = self.res / "topas-c3"
         outs = {p.relative_to(top).as_posix(): sha(p.read_bytes()) for p in sorted(top.rglob("*"))
                 if p.is_file() and p.name != "seal-outcome.json"}  # fmt: skip
-        (top / "seal-outcome.json").write_text(json.dumps({**self.outcome, "outputs_sha256": outs}))
+        (top / "seal-outcome.json").write_text(
+            json.dumps(
+                {
+                    **self.outcome,
+                    "outputs_sha256": outs,
+                    "outputs_manifest_sha256": REC.outputs_manifest_sha256(outs),
+                }
+            )
+        )
 
     def run(self, **kw: Any) -> dict[str, Any]:
         return G.run_c3(self.res, plan=self.plan, git=self.git(), **kw)
@@ -329,7 +337,11 @@ def test_accepted_run_writes_both_records_and_pins_sentences(tmp_path: Path, cap
             rec["labels"] == ["single-node", "same-technique"]
             and rec["item10_reading"] in rec["report"]
         )
-    assert {c["class"] for c in comps_of(res).values()} == {G.NON_DISC, G.NON_DISC_NO_K}
+    assert {c["class"] for c in comps_of(res).values()} == {
+        G.NON_DISC,
+        G.NON_DISC_NO_K,
+        G.NON_DISC_NOPRED,
+    }
     assert res["main"]["cons5"]["verdict"] == "PASS" and len(res["main"]["cons5"]["units"]) == 28
     assert len(res["main"]["controls"]) == 15 and len(res["thin"]["controls"]) == 9
     assert fx.res.joinpath("c3/main-c3.json").read_text() == G.dumps(res["main"])
@@ -552,8 +564,16 @@ def test_contradiction_needs_no_resolution_and_blocks_for_o(tmp_path: Path) -> N
     for i in ("ATT-O", "BUILD-Z-O-z1-p0.25", "TD-FULL-N-O", "BUILD-Z-C-z3-p0.25"):
         assert cs[i]["class"] == G.K_CONTRADICTED and cs[i]["counts_for_11c"] is True
     assert cs["ATT-O"]["counts_for_11ab"] is False
+    for i in (
+        "LAT-FRAG-C",
+        "TD-FULL-N-C",
+    ):  # item (6)/A-15: information only, never for or against K
+        assert cs[i]["class"] == G.NON_DISC_NOPRED and cs[i]["blocks_default_switch"] is False
+        assert cs[i]["counts_for_11c"] is False and cs[i]["contradiction_rule"] == G.RULE_C_NOPRED
+    assert cs["TD-FULL-N-O"]["contradiction_rule"] == G.RULE_O
+    assert cs["ATT-C"]["contradiction_rule"] == G.RULE_GENERAL
     assert (
-        res["main"]["counts_11"]["c_blocking"] >= 10
+        res["main"]["counts_11"]["c_blocking"] >= 9
         and res["main"]["counts_11"]["a_b_supported"] == 0
     )
 
@@ -624,7 +644,15 @@ def test_classify_rules_directly() -> None:
     assert G.classify({**cp, "label": "x"}, "fail", "pass", "fail", res) == G.NON_DISC_PRE
 
 
-FLAGGED = {"LAT-FRAG-O": 24, "TD-FULL-N-O": 24, "LAT-FRAG-C": 23}
+FLAGGED_O = {
+    "LAT-FRAG-O": 24,
+    "TD-FULL-N-O": 24,
+}  # A-13 clarification 1 (b): contradiction-eligible
+FLAGGED_C = {
+    "LAT-FRAG-C": 23,
+    "TD-FULL-N-C": 23,
+}  # item (6)/A-15: no a-priori predictor, never K evidence
+FLAGGED = {**FLAGGED_O, **FLAGGED_C}
 
 
 def _arms(cid: str, case: int, b_fail: bool, k_fail: bool) -> dict[str, Any]:
@@ -635,11 +663,11 @@ def _arms(cid: str, case: int, b_fail: bool, k_fail: bool) -> dict[str, Any]:
     return {"good": ALL_GOOD - set(units)}
 
 
-@pytest.mark.parametrize("cid", sorted(FLAGGED))
-def test_can_contradict_k_flag_is_recorded_only_and_never_suppresses(
+@pytest.mark.parametrize("cid", sorted(FLAGGED_O))
+def test_oxygen_components_are_contradiction_eligible_whatever_the_flag(
     tmp_path: Path, cid: str
 ) -> None:
-    """A-13 clarification 1 (b): the pre-label means 'cannot support K', not 'cannot contradict K'."""
+    """A-13 clarification 1 (b): K FAIL, B PASS, control FAIL on an O component is 'K contradicted'."""
     case, ff = FLAGGED[cid], set(FLAGGED)
     cs = comps_of(Fx(tmp_path / "a", flag_false=ff, **_arms(cid, case, False, True)).run())
     c = cs[cid]
@@ -648,20 +676,40 @@ def test_can_contradict_k_flag_is_recorded_only_and_never_suppresses(
     ] is False
     assert c["class"] == G.K_CONTRADICTED and c["blocks_default_switch"] is True
     assert c["counts_for_11c"] is True and c["counts_for_11ab"] is False
-    # the same component with the other verdict patterns is not a contradiction and never blocks
+    assert c["contradiction_rule"] == G.RULE_O
     for n, (bf, kf) in enumerate(((False, False), (True, False), (True, True))):
         d = comps_of(Fx(tmp_path / f"b{n}", flag_false=ff, **_arms(cid, case, bf, kf)).run())[cid]
         assert d["class"] != G.K_CONTRADICTED and d["blocks_default_switch"] is False
         assert d["class"] != G.K_SUPPORTED  # 'cannot support' stays in force
-    # control PASS -> not proven, never blocking
     ion = CASE_ION[case]
-    opts = _arms(cid, case, False, True)
+    opts = _arms(cid, case, False, True)  # control PASS -> not proven, never blocking
     opts["good"] = opts["good"] | {f"c3-lat-{ion}", f"c3-tdfulln-{ion}"}
     d = comps_of(Fx(tmp_path / "c", flag_false=ff, **opts).run())[cid]
     assert d["class"] == G.NOT_PROVEN and d["blocks_default_switch"] is False
 
 
-def test_classify_flag_never_enters() -> None:
+@pytest.mark.parametrize("cid", sorted(FLAGGED_C))
+def test_carbon_no_predictor_rows_are_information_only(tmp_path: Path, cid: str) -> None:
+    """Item (6) and A-15: LAT-FRAG-C / TD-FULL-N-C are graded for both arms but never count for or
+    against K; K FAIL, B PASS, control FAIL is not a contradiction and does not block."""
+    case, ff = FLAGGED[cid], set(FLAGGED)
+    for n, (bf, kf) in enumerate(((False, True), (False, False), (True, False), (True, True))):
+        res = Fx(tmp_path / f"a{n}", flag_false=ff, **_arms(cid, case, bf, kf)).run()
+        c = comps_of(res)[cid]
+        assert (c["B"], c["K"]) == ("fail" if bf else "pass", "fail" if kf else "pass")
+        assert c["control"] == "fail" and c["can_contradict_K"] is False
+        assert c["class"] == G.NON_DISC_NOPRED and c["contradiction_rule"] == G.RULE_C_NOPRED
+        assert c["blocks_default_switch"] is False and c["counts_for_11c"] is False
+        assert c["counts_for_11ab"] is False
+        assert cid not in str(res["main"]["counts_11"])
+    ion = CASE_ION[case]
+    opts = _arms(cid, case, False, True)  # control PASS -> not proven, never blocking
+    opts["good"] = opts["good"] | {f"c3-lat-{ion}", f"c3-tdfulln-{ion}"}
+    d = comps_of(Fx(tmp_path / "c", flag_false=ff, **opts).run())[cid]
+    assert d["class"] == G.NOT_PROVEN and d["blocks_default_switch"] is False
+
+
+def test_classify_contradiction_rules() -> None:
     cp = {
         "row": "LAT-FRAG",
         "proj": "O",
@@ -669,10 +717,18 @@ def test_classify_flag_never_enters() -> None:
         "label": "cannot support K",
         "can_contradict_K": False,
     }
+    assert G.contradiction_rule(cp) == G.RULE_O
     assert G.classify(cp, "pass", "fail", "fail", {"resolved": False}) == G.K_CONTRADICTED
     assert G.classify(cp, "pass", "pass", "fail", {"resolved": True}) == G.NON_DISC
     assert G.classify(cp, "fail", "pass", "fail", {"resolved": True}) == G.NON_DISC_O
     assert G.classify(cp, "pass", "fail", "pass", {"resolved": True}) == G.NOT_PROVEN
+    for row in ("LAT-FRAG", "TD-FULL-N"):
+        cc = {**cp, "row": row, "proj": "C", "label": "non-discriminating (no a-priori predictor)"}
+        assert G.contradiction_rule(cc) == G.RULE_C_NOPRED
+        for b, k in (("pass", "fail"), ("fail", "pass"), ("pass", "pass"), ("fail", "fail")):
+            assert G.classify(cc, b, k, "fail", {"resolved": True}) == G.NON_DISC_NOPRED
+        assert G.classify(cc, "pass", "fail", "pass", {"resolved": True}) == G.NOT_PROVEN
+    assert G.contradiction_rule({**cp, "row": "ATT", "proj": "C"}) == G.RULE_GENERAL
 
 
 def test_att_gate_report_only_both_branches(tmp_path: Path) -> None:
@@ -732,6 +788,7 @@ def _drop_run(d: dict[str, Any]) -> None:
         "outputs_mismatch",
         "outputs_missing_key",
         "no_outputs_map",
+        "outputs_manifest_stale",
         "run_ids",
         "extra_file",
         "missing_run_file",
@@ -790,6 +847,9 @@ def test_topas_c3_authentication_refusals(tmp_path: Path, what: str, capsys: Any
         )
     elif what == "no_outputs_map":
         fx.rewrite("topas-c3/seal-outcome.json", lambda d: d.pop("outputs_sha256"), resync=ns)
+    elif what == "outputs_manifest_stale":  # the map is right, its digest (bound by the log) is not
+        fx.rewrite("topas-c3/seal-outcome.json",
+                   lambda d: d.update(outputs_manifest_sha256="0" * 64), resync=ns)  # fmt: skip
     elif what == "run_ids":
         fx.rewrite("topas-c3/case-24.json", lambda d: d["run_ids"].reverse())
     elif what == "extra_file":
@@ -825,6 +885,87 @@ def test_builder_outcome_validation_is_called_with_all_outputs(tmp_path: Path) -
     assert json.loads(text)["schema"] == G.C3_SEAL_OUTCOME_SCHEMA
     assert len(recs) == 6 + 3 + 24 and "index.json" in recs and "seal-outcome.json" not in recs
     assert kw["log_root"] == tmp_path / "logs" and kw["wt_root"] == tmp_path / "wt"
+
+
+def test_coherent_tamper_needs_the_logged_outputs_digest(tmp_path: Path, monkeypatch: Any) -> None:
+    """F1: a point and its summary copy edited and every digest and seal-outcome.json regenerated
+    consistently is refused because log.txt (untouched) carries the old outputs_manifest_sha256; the
+    same files with a log carrying the new digest are accepted by the records builder's check."""
+    fx = Fx(tmp_path, good=ALL_GOOD)
+    logs = tmp_path / "logs" / "20261225T000000Z-c3-seal"
+    logs.mkdir(parents=True)
+    top = fx.res / "topas-c3"
+
+    def read_files() -> dict[str, str]:
+        return {p.relative_to(top).as_posix(): p.read_text() for p in sorted(top.rglob("*.json"))
+                if p.name != "seal-outcome.json"}  # fmt: skip
+
+    def line(recorded: dict[str, Any]) -> str:
+        return REC.SEAL_OUTCOME_LINE.format(manifest_sha256=recorded["manifest_sha256"], log_dir=recorded["log_dir"],
+                                            outputs_manifest_sha256=recorded["outputs_manifest_sha256"])  # fmt: skip
+
+    def stub(
+        logs_dir: Path,
+        ld: str,
+        head: str,
+        *,
+        building: bool,
+        wt_root: Path,
+        recorded: dict[str, Any],
+    ) -> Any:
+        if line(recorded) not in (logs_dir / "log.txt").read_text().splitlines():
+            raise ValueError(
+                "logged run log.txt has no completion line for this manifest digest and outputs digest"
+            )
+        return {k: None for k in ("log_command_sha256", "log_start_utc", "log_commit", "build_head", "log_runs_sha256",
+                                  "log_runs_rel", "log_cache_rel", "log_out_rel", "log_interpreter_rel",
+                                  "log_interpreter_in_worktree")}  # fmt: skip
+
+    real = REC.expected_seal_outcome_c3
+    monkeypatch.setattr(REC, "_log_binding_c3", stub)
+    o0 = json.loads((top / "seal-outcome.json").read_text())
+    (logs / "log.txt").write_text(line(o0) + "\n")
+    want, bad = real(
+        (top / "seal-outcome.json").read_text(),
+        read_files(),
+        log_root=tmp_path / "logs",
+        wt_root=tmp_path,
+    )
+    assert (
+        bad == []
+        and want is not None
+        and want["outputs_manifest_sha256"] == o0["outputs_manifest_sha256"]
+    )
+    fx.rewrite("topas-c3/case-22.json", lambda d: d["point"].update(r80_t_mm=50.0))
+    fx.rewrite("topas-c3/summary.json", lambda d: d["cases"]["22"]["point"].update(r80_t_mm=50.0))
+    o1 = json.loads(
+        (top / "seal-outcome.json").read_text()
+    )  # regenerated consistently by the fixture
+    assert o1["outputs_manifest_sha256"] != o0["outputs_manifest_sha256"]
+    assert o1["outputs_manifest_sha256"] == REC.outputs_manifest_sha256(
+        REC.outputs_digest_map(read_files())
+    )
+    want, bad = real(
+        (top / "seal-outcome.json").read_text(),
+        read_files(),
+        log_root=tmp_path / "logs",
+        wt_root=tmp_path,
+    )
+    assert want is None and "completion line" in bad[0]  # log.txt untouched: refused
+    (logs / "log.txt").write_text(
+        line(o1) + "\n"
+    )  # a logged run that really printed the new digest
+    want, bad = real(
+        (top / "seal-outcome.json").read_text(),
+        read_files(),
+        log_root=tmp_path / "logs",
+        wt_root=tmp_path,
+    )
+    assert (
+        bad == []
+        and want is not None
+        and want["outputs_manifest_sha256"] == o1["outputs_manifest_sha256"]
+    )
 
 
 def test_builder_outcome_problems_refuse(tmp_path: Path, monkeypatch: Any) -> None:
