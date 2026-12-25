@@ -4438,6 +4438,11 @@ def test_seal_refuses_a_rehearsal_record_without_a_valid_void_rehearsal_runs(
 P3_CFG_FILE = Path(__file__).parent / "data" / "v3009_precommit_at_9a1f11a3.yaml.txt"
 P3_CFG_SHA = "e6d43ea87a539e0b5c1a1dc545ee4bd31b7f6de1f02e711252e820e0c1ebc2da"
 P3_CFG_BLOB = P3_CFG_FILE.read_bytes()
+# The configuration at U (the P3 blob with the two whole-line substitutions), pinned likewise so
+# that later legitimate changes of the live configuration never touch this historical check.
+U_CFG_FILE = Path(__file__).parent / "data" / "v3009_precommit_at_89fbfaae.yaml.txt"
+U_CFG_SHA = "72eca1bdc78f2abd893296f7b4cb84953c711676bf87c1aca4f8ca2d9fd44f86"
+U_CFG_BLOB = U_CFG_FILE.read_bytes()
 CFG = b"".join(P3_CFG_BLOB.splitlines(keepends=True)[:16])
 (OLD1, NEW1), (OLD2, NEW2) = C.PRECOMMIT_U_SUBST
 CFG_U = CFG.replace(OLD1, NEW1).replace(OLD2, NEW2)
@@ -4470,9 +4475,9 @@ def test_the_substitution_constant_matches_the_real_configuration() -> None:
     assert len(P3_CFG_BLOB.split(b"\n")) == 42  # 41 lines, trailing newline
     lines = P3_CFG_BLOB.split(b"\n")
     assert lines.count(OLD1) == lines.count(OLD2) == 1
-    # the live configuration is the P3 blob with the two whole-line substitutions (commit U)
-    live = PLAN.parents[2].joinpath(C.PRECOMMIT_REL).read_bytes()
-    assert live == P3_CFG_BLOB.replace(OLD1, NEW1).replace(OLD2, NEW2)
+    # the configuration committed at U is the P3 blob with the two whole-line substitutions
+    assert hashlib.sha256(U_CFG_BLOB).hexdigest() == U_CFG_SHA
+    assert U_CFG_BLOB == P3_CFG_BLOB.replace(OLD1, NEW1).replace(OLD2, NEW2)
 
 
 @pytest.mark.parametrize("repo", _CFG, indirect=True)
