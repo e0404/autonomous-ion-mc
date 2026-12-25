@@ -25,6 +25,11 @@ cases 11-13 (parts 4-7) and one non-evidence PA smoke, all with the THIN-PA (anc
 THIN-PV (initial-velocity filter) scorers on the THIN kind.  They live under the prefix ``v3009c2-``
 and are frozen in ``topas-frozen-bundles-c2.json``; the ``v3009-*`` bundles and the campaign-1
 manifest are untouched.
+
+Campaign 3 (amendment A-13 item (4), after the campaign-3 seal): depth cases 22-24 (main-c3 kind, the
+geometry, physics and scorers of the campaign-2 main kind) and THIN cases 25-27 (thin-c3 kind, as
+thin-c2), parts 0-3 of 5000 primaries; prefix ``v3009c3-``, manifest ``topas-frozen-bundles-c3.json``
+(``--campaign 3 [--check | --manifest]``).
 """
 
 from __future__ import annotations
@@ -50,6 +55,11 @@ DEFAULT_MANIFEST_C2 = (
     REPO_ROOT / "validation" / "results" / "nuclear" / "v3-009" / "topas-frozen-bundles-c2.json"
 )
 MANIFEST_SCHEMA_C2 = "ionmc-v3009-topas-frozen-bundles-c2-1"
+PREFIX_C3 = "v3009c3-"
+DEFAULT_MANIFEST_C3 = (
+    REPO_ROOT / "validation" / "results" / "nuclear" / "v3-009" / "topas-frozen-bundles-c3.json"
+)
+MANIFEST_SCHEMA_C3 = "ionmc-v3009-topas-frozen-bundles-c3-1"
 SEED_BASE = 20907000
 EVIDENCE_PARTS = (0, 1, 2, 3)
 N_EVIDENCE = 5000
@@ -110,6 +120,16 @@ C2_KINDS = ("main-c2", "thin-c2", "pa-smoke")
 CUT_ELECTRON_MM_C2: dict[int, float | None] = {
     16: 0.05, 17: 0.05, 18: 0.05, 19: None, 20: None, 21: None, 11: None, 12: None, 13: None,
 }  # fmt: skip
+# Campaign 3 (A-13 item (4)): cases 22-24 depth (main-c3 kind: the geometry, physics and scorers of the campaign-2
+# main kind), 25-27 THIN (thin-c3 kind: as thin-c2); (ion, MeV/u) as v3009_c3.CASES_DEPTH / CASES_THIN
+C3_CASES: dict[int, tuple[str, float]] = {
+    22: ("He", 200.0), 23: ("C", 350.0), 24: ("O", 350.0), 25: ("He", 200.0), 26: ("C", 350.0), 27: ("O", 350.0),
+}  # fmt: skip
+C3_THIN = (25, 26, 27)
+C3_KINDS = ("main-c3", "thin-c3")
+CUT_ELECTRON_MM_C3: dict[int, float | None] = {
+    22: 0.05, 23: 0.05, 24: 0.05, 25: None, 26: None, 27: None,
+}  # fmt: skip
 M_U_MEV = 931.494
 # every nuclide per Z of the THIN-PV fragments of C (Z_P - 1 = 5, Z_P - 2 = 4) and O (7, 6) from the proton drip
 # line to A ~ 2Z + 4 (heavier isotopes have negligible fragmentation yield; Be-8 and B-9 break up promptly but are
@@ -132,6 +152,8 @@ def t_mid_mev_per_u(e0_mev_per_u: float) -> float:
 
 
 def case_ion(case: int) -> tuple[str, float]:
+    if case in C3_CASES:
+        return C3_CASES[case]
     if case in BLIND_CASES:
         return BLIND_CASES[case]
     return PCUT_ION if case in PCUT_CASES else CASES[case]
@@ -161,6 +183,10 @@ def bundle_name(case: int, part: int) -> str:
 
 def bundle_name_c2(case: int, part: int) -> str:
     return f"{PREFIX_C2}{case}-p{part}"
+
+
+def bundle_name_c3(case: int, part: int) -> str:
+    return f"{PREFIX_C3}{case}-p{part}"
 
 
 def pv_pa_scorers(ion: str, z_p: int, e0: float, nz_flu: int) -> tuple[list[str], list[str], list[str]]:
@@ -241,14 +267,16 @@ def scorer_block(name, quantity, xb, yb, zb, out, outtype, atomic=None, gen=Fals
 
 
 def build(case: int, part: int, kind: str, histories: int) -> tuple[dict, str]:
-    c2 = kind in C2_KINDS
+    c3 = kind in C3_KINDS
+    c2 = kind in C2_KINDS or c3  # campaign-2 conventions (campaign 3 reuses them with its own wording)
+    camp = 3 if c3 else 2
     ion, e_u = case_ion(case)
     z_p, a = registry(ion)
     e_tot = a * e_u
-    thin = case in THIN_CASES or case in BLIND_THIN
+    thin = case in THIN_CASES or case in BLIND_THIN or case in C3_THIN
     depth = 20 if thin else 400
     nz_idd, nz_flu = depth, depth // 2
-    ecut = CUT_ELECTRON_MM_C2[case] if c2 else cut_electron_mm(case, part)
+    ecut = (CUT_ELECTRON_MM_C3 if c3 else CUT_ELECTRON_MM_C2)[case] if c2 else cut_electron_mm(case, part)
     reverted = case <= 10 and ecut is not None
     pfilt_1km = not c2 and (case, part) in PART_CUT_OVERRIDE
     cut_e = "1 km" if ecut is None else f"{fmt(ecut)} mm"
@@ -263,6 +291,8 @@ def build(case: int, part: int, kind: str, histories: int) -> tuple[dict, str]:
         "main-c2": f"V3-009 campaign 2 (A-7(iv)) blind evidence, case {case}, part {part} (seed = 20907000 + 100*part + case).",
         "thin-c2": f"V3-009 campaign 2 (A-7(iv)) THIN evidence with THIN-PA / THIN-PV scorers, case {case}, part {part} (seed = 20907000 + 100*part + case).",
         "pa-smoke": f"V3-009 campaign 2 PA SMOKE (execution only), case {case}, part {part}: FluPAZ vs FluZ; no evidence.",
+        "main-c3": f"V3-009 campaign 3 (A-13 item (4)) depth evidence, case {case}, part {part} (seed = 20907000 + 100*part + case).",
+        "thin-c3": f"V3-009 campaign 3 (A-13 item (4)) THIN evidence with THIN-PA / THIN-PV scorers, case {case}, part {part} (seed = 20907000 + 100*part + case).",
     }[kind]
     inp = [
         f"# Native OpenTOPAS 4.3 input. {hdr} No validation claim.",
@@ -310,7 +340,7 @@ def build(case: int, part: int, kind: str, histories: int) -> tuple[dict, str]:
         "",
         (
             "# Physics: the seven modules of the V3-008 FULL bundles (byte-identical line); "
-            f"CutForAllParticles 0.05 mm; CutForElectron = {cut_e} (campaign 2: "
+            f"CutForAllParticles 0.05 mm; CutForElectron = {cut_e} (campaign {camp}: "
             + ("like cases 1-10, P-CUT outcome, plan B.7)." if ecut is not None else "like the THIN kind: delta electrons deposit locally).")
             if c2
             else "# Physics: the seven modules of the V3-008 FULL bundles (byte-identical line); "
@@ -367,7 +397,7 @@ def build(case: int, part: int, kind: str, histories: int) -> tuple[dict, str]:
             f"EFluZP: EnergyFluence, atomic number {z_p} (smoke only)",
             f"FluAncestor: Fluence with OnlyIncludeIfParticleOrAncestorNamed = {particle} (smoke only)",
         ]
-    if kind in ("thin-c2", "pa-smoke"):
+    if kind in ("thin-c2", "pa-smoke", "thin-c3"):
         pv_lines, pv_descs, pv_outs = pv_pa_scorers(ion, z_p, e_u, nz_flu)
         inp += pv_lines
         outputs += pv_outs
@@ -377,8 +407,8 @@ def build(case: int, part: int, kind: str, histories: int) -> tuple[dict, str]:
     cuts = (
         f"CutForAllParticles = 0.05 mm; CutForElectron = {cut_e}"
         + (
-            (" (campaign 2: like cases 1-10, P-CUT outcome, plan B.7)" if ecut is not None
-             else " (campaign 2: like the THIN kind, matched electron cut, delta electrons deposit locally)")
+            (f" (campaign {camp}: like cases 1-10, P-CUT outcome, plan B.7)" if ecut is not None
+             else f" (campaign {camp}: like the THIN kind, matched electron cut, delta electrons deposit locally)")
             if c2
             else " (P-CUT outcome: IDD-type bundles revert from 1 km to 0.05 mm, plan B.7)"
             if reverted
@@ -400,6 +430,8 @@ def build(case: int, part: int, kind: str, histories: int) -> tuple[dict, str]:
         "thin-c2": f"campaign-2 THIN evidence with THIN-PA / THIN-PV scorers (A-7(iv)), case {case} ({ion} {fmt(e_u)} MeV/u), part {part}"
         + (" (report-only re-run of a campaign-1 THIN case; non-evidence for THIN)" if case in THIN_CASES else " of 4"),
         "pa-smoke": f"non-evidence PA smoke (A-7(iv) item 6), case {case} ({ion} {fmt(e_u)} MeV/u): FluPAZ vs FluZ bitwise",
+        "main-c3": f"campaign-3 depth evidence (A-13 item (4)), case {case} ({ion} {fmt(e_u)} MeV/u), part {part} of 4 (N_T = 4 x {histories})",
+        "thin-c3": f"campaign-3 THIN evidence with THIN-PA / THIN-PV scorers (A-13 item (4)), case {case} ({ion} {fmt(e_u)} MeV/u), part {part} of 4",
     }[kind]
     case_json = {
         "input": "input.txt",
@@ -413,7 +445,10 @@ def build(case: int, part: int, kind: str, histories: int) -> tuple[dict, str]:
         "scorers": scorers,
         "units": "CSV: TOPAS run totals; EnergyDeposit in MeV per bin (divide by histories: MeV per primary per bin); Fluence = step length / bin volume in mm-2 (divide by histories: per primary per mm2; no further volume division). Binary lateral files: x-fastest float64, Sum. Bins 0-based, z from the entrance face, x,y centred on the beam axis",
         "rationale": (
-            f"V3-009 campaign 2, amendment A-7(iv) (validation/plans/v3-009-acceptance.md): {role}; not run before seal 2; "
+            f"V3-009 campaign 3, amendment A-13 item (4) (validation/plans/v3-009-acceptance.md): {role}; not run before the campaign-3 seal; "
+            "no TOPAS point value of the campaign-3 cases is displayed before the campaign-3 seal outcome"
+            if c3
+            else f"V3-009 campaign 2, amendment A-7(iv) (validation/plans/v3-009-acceptance.md): {role}; not run before seal 2; "
             "no TOPAS point value of the blind cases is displayed before blind-c2.json"
             if c2
             else f"V3-009 plan (validation/plans/v3-009-acceptance.md B.3/B.7/C): {role}; not run before the reviewed seal; outputs not materialized before the ionmc samples are sealed"
@@ -440,6 +475,15 @@ def plan_c2() -> list[tuple[int, int, str, int]]:
     out += [(c, p, "thin-c2", N_EVIDENCE) for c in BLIND_THIN for p in EVIDENCE_PARTS]
     out += [(c, p, "thin-c2", N_EVIDENCE) for c in THIN_CASES for p in (4, 5, 6, 7)]
     out += [(11, 13, "pa-smoke", 1000)]
+    return out
+
+
+def plan_c3() -> list[tuple[int, int, str, int]]:
+    """Campaign-3 bundles (A-13 item (4)): depth cases 22-24 (main-c3) and THIN cases 25-27 (thin-c3),
+    parts 0-3 of 5000 primaries each (N_T = 20 000)."""
+    out: list[tuple[int, int, str, int]] = []
+    out += [(c, p, "main-c3", N_EVIDENCE) for c in (22, 23, 24) for p in EVIDENCE_PARTS]
+    out += [(c, p, "thin-c3", N_EVIDENCE) for c in C3_THIN for p in EVIDENCE_PARTS]
     return out
 
 
@@ -470,6 +514,16 @@ def generate_c2(out) -> list[tuple[str, int]]:
     return made
 
 
+def generate_c3(out: str | Path) -> list[tuple[str, int]]:
+    out = Path(out)
+    made = []
+    for c, p, kind, n in plan_c3():
+        case, inp = build(c, p, kind, n)
+        write(out, bundle_name_c3(c, p), case, inp)
+        made.append((bundle_name_c3(c, p), seed_of(p, c)))
+    return made
+
+
 def _dirs_with(out: Path, prefix: str):
     return sorted(d for d in out.iterdir() if d.is_dir() and d.name.startswith(prefix)) if out.is_dir() else []
 
@@ -481,6 +535,10 @@ def _dirs(out: Path):
 
 def _dirs_c2(out: Path):
     return _dirs_with(out, PREFIX_C2)
+
+
+def _dirs_c3(out: Path) -> list[Path]:
+    return list(_dirs_with(out, PREFIX_C3))
 
 
 def _digest_of(dirs) -> tuple[str, int]:
@@ -499,6 +557,10 @@ def bundle_set_digest(out) -> tuple[str, int]:
 
 def bundle_set_digest_c2(out) -> tuple[str, int]:
     return _digest_of(_dirs_c2(Path(out)))
+
+
+def bundle_set_digest_c3(out: str | Path) -> tuple[str, int]:
+    return _digest_of(_dirs_c3(Path(out)))
 
 
 def _manifest_of(dirs, schema: str, generated_from: str, extra: dict) -> str:
@@ -529,6 +591,12 @@ def manifest_text_c2(out) -> str:
     )
 
 
+def manifest_text_c3(out: str | Path) -> str:
+    return _manifest_of(
+        _dirs_c3(Path(out)), MANIFEST_SCHEMA_C3, "gen_v3009_topas_bundles.py --campaign 3", {"campaign": 3}
+    )
+
+
 def _write_manifest(text: str, path) -> Path:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -542,6 +610,10 @@ def write_manifest(out, path) -> Path:
 
 def write_manifest_c2(out, path) -> Path:
     return _write_manifest(manifest_text_c2(out), path)
+
+
+def write_manifest_c3(out: str | Path, path: str | Path) -> Path:
+    return _write_manifest(manifest_text_c3(out), path)
 
 
 def _check(committed, manifest_path, generate_fn, dirs_fn, digest_fn, manifest_fn, label) -> bool:
@@ -579,22 +651,33 @@ def check_c2(committed, manifest_path=DEFAULT_MANIFEST_C2) -> bool:
     )
 
 
+def check_c3(committed: str | Path, manifest_path: str | Path = DEFAULT_MANIFEST_C3) -> bool:
+    return _check(
+        committed, manifest_path, generate_c3, _dirs_c3, bundle_set_digest_c3, manifest_text_c3, "v3009c3"
+    )
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT)
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--manifest", action="store_true")
     ap.add_argument("--manifest-path", type=Path, default=None)
-    ap.add_argument("--campaign", type=int, choices=(1, 2), default=1)
+    ap.add_argument("--campaign", type=int, choices=(1, 2, 3), default=1)
     a = ap.parse_args(argv)
-    c2 = a.campaign == 2
-    mpath = a.manifest_path or (DEFAULT_MANIFEST_C2 if c2 else DEFAULT_MANIFEST)
+    fns = {
+        1: (DEFAULT_MANIFEST, check, write_manifest, generate),
+        2: (DEFAULT_MANIFEST_C2, check_c2, write_manifest_c2, generate_c2),
+        3: (DEFAULT_MANIFEST_C3, check_c3, write_manifest_c3, generate_c3),
+    }
+    default_manifest, check_fn, write_manifest_fn, generate_fn = fns[a.campaign]
+    mpath = a.manifest_path or default_manifest
     if a.check:
-        return 0 if (check_c2 if c2 else check)(a.out, mpath) else 1
+        return 0 if check_fn(a.out, mpath) else 1
     if a.manifest:
-        print("wrote", (write_manifest_c2 if c2 else write_manifest)(a.out, mpath))
+        print("wrote", write_manifest_fn(a.out, mpath))
         return 0
-    for nm, s in (generate_c2 if c2 else generate)(a.out):
+    for nm, s in generate_fn(a.out):
         print(s, nm)
     return 0
 

@@ -1,0 +1,106 @@
+{
+ "bundle_count": 24,
+ "bundle_set_digest": "2f87d44d5e87a65cb311f6d64aa04a59ae58c6541ecb89868015ea2810387de4",
+ "bundles": {
+  "v3009c3-22-p0": {
+   "case.json": "b5342376384a54cb9df56814975d614192bf6fbd811c6d60814aebef79a0c7fc",
+   "input.txt": "3a0a1e4346bf5f746f99afd7bb7cb59ec4ea4d4d11e6532c1e34e454e41c2bd7"
+  },
+  "v3009c3-22-p1": {
+   "case.json": "a6ebe3dca74bcdba538de4dd80c22f0043fb6c0d61c726612de9b79a316941f5",
+   "input.txt": "8b9c1b598cf209d6698fdb9303d5ba23547f053dcff1126aac37bc5390c7a46b"
+  },
+  "v3009c3-22-p2": {
+   "case.json": "de0fb93f13588e0ffc28d8e2a0858f85aeff9c478e5e042ee950ad0bbfe631e1",
+   "input.txt": "ec541b136f67a603d1ad1c2710d40ed873fc6157f37eeadafdf2010fe62ef704"
+  },
+  "v3009c3-22-p3": {
+   "case.json": "e836691ca4ebcc8ad6cf53ad576f8fece140c48baf48859f0f9078cbd02dd696",
+   "input.txt": "ce8a863887a9a74c83c636787f6c87ccf7fb6758d265ef4939ceb372160f1c7e"
+  },
+  "v3009c3-23-p0": {
+   "case.json": "7fc3f2194349dd2e3ac53e8e85fd89147213343e32a5f9b44f166d6206795b57",
+   "input.txt": "b289af62b2c0c7691675356ce94708c724c7b49919306d2c155090b59fb69907"
+  },
+  "v3009c3-23-p1": {
+   "case.json": "98b208f1012bbeb8914ee527eef013fed5156c520847aa8ae70f0379d86a816c",
+   "input.txt": "4f245114fd0fb75d279944462a110392b727f61d64415500cb4a1e3f3a816ca6"
+  },
+  "v3009c3-23-p2": {
+   "case.json": "b8df7e0b17aa0d1ea0c5293ee5e4220adb487e8dc2e7e8857f5b5bb3d27b2d3b",
+   "input.txt": "a83d7da223f73bef6f6db99710baac6d76fcb1da7bc07983a0b484d546752f8f"
+  },
+  "v3009c3-23-p3": {
+   "case.json": "c9208f2ab30aa2e500085dc3dd2b5d9d45b9e95b8ca9a24e6d5ef9a0c85097ab",
+   "input.txt": "dd21f26805e3563f0cff236c13746f7a764101189cc9551f7a8392bff8b20682"
+  },
+  "v3009c3-24-p0": {
+   "case.json": "99ce1c8c225105f6ff8564cb4ecd38982d90e9e096bf7f536364acb6329e5653",
+   "input.txt": "ad94247753a7ef3725329c786c376656aa00499ef9f892724384a2490558ef9a"
+  },
+  "v3009c3-24-p1": {
+   "case.json": "6852bc9c4b93008747dfb91ef391d494b9a4db29a1b375d9216cea9b76d69ad3",
+   "input.txt": "315ab84fea506e76e39cbf128b828e624d26c7b7fc343dbb49b4c6c52099c851"
+  },
+  "v3009c3-24-p2": {
+   "case.json": "c3e11fb1b842d82518f7276d4c644cc273d2dd02e0771b2ba3c7727c4d7ede96",
+   "input.txt": "1f050dfd4aaa4c7f43715796fbc48184b47a2580638e244dbd71a27ebd67bc53"
+  },
+  "v3009c3-24-p3": {
+   "case.json": "6b284b611d15c05b00ad057cca97dd0b83a8da5ef34d9ef650405b8595091f0d",
+   "input.txt": "ed694b864a629a0db7ec109a8c57c1f64b05b858b8e184b0d8ad5696e8998593"
+  },
+  "v3009c3-25-p0": {
+   "case.json": "c53d2bb5908657394e75b3d31254546309520be6c00ef89bb6cdcffc2cd5745d",
+   "input.txt": "00f8a555d60754d75749909123be59b6696b9ac0822cbb7d4a061afd033a1883"
+  },
+  "v3009c3-25-p1": {
+   "case.json": "39b1a2480368529971ea52907963700467971662eea4919bf39a1b22a078d419",
+   "input.txt": "8fe951793b913ba1196d7893ea68583c841bb448a2efb6c7cfed8bbc8882698b"
+  },
+  "v3009c3-25-p2": {
+   "case.json": "fa94416ebd52a2e1f9189110bcef696a26800f25b89af520859e321d26f00bda",
+   "input.txt": "37c96f631749a058bfecad4b4ad4db48e1f451e5a63d0701506f8648a5837573"
+  },
+  "v3009c3-25-p3": {
+   "case.json": "931765621be57bcf51818dad2b53b38ba9e62dce02ede265d62ab3a4bb286e33",
+   "input.txt": "6318e3cddf26fbc55f05c86cdf45ff58de5cd5c61694526f61618384f7b16aca"
+  },
+  "v3009c3-26-p0": {
+   "case.json": "af566e610aed61e7f68ac813b250d143cac0fb7df6af38589e0b1c5dfbb4b682",
+   "input.txt": "bdb1017d4737f97db1343e82f973e2481a735dd1a623c42a57a3be10fedb5066"
+  },
+  "v3009c3-26-p1": {
+   "case.json": "cd08c7d8ca9b83bc4029f7106122ae5fb6a6253f1e4d9c4cf75c8f92250fe89c",
+   "input.txt": "2feee0a1127adf11839a92e7e7ef66dbaa515fbc68eaddc77056b4319b45fd2b"
+  },
+  "v3009c3-26-p2": {
+   "case.json": "8f7d989db2c6cd387895ff9ec1e9dcb373b92e42330b9290ba7e325ec63dc936",
+   "input.txt": "d852d1f7e4c244cfe1f63c1679478fc9babb4161e2e09c4de928958c4db8f47c"
+  },
+  "v3009c3-26-p3": {
+   "case.json": "6f879d4edc0d348a9b54185bd8588eab51659724f3c95863c8c50b66c13d5320",
+   "input.txt": "cd978d46619cb1456b8aff769ecec4238f230cb757fe6ea617b2747c1afc4194"
+  },
+  "v3009c3-27-p0": {
+   "case.json": "c0cbff58a475ded4afb47b0bd193ff8aa40ec47fd51381ae53dc28b6693168e2",
+   "input.txt": "8a97cedad22921bcbcc7cb9c5026b11ea7213faa5992aaba48accc75f0290112"
+  },
+  "v3009c3-27-p1": {
+   "case.json": "4175be95d406cc793c06cee0bd1787cf619aba10a2dc20cd2003050d7dea09b4",
+   "input.txt": "33384a69bb2e9c038f7bd3a65ffe8bd468f43888c01fab1b648b3213d6b3da46"
+  },
+  "v3009c3-27-p2": {
+   "case.json": "fc9ea0e59171136b0ecacab6a0419ffd7d1d16baee0d058b082832f6b95b7b08",
+   "input.txt": "3c023318f5d9a1fc05da5423b2fab822972ff2a4f6b40b7620a195d9347d23a9"
+  },
+  "v3009c3-27-p3": {
+   "case.json": "c0f0bbf396950e269af6e5296ff0f42ccf2371550913d602e828016e9a1d2062",
+   "input.txt": "34a9cf958eca61c9fac28b268c37e6a4f26f41154f2b7746e9f74ef0a88593c1"
+  }
+ },
+ "campaign": 3,
+ "file_count": 48,
+ "generated_from": "gen_v3009_topas_bundles.py --campaign 3",
+ "schema": "ionmc-v3009-topas-frozen-bundles-c3-1"
+}
