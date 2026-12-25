@@ -133,6 +133,7 @@ COUNT_BOUNDS = ("generation_cap_overflow", "fragment_above_domain", "fragment_un
                 "partition_failure")  # fraction = count / n_histories  # fmt: skip
 ENERGY_FRACTION = "fragment_above_domain_energy_fraction"  # no count: stored, finite, >= 0
 NUCLEAR_OFF_UNITS = frozenset({"tdfulln-C", "tdfulln-O"})  # the only units without counters
+C3_NUCLEAR_OFF_UNITS = frozenset({"c3-tdfulln-He", "c3-tdfulln-C", "c3-tdfulln-O"})  # campaign 3
 FROZEN_STORED_BOUNDS = {**FROZEN_BOUNDS, "exact_zero": list(FROZEN_EXACT_ZERO)}
 
 
@@ -681,7 +682,7 @@ def unit_status(s: dict[str, Any], what: str = "unit") -> dict[str, Any]:
     any other unit without counters is out."""
     c = (s.get("counters_summary") or {}).get("combined")
     if c is None:
-        if (s.get("unit") in NUCLEAR_OFF_UNITS and s.get("nuclear") is False
+        if (s.get("unit") in (NUCLEAR_OFF_UNITS | C3_NUCLEAR_OFF_UNITS) and s.get("nuclear") is False
                 and s.get("control") == "none"):  # fmt: skip
             return {"has_counters": False, "within_bounds": None, "violations": [],
                     "nuclear_off": True}  # fmt: skip
@@ -1465,9 +1466,475 @@ def _report_c2(out: Path) -> list[str]:
     return lines
 
 
+# ----------------------------------------------------------------------------- campaign 3
+# A-13 item (9), clarifications 1 (b)(c), 6 (c), 12 (a)(g), A-15 (4)(c)/(5), decisions D-12..D-16.
+# The grader reads the sealed c3 summaries, ``c3/predicates.json``, ``c3/seal-manifest.json`` and the
+# campaign-3 TOPAS records; it recomputes nothing from partials and never calls ``seal_problem``.
+SCHEMA_C3 = "ionmc-v3009-grading-c3-1"
+C3_SEAL_VERIFY_LOG = "20261224T203933Z-c3-seal-verify-u"  # the logged ``seal --verify`` run at U
+C3_ION_CASES: dict[str, tuple[int, int]] = {"He": (22, 25), "C": (23, 26), "O": (24, 27)}
+C3_CASE_ION = {c: ion for ion, cs in C3_ION_CASES.items() for c in cs}
+C3_K_CASES = (23, 24, 26, 27)  # the K arm exists at C and O only (He 200 has none)
+C3_DEPTH_CASES, C3_THIN_CASES = (22, 23, 24), (25, 26, 27)
+# control unit prefix -> row; every control is one per (row, ion); the THIN control unit is graded
+# against THIN, THIN-PA and THIN-PV of its fresh THIN case
+C3_CONTROL_ROW = {"att": "att", "buildz": "build_z", "dist": "dist", "lat": "lat_frag",
+                  "tdfulln": "td_full_n", "thin": "thin"}  # fmt: skip
+C3_PRED_ROW = {"ATT": "att", "BUILD-Z": "build_z", "DIST": "dist", "LAT-FRAG": "lat_frag",
+               "TD-FULL-N": "td_full_n", "THIN": "thin", "THIN-PA": "thin_pa",
+               "THIN-PV": "thin_pv"}  # fmt: skip
+C3_STOP_STEP = "section F STOP of item (15) takes effect for everything after step (xi)"
+K_SUPPORTED = "K supported vs TOPAS"
+K_CONTRADICTED = "K contradicted vs TOPAS"
+NON_DISC = "non-discriminating"
+NON_DISC_UNRESOLVED = "non-discriminating (unresolved two-arm difference)"
+NON_DISC_O = "non-discriminating (cannot support K: clarification 1 (b))"
+NON_DISC_A15 = "non-discriminating (cannot support K: A-15 (5))"
+NON_DISC_PRE = "non-discriminating (pre-label, item (6))"
+NON_DISC_NO_K = "non-discriminating (no K arm: no K evidence)"
+NON_DISC_NOT_GRADED = "non-discriminating (not graded)"
+RES_NOT_APPLICABLE = "resolution not applicable (component not DISCRIMINATING)"
+RES_ATT_TEXT = "resolution on the scored survival estimator; sign mapped through S = exp(-mu*L)"
+RES_BUILDZ_TEXT = ("resolution on the scored plane fluence anchored at each unit's own R80 "
+                   "(SB_ANCHOR), not at the TOPAS plane; at C case 23 the B, K and CSDA planes "
+                   "coincide (4a report)")  # fmt: skip
+C3_SEAL_OUTCOME_SCHEMA = "ionmc-v3009-topas-c3-seal-outcome-1"
+
+
+def _c3() -> Any:
+    """The frozen campaign-3 definitions module (imported only for its constants)."""
+    if str(HERE) not in sys.path:
+        sys.path.insert(0, str(HERE))
+    return importlib.import_module("v3009_c3")
+
+
+def c3_units() -> list[str]:
+    """The 28 sealed unit names: 10 case units and 18 controls."""
+    cases = [f"c3-case{c}-{a}" for c in (*C3_DEPTH_CASES, *C3_THIN_CASES)
+             for a in (("B", "K") if c in C3_K_CASES else ("B",))]  # fmt: skip
+    ctl = [f"c3-{p}-{ion}" for p in C3_CONTROL_ROW for ion in C3_ION_CASES]
+    return [*cases, *ctl]
+
+
+def c3_plan_sentences(plan_text: str) -> dict[str, str]:
+    """The clarification 6 (c) limit sentence and the addendum 3 (e) disclosure sentence, quoted
+    verbatim from the plan (decision D-14); refuses unless each is found exactly once."""
+    c6 = [ln for ln in plan_text.splitlines() if "A-13 clarification 6 (orchestrator" in ln]
+    a3 = [ln for ln in plan_text.splitlines() if "A-13 clarification 5, addendum 3 (orchestrator" in ln]
+    if len(c6) != 1 or len(a3) != 1:
+        raise GradeError("the plan lacks exactly one clarification 6 and one addendum 3 paragraph")
+    i, j = c6[0].find("Limit: this proves each bound run"), c6[0].find(" (d) Synthetic tests")
+    k = a3[0].find('is replaced by: "')
+    m = a3[0].find('" (f) No seed', k)
+    if min(i, j, k, m) < 0 or j < i:
+        raise GradeError("the clarification 6 (c) / addendum 3 (e) sentences are not in the plan")
+    return {"clarification_6c": c6[0][i:j], "addendum_3e": a3[0][k + len('is replaced by: "'):m]}
+
+
+def verify_seal_c3_light(results: Path, *, plan: Path = PLAN, git: Any = None) -> dict[str, Any]:
+    """Clarification 12 (a): ONLY the commit topology (U the unique adder of the c3 manifest,
+    ``parents(U) == [seal_sha]``), the digest of the manifest at HEAD against U's, every
+    ``files_sha256`` entry against HEAD (and the tree), ``topas-c3/index.json`` ``seal`` against seal
+    note 3 at HEAD, and the builder's ``topas-c3/seal-outcome.json`` (refused if absent or not OK).
+    It never imports or calls ``seal_problem`` and never rebuilds a summary."""
+    rec = _records()
+    g = git if git is not None else rec.default_git(ROOT)
+    c3 = results / "c3"
+    top = results / "topas-c3"
+    if (top / "refusal.json").exists():
+        raise GradeError("topas-c3/refusal.json exists: the records builder refused (STOP)")
+    try:
+        note = rec.parse_seal_note(g.blob("HEAD", rec.PLAN_REL).decode(), 3)
+        u = g.rev_parse(note["seal_manifest_commit"])
+        man_rel = rec.C3_SEAL_MANIFEST_REL
+        if g.adders("HEAD", man_rel) != [u]:
+            raise GradeError("U is not the unique adder of the c3 seal manifest")
+        raw_u, raw_h = g.blob(u, man_rel), g.blob("HEAD", man_rel)
+        sm = json.loads(raw_u)
+        if g.parents(u) != [sm["seal_sha"]]:
+            raise GradeError("the sole parent of U is not the manifest seal_sha")
+        if raw_u != raw_h or (c3 / "seal-manifest.json").read_bytes() != raw_h:
+            raise GradeError("the c3 seal manifest at HEAD or in the tree differs from U's")
+        for name, want in sorted(sm["files_sha256"].items()):
+            if sha(g.blob("HEAD", f"{rec.C3_REL}/{name}")) != want:
+                raise GradeError(f"sha256 of {name} at HEAD differs from the seal manifest")
+            if sha((c3 / name).read_bytes()) != want:
+                raise GradeError(f"sha256 of {name} in the tree differs from the seal manifest")
+    except (rec.RecordsError, KeyError) as exc:
+        raise GradeError(f"seal topology: {exc}") from exc
+    index = loads((top / "index.json").read_text())
+    if index.get("seal") != note:
+        raise GradeError("topas-c3/index.json seal differs from seal note 3 at HEAD")
+    msha = sha(raw_u)
+    topo = index.get("seal_topology") or {}
+    if topo.get("U") != u or topo.get("manifest_sha256") != msha:
+        raise GradeError("topas-c3/index.json seal_topology differs from the recomputed topology")
+    f = top / "seal-outcome.json"
+    if not f.is_file():
+        raise GradeError("topas-c3/seal-outcome.json is absent (clarification 12 (a))")
+    out = loads(f.read_text())
+    if (out.get("schema") != C3_SEAL_OUTCOME_SCHEMA or out.get("result") != "OK"
+            or out.get("head_arg") != u or out.get("manifest_sha256") != msha
+            or out.get("verify_runs") is not True):  # fmt: skip
+        raise GradeError("topas-c3/seal-outcome.json is not an OK outcome at U for this manifest")
+    if out.get("h1_caveat") != _c3().H1_CAVEAT:
+        raise GradeError("seal-outcome.json h1_caveat differs from the frozen H1_CAVEAT")
+    return {"U": u, "manifest": sm, "manifest_sha256": msha, "seal_note": note, "index": index,
+            "seal_outcome": out}  # fmt: skip
+
+
+def load_topas_c3(results: Path, index: dict[str, Any]) -> dict[int, dict[str, Any]]:
+    """The six campaign-3 TOPAS case records, bound to ``index.json`` and ``summary.json``."""
+    top = results / "topas-c3"
+    summ = loads((top / "summary.json").read_text())
+    if summ.get("schema") != "ionmc-v3009-topas-summary-c3-1":
+        raise GradeError("topas-c3/summary.json has an unexpected schema")
+    recs: dict[int, dict[str, Any]] = {}
+    for c in (*C3_DEPTH_CASES, *C3_THIN_CASES):
+        r = loads((top / f"case-{c}.json").read_text())
+        if (r.get("campaign") != 3 or r.get("case") != c or r.get("seal") != index.get("seal")
+                or r.get("schema") != "ionmc-v3009-topas-case-1"):  # fmt: skip
+            raise GradeError(f"topas-c3/case-{c}.json is not bound to campaign 3 / the seal note")
+        if (summ.get("cases") or {}).get(str(c), {}).get("point") != r.get("point"):
+            raise GradeError(f"topas-c3/case-{c}.json point differs from topas-c3/summary.json")
+        recs[c] = r
+    return recs
+
+
+def load_summaries_c3(results: Path, manifest: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """The 28 sealed summaries, each digest-checked against the manifest BEFORE any number is read."""
+    want = c3_units()
+    if sorted(manifest.get("units", {})) != sorted(want):
+        raise GradeError("the c3 seal manifest does not list exactly the 28 expected units")
+    out: dict[str, dict[str, Any]] = {}
+    for u in want:
+        raw = (results / "c3" / f"summary-{u}.json").read_bytes()
+        if sha(raw) != manifest["units"][u]["summary_sha256"]:
+            raise GradeError(f"summary-{u}.json: sha256 differs from the seal manifest")
+        s = loads(raw.decode())
+        if s.get("unit") != u:
+            raise GradeError(f"summary-{u}.json names unit {s.get('unit')!r}")
+        out[u] = s
+    return out
+
+
+# ---- per-arm and control row results (the campaign-2 row functions, TOL of the projectile)
+def grade_depth_c3(c: int, s: dict[str, Any], t: dict[str, Any]) -> dict[str, Any]:
+    ion = C3_CASE_ION[c]
+    tols = TOL[TOL_SET[ion]]
+    return {"case": c, "ion": ion, "sr1": sr1(s), "td_full_n": td_full_n(s, t),
+            "att": att(s, t, int(s["n"]), int(t["n_total"])),
+            "build_z": build_z(s, t, Z_P[ion], tols), "dist": dist(s, t, tols),
+            "lat_frag": lat_frag(s, t)}  # fmt: skip
+
+
+def grade_thin_c3(c: int, s: dict[str, Any], t: dict[str, Any]) -> dict[str, Any]:
+    ion = C3_CASE_ION[c]
+    tols = TOL[TOL_SET[ion]]
+    return {"case": c, "ion": ion, "thin": thin(s, t, Z_P[ion], tols),
+            "thin_pa": thin_pa(s, t, Z_P[ion], tols), "thin_pv": thin_pv(s, t, Z_P[ion], tols)}  # fmt: skip
+
+
+def grade_controls_c3(sums: dict[str, dict[str, Any]], topas: dict[int, dict[str, Any]],
+                      status: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:  # fmt: skip
+    """One entry per (row, ion): ``failed`` True is the required outcome; ``valid`` False if the
+    control unit is CONS-5-invalid (no comparison is computed, the row cannot PASS)."""
+    out: dict[str, dict[str, Any]] = {}
+    for prefix, row in C3_CONTROL_ROW.items():
+        for ion, (dc, tc) in C3_ION_CASES.items():
+            unit = f"c3-{prefix}-{ion}"
+            s = sums[unit]
+            case = tc if row == "thin" else dc
+            if s.get("case") != case:
+                raise GradeError(f"{unit}: control case {s.get('case')!r}, expected {case}")
+            names = [(unit, row)] if row != "thin" else [
+                (unit, "thin"), (f"c3-thinpa-{ion}", "thin_pa"), (f"c3-thinpv-{ion}", "thin_pv")]  # fmt: skip
+            for nm, r in names:
+                ent: dict[str, Any] = {"control": nm, "unit": unit, "row": r, "ion": ion,
+                                       "topas_case": case, "valid": status[unit]["within_bounds"] is not False}  # fmt: skip
+                if not ent["valid"]:
+                    ent.update(failed=None, result=None)
+                    out[nm] = ent
+                    continue
+                t, tols = topas[case], TOL[TOL_SET[ion]]
+                if r == "td_full_n":
+                    td, d = td_full_n(s, t), dist(s, t, tols)
+                    res: dict[str, Any] = {"td_full_n_a": td["a"], "dist_pass": d["pass"]}
+                    failed = (not td["a"]["pass"]) or (not d["pass"])
+                elif r == "att":
+                    res = att(s, t, int(s["n"]), int(t["n_total"]))
+                    failed = not res["pass"]
+                elif r == "build_z":
+                    res = build_z(s, t, Z_P[ion], tols)
+                    failed = not res["pass"]
+                elif r == "dist":
+                    res = dist(s, t, tols)
+                    failed = not res["pass"]
+                elif r == "lat_frag":
+                    res = lat_frag(s, t)
+                    failed = res["pass"] is not True
+                else:
+                    fn: Any = {"thin": thin, "thin_pa": thin_pa, "thin_pv": thin_pv}[r]
+                    res = fn(s, t, Z_P[ion], tols)
+                    failed = not res["pass"]
+                ent.update(failed=bool(failed), result=res)
+                out[nm] = ent
+    return out
+
+
+# ---- clarification 1 (c): the two-arm resolution on the scored estimators (D-12 addendum)
+def _est(s: dict[str, Any] | None, name: str | None) -> dict[str, Any] | None:
+    for e in ((s or {}).get("super_batches") or {}).get("estimators") or []:
+        if name is not None and e.get("name") == name:
+            return e  # type: ignore[no-any-return]
+    return None
+
+
+def _sign(x: float) -> int:
+    return (x > 0) - (x < 0)
+
+
+def estimator_key(comp: dict[str, Any]) -> str | None:
+    if comp["row"] == "ATT":
+        return "survival_primary_zp_at_0p9_r80"
+    if comp["row"] == "BUILD-Z":
+        return f"plane_fluence_z{comp['z']}_at_{str(comp['plane_frac']).replace('.', 'p')}_r80"
+    return None
+
+
+def c3_resolution(comp: dict[str, Any], s_b: dict[str, Any] | None,
+                  s_k: dict[str, Any] | None) -> dict[str, Any]:  # fmt: skip
+    """est / SE are READ from ``super_batches.estimators`` (``mean`` and ``se`` of the B = 10
+    super-batches); the test is applied only to DISCRIMINATING components with a K arm."""
+    key = estimator_key(comp)
+    eb, ek = _est(s_b, key), _est(s_k, key)
+    out: dict[str, Any] = {
+        "estimator": key, "est_B": eb and eb.get("mean"), "est_K": ek and ek.get("mean"),
+        "se_B": eb and eb.get("se"), "se_K": ek and ek.get("se"), "applicable": False,
+        "resolved": False, "sign_ok": False, "text": RES_NOT_APPLICABLE}  # fmt: skip
+    if comp.get("label") != "DISCRIMINATING":
+        return out
+    if key is None:
+        raise GradeError(f"no scored estimator mapping for {comp['id']}")
+    if s_k is None:
+        out["text"] = "resolution not applicable (no K arm)"
+        return out
+    out["applicable"] = True
+    out["text"] = RES_ATT_TEXT if comp["row"] == "ATT" else RES_BUILDZ_TEXT
+    if comp["row"] == "ATT":
+        expect = _sign(comp["S_K"] - comp["S_B"])
+        if expect != -_sign(comp["predicted_sign"]):
+            raise GradeError(f"{comp['id']}: predicate inconsistent (sign of S_K - S_B vs mu)")
+    else:
+        expect = _sign(comp["predicted_sign"])
+    if (eb is None or ek is None or eb.get("n_valid") != 10 or ek.get("n_valid") != 10
+            or any(v is None for v in (eb.get("mean"), ek.get("mean"), eb.get("se"), ek.get("se")))):  # fmt: skip
+        out["text"] += "; unresolved (batches missing)"
+        return out
+    diff = ek["mean"] - eb["mean"]
+    den = math.hypot(ek["se"], eb["se"])
+    out["diff"], out["threshold_3se"], out["expected_sign"] = diff, 3.0 * den, expect
+    out["sign_ok"] = _sign(diff) == expect and expect != 0
+    out["resolved"] = bool(den > 0.0 and abs(diff) >= 3.0 * den and out["sign_ok"])
+    return out
+
+
+def classify(comp: dict[str, Any], b: str, k: str, ctl: str,
+             resolution: dict[str, Any]) -> str:  # fmt: skip
+    """Class of one component.  ``b`` / ``k``: "pass", "fail", "not_evaluable", "not_graded" or
+    (K only) "none" (no K arm); ``ctl``: "fail" (required), "pass", "invalid"."""
+    if ctl in ("pass", "invalid"):
+        return NOT_PROVEN
+    if "not_evaluable" in (b, k):
+        return NOT_EVALUABLE
+    if k == "none":
+        return NON_DISC_NO_K
+    if "not_graded" in (b, k):
+        return NON_DISC_NOT_GRADED
+    if b == k:
+        return NON_DISC
+    if k == "fail":  # K FAIL, B PASS, control FAIL: no resolution test, every ion with a K arm
+        return K_CONTRADICTED
+    if comp["proj"] == "O":
+        return NON_DISC_O
+    if (comp["row"], comp["proj"], comp.get("z")) in _c3().A15_SWITCH_SUPPORT_EXCLUDED:
+        return NON_DISC_A15
+    if comp.get("label") != "DISCRIMINATING":
+        return NON_DISC_PRE
+    return K_SUPPORTED if resolution.get("resolved") else NON_DISC_UNRESOLVED
+
+
+def _comp_verdict(comp: dict[str, Any], res: dict[str, Any] | None) -> tuple[str, Any]:
+    """The pass/fail verdict of one predicate component in a row result (None = no arm)."""
+    if res is None:
+        return "none", None
+    row = res[C3_PRED_ROW[comp["row"]]]
+    if comp["row"] in ("BUILD-Z", "THIN", "THIN-PA", "THIN-PV"):
+        z, f = comp["z"], comp.get("plane_frac")
+        pts = [p for p in row["points"] if p["z"] == z and (comp["row"] != "BUILD-Z" or p["f"] == f)]
+        if len(pts) != 1:
+            raise GradeError(f"{comp['id']}: no unique graded point in the row result")
+        return ("pass" if pts[0]["pass"] else "fail"), pts[0]
+    if comp["row"] == "ATT":
+        return ("pass" if row["pass"] else "fail"), row
+    if row["pass"] is None:
+        return "not_graded", row
+    return ("pass" if row["pass"] else "fail"), row
+
+
+def grade_components(preds: dict[str, Any], arms: dict[tuple[int, str], dict[str, Any] | None],
+                     arm_sums: dict[tuple[int, str], dict[str, Any]], ctl: dict[str, dict[str, Any]],
+                     bad_units: set[str]) -> list[dict[str, Any]]:  # fmt: skip
+    """Every predicate component graded for B, K and the control of its row and ion."""
+    disc = set(preds["summary"]["discriminating"])
+    comps = preds["components"]
+    if {c["id"] for c in comps if c.get("label") == "DISCRIMINATING"} != disc:
+        raise GradeError("predicates.json: DISCRIMINATING labels differ from summary.discriminating")
+    out: list[dict[str, Any]] = []
+    for comp in comps:
+        c, ion, r = comp["case"], comp["proj"], C3_PRED_ROW[comp["row"]]
+        if C3_CASE_ION.get(c) != ion:
+            raise GradeError(f"{comp['id']}: case {c} does not belong to {ion}")
+        cname = {"att": "att", "build_z": "buildz", "dist": "dist", "lat_frag": "lat",
+                 "td_full_n": "tdfulln"}.get(r)
+        ce = ctl[f"c3-{cname}-{ion}" if cname else {"thin": f"c3-thin-{ion}", "thin_pa": f"c3-thinpa-{ion}",
+                                                    "thin_pv": f"c3-thinpv-{ion}"}[r]]  # fmt: skip
+        cv = "invalid" if not ce["valid"] else ("fail" if ce["failed"] else "pass")
+        unit_b, unit_k = f"c3-case{c}-B", f"c3-case{c}-K"
+        has_k = c in C3_K_CASES
+        bres, kres = arms[(c, "B")], (arms[(c, "K")] if has_k else None)
+        bv, bpt = ("not_evaluable", None) if unit_b in bad_units else _comp_verdict(comp, bres)
+        kv, kpt = (("none", None) if not has_k else
+                   ("not_evaluable", None) if unit_k in bad_units else _comp_verdict(comp, kres))  # fmt: skip
+        resn = c3_resolution(comp, arm_sums.get((c, "B")), arm_sums.get((c, "K")) if has_k else None)
+        klass = classify(comp, bv, kv, cv, resn)
+        # prospectively frozen flag: M_K = M_B for this component, it can never support or contradict K
+        no_k_power = comp.get("can_contradict_K") is False
+        if no_k_power and klass not in (NOT_PROVEN, NOT_EVALUABLE):
+            klass = comp.get("label") or "non-discriminating (M_K = M_B for this component, item (2))"
+        # section B.5 ATT gate: combined relative SE > ATT_GATE_SE in an arm -> report-only
+        att_gated = r == "att" and any(
+            isinstance(p, dict) and p.get("gating") is False for p in (bpt, kpt)
+        )
+        if att_gated and klass not in (NOT_PROVEN, NOT_EVALUABLE):
+            klass = "non-discriminating (ATT report-only: combined relative SE above the section B.5 gate)"
+        a15 = (comp["row"], ion, comp.get("z")) in _c3().A15_SWITCH_SUPPORT_EXCLUDED
+        out.append({
+            "id": comp["id"], "row": comp["row"], "case": c, "ion": ion, "z": comp.get("z"),
+            "plane_frac": comp.get("plane_frac"), "label": comp.get("label"),
+            "predicted_sign": comp.get("predicted_sign"), "can_contradict_K": comp.get("can_contradict_K"),
+            "B": bv, "K": None if kv == "none" else kv, "control": cv,
+            "est_B": resn["est_B"], "est_K": resn["est_K"], "se_B": resn["se_B"], "se_K": resn["se_K"],
+            "resolved": resn["resolved"], "sign_ok": resn["sign_ok"], "resolution": resn,
+            "class": klass, "a15_excluded": a15,
+            "report_only": att_gated,
+            "counts_for_11ab": klass == K_SUPPORTED and not a15 and not no_k_power,
+            "counts_for_11c": has_k and not no_k_power and not att_gated
+            and klass not in (NOT_PROVEN, NOT_EVALUABLE),
+            "blocks_default_switch": klass == K_CONTRADICTED and not no_k_power and not att_gated,
+            "point_B": bpt, "point_K": kpt,
+        })  # fmt: skip
+    return out
+
+
+def c3_report(kind: str, rec: dict[str, Any], sentences: dict[str, str]) -> str:
+    """The grade report text carried inside the record and printed (decision D-14)."""
+    so = rec["seal_outcome"]
+    lines = [f"V3-009 campaign 3 grade report ({kind}); not a clinical claim.",
+             f"seal outcome: {so['result']} at U {so['head_arg']}, manifest sha256 "
+             f"{so['manifest_sha256']}, builder log {so['log_dir']}; seal --verify log at U: "
+             f"{C3_SEAL_VERIFY_LOG}.",
+             f"labels: {', '.join(rec['labels'])}; reading: {rec['item10_reading']}.",
+             f"seen-adjacent references: {dumps(rec['seen_adjacent']).strip()}",
+             f"domain disclosure: {rec['domain_disclosure']}",
+             f"H1 caveat (A-15 (4)(c)): {rec['h1_caveat']}",
+             f"Limit (clarification 6 (c)): {sentences['clarification_6c']}",
+             f"Addendum 3 (e): {sentences['addendum_3e']}",
+             f"CONS-5: {rec['cons5']['verdict']}"]  # fmt: skip
+    for cp in rec["components"]:
+        lines.append(f"{cp['id']}: B={cp['B']} K={cp['K']} control={cp['control']} -> {cp['class']}")
+    lines.append(f"(11) counts: {rec['counts_11']}")
+    if rec["stop"]:
+        lines.append(f"STOP: {rec['stop']['reason']}")
+    return "\n".join(lines) + "\n"
+
+
+def run_c3(results: Path = RESULTS, *, plan: Path = PLAN, git: Any = None,
+           seal_check: Any = None) -> dict[str, Any]:  # fmt: skip
+    """Grade campaign 3 once and write ``c3/main-c3.json`` (22-24, controls, CONS-5, components)
+    and ``c3/thin-c3.json`` (25-27).  Every verdict is final (write-once).  A passing control is
+    recorded as NOT PROVEN for its (row, ion) and sets the section F STOP flag; the exit stays 0."""
+    sv = (seal_check or verify_seal_c3_light)(results, plan=plan, git=git)
+    man = sv["manifest"]
+    c3mod = _c3()
+    sentences = c3_plan_sentences(plan.read_text())
+    sums = load_summaries_c3(results, man)
+    topas = load_topas_c3(results, sv["index"])
+    preds = loads((results / "c3" / "predicates.json").read_text())
+    if man.get("item10_reading") != c3mod.ITEM10_READING or man.get("h1_caveat") != c3mod.H1_CAVEAT:
+        raise GradeError("seal manifest item10_reading / h1_caveat differ from the frozen constants")
+    status = {u: unit_status(s, u) for u, s in sums.items()}  # (i) CONS-5 for every unit
+    bad = {u for u, v in status.items() if v["within_bounds"] is False}
+    ctl = grade_controls_c3(sums, topas, status)  # (ii)
+    arms: dict[tuple[int, str], dict[str, Any] | None] = {}
+    arm_sums: dict[tuple[int, str], dict[str, Any]] = {}
+    for c in (*C3_DEPTH_CASES, *C3_THIN_CASES):  # (iii)
+        for a in (("B", "K") if c in C3_K_CASES else ("B",)):
+            u = f"c3-case{c}-{a}"
+            s = sums[u]
+            if s.get("case") != c or s.get("arm") != a:
+                raise GradeError(f"{u}: case/arm fields differ from the unit name")
+            arm_sums[(c, a)] = s
+            if u in bad:
+                arms[(c, a)] = None
+            else:
+                fn = grade_depth_c3 if c in C3_DEPTH_CASES else grade_thin_c3
+                arms[(c, a)] = fn(c, s, topas[c])
+    comps = grade_components(preds, arms, arm_sums, ctl, bad)
+    passing = sorted(f"{v['row']}/{v['ion']}" for v in ctl.values() if v["failed"] is False)
+    lat_report = sorted(v["ion"] for v in ctl.values() if v["row"] == "lat_frag" and v["failed"] is False)
+    for cp in comps:
+        cp["report_only"] = cp["report_only"] or (cp["row"] == "LAT-FRAG" and cp["ion"] in lat_report)
+    stop = ({"section_F_stop": True, "control_pass": passing, "step": C3_STOP_STEP,
+             "reason": f"control(s) passed: {', '.join(passing)} ({C3_STOP_STEP})"} if passing else None)  # fmt: skip
+    flags = {"control_pass": passing, "section_F_stop": bool(passing),
+             "lat_frag_report_only_ions": lat_report}  # fmt: skip
+
+    def part(kind: str, cases: tuple[int, ...], unit_filter: Any) -> dict[str, Any]:
+        cs = [cp for cp in comps if cp["case"] in cases]
+        units = {u: s for u, s in sums.items() if unit_filter(u)}
+        rec: dict[str, Any] = {
+            "schema": SCHEMA_C3, "campaign": 3, "kind": kind, "seal_outcome": sv["seal_outcome"],
+            "seal_verify_log_at_U": C3_SEAL_VERIFY_LOG, "seal": sv["seal_note"], "U": sv["U"],
+            "manifest_sha256": sv["manifest_sha256"], "labels": man["labels"],
+            "seen_adjacent": man["seen_adjacent"], "item10_reading": c3mod.ITEM10_READING,
+            "domain_disclosure": preds.get("domain_disclosure"), "h1_caveat": c3mod.H1_CAVEAT,
+            "a15_switch_support_excluded": [list(x) for x in c3mod.A15_SWITCH_SUPPORT_EXCLUDED],
+            "plan_sentences": sentences, "stop_flags": flags, "stop": stop,
+            "cons5": cons5(units),
+            "cases": {str(c): {a: arms[(c, a)] for a in ("B", "K") if (c, a) in arms} for c in cases},
+            "controls": {k: v for k, v in sorted(ctl.items()) if v["topas_case"] in cases},
+            "components": cs,
+            "counts_11": {"a_b_supported": sum(cp["counts_for_11ab"] for cp in cs),
+                          "c_examined": sum(cp["counts_for_11c"] for cp in cs),
+                          "c_blocking": sum(cp["blocks_default_switch"] for cp in cs)},  # fmt: skip
+            "not_a_clinical_claim": True}  # fmt: skip
+        rec["report"] = c3_report(kind, rec, sentences)
+        return with_digest(rec)
+
+    thin_set = {f"c3-case{c}-{a}" for c in C3_THIN_CASES for a in ("B", "K")}
+    thin_set |= {f"c3-thin-{i}" for i in C3_ION_CASES}
+    main_rec = part("main-c3", C3_DEPTH_CASES, lambda u: True)  # CONS-5 of all 28 units
+    thin_rec = part("thin-c3", C3_THIN_CASES, lambda u: u in thin_set)
+    out = results / "c3"
+    write_once(out / "main-c3.json", dumps(main_rec))
+    write_once(out / "thin-c3.json", dumps(thin_rec))
+    return {"main": main_rec, "thin": thin_rec}
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("cmd", choices=("cons5", "thin-he", "main", "heldout", "blind", "report"))
+    ap.add_argument("cmd", choices=("cons5", "thin-he", "main", "heldout", "blind", "report", "c3"))
     ap.add_argument("--results", type=Path, default=RESULTS)
     ap.add_argument("--out", type=Path, default=GRADING)
     ap.add_argument("--campaign", type=int, choices=(1, 2), default=1)
@@ -1477,6 +1944,16 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     try:
         c2 = a.campaign == 2 and a.cmd != "report"
+        if a.cmd == "c3":
+            if a.campaign != 1:
+                raise GradeError("c3 grading has no campaign flag")
+            res = run_c3(a.results, plan=a.plan)
+            print(res["main"]["report"], end="")
+            print(res["thin"]["report"], end="")
+            stop = res["main"]["stop"]
+            if stop:
+                print(f"STOP: {stop['reason']}")
+            return 0
         if a.cmd == "blind" and a.campaign != 2:
             raise GradeError("blind grading exists only for --campaign 2")
         if a.cmd == "thin-he" and a.campaign == 2:

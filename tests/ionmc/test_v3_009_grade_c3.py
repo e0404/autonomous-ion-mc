@@ -1,0 +1,644 @@
+"""V3-009 campaign-3 grader (``v3009_grade.py c3``) on SYNTHETIC summaries, predicates, topas-c3
+records and a fake git only (no real comparison, no TOPAS run, no ``seal_problem``).  Not a clinical
+claim."""
+
+# ruff: noqa: E501
+from __future__ import annotations
+
+import hashlib
+import importlib
+import importlib.util
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+NUC = ROOT / "validation/scripts/nuclear"
+sys.path.insert(0, str(NUC))
+
+
+def _mod(name: str, path: Path) -> Any:
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    m = importlib.util.module_from_spec(spec)
+    sys.modules[name] = m
+    spec.loader.exec_module(m)
+    return m
+
+
+G = _mod("v3009_grade_c3test", NUC / "v3009_grade.py")
+C = importlib.import_module("v3009_c3")
+REC = G._records()
+REAL_PLAN = (ROOT / "validation/plans/v3-009-acceptance.md").read_text()
+HEX = {k: c * 40 for k, c in zip("EUSTHRQ", "abcdef0", strict=False)}  # synthetic 40-hex commit ids
+NOTE = {"evidence_sha": HEX["E"], "sealing_head_sha": HEX["T"], "seal_manifest_commit": HEX["U"],
+        "seal_review_id": "REVIEW-" + "1" * 32, "seal_review_head": HEX["H"],
+        "validation_id": "VAL-20261224-203933-abcdef", "campaign": 3}  # fmt: skip
+ZP = {"He": 2, "C": 6, "O": 8}
+CASE_ION = {22: "He", 23: "C", 24: "O", 25: "He", 26: "C", 27: "O"}
+EST_B, EST_K = {"S": (0.3845, 0.001), "P": (1.0, 0.005)}, {"S": (0.4326, 0.001), "P": (0.9, 0.005)}
+
+
+def sha(b: bytes) -> str:
+    return hashlib.sha256(b).hexdigest()
+
+
+def counters(n: int, bad: bool = False) -> dict[str, Any]:
+    cnt = {k: 0 for k in (*G.COUNT_BOUNDS, *G.FROZEN_EXACT_ZERO)}
+    if bad:
+        cnt["partition_failure"] = n
+    fr = {k: cnt[k] / n for k in G.COUNT_BOUNDS} | {G.ENERGY_FRACTION: 0.0}
+    c = {"n_histories": n, "counts": cnt, "fractions": fr, "bounds": G.FROZEN_STORED_BOUNDS}
+    return {"combined": c}
+
+
+def idd(good: bool) -> list[float]:
+    y = [0.0] * 400
+    y[99] = 1.0
+    y[150], y[200] = (0.05, 0.0) if good else (0.5, 0.5)
+    return y
+
+
+def tails() -> list[float]:
+    import numpy as np
+
+    y = np.asarray(idd(True))
+    return [float(v) for v in G.O.tail_fractions(G.O.centres(y.size, 1.0), y, 100.0)]
+
+
+def point(zp: int) -> dict[str, Any]:
+    y = idd(True)
+    th = {f"z{z}": 0.3 for z in range(1, zp) if z >= zp - 2}
+    return {"r80_t_mm": 100.0, "r20_minus_r80_mm": 4.0, "s_xstar_all_gen": 0.5,
+            "plane_values": {f"z{z}": [1.0] * 4 for z in range(1, zp)}, "tail_fractions": tails(),
+            "idd_peak_fraction": max(y) / sum(y),
+            "lateral_second_moment_mm2": {"z1": [4.0, 4.0], "z2": [4.0, 4.0]},
+            "thin_partial": th, "thin_partial_pa": th, "thin_partial_pv": th}  # fmt: skip
+
+
+def estimators(
+    comps: list[dict[str, Any]], ion: str, arm: str, est: dict[str, Any]
+) -> list[dict[str, Any]]:
+    out = []
+    for cp in comps:
+        key = G.estimator_key(cp)
+        if key and cp["proj"] == ion:
+            m, se = (
+                (
+                    est.get(cp["id"])
+                    or (EST_B if arm == "B" else EST_K)["S" if cp["row"] == "ATT" else "P"]
+                )[:2]
+                if cp["id"] not in est
+                else est[cp["id"]][arm]
+            )
+            out.append(
+                {"name": key, "values": [m] * 10, "mean": m, "se": se, "n_valid": 10, "combined": m}
+            )
+    return out
+
+
+def summary(
+    unit: str,
+    case: int,
+    arm: str | None,
+    control: str,
+    good: bool,
+    comps: list[dict[str, Any]],
+    est: dict[str, Any],
+    cons5_bad: bool = False,
+    nn: int = 20000,
+) -> dict[str, Any]:
+    ion, zp = CASE_ION[case], ZP[CASE_ION[case]]
+    off = "tdfulln" in unit
+    s: dict[str, Any] = {"unit": unit, "case": case, "arm": arm, "control": control, "n": nn,
+                         "r80_mm": 100.0 if good else 110.0, "r20_minus_r80_mm": 4.0,
+                         "idd_mev_per_primary_1mm": idd(good), "nuclear": not off}  # fmt: skip
+    if off:
+        s["control"] = "none"
+        return s
+    thin = case >= 25
+    n = 20 if thin else 200
+    s["counters_summary"] = counters(nn, cons5_bad)
+    s["survival_primary_zp"] = [0.5 if good else 0.25] * n
+    fl = {str(z): [1.0 if good else 2.0] * n for z in range(1, zp + 1)}
+    if thin:
+        fl = {str(z): [1.0] * (n - 1) + [0.3 if good else 0.9] for z in range(1, zp)} | {
+            str(zp): [1.0] * n
+        }
+    s["fluence_per_z_2mm"] = fl
+    s["lateral_second_moment_mm2_z1_z2_at_0p5_0p95_r80"] = {
+        "1": [4.0 if good else 16.0] * 2,
+        "2": [4.0 if good else 16.0] * 2,
+    }
+    s["sr1"] = {"M_estimate": 0.01}
+    s["super_batches"] = {"B": 10, "estimators": estimators(comps, ion, arm or "B", est)}
+    return s
+
+
+def comp(
+    id_: str,
+    row: str,
+    case: int,
+    z: int | None,
+    frac: float | None,
+    sign: int,
+    label: str = "non-discriminating (below threshold)",
+) -> dict[str, Any]:
+    d = {"id": id_, "row": row, "case": case, "proj": CASE_ION[case], "z": z, "plane_frac": frac,
+         "predicted_sign": sign, "label": label, "can_contradict_K": True, "tol": 0.25}  # fmt: skip
+    if row == "ATT":
+        d |= {"S_B": 0.3845, "S_K": 0.4326}
+    return d
+
+
+def components() -> list[dict[str, Any]]:
+    out = []
+    for ion, (dc, tc) in G.C3_ION_CASES.items():
+        zp = ZP[ion]
+        out.append(comp(f"ATT-{ion}", "ATT", dc, zp, 0.9, -1 if ion == "C" else 0,
+                        "DISCRIMINATING" if ion == "C" else "cannot support K"))  # fmt: skip
+        out.append(comp(f"BUILD-Z-{ion}-z1-p0.25", "BUILD-Z", dc, 1, 0.25, -1,
+                        "DISCRIMINATING" if ion == "C" else "n/a"))  # fmt: skip
+        if ion != "He":
+            out.append(comp(f"BUILD-Z-{ion}-z3-p0.25", "BUILD-Z", dc, 3, 0.25, 1))
+        for r in ("DIST", "LAT-FRAG", "TD-FULL-N"):
+            out.append(comp(f"{r}-{ion}", r, dc, None, None, 0))
+        for r in ("THIN", "THIN-PA", "THIN-PV"):
+            out.append(comp(f"{r}-{ion}-z{zp - 1}", r, tc, zp - 1, None, 1))
+    return out
+
+
+class Fx:
+    """A synthetic results tree, plan and fake git."""
+
+    def __init__(self, tmp: Path, *, good: set[str] = frozenset(), cons5_bad: set[str] = frozenset(),
+                 n_of: dict[str, int] | None = None,
+                 est: dict[str, Any] | None = None) -> None:  # fmt: skip
+        self.res, self.plan = tmp / "res", tmp / "plan.md"
+        self.good, self.est, self.comps = set(good), est or {}, components()
+        c3, top = self.res / "c3", self.res / "topas-c3"
+        c3.mkdir(parents=True)
+        top.mkdir()
+        c6 = [ln for ln in REAL_PLAN.splitlines() if "A-13 clarification 6 (orchestrator" in ln][0]
+        a3 = [
+            ln
+            for ln in REAL_PLAN.splitlines()
+            if "A-13 clarification 5, addendum 3 (orchestrator" in ln
+        ][0]
+        self.plan.write_text(f"{c6}\n{a3}\n```json\n{json.dumps(NOTE)}\n```\n")
+        units: dict[str, Any] = {}
+        for u in G.c3_units():
+            if u.startswith("c3-case"):
+                case, arm = int(u[7:9]), u[10]
+                ctl, ok = "none", u in self.good
+            else:
+                pre, ion = u.split("-")[1:]
+                case = G.C3_ION_CASES[ion][1 if pre == "thin" else 0]
+                arm, ctl, ok = None, "ctl", u in self.good  # controls fail unless listed in good
+            s = summary(
+                u,
+                case,
+                arm,
+                ctl,
+                ok,
+                self.comps,
+                self.est,
+                u in cons5_bad,
+                (n_of or {}).get(u, 20000),
+            )
+            raw = json.dumps(s).encode()
+            (c3 / f"summary-{u}.json").write_bytes(raw)
+            units[u] = {"summary_sha256": sha(raw)}
+        pred = json.dumps({"components": self.comps, "domain_disclosure": "K2 extrapolation",
+                           "summary": {"discriminating": [c["id"] for c in self.comps if c["label"] == "DISCRIMINATING"]}})  # fmt: skip
+        (c3 / "predicates.json").write_text(pred)
+        self.man = {"units": units, "files_sha256": {"predicates.json": sha(pred.encode())},
+                    "seal_sha": HEX["S"], "labels": ["single-node", "same-technique"],
+                    "seen_adjacent": {"label": "seen-adjacent reference", "cases": {}},
+                    "item10_reading": C.ITEM10_READING, "h1_caveat": C.H1_CAVEAT}  # fmt: skip
+        self.man_raw = json.dumps(self.man).encode()
+        (c3 / "seal-manifest.json").write_bytes(self.man_raw)
+        sm = sha(self.man_raw)
+        self.index = {"seal": NOTE, "seal_topology": {"U": HEX["U"], "manifest_sha256": sm}}
+        (top / "index.json").write_text(json.dumps(self.index))
+        cases = {}
+        for c in CASE_ION:
+            r = {"schema": "ionmc-v3009-topas-case-1", "campaign": 3, "case": c, "seal": NOTE,
+                 "point": point(ZP[CASE_ION[c]]), "n_total": 40000, "se_part_to_part": {"r80_t_mm": 0.01}}  # fmt: skip
+            (top / f"case-{c}.json").write_text(json.dumps(r))
+            cases[str(c)] = {"point": r["point"], "se_part_to_part": r["se_part_to_part"]}
+        (top / "summary.json").write_text(
+            json.dumps({"schema": "ionmc-v3009-topas-summary-c3-1", "cases": cases})
+        )
+        self.outcome = {"schema": G.C3_SEAL_OUTCOME_SCHEMA, "head_arg": HEX["U"], "verify_runs": True,
+                        "result": "OK", "manifest_sha256": sm, "log_dir": "20261225T000000Z-c3-seal",
+                        "h1_caveat": C.H1_CAVEAT}  # fmt: skip
+        (top / "seal-outcome.json").write_text(json.dumps(self.outcome))
+        self.adders = {REC.C3_SEAL_MANIFEST_REL: [HEX["U"]]}
+        self.parents = {HEX["U"]: [HEX["S"]]}
+        self.blobs = {("HEAD", REC.PLAN_REL): self.plan.read_bytes(), (HEX["U"], REC.C3_SEAL_MANIFEST_REL): self.man_raw,
+                      ("HEAD", REC.C3_SEAL_MANIFEST_REL): self.man_raw,
+                      ("HEAD", f"{REC.C3_REL}/predicates.json"): pred.encode()}  # fmt: skip
+
+    def git(self) -> Any:
+        def blob(r: str, p: str) -> bytes:
+            return self.blobs[(r, p)]
+
+        return REC.Git(blob, lambda r, p: "x", lambda r: r, lambda a, b: True, lambda r: self.parents[r],
+                       lambda r, p: self.adders[p], lambda r, s: [])  # fmt: skip
+
+    def run(self, **kw: Any) -> dict[str, Any]:
+        return G.run_c3(self.res, plan=self.plan, git=self.git(), **kw)
+
+    def rewrite(self, rel: str, fn: Any) -> None:
+        p = self.res / rel
+        d = json.loads(p.read_text())
+        fn(d)
+        p.write_text(json.dumps(d))
+
+
+def comps_of(res: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {c["id"]: c for r in ("main", "thin") for c in res[r]["components"]}
+
+
+ALL_GOOD = {f"c3-case{c}-{a}" for c in CASE_ION for a in ("B", "K")}
+
+
+def test_accepted_run_writes_both_records_and_pins_sentences(tmp_path: Path, capsys: Any) -> None:
+    fx = Fx(tmp_path, good=ALL_GOOD)
+    res = fx.run()
+    for nm in ("main-c3.json", "thin-c3.json"):
+        rec = G.load_record(fx.res / "c3" / nm)
+        assert rec["campaign"] == 3 and rec["not_a_clinical_claim"] is True
+        assert rec["stop"] is None and rec["stop_flags"]["section_F_stop"] is False
+        assert rec["seal_verify_log_at_U"] == "20261224T203933Z-c3-seal-verify-u"
+        assert rec["h1_caveat"] == C.H1_CAVEAT and C.H1_CAVEAT in rec["report"]
+        assert (
+            rec["labels"] == ["single-node", "same-technique"]
+            and rec["item10_reading"] in rec["report"]
+        )
+    assert {c["class"] for c in comps_of(res).values()} == {G.NON_DISC, G.NON_DISC_NO_K}
+    assert res["main"]["cons5"]["verdict"] == "PASS" and len(res["main"]["cons5"]["units"]) == 28
+    assert len(res["main"]["controls"]) == 15 and len(res["thin"]["controls"]) == 9
+    assert fx.res.joinpath("c3/main-c3.json").read_text() == G.dumps(res["main"])
+    fx.run()  # identical content is accepted; the records are not rewritten
+    fx.rewrite("topas-c3/case-22.json", lambda d: d["point"].update(r80_t_mm=50.0))
+    with pytest.raises(G.GradeError):  # a changed verdict never overwrites a record (write-once)
+        fx.rewrite(
+            "topas-c3/summary.json", lambda d: d["cases"]["22"]["point"].update(r80_t_mm=50.0)
+        )
+        fx.run()
+
+
+def test_report_quotes_plan_sentences_verbatim(tmp_path: Path) -> None:
+    s = G.c3_plan_sentences(REAL_PLAN)
+    assert s["clarification_6c"].startswith("Limit: this proves each bound run was requested after")
+    assert s["clarification_6c"].endswith("beside the unchanged addendum 3 (e) sentence.")
+    assert s["addendum_3e"].startswith("After the seal witness W_T, the host runner refused")
+    assert s["addendum_3e"].endswith("outside the host-run archive closure.")
+    assert s["clarification_6c"] in REAL_PLAN and s["addendum_3e"] in REAL_PLAN
+    rep = Fx(tmp_path, good=ALL_GOOD).run()["main"]["report"]
+    assert s["clarification_6c"] in rep and s["addendum_3e"] in rep
+    assert rep.index(s["clarification_6c"]) < rep.index(s["addendum_3e"])
+    assert (
+        "20261225T000000Z-c3-seal" in rep
+        and HEX["U"] in rep
+        and "20261224T203933Z-c3-seal-verify-u" in rep
+    )
+    body = C.plan_section_bytes(
+        REAL_PLAN,
+        "### Amendment A-15 \u2014 disposition of the A-14 FIRED row: H1-12C FIRED and uncorrected (2026-12-22)",
+    )
+    assert body is not None and C.H1_CAVEAT.encode() in body
+
+
+@pytest.mark.parametrize(
+    "what", ["absent", "not_ok", "wrong_head", "wrong_digest", "caveat", "refusal"]
+)
+def test_seal_outcome_refusals(tmp_path: Path, what: str) -> None:
+    fx = Fx(tmp_path, good=ALL_GOOD)
+    out = fx.res / "topas-c3/seal-outcome.json"
+    if what == "absent":
+        out.unlink()
+    elif what == "refusal":
+        (fx.res / "topas-c3/refusal.json").write_text("{}")
+    else:
+        key = {"not_ok": ("result", "FAIL"), "wrong_head": ("head_arg", HEX["T"]),
+               "wrong_digest": ("manifest_sha256", "0" * 64), "caveat": ("h1_caveat", "x")}[what]  # fmt: skip
+        fx.rewrite("topas-c3/seal-outcome.json", lambda d: d.update([key]))
+    with pytest.raises(G.GradeError):
+        fx.run()
+    assert not (fx.res / "c3/main-c3.json").exists()
+
+
+@pytest.mark.parametrize("what", ["adders", "parents", "manifest_head", "manifest_tree", "file_head",
+                                  "file_tree", "index_seal", "index_topo", "case_seal"])  # fmt: skip
+def test_topology_and_digest_refusals(tmp_path: Path, what: str) -> None:
+    fx = Fx(tmp_path, good=ALL_GOOD)
+    if what == "adders":
+        fx.adders[REC.C3_SEAL_MANIFEST_REL] = [HEX["U"], HEX["T"]]
+    elif what == "parents":
+        fx.parents[HEX["U"]] = [HEX["T"]]
+    elif what == "manifest_head":
+        fx.blobs[("HEAD", REC.C3_SEAL_MANIFEST_REL)] = fx.man_raw + b" "
+    elif what == "manifest_tree":
+        (fx.res / "c3/seal-manifest.json").write_bytes(fx.man_raw + b" ")
+    elif what == "file_head":
+        fx.blobs[("HEAD", f"{REC.C3_REL}/predicates.json")] = b"{}"
+    elif what == "file_tree":
+        (fx.res / "c3/predicates.json").write_text("{}")
+    elif what == "index_seal":
+        fx.rewrite("topas-c3/index.json", lambda d: d["seal"].update(seal_review_head=HEX["R"]))
+    elif what == "index_topo":
+        fx.rewrite("topas-c3/index.json", lambda d: d["seal_topology"].update(U=HEX["T"]))
+    else:  # TOPAS records not bound to seal note 3
+        fx.rewrite("topas-c3/case-23.json", lambda d: d["seal"].update(seal_review_head=HEX["R"]))
+    with pytest.raises(G.GradeError):
+        fx.run()
+
+
+def test_summary_digest_and_campaign_flag_refusals(tmp_path: Path) -> None:
+    fx = Fx(tmp_path, good=ALL_GOOD)
+    p = fx.res / "c3/summary-c3-case23-K.json"
+    p.write_text(p.read_text().replace('"n": 20000', '"n": 20001', 1))
+    with pytest.raises(G.GradeError, match="sha256 differs"):
+        fx.run()
+    with pytest.raises(SystemExit):  # --campaign 3 is an argparse error (T-h1)
+        G.main(["c3", "--campaign", "3", "--results", str(fx.res)])
+
+
+def test_grader_never_calls_seal_problem_or_rebuild(tmp_path: Path, monkeypatch: Any) -> None:
+    calls: list[str] = []
+    monkeypatch.setattr(C, "seal_problem", lambda *a, **k: calls.append("seal_problem"))
+    rec = G._records()
+    monkeypatch.setattr(G, "_records", lambda: rec)
+    for nm in ("build_records_c3", "build_summaries", "rebuild_summaries"):
+        if hasattr(rec, nm):
+            monkeypatch.setattr(rec, nm, lambda *a, **k: calls.append("rebuild"))
+    Fx(tmp_path, good=ALL_GOOD).run()
+    assert calls == []
+
+
+def test_grading_changes_no_pinned_file(tmp_path: Path) -> None:
+    fx = Fx(tmp_path, good=ALL_GOOD)
+    pinned = {
+        p: (fx.res / "c3" / p).read_bytes() for p in (*fx.man["files_sha256"], "seal-manifest.json")
+    }
+    pinned |= {
+        f"summary-{u}.json": (fx.res / "c3" / f"summary-{u}.json").read_bytes()
+        for u in G.c3_units()
+    }
+    before = {p.name for p in (fx.res / "c3").iterdir()}
+    fx.run()
+    assert all((fx.res / "c3" / p).read_bytes() == b for p, b in pinned.items())
+    assert {p.name for p in (fx.res / "c3").iterdir()} - before == {"main-c3.json", "thin-c3.json"}
+    fx.run()  # the manifest-pinned structure still verifies with the new files present
+    assert G.verify_seal_c3_light(fx.res, plan=fx.plan, git=fx.git())["U"] == HEX["U"]
+
+
+def test_control_pass_gives_not_proven_stop_and_exit_zero(
+    tmp_path: Path, capsys: Any, monkeypatch: Any
+) -> None:
+    fx = Fx(tmp_path, good=ALL_GOOD | {"c3-att-C", "c3-buildz-O"})
+    res = fx.run()
+    cs = comps_of(res)
+    assert cs["ATT-C"]["class"] == G.NOT_PROVEN and cs["ATT-C"]["control"] == "pass"
+    assert (
+        cs["BUILD-Z-O-z1-p0.25"]["class"] == G.NOT_PROVEN
+        and cs["BUILD-Z-O-z3-p0.25"]["class"] == G.NOT_PROVEN
+    )
+    assert (
+        cs["BUILD-Z-C-z1-p0.25"]["class"] == G.NON_DISC and cs["ATT-O"]["class"] == G.NON_DISC
+    )  # others stay graded
+    assert cs["ATT-C"]["B"] == "pass" and cs["ATT-C"]["K"] == "pass"  # every verdict still recorded
+    for r in ("main", "thin"):
+        assert res[r]["stop_flags"]["section_F_stop"] is True and res[r]["stop"][
+            "reason"
+        ].startswith("control(s) passed")
+        assert res[r]["stop_flags"]["control_pass"] == ["att/C", "build_z/O"]
+    orig = G.verify_seal_c3_light
+    monkeypatch.setattr(
+        G,
+        "verify_seal_c3_light",
+        lambda results, plan=G.PLAN, git=None: orig(results, plan=plan, git=fx.git()),
+    )
+    assert G.main(["c3", "--results", str(fx.res), "--plan", str(fx.plan)]) == 0
+    assert capsys.readouterr().out.rstrip().splitlines()[-1].startswith("STOP: ")
+
+
+def test_lat_frag_control_pass_makes_row_report_only_and_stops(tmp_path: Path) -> None:
+    res = Fx(tmp_path, good=ALL_GOOD | {"c3-lat-C"}).run()
+    cs = comps_of(res)
+    assert cs["LAT-FRAG-C"]["class"] == G.NOT_PROVEN and cs["LAT-FRAG-C"]["report_only"] is True
+    assert cs["LAT-FRAG-O"]["report_only"] is False and cs["DIST-C"]["class"] == G.NON_DISC
+    assert res["main"]["stop_flags"]["section_F_stop"] is True
+    assert res["main"]["stop_flags"]["lat_frag_report_only_ions"] == ["C"]
+
+
+def test_thin_control_passing_against_pa_or_pv_is_per_ion(tmp_path: Path) -> None:
+    res = Fx(tmp_path, good=ALL_GOOD | {"c3-thin-He"}).run()
+    cs = comps_of(res)
+    for r in ("THIN", "THIN-PA", "THIN-PV"):
+        assert cs[f"{r}-He-z1"]["class"] == G.NOT_PROVEN and cs[f"{r}-C-z5"]["class"] == G.NON_DISC
+
+
+def test_k_supported_needs_resolution_and_discriminating_non_a15_non_o(tmp_path: Path) -> None:
+    good = ALL_GOOD - {"c3-case23-B", "c3-case24-B"}  # B FAIL, K PASS at C 23 and O 24
+    cs = comps_of(Fx(tmp_path, good=good).run())
+    assert (
+        cs["ATT-C"]["class"] == G.K_SUPPORTED and cs["ATT-C"]["resolved"] and cs["ATT-C"]["sign_ok"]
+    )
+    assert (
+        cs["ATT-C"]["counts_for_11ab"] is True
+        and cs["ATT-C"]["est_K"] == 0.4326
+        and cs["ATT-C"]["se_B"] == 0.001
+    )
+    assert "survival estimator" in cs["ATT-C"]["resolution"]["text"]
+    assert cs["BUILD-Z-C-z3-p0.25"]["class"] == G.NON_DISC_PRE  # not DISCRIMINATING
+    assert cs["BUILD-Z-C-z3-p0.25"]["resolution"]["text"] == G.RES_NOT_APPLICABLE
+    for i in ("ATT-O", "BUILD-Z-O-z1-p0.25", "DIST-O"):  # O never counts FOR K
+        assert cs[i]["class"] == G.NON_DISC_O and cs[i]["counts_for_11ab"] is False
+
+
+def test_a15_component_is_graded_but_never_supports(tmp_path: Path) -> None:
+    good = ALL_GOOD - {"c3-case23-B"}
+    cs = comps_of(Fx(tmp_path, good=good).run())
+    c = cs["BUILD-Z-C-z1-p0.25"]
+    assert c["label"] == "DISCRIMINATING" and c["B"] == "fail" and c["K"] == "pass"
+    assert (
+        c["class"] == G.NON_DISC_A15
+        and c["counts_for_11ab"] is False
+        and c["counts_for_11c"] is True
+    )
+    assert (
+        c["resolved"] is True and c["a15_excluded"] is True
+    )  # resolution still computed and reported
+
+
+def test_unresolved_and_wrong_sign_difference(tmp_path: Path) -> None:
+    good = ALL_GOOD - {"c3-case23-B"}
+    est = {"ATT-C": {"B": (0.3845, 0.05), "K": (0.4326, 0.05)}}  # |diff| < 3 SE
+    c = comps_of(Fx(tmp_path / "a", good=good, est=est).run())["ATT-C"]
+    assert c["class"] == G.NON_DISC_UNRESOLVED and c["resolved"] is False
+    est = {"ATT-C": {"B": (0.4326, 0.001), "K": (0.3845, 0.001)}}  # resolved size, wrong sign
+    c = comps_of(Fx(tmp_path / "b", good=good, est=est).run())["ATT-C"]
+    assert c["class"] == G.NON_DISC_UNRESOLVED and c["sign_ok"] is False
+    est = {"ATT-C": {"B": (0.4, 0.0), "K": (0.5, 0.0)}}  # zero SE cannot resolve
+    c = comps_of(Fx(tmp_path / "c", good=good, est=est).run())["ATT-C"]
+    assert c["class"] == G.NON_DISC_UNRESOLVED
+
+
+def test_contradiction_needs_no_resolution_and_blocks_for_o(tmp_path: Path) -> None:
+    good = ALL_GOOD - {"c3-case23-K", "c3-case24-K"}  # K FAIL, B PASS, control FAIL
+    est = {"ATT-C": {"B": (0.4, 0.5), "K": (0.4, 0.5)}}  # no resolution at all
+    res = Fx(tmp_path, good=good, est=est).run()
+    cs = comps_of(res)
+    assert cs["ATT-C"]["class"] == G.K_CONTRADICTED and cs["ATT-C"]["blocks_default_switch"] is True
+    assert (
+        cs["LAT-FRAG-O"]["class"] == G.NON_DISC_NOT_GRADED
+    )  # the K R80 shift leaves no graded plane
+    for i in ("ATT-O", "BUILD-Z-O-z1-p0.25", "TD-FULL-N-O", "BUILD-Z-C-z3-p0.25"):
+        assert cs[i]["class"] == G.K_CONTRADICTED and cs[i]["counts_for_11c"] is True
+    assert cs["ATT-O"]["counts_for_11ab"] is False
+    assert (
+        res["main"]["counts_11"]["c_blocking"] >= 10
+        and res["main"]["counts_11"]["a_b_supported"] == 0
+    )
+
+
+def test_he_has_no_k_arm_and_gives_no_k_evidence(tmp_path: Path) -> None:
+    res = Fx(tmp_path, good={"c3-case22-B", "c3-case25-B"} | ALL_GOOD).run()
+    c = comps_of(res)["ATT-He"]
+    assert c["K"] is None and c["class"] == G.NON_DISC_NO_K and c["counts_for_11c"] is False
+    assert "22" in res["main"]["cases"] and list(res["main"]["cases"]["22"]) == ["B"]
+
+
+def test_cons5_failed_case_unit_is_not_evaluable_and_invalid_control_cannot_pass(
+    tmp_path: Path,
+) -> None:
+    fx = Fx(tmp_path, good=ALL_GOOD | {"c3-dist-C"}, cons5_bad={"c3-case24-K", "c3-dist-C"})
+    res = fx.run()
+    cs = comps_of(res)
+    assert cs["ATT-O"]["class"] == G.NOT_EVALUABLE and cs["ATT-O"]["K"] == "not_evaluable"
+    assert cs["DIST-C"]["control"] == "invalid" and cs["DIST-C"]["class"] == G.NOT_PROVEN
+    assert res["main"]["cons5"]["verdict"] == "FAIL"
+    assert (
+        res["main"]["stop_flags"]["section_F_stop"] is False
+    )  # an invalid control is not a passing control
+
+
+def test_discriminating_component_without_mapping_is_refused(tmp_path: Path) -> None:
+    fx = Fx(tmp_path, good=ALL_GOOD)
+
+    def mut(d: dict[str, Any]) -> None:
+        for c in d["components"]:
+            if c["id"] == "DIST-C":
+                c["label"] = "DISCRIMINATING"
+        d["summary"]["discriminating"].append("DIST-C")
+
+    p = fx.res / "c3/predicates.json"
+    d = json.loads(p.read_text())
+    mut(d)
+    p.write_text(json.dumps(d))
+    fx.man["files_sha256"]["predicates.json"] = sha(p.read_bytes())
+    fx.man_raw = json.dumps(fx.man).encode()
+    (fx.res / "c3/seal-manifest.json").write_bytes(fx.man_raw)
+    fx.blobs[("HEAD", f"{REC.C3_REL}/predicates.json")] = p.read_bytes()
+    fx.blobs[(HEX["U"], REC.C3_SEAL_MANIFEST_REL)] = fx.blobs[
+        ("HEAD", REC.C3_SEAL_MANIFEST_REL)
+    ] = fx.man_raw
+    newsha = sha(fx.man_raw)
+    fx.rewrite(
+        "topas-c3/index.json",
+        lambda d: d.update(seal_topology={"U": HEX["U"], "manifest_sha256": newsha}),
+    )
+    fx.rewrite("topas-c3/seal-outcome.json", lambda d: d.update(manifest_sha256=newsha))
+    with pytest.raises(G.GradeError, match="no scored estimator mapping for DIST-C"):
+        fx.run()
+
+
+def test_classify_rules_directly() -> None:
+    cp = {"proj": "C", "row": "ATT", "z": 6, "label": "DISCRIMINATING"}
+    res = {"resolved": True}
+    assert G.classify(cp, "fail", "pass", "pass", res) == G.NOT_PROVEN
+    assert G.classify(cp, "pass", "pass", "fail", res) == G.NON_DISC
+    assert G.classify(cp, "fail", "fail", "fail", res) == G.NON_DISC
+    assert G.classify(cp, "pass", "fail", "fail", {"resolved": False}) == G.K_CONTRADICTED
+    assert G.classify(cp, "fail", "pass", "fail", res) == G.K_SUPPORTED
+    assert G.classify({**cp, "proj": "O"}, "fail", "pass", "fail", res) == G.NON_DISC_O
+    assert (
+        G.classify({**cp, "row": "BUILD-Z", "z": 2}, "fail", "pass", "fail", res) == G.NON_DISC_A15
+    )
+    assert G.classify({**cp, "label": "x"}, "fail", "pass", "fail", res) == G.NON_DISC_PRE
+
+
+def test_can_contradict_k_false_is_never_contradicted_nor_blocking(tmp_path: Path) -> None:
+    fx = Fx(tmp_path, good=ALL_GOOD - {"c3-case24-K"})  # K FAIL, B PASS at O 24
+    for nm in ("predicates.json",):
+        d = json.loads((fx.res / "c3" / nm).read_text())
+        for c in d["components"]:
+            if c["id"] == "TD-FULL-N-O":
+                c["can_contradict_K"], c["label"] = False, "non-discriminating for K (M_K = M_B)"
+        raw = json.dumps(d)
+        (fx.res / "c3" / nm).write_text(raw)
+        fx.man["files_sha256"][nm] = sha(raw.encode())
+        fx.blobs[("HEAD", f"{REC.C3_REL}/{nm}")] = raw.encode()
+    fx.man_raw = json.dumps(fx.man).encode()
+    (fx.res / "c3/seal-manifest.json").write_bytes(fx.man_raw)
+    fx.blobs[(HEX["U"], REC.C3_SEAL_MANIFEST_REL)] = fx.blobs[
+        ("HEAD", REC.C3_SEAL_MANIFEST_REL)
+    ] = fx.man_raw
+    ms = sha(fx.man_raw)
+    fx.rewrite(
+        "topas-c3/index.json",
+        lambda d: d.update(seal_topology={"U": HEX["U"], "manifest_sha256": ms}),
+    )
+    fx.rewrite("topas-c3/seal-outcome.json", lambda d: d.update(manifest_sha256=ms))
+    cs = comps_of(fx.run())
+    c = cs["TD-FULL-N-O"]
+    assert c["B"] == "pass" and c["K"] == "fail" and c["control"] == "fail"
+    assert c["class"] == "non-discriminating for K (M_K = M_B)"
+    assert not (c["counts_for_11ab"] or c["counts_for_11c"] or c["blocks_default_switch"])
+    assert cs["ATT-O"]["class"] == G.K_CONTRADICTED  # a flagged-True component still contradicts
+
+
+def test_att_gate_report_only_both_branches(tmp_path: Path) -> None:
+    good = ALL_GOOD - {"c3-case24-K"}
+    ok = comps_of(Fx(tmp_path / "a", good=good).run())["ATT-O"]
+    assert (
+        ok["report_only"] is False
+        and ok["class"] == G.K_CONTRADICTED
+        and ok["blocks_default_switch"]
+    )
+    res = Fx(tmp_path / "b", good=good, n_of={"c3-case24-K": 400}).run()
+    g = comps_of(res)["ATT-O"]
+    assert g["B"] == "pass" and g["K"] == "fail"  # verdicts recorded
+    assert g["report_only"] is True and g["class"].startswith("non-discriminating (ATT report-only")
+    assert not (g["counts_for_11ab"] or g["counts_for_11c"] or g["blocks_default_switch"])
+
+
+def test_c3_point_keys_exist_in_real_campaign2_records() -> None:
+    d = ROOT / "validation/results/nuclear/v3-009/topas-c2"
+    depth, thin = (
+        json.loads((d / "case-16.json").read_text()),
+        json.loads((d / "case-19.json").read_text()),
+    )
+    assert (
+        depth["schema"] == "ionmc-v3009-topas-case-1"
+        and thin["schema"] == "ionmc-v3009-topas-case-1"
+    )
+    for k in ("r80_t_mm", "r20_minus_r80_mm", "s_xstar_all_gen", "plane_values", "tail_fractions",
+              "idd_peak_fraction", "lateral_second_moment_mm2"):  # fmt: skip
+        assert k in depth["point"], k
+    assert (
+        "z1" in depth["point"]["plane_values"]
+        and "z1" in depth["point"]["lateral_second_moment_mm2"]
+    )
+    assert "n_total" in depth and "r80_t_mm" in depth["se_part_to_part"]
+    for k in ("thin_partial", "thin_partial_pa", "thin_partial_pv"):
+        assert k in thin["point"] and "z1" in thin["point"][k], k
+    assert "n_total" in thin
