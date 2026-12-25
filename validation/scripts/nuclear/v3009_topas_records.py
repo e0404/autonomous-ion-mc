@@ -22,10 +22,12 @@ the manifest at HEAD on 2026-12-15; campaign-1 runs bind to the sealed blob at t
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime
 import hashlib
 import importlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -1083,6 +1085,10 @@ def build_records_c3(
     log_dir_name: str | None = None,
     log_root: Path | None = None,
     verify_seal: bool = True,
+    wt_root: Path | None = None,
+    runs_path: Path | None = None,
+    out_path: Path | None = None,
+    runs_sha256: str | None = None,
 ) -> dict[str, str]:
     """Campaign-3 records ``{relative path under topas-c3/: text}`` (A-13 clarification 12 (a)(d)(e)(f)).
 
@@ -1095,6 +1101,7 @@ def build_records_c3(
         return _build_records_c3(
             attempts, cache, log, root=root, git=git, trust=trust, seal_runner=seal_runner,
             log_dir_name=log_dir_name, log_root=log_root, verify_seal=verify_seal,
+            live={"wt": wt_root or root, "runs": runs_path, "out": out_path, "runs_sha256": runs_sha256},
         )  # fmt: skip
     except C3Refusal:
         raise
@@ -1117,6 +1124,7 @@ def _build_records_c3(
     log_dir_name: str | None,
     log_root: Path | None,
     verify_seal: bool,
+    live: dict[str, Any],
 ) -> dict[str, str]:
     _check_attempts_c3(attempts)
     git = git or default_git(root)
@@ -1141,7 +1149,12 @@ def _build_records_c3(
         logs_dir = (log_root if log_root is not None else _test_logs_root(root)) / log_dir_name
         if not logs_dir.is_dir():
             raise _ref(f"log directory {log_dir_name} does not exist under the test-logs root")
-        log_bind = _log_binding_c3(logs_dir, log_dir_name, git.rev_parse("HEAD"), building=True)
+        if live["runs"] is None or live["out"] is None or live["runs_sha256"] is None:
+            raise _ref("build needs the live --runs file, its digest and --out to bind the logged command")
+        log_bind = _log_binding_c3(
+            logs_dir, log_dir_name, git.rev_parse("HEAD"), building=True,
+            wt_root=live["wt"], live={**live, "cache": cache},
+        )  # fmt: skip
     # attempts: the succeeded attempt of every part is bound; a failed-at-runner first attempt may
     # be followed by exactly one retry with the identical bundle and seed (clarification 12 (d))
     rid_of: dict[tuple[int, int], str] = {}
@@ -1291,25 +1304,71 @@ def _parse_utc(text: Any) -> datetime.datetime:
     return t if t.tzinfo else t.replace(tzinfo=datetime.UTC)
 
 
-def _command_names_build(cmd: str, log_dir: str) -> bool:
-    """Whether the logged command line is this builder invocation (``build --campaign 3
-    --log-dir-name <log_dir>``; the interpreter path and other options may vary)."""
+def _build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0], allow_abbrev=False)
+    ap.add_argument("cmd", choices=("build", "check", "pfilt", "smoke"))
+    ap.add_argument("--runs", type=Path)
+    ap.add_argument("--run")
+    ap.add_argument("--cache", type=Path, default=ROOT / ".ionmc-cache/reference-runs")
+    ap.add_argument("--out", type=Path, default=None)
+    ap.add_argument("--campaign", type=int, choices=(1, 2, 3), default=1)
+    ap.add_argument("--log-dir-name", default=None)
+    return ap
+
+
+def _rel_in_tree(p: Path, wt: Path, what: str) -> str:
+    """``p`` relative to the worktree root (refused if it lies outside: keeps the record portable)."""
+    try:
+        return p.resolve().relative_to(wt.resolve()).as_posix()
+    except ValueError as exc:
+        raise _ref(f"{what} lies outside the worktree root") from exc
+
+
+def _command_binding_c3(cmd: str, log_dir: str, wt: Path, expect: dict[str, Path]) -> None:
+    """The logged command must be THE campaign-3 records build: exactly one token resolves to this
+    script, the tokens after it parse with the builder's own parser (no repeated option) to ``build
+    --campaign 3 --log-dir-name <log_dir>`` with ``--runs/--cache/--out`` resolving to ``expect``."""
     try:
         tok = shlex.split(cmd)
-    except ValueError:
-        return False
-
-    def opt(name: str, value: str) -> bool:
-        return f"{name}={value}" in tok or any(
-            a == name and b == value for a, b in zip(tok, tok[1:], strict=False)
-        )
-
-    return "build" in tok and opt("--campaign", "3") and opt("--log-dir-name", log_dir)
+    except ValueError as exc:
+        raise _ref("logged command does not run the records builder (unparseable)") from exc
+    me = Path(__file__).resolve()
+    hits = []
+    for i, t in enumerate(tok):
+        try:
+            if (wt / t).resolve() == me:
+                hits.append(i)
+        except (OSError, ValueError, RuntimeError):
+            continue
+    if len(hits) != 1:
+        raise _ref("logged command does not run the records builder (script token not found exactly once)")
+    k = hits[0]
+    if any(t.endswith(".py") for t in tok[:k]):
+        raise _ref("logged command does not run the records builder (another python script precedes it)")
+    rest = tok[k + 1 :]
+    names = [t.split("=", 1)[0] for t in rest if t.startswith("--")]
+    if len(names) != len(set(names)):
+        raise _ref("logged command repeats an option")
+    if not {"--runs", "--cache", "--out", "--log-dir-name", "--campaign"} <= set(names):
+        raise _ref("logged command is not a complete build invocation (needs --runs --cache --out "
+                   "--campaign --log-dir-name)")  # fmt: skip
+    err = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(err):
+            a = _build_parser().parse_args(rest)
+    except SystemExit as exc:
+        raise _ref(f"logged command does not parse with the builder's parser: {err.getvalue().strip()}") from exc
+    if a.cmd != "build" or a.campaign != 3 or a.log_dir_name != log_dir:
+        raise _ref("logged command does not name this build")
+    for key in ("runs", "cache", "out"):
+        if (wt / getattr(a, key)).resolve() != expect[key].resolve():
+            raise _ref(f"logged command --{key} differs from the effective build ({key})")
 
 
 def _log_binding_c3(
-    logs_dir: Path, log_dir: str, head: str, *, building: bool, recorded: dict[str, Any] | None = None
-) -> dict[str, Any]:
+    logs_dir: Path, log_dir: str, head: str, *, building: bool, wt_root: Path,
+    live: dict[str, Any] | None = None, recorded: dict[str, Any] | None = None,
+) -> dict[str, Any]:  # fmt: skip
     """The logged runner's files, bound to this build. ``building``: the run is in progress (no
     ``end_utc``/``exit_code`` in meta.json, ``commit`` == ``head``). Otherwise (check) the run is
     finished: ``exit_code`` 0, ``end_utc`` after ``start_utc``, ``log.txt`` holds the completion line
@@ -1318,8 +1377,26 @@ def _log_binding_c3(
         raw = (logs_dir / "command.txt").read_bytes()
     except OSError as exc:
         raise _ref(f"logged command does not name this build: {log_dir}/command.txt unreadable") from exc
-    if not _command_names_build(raw.decode(errors="replace"), log_dir):
-        raise _ref("logged command does not name this build")
+    wt = wt_root.resolve()
+    if building:
+        assert live is not None
+        paths = {k: Path(live[k]) for k in ("runs", "cache", "out")}
+        rels = {k: _rel_in_tree(paths[k], wt, f"--{k}") for k in paths}
+        runs_sha = live["runs_sha256"]
+    else:
+        rec0 = recorded or {}
+        rels = {}
+        for k in ("runs", "cache", "out"):
+            r = rec0.get(f"log_{k}_rel")
+            if not isinstance(r, str) or not r or Path(r).is_absolute() or _rel_in_tree(wt / r, wt, k) != r:
+                raise _ref(f"seal-outcome.json: log_{k}_rel is not a canonical path inside the worktree")
+            rels[k] = r
+        paths = {k: wt / rels[k] for k in rels}
+        try:
+            runs_sha = hashlib.sha256(paths["runs"].read_bytes()).hexdigest()
+        except OSError as exc:
+            raise _ref(f"the runs file {rels['runs']} recorded for the build is missing") from exc
+    _command_binding_c3(raw.decode(errors="replace"), log_dir, wt, paths)
     try:
         meta = json.loads((logs_dir / "meta.json").read_text())
         if not isinstance(meta, dict):
@@ -1356,7 +1433,8 @@ def _log_binding_c3(
             raise _ref("logged run log.txt has no completion line for this manifest digest")
     return {
         "log_command_sha256": hashlib.sha256(raw).hexdigest(), "log_start_utc": meta["start_utc"],
-        "log_commit": commit, "build_head": commit,
+        "log_commit": commit, "build_head": commit, "log_runs_sha256": runs_sha,
+        "log_runs_rel": rels["runs"], "log_cache_rel": rels["cache"], "log_out_rel": rels["out"],
     }  # fmt: skip
 
 
@@ -1367,12 +1445,15 @@ def _seal_outcome_c3(topo: dict[str, Any], log_dir: str | None, bind: dict[str, 
         "log_dir": log_dir, "manifest_sha256": topo["manifest_sha256"],
         "log_command_sha256": bind["log_command_sha256"], "log_start_utc": bind["log_start_utc"],
         "log_commit": bind["log_commit"], "build_head": bind["build_head"],
+        "log_runs_sha256": bind["log_runs_sha256"], "log_runs_rel": bind["log_runs_rel"],
+        "log_cache_rel": bind["log_cache_rel"], "log_out_rel": bind["log_out_rel"],
         "h1_caveat": _c3_module().H1_CAVEAT, "not_a_clinical_claim": True,
     }  # fmt: skip
 
 
 def expected_seal_outcome_c3(
-    text: str, records: dict[str, str], *, root: Path = ROOT, log_root: Path | None = None
+    text: str, records: dict[str, str], *, root: Path = ROOT, log_root: Path | None = None,
+    wt_root: Path | None = None,
 ) -> tuple[dict[str, Any] | None, list[str]]:
     """The expectation for the stored outcome, derived from the stored file (only ``log_dir`` and
     the recorded values the log is checked against), the logged-runner files and the sealed manifest
@@ -1392,18 +1473,19 @@ def expected_seal_outcome_c3(
         return None, ["seal-outcome.json: log_dir does not exist under the test-logs root"]
     recorded = {**o, "manifest_sha256": topo["manifest_sha256"]}
     try:
-        bind = _log_binding_c3(logs_dir, ld, "", building=False, recorded=recorded)
+        bind = _log_binding_c3(logs_dir, ld, "", building=False, wt_root=wt_root or root, recorded=recorded)
     except ValueError as exc:
         return None, [f"seal-outcome.json: {exc}"]
     return _seal_outcome_c3(topo, ld, bind), []
 
 
 def check_seal_outcome_c3(
-    text: str, records: dict[str, str], *, root: Path = ROOT, log_root: Path | None = None
+    text: str, records: dict[str, str], *, root: Path = ROOT, log_root: Path | None = None,
+    wt_root: Path | None = None,
 ) -> list[str]:
     """D-11: ``check`` does not re-run ``seal_problem``; it validates the whole committed outcome file
     (exact key set, every value) against the expectation derived from the logged-runner files."""
-    want, bad = expected_seal_outcome_c3(text, records, root=root, log_root=log_root)
+    want, bad = expected_seal_outcome_c3(text, records, root=root, log_root=log_root, wt_root=wt_root)
     if want is None:
         return bad
     o = json.loads(text)
@@ -1525,10 +1607,12 @@ def _main_c3(a: argparse.Namespace) -> int:
             left = sorted(p.name for p in a.out.iterdir()) if a.out.is_dir() else []
             if left not in ([], ["refusal.json"]):
                 raise _ref(f"stale output directory {a.out}: not empty and not a previous refusal.json")
-        attempts = parse_runs_c3(a.runs.read_text())
+        raw_runs = a.runs.read_bytes()
+        attempts = parse_runs_c3(raw_runs.decode())
         recs = build_records_c3(
-            attempts, a.cache, log_dir_name=a.log_dir_name, verify_seal=a.cmd == "build"
-        )
+            attempts, a.cache, log_dir_name=a.log_dir_name, verify_seal=a.cmd == "build",
+            runs_path=a.runs, out_path=a.out, runs_sha256=hashlib.sha256(raw_runs).hexdigest(),
+        )  # fmt: skip
     except ValueError as exc:
         c = exc if isinstance(exc, C3Refusal) else C3Refusal(
             STOP_C3 if STOP_C3 in str(exc) else STOP_REF, str(exc), []
@@ -1571,14 +1655,7 @@ def _head_or_empty() -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("cmd", choices=("build", "check", "pfilt", "smoke"))
-    ap.add_argument("--runs", type=Path)
-    ap.add_argument("--run")
-    ap.add_argument("--cache", type=Path, default=ROOT / ".ionmc-cache/reference-runs")
-    ap.add_argument("--out", type=Path, default=None)
-    ap.add_argument("--campaign", type=int, choices=(1, 2, 3), default=1)
-    ap.add_argument("--log-dir-name", default=None)
+    ap = _build_parser()
     a = ap.parse_args(argv)
     if a.out is None:
         a.out = ROOT / {2: OUT_C2_REL, 3: OUT_C3_REL}.get(a.campaign, OUT_REL)

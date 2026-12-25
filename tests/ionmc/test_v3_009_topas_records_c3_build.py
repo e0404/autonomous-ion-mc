@@ -11,6 +11,7 @@ import datetime
 import hashlib
 import importlib.util
 import json
+import os
 import shlex
 import shutil
 import sys
@@ -124,12 +125,38 @@ def base(tmp_path_factory: pytest.TempPathFactory) -> World:
 START = "2026-12-25T01:00:00+00:00"
 
 
-def runner_files(logs: Path, name: str = LOG_NAME, **meta_kw: Any) -> None:
+def wtof(tmp: Path, w: World) -> Path:
+    """The synthetic worktree root: the common ancestor of the run directory and the cache."""
+    return Path(os.path.commonpath([tmp.resolve(), w.cache.resolve()]))
+
+
+def runs_text(w: World) -> str:
+    return "\n".join(f"{c} {p} {r[0]}" for c, p, r in w.attempts)
+
+
+def std_cmd(tmp: Path, w: World, name: str = LOG_NAME, script: str | None = None) -> str:
+    """A complete realistic invocation, every path relative to the synthetic worktree root."""
+    wt = wtof(tmp, w)
+
+    def rel(p: Path) -> str:
+        return p.resolve().relative_to(wt).as_posix()
+
+    return shlex.join(
+        [
+            ".venv/bin/python", script or str(Path(REC.__file__).resolve()), "build",
+            "--campaign", "3", "--runs", rel(tmp / "runs.txt"), "--cache", rel(w.cache),
+            "--out", rel(tmp / "out"), "--log-dir-name", name,
+        ]
+    )  # fmt: skip
+
+
+def runner_files(
+    logs: Path, w: World, name: str = LOG_NAME, cmd: str | None = None, **meta_kw: Any
+) -> None:
     """The files the operator's runner has written while the logged command is in progress."""
     d = logs / name
     d.mkdir(parents=True, exist_ok=True)
-    cmd = ["python", "v3009_topas_records.py", "build", "--campaign", "3", "--log-dir-name", name]
-    (d / "command.txt").write_text(shlex.join(cmd) + "\n")
+    (d / "command.txt").write_text((cmd or std_cmd(logs.parent, w, name)) + "\n")
     meta = {
         "label": "c3-records", "commit": W.HEAD, "git_status": "", "start_utc": START,
         "host": "h", "nproc": 4, "mem_total_kb": 1, "scripts_sha256": "0" * 64,
@@ -157,10 +184,15 @@ def build(w: World, tmp: Path, *, fg: Any = None, spy: Any = None, **kw: Any) ->
         kw.get("log_dir_name", LOG_NAME) == LOG_NAME
         and not (logs / LOG_NAME / "command.txt").exists()
     ):
-        runner_files(logs)
+        runner_files(logs, w)
     elif not (logs / LOG_NAME).exists():
         (logs / LOG_NAME).mkdir(parents=True)
     kw.setdefault("log_dir_name", LOG_NAME)
+    (tmp / "runs.txt").write_text(runs_text(w))
+    kw.setdefault("wt_root", wtof(tmp, w))
+    kw.setdefault("runs_path", tmp / "runs.txt")
+    kw.setdefault("out_path", tmp / "out")
+    kw.setdefault("runs_sha256", hashlib.sha256((tmp / "runs.txt").read_bytes()).hexdigest())
     return REC.build_records_c3(
         w.attempts, w.cache, root=ROOT, git=(fg or W.FakeGit3()).git(), trust=TRUST,
         seal_runner=spy or Spy(), log_root=logs, **kw,
@@ -205,7 +237,14 @@ def test_acc1_builds_the_output_set_deterministically(base: World, tmp_path: Pat
         for x in idx["attempts"]
     )  # fmt: skip
     b = build(base, tmp_path / "b")
-    assert a == b  # a second build is byte-identical
+    # a second build is byte-identical (the seal outcome differs only in the run directory paths)
+    vary = ("log_command_sha256", "log_runs_rel", "log_out_rel")
+
+    def strip(r: dict[str, str]) -> dict[str, Any]:
+        o = json.loads(r["seal-outcome.json"])
+        return {**r, "seal-outcome.json": {k: v for k, v in o.items() if k not in vary}}
+
+    assert strip(a) == strip(b)
     # write, then check: the checker does not call the seal runner (D-11)
     REC.write_records(a, tmp_path / "out")
     spy2 = Spy()
@@ -214,17 +253,28 @@ def test_acc1_builds_the_output_set_deterministically(base: World, tmp_path: Pat
     text = (tmp_path / "out/seal-outcome.json").read_text()
     lr = tmp_path / "a" / "logs"  # build() made the logged-runner directory here
     assert out["build_head"] == W.HEAD == out["log_commit"] and out["log_start_utc"] == START
+    wt = wtof(tmp_path / "a", base)
+    assert (
+        out["log_runs_sha256"] == hashlib.sha256((tmp_path / "a/runs.txt").read_bytes()).hexdigest()
+    )
+    assert (out["log_runs_rel"], out["log_out_rel"]) == (
+        (tmp_path / "a/runs.txt").resolve().relative_to(wt).as_posix(),
+        (tmp_path / "a/out").resolve().relative_to(wt).as_posix(),
+    )
+    assert out["log_cache_rel"] == base.cache.resolve().relative_to(wt).as_posix()
     assert (
         out["log_command_sha256"]
         == hashlib.sha256((lr / LOG_NAME / "command.txt").read_bytes()).hexdigest()
     )
-    assert REC.check_seal_outcome_c3(text, chk, log_root=lr) != []  # the run has not finished
+    assert REC.check_seal_outcome_c3(text, chk, log_root=lr, wt_root=wt) != []  # not finished
     finish(lr, text)
-    assert REC.check_seal_outcome_c3(text, chk, log_root=lr) == []
+    assert REC.check_seal_outcome_c3(text, chk, log_root=lr, wt_root=wt) == []
     # the stored file must equal the validated expectation: check mode through the CLI function
     assert REC.check_records({**chk, "seal-outcome.json": text}, tmp_path / "out") == []
-    assert REC.check_seal_outcome_c3("{", chk, log_root=lr) == ["seal-outcome.json unreadable"]
-    assert REC.check_seal_outcome_c3("[]", chk, log_root=lr) != []
+    assert REC.check_seal_outcome_c3("{", chk, log_root=lr, wt_root=wt) == [
+        "seal-outcome.json unreadable"
+    ]
+    assert REC.check_seal_outcome_c3("[]", chk, log_root=lr, wt_root=wt) != []
 
 
 @pytest.mark.parametrize(
@@ -250,17 +300,24 @@ def test_acc1_builds_the_output_set_deterministically(base: World, tmp_path: Pat
         lambda o: o.update(log_commit="f" * 40),
         lambda o: o.update(build_head="f" * 40),
         lambda o: o.pop("build_head"),
+        lambda o: o.update(log_runs_sha256="0" * 64),
+        lambda o: o.update(log_runs_rel="runs2.txt"),
+        lambda o: o.update(log_runs_rel="../runs.txt"),
+        lambda o: o.update(log_cache_rel="elsewhere"),
+        lambda o: o.update(log_out_rel="/abs/out"),
+        lambda o: o.pop("log_runs_sha256"),
+        lambda o: o.pop("log_out_rel"),
     ],
 )
 def test_f3_every_seal_outcome_field_is_validated(base: World, tmp_path: Path, edit: Any) -> None:
     a = build(base, tmp_path)
     chk = build(base, tmp_path / "c", verify_seal=False)
-    lr = tmp_path / "logs"
+    lr, wt = tmp_path / "logs", wtof(tmp_path, base)
     finish(lr, a["seal-outcome.json"])
     o = json.loads(a["seal-outcome.json"])
-    assert REC.check_seal_outcome_c3(json.dumps(o), chk, log_root=lr) == []
+    assert REC.check_seal_outcome_c3(json.dumps(o), chk, log_root=lr, wt_root=wt) == []
     edit(o)
-    assert REC.check_seal_outcome_c3(json.dumps(o), chk, log_root=lr) != []
+    assert REC.check_seal_outcome_c3(json.dumps(o), chk, log_root=lr, wt_root=wt) != []
 
 
 def test_f3_check_mode_compares_the_stored_file(
@@ -271,16 +328,24 @@ def test_f3_check_mode_compares_the_stored_file(
     out = tmp_path / "out"
     REC.write_records(a, out)
     runs = tmp_path / "runs.txt"
-    runs.write_text("\n".join(f"{c} {p} {r[0]}" for c, p, r in base.attempts))
+    runs.write_text(runs_text(base))
     real = REC.build_records_c3
+    wt = wtof(tmp_path, base)
+    real_chk, real_exp = REC.check_seal_outcome_c3, REC.expected_seal_outcome_c3
 
     def fake(attempts: Any, cache: Path, **kw: Any) -> dict[str, str]:
         return real(
             attempts, cache, root=ROOT, git=W.FakeGit3().git(), trust=TRUST, seal_runner=Spy(),
-            log_root=tmp_path / "logs", **kw,
+            log_root=tmp_path / "logs", wt_root=wt, **kw,
         )  # fmt: skip
 
     monkeypatch.setattr(REC, "build_records_c3", fake)
+    monkeypatch.setattr(
+        REC, "check_seal_outcome_c3", lambda t, r, **kw: real_chk(t, r, **{**kw, "wt_root": wt})
+    )
+    monkeypatch.setattr(
+        REC, "expected_seal_outcome_c3", lambda t, r, **kw: real_exp(t, r, **{**kw, "wt_root": wt})
+    )
     monkeypatch.setattr(REC, "_test_logs_root", lambda root: tmp_path / "logs")
     args = [
         "check",
@@ -385,32 +450,56 @@ def test_f1_alternate_existing_empty_directory_is_refused(base: World, tmp_path:
     refused(base, tmp_path, "does not name this build", log_dir_name=name)
 
 
-def _tamper(tmp: Path, **kw: Any) -> Path:
+def _tamper(w: World, tmp: Path, **kw: Any) -> Path:
     logs = tmp / "logs"
-    runner_files(logs, **kw)
+    runner_files(logs, w, **kw)
     return logs
 
 
 def test_f1_logged_command_must_name_this_build(base: World, tmp_path: Path) -> None:
-    for i, cmd in enumerate(
-        [
-            "python x.py build --campaign 3 --log-dir-name 20261225T020000Z-other",
-            "python x.py check --campaign 3 --log-dir-name " + LOG_NAME,
-            "python x.py build --campaign 2 --log-dir-name " + LOG_NAME,
-            "python x.py build --log-dir-name " + LOG_NAME,
-            "echo 'unbalanced",
-            "",
+    script = str(Path(REC.__file__).resolve())
+
+    def mutants(t: Path) -> list[tuple[str, str, str]]:
+        good = std_cmd(t, base)
+        other = std_cmd(t, base, script="/p/other.py")
+        no_runs = shlex.join([x for x in shlex.split(good) if x not in ("--runs", "runs.txt")])
+        return [
+            (good.replace(LOG_NAME, "20261225T020000Z-other"), "does not name this build", "name"),
+            (good.replace(" build ", " check ", 1), "does not name this build", "check"),
+            (good.replace("--campaign 3", "--campaign 2"), "does not name this build", "c2"),
+            (good.replace("--campaign 3", ""), "not a complete build", "nocampaign"),
+            (no_runs, "not a complete build", "noruns"),
+            (other, "does not run the records builder", "unrelated"),
+            (good.replace(script, f"{script} {script}"), "exactly once", "twice"),
+            (good + " --campaign 3", "repeats an option", "dupcampaign"),
+            (good + " --campaign=3", "repeats an option", "dupcampaign2"),
+            (
+                good.replace("runs.txt", "other-runs.txt"),
+                "differs from the effective build",
+                "runs",
+            ),
+            (good.replace("/out --log", "/out2 --log"), "differs from the effective build", "out"),
+            (good.replace(script, f"x.py {script}"), "another python script", "pre"),
+            (good + " --bogus", "does not parse", "bogus"),
+            ("echo 'unbalanced", "unparseable", "unbalanced"),
+            ("", "does not run the records builder", "empty"),
         ]
-    ):
+
+    for i, (cmd, match, _why) in enumerate(mutants(tmp_path / "0")):
         t = tmp_path / str(i)
-        logs = _tamper(t)
+        logs = _tamper(base, t)
         (logs / LOG_NAME / "command.txt").write_text(cmd)
-        refused(base, t, "does not name this build")
-    t = tmp_path / "ok"  # other options and the = spelling are accepted
-    logs = _tamper(t)
-    (logs / LOG_NAME / "command.txt").write_text(
-        f"/p/python -u x.py build --runs r --campaign=3 --log-dir-name={LOG_NAME} --out o\n"
-    )
+        refused(base, t, match)
+    t = (
+        tmp_path / "ok"
+    )  # the = spelling, other interpreters/flags and a relative script are accepted
+    wt = wtof(t, base)
+    logs = _tamper(base, t)
+    good = shlex.split(std_cmd(t, base))
+    spelled = ["/p/python", "-u", os.path.relpath(script, wt), *good[2:]]
+    spelled = [x.replace("--campaign", "--campaign=3") if x == "--campaign" else x for x in spelled]
+    spelled = [x for i, x in enumerate(spelled) if not (i and spelled[i - 1] == "--campaign=3")]
+    (logs / LOG_NAME / "command.txt").write_text(shlex.join(spelled) + "\n")
     assert "seal-outcome.json" in build(base, t)
 
 
@@ -428,12 +517,12 @@ def test_f1_logged_command_must_name_this_build(base: World, tmp_path: Path) -> 
 def test_f1_meta_must_describe_a_run_in_progress(
     base: World, tmp_path: Path, kw: dict[str, Any], match: str
 ) -> None:
-    _tamper(tmp_path, **kw)
+    _tamper(base, tmp_path, **kw)
     refused(base, tmp_path, match)
 
 
 def test_f1_meta_missing_or_not_an_object(base: World, tmp_path: Path) -> None:
-    logs = _tamper(tmp_path)
+    logs = _tamper(base, tmp_path)
     (logs / LOG_NAME / "meta.json").unlink()
     refused(base, tmp_path, "meta.json")
     (logs / LOG_NAME / "meta.json").write_text("[]")
@@ -446,8 +535,10 @@ def test_f1_check_requires_the_finished_logged_run(base: World, tmp_path: Path) 
     text, lr = a["seal-outcome.json"], tmp_path / "logs"
     d = lr / LOG_NAME
 
+    wt = wtof(tmp_path, base)
+
     def ok() -> list[str]:
-        return REC.check_seal_outcome_c3(text, chk, log_root=lr)
+        return REC.check_seal_outcome_c3(text, chk, log_root=lr, wt_root=wt)
 
     assert ok() != []  # in progress
     finish(lr, text)
@@ -476,26 +567,20 @@ def test_f1_check_requires_the_finished_logged_run(base: World, tmp_path: Path) 
             REC.SEAL_OUTCOME_LINE.format(manifest_sha256="0" * 64, log_dir=LOG_NAME) + "\n"
         ),
         lambda: (d / "log.txt").unlink(),
-        lambda: (d / "command.txt").write_text(
-            shlex.join(
-                [
-                    "python",
-                    "x.py",
-                    "build",
-                    "--campaign",
-                    "3",
-                    "--log-dir-name",
-                    LOG_NAME,
-                    "--extra",
-                ]
-            )
-        ),
+        lambda: (d / "command.txt").write_text(std_cmd(tmp_path, base) + " --extra"),
         lambda: (d / "command.txt").write_text("python x.py build --campaign 3"),
+        lambda: (d / "command.txt").write_text(
+            std_cmd(tmp_path, base).replace("runs.txt", "r2.txt")
+        ),
+        lambda: (tmp_path / "runs.txt").write_text("22 0 REF-other\n"),  # runs file tampered
+        lambda: (tmp_path / "runs.txt").rename(tmp_path / "moved-runs.txt"),  # moved elsewhere
         lambda: (d / "command.txt").unlink(),
     ):
         mut()
         assert ok() != []
         reset()
+        (tmp_path / "runs.txt").write_text(runs_text(base))
+        (tmp_path / "moved-runs.txt").unlink(missing_ok=True)
     assert ok() == []
 
 
@@ -507,12 +592,12 @@ def test_f1_completion_line_is_the_last_stdout_line(
         REC, "build_records_c3",
         lambda at, cache, **kw: real(  # noqa: ARG005
             at, cache, root=ROOT, git=W.FakeGit3().git(), trust=TRUST, seal_runner=Spy(),
-            log_root=tmp_path / "logs", **kw,
+            log_root=tmp_path / "logs", wt_root=wtof(tmp_path, base), **kw,
         ),
     )  # fmt: skip
-    runner_files(tmp_path / "logs")
+    runner_files(tmp_path / "logs", base)
     runs = tmp_path / "runs.txt"
-    runs.write_text("\n".join(f"{c} {p} {r[0]}" for c, p, r in base.attempts))
+    runs.write_text(runs_text(base))
     args = ["build", "--campaign", "3", "--runs", str(runs), "--cache", str(base.cache)]
     out = tmp_path / "out"
     assert REC.main([*args, "--log-dir-name", LOG_NAME, "--out", str(out)]) == 0
@@ -531,6 +616,9 @@ def test_f1_completion_line_is_the_last_stdout_line(
     out2 = tmp_path / "out2"
     out2.mkdir()
     (out2 / "refusal.json").write_text("old")
+    (tmp_path / "logs" / LOG_NAME / "command.txt").write_text(
+        std_cmd(tmp_path, base).replace("/out --log", "/out2 --log")
+    )
     assert REC.main([*args, "--log-dir-name", LOG_NAME, "--out", str(out2)]) == 0
     assert not (out2 / "refusal.json").exists() and (out2 / "seal-outcome.json").is_file()
     assert len(list(out2.rglob("*.json"))) == 34
