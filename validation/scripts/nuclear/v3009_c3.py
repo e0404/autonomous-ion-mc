@@ -27,7 +27,11 @@ Seal order (A-13 clarification 5, addendum 3, clarification 9): the postprocessi
 obeys ``POSTPROC_RULE``; S is the evidence commit named by the records) -> ``seal --bind`` at P (one
 unit at a time, bounded memory; ``--probe-unit`` first) -> commit T (single parent P) -> witness W_T at T (declares the closure) ->
 materialize -> closure probe W_P (the ``witness`` argv at T, refused by W_T's closure) -> materialize ->
-``seal`` at T -> commit U.  ``seal`` binds W_T (closure, registry entry, runner at or after the
+``seal`` at HEAD = P3 (T itself, or a later commit obeying ``POSTPROC2_RULE``: clarifications 10 and
+11) -> commit U (single parent P3: the manifest, the five forced-path copies and the exact
+``.pre-commit-config.yaml`` substitution of clarification 11), then ``seal --verify`` at U.
+The real chain is S = 87b9f250 -> P = bf38cfc6 -> T = 8e52a05c -> P2 = 9846cc94 -> P3 = 9a1f11a3 -> U
+= 89fbfaae.  ``seal`` binds W_T (closure, registry entry, runner at or after the
 V3-INFRA-010 merge) and W_P (its signed inventory is the seal-time snapshot); refusal records
 (``launched`` false) are never witnesses, campaign runs or late C3 records.
 Not a clinical claim.
@@ -4649,12 +4653,13 @@ def seal_verdict(manifest: Mapping[str, Any], head: str, *, generated: Path | No
 def seal_problem(manifest: Mapping[str, Any], head: str, *, generated: Path | None = None,
                  host_records: Path | None = None, verify_runs: bool = True,
                  pending: Mapping[str, bytes] | None = None, monitor: Any = None) -> str | None:  # fmt: skip
-    """Pure verifier of a seal manifest at ``head`` (U, or T before the manifest commit): ``None`` or
+    """Pure verifier of a seal manifest at ``head`` (U, whose single parent is the sealing commit P3; or
+the sealing commit itself before the manifest commit): ``None`` or
     the first reason.  Recomputes every digest against the ``head`` blobs, re-runs
     ``D.verify_host_run`` for the 28 + 6 + 1 runs (roots default to the repository's), REBUILDS the
     28 summaries and 6 PAR-HIST copies from the signed partials and requires equality with the
-    committed files, re-validates the bound CI / PAR-HIST forced-path evidence, applies the S -> T and
-    T -> U diff rules and compares the a13 hash, the hold marker and the TOPAS absence.
+    committed files, re-validates the bound CI / PAR-HIST forced-path evidence, applies the S -> P,
+    P -> T, T -> P3 (``POSTPROC2_RULE``) and P3 -> U diff rules (clarifications 9, 10, 11) and compares the a13 hash, the hold marker and the TOPAS absence.
     ``verify_runs=False`` is the digest-only mode: no rebuild (``seal_verdict`` reports
     ``rebuilt: false``; a reason then ends with the marker ``[digest-only, not rebuilt]``)."""
     v = seal_verdict(manifest, head, generated=generated, host_records=host_records,
@@ -4685,13 +4690,14 @@ def _print_refused(t_sha: str, head: str, hrs: Path | None) -> None:
 def cmd_seal(generated: Path | None = None, host_records: Path | None = None,
              ci_json: Path | None = None, parhist_log: Path | None = None,
              val_json: Path | None = None) -> int:  # fmt: skip
-    """Sandbox, HEAD = P2 (clarification 10: T itself, or a later commit obeying the T -> P2 rule; T is the
-    unique first-parent commit that adds the seed binding): write ONCE ``c3/seal-manifest.json`` (and the copied forced-path evidence
+    """Sandbox, HEAD = P3 (clarifications 10 and 11: T itself, or a later commit obeying the T -> P3 rule,
+    ``POSTPROC2_RULE``; T is the unique first-parent commit that adds the seed binding): write ONCE ``c3/seal-manifest.json`` (and the copied forced-path evidence
     ``c3/ci-at-S.json``, ``c3/parhist-ci-at-S/``) after the allowed-diff rule S -> T, the hold
     marker, the a13 hash, the digests, the REBUILD of every summary / PAR-HIST copy from the signed
     partials and the validation of the two REQUIRED inputs (``--ci-json``, ``--parhist-log``).
-    Order (addendum 3): commit T -> witness W_T at T -> materialize -> closure probe W_P (the witness argv
-    at T; refused by W_T's closure) -> materialize -> ``seal`` at T -> commit U."""
+    Order (addendum 3, clarifications 9-11): commit T -> witness W_T at T -> materialize -> closure
+    probe W_P (the witness argv at T; refused by W_T's closure) -> materialize -> ``seal`` at HEAD = P3
+    -> commit U (single parent P3) -> ``seal --verify`` at U."""
     require_clean_tree("sandbox")
     c3dir = ROOT / C3_REL
     out = c3dir / SEAL_MANIFEST_NAME
@@ -4752,13 +4758,16 @@ def cmd_seal(generated: Path | None = None, host_records: Path | None = None,
 
 
 def cmd_seal_verify(generated: Path | None = None, host_records: Path | None = None) -> int:
-    """``seal --verify`` at HEAD = U: print OK, or the reason (exit 2)."""
+    """``seal --verify`` at HEAD = U (single parent P3): print OK, or the reason (exit 2; a manifest that
+    is not valid JSON is a refusal naming the manifest)."""
     _mem_preflight()
     try:
         head = _rev("HEAD")
         manifest = json.loads(_show(head, f"{C3_REL}/{SEAL_MANIFEST_NAME}"))
     except _Problem as exc:
         raise refuse(str(exc)) from exc
+    except ValueError as exc:  # json.JSONDecodeError is a ValueError
+        raise refuse(f"{SEAL_MANIFEST_NAME} at HEAD is not valid JSON: {exc}") from exc
     try:
         with MEM.address_space_limit(SEAL_RLIMIT_AS):
             n_items = len(c3_units()) + N_PARHIST  # the planned count (a malformed manifest is seal_problem's)

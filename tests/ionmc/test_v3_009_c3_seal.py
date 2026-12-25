@@ -4001,7 +4001,7 @@ def test_seal_prints_both_the_rebuild_and_the_check_progress(
     assert "[seal-rebuild 34/34]" in err and "[seal-check 34/34]" in err
 
 
-@pytest.mark.parametrize("doc", ["[]", '{"par_hist": null}', '{"schema": "x"}'])
+@pytest.mark.parametrize("doc", ["[]", '{"par_hist": null}', '{"schema": "x"}', "{not json", ""])
 def test_seal_verify_refuses_a_malformed_manifest_with_exit_2(
     repo: Any, capsys: pytest.CaptureFixture[str], doc: str
 ) -> None:
@@ -4016,6 +4016,8 @@ def test_seal_verify_refuses_a_malformed_manifest_with_exit_2(
     with pytest.raises(SystemExit) as exc:
         C.cmd_seal_verify(gen, hr)
     assert exc.value.code == 2
+    if doc in ("{not json", ""):  # invalid JSON: the refusal names the manifest
+        assert C.SEAL_MANIFEST_NAME in capsys.readouterr().err
 
 
 # --- A-13 clarification 10: the seal-time correction commit P2 (S -> P -> T -> P2 -> U) ---------
@@ -4316,7 +4318,11 @@ def test_seal_defs_problem_pure() -> None:
         assert why is not None and "calls" in why, call
 
 
-def test_seal_defs_accept_the_real_t_script_and_this_script() -> None:
+P3_SCRIPT_FILE = Path(__file__).parent / "data" / "v3009_c3_at_9a1f11a3.py.txt"
+P3_SCRIPT_SHA = "1461dab0ee8d0cc0b9ce4653c2ac966bf06b0bd00cb8c55d58a4d7fb993efdec"
+
+
+def test_seal_defs_accept_the_real_t_script_and_the_p3_script() -> None:
     r = subprocess.run(["git", "show", f"{T_C10}:{C.SELF_REL}"], cwd=ROOT, capture_output=True)
     if r.returncode != 0:
         pytest.skip("the campaign-3 bind commit is not in this clone")
@@ -4324,9 +4330,11 @@ def test_seal_defs_accept_the_real_t_script_and_this_script() -> None:
     assert (
         len(defs) > 300 and imports and others
     )  # a genuine module, no syntax or duplicate problem
-    here = (ROOT / C.SELF_REL).read_bytes()
-    why, changed, _added = C._seal_defs_problem(r.stdout, here)
+    p3 = P3_SCRIPT_FILE.read_bytes()
+    assert hashlib.sha256(p3).hexdigest() == P3_SCRIPT_SHA  # the seal_script_sha256 of the manifest
+    why, changed, added = C._seal_defs_problem(r.stdout, p3)
     assert why is None and set(changed) <= set(C.SEAL_DEFS_ALLOWED), (why, changed)
+    assert len(changed) == 4 and len(added) == 15, (changed, added)
 
 
 def test_bind_commit_of_requires_exactly_one_adding_commit_and_no_merge(repo: Any) -> None:
@@ -4426,10 +4434,11 @@ def test_seal_refuses_a_rehearsal_record_without_a_valid_void_rehearsal_runs(
 
 
 # --- clarification 11: the P3 -> U configuration change --------------------------------------
-_CFG_HEAD = "".join(
-    PLAN.parents[2].joinpath(C.PRECOMMIT_REL).read_text().splitlines(keepends=True)[:16]
-)
-CFG = _CFG_HEAD.encode()
+# The configuration at P3 (before commit U rewrote the live file), pinned as a byte-exact data file.
+P3_CFG_FILE = Path(__file__).parent / "data" / "v3009_precommit_at_9a1f11a3.yaml.txt"
+P3_CFG_SHA = "e6d43ea87a539e0b5c1a1dc545ee4bd31b7f6de1f02e711252e820e0c1ebc2da"
+P3_CFG_BLOB = P3_CFG_FILE.read_bytes()
+CFG = b"".join(P3_CFG_BLOB.splitlines(keepends=True)[:16])
 (OLD1, NEW1), (OLD2, NEW2) = C.PRECOMMIT_U_SUBST
 CFG_U = CFG.replace(OLD1, NEW1).replace(OLD2, NEW2)
 CFG_DUP = CFG + OLD1 + b"\n"
@@ -4457,8 +4466,13 @@ def _u_why(repo: Any, cfg: bytes | None) -> str | None:
 
 
 def test_the_substitution_constant_matches_the_real_configuration() -> None:
-    lines = PLAN.parents[2].joinpath(C.PRECOMMIT_REL).read_bytes().split(b"\n")
+    assert hashlib.sha256(P3_CFG_BLOB).hexdigest() == P3_CFG_SHA
+    assert len(P3_CFG_BLOB.split(b"\n")) == 42  # 41 lines, trailing newline
+    lines = P3_CFG_BLOB.split(b"\n")
     assert lines.count(OLD1) == lines.count(OLD2) == 1
+    # the live configuration is the P3 blob with the two whole-line substitutions (commit U)
+    live = PLAN.parents[2].joinpath(C.PRECOMMIT_REL).read_bytes()
+    assert live == P3_CFG_BLOB.replace(OLD1, NEW1).replace(OLD2, NEW2)
 
 
 @pytest.mark.parametrize("repo", _CFG, indirect=True)
