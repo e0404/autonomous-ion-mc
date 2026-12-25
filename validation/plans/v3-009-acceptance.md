@@ -179,6 +179,12 @@ own review REVIEW-360fa12a required the round-8 changes), and `validation_id` is
 {"campaign": 2, "evidence_sha": "7313726ea8cea75e37b55d1eebb72907d7729eaf", "sealing_head_sha": "5b07a40f94bfaa3645f6630f7437a3232f144da1", "seal_manifest_commit": "59d46ffe5a6b59842d07849765f7dbfdbf12f6c7", "seal_review_id": "REVIEW-869174a5e5bc4d1c86324375bf7ee2af", "seal_review_head": "e57e92ea0f9e1d7b452e30a80b3b1d8c5c0bb3f2", "validation_id": "VAL-20261215-044820-7DB69A"}
 ```
 
+**Seal note, campaign 3 (2026-12-25; required by the sample-seal rule and clarification 6 (a) before any campaign-3 TOPAS bundle or run; A-7(iv) item (3): the `campaign` key selects the note; the campaign-1 and campaign-2 notes above stay byte-identical; parent rule per clarification 12 (a)).** `evidence_sha` is S, `sealing_head_sha` is the manifest `bind_sha` T (the commit whose records `seal --bind` wrote; clarification 12 (a): for campaign 3 this differs from `seal_sha` = P3, the sole parent of U), `seal_manifest_commit` is the seal commit U (the seal commit's own signed PASS is REVIEW-b386046e3a55478ca2f09ee6e5375b71), `seal_review_head` is the head containing U on which the signed review passed, and `validation_id` is the exact-SHA local validation of that head (both named in the Status line of 2026-12-25).
+
+```json
+{"campaign": 3, "evidence_sha": "87b9f250d0360e9854c92b039a43b21fbc35ff80", "sealing_head_sha": "8e52a05ce418a301749670906c6b6f485d6e5a50", "seal_manifest_commit": "89fbfaae4535d44046e57f546557dcfa1442c768", "seal_review_id": "REVIEW-18aee963aa9643a6ac6864b787f0e486", "seal_review_head": "fdd94b95a373b93f724ca7a3946a57c386616beb", "validation_id": "VAL-20261225-053651-77A645"}
+```
+
 **[2026-12-07, prospective seed pre-registration (S8a), before any TOPAS run]** TOPAS smoke seeds are parts 10–19 of
 the tested case (seed = TOPAS base + 100·part + case): timing smokes are cases 2, 4 and 7 at part 10; the P-XS and
 P-FILT smokes run on case 4 at parts 11 and 12. Evidence parts are 0–3, P-CUT part 0.
