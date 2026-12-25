@@ -100,11 +100,14 @@ class FakeGit3:
             c: PLAN3.encode() for c in (N, B, PRE)
         }  # CODE and HEAD: PLAN3R (the default)
         self.seal_manifest = SEAL_MANIFEST3
+        self.no_plan: set[str] = set()  # commits at which the plan file does not exist
 
     def blob(self, rev: str, path: str) -> bytes:
         if (rev, path) in self.over:
             return self.over[(rev, path)]
         if path == REC.PLAN_REL:
+            if self.rev_parse(rev) in self.no_plan:  # as default_git's blob: RecordsError
+                raise REC.RecordsError(f"{path} is not readable at {rev}")
             return self.plan_at.get(self.rev_parse(rev), PLAN3R.encode())
         fixed = {
             REC.C3_SEAL_MANIFEST_REL: self.seal_manifest,
@@ -134,6 +137,18 @@ class FakeGit3:
                 todo.extend(self.parent_of.get(c, []))
         return False
 
+    def reachable(self, rev: str) -> set[str]:
+        todo, seen = [self.rev_parse(rev)], set()
+        while todo:
+            c = todo.pop()
+            if c not in seen:
+                seen.add(c)
+                todo.extend(self.parent_of.get(c, []))
+        return seen
+
+    def rev_list(self, head: str, base: str) -> list[str]:
+        return sorted(self.reachable(head) - self.reachable(base))
+
     def adders(self, rev: str, path: str) -> list[str]:
         return [c for c in self.adds.get(path, []) if self.is_ancestor(c, rev)]
 
@@ -154,5 +169,5 @@ class FakeGit3:
     def git(self) -> Any:
         return REC.Git(
             self.blob, self.blob_id, self.rev_parse, self.is_ancestor,
-            self.parents, self.adders, self.touching, self.changed,
+            self.parents, self.adders, self.touching, self.changed, self.rev_list,
         )  # fmt: skip

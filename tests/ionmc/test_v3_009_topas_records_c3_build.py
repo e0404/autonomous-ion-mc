@@ -1234,5 +1234,55 @@ def test_rh_resolve_requires_descent_from_the_seal_review_head() -> None:
     note = W.run_head_note()
     assert REC.resolve_run_head(g, REC.PLAN_REL, note, seal_review_head=W.R) == W.CODE
     for bad in (W.CODE, W.HEAD):  # the commit itself, or a later one
-        with pytest.raises(REC.RecordsError, match="descend"):
+        with pytest.raises(REC.RecordsError, match="descend|exactly one commit adding"):
             REC.resolve_run_head(g, REC.PLAN_REL, note, seal_review_head=bad)
+
+
+# ------------------------------------------------------- merges: every parent is scanned
+def _merge_fg(second_plan: str | None, rival: bool) -> tuple[Any, str]:
+    """HEAD becomes a merge of CODE (first parent) and a branch commit X off R (second parent)."""
+    fg = W.FakeGit3()
+    fg.set_plan(_note_plan(W.run_head_note()))
+    x = W.sha("branch-x")
+    fg.parent_of[x] = [W.R]
+    fg.parent_of[W.HEAD] = [W.CODE, x]
+    if second_plan is None:
+        fg.no_plan.add(x)
+    else:
+        fg.plan_at[x] = second_plan.encode()
+    return fg, x
+
+
+def test_rh_merge_second_parent_competing_note_is_refused(base: World, tmp_path: Path) -> None:
+    rival = W.run_head_note(parent_sha=W.sha("branch-note"))
+    fg, _ = _merge_fg(_note_plan(rival), True)
+    refused(base, tmp_path / "o", "more than one run-head note in history", fg=fg)
+    with pytest.raises(REC.RecordsError, match="more than one run-head note"):
+        REC.designated_run_head(fg.git(), W.R, "HEAD")
+
+
+def test_rh_merge_second_parent_without_plan_file_is_accepted(base: World, tmp_path: Path) -> None:
+    fg, x = _merge_fg(None, False)
+    with pytest.raises(REC.RecordsError, match="not readable"):
+        fg.blob(x, REC.PLAN_REL)  # mirrors default_git's blob for a missing path
+    assert REC.designated_run_head(fg.git(), W.R, "HEAD") == W.CODE
+    idx = json.loads(build(base, tmp_path, fg=fg)["index.json"])
+    assert idx["designated_run_head"] == W.CODE
+
+
+def test_rh_note_added_by_a_merge_commit_is_refused(base: World, tmp_path: Path) -> None:
+    fg = W.FakeGit3()
+    fg.set_plan(_note_plan(W.run_head_note()))
+    x = W.sha("branch-x")
+    fg.parent_of[x] = [W.R]
+    fg.plan_at[x] = W.PLAN3.encode()
+    fg.parent_of[W.CODE] = [W.PRE, x]  # the adding commit is a merge
+    with pytest.raises(REC.RecordsError, match="sole parent"):
+        REC.designated_run_head(fg.git(), W.R, "HEAD")
+    refused(base, tmp_path / "o", "sole parent", fg=fg)
+
+
+def test_rh_rev_list_is_required() -> None:
+    g = W.FakeGit3().git()._replace(rev_list=None)
+    with pytest.raises(REC.RecordsError, match="rev_list"):
+        REC.designated_run_head(g, W.R, "HEAD")

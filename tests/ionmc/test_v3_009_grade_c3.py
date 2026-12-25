@@ -301,13 +301,28 @@ class Fx:
 
     def git(self) -> Any:
         def blob(r: str, p: str) -> bytes:
+            if (r, p) not in self.blobs:
+                raise REC.RecordsError(f"{p} is not readable at {r}")
             return self.blobs[(r, p)]
 
         def touching(r: str, specs: list[str]) -> list[str]:
             return [HEX["R"]] if specs == [REC.PLAN_REL] else []
 
         return REC.Git(blob, lambda r, p: "x", lambda r: r, lambda a, b: True, lambda r: self.parents[r],
-                       lambda r, p: self.adders[p], touching, lambda r: self.touched.get(r, []))  # fmt: skip
+                       lambda r, p: self.adders[p], touching, lambda r: self.touched.get(r, []),
+                       self.rev_list)  # fmt: skip
+
+    def rev_list(self, head: str, base: str) -> list[str]:
+        def reach(r: str) -> set[str]:
+            todo, seen = [r], set()
+            while todo:
+                c = todo.pop()
+                if c not in seen:
+                    seen.add(c)
+                    todo.extend(self.parents.get(c, []))
+            return seen
+
+        return sorted(reach(head) - reach(base))
 
     def resync(self) -> None:
         """Rewrite seal-outcome.json with the outputs_sha256 map of the current topas-c3 files."""
@@ -1111,3 +1126,41 @@ def test_run_head_note_refusals(tmp_path: Path, how: str) -> None:
     with pytest.raises(G.GradeError, match=match):
         fx.run()
     assert not (fx.res / "c3/main-c3.json").exists()
+
+
+def _fx_note(fx: Fx) -> tuple[dict[str, Any], str]:
+    text = fx.plan.read_text()
+    return json.loads(text.split("```json\n")[2].split("```", 1)[0]), text
+
+
+def test_run_head_merge_second_parent_competing_note_is_refused(tmp_path: Path) -> None:
+    fx = Fx(tmp_path, good=ALL_GOOD)
+    note, _ = _fx_note(fx)
+    other = "1" * 40  # branch B: adds a competing note; HEAD merges it as its second parent
+    rival = note | {"parent_sha": HEX["T"]}
+    fx.parents["HEAD"] = [HEX["R"], other]
+    fx.parents[other] = [HEX["Q"]]
+    fx.blobs[(other, REC.PLAN_REL)] = (
+        REAL_PLAN + "```json\n" + json.dumps(rival, sort_keys=True) + "\n```\n"
+    ).encode()
+    with pytest.raises(G.GradeError, match="more than one run-head note"):
+        fx.run()
+
+
+def test_run_head_merge_second_parent_without_plan_file_is_accepted(tmp_path: Path) -> None:
+    fx = Fx(tmp_path, good=ALL_GOOD)
+    foreign = "2" * 40  # a foreign branch commit that lacks the plan file
+    fx.parents["HEAD"] = [HEX["R"], foreign]
+    fx.parents[foreign] = [HEX["Q"]]
+    fx.run()
+    assert (fx.res / "c3/main-c3.json").exists()
+
+
+def test_run_head_note_added_by_a_merge_commit_is_refused(tmp_path: Path) -> None:
+    fx = Fx(tmp_path, good=ALL_GOOD)
+    other = "1" * 40
+    fx.parents[HEX["R"]] = [HEX["Q"], other]  # the adding commit is a merge
+    fx.parents[other] = [HEX["Q"]]
+    fx.blobs[(other, REC.PLAN_REL)] = REAL_PLAN.encode()
+    with pytest.raises(G.GradeError, match="sole parent"):
+        fx.run()

@@ -119,6 +119,8 @@ class Git(NamedTuple):
     touching: Callable[[str, list[str]], list[str]] | None = None
     # the paths a commit changes (run-head note resolution: the note commit touches only the plan)
     changed: Callable[[str], list[str]] | None = None
+    # the SHAs of every commit reachable from ``head`` and not from ``base`` (all parents, merges included)
+    rev_list: Callable[[str, str], list[str]] | None = None
 
 
 def default_git(root: Path = ROOT) -> Git:
@@ -170,7 +172,13 @@ def default_git(root: Path = ROOT) -> Git:
             raise RecordsError(f"git diff-tree failed for {rev}")
         return r.stdout.decode().split("\n")[:-1] if r.stdout else []
 
-    return Git(blob, blob_id, rev_parse, is_ancestor, parents, adders, touching, changed)
+    def rev_list(head: str, base: str) -> list[str]:
+        r = run("rev-list", head, f"^{base}")
+        if r.returncode:
+            raise RecordsError(f"git rev-list failed for {head} ^{base}")
+        return r.stdout.decode().split()
+
+    return Git(blob, blob_id, rev_parse, is_ancestor, parents, adders, touching, changed, rev_list)
 
 
 def _load(name: str, path: Path) -> Any:
@@ -352,27 +360,33 @@ def parse_run_head_notes(plan_text: str) -> list[dict[str, Any]]:
 
 
 def _notes_at(git: Git, rev: str, plan_rel: str) -> list[dict[str, Any]]:
+    """The run-head notes in the plan at ``rev``. A plan file that is not readable at ``rev`` (a
+    foreign branch commit may lack it) counts as no note; a malformed note raises."""
     try:
-        return parse_run_head_notes(git.blob(rev, plan_rel).decode())
-    except (RecordsError, UnicodeDecodeError):  # historic plan unreadable or note malformed: no note
+        raw = git.blob(rev, plan_rel)
+    except RecordsError:  # the blob lookup reports a missing path with RecordsError only
         return []
+    return parse_run_head_notes(raw.decode())
 
 
-def adding_commit(git: Git, head: str, plan_rel: str, note: dict[str, Any]) -> str:
-    """The unique commit on the first-parent history of ``head`` whose plan carries ``note`` while
-    its first parent's plan does not."""
-    if git.parents is None or git.touching is None:
-        raise RecordsError("the git lookups parents/touching are required for the run-head note")
-    touched = set(git.touching(head, [plan_rel]))
-    found: list[str] = []
-    c: str | None = git.rev_parse(head)
-    while c is not None:
-        par = git.parents(c)
-        if c in touched and note in _notes_at(git, c, plan_rel) and not (
-            par and note in _notes_at(git, par[0], plan_rel)
-        ):
-            found.append(c)
-        c = par[0] if par else None
+def _history_set(git: Git, head: str, base: str) -> list[str]:
+    """Every commit reachable from ``head`` and not from ``base``, all parents followed."""
+    if git.rev_list is None:
+        raise RecordsError("the git lookup rev_list is required for the run-head note")
+    return git.rev_list(head, base)
+
+
+def adding_commit(git: Git, head: str, plan_rel: str, note: dict[str, Any], base: str) -> str:
+    """The unique commit reachable from ``head`` and not from ``base`` whose plan carries ``note``
+    while no parent's plan does (so a merge can only be an adding commit if no parent has it)."""
+    if git.parents is None:
+        raise RecordsError("the git lookup parents is required for the run-head note")
+    found = [
+        c
+        for c in _history_set(git, head, base)
+        if note in _notes_at(git, c, plan_rel)
+        and not any(note in _notes_at(git, q, plan_rel) for q in git.parents(c))
+    ]
     if len(found) != 1:
         raise RecordsError(f"expected exactly one commit adding the run-head note, found {len(found)}")
     return found[0]
@@ -382,8 +396,9 @@ def resolve_run_head(
     git: Git, plan_rel: str, note: dict[str, Any], *, head: str = "HEAD", seal_review_head: str
 ) -> str:
     """The designated run HEAD: the commit adding ``note`` (see ``adding_commit``); its parents must
-    be ``[note parent_sha]``, it must touch only the plan, and descend from ``seal_review_head``."""
-    c = adding_commit(git, head, plan_rel, note)
+    be ``[note parent_sha]`` (a merge never qualifies), it must touch only the plan, and descend from
+    ``seal_review_head``."""
+    c = adding_commit(git, head, plan_rel, note, seal_review_head)
     if git.parents is None or git.changed is None:
         raise RecordsError("the git lookups parents/changed are required for the run-head note")
     if git.parents(c) != [note["parent_sha"]]:
@@ -397,24 +412,20 @@ def resolve_run_head(
 
 def designated_run_head(git: Git, seal_review_head: str, head: str = "HEAD", plan_rel: str = PLAN_REL) -> str:
     """The prospectively designated run HEAD of the plan at ``head``. The designation is immutable:
-    the first-parent history of ``head`` back to (excluding) ``seal_review_head`` must hold exactly
-    one distinct run-head note over all its plan blobs (malformed notes raise), that note must still
-    be in the plan at ``head``, and its adding commit is resolved by ``resolve_run_head``."""
-    if git.parents is None:
-        raise RecordsError("the git lookup parents is required for the run-head note")
+    the commits reachable from ``head`` and not from ``seal_review_head`` (every parent, so a merged
+    branch cannot hide a note) must hold exactly one distinct run-head note over all their plan blobs
+    (malformed notes raise), that note must still be in the plan at ``head``, and its adding commit is
+    resolved by ``resolve_run_head``."""
     seen: dict[str, dict[str, Any]] = {}
-    c: str | None = git.rev_parse(head)
-    while c is not None and c != seal_review_head:
-        for n in parse_run_head_notes(git.blob(c, plan_rel).decode()):
+    for c in _history_set(git, head, seal_review_head):
+        for n in _notes_at(git, c, plan_rel):
             seen[json.dumps(n, sort_keys=True)] = n
-        par = git.parents(c)
-        c = par[0] if par else None
     if not seen:
         raise RecordsError("the plan history carries no run-head note")
     if len(seen) > 1:
         raise RecordsError("more than one run-head note in history: the designation is immutable")
     (note,) = seen.values()
-    if note not in parse_run_head_notes(git.blob(head, plan_rel).decode()):
+    if note not in _notes_at(git, head, plan_rel):
         raise RecordsError("the run-head note was removed from the plan")
     return resolve_run_head(git, plan_rel, note, head=head, seal_review_head=seal_review_head)
 
