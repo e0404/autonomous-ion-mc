@@ -33,7 +33,28 @@ def _mod(name: str, path: Path) -> Any:
 G = _mod("v3009_grade_c3test", NUC / "v3009_grade.py")
 C = importlib.import_module("v3009_c3")
 REC = G._records()
-REAL_PLAN = (ROOT / "validation/plans/v3-009-acceptance.md").read_text()
+
+
+def _without_run_head_notes(text: str) -> str:
+    """The plan text with every fenced ```json run-head-note block removed: the real plan carries the
+    campaign-3 run-head note since bde514e5, and the synthetic history below adds its own note, so a
+    verbatim copy would hold two distinct notes (the designation is immutable). Sentences stay intact."""
+    head, *chunks = text.split("```json")
+    out = [head]
+    for chunk in chunks:
+        body, _, rest = chunk.partition("```")
+        try:
+            d = json.loads(body)
+        except ValueError:
+            d = None
+        if isinstance(d, dict) and d.get("kind") == "run-head-note":
+            out.append(rest)
+        else:
+            out.append("```json" + chunk)
+    return "".join(out)
+
+
+REAL_PLAN = _without_run_head_notes((ROOT / "validation/plans/v3-009-acceptance.md").read_text())
 HEX = {k: c * 40 for k, c in zip("EUSTHRQ", "abcdef0", strict=False)}  # synthetic 40-hex commit ids
 NOTE = {"evidence_sha": HEX["E"], "sealing_head_sha": HEX["T"], "seal_manifest_commit": HEX["U"],
         "seal_review_id": "REVIEW-" + "1" * 32, "seal_review_head": HEX["H"],
