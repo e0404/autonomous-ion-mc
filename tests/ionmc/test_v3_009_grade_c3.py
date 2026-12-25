@@ -314,6 +314,7 @@ class Fx:
             HEX["Q"]: [],
         }
         self.touched = {HEX["R"]: [REC.PLAN_REL]}
+        self.unreadable: set[tuple[str, str]] = set()  # (rev, path) whose git read fails otherwise
         self.blobs = {("HEAD", REC.PLAN_REL): self.plan.read_bytes(), (HEX["U"], REC.C3_SEAL_MANIFEST_REL): self.man_raw,
                       ("HEAD", REC.C3_SEAL_MANIFEST_REL): self.man_raw,
                       (HEX["R"], REC.PLAN_REL): self.plan.read_bytes(),
@@ -322,8 +323,10 @@ class Fx:
 
     def git(self) -> Any:
         def blob(r: str, p: str) -> bytes:
+            if (r, p) in self.unreadable:
+                raise REC.RecordsError(f"{p} is not readable at {r}: corrupt object")
             if (r, p) not in self.blobs:
-                raise REC.RecordsError(f"{p} is not readable at {r}")
+                raise REC.MissingPath(f"{p} does not exist at {r}")
             return self.blobs[(r, p)]
 
         def touching(r: str, specs: list[str]) -> list[str]:
@@ -1175,6 +1178,16 @@ def test_run_head_merge_second_parent_without_plan_file_is_accepted(tmp_path: Pa
     fx.parents[foreign] = [HEX["Q"]]
     fx.run()
     assert (fx.res / "c3/main-c3.json").exists()
+
+
+def test_run_head_merge_second_parent_unreadable_plan_is_refused(tmp_path: Path) -> None:
+    fx = Fx(tmp_path, good=ALL_GOOD)
+    foreign = "2" * 40  # a reachable commit whose plan blob cannot be read (not an absent path)
+    fx.parents["HEAD"] = [HEX["R"], foreign]
+    fx.parents[foreign] = [HEX["Q"]]
+    fx.unreadable.add((foreign, REC.PLAN_REL))
+    with pytest.raises(G.GradeError, match="not readable"):
+        fx.run()
 
 
 def test_run_head_note_added_by_a_merge_commit_is_refused(tmp_path: Path) -> None:

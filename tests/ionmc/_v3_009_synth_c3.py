@@ -101,13 +101,16 @@ class FakeGit3:
         }  # CODE and HEAD: PLAN3R (the default)
         self.seal_manifest = SEAL_MANIFEST3
         self.no_plan: set[str] = set()  # commits at which the plan file does not exist
+        self.unreadable_plan: set[str] = set()  # commits at which reading the plan fails otherwise
 
     def blob(self, rev: str, path: str) -> bytes:
         if (rev, path) in self.over:
             return self.over[(rev, path)]
         if path == REC.PLAN_REL:
-            if self.rev_parse(rev) in self.no_plan:  # as default_git's blob: RecordsError
-                raise REC.RecordsError(f"{path} is not readable at {rev}")
+            if self.rev_parse(rev) in self.no_plan:  # as default_git's blob: MissingPath
+                raise REC.MissingPath(f"{path} does not exist at {rev}")
+            if self.rev_parse(rev) in self.unreadable_plan:  # any other git read failure
+                raise REC.RecordsError(f"{path} is not readable at {rev}: corrupt object")
             return self.plan_at.get(self.rev_parse(rev), PLAN3R.encode())
         fixed = {
             REC.C3_SEAL_MANIFEST_REL: self.seal_manifest,

@@ -105,6 +105,11 @@ class RecordsError(ValueError):
     """A binding or structure check failed (fail closed; nothing is written)."""
 
 
+class MissingPath(RecordsError):
+    """A path does not exist at a commit (the one git read failure that the run-head-note scan may
+    treat as "no plan, no note"; every other read failure propagates as a refusal)."""
+
+
 class Git(NamedTuple):
     """The git lookups (injectable in tests)."""
 
@@ -130,7 +135,11 @@ def default_git(root: Path = ROOT) -> Git:
     def blob(rev: str, path: str) -> bytes:
         r = run("show", f"{rev}:{path}")
         if r.returncode:
-            raise RecordsError(f"{path} is not readable at {rev}")
+            probe = run("ls-tree", rev, "--", path)  # exit 0 and no entry: the path is absent at rev
+            if probe.returncode == 0 and not probe.stdout.strip():
+                raise MissingPath(f"{path} does not exist at {rev}")
+            err = r.stderr.decode(errors="replace").strip()
+            raise RecordsError(f"{path} is not readable at {rev}: {err}")
         return r.stdout
 
     def blob_id(rev: str, path: str) -> str:
@@ -360,11 +369,12 @@ def parse_run_head_notes(plan_text: str) -> list[dict[str, Any]]:
 
 
 def _notes_at(git: Git, rev: str, plan_rel: str) -> list[dict[str, Any]]:
-    """The run-head notes in the plan at ``rev``. A plan file that is not readable at ``rev`` (a
-    foreign branch commit may lack it) counts as no note; a malformed note raises."""
+    """The run-head notes in the plan at ``rev``. A plan file that does not exist at ``rev`` (a
+    foreign branch commit may lack it) counts as no note; every other read failure propagates (a
+    corrupt or unreadable blob must not hide a competing note); a malformed note raises."""
     try:
         raw = git.blob(rev, plan_rel)
-    except RecordsError:  # the blob lookup reports a missing path with RecordsError only
+    except MissingPath:  # the blob lookup reports an absent path with MissingPath only
         return []
     return parse_run_head_notes(raw.decode())
 
@@ -1096,7 +1106,7 @@ _LOG_DIR = re.compile(r"\d{8}T\d{6}Z-[a-z0-9][a-z0-9-]*")
 
 def _test_logs_root(root: Path) -> Path:
     common = _modules(root)[0]
-    return Path(os.environ.get("IONMC_V3_EVENT_DIR", str(common.STATE / "telemetry"))) / "test-logs"
+    return Path(os.path.expanduser(os.environ.get("IONMC_V3_EVENT_DIR", str(common.STATE / "telemetry")))) / "test-logs"
 
 
 def _utc(rid: str, rec: dict[str, Any], key: str) -> datetime.datetime:

@@ -182,7 +182,8 @@ def finish(
 
 
 def build(w: World, tmp: Path, *, fg: Any = None, spy: Any = None, **kw: Any) -> dict[str, str]:
-    logs = tmp / "logs"
+    logs = kw.pop("logs_dir", tmp / "logs")
+    log_root = kw.pop("log_root", logs)
     if (
         kw.get("log_dir_name", LOG_NAME) == LOG_NAME
         and not (logs / LOG_NAME / "command.txt").exists()
@@ -208,7 +209,7 @@ def build(w: World, tmp: Path, *, fg: Any = None, spy: Any = None, **kw: Any) ->
         kw["live_argv"] = [me, *tok[k + 1 :]] if k is not None else [me]
     return REC.build_records_c3(
         w.attempts, w.cache, root=ROOT, git=(fg or W.FakeGit3()).git(), trust=TRUST,
-        seal_runner=spy or Spy(), log_root=logs, **kw,
+        seal_runner=spy or Spy(), log_root=log_root, **kw,
     )  # fmt: skip
 
 
@@ -1263,11 +1264,35 @@ def test_rh_merge_second_parent_competing_note_is_refused(base: World, tmp_path:
 
 def test_rh_merge_second_parent_without_plan_file_is_accepted(base: World, tmp_path: Path) -> None:
     fg, x = _merge_fg(None, False)
-    with pytest.raises(REC.RecordsError, match="not readable"):
+    with pytest.raises(REC.MissingPath, match="does not exist"):
         fg.blob(x, REC.PLAN_REL)  # mirrors default_git's blob for a missing path
     assert REC.designated_run_head(fg.git(), W.R, "HEAD") == W.CODE
     idx = json.loads(build(base, tmp_path, fg=fg)["index.json"])
     assert idx["designated_run_head"] == W.CODE
+
+
+def test_rh_merge_second_parent_unreadable_plan_is_refused(base: World, tmp_path: Path) -> None:
+    """Any git read failure other than an absent path propagates: a corrupt or unreadable plan blob
+    on a reachable commit must not be taken as "no note" (fail closed)."""
+    fg, x = _merge_fg(None, False)
+    fg.no_plan.discard(x)
+    fg.unreadable_plan.add(x)
+    with pytest.raises(REC.RecordsError, match="not readable") as e:
+        fg.blob(x, REC.PLAN_REL)
+    assert not isinstance(e.value, REC.MissingPath)
+    with pytest.raises(REC.RecordsError, match="not readable"):
+        REC.designated_run_head(fg.git(), W.R, "HEAD")
+    refused(base, tmp_path / "o", "not readable", fg=fg)
+
+
+def test_default_git_blob_distinguishes_an_absent_path_from_other_failures() -> None:
+    git = REC.default_git(REC.ROOT)
+    with pytest.raises(REC.MissingPath, match="does not exist"):
+        git.blob("HEAD", "validation/plans/no-such-plan-file.md")
+    with pytest.raises(REC.RecordsError, match="not readable") as e:
+        git.blob("0" * 40, REC.PLAN_REL)  # unknown object: not an absent path
+    assert not isinstance(e.value, REC.MissingPath)
+    assert git.blob("HEAD", REC.PLAN_REL)
 
 
 def test_rh_note_added_by_a_merge_commit_is_refused(base: World, tmp_path: Path) -> None:
@@ -1286,3 +1311,21 @@ def test_rh_rev_list_is_required() -> None:
     g = W.FakeGit3().git()._replace(rev_list=None)
     with pytest.raises(REC.RecordsError, match="rev_list"):
         REC.designated_run_head(g, W.R, "HEAD")
+
+
+def test_logs_root_expands_a_tilde_in_the_event_dir(
+    base: World, tmp_path: Path, monkeypatch: Any
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("IONMC_V3_EVENT_DIR", "~/evt")
+    root = tmp_path / "evt" / "test-logs"
+    assert REC._test_logs_root(ROOT) == root
+    (tmp_path / "b").mkdir()
+    runner_files(root, base, cmd=std_cmd(tmp_path / "b", base, LOG_NAME))  # the build's own paths
+    out = build(base, tmp_path / "b", logs_dir=root, log_root=None)
+    assert json.loads(out["seal-outcome.json"])["result"] == "OK"
+    chk = build(base, tmp_path / "c", verify_seal=False)
+    wt = wtof(tmp_path / "b", base)
+    assert REC.check_seal_outcome_c3(out["seal-outcome.json"], chk, log_root=None, wt_root=wt) != []
+    finish(root, out["seal-outcome.json"])
+    assert REC.check_seal_outcome_c3(out["seal-outcome.json"], chk, log_root=None, wt_root=wt) == []
