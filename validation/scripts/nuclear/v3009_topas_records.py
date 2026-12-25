@@ -1254,6 +1254,7 @@ def _build_records_c3(
             "case": c, "part": p, "seed": seed_of(p, c), "bundle": f"v3009c3-{c}-p{p}",
             "run_id": rid_of[(c, p)],
             "record_sha256": hashlib.sha256((Path(cache) / rid_of[(c, p)] / "record.json").read_bytes()).hexdigest(),
+            "run_record_sha256": record_object_sha256(bound[(c, p)]["record"]),
         }
         for c in C3_CASES
         for p in C3_PARTS
@@ -1289,7 +1290,9 @@ def _build_records_c3(
         if why is not None:
             digest_only = str(why).endswith(DIGEST_ONLY_MARK)
             raise _ref(f"seal_problem refused at U{' (digest-only result)' if digest_only else ''}: {why}")
-        out["seal-outcome.json"] = io.dumps(_seal_outcome_c3(topo, log_dir_name, log_bind))
+        out["seal-outcome.json"] = io.dumps(  # written last: it digests every other output
+            _seal_outcome_c3(topo, log_dir_name, log_bind, outputs_digest_map(out))
+        )
     if _read_ledger(root)[0] != c3.C3_LEDGER_SHA256:
         raise _ref("c3/seed-ledger-c3.json changed during the build")
     return out
@@ -1474,7 +1477,20 @@ def _log_binding_c3(
     }  # fmt: skip
 
 
-def _seal_outcome_c3(topo: dict[str, Any], log_dir: str | None, bind: dict[str, Any]) -> dict[str, Any]:
+def record_object_sha256(record: dict[str, Any]) -> str:
+    """Digest of the run ``record`` object as stored in ``runs/<RUN>.json`` (canonical JSON); the
+    ``record_sha256`` of the seed binding is over the signed ``record.json`` bytes, which are not stored."""
+    return hashlib.sha256(json.dumps(record, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def outputs_digest_map(records: dict[str, str]) -> dict[str, str]:
+    """sha256 of every output text except ``seal-outcome.json`` itself (the file written last)."""
+    return {k: hashlib.sha256(v.encode()).hexdigest() for k, v in sorted(records.items())
+            if k != "seal-outcome.json"}  # fmt: skip
+
+
+def _seal_outcome_c3(topo: dict[str, Any], log_dir: str | None, bind: dict[str, Any],
+                     outputs: dict[str, str]) -> dict[str, Any]:  # fmt: skip
     """The one expected content of ``seal-outcome.json`` (shared by build and check)."""
     return {
         "schema": SEAL_OUTCOME_SCHEMA_C3, "head_arg": topo["U"], "verify_runs": True, "result": "OK",
@@ -1485,6 +1501,7 @@ def _seal_outcome_c3(topo: dict[str, Any], log_dir: str | None, bind: dict[str, 
         "log_cache_rel": bind["log_cache_rel"], "log_out_rel": bind["log_out_rel"],
         "log_interpreter_rel": bind["log_interpreter_rel"],
         "log_interpreter_in_worktree": bind["log_interpreter_in_worktree"],
+        "outputs_sha256": outputs,
         "h1_caveat": _c3_module().H1_CAVEAT, "not_a_clinical_claim": True,
     }  # fmt: skip
 
@@ -1514,7 +1531,7 @@ def expected_seal_outcome_c3(
         bind = _log_binding_c3(logs_dir, ld, "", building=False, wt_root=wt_root or root, recorded=recorded)
     except ValueError as exc:
         return None, [f"seal-outcome.json: {exc}"]
-    return _seal_outcome_c3(topo, ld, bind), []
+    return _seal_outcome_c3(topo, ld, bind, outputs_digest_map(records)), []
 
 
 def check_seal_outcome_c3(

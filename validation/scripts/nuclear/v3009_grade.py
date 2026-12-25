@@ -1531,7 +1531,82 @@ def c3_plan_sentences(plan_text: str) -> dict[str, str]:
     return {"clarification_6c": c6[0][i:j], "addendum_3e": a3[0][k + len('is replaced by: "'):m]}
 
 
-def verify_seal_c3_light(results: Path, *, plan: Path = PLAN, git: Any = None) -> dict[str, Any]:
+C3_PARTS = (0, 1, 2, 3)
+C3_SEED_BASE = 20907000  # seed = 20907000 + 100 part + case (clarification 12 (f))
+
+
+def verify_topas_c3_outputs(top: Path, index: dict[str, Any], u: str, rec: Any) -> dict[str, bytes]:
+    """F1: ``topas-c3/`` is exactly the records builder's output for the 24 bound runs.  Returns the
+    bytes of every output file except ``seal-outcome.json`` (keyed by path relative to ``topas-c3``)."""
+    cases = (*C3_DEPTH_CASES, *C3_THIN_CASES)
+    runs = index.get("runs")
+    if not isinstance(runs, list) or len(runs) != len(cases) * len(C3_PARTS):
+        raise GradeError("topas-c3/index.json does not list exactly 24 runs")
+    rid: dict[tuple[int, int], str] = {}
+    for r in runs:
+        rid[(r.get("case"), r.get("part"))] = r.get("run_id")
+    if set(rid) != {(c, p) for c in cases for p in C3_PARTS} or len(rid) != len(runs):
+        raise GradeError("topas-c3/index.json runs are not the (case, part) set 22-27 x 0-3 once each")
+    ids = list(rid.values())
+    if (any(not isinstance(i, str) or not i for i in ids) or len(set(ids)) != len(ids)):
+        raise GradeError("topas-c3/index.json run ids are missing or not unique")
+    head = index.get("run_head")
+    if not isinstance(head, str) or not head or any(r.get("code_sha") != head for r in runs):
+        raise GradeError("topas-c3/index.json run_head is absent or differs from a run code_sha")
+    bound = [a.get("run_id") for a in index.get("attempts") or [] if a.get("status") == "bound"]
+    if sorted(bound) != sorted(ids):
+        raise GradeError("topas-c3/index.json bound attempts are not exactly the 24 listed runs")
+    if (index.get("seal_topology") or {}).get("U") != u:
+        raise GradeError("topas-c3/index.json seal_topology.U differs from the manifest's U")
+    want = {f"case-{c}.json" for c in cases} | {"summary.json", "index.json",
+                                                "seed-binding-topas-c3.json"} | {f"runs/{i}.json" for i in ids}  # fmt: skip
+    files = {p.relative_to(top).as_posix(): p.read_bytes() for p in sorted(top.rglob("*")) if p.is_file()}
+    outcome = files.pop("seal-outcome.json", None)
+    if outcome is None or set(files) != want:
+        extra, miss = sorted(set(files) - want), sorted(want - set(files))
+        raise GradeError(f"topas-c3 files are not the builder's output (missing {miss}, extra {extra})")
+    sb = loads(files["seed-binding-topas-c3.json"].decode())
+    ents = sb.get("entries")
+    if not isinstance(ents, list) or len(ents) != len(ids):
+        raise GradeError("seed-binding-topas-c3.json does not hold exactly 24 entries")
+    seen = set()
+    for e in ents:
+        k = (e.get("case"), e.get("part"))
+        if k not in rid or k in seen:
+            raise GradeError("seed-binding-topas-c3.json entries are not the 24 (case, part) pairs")
+        seen.add(k)
+        if e.get("seed") != C3_SEED_BASE + 100 * k[1] + k[0]:
+            raise GradeError(f"seed-binding-topas-c3.json: wrong seed for case {k[0]} part {k[1]}")
+        if e.get("run_id") != rid[k]:
+            raise GradeError("seed-binding-topas-c3.json run_id differs from topas-c3/index.json")
+        if not isinstance(e.get("record_sha256"), str) or len(e["record_sha256"]) != 64:
+            raise GradeError("seed-binding-topas-c3.json record digest is malformed")
+        run = loads(files[f"runs/{rid[k]}.json"].decode())
+        if (not isinstance(run.get("record"), dict)
+                or e.get("run_record_sha256") != rec.record_object_sha256(run["record"])):  # fmt: skip
+            raise GradeError(f"seed-binding-topas-c3.json run_record_sha256 differs from runs/{rid[k]}.json")
+    if len({e["record_sha256"] for e in ents}) != len(ents):
+        raise GradeError("seed-binding-topas-c3.json record digests are not distinct")
+    for c in cases:
+        r = loads(files[f"case-{c}.json"].decode())
+        if r.get("run_ids") != [rid[(c, p)] for p in C3_PARTS]:
+            raise GradeError(f"topas-c3/case-{c}.json run_ids differ from topas-c3/index.json")
+        per = rec.EVIDENCE_HISTORIES
+        if r.get("histories_per_part") != per or r.get("n_total") != per * len(C3_PARTS):
+            raise GradeError(f"topas-c3/case-{c}.json n_total is not {len(C3_PARTS)} x {per}")
+        if "digest" in r and with_digest(r)["digest"] != r["digest"]:  # the builder writes none
+            raise GradeError(f"topas-c3/case-{c}.json digest does not verify")
+    smap = loads(outcome.decode()).get("outputs_sha256")
+    if not isinstance(smap, dict) or set(smap) != want:
+        raise GradeError("seal-outcome.json outputs_sha256 does not list exactly the builder outputs")
+    for name, raw in sorted(files.items()):
+        if smap[name] != sha(raw):
+            raise GradeError(f"topas-c3/{name}: sha256 differs from seal-outcome.json outputs_sha256")
+    return files
+
+
+def verify_seal_c3_light(results: Path, *, plan: Path | None = None, git: Any = None,
+                         log_root: Path | None = None, wt_root: Path | None = None) -> dict[str, Any]:  # fmt: skip
     """Clarification 12 (a): ONLY the commit topology (U the unique adder of the c3 manifest,
     ``parents(U) == [seal_sha]``), the digest of the manifest at HEAD against U's, every
     ``files_sha256`` entry against HEAD (and the tree), ``topas-c3/index.json`` ``seal`` against seal
@@ -1579,6 +1654,12 @@ def verify_seal_c3_light(results: Path, *, plan: Path = PLAN, git: Any = None) -
         raise GradeError("topas-c3/seal-outcome.json is not an OK outcome at U for this manifest")
     if out.get("h1_caveat") != _c3().H1_CAVEAT:
         raise GradeError("seal-outcome.json h1_caveat differs from the frozen H1_CAVEAT")
+    files = verify_topas_c3_outputs(top, index, u, rec)  # F1: 24 bound runs, bytes bound
+    texts = {k: v.decode() for k, v in files.items()}
+    problems = rec.check_seal_outcome_c3(f.read_text(), texts, root=ROOT, log_root=log_root,
+                                         wt_root=wt_root or ROOT)  # fmt: skip
+    if problems:
+        raise GradeError(f"seal-outcome.json fails the records builder's validation: {problems}")
     return {"U": u, "manifest": sm, "manifest_sha256": msha, "seal_note": note, "index": index,
             "seal_outcome": out}  # fmt: skip
 
@@ -1808,10 +1889,8 @@ def grade_components(preds: dict[str, Any], arms: dict[tuple[int, str], dict[str
                    ("not_evaluable", None) if unit_k in bad_units else _comp_verdict(comp, kres))  # fmt: skip
         resn = c3_resolution(comp, arm_sums.get((c, "B")), arm_sums.get((c, "K")) if has_k else None)
         klass = classify(comp, bv, kv, cv, resn)
-        # prospectively frozen flag: M_K = M_B for this component, it can never support or contradict K
-        no_k_power = comp.get("can_contradict_K") is False
-        if no_k_power and klass not in (NOT_PROVEN, NOT_EVALUABLE):
-            klass = comp.get("label") or "non-discriminating (M_K = M_B for this component, item (2))"
+        # A-13 clarification 1 (b): the pre-label (flag can_contradict_K) means "cannot support K", never
+        # "cannot contradict K": every component with a K arm is contradiction-eligible; flag recorded only
         # section B.5 ATT gate: combined relative SE > ATT_GATE_SE in an arm -> report-only
         att_gated = r == "att" and any(
             isinstance(p, dict) and p.get("gating") is False for p in (bpt, kpt)
@@ -1828,10 +1907,10 @@ def grade_components(preds: dict[str, Any], arms: dict[tuple[int, str], dict[str
             "resolved": resn["resolved"], "sign_ok": resn["sign_ok"], "resolution": resn,
             "class": klass, "a15_excluded": a15,
             "report_only": att_gated,
-            "counts_for_11ab": klass == K_SUPPORTED and not a15 and not no_k_power,
-            "counts_for_11c": has_k and not no_k_power and not att_gated
+            "counts_for_11ab": klass == K_SUPPORTED and not a15,
+            "counts_for_11c": has_k and not att_gated
             and klass not in (NOT_PROVEN, NOT_EVALUABLE),
-            "blocks_default_switch": klass == K_CONTRADICTED and not no_k_power and not att_gated,
+            "blocks_default_switch": klass == K_CONTRADICTED and not att_gated,
             "point_B": bpt, "point_K": kpt,
         })  # fmt: skip
     return out
@@ -1859,15 +1938,22 @@ def c3_report(kind: str, rec: dict[str, Any], sentences: dict[str, str]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def run_c3(results: Path = RESULTS, *, plan: Path = PLAN, git: Any = None,
-           seal_check: Any = None) -> dict[str, Any]:  # fmt: skip
+def run_c3(results: Path = RESULTS, *, plan: Path | None = None, git: Any = None,
+           seal_check: Any = None, log_root: Path | None = None,
+           wt_root: Path | None = None) -> dict[str, Any]:  # fmt: skip
     """Grade campaign 3 once and write ``c3/main-c3.json`` (22-24, controls, CONS-5, components)
     and ``c3/thin-c3.json`` (25-27).  Every verdict is final (write-once).  A passing control is
     recorded as NOT PROVEN for its (row, ion) and sets the section F STOP flag; the exit stays 0."""
-    sv = (seal_check or verify_seal_c3_light)(results, plan=plan, git=git)
+    rec_mod = _records()
+    g = git if git is not None else rec_mod.default_git(ROOT)
+    plan_blob = g.blob("HEAD", rec_mod.PLAN_REL)  # every plan-derived text comes from the HEAD blob
+    if plan is not None and plan.read_bytes() != plan_blob:
+        raise GradeError("--plan is not byte-identical to the plan blob at HEAD")
+    kw = {"log_root": log_root, "wt_root": wt_root} if seal_check is None else {}
+    sv = (seal_check or verify_seal_c3_light)(results, plan=plan, git=g, **kw)
     man = sv["manifest"]
     c3mod = _c3()
-    sentences = c3_plan_sentences(plan.read_text())
+    sentences = c3_plan_sentences(plan_blob.decode())
     sums = load_summaries_c3(results, man)
     topas = load_topas_c3(results, sv["index"])
     preds = loads((results / "c3" / "predicates.json").read_text())
@@ -1947,7 +2033,7 @@ def main(argv: list[str] | None = None) -> int:
         if a.cmd == "c3":
             if a.campaign != 1:
                 raise GradeError("c3 grading has no campaign flag")
-            res = run_c3(a.results, plan=a.plan)
+            res = run_c3(a.results, plan=a.plan if a.plan != PLAN else None)
             print(res["main"]["report"], end="")
             print(res["thin"]["report"], end="")
             stop = res["main"]["stop"]

@@ -230,6 +230,18 @@ def test_acc1_builds_the_output_set_deterministically(base: World, tmp_path: Pat
     assert out["result"] == "OK" and out["log_dir"] == LOG_NAME and out["head_arg"] == W.U
     assert out["verify_runs"] is True and out["h1_caveat"] == REC._c3_module().H1_CAVEAT
     assert out["schema"] == "ionmc-v3009-topas-c3-seal-outcome-1"
+    # F1: seal-outcome.json (written last) digests every other output, runs/<RUN>.json included
+    others = {k: v for k, v in a.items() if k != "seal-outcome.json"}
+    assert list(a)[-1] == "seal-outcome.json" and len(others) == 6 + 3 + 24
+    assert (
+        out["outputs_sha256"]
+        == {k: hashlib.sha256(v.encode()).hexdigest() for k, v in sorted(others.items())}
+        == REC.outputs_digest_map(a)
+    )
+    sb = json.loads(a["seed-binding-topas-c3.json"])["entries"]
+    for e in sb:
+        run = json.loads(a[f"runs/{e['run_id']}.json"])
+        assert e["run_record_sha256"] == REC.record_object_sha256(run["record"])
     case = json.loads(a["case-25.json"])
     assert case["campaign"] == 3 and case["thin"] is True and case["n_total"] == 20000
     assert case["histories_per_part"] == 5000 and "point" in case and len(case["run_ids"]) == 4
@@ -285,6 +297,15 @@ def test_acc1_builds_the_output_set_deterministically(base: World, tmp_path: Pat
         "seal-outcome.json unreadable"
     ]
     assert REC.check_seal_outcome_c3("[]", chk, log_root=lr, wt_root=wt) != []
+    # the stored digest map is verified by check: a changed regenerated output is a difference
+    stale = {**chk, "summary.json": chk["summary.json"] + " "}
+    assert REC.check_seal_outcome_c3(text, stale, log_root=lr, wt_root=wt) != []
+    o2 = json.loads(text)
+    o2["outputs_sha256"]["index.json"] = "0" * 64
+    assert REC.check_seal_outcome_c3(json.dumps(o2), chk, log_root=lr, wt_root=wt) != []
+    o3 = json.loads(text)
+    del o3["outputs_sha256"]
+    assert REC.check_seal_outcome_c3(json.dumps(o3), chk, log_root=lr, wt_root=wt) != []
 
 
 @pytest.mark.parametrize(

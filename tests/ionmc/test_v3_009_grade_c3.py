@@ -47,6 +47,25 @@ def sha(b: bytes) -> str:
     return hashlib.sha256(b).hexdigest()
 
 
+def rid(c: int, p: int) -> str:
+    return f"RUN-{c}-{p}"
+
+
+@pytest.fixture(autouse=True)
+def _builder_outcome_check(monkeypatch: Any) -> None:
+    """One shared records module; the builder's log-directory validation of the seal outcome needs
+    the real logged-runner files, so it is replaced by a stub that records its call (it is covered
+    by the builder tests)."""
+    monkeypatch.setattr(G, "_records", lambda: REC)
+    monkeypatch.setattr(
+        REC, "check_seal_outcome_c3", lambda text, recs, **kw: SPY.append((text, recs, kw)) or []
+    )
+    SPY.clear()
+
+
+SPY: list[Any] = []
+
+
 def counters(n: int, bad: bool = False) -> dict[str, Any]:
     cnt = {k: 0 for k in (*G.COUNT_BOUNDS, *G.FROZEN_EXACT_ZERO)}
     if bad:
@@ -111,6 +130,7 @@ def summary(
     est: dict[str, Any],
     cons5_bad: bool = False,
     nn: int = 20000,
+    lat_bad: bool = False,
 ) -> dict[str, Any]:
     ion, zp = CASE_ION[case], ZP[CASE_ION[case]]
     off = "tdfulln" in unit
@@ -131,8 +151,8 @@ def summary(
         }
     s["fluence_per_z_2mm"] = fl
     s["lateral_second_moment_mm2_z1_z2_at_0p5_0p95_r80"] = {
-        "1": [4.0 if good else 16.0] * 2,
-        "2": [4.0 if good else 16.0] * 2,
+        "1": [4.0 if good and not lat_bad else 16.0] * 2,
+        "2": [4.0 if good and not lat_bad else 16.0] * 2,
     }
     s["sr1"] = {"M_estimate": 0.01}
     s["super_batches"] = {"B": 10, "estimators": estimators(comps, ion, arm or "B", est)}
@@ -177,9 +197,13 @@ class Fx:
 
     def __init__(self, tmp: Path, *, good: set[str] = frozenset(), cons5_bad: set[str] = frozenset(),
                  n_of: dict[str, int] | None = None,
-                 est: dict[str, Any] | None = None) -> None:  # fmt: skip
+                 est: dict[str, Any] | None = None,
+                 flag_false: set[str] = frozenset(), lat_bad: set[str] = frozenset()) -> None:  # fmt: skip
         self.res, self.plan = tmp / "res", tmp / "plan.md"
         self.good, self.est, self.comps = set(good), est or {}, components()
+        for cp in self.comps:  # the recorded-only pre-label flag (A-13 clarification 1 (b))
+            if cp["id"] in flag_false:
+                cp["can_contradict_K"] = False
         c3, top = self.res / "c3", self.res / "topas-c3"
         c3.mkdir(parents=True)
         top.mkdir()
@@ -209,6 +233,7 @@ class Fx:
                 self.est,
                 u in cons5_bad,
                 (n_of or {}).get(u, 20000),
+                u in lat_bad,
             )
             raw = json.dumps(s).encode()
             (c3 / f"summary-{u}.json").write_bytes(raw)
@@ -223,12 +248,26 @@ class Fx:
         self.man_raw = json.dumps(self.man).encode()
         (c3 / "seal-manifest.json").write_bytes(self.man_raw)
         sm = sha(self.man_raw)
-        self.index = {"seal": NOTE, "seal_topology": {"U": HEX["U"], "manifest_sha256": sm}}
+        runs = [{"case": c, "part": p, "run_id": rid(c, p), "code_sha": HEX["R"]}
+                for c in CASE_ION for p in range(4)]  # fmt: skip
+        self.index = {"seal": NOTE, "seal_topology": {"U": HEX["U"], "manifest_sha256": sm},
+                      "runs": runs, "run_head": HEX["R"],
+                      "attempts": [{"run_id": r["run_id"], "status": "bound"} for r in runs]}  # fmt: skip
         (top / "index.json").write_text(json.dumps(self.index))
+        (top / "runs").mkdir()
+        for r in runs:
+            (top / "runs" / f"{r['run_id']}.json").write_text(json.dumps({"record": {"x": 1}}))
+        ents = [{"case": r["case"], "part": r["part"], "seed": 20907000 + 100 * r["part"] + r["case"],
+                 "bundle": f"v3009c3-{r['case']}-p{r['part']}", "run_id": r["run_id"],
+                 "record_sha256": sha(r["run_id"].encode()),
+                 "run_record_sha256": REC.record_object_sha256({"x": 1})} for r in runs]  # fmt: skip
+        (top / "seed-binding-topas-c3.json").write_text(json.dumps({"entries": ents}))
         cases = {}
         for c in CASE_ION:
             r = {"schema": "ionmc-v3009-topas-case-1", "campaign": 3, "case": c, "seal": NOTE,
-                 "point": point(ZP[CASE_ION[c]]), "n_total": 40000, "se_part_to_part": {"r80_t_mm": 0.01}}  # fmt: skip
+                 "point": point(ZP[CASE_ION[c]]), "n_total": 20000, "histories_per_part": 5000,
+                 "run_ids": [rid(c, p) for p in range(4)],
+                 "se_part_to_part": {"r80_t_mm": 0.01}}  # fmt: skip
             (top / f"case-{c}.json").write_text(json.dumps(r))
             cases[str(c)] = {"point": r["point"], "se_part_to_part": r["se_part_to_part"]}
         (top / "summary.json").write_text(
@@ -237,7 +276,7 @@ class Fx:
         self.outcome = {"schema": G.C3_SEAL_OUTCOME_SCHEMA, "head_arg": HEX["U"], "verify_runs": True,
                         "result": "OK", "manifest_sha256": sm, "log_dir": "20261225T000000Z-c3-seal",
                         "h1_caveat": C.H1_CAVEAT}  # fmt: skip
-        (top / "seal-outcome.json").write_text(json.dumps(self.outcome))
+        self.resync()
         self.adders = {REC.C3_SEAL_MANIFEST_REL: [HEX["U"]]}
         self.parents = {HEX["U"]: [HEX["S"]]}
         self.blobs = {("HEAD", REC.PLAN_REL): self.plan.read_bytes(), (HEX["U"], REC.C3_SEAL_MANIFEST_REL): self.man_raw,
@@ -251,14 +290,23 @@ class Fx:
         return REC.Git(blob, lambda r, p: "x", lambda r: r, lambda a, b: True, lambda r: self.parents[r],
                        lambda r, p: self.adders[p], lambda r, s: [])  # fmt: skip
 
+    def resync(self) -> None:
+        """Rewrite seal-outcome.json with the outputs_sha256 map of the current topas-c3 files."""
+        top = self.res / "topas-c3"
+        outs = {p.relative_to(top).as_posix(): sha(p.read_bytes()) for p in sorted(top.rglob("*"))
+                if p.is_file() and p.name != "seal-outcome.json"}  # fmt: skip
+        (top / "seal-outcome.json").write_text(json.dumps({**self.outcome, "outputs_sha256": outs}))
+
     def run(self, **kw: Any) -> dict[str, Any]:
         return G.run_c3(self.res, plan=self.plan, git=self.git(), **kw)
 
-    def rewrite(self, rel: str, fn: Any) -> None:
+    def rewrite(self, rel: str, fn: Any, resync: bool = True) -> None:
         p = self.res / rel
         d = json.loads(p.read_text())
         fn(d)
         p.write_text(json.dumps(d))
+        if rel.startswith("topas-c3/") and not rel.endswith("seal-outcome.json") and resync:
+            self.resync()
 
 
 def comps_of(res: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -374,8 +422,7 @@ def test_summary_digest_and_campaign_flag_refusals(tmp_path: Path) -> None:
 def test_grader_never_calls_seal_problem_or_rebuild(tmp_path: Path, monkeypatch: Any) -> None:
     calls: list[str] = []
     monkeypatch.setattr(C, "seal_problem", lambda *a, **k: calls.append("seal_problem"))
-    rec = G._records()
-    monkeypatch.setattr(G, "_records", lambda: rec)
+    rec = REC
     for nm in ("build_records_c3", "build_summaries", "rebuild_summaries"):
         if hasattr(rec, nm):
             monkeypatch.setattr(rec, nm, lambda *a, **k: calls.append("rebuild"))
@@ -424,8 +471,9 @@ def test_control_pass_gives_not_proven_stop_and_exit_zero(
     monkeypatch.setattr(
         G,
         "verify_seal_c3_light",
-        lambda results, plan=G.PLAN, git=None: orig(results, plan=plan, git=fx.git()),
+        lambda results, plan=None, git=None, **kw: orig(results, plan=plan, git=fx.git(), **kw),
     )
+    monkeypatch.setattr(REC, "default_git", lambda _root: fx.git())
     assert G.main(["c3", "--results", str(fx.res), "--plan", str(fx.plan)]) == 0
     assert capsys.readouterr().out.rstrip().splitlines()[-1].startswith("STOP: ")
 
@@ -576,34 +624,55 @@ def test_classify_rules_directly() -> None:
     assert G.classify({**cp, "label": "x"}, "fail", "pass", "fail", res) == G.NON_DISC_PRE
 
 
-def test_can_contradict_k_false_is_never_contradicted_nor_blocking(tmp_path: Path) -> None:
-    fx = Fx(tmp_path, good=ALL_GOOD - {"c3-case24-K"})  # K FAIL, B PASS at O 24
-    for nm in ("predicates.json",):
-        d = json.loads((fx.res / "c3" / nm).read_text())
-        for c in d["components"]:
-            if c["id"] == "TD-FULL-N-O":
-                c["can_contradict_K"], c["label"] = False, "non-discriminating for K (M_K = M_B)"
-        raw = json.dumps(d)
-        (fx.res / "c3" / nm).write_text(raw)
-        fx.man["files_sha256"][nm] = sha(raw.encode())
-        fx.blobs[("HEAD", f"{REC.C3_REL}/{nm}")] = raw.encode()
-    fx.man_raw = json.dumps(fx.man).encode()
-    (fx.res / "c3/seal-manifest.json").write_bytes(fx.man_raw)
-    fx.blobs[(HEX["U"], REC.C3_SEAL_MANIFEST_REL)] = fx.blobs[
-        ("HEAD", REC.C3_SEAL_MANIFEST_REL)
-    ] = fx.man_raw
-    ms = sha(fx.man_raw)
-    fx.rewrite(
-        "topas-c3/index.json",
-        lambda d: d.update(seal_topology={"U": HEX["U"], "manifest_sha256": ms}),
-    )
-    fx.rewrite("topas-c3/seal-outcome.json", lambda d: d.update(manifest_sha256=ms))
-    cs = comps_of(fx.run())
-    c = cs["TD-FULL-N-O"]
-    assert c["B"] == "pass" and c["K"] == "fail" and c["control"] == "fail"
-    assert c["class"] == "non-discriminating for K (M_K = M_B)"
-    assert not (c["counts_for_11ab"] or c["counts_for_11c"] or c["blocks_default_switch"])
-    assert cs["ATT-O"]["class"] == G.K_CONTRADICTED  # a flagged-True component still contradicts
+FLAGGED = {"LAT-FRAG-O": 24, "TD-FULL-N-O": 24, "LAT-FRAG-C": 23}
+
+
+def _arms(cid: str, case: int, b_fail: bool, k_fail: bool) -> dict[str, Any]:
+    """Fixture options making the B and / or K arm of the component FAIL (and nothing else)."""
+    units = [u for u, f in ((f"c3-case{case}-B", b_fail), (f"c3-case{case}-K", k_fail)) if f]
+    if cid.startswith("LAT-FRAG"):  # lateral moments bad, R80 good
+        return {"good": ALL_GOOD, "lat_bad": set(units)}
+    return {"good": ALL_GOOD - set(units)}
+
+
+@pytest.mark.parametrize("cid", sorted(FLAGGED))
+def test_can_contradict_k_flag_is_recorded_only_and_never_suppresses(
+    tmp_path: Path, cid: str
+) -> None:
+    """A-13 clarification 1 (b): the pre-label means 'cannot support K', not 'cannot contradict K'."""
+    case, ff = FLAGGED[cid], set(FLAGGED)
+    cs = comps_of(Fx(tmp_path / "a", flag_false=ff, **_arms(cid, case, False, True)).run())
+    c = cs[cid]
+    assert (c["B"], c["K"], c["control"]) == ("pass", "fail", "fail") and c[
+        "can_contradict_K"
+    ] is False
+    assert c["class"] == G.K_CONTRADICTED and c["blocks_default_switch"] is True
+    assert c["counts_for_11c"] is True and c["counts_for_11ab"] is False
+    # the same component with the other verdict patterns is not a contradiction and never blocks
+    for n, (bf, kf) in enumerate(((False, False), (True, False), (True, True))):
+        d = comps_of(Fx(tmp_path / f"b{n}", flag_false=ff, **_arms(cid, case, bf, kf)).run())[cid]
+        assert d["class"] != G.K_CONTRADICTED and d["blocks_default_switch"] is False
+        assert d["class"] != G.K_SUPPORTED  # 'cannot support' stays in force
+    # control PASS -> not proven, never blocking
+    ion = CASE_ION[case]
+    opts = _arms(cid, case, False, True)
+    opts["good"] = opts["good"] | {f"c3-lat-{ion}", f"c3-tdfulln-{ion}"}
+    d = comps_of(Fx(tmp_path / "c", flag_false=ff, **opts).run())[cid]
+    assert d["class"] == G.NOT_PROVEN and d["blocks_default_switch"] is False
+
+
+def test_classify_flag_never_enters() -> None:
+    cp = {
+        "row": "LAT-FRAG",
+        "proj": "O",
+        "z": None,
+        "label": "cannot support K",
+        "can_contradict_K": False,
+    }
+    assert G.classify(cp, "pass", "fail", "fail", {"resolved": False}) == G.K_CONTRADICTED
+    assert G.classify(cp, "pass", "pass", "fail", {"resolved": True}) == G.NON_DISC
+    assert G.classify(cp, "fail", "pass", "fail", {"resolved": True}) == G.NON_DISC_O
+    assert G.classify(cp, "pass", "fail", "pass", {"resolved": True}) == G.NOT_PROVEN
 
 
 def test_att_gate_report_only_both_branches(tmp_path: Path) -> None:
@@ -642,3 +711,136 @@ def test_c3_point_keys_exist_in_real_campaign2_records() -> None:
     for k in ("thin_partial", "thin_partial_pa", "thin_partial_pv"):
         assert k in thin["point"] and "z1" in thin["point"][k], k
     assert "n_total" in thin
+
+
+# ---- F1: authentication of topas-c3/ as the builder's exact output
+def _drop_run(d: dict[str, Any]) -> None:
+    d["runs"].pop()
+
+
+@pytest.mark.parametrize(
+    "what",
+    [
+        "n_total",
+        "both_points",
+        "missing_index_run",
+        "23_runs",
+        "wrong_seed",
+        "seed_run_id",
+        "extra_seed_entry",
+        "run_record_digest",
+        "outputs_mismatch",
+        "outputs_missing_key",
+        "no_outputs_map",
+        "run_ids",
+        "extra_file",
+        "missing_run_file",
+        "bad_head",
+        "not_bound",
+        "topo_u",
+        "case_digest",
+    ],
+)
+def test_topas_c3_authentication_refusals(tmp_path: Path, what: str, capsys: Any) -> None:
+    fx = Fx(tmp_path, good=ALL_GOOD)
+    top = fx.res / "topas-c3"
+    ns = False  # no resync: the byte map stays stale (a tamper after the build)
+    if what == "n_total":
+        fx.rewrite("topas-c3/case-23.json", lambda d: d.update(n_total=40000), resync=False)
+    elif what == "both_points":  # both point copies edited, the map left stale
+        fx.rewrite(
+            "topas-c3/case-22.json", lambda d: d["point"].update(r80_t_mm=50.0), resync=False
+        )
+        fx.rewrite(
+            "topas-c3/summary.json",
+            lambda d: d["cases"]["22"]["point"].update(r80_t_mm=50.0),
+            resync=False,
+        )
+    elif what == "missing_index_run":
+        fx.rewrite(
+            "topas-c3/index.json", lambda d: d["runs"].__setitem__(0, {**d["runs"][0], "part": 1})
+        )
+    elif what == "23_runs":
+        fx.rewrite("topas-c3/index.json", _drop_run)
+    elif what == "wrong_seed":
+        fx.rewrite("topas-c3/seed-binding-topas-c3.json", lambda d: d["entries"][0].update(seed=1))
+    elif what == "seed_run_id":
+        fx.rewrite(
+            "topas-c3/seed-binding-topas-c3.json", lambda d: d["entries"][0].update(run_id="RUN-x")
+        )
+    elif what == "extra_seed_entry":
+        fx.rewrite(
+            "topas-c3/seed-binding-topas-c3.json", lambda d: d["entries"].append(d["entries"][0])
+        )
+    elif (
+        what == "run_record_digest"
+    ):  # outputs_sha256 recomputed consistently: only the cross-check catches it
+        fx.rewrite(
+            "topas-c3/seed-binding-topas-c3.json",
+            lambda d: d["entries"][3].update(run_record_sha256="1" * 64),
+        )
+    elif what == "outputs_mismatch":
+        fx.rewrite("topas-c3/seal-outcome.json",
+                   lambda d: d["outputs_sha256"].update({"runs/RUN-22-0.json": "0" * 64}), resync=ns)  # fmt: skip
+    elif what == "outputs_missing_key":
+        fx.rewrite(
+            "topas-c3/seal-outcome.json",
+            lambda d: d["outputs_sha256"].pop("summary.json"),
+            resync=ns,
+        )
+    elif what == "no_outputs_map":
+        fx.rewrite("topas-c3/seal-outcome.json", lambda d: d.pop("outputs_sha256"), resync=ns)
+    elif what == "run_ids":
+        fx.rewrite("topas-c3/case-24.json", lambda d: d["run_ids"].reverse())
+    elif what == "extra_file":
+        (top / "stray.json").write_text("{}")
+    elif what == "missing_run_file":
+        (top / "runs" / "RUN-22-0.json").unlink()
+    elif what == "bad_head":
+        fx.rewrite("topas-c3/index.json", lambda d: d.pop("run_head"))
+    elif what == "not_bound":
+        fx.rewrite("topas-c3/index.json", lambda d: d["attempts"][0].update(status="accepted"))
+    elif what == "topo_u":
+        fx.rewrite("topas-c3/index.json", lambda d: d["seal_topology"].update(U=HEX["T"]))
+    else:  # a present case digest must verify
+        fx.rewrite("topas-c3/case-25.json", lambda d: d.update(digest="0" * 64))
+    with pytest.raises(G.GradeError):
+        fx.run()
+    assert not (fx.res / "c3/main-c3.json").exists() and not (fx.res / "c3/thin-c3.json").exists()
+
+
+def test_cli_refusal_exit_2_and_no_record(tmp_path: Path, capsys: Any, monkeypatch: Any) -> None:
+    fx = Fx(tmp_path, good=ALL_GOOD)
+    fx.rewrite("topas-c3/case-22.json", lambda d: d.update(n_total=1), resync=False)
+    monkeypatch.setattr(REC, "default_git", lambda _root: fx.git())
+    assert G.main(["c3", "--results", str(fx.res), "--plan", str(fx.plan)]) == 2
+    assert "refused" in capsys.readouterr().err
+    assert not (fx.res / "c3/main-c3.json").exists()
+
+
+def test_builder_outcome_validation_is_called_with_all_outputs(tmp_path: Path) -> None:
+    fx = Fx(tmp_path, good=ALL_GOOD)
+    fx.run(log_root=tmp_path / "logs", wt_root=tmp_path / "wt")
+    text, recs, kw = SPY[0]
+    assert json.loads(text)["schema"] == G.C3_SEAL_OUTCOME_SCHEMA
+    assert len(recs) == 6 + 3 + 24 and "index.json" in recs and "seal-outcome.json" not in recs
+    assert kw["log_root"] == tmp_path / "logs" and kw["wt_root"] == tmp_path / "wt"
+
+
+def test_builder_outcome_problems_refuse(tmp_path: Path, monkeypatch: Any) -> None:
+    monkeypatch.setattr(REC, "check_seal_outcome_c3", lambda *a, **k: ["log differs"])
+    with pytest.raises(G.GradeError, match="records builder's validation"):
+        Fx(tmp_path, good=ALL_GOOD).run()
+
+
+# ---- F3: plan binding
+def test_plan_path_must_equal_head_blob_and_sentences_come_from_blob(tmp_path: Path) -> None:
+    fx = Fx(tmp_path, good=ALL_GOOD)
+    other = tmp_path / "other-plan.md"
+    other.write_text(fx.plan.read_text() + "\nextra\n")
+    with pytest.raises(G.GradeError, match="byte-identical"):
+        G.run_c3(fx.res, plan=other, git=fx.git())
+    assert not (fx.res / "c3/main-c3.json").exists()
+    res = G.run_c3(fx.res, plan=None, git=fx.git())  # no --plan: the HEAD blob alone
+    assert res["main"]["plan_sentences"] == G.c3_plan_sentences(REAL_PLAN)
+    G.run_c3(fx.res, plan=fx.plan, git=fx.git())  # an identical file is accepted
