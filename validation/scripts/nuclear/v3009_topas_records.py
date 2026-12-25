@@ -40,6 +40,9 @@ SEAL_MANIFEST_REL = f"{RESULTS_REL}/seal-manifest.json"
 OUT_C2_REL = f"{RESULTS_REL}/topas-c2"
 FROZEN_REL = f"{RESULTS_REL}/topas-frozen-bundles.json"
 FROZEN_C2_REL = f"{RESULTS_REL}/topas-frozen-bundles-c2.json"
+FROZEN_C3_REL = f"{RESULTS_REL}/topas-frozen-bundles-c3.json"
+OUT_C3_REL = f"{RESULTS_REL}/topas-c3"
+C3_SEAL_MANIFEST_REL = f"{RESULTS_REL}/c3/seal-manifest.json"
 PLAN_REL = "validation/plans/v3-009-acceptance.md"
 TRUST_REL = "infrastructure/keys/trusted_attestation_keys.json"
 BUNDLES_REL = "validation/reference_cases/topas"
@@ -57,6 +60,13 @@ C2_REPORT_ONLY_CASES = (11, 12, 13)
 C2_REPORT_ONLY_PARTS = (4, 5, 6, 7)
 C2_SMOKE = (11, 13)
 C2_SMOKE_HISTORIES = 1000
+# campaign 3 (amendment A-13 item (4)): blind cases 22-27 parts 0-3; the (ion, MeV/u) table is the
+# bundle generator's (gen_v3009_topas_bundles.C3_CASES), not repeated here
+C3_CASES = (22, 23, 24, 25, 26, 27)
+C3_THIN = (25, 26, 27)
+C3_PARTS = (0, 1, 2, 3)
+# the STOP label of A-13 clarification 6 (b); every campaign-3 binding refusal carries it
+STOP_C3 = "TOPAS bundle or run before the seal"
 EVIDENCE_PARTS = (0, 1, 2, 3)
 EVIDENCE_HISTORIES = 5000
 THIN_CASES = (11, 12, 13)
@@ -82,6 +92,11 @@ class Git(NamedTuple):
     blob_id: Callable[[str, str], str]  # (rev, path) -> object id
     rev_parse: Callable[[str], str]
     is_ancestor: Callable[[str, str], bool]
+    # campaign 3 only (None refuses campaign 3): the parents of a commit; the commits in rev's
+    # history that ADD a path; the commits reachable from rev that touch any of the pathspecs
+    parents: Callable[[str], list[str]] | None = None
+    adders: Callable[[str, str], list[str]] | None = None
+    touching: Callable[[str, list[str]], list[str]] | None = None
 
 
 def default_git(root: Path = ROOT) -> Git:
@@ -109,7 +124,25 @@ def default_git(root: Path = ROOT) -> Git:
     def is_ancestor(a: str, b: str) -> bool:
         return run("merge-base", "--is-ancestor", a, b).returncode == 0
 
-    return Git(blob, blob_id, rev_parse, is_ancestor)
+    def parents(rev: str) -> list[str]:
+        r = run("rev-list", "--parents", "-n", "1", rev)
+        if r.returncode:
+            raise RecordsError(f"unknown commit {rev}")
+        return r.stdout.decode().split()[1:]
+
+    def adders(rev: str, path: str) -> list[str]:
+        r = run("log", "--full-history", "--diff-filter=A", "--format=%H", rev, "--", path)
+        if r.returncode:
+            raise RecordsError(f"git log failed for {path} at {rev}")
+        return r.stdout.decode().split()
+
+    def touching(rev: str, specs: list[str]) -> list[str]:
+        r = run("log", "--full-history", "--format=%H", rev, "--", *specs)
+        if r.returncode:
+            raise RecordsError(f"git log failed for {specs} at {rev}")
+        return r.stdout.decode().split()
+
+    return Git(blob, blob_id, rev_parse, is_ancestor, parents, adders, touching)
 
 
 def _load(name: str, path: Path) -> Any:
@@ -180,6 +213,89 @@ def parse_seal_note(plan_text: str, campaign: int = 1) -> dict[str, Any]:
     return out
 
 
+_HEX40 = re.compile(r"[0-9a-f]{40}")
+_REVIEW_ID = re.compile(r"REVIEW-[0-9a-f]{32}")
+_VALIDATION_ID = re.compile(r"VAL-\d{8}-\d{6}-[0-9A-F]{6}")
+
+
+def _seal_note_commit_c3(git: Git, head: str) -> str:
+    """The seal-note commit C (A-13 clarification 12, decision D-4): the unique commit of the
+    plan's history at ``head`` whose plan blob parses as the campaign-3 note while its parent's
+    does not."""
+    assert git.parents is not None and git.touching is not None
+
+    def parses(rev: str) -> bool:
+        try:
+            parse_seal_note(git.blob(rev, PLAN_REL).decode(), 3)
+        except (RecordsError, UnicodeDecodeError):
+            return False
+        return True
+
+    found = []
+    for c in git.touching(head, [PLAN_REL]):
+        par = git.parents(c)
+        if parses(c) and not (par and parses(par[0])):
+            found.append(c)
+    if len(found) != 1:
+        raise RecordsError(f"expected exactly one seal-note commit for campaign 3, found {len(found)}")
+    return found[0]
+
+
+def verify_seal_c3(seal: dict[str, Any], git: Git, head: str = "HEAD") -> dict[str, Any]:
+    """The campaign-3 seal topology (A-13 clarifications 6 (a), 12 (a)(b)); raises ``RecordsError``
+    (message with the STOP label ``STOP_C3``) or returns the commits.
+
+    Order: note field formats; U = ``seal_manifest_commit`` is the unique adder of the c3 seal
+    manifest in ``head``'s history; the sole parent of U is the manifest ``seal_sha`` (P3); the
+    note ``sealing_head_sha`` is the manifest ``bind_sha`` (T); ``evidence_sha`` is S; U is an
+    ancestor of ``seal_review_head``; no commit reachable from U touches a c3 bundle or the c3
+    frozen manifest; the c3 frozen manifest and every c3 bundle file were added by commits
+    descending from the seal-note commit C. The builder does not resolve ``seal_review_id`` or
+    ``validation_id`` (no such API here): that is the manual Status-line check of clause 12 (b);
+    only their format is checked."""
+    if git.parents is None or git.adders is None or git.touching is None:
+        raise RecordsError(f"{STOP_C3}: the git lookups parents/adders/touching are required")
+
+    def need(cond: bool, msg: str) -> None:
+        if not cond:
+            raise RecordsError(f"{STOP_C3}: {msg}")
+
+    for k in ("evidence_sha", "sealing_head_sha", "seal_manifest_commit", "seal_review_head"):
+        need(bool(_HEX40.fullmatch(str(seal.get(k)))), f"seal note {k} is not a 40-hex commit id")
+    need(bool(_REVIEW_ID.fullmatch(str(seal.get("seal_review_id")))), "seal_review_id format")
+    need(bool(_VALIDATION_ID.fullmatch(str(seal.get("validation_id")))), "validation_id format")
+    u = git.rev_parse(seal["seal_manifest_commit"])
+    need(git.adders(head, C3_SEAL_MANIFEST_REL) == [u], "U is not the unique adder of the c3 seal manifest")
+    raw = git.blob(u, C3_SEAL_MANIFEST_REL)
+    sm = json.loads(raw)
+    for k in ("seal_sha", "bind_sha", "evidence_sha"):
+        need(isinstance(sm.get(k), str), f"seal manifest lacks {k}")
+    need(git.parents(u) == [sm["seal_sha"]], "the sole parent of U is not the manifest seal_sha (P3)")
+    need(seal["sealing_head_sha"] == sm["bind_sha"], "note sealing_head_sha != manifest bind_sha (T)")
+    need(seal["evidence_sha"] == sm["evidence_sha"], "note evidence_sha != manifest evidence_sha (S)")
+    need(git.is_ancestor(u, seal["seal_review_head"]), "U is not an ancestor of seal_review_head")
+    specs = [f"{BUNDLES_REL}/v3009c3-*", FROZEN_C3_REL]
+    need(git.touching(u, specs) == [], "a commit reachable from U touches a c3 bundle or manifest")
+    note_c = _seal_note_commit_c3(git, head)
+    frozen = json.loads(git.blob(head, FROZEN_C3_REL))
+    paths = [FROZEN_C3_REL] + [
+        f"{BUNDLES_REL}/{b}/{f}" for b in sorted(frozen["bundles"]) for f in ("case.json", "input.txt")
+    ]
+    for path in paths:
+        add = git.adders(head, path)
+        need(len(add) >= 1, f"{path} has no adding commit")
+        for x in add:
+            need(x != note_c and git.is_ancestor(note_c, x), f"{path} added by a commit that does not descend from the seal note")
+    return {
+        "U": u,
+        "T": sm["bind_sha"],
+        "P3": sm["seal_sha"],
+        "S": sm["evidence_sha"],
+        "manifest_sha256": hashlib.sha256(raw).hexdigest(),
+        "seal_note_commit": note_c,
+    }
+
+
 def seed_of(part: int, case: int) -> int:
     return 20907000 + 100 * part + case
 
@@ -198,11 +314,42 @@ def bind_run(
     head: str = "HEAD",
     campaign: int = 1,
 ) -> dict[str, Any]:
+    """All bindings of one run (module docstring); returns the verified facts. Campaign 3 binds
+    to the c3 bundles, the c3 frozen and seal manifests (A-13 clarifications 6 (b) and 12) and
+    every refusal carries the STOP label ``STOP_C3``."""
+    try:
+        return _bind_run(
+            run_dir, run_id, case, part, manifest=manifest, seal=seal, git=git, trust=trust,
+            root=root, head=head, campaign=campaign,
+        )  # fmt: skip
+    except RecordsError as exc:
+        if campaign == 3 and STOP_C3 not in str(exc):
+            raise RecordsError(f"{STOP_C3}: {exc}") from exc
+        raise
+
+
+def _bind_run(
+    run_dir: Path,
+    run_id: str,
+    case: int,
+    part: int,
+    *,
+    manifest: dict[str, Any],
+    seal: dict[str, Any],
+    git: Git,
+    trust: dict[str, Any],
+    root: Path = ROOT,
+    head: str = "HEAD",
+    campaign: int = 1,
+) -> dict[str, Any]:
     """All bindings of one run (module docstring); returns the verified facts."""
     common, rrr, io, _gen = _modules(root)
     run_dir = Path(run_dir)
-    name = f"v3009c2-{case}-p{part}" if campaign == 2 else f"v3009-{case}-p{part}"
-    frozen_rel = FROZEN_C2_REL if campaign == 2 else FROZEN_REL
+    name = {2: f"v3009c2-{case}-p{part}", 3: f"v3009c3-{case}-p{part}"}.get(
+        campaign, f"v3009-{case}-p{part}"
+    )
+    frozen_rel = {2: FROZEN_C2_REL, 3: FROZEN_C3_REL}.get(campaign, FROZEN_REL)
+    seal_rel = C3_SEAL_MANIFEST_REL if campaign == 3 else SEAL_MANIFEST_REL
     try:
         raw_rec = (run_dir / "record.json").read_bytes()
         raw_req = (run_dir / "request.json").read_bytes()
@@ -241,7 +388,9 @@ def bind_run(
     bdir = root / BUNDLES_REL / name
     try:
         case_json = io.read_bundle(
-            bdir, manifest, io.MANIFEST_SCHEMA_C2 if campaign == 2 else io.MANIFEST_SCHEMA
+            bdir,
+            manifest,
+            {2: io.MANIFEST_SCHEMA_C2, 3: _gen.MANIFEST_SCHEMA_C3}.get(campaign, io.MANIFEST_SCHEMA),
         )
     except ValueError as exc:
         raise RecordsError(f"{run_id} ({name}): {exc}") from exc
@@ -262,19 +411,30 @@ def bind_run(
     log = log_accounting(run_dir, rec, int(case_json["histories"]))
     # seal
     sc = git.rev_parse(seal["seal_manifest_commit"])
+    if campaign == 3:  # A-13 clarification 6 (b): code_sha is the clean worktree HEAD at the request
+        need(git.is_ancestor(code_sha, head), f"code_sha is not an ancestor of {head}")
+        need(code_sha != sc, "code_sha is the seal commit U itself")
+        need(
+            git.is_ancestor(seal["seal_review_head"], code_sha),
+            "code_sha does not descend from the seal review head",
+        )
     need(git.is_ancestor(sc, code_sha), "code_sha does not descend from the seal commit")
     need(
-        git.blob_id(code_sha, SEAL_MANIFEST_REL) == git.blob_id(sc, SEAL_MANIFEST_REL),
-        f"{SEAL_MANIFEST_REL} changed between the seal commit and code_sha",
+        git.blob_id(code_sha, seal_rel) == git.blob_id(sc, seal_rel),
+        f"{seal_rel} changed between the seal commit and code_sha",
     )
     # the frozen-bundle manifest was first committed after its seal commit (S8a; campaign 2: the
-    # c2 manifest after U), so it has no blob there; it stays pinned to HEAD
+    # c2 manifest after U; campaign 3: after the seal note), so it has no blob there; it stays
+    # pinned to HEAD
     need(
         git.blob_id(code_sha, frozen_rel) == git.blob_id(head, frozen_rel),
         f"{frozen_rel} changed since code_sha",
     )
-    sm = json.loads(git.blob(sc, SEAL_MANIFEST_REL))
-    need(sm.get("seal_sha") == seal["sealing_head_sha"], "seal-manifest seal_sha != note")
+    sm = json.loads(git.blob(sc, seal_rel))
+    if campaign == 3:  # clarification 12 (a): the note's sealing_head_sha is the manifest bind_sha T
+        need(sm.get("bind_sha") == seal["sealing_head_sha"], "seal-manifest bind_sha != note")
+    else:
+        need(sm.get("seal_sha") == seal["sealing_head_sha"], "seal-manifest seal_sha != note")
     return {
         "record": rec,
         "transfer_files": transfer.get("files", {}),
@@ -365,7 +525,8 @@ def _context(
     root: Path, git: Git | None, campaign: int = 1
 ) -> tuple[Git, dict[str, Any], dict[str, Any], Any]:
     git = git or default_git(root)
-    manifest = json.loads(git.blob("HEAD", FROZEN_C2_REL if campaign == 2 else FROZEN_REL))
+    frozen_rel = {2: FROZEN_C2_REL, 3: FROZEN_C3_REL}.get(campaign, FROZEN_REL)
+    manifest = json.loads(git.blob("HEAD", frozen_rel))
     seal = parse_seal_note(git.blob("HEAD", PLAN_REL).decode(), campaign)
     return git, manifest, seal, pinned_trust(git)
 
@@ -384,6 +545,8 @@ def build_records(
 
     The run set must be EXACTLY the evidence set: cases 1-13 (``gen.CASES``), parts 0-3, 52 unique
     run ids (``cases`` narrows the expected set for synthetic tests only; the CLI never passes it)."""
+    if campaign == 3:
+        raise RecordsError(f"{STOP_C3}: the campaign-3 records builder is not implemented here")
     if campaign == 2:
         return build_records_c2(runs, cache, root=root, git=git, trust=trust, cases=cases)
     git, manifest, seal, trust0 = _context(root, git, campaign)

@@ -9,6 +9,7 @@ import importlib.util
 import json
 import os
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -130,8 +131,10 @@ def make_run(
     c2: bool = False,
     pa: float = 1.0,
     pv: float = 0.6,
+    prefix: str | None = None,
+    req_edit: Callable[[dict[str, Any]], None] | None = None,
 ) -> str:
-    bundle = ROOT / REC.BUNDLES_REL / f"{'v3009c2' if c2 else 'v3009'}-{case}-p{part}"
+    bundle = ROOT / REC.BUNDLES_REL / f"{prefix or ('v3009c2' if c2 else 'v3009')}-{case}-p{part}"
     case_json = json.loads((bundle / "case.json").read_text())
     req = {
         "case": case_json,
@@ -146,6 +149,8 @@ def make_run(
             for f in ("case.json", "input.txt")
         },
     }
+    if req_edit is not None:  # additive hook: tamper the request before it is signed over
+        req_edit(req)
     cfg = common.digest(req)
     rid = f"REF-{cfg[:20]}-{part:08x}"
     d = cache / rid
