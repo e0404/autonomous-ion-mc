@@ -45,7 +45,7 @@ NOTE3 = {
     "seal_review_id": REVIEW_ID, "seal_review_head": R, "validation_id": VAL_ID,
 }  # fmt: skip
 SEAL_MANIFEST3 = json.dumps(
-    {"seal_sha": P3, "bind_sha": T, "evidence_sha": EVID, "h1_caveat": "synthetic"}
+    {"seal_sha": P3, "bind_sha": T, "evidence_sha": EVID, "h1_caveat": REC._c3_module().H1_CAVEAT}
 ).encode()
 PLAN_OLD = S.PLAN2
 PLAN3 = PLAN_OLD + "campaign 3\n```json\n" + json.dumps(NOTE3) + "\n```\n"

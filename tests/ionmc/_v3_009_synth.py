@@ -133,6 +133,8 @@ def make_run(
     pv: float = 0.6,
     prefix: str | None = None,
     req_edit: Callable[[dict[str, Any]], None] | None = None,
+    started_at: str = "2026-12-07T10:00:00+00:00",
+    finished_at: str = "2026-12-07T10:00:12+00:00",
 ) -> str:
     bundle = ROOT / REC.BUNDLES_REL / f"{prefix or ('v3009c2' if c2 else 'v3009')}-{case}-p{part}"
     case_json = json.loads((bundle / "case.json").read_text())
@@ -184,8 +186,8 @@ def make_run(
         "timed_out": False,
         "missing_outputs": [],
         "seconds": 12.5,
-        "started_at": "2026-12-07T10:00:00+00:00",
-        "finished_at": "2026-12-07T10:00:12+00:00",
+        "started_at": started_at,
+        "finished_at": finished_at,
         "output_files_sha256": common.digest(inv),
         "output_count": len(inv),
         "request_sha256": hashlib.sha256(raw).hexdigest(),

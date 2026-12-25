@@ -77,6 +77,7 @@ C3_REL = f"{RESULTS_REL}/c3"
 C3_LEDGER_REL = f"{C3_REL}/seed-ledger-c3.json"
 C3_GPU = False  # frozen run settings of clarification 12 (d), enforced in the signed request.json
 C3_TIMEOUT_SECONDS = 1800
+REF_CAP_S = 36000  # clarification 12 (d): summed REF duration of all attempts, 10 h (item (15) STOP)
 INDEX_SCHEMA_C3 = "ionmc-v3009-topas-records-index-c3-1"
 SUMMARY_SCHEMA_C3 = "ionmc-v3009-topas-summary-c3-1"
 SEAL_OUTCOME_SCHEMA_C3 = "ionmc-v3009-topas-c3-seal-outcome-1"
@@ -968,22 +969,88 @@ def _test_logs_root(root: Path) -> Path:
     return Path(os.environ.get("IONMC_V3_EVENT_DIR", str(common.STATE / "telemetry"))) / "test-logs"
 
 
-def _attempt(cache: Path, rid: str, rrr: Any, trust: dict[str, Any]) -> dict[str, Any]:
-    """Load one attempt: verified signed record, request; ``failed`` = failed at the runner."""
+def _utc(rid: str, rec: dict[str, Any], key: str) -> datetime.datetime:
+    try:
+        t = datetime.datetime.fromisoformat(str(rec[key]))
+    except (KeyError, ValueError) as exc:
+        raise _ref(f"{rid}: record {key} is not an ISO timestamp ({exc})") from exc
+    if t.tzinfo is None:
+        raise _ref(f"{rid}: record {key} carries no UTC offset")
+    return t
+
+
+def _attempt(
+    cache: Path, rid: str, rrr: Any, trust: dict[str, Any], *, common: Any, frozen: dict[str, Any], name: str
+) -> dict[str, Any]:
+    """Load one attempt: verified signed record, request; ``failed`` = failed at the runner.
+
+    A failed attempt is bound like a succeeded one before it may authorise the one retry (clarification
+    12 (d)): signed record, ``configuration_id`` and ``request_sha256`` against its request.json, the
+    frozen run settings and the frozen-manifest input hashes. (Its ``code_sha`` is compared with the
+    common run head by the caller, once that head is known.)"""
     d = Path(cache) / rid
     try:
+        raw_req = (d / "request.json").read_bytes()
         rec = json.loads((d / "record.json").read_bytes())
-        req = json.loads((d / "request.json").read_bytes())
+        req = json.loads(raw_req)
     except (OSError, ValueError) as exc:
         raise _ref(f"{rid}: attempt unreadable ({exc})") from exc
+    if not isinstance(rec, dict) or not isinstance(req, dict):
+        raise _ref(f"{rid}: attempt record or request is not an object")
     status, why = rrr.verify_reference_record(
         rec, rid, str(rec.get("code_sha")), str(rec.get("configuration_id")), trust
     )
     if status != "verified" or rec.get("run_id") != rid:
         raise _ref(f"{rid}: record not verified: {status}: {why}")
+
+    def need(cond: bool, msg: str) -> None:
+        if not cond:
+            raise _ref(f"{rid} ({name}): attempt {msg}")
+
+    need(rec.get("engine") == "topas" and rec.get("task_id") == "v3-009", "engine/task mismatch")
+    need(common.digest(req) == rec.get("configuration_id"), "request.json is not the configuration")
+    need(hashlib.sha256(raw_req).hexdigest() == rec.get("request_sha256"), "request_sha256 differs")
+    eng = req.get("engine")
+    need(
+        eng == "topas" or (isinstance(eng, dict) and eng.get("engine") == "topas"),
+        "request engine is not topas",
+    )
+    need("task_id" not in req or req["task_id"] == "v3-009", "request task_id is not v3-009")
+    need("gpu" in req and req["gpu"] is C3_GPU, "request gpu must be present and False")
+    need(
+        type(req.get("timeout_seconds")) is int and req["timeout_seconds"] == C3_TIMEOUT_SECONDS,
+        f"request timeout_seconds must be present and {C3_TIMEOUT_SECONDS}",
+    )
+    need(req.get("code_sha") == rec.get("code_sha") and req.get("dirty") is False, "request code_sha/dirty")
+    bundle = frozen["bundles"].get(name)
+    need(isinstance(bundle, dict), "bundle is not in the frozen manifest")
+    for f in ("case.json", "input.txt"):
+        got = (req.get("input_files") or {}).get(f)
+        need(isinstance(got, dict) and got.get("sha256") == bundle[f], f"request input {f} != frozen manifest")
+    start, finish = _utc(rid, rec, "started_at"), _utc(rid, rec, "finished_at")
+    if finish < start:
+        raise _ref(f"{rid}: finished_at precedes started_at")
     failed = rec.get("succeeded") is False and (rec.get("exit_code") != 0 or rec.get("timed_out") is True)
     reason = f"exit_code {rec.get('exit_code')}, timed_out {rec.get('timed_out')}" if failed else ""
-    return {"rec": rec, "req": req, "failed": failed, "reason": reason}
+    return {
+        "rec": rec, "req": req, "failed": failed, "reason": reason, "start": start, "finish": finish,
+        "start_utc": str(rec["started_at"]), "finish_utc": str(rec["finished_at"]),
+        "duration_s": (finish - start).total_seconds(),
+    }  # fmt: skip
+
+
+def _check_serial_cap(spans: list[tuple[datetime.datetime, datetime.datetime, str]]) -> float:
+    """Clarification 12 (d), from the signed start/finish of ALL attempts: strictly serial (no two
+    [start, finish] intervals overlap) and the summed duration at most ``REF_CAP_S`` (the item (15)
+    STOP). Returns the total duration in seconds."""
+    ordered = sorted(spans)
+    for (s0, f0, r0), (s1, _f1, r1) in zip(ordered, ordered[1:], strict=False):
+        if s1 < f0:
+            raise _ref(f"attempts {r0} and {r1} overlap in time (the REF runs must be strictly serial)")
+    total = sum((f - s).total_seconds() for s, f, _r in spans)
+    if total > REF_CAP_S:
+        raise _ref(f"REF above 10 h: the attempts sum to {total:.0f} s > {REF_CAP_S} s")
+    return total
 
 
 def _scan_cache_c3(cache: Path, listed: set[str], frozen: dict[str, Any]) -> None:
@@ -1077,15 +1144,21 @@ def _build_records_c3(
     # be followed by exactly one retry with the identical bundle and seed (clarification 12 (d))
     rid_of: dict[tuple[int, int], str] = {}
     run_attempts: dict[tuple[int, int], list[str]] = {}
+    spans: list[tuple[datetime.datetime, datetime.datetime, str]] = []
+    failed_attempts: list[tuple[str, dict[str, Any]]] = []
     for c, p, rids in sorted(attempts):
         infos = []
         for rid in rids:
-            info = _attempt(cache, rid, rrr, trust)
+            info = _attempt(cache, rid, rrr, trust, common=common, frozen=manifest, name=f"v3009c3-{c}-p{p}")
             infos.append(info)
+            spans.append((info["start"], info["finish"], rid))
+            if info["failed"]:
+                failed_attempts.append((rid, info))
             log.append(
                 {"case": c, "part": p, "run_id": rid,
                  "status": "failed-at-runner" if info["failed"] else "accepted",
-                 "reason": info["reason"]}
+                 "reason": info["reason"], "start_utc": info["start_utc"],
+                 "finish_utc": info["finish_utc"], "duration_s": info["duration_s"]}
             )  # fmt: skip
         for rid, info in zip(rids[:-1], infos[:-1], strict=True):
             if not info["failed"]:
@@ -1098,6 +1171,7 @@ def _build_records_c3(
                 raise _ref(f"case {c} part {p}: the retry differs from the first attempt (bundle or seed)")
         rid_of[(c, p)] = rids[-1]
         run_attempts[(c, p)] = list(rids)
+    ref_wall_time_s = _check_serial_cap(spans)
     bound: dict[tuple[int, int], dict[str, Any]] = {}
     for (c, p), rid in sorted(rid_of.items()):
         bound[(c, p)] = bind_run(
@@ -1112,6 +1186,9 @@ def _build_records_c3(
     if len(code_shas) != 1:
         raise _ref(f"the 24 bound runs do not share one code_sha: {sorted(code_shas)}")
     (run_head,) = code_shas
+    for rid, info in failed_attempts:  # a failed attempt authorising a retry ran at the common run head
+        if info["rec"]["code_sha"] != run_head:
+            raise _ref(f"{rid}: failed attempt code_sha differs from the common run head {run_head}")
     out: dict[str, str] = {}
     index_runs: list[dict[str, Any]] = []
     summary: dict[str, Any] = {}
@@ -1180,44 +1257,60 @@ def _build_records_c3(
             "schema": INDEX_SCHEMA_C3, "campaign": 3, "runs": index_runs, "attempts": list(log),
             "seal": seal, "seal_topology": topo,
             "frozen_bundle_set_digest": manifest["bundle_set_digest"], "run_head": run_head,
+            "ref_wall_time_s": ref_wall_time_s, "ref_cap_s": REF_CAP_S,
             "cache_scan": "only the runs materialised under --cache (clarification 6 (c))",
             "not_a_clinical_claim": True,
         }
     )  # fmt: skip
     if verify_seal:  # clarification 12 (a): ONCE, with U (not HEAD), summaries rebuilt
         sm = json.loads(git.blob(u, C3_SEAL_MANIFEST_REL))
-        if "h1_caveat" not in sm:
-            raise _ref("the seal manifest carries no h1_caveat")
+        if sm.get("h1_caveat") != c3.H1_CAVEAT:
+            raise _ref("the seal manifest h1_caveat is not the frozen H1_CAVEAT sentence")
         why = (seal_runner or _default_seal_runner)(sm, u, verify_runs=True)
         if why is not None:
             digest_only = str(why).endswith(DIGEST_ONLY_MARK)
             raise _ref(f"seal_problem refused at U{' (digest-only result)' if digest_only else ''}: {why}")
-        out["seal-outcome.json"] = io.dumps(
-            {
-                "schema": SEAL_OUTCOME_SCHEMA_C3, "head_arg": u, "verify_runs": True, "result": "OK",
-                "log_dir": log_dir_name, "manifest_sha256": topo["manifest_sha256"],
-                "h1_caveat": sm["h1_caveat"], "not_a_clinical_claim": True,
-            }
-        )  # fmt: skip
+        out["seal-outcome.json"] = io.dumps(_seal_outcome_c3(topo, log_dir_name))
     if _read_ledger(root)[0] != c3.C3_LEDGER_SHA256:
         raise _ref("c3/seed-ledger-c3.json changed during the build")
     return out
 
 
-def check_seal_outcome_c3(text: str, records: dict[str, str]) -> list[str]:
-    """D-11: ``check`` does not re-run ``seal_problem``; it verifies the committed outcome file."""
+def _seal_outcome_c3(topo: dict[str, Any], log_dir: str | None) -> dict[str, Any]:
+    """The one expected content of ``seal-outcome.json`` (shared by build and check)."""
+    return {
+        "schema": SEAL_OUTCOME_SCHEMA_C3, "head_arg": topo["U"], "verify_runs": True, "result": "OK",
+        "log_dir": log_dir, "manifest_sha256": topo["manifest_sha256"],
+        "h1_caveat": _c3_module().H1_CAVEAT, "not_a_clinical_claim": True,
+    }  # fmt: skip
+
+
+def check_seal_outcome_c3(
+    text: str, records: dict[str, str], *, root: Path = ROOT, log_root: Path | None = None
+) -> list[str]:
+    """D-11: ``check`` does not re-run ``seal_problem``; it validates the whole committed outcome file
+    (exact key set, every value, ``log_dir`` pattern and existence) against the expectation."""
     try:
         o = json.loads(text)
         topo = json.loads(records["index.json"])["seal_topology"]
     except (ValueError, KeyError):
         return ["seal-outcome.json unreadable"]
+    if not isinstance(o, dict):
+        return ["seal-outcome.json is not an object"]
+    ld = o.get("log_dir")
+    want = _seal_outcome_c3(topo, ld if isinstance(ld, str) else None)
     bad = []
-    if o.get("schema") != SEAL_OUTCOME_SCHEMA_C3 or o.get("result") != "OK":
-        bad.append("seal-outcome.json: schema or result is not OK")
-    if o.get("head_arg") != topo["U"] or o.get("verify_runs") is not True:
-        bad.append("seal-outcome.json: head_arg is not U or verify_runs is not true")
-    if o.get("manifest_sha256") != topo["manifest_sha256"]:
-        bad.append("seal-outcome.json: manifest_sha256 differs")
+    if set(o) != set(want):
+        bad.append(f"seal-outcome.json: keys differ (missing {sorted(set(want) - set(o))}, "
+                   f"unexpected {sorted(set(o) - set(want))})")  # fmt: skip
+    for k in sorted(set(o) & set(want)):
+        # type-strict comparison (True is not 1)
+        if json.dumps(o[k], sort_keys=True) != json.dumps(want[k], sort_keys=True):
+            bad.append(f"seal-outcome.json: {k} differs from the expectation")
+    if not isinstance(ld, str) or not _LOG_DIR.fullmatch(ld):
+        bad.append("seal-outcome.json: log_dir is not <UTC>-<label>")
+    elif not ((log_root if log_root is not None else _test_logs_root(root)) / ld).is_dir():
+        bad.append("seal-outcome.json: log_dir does not exist under the test-logs root")
     return bad
 
 
@@ -1335,8 +1428,12 @@ def _main_c3(a: argparse.Namespace) -> int:
         )
         print(f"refused: {c}", file=sys.stderr)
         if a.cmd == "build":
-            a.out.mkdir(parents=True, exist_ok=True)
-            (a.out / "refusal.json").write_text(refusal_record_c3(c, _head_or_empty()))
+            left = sorted(p.name for p in a.out.iterdir()) if a.out.is_dir() else []
+            if left not in ([], ["refusal.json"]):  # never leave old evidence beside refusal.json
+                print(f"{a.out} is not empty (and not a previous refusal): refusal.json not written", file=sys.stderr)
+            else:
+                a.out.mkdir(parents=True, exist_ok=True)
+                (a.out / "refusal.json").write_text(refusal_record_c3(c, _head_or_empty()))
         return 2
     if a.cmd == "build":
         write_records(recs, a.out)
@@ -1344,8 +1441,14 @@ def _main_c3(a: argparse.Namespace) -> int:
         return 0
     path = a.out / "seal-outcome.json"
     bad = check_seal_outcome_c3(path.read_text(), recs) if path.is_file() else ["missing: seal-outcome.json"]
-    if path.is_file():
-        recs["seal-outcome.json"] = path.read_text()
+    if path.is_file():  # the stored file must equal the fully validated expectation, byte for byte
+        try:
+            stored = json.loads(path.read_text())
+        except ValueError:
+            stored = None
+        ld = stored.get("log_dir") if isinstance(stored, dict) else None
+        topo = json.loads(recs["index.json"])["seal_topology"]
+        recs["seal-outcome.json"] = _modules(ROOT)[2].dumps(_seal_outcome_c3(topo, ld if isinstance(ld, str) else None))
     bad += check_records(recs, a.out)
     for b in bad:
         print(b)

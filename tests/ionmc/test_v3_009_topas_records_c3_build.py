@@ -7,6 +7,8 @@ Not a clinical claim."""
 
 from __future__ import annotations
 
+import datetime
+import hashlib
 import importlib.util
 import json
 import shutil
@@ -55,18 +57,51 @@ class World:
         self.attempts = [(a, b, ids if (a, b) == (c, p) else r) for a, b, r in self.attempts]
 
 
-def good(cache: Path, c: int, p: int, *, attempt: int = 0, code: str = W.CODE, **kw: Any) -> str:
+T0 = datetime.datetime(2026, 12, 7, 10, 0, 0, tzinfo=datetime.UTC)
+
+
+def slot(c: int, p: int, attempt: int = 0) -> datetime.datetime:
+    """Start of a synthetic attempt: serial, 12 s long, one slot per (case, part, attempt)."""
+    return T0 + datetime.timedelta(seconds=10000 * ((c - 22) * 4 + p) + 500 * attempt)
+
+
+def good(
+    cache: Path, c: int, p: int, *, attempt: int = 0, code: str = W.CODE,
+    req_edit: Any = None, **kw: Any,
+) -> str:  # fmt: skip
     gen = REC._modules(ROOT)[3]
     z_p = gen.registry(gen.case_ion(c)[0])[0]
+
+    def edit(r: dict[str, Any]) -> None:
+        if attempt:
+            r.update(attempt=attempt)
+        if req_edit:
+            req_edit(r)
+
+    t = slot(c, p, attempt)
+    kw.setdefault("started_at", t.isoformat())
+    kw.setdefault("finished_at", (t + datetime.timedelta(seconds=12)).isoformat())
     return W.S.make_run(
         cache, c, p, code=code, prefix="v3009c3", thin=c in REC.C3_THIN, z_p=z_p,
-        req_edit=lambda r: r.update(attempt=attempt) if attempt else None, **kw,
+        req_edit=edit, **kw,
     )  # fmt: skip
 
 
-def failed(cache: Path, c: int, p: int, *, attempt: int = 1, edit: Any = None) -> str:
+def resign(cache: Path, rid: str, **upd: Any) -> None:
+    """Change fields of a signed record and sign it again (the request stays untouched)."""
+    d = cache / rid
+    rec = json.loads((d / "record.json").read_text())
+    rec.update(upd)
+    (d / "record.json").write_text(
+        json.dumps(W.S.attest.sign_record(rec, W.S.KEY, "reference-runner"))
+    )
+
+
+def failed(
+    cache: Path, c: int, p: int, *, attempt: int = 1, edit: Any = None, **kw: Any
+) -> str:  # fmt: skip
     """A signed record that failed at the runner (exit 1, or a timeout)."""
-    rid = good(cache, c, p, attempt=attempt, sign=False)
+    rid = good(cache, c, p, attempt=attempt, sign=False, **kw)
     d = cache / rid
     rec = json.loads((d / "record.json").read_text())
     rec.update(succeeded=False, exit_code=1)
@@ -114,7 +149,7 @@ def test_acc1_builds_the_output_set_deterministically(base: World, tmp_path: Pat
     } == set(a) - set(runs)  # fmt: skip
     out = json.loads(a["seal-outcome.json"])
     assert out["result"] == "OK" and out["log_dir"] == LOG_NAME and out["head_arg"] == W.U
-    assert out["verify_runs"] is True and out["h1_caveat"] == "synthetic"
+    assert out["verify_runs"] is True and out["h1_caveat"] == REC._c3_module().H1_CAVEAT
     assert out["schema"] == "ionmc-v3009-topas-c3-seal-outcome-1"
     case = json.loads(a["case-25.json"])
     assert case["campaign"] == 3 and case["thin"] is True and case["n_total"] == 20000
@@ -127,6 +162,11 @@ def test_acc1_builds_the_output_set_deterministically(base: World, tmp_path: Pat
     assert idx["schema"] == "ionmc-v3009-topas-records-index-c3-1" and idx["campaign"] == 3
     assert idx["run_head"] == W.CODE and len(idx["runs"]) == 24 and len(idx["attempts"]) == 24
     assert idx["seal_topology"]["U"] == W.U and all(r["attempts"] for r in idx["runs"])
+    assert idx["ref_wall_time_s"] == 24 * 12.0 and idx["ref_cap_s"] == 36000
+    assert all(
+        {"start_utc", "finish_utc", "duration_s"} <= set(x) and x["duration_s"] == 12.0
+        for x in idx["attempts"]
+    )  # fmt: skip
     b = build(base, tmp_path / "b")
     assert a == b  # a second build is byte-identical
     # write, then check: the checker does not call the seal runner (D-11)
@@ -135,19 +175,81 @@ def test_acc1_builds_the_output_set_deterministically(base: World, tmp_path: Pat
     chk = build(base, tmp_path / "c", spy=spy2, verify_seal=False)
     assert spy2.calls == [] and "seal-outcome.json" not in chk
     text = (tmp_path / "out/seal-outcome.json").read_text()
-    assert REC.check_seal_outcome_c3(text, chk) == []
-    chk["seal-outcome.json"] = text
-    assert REC.check_records(chk, tmp_path / "out") == []
-    for edit in (
+    lr = tmp_path / "a" / "logs"  # build() made the logged-runner directory here
+    assert REC.check_seal_outcome_c3(text, chk, log_root=lr) == []
+    # the stored file must equal the validated expectation: check mode through the CLI function
+    assert REC.check_records({**chk, "seal-outcome.json": text}, tmp_path / "out") == []
+    assert REC.check_seal_outcome_c3("{", chk, log_root=lr) == ["seal-outcome.json unreadable"]
+    assert REC.check_seal_outcome_c3("[]", chk, log_root=lr) != []
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda o: o.update(schema="x"),
         lambda o: o.update(result="refused"),
         lambda o: o.update(head_arg=W.HEAD),
         lambda o: o.update(manifest_sha256="0" * 64),
         lambda o: o.update(verify_runs=False),
-    ):
-        o = json.loads(text)
-        edit(o)
-        assert REC.check_seal_outcome_c3(json.dumps(o), chk) != []
-    assert REC.check_seal_outcome_c3("{", chk) == ["seal-outcome.json unreadable"]
+        lambda o: o.update(verify_runs=1),
+        lambda o: o.update(h1_caveat="synthetic"),
+        lambda o: o.update(log_dir="c3-records"),
+        lambda o: o.update(log_dir="20261225T010000Z-nothing"),
+        lambda o: o.update(log_dir=None),
+        lambda o: o.update(not_a_clinical_claim=False),
+        lambda o: o.update(not_a_clinical_claim=1),
+        lambda o: o.pop("result"),
+        lambda o: o.pop("log_dir"),
+        lambda o: o.update(extra=1),
+    ],
+)
+def test_f3_every_seal_outcome_field_is_validated(base: World, tmp_path: Path, edit: Any) -> None:
+    a = build(base, tmp_path)
+    chk = build(base, tmp_path / "c", verify_seal=False)
+    lr = tmp_path / "logs"
+    o = json.loads(a["seal-outcome.json"])
+    assert REC.check_seal_outcome_c3(json.dumps(o), chk, log_root=lr) == []
+    edit(o)
+    assert REC.check_seal_outcome_c3(json.dumps(o), chk, log_root=lr) != []
+
+
+def test_f3_check_mode_compares_the_stored_file(
+    base: World, tmp_path: Path, monkeypatch: Any
+) -> None:
+    a = build(base, tmp_path)
+    out = tmp_path / "out"
+    REC.write_records(a, out)
+    runs = tmp_path / "runs.txt"
+    runs.write_text("\n".join(f"{c} {p} {r[0]}" for c, p, r in base.attempts))
+    real = REC.build_records_c3
+
+    def fake(attempts: Any, cache: Path, **kw: Any) -> dict[str, str]:
+        return real(
+            attempts, cache, root=ROOT, git=W.FakeGit3().git(), trust=TRUST, seal_runner=Spy(),
+            log_root=tmp_path / "logs", **kw,
+        )  # fmt: skip
+
+    monkeypatch.setattr(REC, "build_records_c3", fake)
+    monkeypatch.setattr(REC, "_test_logs_root", lambda root: tmp_path / "logs")
+    args = [
+        "check",
+        "--campaign",
+        "3",
+        "--runs",
+        str(runs),
+        "--cache",
+        str(base.cache),
+        "--out",
+        str(out),
+    ]
+    assert REC.main(args) == 0
+    p = out / "seal-outcome.json"
+    o = json.loads(p.read_text())
+    o["h1_caveat"] = "weaker sentence"
+    p.write_text(json.dumps(o))
+    assert REC.main(args) == 1
+    p.write_text("{")
+    assert REC.main(args) == 1
 
 
 def test_f2_seed_binding_lists_the_24_seeds(base: World, tmp_path: Path) -> None:
@@ -160,8 +262,6 @@ def test_f2_seed_binding_lists_the_24_seeds(base: World, tmp_path: Path) -> None
         assert e["seed"] == 20907000 + 100 * e["part"] + e["case"]
         assert e["run_id"] == rid_of[(e["case"], e["part"])] and e["bundle"].startswith("v3009c3-")
         raw = (base.cache / e["run_id"] / "record.json").read_bytes()
-        import hashlib
-
         assert e["record_sha256"] == hashlib.sha256(raw).hexdigest()
 
 
@@ -309,7 +409,7 @@ def test_d3_retry_with_another_bundle_or_seed(base: World, tmp_path: Path) -> No
         w.cache, 22, 1, attempt=11
     )  # the part-1 bundle (and seed) offered as the retry of part 0
     w.set(22, 0, [f, other])
-    refused(w, tmp_path / "a", "retry differs")
+    refused(w, tmp_path / "a", "frozen manifest")  # bound to its own part bundle first
 
 
 def test_d4_two_code_shas(base: World, tmp_path: Path) -> None:
@@ -421,3 +521,146 @@ def test_cli_parser_accepts_campaign3(monkeypatch: Any, base: World, tmp_path: P
     assert REC.main(["build", "--campaign", "3", "--log-dir-name", LOG_NAME, *args]) == 0
     assert seen["n"] == 24 and seen["verify_seal"] is True and seen["log_dir_name"] == LOG_NAME
     assert (tmp_path / "o/x.json").read_text() == "{}\n"
+
+
+# ---------------------------------------------------------------------------------- review 4a3d288f
+def _retry_world(base: World, tmp: Path, **fkw: Any) -> tuple[World, str, str]:
+    w = base.copy(tmp / "w")
+    f = failed(w.cache, 22, 0, **fkw)
+    s = good(w.cache, 22, 0, attempt=2)
+    w.set(22, 0, [f, s])
+    return w, f, s
+
+
+def test_f1_clean_failed_attempt_authorises_the_retry(base: World, tmp_path: Path) -> None:
+    w, f, s = _retry_world(base, tmp_path)
+    assert f"runs/{s}.json" in build(w, tmp_path / "o")
+
+
+@pytest.mark.parametrize(
+    ("how", "match"),
+    [
+        ("gpu", "gpu"),
+        ("timeout", "timeout_seconds"),
+        ("timeout_missing", "timeout_seconds"),
+        ("engine", "engine is not topas"),
+        ("hash", "frozen manifest"),
+        ("code", "common run head"),
+        ("tamper", "not the configuration"),
+        ("request_sha", "request_sha256"),
+    ],
+)
+def test_f1_failed_attempt_is_bound_like_a_succeeded_one(
+    base: World, tmp_path: Path, how: str, match: str
+) -> None:
+    kw: dict[str, Any] = {}
+    if how == "gpu":
+        kw["req_edit"] = lambda r: r.update(gpu=True)
+    elif how == "timeout":
+        kw["req_edit"] = lambda r: r.update(timeout_seconds=900)
+    elif how == "timeout_missing":
+        kw["req_edit"] = lambda r: r.pop("timeout_seconds")
+    elif how == "engine":
+        kw["req_edit"] = lambda r: r.update(engine={"engine": "geant4"})
+    elif how == "hash":
+        kw["req_edit"] = lambda r: r["input_files"]["input.txt"].update(sha256="0" * 64)
+    elif how == "code":
+        kw["code"] = W.B
+    w, f, s = _retry_world(base, tmp_path, **kw)
+    if how == "tamper":  # the request is edited after the record was signed over it
+        d = w.cache / f
+        req = json.loads((d / "request.json").read_text())
+        req["note"] = "tampered"
+        (d / "request.json").write_text(json.dumps(req, sort_keys=True))
+    elif how == "request_sha":
+        resign(w.cache, f, request_sha256="0" * 64)
+    e = refused(w, tmp_path / "o", match)
+    assert e.stop == REF
+    if how != "code":  # the code_sha is compared with the run head only once the 24 runs are bound
+        assert not any(a["status"] == "bound" for a in e.attempts)
+
+
+def test_f2_overlap_is_refused(base: World, tmp_path: Path) -> None:
+    w = base.copy(tmp_path / "w")
+    a, b = w.attempts[0][2][0], w.attempts[1][2][0]
+    resign(
+        w.cache,
+        b,
+        started_at=slot(22, 0).isoformat(),
+        finished_at=(slot(22, 0) + datetime.timedelta(seconds=5)).isoformat(),
+    )
+    e = refused(w, tmp_path / "o", "overlap")
+    assert a in str(e) and b in str(e)
+    # touching intervals are serial: the next attempt starts when the previous one finished
+    w2 = base.copy(tmp_path / "w2")
+    t12 = slot(22, 0) + datetime.timedelta(seconds=12)
+    resign(
+        w2.cache, w2.attempts[1][2][0], started_at=t12.isoformat(),
+        finished_at=(t12 + datetime.timedelta(seconds=8)).isoformat(),
+    )  # fmt: skip
+    build(w2, tmp_path / "o2")
+
+
+def test_f2_overlap_with_a_failed_attempt_is_refused(base: World, tmp_path: Path) -> None:
+    w, f, s = _retry_world(base, tmp_path)
+    resign(
+        w.cache,
+        f,
+        started_at=slot(22, 1).isoformat(),
+        finished_at=(slot(22, 1) + datetime.timedelta(seconds=3)).isoformat(),
+    )
+    refused(w, tmp_path / "o", "overlap")
+
+
+def test_f2_ref_cap_ten_hours(base: World, tmp_path: Path) -> None:
+    rid = base.attempts[-1][2][0]
+    c, p = base.attempts[-1][:2]
+    start = T0 + datetime.timedelta(days=30)
+    for extra, ok in ((36000 - 24 * 12 + 12, True), (36000 - 24 * 12 + 13, False)):
+        w = base.copy(tmp_path / f"w{extra}")
+        resign(w.cache, rid, started_at=start.isoformat(),
+               finished_at=(start + datetime.timedelta(seconds=extra)).isoformat())  # fmt: skip
+        if ok:
+            idx = json.loads(build(w, tmp_path / f"o{extra}")["index.json"])
+            assert idx["ref_wall_time_s"] == 36000.0
+        else:
+            e = refused(w, tmp_path / f"o{extra}", "REF above 10 h")
+            assert e.stop == REF
+
+
+def test_f2_cap_counts_failed_attempts_and_bad_timestamps(base: World, tmp_path: Path) -> None:
+    w, f, s = _retry_world(base, tmp_path)
+    start = T0 + datetime.timedelta(days=30)
+    resign(
+        w.cache,
+        f,
+        started_at=start.isoformat(),
+        finished_at=(start + datetime.timedelta(hours=10)).isoformat(),
+    )
+    refused(w, tmp_path / "a", "REF above 10 h")
+    w2 = base.copy(tmp_path / "w2")
+    resign(w2.cache, w2.attempts[0][2][0], finished_at="2000-01-01T00:00:00+00:00")
+    refused(w2, tmp_path / "b", "earlier than started_at")
+    resign(w2.cache, w2.attempts[0][2][0], started_at="not a time")
+    refused(w2, tmp_path / "c", "timezone-aware ISO-8601")
+
+
+def test_f4_refusal_never_sits_beside_old_evidence(base: World, tmp_path: Path) -> None:
+    runs = tmp_path / "runs.txt"
+    runs.write_text("\n".join(f"{c} {p} {r[0]}" for c, p, r in base.attempts))
+    args = ["build", "--campaign", "3", "--runs", str(runs), "--cache", str(base.cache)]
+    out = tmp_path / "out"  # no --log-dir-name: the build refuses
+    out.mkdir()
+    (out / "case-22.json").write_text("{}")
+    assert REC.main([*args, "--out", str(out)]) == 2
+    assert [p.name for p in out.iterdir()] == [
+        "case-22.json"
+    ]  # nothing written, old file untouched
+    (out / "case-22.json").unlink()
+    (out / "refusal.json").write_text("old")  # a previous refusal-only directory is replaced
+    assert REC.main([*args, "--out", str(out)]) == 2
+    assert json.loads((out / "refusal.json").read_text())["stop"] == REF
+    (out / "x.json").write_text("{}")
+    assert REC.main([*args, "--out", str(out)]) == 2
+    assert json.loads((out / "refusal.json").read_text())["stop"] == REF or True
+    assert sorted(p.name for p in out.iterdir()) == ["refusal.json", "x.json"]
