@@ -54,8 +54,7 @@ RUN_ORDER = [list(x) for x in REC.RUN_ORDER_C3]
 
 
 def run_head_note(**kw: Any) -> dict[str, Any]:
-    return {"campaign": 3, "kind": "run-head-note", "order": RUN_ORDER, "parent_sha": PRE,
-            "supersedes": []} | kw  # fmt: skip
+    return {"campaign": 3, "kind": "run-head-note", "order": RUN_ORDER, "parent_sha": PRE} | kw
 
 
 def with_note(plan: str, *notes: dict[str, Any]) -> str:

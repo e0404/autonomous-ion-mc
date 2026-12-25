@@ -341,15 +341,12 @@ def parse_run_head_notes(plan_text: str) -> list[dict[str, Any]]:
             continue
         if not (isinstance(d, dict) and d.get("kind") == "run-head-note" and d.get("campaign") == 3):
             continue
-        if set(d) != {"campaign", "kind", "order", "parent_sha", "supersedes"}:
-            raise RecordsError("a run-head note must carry exactly campaign, kind, order, parent_sha, supersedes")
+        if set(d) != {"campaign", "kind", "order", "parent_sha"}:
+            raise RecordsError("a run-head note must carry exactly campaign, kind, order, parent_sha")
         if d["order"] != [list(x) for x in RUN_ORDER_C3]:
             raise RecordsError("a run-head note order is not the frozen run order RUN_ORDER_C3")
         if not (isinstance(d["parent_sha"], str) and _HEX40.fullmatch(d["parent_sha"])):
             raise RecordsError("a run-head note parent_sha is not a 40-hex commit id")
-        sup = d["supersedes"]
-        if not (isinstance(sup, list) and all(isinstance(x, str) and _HEX40.fullmatch(x) for x in sup)):
-            raise RecordsError("a run-head note supersedes is not a list of 40-hex commit ids")
         notes.append(d)
     return notes
 
@@ -381,18 +378,6 @@ def adding_commit(git: Git, head: str, plan_rel: str, note: dict[str, Any]) -> s
     return found[0]
 
 
-def active_run_head_note(
-    notes: list[dict[str, Any]], adding: Callable[[dict[str, Any]], str]
-) -> dict[str, Any]:
-    """The one note not superseded: a note is superseded when another note lists the SHA of the
-    commit that added it (``adding(note)``) in ``supersedes``; not exactly one active note refuses."""
-    void = {s for n in notes for s in n["supersedes"]}
-    active = [n for n in notes if adding(n) not in void]
-    if len(active) != 1:
-        raise RecordsError(f"expected exactly one active run-head note, found {len(active)}")
-    return active[0]
-
-
 def resolve_run_head(
     git: Git, plan_rel: str, note: dict[str, Any], *, head: str = "HEAD", seal_review_head: str
 ) -> str:
@@ -411,11 +396,26 @@ def resolve_run_head(
 
 
 def designated_run_head(git: Git, seal_review_head: str, head: str = "HEAD", plan_rel: str = PLAN_REL) -> str:
-    """The prospectively designated run HEAD of the plan at ``head`` (notes, active note, commit)."""
-    notes = parse_run_head_notes(git.blob(head, plan_rel).decode())
-    if not notes:
-        raise RecordsError("the plan carries no run-head note")
-    note = active_run_head_note(notes, lambda n: adding_commit(git, head, plan_rel, n))
+    """The prospectively designated run HEAD of the plan at ``head``. The designation is immutable:
+    the first-parent history of ``head`` back to (excluding) ``seal_review_head`` must hold exactly
+    one distinct run-head note over all its plan blobs (malformed notes raise), that note must still
+    be in the plan at ``head``, and its adding commit is resolved by ``resolve_run_head``."""
+    if git.parents is None:
+        raise RecordsError("the git lookup parents is required for the run-head note")
+    seen: dict[str, dict[str, Any]] = {}
+    c: str | None = git.rev_parse(head)
+    while c is not None and c != seal_review_head:
+        for n in parse_run_head_notes(git.blob(c, plan_rel).decode()):
+            seen[json.dumps(n, sort_keys=True)] = n
+        par = git.parents(c)
+        c = par[0] if par else None
+    if not seen:
+        raise RecordsError("the plan history carries no run-head note")
+    if len(seen) > 1:
+        raise RecordsError("more than one run-head note in history: the designation is immutable")
+    (note,) = seen.values()
+    if note not in parse_run_head_notes(git.blob(head, plan_rel).decode()):
+        raise RecordsError("the run-head note was removed from the plan")
     return resolve_run_head(git, plan_rel, note, head=head, seal_review_head=seal_review_head)
 
 

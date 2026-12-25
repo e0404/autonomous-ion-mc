@@ -1175,21 +1175,35 @@ def test_rh_retry_not_immediately_after_the_failed_attempt(base: World, tmp_path
     refused(w, tmp_path / "o", "run order")
 
 
-def test_rh_two_active_notes_and_superseded_note(base: World, tmp_path: Path) -> None:
+def test_rh_two_notes_in_one_plan_are_refused(base: World, tmp_path: Path) -> None:
     other = W.run_head_note(parent_sha=W.sha("elsewhere"))
-    refused(base, tmp_path / "a", "exactly one commit adding|exactly one active", fg=_with_plan(
+    refused(base, tmp_path / "a", "more than one run-head note in history", fg=_with_plan(
         W.run_head_note(), other))  # fmt: skip
-    # the same commit added both notes: neither is superseded by a commit that is not theirs
-    fg = _with_plan(other, W.run_head_note(supersedes=[W.CODE]))
-    refused(base, tmp_path / "b", "exactly one active", fg=fg)
-    # a note added by an earlier commit PRE, superseded by the run-head note, is ignored
-    fg2 = W.FakeGit3()
-    old = W.run_head_note(parent_sha=W.sha("void"))
-    fg2.plan_at[W.PRE] = _note_plan(old).encode()
-    fg2.touches[W.PRE] = {REC.PLAN_REL}
-    fg2.set_plan(_note_plan(old, W.run_head_note(supersedes=[W.PRE])))
-    # CODE is now the commit that adds the superseding note (parent_sha must still be PRE)
-    build(base, tmp_path / "c", fg=fg2)
+
+
+def test_rh_note_deleted_after_being_added_is_refused(base: World, tmp_path: Path) -> None:
+    fg = W.FakeGit3()
+    fg.set_plan(_note_plan(W.run_head_note()))
+    fg.plan_at[W.HEAD] = W.PLAN3.encode()  # the note is gone at HEAD
+    fg.touches[W.HEAD] = {REC.PLAN_REL}
+    refused(base, tmp_path / "o", "the run-head note was removed from the plan", fg=fg)
+
+
+def test_rh_second_note_added_later_is_refused(base: World, tmp_path: Path) -> None:
+    second = W.run_head_note(parent_sha=W.sha("second"))
+    fg = W.FakeGit3()
+    fg.set_plan(_note_plan(W.run_head_note()))
+    fg.plan_at[W.HEAD] = _note_plan(W.run_head_note(), second).encode()
+    fg.touches[W.HEAD] = {REC.PLAN_REL}
+    refused(base, tmp_path / "o", "more than one run-head note in history", fg=fg)
+
+
+def test_rh_note_replaced_in_place_is_refused(base: World, tmp_path: Path) -> None:
+    fg = W.FakeGit3()
+    fg.set_plan(_note_plan(W.run_head_note()))
+    fg.plan_at[W.HEAD] = _note_plan(W.run_head_note(parent_sha=W.sha("edited"))).encode()
+    fg.touches[W.HEAD] = {REC.PLAN_REL}
+    refused(base, tmp_path / "o", "more than one run-head note in history", fg=fg)
 
 
 @pytest.mark.parametrize("how", ["order", "parent", "other_file", "hex", "keys"])

@@ -214,7 +214,7 @@ class Fx:
             if "A-13 clarification 5, addendum 3 (orchestrator" in ln
         ][0]
         rh = {"campaign": 3, "kind": "run-head-note", "order": [list(x) for x in REC.RUN_ORDER_C3],
-              "parent_sha": HEX["Q"], "supersedes": []}  # fmt: skip
+              "parent_sha": HEX["Q"]}  # fmt: skip
         self.plan.write_text(
             f"{c6}\n{a3}\n```json\n{json.dumps(NOTE)}\n```\n"
             f"```json\n{json.dumps(rh, sort_keys=True)}\n```\n"
@@ -1053,9 +1053,26 @@ def test_plan_path_must_equal_head_blob_and_sentences_come_from_blob(tmp_path: P
 
 
 @pytest.mark.parametrize(
-    "how", ["two_active", "wrong_order", "other_parent", "other_file", "no_note"]
+    "how",
+    [
+        "two_active",
+        "wrong_order",
+        "other_parent",
+        "other_file",
+        "no_note",
+        "deleted",
+        "second_later",
+        "replaced",
+    ],
 )
 def test_run_head_note_refusals(tmp_path: Path, how: str) -> None:
+    match = {
+        "two_active": "more than one run-head note in history",
+        "second_later": "more than one run-head note in history",
+        "replaced": "more than one run-head note in history",
+        "deleted": "the run-head note was removed from the plan",
+        "no_note": "the run-head note was removed from the plan",
+    }.get(how, "run-head note")
     fx = Fx(tmp_path, good=ALL_GOOD)
     text = fx.plan.read_text()
     note = json.loads(text.split("```json\n")[2].split("```", 1)[0])
@@ -1075,10 +1092,22 @@ def test_run_head_note_refusals(tmp_path: Path, how: str) -> None:
         fx.blobs[(HEX["H"], REC.PLAN_REL)] = REAL_PLAN.encode()
     elif how == "other_file":
         fx.touched[HEX["R"]] = [REC.PLAN_REL, "src/ionmc/x.py"]
+    elif how == "deleted":  # added at R, gone at HEAD
+        text = text.replace(block, "")
+        fx.blobs[(HEX["R"], REC.PLAN_REL)] = fx.plan.read_bytes()
+    elif how == "second_later":  # a second note appears at HEAD only
+        text += (
+            "```json\n" + json.dumps(note | {"parent_sha": HEX["T"]}, sort_keys=True) + "\n```\n"
+        )
+        fx.blobs[(HEX["R"], REC.PLAN_REL)] = fx.plan.read_bytes()
+    elif how == "replaced":  # edited in place at HEAD
+        bad = "```json\n" + json.dumps(note | {"parent_sha": HEX["T"]}, sort_keys=True) + "\n```\n"
+        text = text.replace(block, bad)
+        fx.blobs[(HEX["R"], REC.PLAN_REL)] = fx.plan.read_bytes()
     else:
         text = text.replace(block, "")
     fx.plan.write_text(text)
     fx.blobs[("HEAD", REC.PLAN_REL)] = text.encode()
-    with pytest.raises(G.GradeError):
+    with pytest.raises(G.GradeError, match=match):
         fx.run()
     assert not (fx.res / "c3/main-c3.json").exists()
