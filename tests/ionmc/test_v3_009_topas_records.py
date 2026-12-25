@@ -240,8 +240,20 @@ def test_seal_note_campaign_selection_and_exact_keys() -> None:
         REC.parse_seal_note(plan(note2 | {"extra": "x"}), campaign=2)
     with pytest.raises(REC.RecordsError, match="exactly the keys"):
         REC.parse_seal_note(plan(base | {"extra": "x"}))
-    with pytest.raises(REC.RecordsError, match="campaign must be 1 or 2"):
-        REC.parse_seal_note(plan(base, note2 | {"campaign": 3}))
+    with pytest.raises(REC.RecordsError, match="campaign must be 1, 2 or 3"):
+        REC.parse_seal_note(plan(base, note2 | {"campaign": 4}))
+    # A-13 clarification 12 (b): a campaign-3 note (campaign-2 keys) parses for campaign 3 and
+    # leaves the campaign-1 and campaign-2 notes untouched.
+    note3 = note2 | {"campaign": 3, "seal_manifest_commit": "c" * 40}
+    three = plan(base, note2) + plan(note3)
+    assert REC.parse_seal_note(three)["seal_manifest_commit"] == base["seal_manifest_commit"]
+    assert REC.parse_seal_note(three, campaign=2) == got2
+    got3 = REC.parse_seal_note(three, campaign=3)
+    assert got3["campaign"] == 3 and got3["seal_manifest_commit"] == "c" * 40
+    with pytest.raises(REC.RecordsError, match="exactly the keys"):
+        REC.parse_seal_note(plan(note3 | {"extra": "x"}), campaign=3)
+    with pytest.raises(REC.RecordsError, match="expected exactly one seal note for campaign 3"):
+        REC.parse_seal_note(plan(base, note2), campaign=3)
     with pytest.raises(REC.RecordsError, match="exactly the keys"):
         REC.parse_seal_note(plan({k: v for k, v in note2.items() if k != "validation_id"}), 2)
 

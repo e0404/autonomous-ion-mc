@@ -145,11 +145,12 @@ def pinned_trust(git: Git) -> dict[str, dict[str, str]]:
 
 
 def parse_seal_note(plan_text: str, campaign: int = 1) -> dict[str, Any]:
-    """The fenced ```json seal note of the plan for ``campaign`` (1 or 2).
+    """The fenced ```json seal note of the plan for ``campaign`` (1, 2 or 3).
 
     Candidates are the blocks that parse to a dict with ``seal_manifest_commit``; a candidate's
-    campaign is ``d.get("campaign", 1)``. Campaign 1 carries exactly ``SEAL_KEYS``; campaign 2
-    exactly ``SEAL_KEYS`` plus ``campaign``."""
+    campaign is ``d.get("campaign", 1)``. Campaign 1 carries exactly ``SEAL_KEYS``; campaigns 2
+    and 3 exactly ``SEAL_KEYS`` plus ``campaign`` (A-13 clarification 12 (b): the campaign-3 note
+    carries the campaign-2 keys; its field semantics are those of clarification 12 (a))."""
     cands = []
     for chunk in plan_text.split("```json")[1:]:
         body = chunk.split("```", 1)[0]
@@ -159,8 +160,8 @@ def parse_seal_note(plan_text: str, campaign: int = 1) -> dict[str, Any]:
             continue
         if isinstance(d, dict) and "seal_manifest_commit" in d:
             c = d.get("campaign", 1)
-            if not isinstance(c, int) or isinstance(c, bool) or c not in (1, 2):
-                raise RecordsError(f"the seal note campaign must be 1 or 2, got {c!r}")
+            if not isinstance(c, int) or isinstance(c, bool) or c not in (1, 2, 3):
+                raise RecordsError(f"the seal note campaign must be 1, 2 or 3, got {c!r}")
             cands.append((c, d))
     found = [d for c, d in cands if c == campaign]
     if len(found) != 1:
@@ -168,14 +169,14 @@ def parse_seal_note(plan_text: str, campaign: int = 1) -> dict[str, Any]:
             f"expected exactly one seal note for campaign {campaign}, found {len(found)}"
         )
     note = found[0]
-    keys = set(SEAL_KEYS) | ({"campaign"} if campaign == 2 else set())
+    keys = set(SEAL_KEYS) | ({"campaign"} if campaign in (2, 3) else set())
     if set(note) != keys:
         raise RecordsError(f"the campaign-{campaign} seal note must carry exactly the keys {sorted(keys)}")
     if any(not isinstance(note[k], str) for k in SEAL_KEYS):
         raise RecordsError(f"the seal note must carry the string keys {SEAL_KEYS}")
     out: dict[str, Any] = {k: note[k] for k in SEAL_KEYS}
-    if campaign == 2:
-        out["campaign"] = 2
+    if campaign in (2, 3):
+        out["campaign"] = campaign
     return out
 
 
