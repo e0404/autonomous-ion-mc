@@ -11,6 +11,7 @@ import datetime
 import hashlib
 import importlib.util
 import json
+import shlex
 import shutil
 import sys
 from pathlib import Path
@@ -120,9 +121,45 @@ def base(tmp_path_factory: pytest.TempPathFactory) -> World:
     return World(cache, [(c, p, [good(cache, c, p)]) for c, p in ALL])
 
 
+START = "2026-12-25T01:00:00+00:00"
+
+
+def runner_files(logs: Path, name: str = LOG_NAME, **meta_kw: Any) -> None:
+    """The files the operator's runner has written while the logged command is in progress."""
+    d = logs / name
+    d.mkdir(parents=True, exist_ok=True)
+    cmd = ["python", "v3009_topas_records.py", "build", "--campaign", "3", "--log-dir-name", name]
+    (d / "command.txt").write_text(shlex.join(cmd) + "\n")
+    meta = {
+        "label": "c3-records", "commit": W.HEAD, "git_status": "", "start_utc": START,
+        "host": "h", "nproc": 4, "mem_total_kb": 1, "scripts_sha256": "0" * 64,
+    }  # fmt: skip
+    (d / "meta.json").write_text(json.dumps({**meta, **meta_kw}))
+
+
+def finish(
+    logs: Path, outcome: str, name: str = LOG_NAME, *, line: bool = True, **end: Any
+) -> None:
+    """What the runner adds after the command exits (and the builder's completion line)."""
+    d = logs / name
+    meta = json.loads((d / "meta.json").read_text())
+    meta.update({"end_utc": "2026-12-25T01:30:00+00:00", "exit_code": 0, **end})
+    meta = {k: v for k, v in meta.items() if v is not None}
+    (d / "meta.json").write_text(json.dumps(meta))
+    sha = json.loads(outcome)["manifest_sha256"]
+    ok = REC.SEAL_OUTCOME_LINE.format(manifest_sha256=sha, log_dir=name)
+    (d / "log.txt").write_text("wrote 34 records\n" + (ok + "\n" if line else ""))
+
+
 def build(w: World, tmp: Path, *, fg: Any = None, spy: Any = None, **kw: Any) -> dict[str, str]:
     logs = tmp / "logs"
-    (logs / LOG_NAME).mkdir(parents=True, exist_ok=True)
+    if (
+        kw.get("log_dir_name", LOG_NAME) == LOG_NAME
+        and not (logs / LOG_NAME / "command.txt").exists()
+    ):
+        runner_files(logs)
+    elif not (logs / LOG_NAME).exists():
+        (logs / LOG_NAME).mkdir(parents=True)
     kw.setdefault("log_dir_name", LOG_NAME)
     return REC.build_records_c3(
         w.attempts, w.cache, root=ROOT, git=(fg or W.FakeGit3()).git(), trust=TRUST,
@@ -176,6 +213,13 @@ def test_acc1_builds_the_output_set_deterministically(base: World, tmp_path: Pat
     assert spy2.calls == [] and "seal-outcome.json" not in chk
     text = (tmp_path / "out/seal-outcome.json").read_text()
     lr = tmp_path / "a" / "logs"  # build() made the logged-runner directory here
+    assert out["build_head"] == W.HEAD == out["log_commit"] and out["log_start_utc"] == START
+    assert (
+        out["log_command_sha256"]
+        == hashlib.sha256((lr / LOG_NAME / "command.txt").read_bytes()).hexdigest()
+    )
+    assert REC.check_seal_outcome_c3(text, chk, log_root=lr) != []  # the run has not finished
+    finish(lr, text)
     assert REC.check_seal_outcome_c3(text, chk, log_root=lr) == []
     # the stored file must equal the validated expectation: check mode through the CLI function
     assert REC.check_records({**chk, "seal-outcome.json": text}, tmp_path / "out") == []
@@ -201,12 +245,18 @@ def test_acc1_builds_the_output_set_deterministically(base: World, tmp_path: Pat
         lambda o: o.pop("result"),
         lambda o: o.pop("log_dir"),
         lambda o: o.update(extra=1),
+        lambda o: o.update(log_command_sha256="0" * 64),
+        lambda o: o.update(log_start_utc="2026-12-25T02:00:00+00:00"),
+        lambda o: o.update(log_commit="f" * 40),
+        lambda o: o.update(build_head="f" * 40),
+        lambda o: o.pop("build_head"),
     ],
 )
 def test_f3_every_seal_outcome_field_is_validated(base: World, tmp_path: Path, edit: Any) -> None:
     a = build(base, tmp_path)
     chk = build(base, tmp_path / "c", verify_seal=False)
     lr = tmp_path / "logs"
+    finish(lr, a["seal-outcome.json"])
     o = json.loads(a["seal-outcome.json"])
     assert REC.check_seal_outcome_c3(json.dumps(o), chk, log_root=lr) == []
     edit(o)
@@ -217,6 +267,7 @@ def test_f3_check_mode_compares_the_stored_file(
     base: World, tmp_path: Path, monkeypatch: Any
 ) -> None:
     a = build(base, tmp_path)
+    finish(tmp_path / "logs", a["seal-outcome.json"])
     out = tmp_path / "out"
     REC.write_records(a, out)
     runs = tmp_path / "runs.txt"
@@ -326,6 +377,163 @@ def test_a7_head_argument_contract(base: World, tmp_path: Path) -> None:
 @pytest.mark.parametrize("name", [None, "", "c3-records", "2026-12-25-x", "20261225T010000Z-"])
 def test_log_dir_name_pattern(base: World, tmp_path: Path, name: str | None) -> None:
     refused(base, tmp_path, "log-dir-name", log_dir_name=name)
+
+
+def test_f1_alternate_existing_empty_directory_is_refused(base: World, tmp_path: Path) -> None:
+    name = "20261225T020000Z-other"
+    (tmp_path / "logs" / name).mkdir(parents=True)
+    refused(base, tmp_path, "does not name this build", log_dir_name=name)
+
+
+def _tamper(tmp: Path, **kw: Any) -> Path:
+    logs = tmp / "logs"
+    runner_files(logs, **kw)
+    return logs
+
+
+def test_f1_logged_command_must_name_this_build(base: World, tmp_path: Path) -> None:
+    for i, cmd in enumerate(
+        [
+            "python x.py build --campaign 3 --log-dir-name 20261225T020000Z-other",
+            "python x.py check --campaign 3 --log-dir-name " + LOG_NAME,
+            "python x.py build --campaign 2 --log-dir-name " + LOG_NAME,
+            "python x.py build --log-dir-name " + LOG_NAME,
+            "echo 'unbalanced",
+            "",
+        ]
+    ):
+        t = tmp_path / str(i)
+        logs = _tamper(t)
+        (logs / LOG_NAME / "command.txt").write_text(cmd)
+        refused(base, t, "does not name this build")
+    t = tmp_path / "ok"  # other options and the = spelling are accepted
+    logs = _tamper(t)
+    (logs / LOG_NAME / "command.txt").write_text(
+        f"/p/python -u x.py build --runs r --campaign=3 --log-dir-name={LOG_NAME} --out o\n"
+    )
+    assert "seal-outcome.json" in build(base, t)
+
+
+@pytest.mark.parametrize(
+    ("kw", "match"),
+    [
+        ({"commit": "f" * 40}, "build HEAD"),
+        ({"git_status": " M x.py"}, "dirty"),
+        ({"start_utc": None}, "start_utc"),
+        ({"start_utc": "yesterday"}, "start_utc"),
+        ({"exit_code": 0}, "not in progress"),
+        ({"end_utc": "2026-12-25T01:30:00+00:00"}, "not in progress"),
+    ],
+)
+def test_f1_meta_must_describe_a_run_in_progress(
+    base: World, tmp_path: Path, kw: dict[str, Any], match: str
+) -> None:
+    _tamper(tmp_path, **kw)
+    refused(base, tmp_path, match)
+
+
+def test_f1_meta_missing_or_not_an_object(base: World, tmp_path: Path) -> None:
+    logs = _tamper(tmp_path)
+    (logs / LOG_NAME / "meta.json").unlink()
+    refused(base, tmp_path, "meta.json")
+    (logs / LOG_NAME / "meta.json").write_text("[]")
+    refused(base, tmp_path, "meta.json")
+
+
+def test_f1_check_requires_the_finished_logged_run(base: World, tmp_path: Path) -> None:
+    a = build(base, tmp_path)
+    chk = build(base, tmp_path / "c", verify_seal=False)
+    text, lr = a["seal-outcome.json"], tmp_path / "logs"
+    d = lr / LOG_NAME
+
+    def ok() -> list[str]:
+        return REC.check_seal_outcome_c3(text, chk, log_root=lr)
+
+    assert ok() != []  # in progress
+    finish(lr, text)
+    assert ok() == []
+    snap = {p: p.read_text() for p in d.iterdir()}
+
+    def reset() -> None:
+        for p, t in snap.items():
+            p.write_text(t)
+
+    def meta(**kw: Any) -> None:
+        m = json.loads((d / "meta.json").read_text())
+        m.update(kw)
+        (d / "meta.json").write_text(json.dumps({k: v for k, v in m.items() if v is not None}))
+
+    for mut in (
+        lambda: meta(exit_code=None),
+        lambda: meta(exit_code=1),
+        lambda: meta(end_utc=None),
+        lambda: meta(end_utc=START),
+        lambda: meta(commit="f" * 40),
+        lambda: meta(git_status=" M x"),
+        lambda: meta(start_utc="2026-12-25T00:59:00+00:00"),
+        lambda: (d / "log.txt").write_text("wrote 34 records\n"),
+        lambda: (d / "log.txt").write_text(
+            REC.SEAL_OUTCOME_LINE.format(manifest_sha256="0" * 64, log_dir=LOG_NAME) + "\n"
+        ),
+        lambda: (d / "log.txt").unlink(),
+        lambda: (d / "command.txt").write_text(
+            shlex.join(
+                [
+                    "python",
+                    "x.py",
+                    "build",
+                    "--campaign",
+                    "3",
+                    "--log-dir-name",
+                    LOG_NAME,
+                    "--extra",
+                ]
+            )
+        ),
+        lambda: (d / "command.txt").write_text("python x.py build --campaign 3"),
+        lambda: (d / "command.txt").unlink(),
+    ):
+        mut()
+        assert ok() != []
+        reset()
+    assert ok() == []
+
+
+def test_f1_completion_line_is_the_last_stdout_line(
+    base: World, tmp_path: Path, capsys: Any, monkeypatch: Any
+) -> None:
+    real = REC.build_records_c3
+    monkeypatch.setattr(
+        REC, "build_records_c3",
+        lambda at, cache, **kw: real(  # noqa: ARG005
+            at, cache, root=ROOT, git=W.FakeGit3().git(), trust=TRUST, seal_runner=Spy(),
+            log_root=tmp_path / "logs", **kw,
+        ),
+    )  # fmt: skip
+    runner_files(tmp_path / "logs")
+    runs = tmp_path / "runs.txt"
+    runs.write_text("\n".join(f"{c} {p} {r[0]}" for c, p, r in base.attempts))
+    args = ["build", "--campaign", "3", "--runs", str(runs), "--cache", str(base.cache)]
+    out = tmp_path / "out"
+    assert REC.main([*args, "--log-dir-name", LOG_NAME, "--out", str(out)]) == 0
+    last = capsys.readouterr().out.strip().splitlines()[-1]
+    sha = json.loads((out / "seal-outcome.json").read_text())["manifest_sha256"]
+    assert (
+        last
+        == f"SEAL-OUTCOME OK {sha} {LOG_NAME}"
+        == REC.SEAL_OUTCOME_LINE.format(manifest_sha256=sha, log_dir=LOG_NAME)
+    )
+    # F2: a stale destination is refused untouched; a previous refusal is replaced
+    (out / "x.json").write_text("{}")
+    assert REC.main([*args, "--log-dir-name", LOG_NAME, "--out", str(out)]) == 2
+    assert "stale output directory" in capsys.readouterr().err
+    assert (out / "x.json").read_text() == "{}" and (out / "case-22.json").is_file()
+    out2 = tmp_path / "out2"
+    out2.mkdir()
+    (out2 / "refusal.json").write_text("old")
+    assert REC.main([*args, "--log-dir-name", LOG_NAME, "--out", str(out2)]) == 0
+    assert not (out2 / "refusal.json").exists() and (out2 / "seal-outcome.json").is_file()
+    assert len(list(out2.rglob("*.json"))) == 34
 
 
 def test_log_dir_must_exist(base: World, tmp_path: Path) -> None:
@@ -512,7 +720,7 @@ def test_cli_parser_accepts_campaign3(monkeypatch: Any, base: World, tmp_path: P
 
     def fake(attempts: Any, cache: Path, **kw: Any) -> dict[str, str]:
         seen.update(kw, n=len(attempts))
-        return {"x.json": "{}\n"}
+        return {"x.json": "{}\n", "seal-outcome.json": '{"manifest_sha256": "ab"}\n'}
 
     monkeypatch.setattr(REC, "build_records_c3", fake)
     runs = tmp_path / "runs.txt"

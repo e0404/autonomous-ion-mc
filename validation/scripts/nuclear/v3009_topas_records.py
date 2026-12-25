@@ -29,6 +29,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 from collections.abc import Callable
@@ -1140,6 +1141,7 @@ def _build_records_c3(
         logs_dir = (log_root if log_root is not None else _test_logs_root(root)) / log_dir_name
         if not logs_dir.is_dir():
             raise _ref(f"log directory {log_dir_name} does not exist under the test-logs root")
+        log_bind = _log_binding_c3(logs_dir, log_dir_name, git.rev_parse("HEAD"), building=True)
     # attempts: the succeeded attempt of every part is bound; a failed-at-runner first attempt may
     # be followed by exactly one retry with the identical bundle and seed (clarification 12 (d))
     rid_of: dict[tuple[int, int], str] = {}
@@ -1270,36 +1272,141 @@ def _build_records_c3(
         if why is not None:
             digest_only = str(why).endswith(DIGEST_ONLY_MARK)
             raise _ref(f"seal_problem refused at U{' (digest-only result)' if digest_only else ''}: {why}")
-        out["seal-outcome.json"] = io.dumps(_seal_outcome_c3(topo, log_dir_name))
+        out["seal-outcome.json"] = io.dumps(_seal_outcome_c3(topo, log_dir_name, log_bind))
     if _read_ledger(root)[0] != c3.C3_LEDGER_SHA256:
         raise _ref("c3/seed-ledger-c3.json changed during the build")
     return out
 
 
-def _seal_outcome_c3(topo: dict[str, Any], log_dir: str | None) -> dict[str, Any]:
+SEAL_OUTCOME_LINE = "SEAL-OUTCOME OK {manifest_sha256} {log_dir}"  # builder's last stdout line
+
+
+def _parse_utc(text: Any) -> datetime.datetime:
+    if not isinstance(text, str):
+        raise ValueError("not a string")
+    try:
+        t = datetime.datetime.fromisoformat(text)
+    except ValueError:
+        t = datetime.datetime.strptime(text, "%Y%m%dT%H%M%SZ")
+    return t if t.tzinfo else t.replace(tzinfo=datetime.UTC)
+
+
+def _command_names_build(cmd: str, log_dir: str) -> bool:
+    """Whether the logged command line is this builder invocation (``build --campaign 3
+    --log-dir-name <log_dir>``; the interpreter path and other options may vary)."""
+    try:
+        tok = shlex.split(cmd)
+    except ValueError:
+        return False
+
+    def opt(name: str, value: str) -> bool:
+        return f"{name}={value}" in tok or any(
+            a == name and b == value for a, b in zip(tok, tok[1:], strict=False)
+        )
+
+    return "build" in tok and opt("--campaign", "3") and opt("--log-dir-name", log_dir)
+
+
+def _log_binding_c3(
+    logs_dir: Path, log_dir: str, head: str, *, building: bool, recorded: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """The logged runner's files, bound to this build. ``building``: the run is in progress (no
+    ``end_utc``/``exit_code`` in meta.json, ``commit`` == ``head``). Otherwise (check) the run is
+    finished: ``exit_code`` 0, ``end_utc`` after ``start_utc``, ``log.txt`` holds the completion line
+    (with the recorded manifest digest) and ``commit`` equals the recorded ``log_commit``."""
+    try:
+        raw = (logs_dir / "command.txt").read_bytes()
+    except OSError as exc:
+        raise _ref(f"logged command does not name this build: {log_dir}/command.txt unreadable") from exc
+    if not _command_names_build(raw.decode(errors="replace"), log_dir):
+        raise _ref("logged command does not name this build")
+    try:
+        meta = json.loads((logs_dir / "meta.json").read_text())
+        if not isinstance(meta, dict):
+            raise ValueError("not an object")
+        start = _parse_utc(meta.get("start_utc"))
+    except (OSError, ValueError) as exc:
+        raise _ref(f"{log_dir}/meta.json unreadable or start_utc missing/unparseable: {exc}") from exc
+    if meta.get("git_status") != "":
+        raise _ref("logged run started from a dirty worktree (meta git_status is not empty)")
+    commit = meta.get("commit")
+    if building:
+        if commit != head:
+            raise _ref(f"logged run commit {commit!r} is not the build HEAD {head}")
+        if "exit_code" in meta or "end_utc" in meta:
+            raise _ref("logged run is not in progress (meta.json has end_utc or exit_code)")
+    else:
+        rec = recorded or {}
+        if not (commit == rec.get("log_commit") == rec.get("build_head")):
+            raise _ref("logged run commit differs from the recorded log_commit/build_head")
+        if meta.get("exit_code") != 0 or isinstance(meta.get("exit_code"), bool):
+            raise _ref("logged run did not exit 0 (meta exit_code missing or nonzero)")
+        try:
+            end = _parse_utc(meta.get("end_utc"))
+        except ValueError as exc:
+            raise _ref("logged run has no parseable end_utc") from exc
+        if not end > start:
+            raise _ref("logged run end_utc is not later than start_utc")
+        want = SEAL_OUTCOME_LINE.format(manifest_sha256=rec.get("manifest_sha256"), log_dir=log_dir)
+        try:
+            lines = (logs_dir / "log.txt").read_text(errors="replace").splitlines()
+        except OSError as exc:
+            raise _ref("logged run log.txt unreadable") from exc
+        if want not in [ln.strip() for ln in lines]:
+            raise _ref("logged run log.txt has no completion line for this manifest digest")
+    return {
+        "log_command_sha256": hashlib.sha256(raw).hexdigest(), "log_start_utc": meta["start_utc"],
+        "log_commit": commit, "build_head": commit,
+    }  # fmt: skip
+
+
+def _seal_outcome_c3(topo: dict[str, Any], log_dir: str | None, bind: dict[str, Any]) -> dict[str, Any]:
     """The one expected content of ``seal-outcome.json`` (shared by build and check)."""
     return {
         "schema": SEAL_OUTCOME_SCHEMA_C3, "head_arg": topo["U"], "verify_runs": True, "result": "OK",
         "log_dir": log_dir, "manifest_sha256": topo["manifest_sha256"],
+        "log_command_sha256": bind["log_command_sha256"], "log_start_utc": bind["log_start_utc"],
+        "log_commit": bind["log_commit"], "build_head": bind["build_head"],
         "h1_caveat": _c3_module().H1_CAVEAT, "not_a_clinical_claim": True,
     }  # fmt: skip
+
+
+def expected_seal_outcome_c3(
+    text: str, records: dict[str, str], *, root: Path = ROOT, log_root: Path | None = None
+) -> tuple[dict[str, Any] | None, list[str]]:
+    """The expectation for the stored outcome, derived from the stored file (only ``log_dir`` and
+    the recorded values the log is checked against), the logged-runner files and the sealed manifest
+    (``records['index.json']`` seal topology). Returns ``(expectation or None, problems)``."""
+    try:
+        o = json.loads(text)
+        topo = json.loads(records["index.json"])["seal_topology"]
+    except (ValueError, KeyError):
+        return None, ["seal-outcome.json unreadable"]
+    if not isinstance(o, dict):
+        return None, ["seal-outcome.json is not an object"]
+    ld = o.get("log_dir")
+    if not isinstance(ld, str) or not _LOG_DIR.fullmatch(ld):
+        return None, ["seal-outcome.json: log_dir is not <UTC>-<label>"]
+    logs_dir = (log_root if log_root is not None else _test_logs_root(root)) / ld
+    if not logs_dir.is_dir():
+        return None, ["seal-outcome.json: log_dir does not exist under the test-logs root"]
+    recorded = {**o, "manifest_sha256": topo["manifest_sha256"]}
+    try:
+        bind = _log_binding_c3(logs_dir, ld, "", building=False, recorded=recorded)
+    except ValueError as exc:
+        return None, [f"seal-outcome.json: {exc}"]
+    return _seal_outcome_c3(topo, ld, bind), []
 
 
 def check_seal_outcome_c3(
     text: str, records: dict[str, str], *, root: Path = ROOT, log_root: Path | None = None
 ) -> list[str]:
     """D-11: ``check`` does not re-run ``seal_problem``; it validates the whole committed outcome file
-    (exact key set, every value, ``log_dir`` pattern and existence) against the expectation."""
-    try:
-        o = json.loads(text)
-        topo = json.loads(records["index.json"])["seal_topology"]
-    except (ValueError, KeyError):
-        return ["seal-outcome.json unreadable"]
-    if not isinstance(o, dict):
-        return ["seal-outcome.json is not an object"]
-    ld = o.get("log_dir")
-    want = _seal_outcome_c3(topo, ld if isinstance(ld, str) else None)
-    bad = []
+    (exact key set, every value) against the expectation derived from the logged-runner files."""
+    want, bad = expected_seal_outcome_c3(text, records, root=root, log_root=log_root)
+    if want is None:
+        return bad
+    o = json.loads(text)
     if set(o) != set(want):
         bad.append(f"seal-outcome.json: keys differ (missing {sorted(set(want) - set(o))}, "
                    f"unexpected {sorted(set(o) - set(want))})")  # fmt: skip
@@ -1307,10 +1414,6 @@ def check_seal_outcome_c3(
         # type-strict comparison (True is not 1)
         if json.dumps(o[k], sort_keys=True) != json.dumps(want[k], sort_keys=True):
             bad.append(f"seal-outcome.json: {k} differs from the expectation")
-    if not isinstance(ld, str) or not _LOG_DIR.fullmatch(ld):
-        bad.append("seal-outcome.json: log_dir is not <UTC>-<label>")
-    elif not ((log_root if log_root is not None else _test_logs_root(root)) / ld).is_dir():
-        bad.append("seal-outcome.json: log_dir does not exist under the test-logs root")
     return bad
 
 
@@ -1418,6 +1521,10 @@ def _main_c3(a: argparse.Namespace) -> int:
             raise _ref(f"{a.cmd} needs --runs FILE")
         if a.cmd == "build" and not a.log_dir_name:
             raise _ref("build --campaign 3 needs --log-dir-name <UTC>-<label> (the logged seal run)")
+        if a.cmd == "build":  # F2: a clean destination (missing, empty or a previous refusal only)
+            left = sorted(p.name for p in a.out.iterdir()) if a.out.is_dir() else []
+            if left not in ([], ["refusal.json"]):
+                raise _ref(f"stale output directory {a.out}: not empty and not a previous refusal.json")
         attempts = parse_runs_c3(a.runs.read_text())
         recs = build_records_c3(
             attempts, a.cache, log_dir_name=a.log_dir_name, verify_seal=a.cmd == "build"
@@ -1436,19 +1543,19 @@ def _main_c3(a: argparse.Namespace) -> int:
                 (a.out / "refusal.json").write_text(refusal_record_c3(c, _head_or_empty()))
         return 2
     if a.cmd == "build":
+        (a.out / "refusal.json").unlink(missing_ok=True)
         write_records(recs, a.out)
         print(f"wrote {len(recs)} records under {a.out}")
+        print(SEAL_OUTCOME_LINE.format(
+            manifest_sha256=json.loads(recs["seal-outcome.json"])["manifest_sha256"], log_dir=a.log_dir_name
+        ))  # fmt: skip
         return 0
     path = a.out / "seal-outcome.json"
     bad = check_seal_outcome_c3(path.read_text(), recs) if path.is_file() else ["missing: seal-outcome.json"]
     if path.is_file():  # the stored file must equal the fully validated expectation, byte for byte
-        try:
-            stored = json.loads(path.read_text())
-        except ValueError:
-            stored = None
-        ld = stored.get("log_dir") if isinstance(stored, dict) else None
-        topo = json.loads(recs["index.json"])["seal_topology"]
-        recs["seal-outcome.json"] = _modules(ROOT)[2].dumps(_seal_outcome_c3(topo, ld if isinstance(ld, str) else None))
+        want, _why = expected_seal_outcome_c3(path.read_text(), recs)
+        if want is not None:
+            recs["seal-outcome.json"] = _modules(ROOT)[2].dumps(want)
     bad += check_records(recs, a.out)
     for b in bad:
         print(b)
