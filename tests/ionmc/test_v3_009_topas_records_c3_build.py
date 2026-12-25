@@ -193,6 +193,16 @@ def build(w: World, tmp: Path, *, fg: Any = None, spy: Any = None, **kw: Any) ->
     kw.setdefault("runs_path", tmp / "runs.txt")
     kw.setdefault("out_path", tmp / "out")
     kw.setdefault("runs_sha256", hashlib.sha256((tmp / "runs.txt").read_bytes()).hexdigest())
+    kw.setdefault("live_executable", kw["wt_root"] / ".venv" / "bin" / "python")
+    if "live_argv" not in kw:  # consistent with the logged command: its tokens from the script on
+        cf = logs / str(kw["log_dir_name"]) / "command.txt"
+        try:
+            tok = shlex.split(cf.read_text()) if cf.is_file() else []
+        except ValueError:
+            tok = []
+        me = str(Path(REC.__file__).resolve())
+        k = next((i for i, t in enumerate(tok) if (kw["wt_root"] / t).resolve() == Path(me)), None)
+        kw["live_argv"] = [me, *tok[k + 1 :]] if k is not None else [me]
     return REC.build_records_c3(
         w.attempts, w.cache, root=ROOT, git=(fg or W.FakeGit3()).git(), trust=TRUST,
         seal_runner=spy or Spy(), log_root=logs, **kw,
@@ -307,6 +317,9 @@ def test_acc1_builds_the_output_set_deterministically(base: World, tmp_path: Pat
         lambda o: o.update(log_out_rel="/abs/out"),
         lambda o: o.pop("log_runs_sha256"),
         lambda o: o.pop("log_out_rel"),
+        lambda o: o.update(log_interpreter_rel="bin/python"),
+        lambda o: o.update(log_interpreter_in_worktree=False),
+        lambda o: o.pop("log_interpreter_rel"),
     ],
 )
 def test_f3_every_seal_outcome_field_is_validated(base: World, tmp_path: Path, edit: Any) -> None:
@@ -480,6 +493,15 @@ def test_f1_logged_command_must_name_this_build(base: World, tmp_path: Path) -> 
             ),
             (good.replace("/out --log", "/out2 --log"), "differs from the effective build", "out"),
             (good.replace(script, f"x.py {script}"), "another python script", "pre"),
+            (good.replace(".venv/bin/python", "echo", 1), "not a Python invocation", "echo"),
+            (f"env X=1 {good}", "not a Python invocation", "env"),
+            (f"bash -c {good}", "not a Python invocation", "bash"),
+            (
+                good.replace(".venv/bin/python", ".venv/bin/python -u", 1),
+                "not a Python invocation",
+                "flag",
+            ),
+            (good.replace(".venv/bin/python", "pythonx", 1), "not a Python invocation", "pyx"),
             (good + " --bogus", "does not parse", "bogus"),
             ("echo 'unbalanced", "unparseable", "unbalanced"),
             ("", "does not run the records builder", "empty"),
@@ -496,11 +518,50 @@ def test_f1_logged_command_must_name_this_build(base: World, tmp_path: Path) -> 
     wt = wtof(t, base)
     logs = _tamper(base, t)
     good = shlex.split(std_cmd(t, base))
-    spelled = ["/p/python", "-u", os.path.relpath(script, wt), *good[2:]]
+    spelled = [".venv/bin/python", os.path.relpath(script, wt), *good[2:]]
     spelled = [x.replace("--campaign", "--campaign=3") if x == "--campaign" else x for x in spelled]
     spelled = [x for i, x in enumerate(spelled) if not (i and spelled[i - 1] == "--campaign=3")]
     (logs / LOG_NAME / "command.txt").write_text(shlex.join(spelled) + "\n")
     assert "seal-outcome.json" in build(base, t)
+
+
+def test_f1_interpreter_and_argv_bind_to_the_live_process(base: World, tmp_path: Path) -> None:
+    wt = wtof(tmp_path / "a", base)
+    refused(
+        base, tmp_path / "a", "not the running interpreter", live_executable=wt / "elsewhere/python"
+    )
+    good = shlex.split(std_cmd(tmp_path / "b", base))
+    me = str(Path(REC.__file__).resolve())
+    refused(
+        base, tmp_path / "b", "differs from the running process", live_argv=[me, *good[3:], "x"]
+    )
+    refused(
+        base,
+        tmp_path / "c",
+        "differs from the running process",
+        live_argv=["/p/other.py", *good[3:]],
+    )
+    out = json.loads(build(base, tmp_path / "d")["seal-outcome.json"])
+    assert (
+        out["log_interpreter_rel"] == ".venv/bin/python"
+        and out["log_interpreter_in_worktree"] is True
+    )
+
+
+def test_f1_system_python_outside_the_worktree_is_recorded_absolute(
+    base: World, tmp_path: Path
+) -> None:
+    t = tmp_path / "s"
+    logs = _tamper(base, t)
+    cmd = std_cmd(t, base).replace(".venv/bin/python", "/usr/bin/python3.12", 1)
+    (logs / LOG_NAME / "command.txt").write_text(cmd + "\n")
+    out = json.loads(
+        build(base, t, live_executable=Path("/usr/bin/python3.12"))["seal-outcome.json"]
+    )
+    assert (
+        out["log_interpreter_rel"] == "/usr/bin/python3.12"
+        and out["log_interpreter_in_worktree"] is False
+    )
 
 
 @pytest.mark.parametrize(
@@ -592,15 +653,26 @@ def test_f1_completion_line_is_the_last_stdout_line(
         REC, "build_records_c3",
         lambda at, cache, **kw: real(  # noqa: ARG005
             at, cache, root=ROOT, git=W.FakeGit3().git(), trust=TRUST, seal_runner=Spy(),
-            log_root=tmp_path / "logs", wt_root=wtof(tmp_path, base), **kw,
+            log_root=tmp_path / "logs", wt_root=wtof(tmp_path, base),
+            live_executable=wtof(tmp_path, base) / ".venv/bin/python", **kw,
         ),
     )  # fmt: skip
     runner_files(tmp_path / "logs", base)
+
+    def run_main(argv: list[str]) -> int:
+        """main() with the process argv equal to the logged command's (the live-process binding)."""
+        me = str(Path(REC.__file__).resolve())
+        (tmp_path / "logs" / LOG_NAME / "command.txt").write_text(
+            shlex.join([".venv/bin/python", me, *argv]) + "\n"
+        )
+        monkeypatch.setattr(sys, "argv", [me, *argv])
+        return REC.main(argv)
+
     runs = tmp_path / "runs.txt"
     runs.write_text(runs_text(base))
     args = ["build", "--campaign", "3", "--runs", str(runs), "--cache", str(base.cache)]
     out = tmp_path / "out"
-    assert REC.main([*args, "--log-dir-name", LOG_NAME, "--out", str(out)]) == 0
+    assert run_main([*args, "--log-dir-name", LOG_NAME, "--out", str(out)]) == 0
     last = capsys.readouterr().out.strip().splitlines()[-1]
     sha = json.loads((out / "seal-outcome.json").read_text())["manifest_sha256"]
     assert (
@@ -610,16 +682,13 @@ def test_f1_completion_line_is_the_last_stdout_line(
     )
     # F2: a stale destination is refused untouched; a previous refusal is replaced
     (out / "x.json").write_text("{}")
-    assert REC.main([*args, "--log-dir-name", LOG_NAME, "--out", str(out)]) == 2
+    assert run_main([*args, "--log-dir-name", LOG_NAME, "--out", str(out)]) == 2
     assert "stale output directory" in capsys.readouterr().err
     assert (out / "x.json").read_text() == "{}" and (out / "case-22.json").is_file()
     out2 = tmp_path / "out2"
     out2.mkdir()
     (out2 / "refusal.json").write_text("old")
-    (tmp_path / "logs" / LOG_NAME / "command.txt").write_text(
-        std_cmd(tmp_path, base).replace("/out --log", "/out2 --log")
-    )
-    assert REC.main([*args, "--log-dir-name", LOG_NAME, "--out", str(out2)]) == 0
+    assert run_main([*args, "--log-dir-name", LOG_NAME, "--out", str(out2)]) == 0
     assert not (out2 / "refusal.json").exists() and (out2 / "seal-outcome.json").is_file()
     assert len(list(out2.rglob("*.json"))) == 34
 

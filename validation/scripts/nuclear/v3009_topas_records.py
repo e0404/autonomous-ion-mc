@@ -1089,6 +1089,8 @@ def build_records_c3(
     runs_path: Path | None = None,
     out_path: Path | None = None,
     runs_sha256: str | None = None,
+    live_executable: Path | None = None,
+    live_argv: list[str] | None = None,
 ) -> dict[str, str]:
     """Campaign-3 records ``{relative path under topas-c3/: text}`` (A-13 clarification 12 (a)(d)(e)(f)).
 
@@ -1101,7 +1103,9 @@ def build_records_c3(
         return _build_records_c3(
             attempts, cache, log, root=root, git=git, trust=trust, seal_runner=seal_runner,
             log_dir_name=log_dir_name, log_root=log_root, verify_seal=verify_seal,
-            live={"wt": wt_root or root, "runs": runs_path, "out": out_path, "runs_sha256": runs_sha256},
+            live={"wt": wt_root or root, "runs": runs_path, "out": out_path, "runs_sha256": runs_sha256,
+                  "executable": Path(live_executable or sys.executable),
+                  "argv": list(sys.argv if live_argv is None else live_argv)},
         )  # fmt: skip
     except C3Refusal:
         raise
@@ -1324,10 +1328,20 @@ def _rel_in_tree(p: Path, wt: Path, what: str) -> str:
         raise _ref(f"{what} lies outside the worktree root") from exc
 
 
-def _command_binding_c3(cmd: str, log_dir: str, wt: Path, expect: dict[str, Path]) -> None:
+_PYTHON_NAME = re.compile(r"^python(3(\.\d+)?)?$")
+
+
+def _command_binding_c3(
+    cmd: str, log_dir: str, wt: Path, expect: dict[str, Path],
+    live: tuple[Path, list[str]] | None = None,
+) -> tuple[str, bool]:  # fmt: skip
     """The logged command must be THE campaign-3 records build: exactly one token resolves to this
     script, the tokens after it parse with the builder's own parser (no repeated option) to ``build
-    --campaign 3 --log-dir-name <log_dir>`` with ``--runs/--cache/--out`` resolving to ``expect``."""
+    --campaign 3 --log-dir-name <log_dir>`` with ``--runs/--cache/--out`` resolving to ``expect``.
+    Exactly one token (a ``python[3[.N]]`` interpreter) precedes the script. ``live`` (build only) =
+    ``(sys.executable, sys.argv)``: the interpreter and script tokens must resolve to the running
+    process's and the tokens after the script must equal ``argv[1:]``. Returns the interpreter path
+    (worktree-relative if inside it, else absolute) and whether it is inside the worktree."""
     try:
         tok = shlex.split(cmd)
     except ValueError as exc:
@@ -1345,6 +1359,8 @@ def _command_binding_c3(cmd: str, log_dir: str, wt: Path, expect: dict[str, Path
     k = hits[0]
     if any(t.endswith(".py") for t in tok[:k]):
         raise _ref("logged command does not run the records builder (another python script precedes it)")
+    if k != 1 or not _PYTHON_NAME.fullmatch(Path(tok[0]).name):
+        raise _ref("logged command is not a Python invocation of the records builder")
     rest = tok[k + 1 :]
     names = [t.split("=", 1)[0] for t in rest if t.startswith("--")]
     if len(names) != len(set(names)):
@@ -1363,6 +1379,17 @@ def _command_binding_c3(cmd: str, log_dir: str, wt: Path, expect: dict[str, Path
     for key in ("runs", "cache", "out"):
         if (wt / getattr(a, key)).resolve() != expect[key].resolve():
             raise _ref(f"logged command --{key} differs from the effective build ({key})")
+    interp = Path(os.path.normpath(wt / tok[0]))
+    if live is not None:
+        exe, argv = live
+        if (wt / tok[0]).resolve() != exe.resolve():
+            raise _ref("logged command interpreter is not the running interpreter")
+        if (wt / tok[k]).resolve() != Path(argv[0]).resolve() or rest != list(argv[1:]):
+            raise _ref("logged command differs from the running process (script or arguments)")
+    try:
+        return interp.relative_to(wt).as_posix(), True
+    except ValueError:
+        return interp.as_posix(), False
 
 
 def _log_binding_c3(
@@ -1396,7 +1423,15 @@ def _log_binding_c3(
             runs_sha = hashlib.sha256(paths["runs"].read_bytes()).hexdigest()
         except OSError as exc:
             raise _ref(f"the runs file {rels['runs']} recorded for the build is missing") from exc
-    _command_binding_c3(raw.decode(errors="replace"), log_dir, wt, paths)
+    live_pair = None
+    if building:
+        assert live is not None
+        live_pair = (live["executable"], live["argv"])
+    interp_rel, interp_in = _command_binding_c3(raw.decode(errors="replace"), log_dir, wt, paths, live_pair)
+    if not building:
+        r = recorded or {}
+        if r.get("log_interpreter_rel") != interp_rel or r.get("log_interpreter_in_worktree") is not interp_in:
+            raise _ref("seal-outcome.json: log_interpreter_rel/in_worktree differ from the logged command")
     try:
         meta = json.loads((logs_dir / "meta.json").read_text())
         if not isinstance(meta, dict):
@@ -1435,6 +1470,7 @@ def _log_binding_c3(
         "log_command_sha256": hashlib.sha256(raw).hexdigest(), "log_start_utc": meta["start_utc"],
         "log_commit": commit, "build_head": commit, "log_runs_sha256": runs_sha,
         "log_runs_rel": rels["runs"], "log_cache_rel": rels["cache"], "log_out_rel": rels["out"],
+        "log_interpreter_rel": interp_rel, "log_interpreter_in_worktree": interp_in,
     }  # fmt: skip
 
 
@@ -1447,6 +1483,8 @@ def _seal_outcome_c3(topo: dict[str, Any], log_dir: str | None, bind: dict[str, 
         "log_commit": bind["log_commit"], "build_head": bind["build_head"],
         "log_runs_sha256": bind["log_runs_sha256"], "log_runs_rel": bind["log_runs_rel"],
         "log_cache_rel": bind["log_cache_rel"], "log_out_rel": bind["log_out_rel"],
+        "log_interpreter_rel": bind["log_interpreter_rel"],
+        "log_interpreter_in_worktree": bind["log_interpreter_in_worktree"],
         "h1_caveat": _c3_module().H1_CAVEAT, "not_a_clinical_claim": True,
     }  # fmt: skip
 
