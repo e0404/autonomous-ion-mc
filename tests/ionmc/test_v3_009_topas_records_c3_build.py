@@ -1547,6 +1547,30 @@ def test_preflight_frozen_constants(
     assert rc == 2 and "nuclear-ion table" in capsys.readouterr().out
 
 
+def test_preflight_missing_attempts_file_ends_in_a_classified_line(
+    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any
+) -> None:
+    """An OSError on a prerequisite path (the attempts file vanished) is an environment failure:
+    the final line is classified and nothing is written (Codex REVIEW-6bd3c490 on FX)."""
+    rc, _ = _pf(base, tmp_path, monkeypatch, mutate=lambda t: (t / "runs.txt").unlink())
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert rc == 2 and not (tmp_path / "out").exists()
+    assert lines[-1].startswith(f"PREFLIGHT REFUSED {REF}: environment failure FileNotFoundError:")
+
+
+def test_preflight_unexpected_exception_ends_in_a_classified_line(
+    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any
+) -> None:
+    def boom() -> int:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(REC, "_mem_available_kb", boom)
+    rc, _ = _pf(base, tmp_path, monkeypatch)
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert rc == 2 and not (tmp_path / "out").exists()
+    assert lines[-1] == f"PREFLIGHT REFUSED {REF}: unexpected failure RuntimeError: boom"
+
+
 def test_preflight_and_build_logs_are_not_interchangeable(
     base: World, tmp_path: Path, monkeypatch: Any, capsys: Any
 ) -> None:

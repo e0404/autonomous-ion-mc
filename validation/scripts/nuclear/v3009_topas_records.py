@@ -1951,6 +1951,10 @@ def _preflight_c3(a: argparse.Namespace) -> int:
             reason = str(exc).split(f"{stop}: ", 1)[-1]
         print(f"PREFLIGHT REFUSED {stop}: {reason}")
         return 2
+    except Exception as exc:  # noqa: BLE001 - the final boundary: every failure ends in a classified line
+        kind = "environment" if isinstance(exc, OSError) else "unexpected"
+        print(f"PREFLIGHT REFUSED {STOP_REF}: {kind} failure {type(exc).__name__}: {exc}")
+        return 2
     print("PREFLIGHT OK")
     return 0
 
