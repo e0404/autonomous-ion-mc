@@ -1433,9 +1433,14 @@ def _pf(base: World, tmp: Path, monkeypatch: Any, *, spy: Any = None, name: str 
     monkeypatch.setattr(REC, "_test_logs_root", lambda root: logs)
     monkeypatch.setattr(REC, "default_git", lambda root=ROOT: W.FakeGit3().git())
     monkeypatch.setattr(REC, "_worktree_clean", lambda root=ROOT: True)
-    monkeypatch.setattr(
-        REC, "DEFAULT_TABLE_ID", "d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095"
-    )
+    table_id = "ab" * 32  # a test table id; no dependence on the real worktree data cache
+    cache_data = tmp / "cache-data"
+    (cache_data / "derived").mkdir(parents=True)
+    for suffix in ("npz", "json"):
+        (cache_data / "derived" / f"nuclear-ion-{table_id}.{suffix}").write_bytes(b"")
+    monkeypatch.setattr(REC, "DEFAULT_TABLE_ID", table_id)
+    monkeypatch.setattr(REC, "CACHE_REL", str(cache_data))  # root / absolute path is absolute
+    monkeypatch.setenv("IONMC_CACHE_DIR", str(cache_data))
     monkeypatch.setattr(REC, "RUN_HEAD_C3", W.CODE)
     runs = tmp / "runs.txt"
     runs.write_text(runs_text(base))
