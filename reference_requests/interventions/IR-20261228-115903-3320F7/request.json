@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "git_sha": "dd00c1491b01f0857042d349a687bfdeb1081b5c",
+  "request_id": "IR-20261228-115903-3320F7",
+  "created_at_utc": "2026-12-28T11:59:03.723138+00:00",
+  "task_id": "V3-009",
+  "category": "authorization",
+  "summary": "Campaign-3 TOPAS records: item (15) STOP \"REF infrastructure failure\" recorded (plan Status 2ac4d22b). The one permitted re-run of the records builder at the fixed commit F refused at its seal re-verification stage because the builder was invoked without IONMC_CACHE_DIR, after reading and binding all 24 attempts. A-13 clarification 13 (d), frozen prospectively and reviewed, makes any refusal of that build a STOP with no further recovery on the orchestrator's authority. Only the operator can authorize a further procedural recovery amendment. The 24 signed TOPAS runs (all succeeded at run HEAD bde514e5), their materialised outputs, both refusal records and every verdict are preserved untouched; no simulation was repeated.",
+  "investigation": {
+    "blocked_claim": "The 24 completed, signed campaign-3 TOPAS runs can be bound into the frozen records (topas-c3/) and graded against the prospective campaign-3 criteria; blocked by the item (15) STOP that clarification 13 (d) attaches to any refusal of the single permitted build at F.",
+    "budget": "No simulation budget consumed or requested: the 24 TOPAS runs (about 2 h total) are complete and retained. A recovery would cost one code commit with its gates (full suite about 3.5 h, Codex, CI about 25 min) and one builder run (about 2 min at the stage reached, then record writing).",
+    "alternatives": "(1) Reinterpret the refusal as an item (15) DEFECT: rejected, clarification 13 (d) is unconditional and was frozen to forbid exactly that. (2) Run the builder once more with IONMC_CACHE_DIR set: forbidden by the same rule without authorization. (3) Leave campaign 3 STOPped and close V3-009 on campaigns 1 and 2: possible, loses the only held-out campaign-3 discriminator although its runs exist. (4) Operator-authorized recovery amendment: the only path that preserves both the frozen rule and the evidence.",
+    "attempts": [
+      {
+        "approach": "Build at the run HEAD bde514e5 on 2026-12-25 under the named logged runner",
+        "outcome": "Refused before reading any attempt record: log directory not found under an unexpanded ~ test-logs root (tool DEFECT; recovered by clarification 13 and fix commit F)",
+        "artifact": "validation/results/nuclear/v3-009/topas-c3-refusals/20261225T213132Z-c3-topas-build.refusal.json; log 20261225T213132Z-c3-topas-build"
+      },
+      {
+        "approach": "Single permitted re-run at F 7a65488f on 2026-12-28 with the byte-identical attempts file and the same cache",
+        "outcome": "All 24 attempts read and bound; refused at seal re-verification: NuclearTableMissingError in the library default cache because IONMC_CACHE_DIR was not set for the builder",
+        "artifact": "validation/results/nuclear/v3-009/topas-c3/refusal.json (commit c74259d2); log 20261228T115350Z-c3-topas-build-2; Status 2ac4d22b"
+      }
+    ],
+    "build_commit": "7a65488fa1882861dbd42e26540a6744d63e3ec0",
+    "refusal_sha256": "4dedef678c7e38ed4fda99ab26a91120d6b34c5ec5d9ab404e85e4ef82524302",
+    "runs_file_sha256": "65d23b22219f77e0bef5f5a064deaa97a8f414e5ed865b560a4b1fbc55d579ff",
+    "run_head": "bde514e5095f66ac31e9eadb9ec6011c0813c563",
+    "materialised_outputs": ".ionmc-cache/reference-runs/ (24 run directories, retained)",
+    "simulations_repeated": 0
+  },
+  "reason_autonomous_resolution_not_possible": "Not scientific uncertainty. The plan now contains an unconditional rule written by the orchestrator (clarification 13 (d), commit 122f0578, Opus-reviewed and Codex REVIEW-2414f80f pass): \"Any refusal of the build at F, at any stage and for any reason, is the clarification 12 (d) STOP ... with no further recovery.\" The build at F = 7a65488f (log 20261228T115350Z-c3-topas-build-2) refused: \"seal_problem refused at U: malformed manifest or record: NuclearTableMissingError: nuclear-ion table d882c587... is not in /home/wahln/.cache/ionmc...\". Cause (read-only inspection): neither the sandbox environment nor the logged runner sets IONMC_CACHE_DIR; the campaign script v3009_c3.py points the data cache to <worktree>/.ionmc-cache/ionmc-data in its own __main__ bootstrap, the records builder v3009_topas_records.py does not, so its seal re-verification looked in the library default cache, which does not exist on this host. Every earlier campaign-3 logged job passed IONMC_CACHE_DIR explicitly; the orchestrator omitted it for this invocation. The earlier refused build of 2026-12-25 (unexpanded tilde, recovered by clarification 13) never reached this stage. Weakening or reinterpreting a frozen STOP rule after it fired is forbidden by the plan and by the standing operator directives (preserve every failure; never re-grade), and a further procedural recovery amendment of this kind was granted only by explicit operator authorization in the past (clarification 9 after the OOM kills, clarification 13 after the tilde refusal). Autonomous resolution is therefore not possible without exceeding the orchestrator's authority. Decisions depending on the result: whether campaign 3 is ever graded (v3009_grade.py c3), the item (11) default-switch decision and decision 0047 note, and the closure of V3-009 / PR #97. Relevant commits: run HEAD bde514e5 (immutable note); F 7a65488f (VAL-20261228-112817-CEC269, CI 52285502018 green); refusal evidence c74259d2; STOP Status 2ac4d22b. Branch task/v3-009-nuclear-reaction-cross-sections-and-projectile-fragmentation, PR #97 (unmerged, per IR-20261215-104439-4BBA08 Option B).",
+  "requested_input": "Choose one: (A) Authorize a second reviewed, version-controlled procedural recovery amendment for the campaign-3 records: the orchestrator writes a prospective clarification (Opus review + Codex) that (i) makes the records builder bootstrap IONMC_CACHE_DIR to the worktree data cache exactly as the campaign script does, or pins it in the logged invocation, with a regression test, under the full code-commit gates (suite, Codex, VAL, push, green CI); (ii) permits exactly one more build at that later HEAD with the byte-identical attempts file (sha256 65d23b22...) and the same cache, run HEAD bde514e5 unchanged, no simulation repeated; (iii) states that any refusal of that build is final without further recovery; then grading proceeds as frozen. Original evidence SHA and postprocessing SHA stay separated as in clarification 9. (B) Leave campaign 3 STOPped at Status 2ac4d22b: no campaign-3 grading; the orchestrator proceeds to the item (11)/decision 0047 disposition on the evidence that exists (campaigns 1 and 2 verdicts) and records that campaign 3 was not graded because of a postprocessing STOP, then to the V3-009 closure request. (C) Another instruction, stated in your words. A one-letter answer suffices; if (A), state whether the fix may live in the builder script (preferred: the invocation becomes environment-independent) or must stay in the invocation only.",
+  "decisions_or_tasks_blocked": null,
+  "status": "open",
+  "notification": {
+    "status": "sent",
+    "http_status": 200
+  }
+}
