@@ -38,6 +38,18 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NamedTuple
 
+CACHE_REL = ".ionmc-cache/ionmc-data"  # worktree data cache (clarification 14 (b)(1)(2))
+
+
+def bootstrap_env(root: Path) -> dict[str, str]:
+    """The data-cache environment of the records builder (A-13 clarification 14 (b)(1)): the worktree
+    data cache and the require-data flag, the same two assignments as the bootstrap of ``v3009_c3.py``."""
+    return {"IONMC_CACHE_DIR": str(root / CACHE_REL), "IONMC_REQUIRE_DATA": "1"}
+
+
+if __name__ == "__main__":  # before any ionmc / v3009_* import (those are lazy, see ``_modules``)
+    os.environ.update(bootstrap_env(Path(__file__).resolve().parents[3]))
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 RESULTS_REL = "validation/results/nuclear/v3-009"
@@ -270,9 +282,19 @@ def _seal_note_commit_c3(git: Git, head: str) -> str:
     assert git.parents is not None and git.touching is not None
 
     def parses(rev: str) -> bool:
+        # fail closed (clarification 14, dated correction): only an absent plan or a plan that
+        # ``parse_seal_note`` rejects is "does not parse"; any other read or decode failure propagates
         try:
-            parse_seal_note(git.blob(rev, PLAN_REL).decode(), 3)
-        except (RecordsError, UnicodeDecodeError):
+            raw = git.blob(rev, PLAN_REL)
+        except MissingPath:
+            return False
+        try:
+            text = raw.decode()
+        except UnicodeDecodeError as exc:
+            raise RecordsError(f"plan blob at {rev} is not valid UTF-8") from exc
+        try:
+            parse_seal_note(text, 3)
+        except RecordsError:
             return False
         return True
 
@@ -1228,6 +1250,7 @@ def build_records_c3(
     runs_sha256: str | None = None,
     live_executable: Path | None = None,
     live_argv: list[str] | None = None,
+    command: str = "build",
 ) -> dict[str, str]:
     """Campaign-3 records ``{relative path under topas-c3/: text}`` (A-13 clarification 12 (a)(d)(e)(f)).
 
@@ -1239,7 +1262,7 @@ def build_records_c3(
     try:
         return _build_records_c3(
             attempts, cache, log, root=root, git=git, trust=trust, seal_runner=seal_runner,
-            log_dir_name=log_dir_name, log_root=log_root, verify_seal=verify_seal,
+            log_dir_name=log_dir_name, log_root=log_root, verify_seal=verify_seal, command=command,
             live={"wt": wt_root or root, "runs": runs_path, "out": out_path, "runs_sha256": runs_sha256,
                   "executable": Path(live_executable or sys.executable),
                   "argv": list(sys.argv if live_argv is None else live_argv)},
@@ -1266,6 +1289,7 @@ def _build_records_c3(
     log_root: Path | None,
     verify_seal: bool,
     live: dict[str, Any],
+    command: str = "build",
 ) -> dict[str, str]:
     _check_attempts_c3(attempts)
     git = git or default_git(root)
@@ -1294,7 +1318,7 @@ def _build_records_c3(
             raise _ref("build needs the live --runs file, its digest and --out to bind the logged command")
         log_bind = _log_binding_c3(
             logs_dir, log_dir_name, git.rev_parse("HEAD"), building=True,
-            wt_root=live["wt"], live={**live, "cache": cache},
+            wt_root=live["wt"], live={**live, "cache": cache}, expected_cmd=command,
         )  # fmt: skip
     # attempts: the succeeded attempt of every part is bound; a failed-at-runner first attempt may
     # be followed by exactly one retry with the identical bundle and seed (clarification 12 (d))
@@ -1466,7 +1490,7 @@ def _parse_utc(text: Any) -> datetime.datetime:
 
 def _build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0], allow_abbrev=False)
-    ap.add_argument("cmd", choices=("build", "check", "pfilt", "smoke"))
+    ap.add_argument("cmd", choices=("build", "check", "pfilt", "smoke", "preflight"))
     ap.add_argument("--runs", type=Path)
     ap.add_argument("--run")
     ap.add_argument("--cache", type=Path, default=ROOT / ".ionmc-cache/reference-runs")
@@ -1489,7 +1513,7 @@ _PYTHON_NAME = re.compile(r"^python(3(\.\d+)?)?$")
 
 def _command_binding_c3(
     cmd: str, log_dir: str, wt: Path, expect: dict[str, Path],
-    live: tuple[Path, list[str]] | None = None,
+    live: tuple[Path, list[str]] | None = None, expected_cmd: str = "build",
 ) -> tuple[str, bool]:  # fmt: skip
     """The logged command must be THE campaign-3 records build: exactly one token resolves to this
     script, the tokens after it parse with the builder's own parser (no repeated option) to ``build
@@ -1530,8 +1554,8 @@ def _command_binding_c3(
             a = _build_parser().parse_args(rest)
     except SystemExit as exc:
         raise _ref(f"logged command does not parse with the builder's parser: {err.getvalue().strip()}") from exc
-    if a.cmd != "build" or a.campaign != 3 or a.log_dir_name != log_dir:
-        raise _ref("logged command does not name this build")
+    if a.cmd != expected_cmd or a.campaign != 3 or a.log_dir_name != log_dir:
+        raise _ref(f"logged command does not name this {expected_cmd}")
     for key in ("runs", "cache", "out"):
         if (wt / getattr(a, key)).resolve() != expect[key].resolve():
             raise _ref(f"logged command --{key} differs from the effective build ({key})")
@@ -1551,6 +1575,7 @@ def _command_binding_c3(
 def _log_binding_c3(
     logs_dir: Path, log_dir: str, head: str, *, building: bool, wt_root: Path,
     live: dict[str, Any] | None = None, recorded: dict[str, Any] | None = None,
+    expected_cmd: str = "build",
 ) -> dict[str, Any]:  # fmt: skip
     """The logged runner's files, bound to this build. ``building``: the run is in progress (no
     ``end_utc``/``exit_code`` in meta.json, ``commit`` == ``head``). Otherwise (check) the run is
@@ -1583,7 +1608,7 @@ def _log_binding_c3(
     if building:
         assert live is not None
         live_pair = (live["executable"], live["argv"])
-    interp_rel, interp_in = _command_binding_c3(raw.decode(errors="replace"), log_dir, wt, paths, live_pair)
+    interp_rel, interp_in = _command_binding_c3(raw.decode(errors="replace"), log_dir, wt, paths, live_pair, expected_cmd)
     if not building:
         r = recorded or {}
         if r.get("log_interpreter_rel") != interp_rel or r.get("log_interpreter_in_worktree") is not interp_in:
@@ -1656,6 +1681,7 @@ def _seal_outcome_c3(topo: dict[str, Any], log_dir: str | None, bind: dict[str, 
         "log_interpreter_rel": bind["log_interpreter_rel"],
         "log_interpreter_in_worktree": bind["log_interpreter_in_worktree"],
         "outputs_sha256": outputs, "outputs_manifest_sha256": outputs_manifest_sha256(outputs),
+        "effective_cache_dir": CACHE_REL, "effective_require_data": "1",  # clarification 14 (b)(2)
         "h1_caveat": _c3_module().H1_CAVEAT, "not_a_clinical_claim": True,
     }  # fmt: skip
 
@@ -1807,9 +1833,135 @@ def _require_passed_smoke(out: Path, runs: list[tuple[int, int, str]]) -> None:
         raise RecordsError("PA smoke gate not passed before the blind runs")
 
 
-def _main_c3(a: argparse.Namespace) -> int:
-    """``build|check --campaign 3`` (a refusal writes only ``refusal.json`` on build; exit 2)."""
+# frozen by A-13 clarification 14 (b)(3): the preflight refuses unless these are what it finds
+ATTEMPTS_SHA256_C3 = "65d23b22219f77e0bef5f5a064deaa97a8f414e5ed865b560a4b1fbc55d579ff"
+RUN_HEAD_C3 = "bde514e5095f66ac31e9eadb9ec6011c0813c563"
+DEFAULT_TABLE_ID = "d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095"
+
+
+def _cache_env_problem(root: Path = ROOT) -> str | None:
+    """Clarification 14 (b)(2): the effective IONMC_CACHE_DIR must be the worktree data cache."""
+    raw = os.environ.get("IONMC_CACHE_DIR", "")
+    if not raw or Path(raw).resolve() != (root / CACHE_REL).resolve():
+        return "IONMC_CACHE_DIR does not resolve to the worktree data cache"
+    return None
+
+
+def _mem_available_kb() -> int | None:
     try:
+        for ln in Path("/proc/meminfo").read_text().splitlines():
+            if ln.startswith("MemAvailable:"):
+                return int(ln.split()[1])
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+def _worktree_clean(root: Path = ROOT) -> bool:
+    r = subprocess.run(["git", "status", "--porcelain"], cwd=root, capture_output=True, text=True, check=False)
+    return r.returncode == 0 and not r.stdout.strip()
+
+
+def _preflight_c3(a: argparse.Namespace) -> int:
+    """``preflight --campaign 3`` (clarification 14 (b)(3)): the whole build pipeline in memory, nothing
+    written; one report line per item, then ``PREFLIGHT OK`` or ``PREFLIGHT REFUSED <stop>: <reason>``."""
+    import resource
+
+    def item(key: str, value: Any) -> None:
+        print(f"{key}: {value}", flush=True)
+
+    try:
+        if (why := _cache_env_problem()) is not None:
+            raise _ref(why)
+        cache_dir = Path(os.environ["IONMC_CACHE_DIR"])
+        item("IONMC_CACHE_DIR", os.environ["IONMC_CACHE_DIR"])
+        item("IONMC_REQUIRE_DATA", os.environ.get("IONMC_REQUIRE_DATA"))
+        if os.environ.get("IONMC_REQUIRE_DATA") != "1":
+            raise _ref("IONMC_REQUIRE_DATA is not 1")
+        if not a.runs:
+            raise _ref("preflight needs --runs FILE")
+        if not a.log_dir_name:
+            raise _ref("preflight --campaign 3 needs --log-dir-name <UTC>-<label> (the logged run)")
+        logs_root = _test_logs_root(ROOT)
+        item("test-logs root", logs_root)
+        table = cache_dir / "derived" / f"nuclear-ion-{DEFAULT_TABLE_ID}.npz"
+        item("default nuclear-ion table", f"{table} exists={table.is_file()}")
+        if not table.is_file() or not table.with_suffix(".json").is_file():
+            raise _ref(f"nuclear-ion table {DEFAULT_TABLE_ID} is not in {cache_dir}")
+        raw_runs = a.runs.read_bytes()
+        runs_sha = hashlib.sha256(raw_runs).hexdigest()
+        item("attempts file", f"{a.runs} sha256={runs_sha}")
+        if runs_sha != ATTEMPTS_SHA256_C3:
+            raise _ref(f"the attempts file digest is not the frozen {ATTEMPTS_SHA256_C3}")
+        attempts = parse_runs_c3(raw_runs.decode())
+        listed = sorted({r for _c, _p, rs in attempts for r in rs})
+        incomplete = [
+            r for r in listed
+            if not all((a.cache / r / f).is_file() for f in ("record.json", "request.json", "stdout.txt", "stderr.txt"))
+            or not (a.cache / r / "work").is_dir()
+        ]  # fmt: skip
+        item("cache root", a.cache)
+        item(f"run directories ({len(listed)})", ",".join(listed))
+        if incomplete:
+            raise _ref(f"incomplete run directories: {incomplete}")
+        left = sorted(p.name for p in a.out.iterdir()) if a.out.is_dir() else None
+        state = "absent" if left is None else "empty" if not left else "only refusal.json" if left == ["refusal.json"] else f"stale {left}"
+        item("destination", f"{a.out} {state}")
+        if state.startswith("stale"):
+            raise _ref(f"stale output directory {a.out}: not empty and not a previous refusal.json")
+        head = default_git().rev_parse("HEAD")
+        clean = _worktree_clean()
+        item("HEAD", f"{head} clean={clean}")
+        if not re.fullmatch(r"[0-9a-f]{40}", head) or not clean:
+            raise _ref("HEAD is not a clean 40-hex commit")
+        for label, path in (("--out parent", a.out.parent), ("log root", logs_root)):
+            ok = os.access(path, os.W_OK)
+            item(f"write permission {label}", f"{path} {ok}")
+            if not ok:
+                raise _ref(f"no write permission on the {label} {path}")
+        recs = build_records_c3(
+            attempts, a.cache, log_dir_name=a.log_dir_name, verify_seal=True, command="preflight",
+            runs_path=a.runs, out_path=a.out, runs_sha256=runs_sha,
+        )  # fmt: skip
+        idx = json.loads(recs["index.json"])
+        item("designated run HEAD", idx["designated_run_head"])
+        if idx["run_head"] != RUN_HEAD_C3 or idx["designated_run_head"] != RUN_HEAD_C3:
+            raise _ref(f"the run head is not the frozen {RUN_HEAD_C3}")
+        item("seal manifest sha256", idx["seal_topology"]["manifest_sha256"])
+        item("seed ledger sha256", _read_ledger(ROOT)[0])
+        item("seal re-verification at U", f"OK ({len(recs)} records assembled in memory)")
+        sys.path.insert(0, str(HERE))
+        try:
+            for m in ("v3009_grade", "v3009_c3"):
+                try:
+                    importlib.import_module(m)
+                except Exception as exc:  # noqa: BLE001 - any import failure is a prerequisite failure
+                    item(f"import {m}", f"exception {type(exc).__name__}: {exc}")
+                    raise _ref(f"grader module {m} does not import under this environment") from exc
+                item(f"import {m}", "ok")
+        finally:
+            sys.path.remove(str(HERE))
+        item("MemAvailable kB", _mem_available_kb())
+        item("peak RSS kB", resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+    except ValueError as exc:
+        if isinstance(exc, C3Refusal):
+            stop, reason = exc.stop, exc.reason
+        else:
+            stop = STOP_C3 if STOP_C3 in str(exc) else STOP_REF
+            reason = str(exc).split(f"{stop}: ", 1)[-1]
+        print(f"PREFLIGHT REFUSED {stop}: {reason}")
+        return 2
+    print("PREFLIGHT OK")
+    return 0
+
+
+def _main_c3(a: argparse.Namespace) -> int:
+    """``build|check|preflight --campaign 3`` (a refusal writes only ``refusal.json`` on build; exit 2)."""
+    if a.cmd == "preflight":
+        return _preflight_c3(a)
+    try:
+        if a.cmd == "build" and (why := _cache_env_problem()) is not None:
+            raise _ref(why)
         if not a.runs:
             raise _ref(f"{a.cmd} needs --runs FILE")
         if a.cmd == "build" and not a.log_dir_name:
@@ -1872,7 +2024,9 @@ def main(argv: list[str] | None = None) -> int:
     if a.out is None:
         a.out = ROOT / {2: OUT_C2_REL, 3: OUT_C3_REL}.get(a.campaign, OUT_REL)
     try:
-        if a.campaign == 3 and a.cmd in ("build", "check"):
+        if a.cmd == "preflight" and a.campaign != 3:
+            raise RecordsError("preflight needs --campaign 3")
+        if a.campaign == 3 and a.cmd in ("build", "check", "preflight"):
             return _main_c3(a)
         if a.cmd == "pfilt":
             if not a.run:

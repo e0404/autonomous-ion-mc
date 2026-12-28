@@ -14,6 +14,7 @@ import json
 import os
 import shlex
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -27,10 +28,18 @@ W = importlib.util.module_from_spec(spec)
 sys.modules["_v3009_synth_c3_b"] = W
 spec.loader.exec_module(W)
 REC, ROOT, TRUST = W.REC, W.ROOT, W.TRUST
+_REAL_BUILD = REC.build_records_c3  # tests that patch REC.build_records_c3 still reach the real one
 LABEL = "TOPAS bundle or run before the seal"
 REF = "REF infrastructure failure"
 LOG_NAME = "20261225T010000Z-c3-records"
 ALL = [(c, p) for c in REC.C3_CASES for p in REC.C3_PARTS]
+
+
+@pytest.fixture(autouse=True)
+def _worktree_cache_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Clarification 14 (b)(2): in-process `main` calls need the worktree data cache."""
+    monkeypatch.setenv("IONMC_CACHE_DIR", str(ROOT / REC.CACHE_REL))
+    monkeypatch.setenv("IONMC_REQUIRE_DATA", "1")
 
 
 class Spy:
@@ -207,7 +216,7 @@ def build(w: World, tmp: Path, *, fg: Any = None, spy: Any = None, **kw: Any) ->
         me = str(Path(REC.__file__).resolve())
         k = next((i for i, t in enumerate(tok) if (kw["wt_root"] / t).resolve() == Path(me)), None)
         kw["live_argv"] = [me, *tok[k + 1 :]] if k is not None else [me]
-    return REC.build_records_c3(
+    return _REAL_BUILD(
         w.attempts, w.cache, root=ROOT, git=(fg or W.FakeGit3()).git(), trust=TRUST,
         seal_runner=spy or Spy(), log_root=log_root, **kw,
     )  # fmt: skip
@@ -345,6 +354,12 @@ def test_acc1_builds_the_output_set_deterministically(base: World, tmp_path: Pat
         lambda o: o.update(log_interpreter_rel="bin/python"),
         lambda o: o.update(log_interpreter_in_worktree=False),
         lambda o: o.pop("log_interpreter_rel"),
+        lambda o: o.pop("effective_cache_dir"),
+        lambda o: o.pop("effective_require_data"),
+        lambda o: o.update(effective_cache_dir="/home/x/.cache/ionmc"),
+        lambda o: o.update(effective_cache_dir=""),
+        lambda o: o.update(effective_require_data="0"),
+        lambda o: o.update(effective_require_data=1),
     ],
 )
 def test_f3_every_seal_outcome_field_is_validated(base: World, tmp_path: Path, edit: Any) -> None:
@@ -1329,3 +1344,265 @@ def test_logs_root_expands_a_tilde_in_the_event_dir(
     assert REC.check_seal_outcome_c3(out["seal-outcome.json"], chk, log_root=None, wt_root=wt) != []
     finish(root, out["seal-outcome.json"])
     assert REC.check_seal_outcome_c3(out["seal-outcome.json"], chk, log_root=None, wt_root=wt) == []
+
+
+# ------------------------------------------------------------------ clarification 14 (FX)
+SCRIPT = Path(REC.__file__).resolve()
+
+
+def test_bootstrap_env_function() -> None:
+    env = REC.bootstrap_env(Path("/some/worktree"))
+    assert env == {
+        "IONMC_CACHE_DIR": "/some/worktree/.ionmc-cache/ionmc-data",
+        "IONMC_REQUIRE_DATA": "1",
+    }
+    assert env["IONMC_CACHE_DIR"] == str(Path("/some/worktree") / REC.CACHE_REL)
+
+
+@pytest.mark.parametrize("preset", [None, "/elsewhere/cache"])
+def test_bootstrap_in_a_subprocess(preset: str | None) -> None:
+    """The script's own `__main__` sets the effective cache, whatever the caller exported."""
+    env = {
+        k: v for k, v in os.environ.items() if k not in ("IONMC_CACHE_DIR", "IONMC_REQUIRE_DATA")
+    }
+    env["IONMC_REQUIRE_DATA"] = "0"
+    if preset:
+        env["IONMC_CACHE_DIR"] = preset
+    r = subprocess.run(
+        [sys.executable, str(SCRIPT), "preflight", "--campaign", "3"],
+        capture_output=True, text=True, env=env, check=False, timeout=120,
+    )  # fmt: skip
+    lines = r.stdout.splitlines()
+    assert f"IONMC_CACHE_DIR: {ROOT / REC.CACHE_REL}" in lines
+    assert "IONMC_REQUIRE_DATA: 1" in lines
+    assert (
+        lines[-1].startswith("PREFLIGHT REFUSED ")
+        and "needs --runs" in lines[-1]
+        and r.returncode == 2
+    )
+
+
+@pytest.mark.parametrize("value", [None, "", "/elsewhere/cache", "relative/cache"])
+def test_main_refuses_build_and_preflight_unless_the_worktree_cache(
+    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any, value: str | None
+) -> None:
+    if value is None:
+        monkeypatch.delenv("IONMC_CACHE_DIR")
+    else:
+        monkeypatch.setenv("IONMC_CACHE_DIR", value)
+    runs = tmp_path / "runs.txt"
+    runs.write_text(runs_text(base))
+    common = [
+        "--campaign",
+        "3",
+        "--runs",
+        str(runs),
+        "--cache",
+        str(base.cache),
+        "--log-dir-name",
+        LOG_NAME,
+    ]
+    out = tmp_path / "out"
+    assert REC.main(["build", *common, "--out", str(out)]) == 2
+    assert "IONMC_CACHE_DIR does not resolve to the worktree data cache" in capsys.readouterr().err
+    assert json.loads((out / "refusal.json").read_text())["stop"] == REF
+    out2 = tmp_path / "out2"
+    assert REC.main(["preflight", *common, "--out", str(out2)]) == 2
+    last = capsys.readouterr().out.strip().splitlines()[-1]
+    assert (
+        last
+        == f"PREFLIGHT REFUSED {REF}: IONMC_CACHE_DIR does not resolve to the worktree data cache"
+    )
+    assert not out2.exists()
+
+
+def _pf(base: World, tmp: Path, monkeypatch: Any, *, spy: Any = None, name: str = LOG_NAME,
+        cmd_word: str = "preflight", fg: Any = None,
+        mutate: Any = None) -> tuple[Any, list[str]]:  # fmt: skip
+    """A preflight in-process, as the runner would log it; returns ``(run, argv)``."""
+    wt, logs = wtof(tmp, base), tmp / "logs"
+    real = _REAL_BUILD
+    monkeypatch.setattr(
+        REC, "build_records_c3",
+        lambda at, cache, **kw: real(  # noqa: ARG005
+            at, cache, root=ROOT, git=(fg or W.FakeGit3()).git(), trust=TRUST,
+            seal_runner=spy or Spy(), log_root=logs, wt_root=wt,
+            live_executable=wt / ".venv/bin/python", **kw,
+        ),
+    )  # fmt: skip
+    monkeypatch.setattr(REC, "_test_logs_root", lambda root: logs)
+    monkeypatch.setattr(REC, "default_git", lambda root=ROOT: W.FakeGit3().git())
+    monkeypatch.setattr(REC, "_worktree_clean", lambda root=ROOT: True)
+    monkeypatch.setattr(
+        REC, "DEFAULT_TABLE_ID", "d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095"
+    )
+    monkeypatch.setattr(REC, "RUN_HEAD_C3", W.CODE)
+    runs = tmp / "runs.txt"
+    runs.write_text(runs_text(base))
+    monkeypatch.setattr(REC, "ATTEMPTS_SHA256_C3", hashlib.sha256(runs.read_bytes()).hexdigest())
+    argv = [cmd_word, "--campaign", "3", "--runs", str(runs), "--cache", str(base.cache),
+            "--out", str(tmp / "out"), "--log-dir-name", name]  # fmt: skip
+    runner_files(logs, base, name)
+    (logs / name / "command.txt").write_text(
+        shlex.join([".venv/bin/python", str(SCRIPT), *argv]) + "\n"
+    )
+    monkeypatch.setattr(sys, "argv", [str(SCRIPT), *argv])
+    if mutate:
+        mutate(tmp)
+    return REC.main(argv), argv
+
+
+def test_preflight_ok_writes_nothing_and_reports(
+    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any
+) -> None:
+    spy = Spy()
+    rc, _ = _pf(base, tmp_path, monkeypatch, spy=spy)
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert rc == 0 and lines[-1] == "PREFLIGHT OK"
+    assert not (tmp_path / "out").exists() and spy.calls == [(W.U, True)]
+    keys = [ln.split(":", 1)[0] for ln in lines]
+    for want in ("IONMC_CACHE_DIR", "IONMC_REQUIRE_DATA", "test-logs root",
+                 "default nuclear-ion table",
+                 "attempts file", "cache root", "destination", "HEAD", "designated run HEAD",
+                 "seal manifest sha256", "seed ledger sha256", "import v3009_grade",
+                 "import v3009_c3",
+                 "MemAvailable kB", "peak RSS kB"):  # fmt: skip
+        assert want in keys, want
+    assert any(k.startswith("run directories (24)") for k in keys)
+    assert any("exists=True" in ln for ln in lines if ln.startswith("default nuclear-ion table"))
+    assert not any(ln.startswith("SEAL-OUTCOME") for ln in lines)
+
+
+def test_preflight_leaves_a_previous_refusal_untouched(
+    base: World, tmp_path: Path, monkeypatch: Any
+) -> None:
+    def prior(t: Path) -> None:
+        (t / "out").mkdir()
+        (t / "out/refusal.json").write_text("old")
+
+    rc, _ = _pf(base, tmp_path, monkeypatch, mutate=prior)
+    assert rc == 0 and [p.name for p in (tmp_path / "out").iterdir()] == ["refusal.json"]
+    assert (tmp_path / "out/refusal.json").read_text() == "old"
+
+
+def test_preflight_refuses_like_the_build(
+    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any
+) -> None:
+    with pytest.raises(REC.C3Refusal, match="seal_problem refused at U: boom"):
+        build(base, tmp_path / "b", spy=Spy("boom"))  # before _pf patches the builder
+    rc, _ = _pf(base, tmp_path, monkeypatch, spy=Spy("boom"))
+    assert rc == 2
+    assert capsys.readouterr().out.strip().splitlines()[-1] == (
+        f"PREFLIGHT REFUSED {REF}: seal_problem refused at U: boom"
+    )
+    assert not (tmp_path / "out").exists()
+    # a stale destination and an unknown log directory: the build's reasons
+    t2 = tmp_path / "t2"
+    t2.mkdir()
+    rc, _ = _pf(
+        base,
+        t2,
+        monkeypatch,
+        mutate=lambda t: (t / "out").mkdir() or (t / "out/x.json").write_text("{}"),
+    )
+    assert rc == 2 and "stale output directory" in capsys.readouterr().out
+    assert [p.name for p in (t2 / "out").iterdir()] == ["x.json"]
+    t3 = tmp_path / "t3"
+    t3.mkdir()
+    rc, _ = _pf(base, t3, monkeypatch, mutate=lambda t: shutil.rmtree(t / "logs" / LOG_NAME))
+    assert rc == 2 and "does not exist under the test-logs root" in capsys.readouterr().out
+
+
+def test_preflight_frozen_constants(
+    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any
+) -> None:
+    assert (
+        REC.ATTEMPTS_SHA256_C3 == "65d23b22219f77e0bef5f5a064deaa97a8f414e5ed865b560a4b1fbc55d579ff"
+    )
+    assert REC.RUN_HEAD_C3 == "bde514e5095f66ac31e9eadb9ec6011c0813c563"
+    rc, _ = _pf(
+        base,
+        tmp_path,
+        monkeypatch,
+        mutate=lambda t: monkeypatch.setattr(REC, "RUN_HEAD_C3", "0" * 40),
+    )
+    assert rc == 2 and "the run head is not the frozen" in capsys.readouterr().out
+    t2 = tmp_path / "t2"
+    t2.mkdir()
+    rc, _ = _pf(
+        base,
+        t2,
+        monkeypatch,
+        mutate=lambda t: monkeypatch.setattr(REC, "ATTEMPTS_SHA256_C3", "0" * 64),
+    )
+    assert rc == 2 and "attempts file digest" in capsys.readouterr().out
+    t3 = tmp_path / "t3"
+    t3.mkdir()
+    rc, _ = _pf(
+        base,
+        t3,
+        monkeypatch,
+        mutate=lambda t: monkeypatch.setattr(REC, "DEFAULT_TABLE_ID", "0" * 64),
+    )
+    assert rc == 2 and "nuclear-ion table" in capsys.readouterr().out
+
+
+def test_preflight_and_build_logs_are_not_interchangeable(
+    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any
+) -> None:
+    t2 = tmp_path / "t2"  # a build log offered to the preflight
+    t2.mkdir()
+    rc, argv = _pf(base, t2, monkeypatch)
+    assert rc == 0
+    cmd = shlex.join([".venv/bin/python", str(SCRIPT), *["build", *argv[1:]]]) + "\n"
+    (t2 / "logs" / LOG_NAME / "command.txt").write_text(cmd)  # build log, running preflight
+    capsys.readouterr()
+    monkeypatch.setattr(sys, "argv", [str(SCRIPT), *argv])
+    assert REC.main(argv) == 2
+    assert "does not name this preflight" in capsys.readouterr().out
+    # a preflight log offered as build evidence and to check
+    t3 = tmp_path / "t3"
+    t3.mkdir()
+    pf_cmd = shlex.join([".venv/bin/python", str(SCRIPT), "preflight", *argv[1:]]).replace(
+        str(t2), str(t3)
+    )
+    runner_files(t3 / "logs", base, cmd=pf_cmd)
+    with pytest.raises(REC.C3Refusal, match="does not name this build"):
+        build(base, t3)
+    t4 = tmp_path / "t4"
+    t4.mkdir()
+    a = build(base, t4)
+    chk = build(base, t4 / "c", verify_seal=False)
+    lr, wt = t4 / "logs", wtof(t4, base)
+    finish(lr, a["seal-outcome.json"])
+    assert REC.check_seal_outcome_c3(a["seal-outcome.json"], chk, log_root=lr, wt_root=wt) == []
+    cf = lr / LOG_NAME / "command.txt"
+    cf.write_text(cf.read_text().replace(" build ", " preflight "))
+    assert REC.check_seal_outcome_c3(a["seal-outcome.json"], chk, log_root=lr, wt_root=wt) != []
+
+
+def test_seal_outcome_records_the_effective_environment(base: World, tmp_path: Path) -> None:
+    o = json.loads(build(base, tmp_path)["seal-outcome.json"])
+    assert (
+        o["effective_cache_dir"] == ".ionmc-cache/ionmc-data" and o["effective_require_data"] == "1"
+    )
+    assert o["schema"] == "ionmc-v3009-topas-c3-seal-outcome-1"
+
+
+def test_seal_note_scan_fails_closed(base: World, tmp_path: Path) -> None:
+    fg = W.FakeGit3()
+    assert REC._seal_note_commit_c3(fg.git(), "HEAD") == W.N
+    for bad in (W.OLD, W.CODE, W.R):  # touching commits and the seal-note commit's parent
+        fg = W.FakeGit3()
+        fg.unreadable_plan.add(bad)
+        with pytest.raises(REC.RecordsError, match="not readable"):
+            REC._seal_note_commit_c3(fg.git(), "HEAD")
+        refused(base, tmp_path / bad[:6], "not readable", fg=fg)
+    fg = W.FakeGit3()
+    fg.plan_at[W.OLD] = b"\xff\xfe"
+    with pytest.raises(REC.RecordsError, match="not valid UTF-8"):
+        REC._seal_note_commit_c3(fg.git(), "HEAD")
+    fg = W.FakeGit3()  # an absent plan and a rejected plan both count as "does not parse"
+    fg.no_plan.add(W.OLD)
+    fg.plan_at[W.R] = b"no seal note here"
+    assert REC._seal_note_commit_c3(fg.git(), "HEAD") == W.N
