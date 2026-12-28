@@ -2,7 +2,7 @@
 
 **Task:** V3-009
 **Category:** authorization
-**Status:** open
+**Status:** resolved (2026-12-28T12:35:46Z, see response.json)
 
 ## Summary
 
