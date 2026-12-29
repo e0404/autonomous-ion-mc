@@ -60,6 +60,14 @@ ROOT = HERE.parents[2]
 # up only when the campaign-3 destination is inspected (``_anchor``); tests set DEST_ANCHOR.
 DEST_ANCHOR: Path | None = None
 DEST_ROOT: Path = ROOT  # correction 14 (3): --out lies inside the repository root
+# correction 17 (2): host-side attestation by the operator, IR-20261229-142345-CE7221, 2026-12-29
+ANCHOR_PARENT_ATTESTED: dict[str, int | str] = {
+    "path": "/home", "dev": 2096, "ino": 16386, "uid": 0, "mode": 0o755,
+}  # fmt: skip
+ANCHOR_HOST_ATTESTED: dict[str, int | str] = {  # for the record only
+    "path": "/home/wahln", "dev": 2096, "ino": 40999, "uid": 1000, "mode": 0o750,
+}  # fmt: skip
+ATTESTATION_REQUEST = "IR-20261229-142345-CE7221"
 RESULTS_REL = "validation/results/nuclear/v3-009"
 OUT_REL = f"{RESULTS_REL}/topas"
 SEAL_MANIFEST_REL = f"{RESULTS_REL}/seal-manifest.json"
@@ -1893,7 +1901,7 @@ def _uid_map_text_is_identity(text: str) -> bool:
 
 def _uid_map_is_identity() -> bool:
     text = _uid_map_text()
-    # no namespace information: treated as identity, so that only uid 0 is trusted
+    # no namespace information: treated as identity, so that only the attested uid is accepted
     return True if text is None else _uid_map_text_is_identity(text)
 
 
@@ -1904,10 +1912,25 @@ def _overflow_uid() -> int:
         return 65534
 
 
-def _trusted_owner(uid: int) -> bool:
-    """Correction 15 (3): owners accepted for the anchor's parent. In a non-identity user namespace
-    the overflow uid denotes an owner outside the namespace, that is a host-level account."""
-    return uid == 0 or (not _uid_map_is_identity() and uid == _overflow_uid())
+def _anchor_parent_problem(pst: os.stat_result) -> str | None:
+    """Correction 17 (2): the anchor's parent must be the attested directory (device and inode),
+    owned by the attested host uid or, under a non-identity uid map only, by the overflow uid that
+    renders it inside the user namespace."""
+    want = ANCHOR_PARENT_ATTESTED
+    if (pst.st_dev, pst.st_ino) != (want["dev"], want["ino"]):
+        return (
+            f"anchor parent identity dev {pst.st_dev} ino {pst.st_ino} differs from the attested "
+            f"dev {want['dev']} ino {want['ino']} ({ATTESTATION_REQUEST})"
+        )
+    identity = _uid_map_is_identity()
+    if pst.st_uid == want["uid"] or (not identity and pst.st_uid == _overflow_uid()):
+        return None
+    expected = (
+        f"not the attested host uid {want['uid']} (identity uid map)"
+        if identity
+        else f"neither the attested host uid {want['uid']} nor the namespace overflow uid"
+    )
+    return f"anchor parent is owned by uid {pst.st_uid}, {expected} ({ATTESTATION_REQUEST})"
 
 
 def _walk_chain(
@@ -1918,7 +1941,7 @@ def _walk_chain(
     Walks ".." from ``start_fd`` (left open and untouched) until the directory with the device and
     inode of the home anchor. Every directory up to and including it must be the effective user's
     and not group or other writable; the anchor's parent must not be group or other writable and
-    must have a trusted owner. Returns ``(directories verified, problem, anchor parent)`` with
+    must match the operator's attestation (``_anchor_parent_problem``). Returns ``(directories verified, problem, anchor parent)`` with
     ``anchor parent = (uid, mode, dev, ino)`` on success; the count includes the anchor's parent."""
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
     try:
@@ -1958,9 +1981,12 @@ def _walk_chain(
         if not stat.S_ISDIR(pst.st_mode):
             return n, "anchor parent is not a directory", None
         if mode & 0o022:
-            return n, f"anchor parent is writable by group or other (mode {mode:04o})", None
-        if not _trusted_owner(pst.st_uid):
-            return n, f"anchor parent is owned by untrusted uid {pst.st_uid}", None
+            return n, (
+                f"anchor parent is writable by group or other (mode {mode:04o}, attested "
+                f"{ANCHOR_PARENT_ATTESTED['mode']:04o}, {ATTESTATION_REQUEST})"
+            ), None
+        if problem := _anchor_parent_problem(pst):
+            return n, problem, None
         return n + 1, None, (pst.st_uid, mode, pst.st_dev, pst.st_ino)
     finally:
         if cur >= 0:
@@ -2092,10 +2118,16 @@ def _inspect_destination(out: Path) -> tuple[str, str | None, tuple[str | None, 
         if violation or info is None:
             return "chain refused", violation, (violation, str(violation))
         uid, mode, dev, ino = info
+        ast = os.stat(_anchor())  # reported only; the walk verified it on a descriptor
+        par, host = ANCHOR_PARENT_ATTESTED, ANCHOR_HOST_ATTESTED
         return state, None, (None, (
             f"{n} directories verified by descriptor walk from the repository root {DEST_ROOT} via "
             f"{len(parts)} relative component(s) to {_anchor()}; anchor parent uid {uid} mode "
-            f"{mode:04o} dev {dev} ino {ino}; uid_map {_uid_map_text()!r}"
+            f"{mode:04o} dev {dev} ino {ino}; attested {ATTESTATION_REQUEST}: anchor parent dev "
+            f"{par['dev']} ino {par['ino']} host uid {par['uid']} mode {par['mode']:04o}; anchor "
+            f"uid {ast.st_uid} mode {stat.S_IMODE(ast.st_mode):04o} dev {ast.st_dev} ino "
+            f"{ast.st_ino}; attested anchor dev {host['dev']} ino {host['ino']} host uid "
+            f"{host['uid']} mode {host['mode']:04o}; uid_map {_uid_map_text()!r}"
         ))  # fmt: skip
     except KeyError:
         why = _no_password_entry()

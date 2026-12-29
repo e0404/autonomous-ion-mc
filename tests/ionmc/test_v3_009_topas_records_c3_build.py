@@ -30,6 +30,7 @@ W = importlib.util.module_from_spec(spec)
 sys.modules["_v3009_synth_c3_b"] = W
 spec.loader.exec_module(W)
 REC, ROOT, TRUST = W.REC, W.ROOT, W.TRUST
+ORIGINAL_ATTESTED = REC.ANCHOR_PARENT_ATTESTED  # read before any test patches it
 _REAL_BUILD = REC.build_records_c3  # tests that patch REC.build_records_c3 still reach the real one
 LABEL = "TOPAS bundle or run before the seal"
 REF = "REF infrastructure failure"
@@ -73,14 +74,22 @@ class World:
 T0 = datetime.datetime(2026, 12, 7, 10, 0, 0, tzinfo=datetime.UTC)
 
 
+def _attest(monkeypatch: pytest.MonkeyPatch, parent: Path) -> None:
+    """Patch the attestation of the anchor's parent to the given test directory."""
+    st = os.stat(parent)
+    attested = {"path": str(parent), "dev": st.st_dev, "ino": st.st_ino, "uid": os.geteuid(),
+                "mode": stat.S_IMODE(st.st_mode)}  # fmt: skip
+    monkeypatch.setattr(REC, "ANCHOR_PARENT_ATTESTED", attested)
+
+
 @pytest.fixture(autouse=True)
 def _destination_anchor(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Corrections 12 (2), 14: each test's repository root is its temporary directory, strictly
-    inside the anchor (pytest's session directory, whose parent is checked too). That parent is
-    owned by the test user, so the trusted-owner predicate is patched (correction 15 (5))."""
+    inside the anchor (pytest's session directory, whose parent is checked too). The attestation
+    of that parent is patched to the fixture's own directory (correction 17 (5))."""
     monkeypatch.setattr(REC, "DEST_ANCHOR", tmp_path.parent)
     monkeypatch.setattr(REC, "DEST_ROOT", tmp_path)
-    monkeypatch.setattr(REC, "_trusted_owner", lambda uid: True)
+    _attest(monkeypatch, tmp_path.parent.parent)
 
 
 def slot(c: int, p: int, attempt: int = 0) -> datetime.datetime:
@@ -1497,6 +1506,11 @@ def test_preflight_ok_writes_nothing_and_reports(
     parent = os.stat(tmp_path.parent.parent)
     assert f"anchor parent uid {parent.st_uid} " in chain and f"ino {parent.st_ino};" in chain
     assert "uid_map " in chain
+    assert f"attested {REC.ATTESTATION_REQUEST}: anchor parent dev {parent.st_dev} " in chain
+    assert "attested IR-20261229-142345-CE7221" in chain
+    anchor = os.stat(tmp_path.parent)
+    assert f"; anchor uid {anchor.st_uid} " in chain and f"ino {anchor.st_ino};" in chain
+    assert "attested anchor dev 2096 ino 40999 host uid 1000 mode 0750" in chain
 
 
 def test_preflight_leaves_a_previous_refusal_untouched(
@@ -2175,6 +2189,7 @@ def test_destination_outside_the_anchor_is_refused(
 ) -> None:
     out = tmp_path_factory.mktemp("sibling") / "out"
     monkeypatch.setattr(REC, "DEST_ANCHOR", tmp_path)
+    _attest(monkeypatch, tmp_path.parent)
     want = f"destination {out} is not inside the repository root {tmp_path}"
     rc, argv = _pf(base, tmp_path, monkeypatch, out=out)
     assert rc == 2 and capsys.readouterr().out.strip().splitlines()[-1].endswith(want)
@@ -2225,6 +2240,7 @@ def test_destination_outside_the_worktree_is_refused(
     root.mkdir(mode=0o755)
     out.parent.mkdir(mode=0o755)
     monkeypatch.setattr(REC, "DEST_ANCHOR", tmp_path)
+    _attest(monkeypatch, tmp_path.parent)
     monkeypatch.setattr(REC, "DEST_ROOT", root)
     want = f"destination {out} is not inside the repository root {root}"
     rc, argv = _pf(base, tmp_path, monkeypatch, out=out)
@@ -2251,7 +2267,10 @@ def test_anchor_parent_writable_is_refused(
     out = root / "out"
     monkeypatch.setattr(REC, "DEST_ANCHOR", anchor)
     monkeypatch.setattr(REC, "DEST_ROOT", root)
-    want = "anchor parent is writable by group or other (mode 0775)"
+    want = (
+        "anchor parent is writable by group or other (mode 0775, attested "
+        f"{REC.ANCHOR_PARENT_ATTESTED['mode']:04o}, {REC.ATTESTATION_REQUEST})"
+    )
     tmp_path.chmod(0o775)
     try:
         rc, argv = _pf(base, tmp_path, monkeypatch, out=out)
@@ -2336,13 +2355,57 @@ def _refused_by_both(base: World, tmp_path: Path, monkeypatch: Any, capsys: Any,
     assert not (tmp_path / "out").exists()
 
 
-def test_untrusted_anchor_parent_owner_is_refused(
-    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any
+def test_attestation_constants_are_frozen() -> None:
+    assert ORIGINAL_ATTESTED == {
+        "path": "/home", "dev": 2096, "ino": 16386, "uid": 0, "mode": 0o755,
+    }  # fmt: skip
+    assert REC.ANCHOR_HOST_ATTESTED == {
+        "path": "/home/wahln", "dev": 2096, "ino": 40999, "uid": 1000, "mode": 0o750,
+    }  # fmt: skip
+    assert REC.ATTESTATION_REQUEST == "IR-20261229-142345-CE7221"
+
+
+@pytest.mark.parametrize("key", ["dev", "ino"])
+def test_anchor_parent_identity_differing_from_the_attestation_is_refused(
+    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any, key: str
 ) -> None:
-    monkeypatch.setattr(REC, "_trusted_owner", lambda uid: False)
-    uid = os.stat(tmp_path.parent.parent).st_uid
-    want = f"anchor parent is owned by untrusted uid {uid}"
+    attested = dict(REC.ANCHOR_PARENT_ATTESTED)
+    st = os.stat(tmp_path.parent.parent)
+    attested[key] += 1
+    monkeypatch.setattr(REC, "ANCHOR_PARENT_ATTESTED", attested)
+    want = (
+        f"anchor parent identity dev {st.st_dev} ino {st.st_ino} differs from the attested "
+        f"dev {attested['dev']} ino {attested['ino']} ({REC.ATTESTATION_REQUEST})"
+    )
     _refused_by_both(base, tmp_path, monkeypatch, capsys, want)
+
+
+@pytest.mark.parametrize("identity", [True, False])
+def test_anchor_parent_owner_differing_from_the_attestation_is_refused(
+    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any, identity: bool
+) -> None:
+    uid = os.stat(tmp_path.parent.parent).st_uid
+    monkeypatch.setitem(REC.ANCHOR_PARENT_ATTESTED, "uid", uid + 1)
+    monkeypatch.setattr(REC, "_uid_map_is_identity", lambda: identity)
+    monkeypatch.setattr(REC, "_overflow_uid", lambda: uid + 2)
+    expected = (
+        f"not the attested host uid {uid + 1} (identity uid map)"
+        if identity
+        else f"neither the attested host uid {uid + 1} nor the namespace overflow uid"
+    )
+    want = f"anchor parent is owned by uid {uid}, {expected} ({REC.ATTESTATION_REQUEST})"
+    _refused_by_both(base, tmp_path, monkeypatch, capsys, want)
+
+
+@pytest.mark.parametrize(("identity", "accepted"), [(False, True), (True, False)])
+def test_anchor_parent_overflow_uid_needs_a_non_identity_map(
+    tmp_path: Path, monkeypatch: Any, identity: bool, accepted: bool
+) -> None:
+    st = os.stat(tmp_path.parent.parent)
+    monkeypatch.setitem(REC.ANCHOR_PARENT_ATTESTED, "uid", st.st_uid + 1)
+    monkeypatch.setattr(REC, "_uid_map_is_identity", lambda: identity)
+    monkeypatch.setattr(REC, "_overflow_uid", lambda: st.st_uid)
+    assert (REC._anchor_parent_problem(st) is None) is accepted
 
 
 def test_missing_password_entry_is_a_classified_refusal(
@@ -2405,6 +2468,7 @@ def test_open_redirected_to_a_sibling_under_the_anchor_is_refused(
     out.parent.mkdir(mode=0o755)
     out.mkdir(mode=0o755)
     monkeypatch.setattr(REC, "DEST_ANCHOR", tmp_path)
+    _attest(monkeypatch, tmp_path.parent)
     monkeypatch.setattr(REC, "DEST_ROOT", root)
     want = f"destination {out} is not inside the repository root {root}"
     with pytest.raises(OSError, match="is not inside the repository root"):
