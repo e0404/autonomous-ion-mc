@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "git_sha": "dd00c1491b01f0857042d349a687bfdeb1081b5c",
+  "request_id": "IR-20261229-142345-CE7221",
+  "created_at_utc": "2026-12-29T14:23:45.700521+00:00",
+  "task_id": "V3-009",
+  "category": "inaccessible-information",
+  "summary": "V3-009 campaign-3 records build: after eleven signed Codex review rounds on the FX hardening commits (FX4 to FX13, all other findings fixed), the one remaining important finding (REVIEW-a0219c3f33e344fcb80d1690ed178c1f) requires the build to verify or be guaranteed the owner of the home directory's parent (/home). Inside the execution sandbox (user namespace, uid_map \"1000 1000 1\") every unmapped owner is reported as the overflow uid 65534, so /home's owner cannot be attributed from where the build runs. Only the host can establish this fact. The orchestrator asks the operator to choose how the trust boundary is settled; everything else (FX14 for the two remaining code findings) proceeds autonomously meanwhile.",
+  "investigation": {
+    "blocked_claim": "The campaign-3 records build cannot, from inside the execution sandbox, verify that the owner of the home directory's parent (/home) is a trusted account: user_namespaces(7) maps every unmapped owner to the overflow uid 65534, so a root-owned and an ordinary-user-owned /home are indistinguishable there. Codex REVIEW-a0219c3f33e344fcb80d1690ed178c1f requires that verification or a runner-guaranteed anchor, refusing otherwise; the signed-review gate therefore cannot pass on this point without host-side information or an operator decision.",
+    "budget": "No simulation, host-run or REF budget involved. Eleven Codex rounds (~3 min each) and ten fix commits so far; the full suite was started after each fix and stopped when the review required changes (none are gate results). 24 campaign-3 TOPAS runs consumed and preserved; nothing repeated.",
+    "alternatives": [
+      "(a) verify /home's owner from the sandbox: impossible (overflow uid for every unmapped owner; measured uid_map '1000 1000 1')",
+      "(b) leave the sandbox for the build: disabled in this session and contrary to the plan's named-runner requirement",
+      "(c) document the boundary and proceed: done in corrections 13-15; the reviewer rejected it three times as insufficient",
+      "(d) operator attests host-side stat of /home and the build verifies identity (dev, ino): requested as option A",
+      "(e) operator accepts the documented boundary as a recorded decision: requested as option B",
+      "(f) operator-designated alternative: option C"
+    ],
+    "attempts": [
+      {
+        "approach": "corrections 12-15 / FX10-FX13: lexical chain, home anchor from pwd, descriptor-walked chain with overflow-uid rule under non-identity uid_map",
+        "outcome": "each round accepted the previous items; the final round still requires attribution of /home's owner",
+        "artifact": "REVIEW-44b20b5247624b5f9dbe88a5700bfaa5, REVIEW-2781f2c4539d400d9600ce2673f1eebe, REVIEW-3e13c000a6184c2bb09109372fc090c9, REVIEW-a0219c3f33e344fcb80d1690ed178c1f"
+      },
+      {
+        "approach": "real-chain smoke check in the sandbox after the (c) mode corrections",
+        "outcome": "9 directories verified; anchor parent uid 65534 mode 0755 dev 2096 ino 16386; uid_map non-identity",
+        "artifact": "FX13 commit 7eca5857 message"
+      },
+      {
+        "approach": "FX14 for the two remaining code findings (worktree-relative resolution, identity-based cleanup)",
+        "outcome": "in progress under correction 16",
+        "artifact": "plan correction 16"
+      }
+    ],
+    "measured": {
+      "uid_map": "1000 1000 1",
+      "overflowuid": 65534,
+      "home_parent_stat_in_sandbox": {
+        "uid": 65534,
+        "mode": "0755",
+        "dev": 2096,
+        "ino": 16386
+      },
+      "worktree_mode_corrections_utc": "2026-12-29T14:09:21Z",
+      "head_before_fx14": "see plan correction 16 commit"
+    },
+    "commits": {
+      "fx13": "7eca5857713cbaa5cd83163f23950eaf7fd34595",
+      "last_pushed": "44955d76",
+      "run_head": "bde514e5095f66ac31e9eadb9ec6011c0813c563"
+    }
+  },
+  "reason_autonomous_resolution_not_possible": "Since the Codex tool was restored (your CLI update, 2026-12-29 ~08:36Z) the review of the campaign-3 preflight/build code has gone through eleven signed rounds (REVIEW-fd198134, ae7cd101, 67e050c5, f21a0097, 8a8f615d, c80338a0, 68ffdacd, 44b20b52, 2781f2c4, 3e13c000, a0219c3f), each answered by a dated plan correction (6 to 16) and a fix commit (FX4 3f8d787b to FX13 7eca5857) that implemented exactly what the review asked: destination type and permission classification, atomic descriptor-relative publication, umask-safe modes, environment vs final failure classes, descriptor-walked ancestor chain, home anchor from the password database, lazy lookups, identity checks before and after publication. The reviewer accepted each previous item. The last round leaves three findings: two are code (worktree-relative resolution of the destination from a verified root descriptor; cleanup of a created directory by identity) and are being implemented as FX14 under correction 16 now. The third is not resolvable from inside the sandbox: the reviewer requires that the anchor parent (/home) be shown to be controlled by a trusted owner, or that the anchor be bound to a directory the runner guarantees, refusing otherwise. Measured facts: /proc/self/uid_map = \"1000 1000 1\" (non-identity), /proc/sys/kernel/overflowuid = 65534, stat /home inside the sandbox = uid 65534, mode 0755, dev 2096, ino 16386; the descriptor walk from the destination to the home anchor verifies 9 directories (after the (c) environment correction of five worktree directories from mode 775 to 755 at 14:09:21Z, recorded for the Status entry). The sandbox cannot be left by the orchestrator (dangerouslyDisableSandbox is disabled in this session) and the plan requires the build under the named logged runner in this session. No simulation, host-run or REF budget is involved; all 24 campaign-3 TOPAS runs stay consumed and preserved; nothing is repeated. The worktree is clean at the plan commit for correction 16 (FX14 to follow); nothing has been pushed since 44955d76 because the review gate has not passed. Scientific inputs, runs, criteria and verdicts are unchanged throughout.",
+  "requested_input": "Please choose one: (A) Host-side attestation: run on the host (outside the sandbox) `stat -c '%u %g %a %d %i %n' /home /home/wahln` and reply with the output; the orchestrator records it in the plan by a dated correction and FX15 makes the build verify the anchor parent by device and inode against the recorded values (owner attested by you, identity verified by the build), after which the review is re-run. (B) Accept the documented trust boundary as it stands (the home directory's parent is a host-level directory, mode 0755, owned by an account outside the sandbox's namespace; verified not group- or other-writable; the five worktree directories corrected to 755): reply with that decision and the orchestrator records it as an operator decision in the plan; the remaining Codex finding on this single point is then recorded as acknowledged by operator decision rather than fixed, and the FX gate is satisfied by a signed review in which only this item remains. (C) Any other arrangement you prefer (for example running the preflight and the single build yourself on the host under the same logged runner, or relaxing the review gate for this procedural code). No scientific decision is requested; no simulation is repeated under any option.",
+  "decisions_or_tasks_blocked": null,
+  "status": "resolved",
+  "notification": {
+    "status": "sent",
+    "http_status": 200
+  },
+  "resolved_at_utc": "2026-12-29T14:37:13.517854+00:00",
+  "response_file": "response.json"
+}
