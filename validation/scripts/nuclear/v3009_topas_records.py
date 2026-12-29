@@ -31,11 +31,11 @@ import io
 import json
 import os
 import re
+import secrets
 import shlex
 import stat
 import subprocess
 import sys
-import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NamedTuple, TypeVar
@@ -1754,7 +1754,7 @@ def refusal_record_c3(exc: C3Refusal, head: str = "") -> str:
 def write_records(records: dict[str, str], out: Path) -> None:
     for rel, text in records.items():
         p = Path(out) / rel
-        p.parent.mkdir(parents=True, exist_ok=True)
+        p.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
         p.write_text(text)
 
 
@@ -1853,6 +1853,18 @@ def _euid() -> int:
     return os.geteuid()
 
 
+def _replaceable_by_others(path: Path, what: str) -> str | None:
+    """Clarification 14 (b) correction 10: ``path`` is the effective user's, not g/o writable."""
+    st = os.stat(path)
+    if st.st_uid == _euid() and not st.st_mode & 0o022:
+        return None
+    return (
+        f"{what} {path} is replaceable by other users (owner uid {st.st_uid}, mode "
+        f"{stat.S_IMODE(st.st_mode):04o}; it must be owned by the effective user without group or "
+        "other write permission)"
+    )
+
+
 def _destination_state(out: Path) -> tuple[str, str | None]:
     """Clarification 14 (b) corrections 6 (2), 7 (2): ``(state, problem)`` of --out, both commands."""
     try:
@@ -1860,28 +1872,25 @@ def _destination_state(out: Path) -> tuple[str, str | None]:
             os.lstat(out)
         except (FileNotFoundError, NotADirectoryError):
             parent = out.parent
-            if not parent.is_dir() or not os.access(parent, os.W_OK | os.X_OK):
-                why = f"no write permission on the --out parent {parent}"
-                return "absent, parent unwritable", why
+            unwritable = f"no write permission on the --out parent {parent}"
+            if not parent.is_dir():
+                return "absent, parent unwritable", unwritable
+            if problem := _replaceable_by_others(parent, "destination parent"):
+                return "replaceable by others", problem
+            if not os.access(parent, os.W_OK | os.X_OK):
+                return "absent, parent unwritable", unwritable
             return "absent", None
         if not out.is_dir():
             return "not a directory", f"destination {out} is not a directory"
+        if problem := _replaceable_by_others(out, "destination"):
+            return "replaceable by others", problem
         if not os.access(out, os.W_OK | os.X_OK):
             return "unwritable", f"no write permission on the destination {out}"
         names = sorted(p.name for p in out.iterdir())
         if not names:
             return "empty", None
-        if names == ["refusal.json"]:
-            old = os.lstat(out / "refusal.json")
-            if stat.S_ISREG(old.st_mode):
-                # sticky directory: only root or the owner of the directory or file may replace it
-                top = os.stat(out)
-                if top.st_mode & stat.S_ISVTX and _euid() not in (0, top.st_uid, old.st_uid):
-                    return "refusal.json not replaceable", (
-                        f"previous refusal.json in {out} cannot be replaced by the effective user "
-                        "(sticky directory)"
-                    )
-                return "only refusal.json", None
+        if names == ["refusal.json"] and stat.S_ISREG(os.lstat(out / "refusal.json").st_mode):
+            return "only refusal.json", None
         return f"stale {names}", f"stale output directory {out}: not empty and not a previous refusal.json"
     except OSError as exc:
         why = f"destination {out} cannot be inspected: {type(exc).__name__}: {exc}"
@@ -2044,25 +2053,27 @@ def _preflight_c3(a: argparse.Namespace) -> int:
     return 0
 
 
-def _umask() -> int:
-    """The process umask (it can only be read by setting it, so it is restored at once)."""
-    mask = os.umask(0)
-    os.umask(mask)
-    return mask
+def _make_destination(out: Path) -> None:
+    """Create an absent --out with mode 0o755 and re-check it before anything is written."""
+    if not out.exists():
+        os.mkdir(out, 0o755)
+    if (problem := _destination_state(out)[1]) is not None:
+        raise OSError(problem)
 
 
 def _write_refusal(out: Path, c: C3Refusal) -> None:
     """Replace ``out/refusal.json`` atomically; no existing entry of ``out`` is ever opened."""
-    # mkstemp: unpredictable name, O_CREAT | O_EXCL | O_NOFOLLOW, mode 0600
-    fd, tmp = tempfile.mkstemp(dir=out, prefix=".refusal-", suffix=".tmp")
+    # unpredictable name, exclusive creation; the kernel applies the process umask to 0o666
+    name = out / f".refusal-{secrets.token_hex(8)}.tmp"
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
+    fd = os.open(name, flags, 0o666)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(refusal_record_c3(c, _head_or_empty()))
-            os.fchmod(fh.fileno(), 0o666 & ~_umask())  # through the descriptor, not the name
-        os.replace(tmp, out / "refusal.json")
+        os.replace(name, out / "refusal.json")
     except BaseException:
         with contextlib.suppress(OSError):
-            os.unlink(tmp)
+            os.unlink(name)
         raise
 
 
@@ -2095,14 +2106,15 @@ def _main_c3(a: argparse.Namespace) -> int:
             if (problem := _destination_state(a.out)[1]) is not None:  # never beside old evidence
                 print(f"{a.out}: {problem}: refusal.json not written", file=sys.stderr)
             else:
-                a.out.mkdir(parents=True, exist_ok=True)
                 try:
+                    _make_destination(a.out)
                     _write_refusal(a.out, c)
                 except OSError as err:  # the refusal stands; only its record is missing
                     why = f"{type(err).__name__}: {err}"
                     print(f"{a.out}: {why}: refusal.json not written", file=sys.stderr)
         return 2
     if a.cmd == "build":
+        _make_destination(a.out)
         (a.out / "refusal.json").unlink(missing_ok=True)
         write_records(recs, a.out)
         print(f"wrote {len(recs)} records under {a.out}")

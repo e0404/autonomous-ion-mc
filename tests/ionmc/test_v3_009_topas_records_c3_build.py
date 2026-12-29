@@ -772,7 +772,7 @@ def test_f1_completion_line_is_the_last_stdout_line(
     assert "stale output directory" in capsys.readouterr().err
     assert (out / "x.json").read_text() == "{}" and (out / "case-22.json").is_file()
     out2 = tmp_path / "out2"
-    out2.mkdir()
+    out2.mkdir(mode=0o755)
     (out2 / "refusal.json").write_text("old")
     assert run_main([*args, "--log-dir-name", LOG_NAME, "--out", str(out2)]) == 0
     assert not (out2 / "refusal.json").exists() and (out2 / "seal-outcome.json").is_file()
@@ -1103,7 +1103,7 @@ def test_f4_refusal_never_sits_beside_old_evidence(base: World, tmp_path: Path) 
     runs.write_text("\n".join(f"{c} {p} {r[0]}" for c, p, r in base.attempts))
     args = ["build", "--campaign", "3", "--runs", str(runs), "--cache", str(base.cache)]
     out = tmp_path / "out"  # no --log-dir-name: the build refuses
-    out.mkdir()
+    out.mkdir(mode=0o755)
     (out / "case-22.json").write_text("{}")
     assert REC.main([*args, "--out", str(out)]) == 2
     assert [p.name for p in out.iterdir()] == [
@@ -1336,7 +1336,7 @@ def test_logs_root_expands_a_tilde_in_the_event_dir(
     monkeypatch.setenv("IONMC_V3_EVENT_DIR", "~/evt")
     root = tmp_path / "evt" / "test-logs"
     assert REC._test_logs_root(ROOT) == root
-    (tmp_path / "b").mkdir()
+    (tmp_path / "b").mkdir(mode=0o755)
     runner_files(root, base, cmd=std_cmd(tmp_path / "b", base, LOG_NAME))  # the build's own paths
     out = build(base, tmp_path / "b", logs_dir=root, log_root=None)
     assert json.loads(out["seal-outcome.json"])["result"] == "OK"
@@ -1419,7 +1419,8 @@ def test_main_refuses_build_and_preflight_unless_the_worktree_cache(
 
 def _pf(base: World, tmp: Path, monkeypatch: Any, *, spy: Any = None, name: str = LOG_NAME,
         cmd_word: str = "preflight", fg: Any = None,
-        mutate: Any = None, real_logs_root: bool = False) -> tuple[Any, list[str]]:  # fmt: skip
+        mutate: Any = None, real_logs_root: bool = False,
+        out: Path | None = None) -> tuple[Any, list[str]]:  # fmt: skip
     """A preflight in-process, as the runner would log it; returns ``(run, argv)``."""
     wt, logs = wtof(tmp, base), tmp / "logs"
     real = _REAL_BUILD
@@ -1448,7 +1449,7 @@ def _pf(base: World, tmp: Path, monkeypatch: Any, *, spy: Any = None, name: str 
     runs.write_text(runs_text(base))
     monkeypatch.setattr(REC, "ATTEMPTS_SHA256_C3", hashlib.sha256(runs.read_bytes()).hexdigest())
     argv = [cmd_word, "--campaign", "3", "--runs", str(runs), "--cache", str(base.cache),
-            "--out", str(tmp / "out"), "--log-dir-name", name]  # fmt: skip
+            "--out", str(out or tmp / "out"), "--log-dir-name", name]  # fmt: skip
     runner_files(logs, base, name)
     (logs / name / "command.txt").write_text(
         shlex.join([".venv/bin/python", str(SCRIPT), *argv]) + "\n"
@@ -1484,7 +1485,7 @@ def test_preflight_leaves_a_previous_refusal_untouched(
     base: World, tmp_path: Path, monkeypatch: Any
 ) -> None:
     def prior(t: Path) -> None:
-        (t / "out").mkdir()
+        (t / "out").mkdir(mode=0o755)
         (t / "out/refusal.json").write_text("old")
 
     rc, _ = _pf(base, tmp_path, monkeypatch, mutate=prior)
@@ -1505,17 +1506,17 @@ def test_preflight_refuses_like_the_build(
     assert not (tmp_path / "out").exists()
     # a stale destination and an unknown log directory: the build's reasons
     t2 = tmp_path / "t2"
-    t2.mkdir()
+    t2.mkdir(mode=0o755)
     rc, _ = _pf(
         base,
         t2,
         monkeypatch,
-        mutate=lambda t: (t / "out").mkdir() or (t / "out/x.json").write_text("{}"),
+        mutate=lambda t: (t / "out").mkdir(mode=0o755) or (t / "out/x.json").write_text("{}"),
     )
     assert rc == 2 and "stale output directory" in capsys.readouterr().out
     assert [p.name for p in (t2 / "out").iterdir()] == ["x.json"]
     t3 = tmp_path / "t3"
-    t3.mkdir()
+    t3.mkdir(mode=0o755)
     rc, _ = _pf(base, t3, monkeypatch, mutate=lambda t: shutil.rmtree(t / "logs" / LOG_NAME))
     assert rc == 2 and "does not exist under the test-logs root" in capsys.readouterr().out
 
@@ -1535,7 +1536,7 @@ def test_preflight_frozen_constants(
     )
     assert rc == 2 and "the run head is not the frozen" in capsys.readouterr().out
     t2 = tmp_path / "t2"
-    t2.mkdir()
+    t2.mkdir(mode=0o755)
     rc, _ = _pf(
         base,
         t2,
@@ -1544,7 +1545,7 @@ def test_preflight_frozen_constants(
     )
     assert rc == 2 and "attempts file digest" in capsys.readouterr().out
     t3 = tmp_path / "t3"
-    t3.mkdir()
+    t3.mkdir(mode=0o755)
     rc, _ = _pf(
         base,
         t3,
@@ -1593,7 +1594,7 @@ def _bad_destination(tmp: Path, kind: str) -> None:
     if kind == "file":
         out.write_text("evidence")
         return
-    out.mkdir()
+    out.mkdir(mode=0o755)
     if kind == "unwritable":
         out.chmod(0o500)
     elif kind == "unreadable":
@@ -1707,31 +1708,78 @@ def test_preflight_multiline_message_ends_in_one_classified_line(
 
 
 def _sticky_refusal(out: Path) -> None:
-    out.mkdir()
+    out.mkdir(mode=0o755)
     (out / "refusal.json").write_text("old")
     out.chmod(0o1777)
 
 
-def test_sticky_destination_of_another_user_is_not_replaceable(
-    tmp_path: Path, monkeypatch: Any
-) -> None:
-    out = tmp_path / "out"
-    _sticky_refusal(out)
-    assert REC._destination_state(out) == ("only refusal.json", None)
-    other = os.geteuid() + 1
-    monkeypatch.setattr(REC, "_euid", lambda: other)
-    state, problem = REC._destination_state(out)
-    assert state == "refusal.json not replaceable" and "sticky" in problem
-
-
-def test_preflight_refuses_a_non_replaceable_refusal(
+def test_sticky_bit_does_not_excuse_a_writable_destination(
     base: World, tmp_path: Path, monkeypatch: Any, capsys: Any
 ) -> None:
-    other = os.geteuid() + 1
-    monkeypatch.setattr(REC, "_euid", lambda: other)
-    rc, _ = _pf(base, tmp_path, monkeypatch, mutate=lambda t: _sticky_refusal(t / "out"))
-    assert rc == 2 and "cannot be replaced" in capsys.readouterr().out.strip().splitlines()[-1]
+    rc, argv = _pf(base, tmp_path, monkeypatch, mutate=lambda t: _sticky_refusal(t / "out"))
+    last = capsys.readouterr().out.strip().splitlines()[-1]
+    assert rc == 2 and "replaceable by other users" in last and "mode 1777" in last
+    assert REC._destination_state(tmp_path / "out")[0] == "replaceable by others"
+    assert REC.main(["build", *argv[1:]]) == 2
+    err = capsys.readouterr().err
+    assert "mode 1777" in err and "refusal.json not written" in err
     assert (tmp_path / "out" / "refusal.json").read_text() == "old"
+
+
+@pytest.mark.parametrize(
+    "kind",
+    ["group_writable_dir", "world_writable_dir", "group_writable_parent", "foreign_owner"],
+)
+def test_destination_replaceable_by_others_is_refused(
+    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any, kind: str
+) -> None:
+    if kind == "group_writable_parent":
+        watched = tmp_path / "parent"
+        out = watched / "out"
+        watched.mkdir(mode=0o755)
+        watched.chmod(0o775)
+    else:
+        out = watched = tmp_path / "out"
+        out.mkdir(mode=0o755)
+        out.chmod({"group_writable_dir": 0o775, "world_writable_dir": 0o777}.get(kind, 0o755))
+        (out / "refusal.json").write_text("old")
+    if kind == "foreign_owner":
+        other = os.geteuid() + 1
+        monkeypatch.setattr(REC, "_euid", lambda: other)
+    before = sorted(p.name for p in watched.iterdir())
+
+    def untouched() -> None:
+        assert sorted(p.name for p in watched.iterdir()) == before
+        if before:
+            assert (out / "refusal.json").read_text() == "old"
+
+    rc, argv = _pf(base, tmp_path, monkeypatch, out=out)
+    last = capsys.readouterr().out.strip().splitlines()[-1]
+    assert rc == 2 and last.startswith(f"PREFLIGHT REFUSED {REF}: ")
+    assert "replaceable by other users" in last
+    untouched()
+    assert REC.main(["build", *argv[1:]]) == 2
+    err = capsys.readouterr().err
+    assert "replaceable by other users" in err and "refusal.json not written" in err
+    untouched()
+
+
+@pytest.mark.parametrize("mask, expected", [(0o077, 0o600), (0o022, 0o644)])
+def test_build_refusal_mode_follows_the_umask(
+    base: World, tmp_path: Path, mask: int, expected: int
+) -> None:
+    runs = tmp_path / "runs.txt"
+    runs.write_text("not a runs file\n")  # a refusing build
+    out = tmp_path / "out"  # absent: the build creates it
+    args = ["build", "--campaign", "3", "--runs", str(runs), "--cache", str(base.cache),
+            "--out", str(out), "--log-dir-name", LOG_NAME]  # fmt: skip
+    old = os.umask(mask)
+    try:
+        assert REC.main(args) == 2
+    finally:
+        os.umask(old)
+    assert stat.S_IMODE(os.stat(out / "refusal.json").st_mode) == expected
+    assert stat.S_IMODE(os.stat(out).st_mode) == 0o755 & ~mask
 
 
 @pytest.mark.parametrize("kind", ["read_only", "hard_linked"])
@@ -1741,7 +1789,7 @@ def test_build_replaces_a_previous_refusal_without_opening_it(
     runs = tmp_path / "runs.txt"
     runs.write_text("not a runs file\n")  # a refusing build
     out, other = tmp_path / "out", tmp_path / "other.json"
-    out.mkdir()
+    out.mkdir(mode=0o755)
     (out / "refusal.json").write_text("old")
     if kind == "read_only":
         (out / "refusal.json").chmod(0o400)
@@ -1750,15 +1798,17 @@ def test_build_replaces_a_previous_refusal_without_opening_it(
         other_mode = os.stat(other).st_mode
     args = ["build", "--campaign", "3", "--runs", str(runs), "--cache", str(base.cache),
             "--out", str(out), "--log-dir-name", LOG_NAME]  # fmt: skip
-    assert REC.main(args) == 2
+    old = os.umask(0o022)
+    try:
+        assert REC.main(args) == 2
+    finally:
+        os.umask(old)
     assert [p.name for p in out.iterdir()] == ["refusal.json"]
     assert json.loads((out / "refusal.json").read_text())["stop"]
     if kind == "hard_linked":
         assert other.read_text() == "old" and os.stat(other).st_nlink == 1
         assert os.stat(other).st_mode == other_mode
-        mask = os.umask(0)
-        os.umask(mask)
-        assert stat.S_IMODE(os.stat(out / "refusal.json").st_mode) == 0o666 & ~mask
+        assert stat.S_IMODE(os.stat(out / "refusal.json").st_mode) == 0o644
 
 
 def test_preflight_module_load_failure_is_an_unexpected_failure(
@@ -1805,18 +1855,17 @@ def test_preflight_probe_permission_error_is_an_environment_failure(
 def test_preflight_probe_permission_error_injected_is_an_environment_failure(
     base: World, tmp_path: Path, monkeypatch: Any, capsys: Any, probe: str
 ) -> None:
-    present = REC._present
+    real = os.stat
 
-    def denied(path: Path, kind: str) -> bool:
-        if probe == "table":
-            hit = kind == "file" and path.name.startswith("nuclear-ion-")
-        else:
-            hit = kind == "dir" and path.name == "work"
-        if hit:
+    def denied(p: Any, *args: Any, **kw: Any) -> Any:
+        if not isinstance(p, int) and (
+            (probe == "table" and str(p).endswith(".npz"))
+            or (probe == "runs" and str(p).endswith("/work"))
+        ):
             raise PermissionError(13, "Permission denied")
-        return present(path, kind)
+        return real(p, *args, **kw)
 
-    monkeypatch.setattr(REC, "_present", denied)
+    monkeypatch.setattr(os, "stat", denied)
     rc, _ = _pf(base, tmp_path, monkeypatch)
     last = capsys.readouterr().out.strip().splitlines()[-1]
     assert rc == 2 and not (tmp_path / "out").exists()
@@ -1829,7 +1878,7 @@ def test_build_refusal_rename_failure_leaves_no_temporary_entry(
     runs = tmp_path / "runs.txt"
     runs.write_text("not a runs file\n")  # a refusing build
     out = tmp_path / "out"
-    out.mkdir()
+    out.mkdir(mode=0o755)
     (out / "refusal.json").write_text("old")
 
     def rename(*_a: Any) -> None:
@@ -1849,7 +1898,7 @@ def test_preflight_and_build_logs_are_not_interchangeable(
     base: World, tmp_path: Path, monkeypatch: Any, capsys: Any
 ) -> None:
     t2 = tmp_path / "t2"  # a build log offered to the preflight
-    t2.mkdir()
+    t2.mkdir(mode=0o755)
     rc, argv = _pf(base, t2, monkeypatch)
     assert rc == 0
     cmd = shlex.join([".venv/bin/python", str(SCRIPT), *["build", *argv[1:]]]) + "\n"
@@ -1860,7 +1909,7 @@ def test_preflight_and_build_logs_are_not_interchangeable(
     assert "does not name this preflight" in capsys.readouterr().out
     # a preflight log offered as build evidence and to check
     t3 = tmp_path / "t3"
-    t3.mkdir()
+    t3.mkdir(mode=0o755)
     pf_cmd = shlex.join([".venv/bin/python", str(SCRIPT), "preflight", *argv[1:]]).replace(
         str(t2), str(t3)
     )
@@ -1868,7 +1917,7 @@ def test_preflight_and_build_logs_are_not_interchangeable(
     with pytest.raises(REC.C3Refusal, match="does not name this build"):
         build(base, t3)
     t4 = tmp_path / "t4"
-    t4.mkdir()
+    t4.mkdir(mode=0o755)
     a = build(base, t4)
     chk = build(base, t4 / "c", verify_seal=False)
     lr, wt = t4 / "logs", wtof(t4, base)
