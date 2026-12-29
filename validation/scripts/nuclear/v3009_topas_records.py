@@ -54,6 +54,7 @@ if __name__ == "__main__":  # before any ionmc / v3009_* import (those are lazy,
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
+DEST_ANCHOR: Path = ROOT  # correction 12 (2): --out lies inside it; its chain is checked up to it
 RESULTS_REL = "validation/results/nuclear/v3-009"
 OUT_REL = f"{RESULTS_REL}/topas"
 SEAL_MANIFEST_REL = f"{RESULTS_REL}/seal-manifest.json"
@@ -1865,9 +1866,44 @@ def _replaceable_by_others(path: Path, what: str) -> str | None:
     )
 
 
+def _chain_problem(out: Path) -> tuple[int, str | None]:
+    """Clarification 14 (b) correction 12 (2): ``(directories verified, problem)`` of the --out chain.
+
+    Paths are compared without resolving symbolic links. A ``..`` component is refused: the lexical
+    chain would not be the one the kernel walks."""
+    ap = Path(os.path.abspath(out))
+    anchor = Path(os.path.abspath(DEST_ANCHOR))
+    if ap == anchor or not ap.is_relative_to(anchor):
+        return 0, f"destination {out} is not inside the repository root {anchor}"
+    if ".." in out.parts:
+        return 0, f"destination {out} contains a '..' component"
+    with contextlib.suppress(FileNotFoundError, NotADirectoryError):
+        if stat.S_ISLNK(os.lstat(ap).st_mode):
+            return 0, f"destination {out} is a symbolic link"
+    n = 0
+    for d in ap.parents:
+        st = os.lstat(d)
+        if stat.S_ISLNK(st.st_mode):
+            return n, f"chain directory {d} is a symbolic link"
+        if not stat.S_ISDIR(st.st_mode):
+            return n, f"chain entry {d} is not a directory"
+        if st.st_uid != _euid() or st.st_mode & 0o022:
+            return n, (
+                f"chain directory {d} is replaceable by other users (owner uid {st.st_uid}, mode "
+                f"{stat.S_IMODE(st.st_mode):04o}; it must be owned by the effective user without "
+                "group or other write permission)"
+            )
+        n += 1
+        if d == anchor:
+            break
+    return n, None
+
+
 def _destination_state(out: Path) -> tuple[str, str | None]:
     """Clarification 14 (b) corrections 6 (2), 7 (2): ``(state, problem)`` of --out, both commands."""
     try:
+        if problem := _chain_problem(out)[1]:
+            return "chain refused", problem
         try:
             os.lstat(out)
         except (FileNotFoundError, NotADirectoryError):
@@ -1875,8 +1911,6 @@ def _destination_state(out: Path) -> tuple[str, str | None]:
             unwritable = f"no write permission on the --out parent {parent}"
             if not parent.is_dir():
                 return "absent, parent unwritable", unwritable
-            if problem := _replaceable_by_others(parent, "destination parent"):
-                return "replaceable by others", problem
             if not os.access(parent, os.W_OK | os.X_OK):
                 return "absent, parent unwritable", unwritable
             return "absent", None
@@ -1995,6 +2029,11 @@ def _preflight_c3(a: argparse.Namespace) -> int:
             raise _ref(f"incomplete run directories: {incomplete}")
         state, problem = _destination_state(a.out)
         item("destination", f"{a.out} {state}")
+        try:
+            verified, violation = _chain_problem(a.out)
+        except OSError as exc:
+            verified, violation = 0, f"cannot be inspected: {type(exc).__name__}: {exc}"
+        item("destination chain", violation or f"{verified} directories verified from {DEST_ANCHOR}")
         if problem:
             raise _ref(problem)
         head = _external(lambda: default_git().rev_parse("HEAD"))
@@ -2080,6 +2119,19 @@ def _open_destination(out: Path) -> int:
     return dfd
 
 
+def _same_directory(dfd: int, out: Path) -> bool:
+    """Correction 12 (3): the pathname ``out``, not followed, is still the directory of ``dfd``."""
+    try:
+        st_path = os.lstat(out)
+    except OSError:
+        return False
+    st_fd = os.fstat(dfd)
+    return stat.S_ISDIR(st_path.st_mode) and (st_path.st_dev, st_path.st_ino) == (
+        st_fd.st_dev,
+        st_fd.st_ino,
+    )
+
+
 def _create_rel(dfd: int, rel: str, text: str) -> None:
     """Exclusively create ``rel`` below the directory descriptor ``dfd`` (mode 0o644 and umask)."""
     parts = rel.split("/")
@@ -2141,6 +2193,12 @@ def _main_c3(a: argparse.Namespace) -> int:
                     dfd = _open_destination(a.out)
                     try:
                         _write_refusal(dfd, c)
+                        if not _same_directory(dfd, a.out):
+                            print(
+                                f"{a.out}: destination path changed during publication: "
+                                "refusal.json may be outside the reported path",
+                                file=sys.stderr,
+                            )
                     finally:
                         os.close(dfd)
                 except OSError as err:  # the refusal stands; only its record is missing
@@ -2158,6 +2216,10 @@ def _main_c3(a: argparse.Namespace) -> int:
                 os.unlink("refusal.json", dir_fd=dfd)
             for rel, text in recs.items():
                 _create_rel(dfd, rel, text)
+            if not _same_directory(dfd, a.out):  # correction 12 (3): nothing is deleted
+                why = f"destination path changed during publication: {a.out}"
+                print(f"refused: {STOP_REF}: {why}", file=sys.stderr)
+                return 2
         except OSError as exc:  # what was written stays; nothing is deleted
             why = f"record write failed after verification: {exc}"
             print(f"refused: {STOP_REF}: {why}", file=sys.stderr)

@@ -72,6 +72,12 @@ class World:
 T0 = datetime.datetime(2026, 12, 7, 10, 0, 0, tzinfo=datetime.UTC)
 
 
+@pytest.fixture(autouse=True)
+def _destination_anchor(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Correction 12 (2): the destination chain of every test is anchored at its temporary root."""
+    monkeypatch.setattr(REC, "DEST_ANCHOR", tmp_path)
+
+
 def slot(c: int, p: int, attempt: int = 0) -> datetime.datetime:
     """Start of a synthetic attempt: serial, 12 s long, one slot per (case, part, attempt)."""
     return T0 + datetime.timedelta(seconds=10000 * REC.RUN_ORDER_C3.index((c, p)) + 500 * attempt)
@@ -1471,7 +1477,8 @@ def test_preflight_ok_writes_nothing_and_reports(
     keys = [ln.split(":", 1)[0] for ln in lines]
     for want in ("IONMC_CACHE_DIR", "IONMC_REQUIRE_DATA", "test-logs root",
                  "default nuclear-ion table",
-                 "attempts file", "cache root", "destination", "HEAD", "designated run HEAD",
+                 "attempts file", "cache root", "destination", "destination chain", "HEAD",
+                 "designated run HEAD",
                  "seal manifest sha256", "seed ledger sha256", "import v3009_grade",
                  "import v3009_c3",
                  "MemAvailable kB", "peak RSS kB"):  # fmt: skip
@@ -2010,25 +2017,121 @@ def test_build_destination_made_stale_during_assembly_is_a_classified_refusal(
 
 
 def test_build_owner_only_destination_under_a_group_writable_parent(
-    base: World, tmp_path: Path
+    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any
 ) -> None:
-    runs = tmp_path / "runs.txt"
-    runs.write_text("not a runs file\n")  # a refusing build
     parent = tmp_path / "parent"
     out = parent / "out"
     parent.mkdir(mode=0o755)
     out.mkdir(mode=0o755)
-    out.chmod(0o755)
     parent.chmod(0o775)
-    assert REC._destination_state(out) == ("empty", None)
-    inode = os.stat(out).st_ino
+    want = f"chain directory {parent} is replaceable by other users"
+    assert REC._destination_state(out)[1].startswith(want)  # type: ignore[union-attr]
+    rc, argv = _pf(base, tmp_path, monkeypatch, out=out)
+    assert rc == 2 and want in capsys.readouterr().out.strip().splitlines()[-1]
+    assert REC.main(["build", *argv[1:]]) == 2
+    err = capsys.readouterr().err
+    assert want in err and "refusal.json not written" in err
+    assert list(out.iterdir()) == [] and [p.name for p in parent.iterdir()] == ["out"]
+
+
+CHAIN_KINDS = [
+    "symlink_out", "group_writable_chain", "symlink_chain", "foreign_chain", "outside", "dotdot",
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("kind", CHAIN_KINDS)
+def test_destination_chain_violation_is_refused(
+    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any, kind: str
+) -> None:
+    real = tmp_path / "realdir"
+    real.mkdir(mode=0o755)
+    out, watched = tmp_path / "out", real
+    if kind == "symlink_out":
+        out.symlink_to(real)
+        want = f"destination {out} is a symbolic link"
+    elif kind == "group_writable_chain":
+        mid = tmp_path / "mid"
+        out = watched = mid / "out"
+        mid.mkdir(mode=0o755)
+        out.mkdir(mode=0o755)
+        mid.chmod(0o775)
+        want = f"chain directory {mid} is replaceable by other users"
+    elif kind == "symlink_chain":
+        (tmp_path / "link").symlink_to(real)
+        out = tmp_path / "link" / "out"
+        want = f"chain directory {tmp_path / 'link'} is a symbolic link"
+    elif kind == "foreign_chain":
+        out = real / "out"
+        other = os.geteuid() + 1
+        monkeypatch.setattr(REC, "_euid", lambda: other)
+        want = f"chain directory {real} is replaceable by other users"
+    elif kind == "outside":
+        anchor = tmp_path / "anchor"
+        anchor.mkdir(mode=0o755)
+        monkeypatch.setattr(REC, "DEST_ANCHOR", anchor)
+        out = real / "out"
+        want = f"destination {out} is not inside the repository root {anchor}"
+    else:
+        (tmp_path / "link").symlink_to(real)
+        out = tmp_path / "link" / ".." / "out"
+        want = f"destination {out} contains a '..' component"
+    rc, argv = _pf(base, tmp_path, monkeypatch, out=out)
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert rc == 2 and lines[-1].startswith(f"PREFLIGHT REFUSED {REF}: {want}")
+    assert any(ln.startswith(f"destination chain: {want}") for ln in lines)
+    assert list(watched.iterdir()) == []
+    assert REC.main(["build", *argv[1:]]) == 2
+    err = capsys.readouterr().err
+    assert want in err and "refusal.json not written" in err
+    assert list(watched.iterdir()) == [] and not (tmp_path / "out" / "refusal.json").exists()
+
+
+def _move_away(out: Path) -> None:
+    out.rename(out.with_name("out.moved"))
+    out.mkdir(mode=0o755)
+
+
+def test_build_destination_replaced_after_verification_is_a_classified_refusal(
+    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any
+) -> None:
+    real, calls = REC._create_rel, []
+    out, moved = tmp_path / "out", tmp_path / "out.moved"
+
+    def replacing(dfd: int, rel: str, text: str) -> None:
+        if not calls:
+            _move_away(out)
+        real(dfd, rel, text)
+        calls.append(rel)
+
+    monkeypatch.setattr(REC, "_create_rel", replacing)
+    rc, _ = _pf(base, tmp_path, monkeypatch, cmd_word="build")
+    cap = capsys.readouterr()
+    assert rc == 2
+    assert f"refused: {REF}: destination path changed during publication: {out}" in cap.err
+    assert "wrote " not in cap.out and "SEAL-OUTCOME" not in cap.out
+    files = sorted(p.relative_to(moved).as_posix() for p in moved.rglob("*") if p.is_file())
+    assert calls and files == sorted(calls) and list(out.iterdir()) == []
+
+
+def test_refusal_destination_replaced_after_verification_is_reported(
+    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any
+) -> None:
+    runs = tmp_path / "runs.txt"
+    runs.write_text("not a runs file\n")  # a refusing build
+    out = tmp_path / "out"
+    real = REC._write_refusal
+
+    def replacing(dfd: int, c: Any) -> None:
+        _move_away(out)
+        real(dfd, c)
+
+    monkeypatch.setattr(REC, "_write_refusal", replacing)
     args = ["build", "--campaign", "3", "--runs", str(runs), "--cache", str(base.cache),
             "--out", str(out), "--log-dir-name", LOG_NAME]  # fmt: skip
     assert REC.main(args) == 2
-    assert os.stat(out).st_ino == inode
-    assert [p.name for p in out.iterdir()] == ["refusal.json"]
-    assert json.loads((out / "refusal.json").read_text())["stop"]
-    assert [p.name for p in parent.iterdir()] == ["out"]
+    assert "destination path changed during publication" in capsys.readouterr().err
+    assert [p.name for p in (tmp_path / "out.moved").iterdir()] == ["refusal.json"]
+    assert list(out.iterdir()) == []
 
 
 def test_build_record_write_failure_is_a_classified_refusal(
