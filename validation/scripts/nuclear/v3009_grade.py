@@ -677,13 +677,18 @@ def recompute_violations(c: dict[str, Any], what: str) -> list[str]:
 
 def unit_status(s: dict[str, Any], what: str = "unit") -> dict[str, Any]:
     """CONS-5 status of one sealed unit, RECOMPUTED against the frozen thresholds (the stored
-    ``within_bounds`` is reported, not trusted).  Counters may be absent ONLY for the frozen
-    ``NUCLEAR_OFF_UNITS`` (tdfulln-C/O, by unit name, with ``nuclear`` False and control ``none``);
-    any other unit without counters is out."""
+    ``within_bounds`` is reported, not trusted).  Counters may be absent ONLY for a nuclear-off unit
+    in its own campaign's sealed representation: campaign 2 ``NUCLEAR_OFF_UNITS`` with ``nuclear``
+    False and control ``none``; campaign 3 ``C3_NUCLEAR_OFF_UNITS`` with control ``nuclear-off``,
+    effective_control ``none`` and ``nuclear`` False (A-13 clarification 15 (c)).  Any other unit
+    without counters is out."""
     c = (s.get("counters_summary") or {}).get("combined")
     if c is None:
-        if (s.get("unit") in (NUCLEAR_OFF_UNITS | C3_NUCLEAR_OFF_UNITS) and s.get("nuclear") is False
-                and s.get("control") == "none"):  # fmt: skip
+        unit, off = s.get("unit"), s.get("nuclear") is False
+        c2 = unit in NUCLEAR_OFF_UNITS and off and s.get("control") == "none"
+        c3 = (unit in C3_NUCLEAR_OFF_UNITS and off and s.get("control") == "nuclear-off"
+              and s.get("effective_control") == "none")  # fmt: skip
+        if c2 or c3:
             return {"has_counters": False, "within_bounds": None, "violations": [],
                     "nuclear_off": True}  # fmt: skip
         return {"has_counters": False, "within_bounds": False, "violations": ["no_counters"],
@@ -1989,7 +1994,11 @@ def run_c3(results: Path = RESULTS, *, plan: Path | None = None, git: Any = None
            wt_root: Path | None = None) -> dict[str, Any]:  # fmt: skip
     """Grade campaign 3 once and write ``c3/main-c3.json`` (22-24, controls, CONS-5, components)
     and ``c3/thin-c3.json`` (25-27).  Every verdict is final (write-once).  A passing control is
-    recorded as NOT PROVEN for its (row, ion) and sets the section F STOP flag; the exit stays 0."""
+    recorded as NOT PROVEN for its (row, ion) and sets the section F STOP flag; the exit stays 0.
+    If either target already exists, nothing is read and nothing is graded."""
+    done = [p for n in ("main-c3.json", "thin-c3.json") if (p := results / "c3" / n).exists()]
+    if done:
+        raise GradeError(f"c3 grading already recorded (write-once): {', '.join(map(str, done))}")
     rec_mod = _records()
     g = git if git is not None else rec_mod.default_git(ROOT)
     plan_blob = g.blob("HEAD", rec_mod.PLAN_REL)  # every plan-derived text comes from the HEAD blob

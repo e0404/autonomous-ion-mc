@@ -2639,6 +2639,32 @@ def test_preflight_destination_replaced_after_inspection_is_refused(
     assert "PREFLIGHT OK" not in lines
 
 
+def test_preflight_empty_destination_replaced_by_another_empty_directory_is_refused(
+    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any
+) -> None:
+    out, real = tmp_path / "out", REC._inspect_destination
+
+    done: list[bool] = []
+
+    def replacing(*args: Any, **kwargs: Any) -> Any:
+        result = real(*args, **kwargs)
+        if not done:  # only the first inspection is followed by the replacement
+            done.append(True)
+            out.rename(tmp_path / "out.x")
+            out.mkdir(mode=0o755)
+        return result
+
+    def mutate(_: Path) -> None:
+        out.mkdir(mode=0o755)
+        monkeypatch.setattr(REC, "_inspect_destination", replacing)
+
+    rc, _ = _pf(base, tmp_path, monkeypatch, mutate=mutate)
+    lines = capsys.readouterr().out.strip().splitlines()
+    want = "the destination or its parent is no longer the inspected directory"
+    assert rc == 2 and lines[-1] == f"PREFLIGHT REFUSED {REF}: {CHANGED}: {want}"
+    assert f"final re-inspection: {want}" in lines
+
+
 def _during_pipeline(monkeypatch: Any, change: Any) -> None:
     """Perform ``change`` between the first inspection and the verdict."""
     inner = REC.build_records_c3

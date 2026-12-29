@@ -159,7 +159,7 @@ def summary(
                          "r80_mm": 100.0 if good else 110.0, "r20_minus_r80_mm": 4.0,
                          "idd_mev_per_primary_1mm": idd(good), "nuclear": not off}  # fmt: skip
     if off:
-        s["control"] = "none"
+        s["control"], s["effective_control"] = "nuclear-off", "none"  # the sealed representation
         return s
     thin = case >= 25
     n = 20 if thin else 200
@@ -403,12 +403,7 @@ def test_accepted_run_writes_both_records_and_pins_sentences(tmp_path: Path, cap
     assert res["main"]["cons5"]["verdict"] == "PASS" and len(res["main"]["cons5"]["units"]) == 28
     assert len(res["main"]["controls"]) == 15 and len(res["thin"]["controls"]) == 9
     assert fx.res.joinpath("c3/main-c3.json").read_text() == G.dumps(res["main"])
-    fx.run()  # identical content is accepted; the records are not rewritten
-    fx.rewrite("topas-c3/case-22.json", lambda d: d["point"].update(r80_t_mm=50.0))
-    with pytest.raises(G.GradeError):  # a changed verdict never overwrites a record (write-once)
-        fx.rewrite(
-            "topas-c3/summary.json", lambda d: d["cases"]["22"]["point"].update(r80_t_mm=50.0)
-        )
+    with pytest.raises(G.GradeError, match="write-once"):  # a repeated command does not grade
         fx.run()
 
 
@@ -513,7 +508,7 @@ def test_grading_changes_no_pinned_file(tmp_path: Path) -> None:
     fx.run()
     assert all((fx.res / "c3" / p).read_bytes() == b for p, b in pinned.items())
     assert {p.name for p in (fx.res / "c3").iterdir()} - before == {"main-c3.json", "thin-c3.json"}
-    fx.run()  # the manifest-pinned structure still verifies with the new files present
+    # the manifest-pinned structure still verifies with the new files present
     assert G.verify_seal_c3_light(fx.res, plan=fx.plan, git=fx.git())["U"] == HEX["U"]
 
 
@@ -544,6 +539,8 @@ def test_control_pass_gives_not_proven_stop_and_exit_zero(
         lambda results, plan=None, git=None, **kw: orig(results, plan=plan, git=fx.git(), **kw),
     )
     monkeypatch.setattr(REC, "default_git", lambda _root: fx.git())
+    for nm in ("main-c3.json", "thin-c3.json"):  # synthetic records: the CLI grades afresh
+        (fx.res / "c3" / nm).unlink()
     assert G.main(["c3", "--results", str(fx.res), "--plan", str(fx.plan)]) == 0
     assert capsys.readouterr().out.rstrip().splitlines()[-1].startswith("STOP: ")
 
@@ -1088,6 +1085,8 @@ def test_plan_path_must_equal_head_blob_and_sentences_come_from_blob(tmp_path: P
     assert not (fx.res / "c3/main-c3.json").exists()
     res = G.run_c3(fx.res, plan=None, git=fx.git())  # no --plan: the HEAD blob alone
     assert res["main"]["plan_sentences"] == G.c3_plan_sentences(REAL_PLAN)
+    for nm in ("main-c3.json", "thin-c3.json"):  # synthetic records: grade afresh
+        (fx.res / "c3" / nm).unlink()
     G.run_c3(fx.res, plan=fx.plan, git=fx.git())  # an identical file is accepted
 
 
@@ -1198,3 +1197,99 @@ def test_run_head_note_added_by_a_merge_commit_is_refused(tmp_path: Path) -> Non
     fx.blobs[(other, REC.PLAN_REL)] = REAL_PLAN.encode()
     with pytest.raises(G.GradeError, match="sole parent"):
         fx.run()
+
+
+def test_sealed_nuclear_off_units_pass_cons5_and_controls_are_compared(tmp_path: Path) -> None:
+    res = Fx(tmp_path, good=ALL_GOOD).run()["main"]
+    assert res["cons5"]["verdict"] == "PASS"
+    for ion in G.C3_ION_CASES:
+        u = res["cons5"]["units"][f"c3-tdfulln-{ion}"]
+        assert u["has_counters"] is False and u["within_bounds"] is None
+        assert u["nuclear_off"] is True
+        ctl = res["controls"][f"c3-tdfulln-{ion}"]
+        assert ctl["valid"] is True and ctl["failed"] is not None
+
+
+def _off(unit: str, control: str) -> dict[str, Any]:
+    s: dict[str, Any] = {"unit": unit, "control": control, "nuclear": False}
+    if control == "nuclear-off":
+        s["effective_control"] = "none"
+    return s
+
+
+EXEMPT = {"has_counters": False, "within_bounds": None, "violations": [], "nuclear_off": True}
+REFUSED = {"has_counters": False, "within_bounds": False, "violations": ["no_counters"],
+           "nuclear_off": False}  # fmt: skip
+_MISSING = object()
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("control", "none"),
+        ("control", _MISSING),
+        ("effective_control", "nuclear-off"),
+        ("effective_control", _MISSING),
+        ("nuclear", True),
+        ("nuclear", _MISSING),
+        ("unit", "tdfulln-C"),
+        ("unit", _MISSING),
+    ],
+)
+def test_unit_status_single_field_deviation_is_not_exempt(key: str, value: Any) -> None:
+    s = _off("c3-tdfulln-C", "nuclear-off")
+    if value is _MISSING:
+        del s[key]
+    else:
+        s[key] = value
+    assert G.unit_status(s) == REFUSED
+
+
+def test_unit_status_each_campaign_has_its_own_representation() -> None:
+    for u in G.C3_NUCLEAR_OFF_UNITS:
+        assert G.unit_status(_off(u, "nuclear-off")) == EXEMPT
+        assert G.unit_status(_off(u, "none")) == REFUSED
+    for u in G.NUCLEAR_OFF_UNITS:
+        assert G.unit_status(_off(u, "none")) == EXEMPT
+        assert G.unit_status(_off(u, "nuclear-off")) == REFUSED
+
+
+@pytest.mark.parametrize("name", ["main-c3.json", "thin-c3.json"])
+def test_run_c3_refuses_before_reading_when_a_target_exists(
+    tmp_path: Path, monkeypatch: Any, name: str
+) -> None:
+    fx = Fx(tmp_path, good=ALL_GOOD)
+    target = fx.res / "c3" / name
+    target.write_bytes(b"recorded")
+
+    def forbidden(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("must not be called")
+
+    monkeypatch.setattr(G, "load_summaries_c3", forbidden)
+    monkeypatch.setattr(G, "_records", forbidden)
+    with pytest.raises(G.GradeError, match="write-once") as err:
+        G.run_c3(fx.res, plan=fx.plan, git=None)
+    assert str(target) in str(err.value) and target.read_bytes() == b"recorded"
+
+
+@pytest.mark.parametrize("name", ["main-c3.json", "thin-c3.json"])
+def test_write_once_never_replaces_a_c3_record(tmp_path: Path, name: str) -> None:
+    target = tmp_path / name
+    target.write_bytes(b"recorded")
+    with pytest.raises(G.GradeError, match="write-once"):
+        G.write_once(target, "different")
+    assert target.read_bytes() == b"recorded"
+
+
+@pytest.mark.parametrize(
+    "name,digest",
+    [
+        ("main-c3.json", "dd635d36703345d37cd27803e9f3d22edf6cad4a2c1686c4146c3d2a6ca31fc3"),
+        ("thin-c3.json", "8f0329150682665313bd33b6b463f6d67be1f487394b2da8d183352aad03f79e"),
+    ],
+)
+def test_committed_c3_records_are_unchanged(name: str, digest: str) -> None:
+    path = G.ROOT / "validation/results/nuclear/v3-009/c3" / name
+    if not path.is_file():
+        pytest.skip(f"{path} is absent")
+    assert sha(path.read_bytes()) == digest
