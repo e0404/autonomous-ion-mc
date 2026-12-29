@@ -2053,27 +2053,58 @@ def _preflight_c3(a: argparse.Namespace) -> int:
     return 0
 
 
-def _make_destination(out: Path) -> None:
-    """Create an absent --out with mode 0o755 and re-check it before anything is written."""
+def _open_destination(out: Path) -> int:
+    """Clarification 14 (b) correction 11 (2): a verified descriptor of --out (created if absent).
+
+    The build writes only relative to it; no pathname under ``out`` is resolved afterwards."""
     if not out.exists():
         os.mkdir(out, 0o755)
-    if (problem := _destination_state(out)[1]) is not None:
-        raise OSError(problem)
+    dfd = os.open(out, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        st = os.fstat(dfd)
+        if st.st_uid != _euid() or st.st_mode & 0o022:
+            raise OSError(
+                f"destination {out} is replaceable by other users (owner uid {st.st_uid}, mode "
+                f"{stat.S_IMODE(st.st_mode):04o}; it must be owned by the effective user without "
+                "group or other write permission)"
+            )
+        names = sorted(os.listdir(dfd))
+        if names and not (
+            names == ["refusal.json"]
+            and stat.S_ISREG(os.stat("refusal.json", dir_fd=dfd, follow_symlinks=False).st_mode)
+        ):
+            raise OSError(f"stale output directory {out}: not empty and not a previous refusal.json")
+    except BaseException:
+        os.close(dfd)
+        raise
+    return dfd
 
 
-def _write_refusal(out: Path, c: C3Refusal) -> None:
-    """Replace ``out/refusal.json`` atomically; no existing entry of ``out`` is ever opened."""
-    # unpredictable name, exclusive creation; the kernel applies the process umask to 0o666
-    name = out / f".refusal-{secrets.token_hex(8)}.tmp"
+def _create_rel(dfd: int, rel: str, text: str) -> None:
+    """Exclusively create ``rel`` below the directory descriptor ``dfd`` (mode 0o644 and umask)."""
+    parts = rel.split("/")
+    for i in range(1, len(parts)):
+        with contextlib.suppress(FileExistsError):
+            os.mkdir("/".join(parts[:i]), 0o755, dir_fd=dfd)
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
-    fd = os.open(name, flags, 0o666)
+    fd = os.open(rel, flags, 0o644, dir_fd=dfd)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(text)
+
+
+def _write_refusal(dfd: int, c: C3Refusal) -> None:
+    """Replace ``refusal.json`` in ``dfd`` atomically; no existing entry is ever opened."""
+    # unpredictable name, exclusive creation; the kernel applies the process umask to 0o644
+    name = f".refusal-{secrets.token_hex(8)}.tmp"
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
+    fd = os.open(name, flags, 0o644, dir_fd=dfd)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(refusal_record_c3(c, _head_or_empty()))
-        os.replace(name, out / "refusal.json")
+        os.replace(name, "refusal.json", src_dir_fd=dfd, dst_dir_fd=dfd)
     except BaseException:
         with contextlib.suppress(OSError):
-            os.unlink(name)
+            os.unlink(name, dir_fd=dfd)
         raise
 
 
@@ -2107,16 +2138,32 @@ def _main_c3(a: argparse.Namespace) -> int:
                 print(f"{a.out}: {problem}: refusal.json not written", file=sys.stderr)
             else:
                 try:
-                    _make_destination(a.out)
-                    _write_refusal(a.out, c)
+                    dfd = _open_destination(a.out)
+                    try:
+                        _write_refusal(dfd, c)
+                    finally:
+                        os.close(dfd)
                 except OSError as err:  # the refusal stands; only its record is missing
                     why = f"{type(err).__name__}: {err}"
                     print(f"{a.out}: {why}: refusal.json not written", file=sys.stderr)
         return 2
     if a.cmd == "build":
-        _make_destination(a.out)
-        (a.out / "refusal.json").unlink(missing_ok=True)
-        write_records(recs, a.out)
+        try:  # correction 11 (3): the destination may have changed during record assembly
+            dfd = _open_destination(a.out)
+        except OSError as exc:
+            print(f"refused: {STOP_REF}: {exc}: refusal.json not written", file=sys.stderr)
+            return 2
+        try:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink("refusal.json", dir_fd=dfd)
+            for rel, text in recs.items():
+                _create_rel(dfd, rel, text)
+        except OSError as exc:  # what was written stays; nothing is deleted
+            why = f"record write failed after verification: {exc}"
+            print(f"refused: {STOP_REF}: {why}", file=sys.stderr)
+            return 2
+        finally:
+            os.close(dfd)
         print(f"wrote {len(recs)} records under {a.out}")
         print(SEAL_OUTCOME_LINE.format(
             manifest_sha256=json.loads(recs["seal-outcome.json"])["manifest_sha256"], log_dir=a.log_dir_name,

@@ -1764,7 +1764,7 @@ def test_destination_replaceable_by_others_is_refused(
     untouched()
 
 
-@pytest.mark.parametrize("mask, expected", [(0o077, 0o600), (0o022, 0o644)])
+@pytest.mark.parametrize("mask, expected", [(0o002, 0o644), (0o022, 0o644), (0o077, 0o600)])
 def test_build_refusal_mode_follows_the_umask(
     base: World, tmp_path: Path, mask: int, expected: int
 ) -> None:
@@ -1881,7 +1881,7 @@ def test_build_refusal_rename_failure_leaves_no_temporary_entry(
     out.mkdir(mode=0o755)
     (out / "refusal.json").write_text("old")
 
-    def rename(*_a: Any) -> None:
+    def rename(*_a: Any, **_kw: Any) -> None:
         raise OSError("rename")
 
     monkeypatch.setattr(os, "replace", rename)
@@ -1953,3 +1953,101 @@ def test_seal_note_scan_fails_closed(base: World, tmp_path: Path) -> None:
     fg.no_plan.add(W.OLD)
     fg.plan_at[W.R] = b"no seal note here"
     assert REC._seal_note_commit_c3(fg.git(), "HEAD") == W.N
+
+
+@pytest.mark.parametrize("mask, expected", [(0o002, 0o644), (0o022, 0o644), (0o077, 0o600)])
+def test_build_record_modes_follow_the_umask(
+    base: World, tmp_path: Path, monkeypatch: Any, mask: int, expected: int
+) -> None:
+    old = os.umask(0o022)
+    try:
+        rc, _ = _pf(base, tmp_path, monkeypatch, cmd_word="build", mutate=lambda _: os.umask(mask))
+    finally:
+        os.umask(old)
+    assert rc == 0
+    out = tmp_path / "out"
+    entries = list(out.rglob("*"))
+    assert (out / "seal-outcome.json").is_file()
+    for p in entries:
+        mode = stat.S_IMODE(os.lstat(p).st_mode)
+        assert mode == (0o755 & ~mask if p.is_dir() else expected), p
+
+
+@pytest.mark.parametrize("how", ["stale", "replaced"])
+def test_build_destination_made_stale_during_assembly_is_a_classified_refusal(
+    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any, how: str
+) -> None:
+    out = tmp_path / "out"
+
+    def mutate(_: Path) -> None:
+        out.mkdir(mode=0o755)
+        (out / "refusal.json").write_text("old")
+        assemble = REC.build_records_c3
+
+        def alter(*a: Any, **kw: Any) -> Any:
+            recs = assemble(*a, **kw)
+            if how == "stale":
+                (out / "x.json").write_text("stray")
+            else:
+                out.rename(tmp_path / "out.moved")
+                out.mkdir(mode=0o755)
+                out.chmod(0o775)
+            return recs
+
+        monkeypatch.setattr(REC, "build_records_c3", alter)
+
+    rc, _ = _pf(base, tmp_path, monkeypatch, cmd_word="build", mutate=mutate)
+    err = capsys.readouterr().err
+    reason = "stale output directory" if how == "stale" else f"destination {out} is replaceable"
+    assert rc == 2 and f"refused: {REF}: {reason}" in err
+    assert "refusal.json not written" in err
+    old_dir = out if how == "stale" else tmp_path / "out.moved"
+    kept = ["refusal.json", "x.json"] if how == "stale" else ["refusal.json"]
+    assert sorted(p.name for p in old_dir.iterdir()) == kept
+    assert (old_dir / "refusal.json").read_bytes() == b"old"
+    if how == "replaced":
+        assert "replaceable by other users" in err and list(out.iterdir()) == []
+
+
+def test_build_owner_only_destination_under_a_group_writable_parent(
+    base: World, tmp_path: Path
+) -> None:
+    runs = tmp_path / "runs.txt"
+    runs.write_text("not a runs file\n")  # a refusing build
+    parent = tmp_path / "parent"
+    out = parent / "out"
+    parent.mkdir(mode=0o755)
+    out.mkdir(mode=0o755)
+    out.chmod(0o755)
+    parent.chmod(0o775)
+    assert REC._destination_state(out) == ("empty", None)
+    inode = os.stat(out).st_ino
+    args = ["build", "--campaign", "3", "--runs", str(runs), "--cache", str(base.cache),
+            "--out", str(out), "--log-dir-name", LOG_NAME]  # fmt: skip
+    assert REC.main(args) == 2
+    assert os.stat(out).st_ino == inode
+    assert [p.name for p in out.iterdir()] == ["refusal.json"]
+    assert json.loads((out / "refusal.json").read_text())["stop"]
+    assert [p.name for p in parent.iterdir()] == ["out"]
+
+
+def test_build_record_write_failure_is_a_classified_refusal(
+    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any
+) -> None:
+    real, calls = REC._create_rel, []
+
+    def third_fails(dfd: int, rel: str, text: str) -> None:
+        if len(calls) == 2:
+            raise OSError("disk full")
+        real(dfd, rel, text)
+        calls.append(rel)
+
+    monkeypatch.setattr(REC, "_create_rel", third_fails)
+    rc, _ = _pf(base, tmp_path, monkeypatch, cmd_word="build")
+    cap = capsys.readouterr()
+    assert rc == 2
+    assert f"refused: {REF}: record write failed after verification: disk full" in cap.err
+    assert "wrote " not in cap.out and "SEAL-OUTCOME" not in cap.out
+    out = tmp_path / "out"
+    files = sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file())
+    assert len(calls) == 2 and files == sorted(calls)
