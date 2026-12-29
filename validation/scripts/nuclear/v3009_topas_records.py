@@ -35,6 +35,7 @@ import shlex
 import stat
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NamedTuple, TypeVar
@@ -1950,8 +1951,9 @@ def _preflight_c3(a: argparse.Namespace) -> int:
         logs_root = _test_logs_root(ROOT)
         item("test-logs root", logs_root)
         table = cache_dir / "derived" / f"nuclear-ion-{DEFAULT_TABLE_ID}.npz"
-        item("default nuclear-ion table", f"{table} exists={table.is_file()}")
-        if not table.is_file() or not table.with_suffix(".json").is_file():
+        cached = _external(lambda: table.is_file() and table.with_suffix(".json").is_file())
+        item("default nuclear-ion table", f"{table} exists={cached}")
+        if not cached:
             raise _ref(f"nuclear-ion table {DEFAULT_TABLE_ID} is not in {cache_dir}")
         raw_runs = _external(a.runs.read_bytes)
         runs_sha = hashlib.sha256(raw_runs).hexdigest()
@@ -1960,11 +1962,11 @@ def _preflight_c3(a: argparse.Namespace) -> int:
             raise _ref(f"the attempts file digest is not the frozen {ATTEMPTS_SHA256_C3}")
         attempts = parse_runs_c3(raw_runs.decode())
         listed = sorted({r for _c, _p, rs in attempts for r in rs})
-        incomplete = [
+        incomplete = _external(lambda: [
             r for r in listed
             if not all((a.cache / r / f).is_file() for f in ("record.json", "request.json", "stdout.txt", "stderr.txt"))
             or not (a.cache / r / "work").is_dir()
-        ]  # fmt: skip
+        ])  # fmt: skip
         item("cache root", a.cache)
         item(f"run directories ({len(listed)})", ",".join(listed))
         if incomplete:
@@ -2029,6 +2031,21 @@ def _preflight_c3(a: argparse.Namespace) -> int:
     return 0
 
 
+def _write_refusal(out: Path, c: C3Refusal) -> None:
+    """Replace ``out/refusal.json`` atomically; no existing entry of ``out`` is ever opened."""
+    # mkstemp: unpredictable name, O_CREAT | O_EXCL | O_NOFOLLOW, mode 0600
+    fd, tmp = tempfile.mkstemp(dir=out, prefix=".refusal-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(refusal_record_c3(c, _head_or_empty()))
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, out / "refusal.json")
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+
+
 def _main_c3(a: argparse.Namespace) -> int:
     """``build|check|preflight --campaign 3`` (a refusal writes only ``refusal.json`` on build; exit 2)."""
     if a.cmd == "preflight":
@@ -2059,10 +2076,11 @@ def _main_c3(a: argparse.Namespace) -> int:
                 print(f"{a.out}: {problem}: refusal.json not written", file=sys.stderr)
             else:
                 a.out.mkdir(parents=True, exist_ok=True)
-                # never open an existing refusal.json: write beside it, then rename over it
-                tmp = a.out / f".refusal.json.{os.getpid()}.tmp"
-                tmp.write_text(refusal_record_c3(c, _head_or_empty()))
-                os.replace(tmp, a.out / "refusal.json")
+                try:
+                    _write_refusal(a.out, c)
+                except OSError as err:  # the refusal stands; only its record is missing
+                    why = f"{type(err).__name__}: {err}"
+                    print(f"{a.out}: {why}: refusal.json not written", file=sys.stderr)
         return 2
     if a.cmd == "build":
         (a.out / "refusal.json").unlink(missing_ok=True)

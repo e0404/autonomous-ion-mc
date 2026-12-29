@@ -1418,7 +1418,7 @@ def test_main_refuses_build_and_preflight_unless_the_worktree_cache(
 
 def _pf(base: World, tmp: Path, monkeypatch: Any, *, spy: Any = None, name: str = LOG_NAME,
         cmd_word: str = "preflight", fg: Any = None,
-        mutate: Any = None) -> tuple[Any, list[str]]:  # fmt: skip
+        mutate: Any = None, real_logs_root: bool = False) -> tuple[Any, list[str]]:  # fmt: skip
     """A preflight in-process, as the runner would log it; returns ``(run, argv)``."""
     wt, logs = wtof(tmp, base), tmp / "logs"
     real = _REAL_BUILD
@@ -1430,7 +1430,8 @@ def _pf(base: World, tmp: Path, monkeypatch: Any, *, spy: Any = None, name: str 
             live_executable=wt / ".venv/bin/python", **kw,
         ),
     )  # fmt: skip
-    monkeypatch.setattr(REC, "_test_logs_root", lambda root: logs)
+    if not real_logs_root:
+        monkeypatch.setattr(REC, "_test_logs_root", lambda root: logs)
     monkeypatch.setattr(REC, "default_git", lambda root=ROOT: W.FakeGit3().git())
     monkeypatch.setattr(REC, "_worktree_clean", lambda root=ROOT: True)
     table_id = "ab" * 32  # a test table id; no dependence on the real worktree data cache
@@ -1760,12 +1761,60 @@ def test_preflight_module_load_failure_is_an_unexpected_failure(
     def disk(*_a: Any) -> Any:
         raise OSError("disk")
 
-    rc, _ = _pf(
-        base, tmp_path, monkeypatch, mutate=lambda _t: monkeypatch.setattr(REC, "_modules", disk)
-    )
+    monkeypatch.setattr(REC, "_modules", disk)
+    rc, _ = _pf(base, tmp_path, monkeypatch, real_logs_root=True)
     lines = capsys.readouterr().out.strip().splitlines()
     assert rc == 2 and not (tmp_path / "out").exists()
     assert lines[-1] == f"PREFLIGHT REFUSED {REF}: unexpected failure OSError: disk"
+    # classified before record assembly: nothing from the test-logs root onwards was printed
+    for key in ("test-logs root:", "attempts file:", "designated run HEAD:"):
+        assert not any(ln.startswith(key) for ln in lines), key
+
+
+@pytest.mark.parametrize("probe", ["table", "runs"])
+def test_preflight_probe_permission_error_is_an_environment_failure(
+    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any, probe: str
+) -> None:
+    if os.geteuid() == 0:
+        pytest.skip("root ignores directory permissions")
+    locked: list[Path] = []
+
+    def mutate(tmp: Path) -> None:
+        first_run = base.attempts[0][2][0]
+        path = tmp / "cache-data" / "derived" if probe == "table" else base.cache / first_run
+        path.chmod(0o000)
+        locked.append(path)
+
+    try:
+        rc, _ = _pf(base, tmp_path, monkeypatch, mutate=mutate)
+    finally:
+        for path in locked:
+            path.chmod(0o755)
+    last = capsys.readouterr().out.strip().splitlines()[-1]
+    assert rc == 2 and not (tmp_path / "out").exists()
+    assert last.startswith(f"PREFLIGHT REFUSED {REF}: environment failure PermissionError:")
+
+
+def test_build_refusal_rename_failure_leaves_no_temporary_entry(
+    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any
+) -> None:
+    runs = tmp_path / "runs.txt"
+    runs.write_text("not a runs file\n")  # a refusing build
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "refusal.json").write_text("old")
+
+    def rename(*_a: Any) -> None:
+        raise OSError("rename")
+
+    monkeypatch.setattr(os, "replace", rename)
+    args = ["build", "--campaign", "3", "--runs", str(runs), "--cache", str(base.cache),
+            "--out", str(out), "--log-dir-name", LOG_NAME]  # fmt: skip
+    assert REC.main(args) == 2
+    err = capsys.readouterr().err
+    assert "refused: " in err and "OSError: rename: refusal.json not written" in err
+    assert sorted(p.name for p in out.iterdir()) == ["refusal.json"]
+    assert (out / "refusal.json").read_text() == "old"
 
 
 def test_preflight_and_build_logs_are_not_interchangeable(
