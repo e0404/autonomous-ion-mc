@@ -74,8 +74,10 @@ T0 = datetime.datetime(2026, 12, 7, 10, 0, 0, tzinfo=datetime.UTC)
 
 @pytest.fixture(autouse=True)
 def _destination_anchor(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Correction 12 (2): the destination chain of every test is anchored at its temporary root."""
-    monkeypatch.setattr(REC, "DEST_ANCHOR", tmp_path)
+    """Corrections 12 (2), 14: each test's repository root is its temporary directory, strictly
+    inside the anchor (pytest's session directory, whose parent is checked too)."""
+    monkeypatch.setattr(REC, "DEST_ANCHOR", tmp_path.parent)
+    monkeypatch.setattr(REC, "DEST_ROOT", tmp_path)
 
 
 def slot(c: int, p: int, attempt: int = 0) -> datetime.datetime:
@@ -1487,7 +1489,8 @@ def test_preflight_ok_writes_nothing_and_reports(
     assert any("exists=True" in ln for ln in lines if ln.startswith("default nuclear-ion table"))
     assert not any(ln.startswith("SEAL-OUTCOME") for ln in lines)
     chain = next(ln for ln in lines if ln.startswith("destination chain:"))
-    assert f"verified from {tmp_path}" in chain and "trusted boundary" in chain
+    assert f"verified from {tmp_path.parent} and its parent {tmp_path.parent.parent}" in chain
+    assert "trusted boundary" in chain
 
 
 def test_preflight_leaves_a_previous_refusal_untouched(
@@ -2013,9 +2016,11 @@ def test_build_destination_made_stale_during_assembly_is_a_classified_refusal(
         assert "refusal.json not written" in cap.err
         assert sorted(p.name for p in out.iterdir()) == ["refusal.json", "x.json"]
         assert (out / "refusal.json").read_bytes() == b"old"
-    else:  # published into the directory opened before assembly (correction 13 (3))
+    else:  # detected before publication (correction 14 (4)): the prior refusal survives
         assert f"refused: {REF}: destination path changed during publication: {out}" in cap.err
-        assert (tmp_path / "out.moved" / "seal-outcome.json").is_file()
+        moved = tmp_path / "out.moved"
+        assert [p.name for p in moved.iterdir()] == ["refusal.json"]
+        assert (moved / "refusal.json").read_bytes() == b"old"
         assert list(out.iterdir()) == []
 
 
@@ -2073,7 +2078,7 @@ def test_destination_chain_violation_is_refused(
         anchor.mkdir(mode=0o755)
         monkeypatch.setattr(REC, "DEST_ANCHOR", anchor)
         out = real / "out"
-        want = f"destination {out} is not inside the home directory {anchor}"
+        want = f"repository root {tmp_path} is not inside the home directory {anchor}"
     else:
         (tmp_path / "link").symlink_to(real)
         out = tmp_path / "link" / ".." / "out"
@@ -2163,7 +2168,8 @@ def test_destination_outside_the_anchor_is_refused(
     base: World, tmp_path: Path, tmp_path_factory: Any, monkeypatch: Any, capsys: Any
 ) -> None:
     out = tmp_path_factory.mktemp("sibling") / "out"
-    want = f"destination {out} is not inside the home directory {tmp_path}"
+    monkeypatch.setattr(REC, "DEST_ANCHOR", tmp_path)
+    want = f"destination {out} is not inside the repository root {tmp_path}"
     rc, argv = _pf(base, tmp_path, monkeypatch, out=out)
     assert rc == 2 and capsys.readouterr().out.strip().splitlines()[-1].endswith(want)
     assert REC.main(["build", *argv[1:]]) == 2
@@ -2178,6 +2184,7 @@ def test_build_ancestor_replaced_during_assembly(
     out, moved = mid / "out", tmp_path / "mid.moved" / "out"
     mid.mkdir(mode=0o755)
     out.mkdir(mode=0o755)
+    (out / "refusal.json").write_text("old")
 
     def mutate(_: Path) -> None:
         assemble = REC.build_records_c3
@@ -2197,11 +2204,60 @@ def test_build_ancestor_replaced_during_assembly(
     assert rc == 2 and "wrote " not in cap.out and "SEAL-OUTCOME" not in cap.out
     if path == "records":
         assert "destination path changed during publication" in cap.err
-        assert (moved / "seal-outcome.json").is_file() and (moved / "index.json").is_file()
+        assert [p.name for p in moved.iterdir()] == ["refusal.json"]
+        assert (moved / "refusal.json").read_bytes() == b"old"
     else:
         assert "refusal.json may be outside the reported path" in cap.err
         assert [p.name for p in moved.iterdir()] == ["refusal.json"]
     assert list(out.iterdir()) == []
+
+
+def test_destination_outside_the_worktree_is_refused(
+    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any
+) -> None:
+    root, out = tmp_path / "wt", tmp_path / "other" / "out"
+    root.mkdir(mode=0o755)
+    out.parent.mkdir(mode=0o755)
+    monkeypatch.setattr(REC, "DEST_ANCHOR", tmp_path)
+    monkeypatch.setattr(REC, "DEST_ROOT", root)
+    want = f"destination {out} is not inside the repository root {root}"
+    rc, argv = _pf(base, tmp_path, monkeypatch, out=out)
+    assert rc == 2 and capsys.readouterr().out.strip().splitlines()[-1].endswith(want)
+    assert REC.main(["build", *argv[1:]]) == 2
+    assert want in capsys.readouterr().err and not out.exists()
+    # a build refusing for another reason (the cache check) writes no refusal record there either
+    monkeypatch.delenv("IONMC_CACHE_DIR")
+    assert REC.main(["build", *argv[1:]]) == 2
+    err = capsys.readouterr().err
+    assert "IONMC_CACHE_DIR does not resolve" in err and "refusal.json not written" in err
+    assert want in err and not out.exists() and list(out.parent.iterdir()) == []
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root")
+def test_anchor_parent_writable_is_refused(
+    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any
+) -> None:
+    anchor = tmp_path / "home"
+    root = anchor / "wt"
+    root.mkdir(parents=True, mode=0o755)
+    anchor.chmod(0o755)
+    root.chmod(0o755)
+    out = root / "out"
+    monkeypatch.setattr(REC, "DEST_ANCHOR", anchor)
+    monkeypatch.setattr(REC, "DEST_ROOT", root)
+    want = f"anchor parent {tmp_path} is writable by group or other (mode 0775)"
+    tmp_path.chmod(0o775)
+    try:
+        rc, argv = _pf(base, tmp_path, monkeypatch, out=out)
+        lines = capsys.readouterr().out.strip().splitlines()
+        assert rc == 2 and lines[-1] == f"PREFLIGHT REFUSED {REF}: {want}"
+        assert f"destination chain: {want}" in lines
+        assert REC.main(["build", *argv[1:]]) == 2
+        err = capsys.readouterr().err
+        assert want in err and "refusal.json not written" in err
+        assert list(root.iterdir()) == []
+    finally:
+        tmp_path.chmod(0o700)
 
 
 @pytest.mark.parametrize("first_violating_call", [1, 2])

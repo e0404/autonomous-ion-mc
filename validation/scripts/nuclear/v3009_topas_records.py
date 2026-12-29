@@ -30,6 +30,7 @@ import importlib.util
 import io
 import json
 import os
+import pwd
 import re
 import secrets
 import shlex
@@ -54,8 +55,10 @@ if __name__ == "__main__":  # before any ionmc / v3009_* import (those are lazy,
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-# corrections 12 (2), 13 (2): --out lies inside it (the home directory); its chain is checked up to it
-DEST_ANCHOR: Path = Path(os.path.expanduser("~"))
+# corrections 12 (2), 13 (2), 14 (2): the chain is checked up to the effective user's home directory,
+# taken from the password database (not the HOME variable), and its parent
+DEST_ANCHOR: Path = Path(pwd.getpwuid(os.geteuid()).pw_dir)
+DEST_ROOT: Path = ROOT  # correction 14 (3): --out lies inside the repository root
 RESULTS_REL = "validation/results/nuclear/v3-009"
 OUT_REL = f"{RESULTS_REL}/topas"
 SEAL_MANIFEST_REL = f"{RESULTS_REL}/seal-manifest.json"
@@ -1870,12 +1873,18 @@ def _replaceable_by_others(path: Path, what: str) -> str | None:
 def _chain_problem(out: Path) -> tuple[int, str | None]:
     """Clarification 14 (b) correction 12 (2): ``(directories verified, problem)`` of the --out chain.
 
+    Correction 14: --out lies inside ``DEST_ROOT``, which lies inside ``DEST_ANCHOR``; the count
+    includes the anchor's parent.
+
     Paths are compared without resolving symbolic links. A ``..`` component is refused: the lexical
     chain would not be the one the kernel walks."""
     ap = Path(os.path.abspath(out))
     anchor = Path(os.path.abspath(DEST_ANCHOR))
-    if ap == anchor or not ap.is_relative_to(anchor):
-        return 0, f"destination {out} is not inside the home directory {anchor}"
+    root = Path(os.path.abspath(DEST_ROOT))
+    if ap == root or not ap.is_relative_to(root):
+        return 0, f"destination {out} is not inside the repository root {root}"
+    if not root.is_relative_to(anchor):
+        return 0, f"repository root {root} is not inside the home directory {anchor}"
     if ".." in out.parts:
         return 0, f"destination {out} contains a '..' component"
     with contextlib.suppress(FileNotFoundError, NotADirectoryError):
@@ -1897,7 +1906,16 @@ def _chain_problem(out: Path) -> tuple[int, str | None]:
         n += 1
         if d == anchor:
             break
-    return n, None
+    # correction 14 (2): the stable parent of the anchor's entry (its owner is not attributed)
+    pst = os.lstat(anchor.parent)
+    if not stat.S_ISDIR(pst.st_mode):
+        return n, f"anchor parent {anchor.parent} is not a real directory"
+    if pst.st_mode & 0o022:
+        return n, (
+            f"anchor parent {anchor.parent} is writable by group or other (mode "
+            f"{stat.S_IMODE(pst.st_mode):04o})"
+        )
+    return n + 1, None
 
 
 def _destination_state(out: Path) -> tuple[str, str | None]:
@@ -2047,8 +2065,8 @@ def _preflight_c3(a: argparse.Namespace) -> int:
         state, problem, (verified, violation) = _inspect_destination(a.out)
         item("destination", f"{a.out} {state}")
         item("destination chain", violation or (
-            f"{verified} directories verified from {DEST_ANCHOR} "
-            "(directories above it are the host's trusted boundary)"
+            f"{verified} directories verified from {DEST_ANCHOR} and its parent "
+            f"{DEST_ANCHOR.parent} (directories above are the host's trusted boundary)"
         ))  # fmt: skip
         if problem or violation:
             raise _ref(str(problem or violation))
@@ -2241,14 +2259,18 @@ def _main_c3(a: argparse.Namespace) -> int:
             except OSError as exc:
                 print(f"refused: {STOP_REF}: {exc}: refusal.json not written", file=sys.stderr)
                 return 2
+            changed = f"refused: {STOP_REF}: destination path changed during publication: {a.out}"
             try:
+                # correction 14 (4): identity before anything is removed or written, and after
+                if not _same_directory(dfd, a.out):
+                    print(changed, file=sys.stderr)
+                    return 2
                 with contextlib.suppress(FileNotFoundError):
                     os.unlink("refusal.json", dir_fd=dfd)
                 for rel, text in recs.items():
                     _create_rel(dfd, rel, text)
                 if not _same_directory(dfd, a.out):  # correction 12 (3): nothing is deleted
-                    why = f"destination path changed during publication: {a.out}"
-                    print(f"refused: {STOP_REF}: {why}", file=sys.stderr)
+                    print(changed, file=sys.stderr)
                     return 2
             except OSError as exc:  # what was written stays; nothing is deleted
                 why = f"record write failed after verification: {exc}"
