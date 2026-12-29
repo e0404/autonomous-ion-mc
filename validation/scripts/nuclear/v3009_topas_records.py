@@ -2140,14 +2140,17 @@ class _Held:
     writable: bool
     absent: bool
 
-    def still_corresponds(self, out: Path) -> bool:
-        """The inspected directory, or the parent with the still-absent entry, is at ``out``."""
+    def same_identity(self, other: _Held) -> bool:
+        """Correction 21 (2): both hold the same destination (dev, ino), or the same parent with
+        the entry absent."""
+        if self.absent != other.absent:
+            return False
         try:
-            if self.absent:
-                return _still_absent(out) and _same_directory(self.parent, out.parent)
-            return _same_directory(self.dfd, out)
+            mine = os.fstat(self.parent if self.absent else self.dfd)
+            theirs = os.fstat(other.parent if other.absent else other.dfd)
         except OSError:
             return False
+        return (mine.st_dev, mine.st_ino) == (theirs.st_dev, theirs.st_ino)
 
     def close(self) -> None:
         fds = {self.dfd, self.parent, self.own_root} - {-1}
@@ -2432,8 +2435,20 @@ def _preflight_c3(a: argparse.Namespace) -> int:
             sys.path.remove(str(HERE))
         item("MemAvailable kB", _mem_available_kb())
         item("peak RSS kB", resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
-        if not held.still_corresponds(a.out):
-            raise _ref("destination path no longer corresponds to the inspected directory")
+        # correction 21 (2): the complete inspection again, on the same pinned root
+        _state, problem2, (violation2, _), held2 = _inspect_destination(a.out, rfd, keep=True)
+        try:
+            reason = problem2 or violation2
+            if reason is None and held2 is not None and not held.same_identity(held2):
+                reason = "the destination or its parent is no longer the inspected directory"
+            if reason is None and held2 is None:
+                reason = "re-inspection returned no descriptor"
+            item("final re-inspection", "unchanged" if reason is None else reason)
+            if reason is not None:
+                raise _ref(f"destination changed during preflight: {reason}")
+        finally:
+            if held2 is not None:
+                held2.close()
         print("PREFLIGHT OK")  # the last statement: the descriptors close after the verdict
         return 0
     except ValueError as exc:

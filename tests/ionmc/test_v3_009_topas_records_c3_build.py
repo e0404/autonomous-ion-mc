@@ -35,6 +35,7 @@ _REAL_BUILD = REC.build_records_c3  # tests that patch REC.build_records_c3 stil
 LABEL = "TOPAS bundle or run before the seal"
 REF = "REF infrastructure failure"
 LOG_NAME = "20261225T010000Z-c3-records"
+CHANGED = "destination changed during preflight"
 ALL = [(c, p) for c in REC.C3_CASES for p in REC.C3_PARTS]
 
 
@@ -1499,6 +1500,7 @@ def test_preflight_ok_writes_nothing_and_reports(
         assert want in keys, want
     assert f"destination: {tmp_path / 'out'} absent" in lines
     assert f"write permission --out parent: {tmp_path} True (held descriptor)" in lines
+    assert "final re-inspection: unchanged" in lines
     assert any(k.startswith("run directories (24)") for k in keys)
     assert any("exists=True" in ln for ln in lines if ln.startswith("default nuclear-ion table"))
     assert not any(ln.startswith("SEAL-OUTCOME") for ln in lines)
@@ -1536,6 +1538,7 @@ def test_preflight_reports_an_empty_destination(
     lines = capsys.readouterr().out.strip().splitlines()
     assert rc == 0 and f"destination: {tmp_path / 'out'} empty" in lines
     assert f"write permission --out: {tmp_path / 'out'} True (held descriptor)" in lines
+    assert "final re-inspection: unchanged" in lines
 
 
 def test_preflight_refuses_like_the_build(
@@ -2315,13 +2318,13 @@ def test_preflight_chain_violation_item_and_footer_agree(
     monkeypatch.setattr(REC, "_chain_problem", chain)
     rc, _ = _pf(base, tmp_path, monkeypatch)
     lines = capsys.readouterr().out.strip().splitlines()
-    assert len(calls) == 1  # one inspection drives both the item and the decision
+    # one inspection drives the item and the decision; a second one precedes OK (correction 21)
+    assert len(calls) == first_violating_call
     shown = f"destination chain: {violation}" in lines
     assert shown == (first_violating_call == 1)
-    if shown:
-        assert rc == 2 and lines[-1] == f"PREFLIGHT REFUSED {REF}: {violation}"
-    else:
-        assert rc == 0 and lines[-1] == "PREFLIGHT OK"
+    want = violation if shown else f"{CHANGED}: {violation}"
+    assert rc == 2 and lines[-1] == f"PREFLIGHT REFUSED {REF}: {want}"
+    assert (f"final re-inspection: {violation}" in lines) == (not shown)
 
 
 def test_walk_chain_follows_the_real_parents(tmp_path: Path) -> None:
@@ -2611,8 +2614,13 @@ def test_preflight_destination_replaced_after_inspection_is_refused(
 ) -> None:
     out, real = tmp_path / "out", REC._inspect_destination
 
+    done: list[bool] = []
+
     def replacing(*args: Any, **kwargs: Any) -> Any:
         result = real(*args, **kwargs)
+        if done:  # only the first inspection is followed by the replacement
+            return result
+        done.append(True)
         if present:
             out.rename(tmp_path / "out.x")
         out.mkdir(mode=0o755)
@@ -2627,8 +2635,66 @@ def test_preflight_destination_replaced_after_inspection_is_refused(
 
     rc, _ = _pf(base, tmp_path, monkeypatch, mutate=mutate)
     lines = capsys.readouterr().out.strip().splitlines()
-    want = "destination path no longer corresponds to the inspected directory"
-    assert rc == 2 and lines[-1] == f"PREFLIGHT REFUSED {REF}: {want}"
+    assert rc == 2 and lines[-1].startswith(f"PREFLIGHT REFUSED {REF}: {CHANGED}: ")
+    assert "PREFLIGHT OK" not in lines
+
+
+def _during_pipeline(monkeypatch: Any, change: Any) -> None:
+    """Perform ``change`` between the first inspection and the verdict."""
+    inner = REC.build_records_c3
+
+    def wrapped(*args: Any, **kwargs: Any) -> Any:
+        change()
+        return inner(*args, **kwargs)
+
+    monkeypatch.setattr(REC, "build_records_c3", wrapped)
+
+
+def test_preflight_ancestor_replaced_by_a_symlink_is_refused(
+    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any
+) -> None:
+    mid = tmp_path / "mid"
+    out = mid / "out"
+    mid.mkdir(mode=0o755)
+    out.mkdir(mode=0o755)
+    ino = out.stat().st_ino
+
+    def change() -> None:
+        mid.rename(tmp_path / "mid.real")
+        os.symlink(tmp_path / "mid.real", mid)
+
+    rc, _ = _pf(base, tmp_path, monkeypatch, out=out,
+                mutate=lambda _: _during_pipeline(monkeypatch, change))  # fmt: skip
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert os.stat(out).st_ino == ino  # the destination inode is unchanged
+    assert rc == 2 and lines[-1].startswith(f"PREFLIGHT REFUSED {REF}: {CHANGED}: ")
+    assert "PREFLIGHT OK" not in lines
+    final = next(ln for ln in lines if ln.startswith("final re-inspection: "))
+    assert "symbolic link" in final or "component" in final
+
+
+@pytest.mark.parametrize("how", ["group_writable", "stale_file", "created"])
+def test_preflight_in_place_change_during_the_pipeline_is_refused(
+    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any, how: str
+) -> None:
+    out = tmp_path / "out"
+
+    def change() -> None:
+        if how == "group_writable":
+            out.chmod(0o775)
+            return
+        if how == "created":
+            out.mkdir(mode=0o755)
+        (out / "stale.txt").write_text("stale")
+
+    def mutate(_: Path) -> None:
+        if how != "created":
+            out.mkdir(mode=0o755)
+        _during_pipeline(monkeypatch, change)
+
+    rc, _ = _pf(base, tmp_path, monkeypatch, mutate=mutate)
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert rc == 2 and lines[-1].startswith(f"PREFLIGHT REFUSED {REF}: {CHANGED}: ")
     assert "PREFLIGHT OK" not in lines
 
 
@@ -2642,7 +2708,10 @@ def test_kept_inspection_owns_its_descriptors(tmp_path: Path, present: bool) -> 
         before = sorted(os.listdir("/proc/self/fd"))
         held = REC._inspect_destination(out, rfd, keep=True)[3]
         assert held is not None and held.absent is not present and held.writable
-        assert held.still_corresponds(out)
+        again = REC._inspect_destination(out, rfd, keep=True)[3]
+        assert again is not None and held.same_identity(again)
+        again.close()
+        assert not held.same_identity(again)  # closed descriptors are not an identity
         held.close()
         held.close()  # idempotent
         os.fstat(rfd)  # the caller's root stays open
