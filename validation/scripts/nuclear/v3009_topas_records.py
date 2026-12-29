@@ -32,6 +32,7 @@ import json
 import os
 import re
 import shlex
+import stat
 import subprocess
 import sys
 from collections.abc import Callable
@@ -1847,6 +1848,36 @@ def _cache_env_problem(root: Path = ROOT) -> str | None:
     return None
 
 
+def _destination_state(out: Path) -> tuple[str, str | None]:
+    """Clarification 14 (b) correction 6 (2): ``(state, problem)`` of --out, for preflight and build."""
+    try:
+        os.lstat(out)
+    except (FileNotFoundError, NotADirectoryError):
+        parent = out.parent
+        if not parent.is_dir() or not os.access(parent, os.W_OK | os.X_OK):
+            return "absent, parent unwritable", f"no write permission on the --out parent {parent}"
+        return "absent", None
+    if not out.is_dir():
+        return "not a directory", f"destination {out} is not a directory"
+    if not os.access(out, os.W_OK | os.X_OK):
+        return "unwritable", f"no write permission on the destination {out}"
+    names = sorted(p.name for p in out.iterdir())
+    if not names:
+        return "empty", None
+    if names == ["refusal.json"] and stat.S_ISREG(os.lstat(out / "refusal.json").st_mode):
+        return "only refusal.json", None
+    return f"stale {names}", f"stale output directory {out}: not empty and not a previous refusal.json"
+
+
+def _preflight_footer(stop: str, message: str, prefix: str = "") -> None:
+    """The classified line is always the last physical line; a multi-line message is printed before it."""
+    lines = message.splitlines()
+    if len(lines) > 1:
+        for line in lines:
+            print(f"diagnostic: {line}")
+    print(f"PREFLIGHT REFUSED {stop}: {prefix}{' | '.join(lines)}", flush=True)
+
+
 def _mem_available_kb() -> int | None:
     try:
         for ln in Path("/proc/meminfo").read_text().splitlines():
@@ -1871,54 +1902,60 @@ def _preflight_c3(a: argparse.Namespace) -> int:
         print(f"{key}: {value}", flush=True)
 
     try:
-        if (why := _cache_env_problem()) is not None:
-            raise _ref(why)
-        cache_dir = Path(os.environ["IONMC_CACHE_DIR"])
-        item("IONMC_CACHE_DIR", os.environ["IONMC_CACHE_DIR"])
-        item("IONMC_REQUIRE_DATA", os.environ.get("IONMC_REQUIRE_DATA"))
-        if os.environ.get("IONMC_REQUIRE_DATA") != "1":
-            raise _ref("IONMC_REQUIRE_DATA is not 1")
-        if not a.runs:
-            raise _ref("preflight needs --runs FILE")
-        if not a.log_dir_name:
-            raise _ref("preflight --campaign 3 needs --log-dir-name <UTC>-<label> (the logged run)")
-        logs_root = _test_logs_root(ROOT)
-        item("test-logs root", logs_root)
-        table = cache_dir / "derived" / f"nuclear-ion-{DEFAULT_TABLE_ID}.npz"
-        item("default nuclear-ion table", f"{table} exists={table.is_file()}")
-        if not table.is_file() or not table.with_suffix(".json").is_file():
-            raise _ref(f"nuclear-ion table {DEFAULT_TABLE_ID} is not in {cache_dir}")
-        raw_runs = a.runs.read_bytes()
-        runs_sha = hashlib.sha256(raw_runs).hexdigest()
-        item("attempts file", f"{a.runs} sha256={runs_sha}")
-        if runs_sha != ATTEMPTS_SHA256_C3:
-            raise _ref(f"the attempts file digest is not the frozen {ATTEMPTS_SHA256_C3}")
-        attempts = parse_runs_c3(raw_runs.decode())
-        listed = sorted({r for _c, _p, rs in attempts for r in rs})
-        incomplete = [
-            r for r in listed
-            if not all((a.cache / r / f).is_file() for f in ("record.json", "request.json", "stdout.txt", "stderr.txt"))
-            or not (a.cache / r / "work").is_dir()
-        ]  # fmt: skip
-        item("cache root", a.cache)
-        item(f"run directories ({len(listed)})", ",".join(listed))
-        if incomplete:
-            raise _ref(f"incomplete run directories: {incomplete}")
-        left = sorted(p.name for p in a.out.iterdir()) if a.out.is_dir() else None
-        state = "absent" if left is None else "empty" if not left else "only refusal.json" if left == ["refusal.json"] else f"stale {left}"
-        item("destination", f"{a.out} {state}")
-        if state.startswith("stale"):
-            raise _ref(f"stale output directory {a.out}: not empty and not a previous refusal.json")
-        head = default_git().rev_parse("HEAD")
-        clean = _worktree_clean()
-        item("HEAD", f"{head} clean={clean}")
-        if not re.fullmatch(r"[0-9a-f]{40}", head) or not clean:
-            raise _ref("HEAD is not a clean 40-hex commit")
-        for label, path in (("--out parent", a.out.parent), ("log root", logs_root)):
-            ok = os.access(path, os.W_OK)
-            item(f"write permission {label}", f"{path} {ok}")
-            if not ok:
-                raise _ref(f"no write permission on the {label} {path}")
+        try:  # prerequisite phase: an OSError here is an environment failure
+            if (why := _cache_env_problem()) is not None:
+                raise _ref(why)
+            cache_dir = Path(os.environ["IONMC_CACHE_DIR"])
+            item("IONMC_CACHE_DIR", os.environ["IONMC_CACHE_DIR"])
+            item("IONMC_REQUIRE_DATA", os.environ.get("IONMC_REQUIRE_DATA"))
+            if os.environ.get("IONMC_REQUIRE_DATA") != "1":
+                raise _ref("IONMC_REQUIRE_DATA is not 1")
+            if not a.runs:
+                raise _ref("preflight needs --runs FILE")
+            if not a.log_dir_name:
+                raise _ref("preflight --campaign 3 needs --log-dir-name <UTC>-<label> (the logged run)")
+            logs_root = _test_logs_root(ROOT)
+            item("test-logs root", logs_root)
+            table = cache_dir / "derived" / f"nuclear-ion-{DEFAULT_TABLE_ID}.npz"
+            item("default nuclear-ion table", f"{table} exists={table.is_file()}")
+            if not table.is_file() or not table.with_suffix(".json").is_file():
+                raise _ref(f"nuclear-ion table {DEFAULT_TABLE_ID} is not in {cache_dir}")
+            raw_runs = a.runs.read_bytes()
+            runs_sha = hashlib.sha256(raw_runs).hexdigest()
+            item("attempts file", f"{a.runs} sha256={runs_sha}")
+            if runs_sha != ATTEMPTS_SHA256_C3:
+                raise _ref(f"the attempts file digest is not the frozen {ATTEMPTS_SHA256_C3}")
+            attempts = parse_runs_c3(raw_runs.decode())
+            listed = sorted({r for _c, _p, rs in attempts for r in rs})
+            incomplete = [
+                r for r in listed
+                if not all((a.cache / r / f).is_file() for f in ("record.json", "request.json", "stdout.txt", "stderr.txt"))
+                or not (a.cache / r / "work").is_dir()
+            ]  # fmt: skip
+            item("cache root", a.cache)
+            item(f"run directories ({len(listed)})", ",".join(listed))
+            if incomplete:
+                raise _ref(f"incomplete run directories: {incomplete}")
+            state, problem = _destination_state(a.out)
+            item("destination", f"{a.out} {state}")
+            if problem:
+                raise _ref(problem)
+            head = default_git().rev_parse("HEAD")
+            clean = _worktree_clean()
+            item("HEAD", f"{head} clean={clean}")
+            if not re.fullmatch(r"[0-9a-f]{40}", head) or not clean:
+                raise _ref("HEAD is not a clean 40-hex commit")
+            out_item = ("--out", a.out) if a.out.exists() else ("--out parent", a.out.parent)
+            for label, path in (out_item, ("log root", logs_root)):
+                mode = os.W_OK | os.X_OK if label.startswith("--out") else os.W_OK
+                ok = os.access(path, mode)
+                item(f"write permission {label}", f"{path} {ok}")
+                if not ok:
+                    raise _ref(f"no write permission on the {label} {path}")
+        except OSError as exc:
+            _preflight_footer(STOP_REF, str(exc), f"environment failure {type(exc).__name__}: ")
+            return 2
+        # pipeline phase: every escaping exception, OSError included, is an unexpected failure
         recs = build_records_c3(
             attempts, a.cache, log_dir_name=a.log_dir_name, verify_seal=True, command="preflight",
             runs_path=a.runs, out_path=a.out, runs_sha256=runs_sha,
@@ -1949,11 +1986,10 @@ def _preflight_c3(a: argparse.Namespace) -> int:
         else:
             stop = STOP_C3 if STOP_C3 in str(exc) else STOP_REF
             reason = str(exc).split(f"{stop}: ", 1)[-1]
-        print(f"PREFLIGHT REFUSED {stop}: {reason}")
+        _preflight_footer(stop, reason)
         return 2
     except Exception as exc:  # noqa: BLE001 - the final boundary: every failure ends in a classified line
-        kind = "environment" if isinstance(exc, OSError) else "unexpected"
-        print(f"PREFLIGHT REFUSED {STOP_REF}: {kind} failure {type(exc).__name__}: {exc}")
+        _preflight_footer(STOP_REF, str(exc), f"unexpected failure {type(exc).__name__}: ")
         return 2
     print("PREFLIGHT OK")
     return 0
@@ -1971,9 +2007,8 @@ def _main_c3(a: argparse.Namespace) -> int:
         if a.cmd == "build" and not a.log_dir_name:
             raise _ref("build --campaign 3 needs --log-dir-name <UTC>-<label> (the logged seal run)")
         if a.cmd == "build":  # F2: a clean destination (missing, empty or a previous refusal only)
-            left = sorted(p.name for p in a.out.iterdir()) if a.out.is_dir() else []
-            if left not in ([], ["refusal.json"]):
-                raise _ref(f"stale output directory {a.out}: not empty and not a previous refusal.json")
+            if (problem := _destination_state(a.out)[1]) is not None:
+                raise _ref(problem)
         raw_runs = a.runs.read_bytes()
         attempts = parse_runs_c3(raw_runs.decode())
         recs = build_records_c3(
@@ -1986,9 +2021,8 @@ def _main_c3(a: argparse.Namespace) -> int:
         )
         print(f"refused: {c}", file=sys.stderr)
         if a.cmd == "build":
-            left = sorted(p.name for p in a.out.iterdir()) if a.out.is_dir() else []
-            if left not in ([], ["refusal.json"]):  # never leave old evidence beside refusal.json
-                print(f"{a.out} is not empty (and not a previous refusal): refusal.json not written", file=sys.stderr)
+            if (problem := _destination_state(a.out)[1]) is not None:  # never beside old evidence
+                print(f"{a.out}: {problem}: refusal.json not written", file=sys.stderr)
             else:
                 a.out.mkdir(parents=True, exist_ok=True)
                 (a.out / "refusal.json").write_text(refusal_record_c3(c, _head_or_empty()))

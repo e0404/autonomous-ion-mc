@@ -1576,6 +1576,128 @@ def test_preflight_unexpected_exception_ends_in_a_classified_line(
     assert lines[-1] == f"PREFLIGHT REFUSED {REF}: unexpected failure RuntimeError: boom"
 
 
+BAD_DESTINATIONS = ["file", "unwritable", "refusal_dir", "refusal_link"]
+DEST_REASON = {
+    "file": "is not a directory",
+    "unwritable": "no write permission on the destination",
+    "refusal_dir": "stale output directory",
+    "refusal_link": "stale output directory",
+}
+
+
+def _bad_destination(tmp: Path, kind: str) -> None:
+    out = tmp / "out"
+    if kind == "file":
+        out.write_text("evidence")
+        return
+    out.mkdir()
+    if kind == "unwritable":
+        out.chmod(0o500)
+    elif kind == "refusal_dir":
+        (out / "refusal.json").mkdir()
+    else:
+        (tmp / "target.json").write_text("evidence")
+        (out / "refusal.json").symlink_to(tmp / "target.json")
+
+
+def _assert_destination_untouched(tmp: Path, kind: str) -> None:
+    out = tmp / "out"
+    if kind == "file":
+        assert out.read_text() == "evidence"
+        return
+    assert [p.name for p in out.iterdir()] == ([] if kind == "unwritable" else ["refusal.json"])
+    if kind == "refusal_dir":
+        assert (out / "refusal.json").is_dir() and not list((out / "refusal.json").iterdir())
+    elif kind == "refusal_link":
+        assert (out / "refusal.json").is_symlink()
+        assert (tmp / "target.json").read_text() == "evidence"
+
+
+def _skip_if_root(kind: str) -> None:
+    if kind == "unwritable" and os.geteuid() == 0:
+        pytest.skip("root ignores directory permissions")
+
+
+@pytest.mark.parametrize("kind", BAD_DESTINATIONS)
+def test_preflight_refuses_a_bad_destination(
+    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any, kind: str
+) -> None:
+    _skip_if_root(kind)
+    try:
+        rc, _ = _pf(base, tmp_path, monkeypatch, mutate=lambda t: _bad_destination(t, kind))
+        lines = capsys.readouterr().out.strip().splitlines()
+        assert rc == 2
+        assert lines[-1].startswith(f"PREFLIGHT REFUSED {REF}: ")
+        assert DEST_REASON[kind] in lines[-1]
+        if kind == "file":
+            assert any(ln.startswith("destination:") and "not a directory" in ln for ln in lines)
+        _assert_destination_untouched(tmp_path, kind)
+    finally:
+        if kind == "unwritable":
+            (tmp_path / "out").chmod(0o700)
+
+
+@pytest.mark.parametrize("kind", BAD_DESTINATIONS)
+def test_build_refuses_a_bad_destination_and_writes_nothing(
+    base: World, tmp_path: Path, capsys: Any, kind: str
+) -> None:
+    _skip_if_root(kind)
+    runs = tmp_path / "runs.txt"
+    runs.write_text(runs_text(base))
+    args = ["build", "--campaign", "3", "--runs", str(runs), "--cache", str(base.cache),
+            "--out", str(tmp_path / "out"), "--log-dir-name", LOG_NAME]  # fmt: skip
+    try:
+        _bad_destination(tmp_path, kind)
+        assert REC.main(args) == 2
+        err = capsys.readouterr().err
+        assert DEST_REASON[kind] in err and "refusal.json not written" in err
+        _assert_destination_untouched(tmp_path, kind)
+    finally:
+        if kind == "unwritable":
+            (tmp_path / "out").chmod(0o700)
+
+
+def test_preflight_pipeline_oserror_is_an_unexpected_failure(
+    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any
+) -> None:
+    def disk(root: Path) -> Any:
+        raise OSError("disk")
+
+    monkeypatch.setattr(REC, "_read_ledger", disk)
+    rc, _ = _pf(base, tmp_path, monkeypatch)
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert rc == 2 and not (tmp_path / "out").exists()
+    assert lines[-1] == f"PREFLIGHT REFUSED {REF}: unexpected failure OSError: disk"
+
+
+@pytest.mark.parametrize("handler", ["refusal", "environment", "unexpected"])
+def test_preflight_multiline_message_ends_in_one_classified_line(
+    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any, handler: str
+) -> None:
+    def raiser(exc: Exception) -> Any:
+        def f(*_a: Any, **_k: Any) -> Any:
+            raise exc
+
+        return f
+
+    spy = None
+    if handler == "refusal":
+        spy = Spy("line1\nline2")
+        want, parts = "seal_problem refused at U: line1 | line2", ["line2"]
+    elif handler == "environment":
+        monkeypatch.setattr(REC, "parse_runs_c3", raiser(OSError("a\nb")))
+        want, parts = "environment failure OSError: a | b", ["a", "b"]
+    else:
+        monkeypatch.setattr(REC, "_mem_available_kb", raiser(RuntimeError("a\nb")))
+        want, parts = "unexpected failure RuntimeError: a | b", ["a", "b"]
+    rc, _ = _pf(base, tmp_path, monkeypatch, spy=spy)
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert rc == 2 and not (tmp_path / "out").exists()
+    assert lines[-1] == f"PREFLIGHT REFUSED {REF}: {want}"
+    for part in parts:
+        assert f"diagnostic: {part}" in lines
+
+
 def test_preflight_and_build_logs_are_not_interchangeable(
     base: World, tmp_path: Path, monkeypatch: Any, capsys: Any
 ) -> None:
