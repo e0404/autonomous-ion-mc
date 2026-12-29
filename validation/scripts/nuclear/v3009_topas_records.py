@@ -1867,9 +1867,9 @@ def _euid() -> int:
     return os.geteuid()
 
 
-def _replaceable_by_others(path: Path, what: str) -> str | None:
-    """Clarification 14 (b) correction 10: ``path`` is the effective user's, not g/o writable."""
-    st = os.stat(path)
+def _replaceable_by_others(st: os.stat_result, path: Path, what: str) -> str | None:
+    """Clarification 14 (b) correction 10: ``st`` (of ``path``) is the effective user's, not g/o
+    writable."""
     if st.st_uid == _euid() and not st.st_mode & 0o022:
         return None
     return (
@@ -2102,10 +2102,10 @@ def _rel_parts(out: Path) -> tuple[str, ...]:
     return parts
 
 
-def _resolve_rel(rfd: int, rel_parts: tuple[str, ...], *, create: bool) -> tuple[int, int, bool]:
+def _resolve_rel(rfd: int, rel_parts: tuple[str, ...]) -> tuple[int, int]:
     """Correction 16 (2): resolve ``rel_parts`` from the root descriptor, one component at a time,
-    never following a symbolic link. Returns ``(parent_fd, dest_fd, created)``; ``dest_fd`` is -1
-    when the last component is absent and ``create`` is false. ``parent_fd`` is ``rfd`` itself for a
+    never following a symbolic link and never creating. Returns ``(parent_fd, dest_fd)``;
+    ``dest_fd`` is -1 when the last component is absent. ``parent_fd`` is ``rfd`` itself for a
     single component; the caller owns ``rfd`` and closes the other descriptors."""
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
     *dirs, last = rel_parts
@@ -2117,12 +2117,9 @@ def _resolve_rel(rfd: int, rel_parts: tuple[str, ...], *, create: bool) -> tuple
                 os.close(cur)
             cur = fd
         try:
-            return cur, os.open(last, flags, dir_fd=cur), False
+            return cur, os.open(last, flags, dir_fd=cur)
         except FileNotFoundError:
-            if not create:
-                return cur, -1, False
-        os.mkdir(last, 0o755, dir_fd=cur)
-        return cur, os.open(last, flags, dir_fd=cur), True
+            return cur, -1
     except BaseException:
         if cur != rfd:
             os.close(cur)
@@ -2139,16 +2136,14 @@ def _inspect_destination(
 ) -> tuple[str, str | None, tuple[str | None, str]]:
     """``(state, problem, chain)``: the chain is inspected once (correction 13 (4)), so the returned
     ``chain = (violation, description)`` is the one the decision rests on. The lexical gate comes
-    first, then the entry checks, then the read-only resolution of --out from the verified root
-    descriptor and the descriptor walk from --out (its parent when absent); nothing is created.
-    The pinned root ``rfd`` is the caller's and stays open; without it one is opened and closed."""
+    first, then the read-only resolution of --out from the verified root descriptor; the entry
+    state, the pathname correspondence and the chain walk all use that one descriptor, the parent's
+    when --out is absent (correction 19 (4)); nothing is created. The pinned root ``rfd`` is the caller's and stays open; without it one is opened and closed."""
     try:
         lexical = _chain_problem(out)[1]
         if lexical:
             return "chain refused", lexical, (lexical, lexical)
-        state, problem = _inspect_entry(out)
-        if problem:
-            return state, problem, (None, "not walked: the destination entry is refused")
+        unwalked = (None, "not walked: the destination entry is refused")
         own = parent = dfd = -1
         try:
             try:
@@ -2159,13 +2154,30 @@ def _inspect_destination(
             except OSError as exc:
                 return "chain refused", str(exc), (str(exc), str(exc))
             try:
-                parent, dfd, _ = _resolve_rel(rfd, parts, create=False)
+                parent, dfd = _resolve_rel(rfd, parts)
+            except NotADirectoryError:
+                return "not a directory", f"destination {out} is not a directory", unwalked
+            except FileNotFoundError:  # only a component above --out can be missing here
+                return "absent, parent unwritable", _parent_unwritable(out), unwalked
+            except PermissionError:
+                raise  # classified below as uninspectable
             except OSError as exc:
                 why = (
                     "destination component cannot be opened relative to the repository root: "
                     f"{type(exc).__name__}: {exc}"
                 )
                 return "chain refused", why, (why, why)
+            if dfd >= 0:
+                state, problem = _inspect_entry_fd(dfd, out)
+                corresponds = _same_directory(dfd, out)
+            else:
+                state, problem = _inspect_absent(parent, out)
+                corresponds = _still_absent(out) and _same_directory(parent, out.parent)
+            if not corresponds:
+                why = "destination path no longer corresponds to the inspected directory"
+                return "moved", why, unwalked
+            if problem:
+                return state, problem, unwalked
             fd, name = (dfd, str(out)) if dfd >= 0 else (parent, str(out.parent))
             n, violation, info = _walk_chain(fd, name, through=root_id)
         finally:
@@ -2197,34 +2209,40 @@ def _inspect_destination(
         return "uninspectable", why, (why, why)
 
 
-def _inspect_entry(out: Path) -> tuple[str, str | None]:
-    """``(state, problem)`` of the --out entry itself, after its chain was accepted."""
+def _parent_unwritable(out: Path) -> str:
+    return f"no write permission on the --out parent {out.parent}"
+
+
+def _still_absent(out: Path) -> bool:
     try:
-        try:
-            os.lstat(out)
-        except (FileNotFoundError, NotADirectoryError):
-            parent = out.parent
-            unwritable = f"no write permission on the --out parent {parent}"
-            if not parent.is_dir():
-                return "absent, parent unwritable", unwritable
-            if not os.access(parent, os.W_OK | os.X_OK):
-                return "absent, parent unwritable", unwritable
-            return "absent", None
-        if not out.is_dir():
-            return "not a directory", f"destination {out} is not a directory"
-        if problem := _replaceable_by_others(out, "destination"):
-            return "replaceable by others", problem
-        if not os.access(out, os.W_OK | os.X_OK):
-            return "unwritable", f"no write permission on the destination {out}"
-        names = sorted(p.name for p in out.iterdir())
-        if not names:
-            return "empty", None
-        if names == ["refusal.json"] and stat.S_ISREG(os.lstat(out / "refusal.json").st_mode):
-            return "only refusal.json", None
-        return f"stale {names}", f"stale output directory {out}: not empty and not a previous refusal.json"
-    except OSError as exc:
-        why = f"destination {out} cannot be inspected: {type(exc).__name__}: {exc}"
-        return "uninspectable", why
+        os.lstat(out)
+    except FileNotFoundError:
+        return True
+    return False
+
+
+def _inspect_absent(parent: int, out: Path) -> tuple[str, str | None]:
+    """``(state, problem)`` of an absent --out, from the held descriptor of its parent."""
+    if not os.access(".", os.W_OK | os.X_OK, dir_fd=parent):
+        return "absent, parent unwritable", _parent_unwritable(out)
+    return "absent", None
+
+
+def _inspect_entry_fd(dfd: int, out: Path) -> tuple[str, str | None]:
+    """``(state, problem)`` of the open directory ``dfd`` (correction 19 (4)); ``out`` only names
+    it in the messages."""
+    if problem := _replaceable_by_others(os.fstat(dfd), out, "destination"):
+        return "replaceable by others", problem
+    if not os.access(".", os.W_OK | os.X_OK, dir_fd=dfd):
+        return "unwritable", f"no write permission on the destination {out}"
+    names = sorted(os.listdir(dfd))
+    if not names:
+        return "empty", None
+    if names == ["refusal.json"] and stat.S_ISREG(
+        os.stat("refusal.json", dir_fd=dfd, follow_symlinks=False).st_mode
+    ):
+        return "only refusal.json", None
+    return f"stale {names}", f"stale output directory {out}: not empty and not a previous refusal.json"
 
 
 class _EnvironmentFailure(Exception):
@@ -2397,17 +2415,38 @@ def _open_destination(out: Path, rfd: int) -> int:
     """Clarification 14 (b) correction 11 (2): a verified descriptor of --out (created if absent),
     resolved from the pinned root descriptor ``rfd`` (corrections 16 (2), 18 (2)).
 
-    The build writes only relative to it; no pathname under ``out`` is resolved afterwards. A
-    directory created here that fails verification is left in place (correction 18 (4))."""
+    Correction 19 (2): an absent --out is created only after the held parent passed the walk
+    through the pinned root and the parent pathname is still that directory; the opened destination
+    must be the one the pathname names. The build writes only relative to the returned descriptor.
+    A directory created here that then fails is left in place (correction 18 (4))."""
+    moved = "destination path no longer corresponds to the held directory"
+    parts = _rel_parts(out)
     parent = -1
     try:
-        parent, dfd, created = _resolve_rel(rfd, _rel_parts(out), create=True)
+        parent, dfd = _resolve_rel(rfd, parts)
+        root_id = _root_id(rfd)
+        created = dfd < 0
+        if created:
+            if problem := _walk_chain(parent, str(out.parent), through=root_id)[1]:
+                raise OSError(problem)
+            if not _same_directory(parent, out.parent):
+                raise OSError(moved)
+            os.mkdir(parts[-1], 0o755, dir_fd=parent)
+            flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+            dfd = os.open(parts[-1], flags, dir_fd=parent)
         try:
-            _verify_destination(dfd, out, _root_id(rfd))
-        except BaseException as exc:
+            if not _same_directory(dfd, out):
+                raise OSError(
+                    moved + (" (the created destination directory was left in place)" if created else "")
+                )
+            try:
+                _verify_destination(dfd, out, root_id)
+            except OSError as exc:
+                if created:
+                    raise OSError(f"{exc}: the created destination directory was left in place") from exc
+                raise
+        except BaseException:
             os.close(dfd)
-            if created and isinstance(exc, OSError):
-                raise OSError(f"{exc}: the created destination directory was left in place") from exc
             raise
         return dfd
     finally:
@@ -2527,6 +2566,13 @@ def _main_c3(a: argparse.Namespace) -> int:
                         dfd = _open_destination(a.out, rfd)
                     else:  # never beside old evidence
                         _verify_destination(dfd, a.out, _root_id(rfd))
+                    if not _same_directory(dfd, a.out):  # correction 19 (3): before any write
+                        print(
+                            f"refused: {STOP_REF}: destination path changed during publication: "
+                            f"{a.out}: refusal.json not written",
+                            file=sys.stderr,
+                        )
+                        return 2
                     _write_refusal(dfd, c)
                     if not _same_directory(dfd, a.out):
                         print(

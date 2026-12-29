@@ -1497,6 +1497,7 @@ def test_preflight_ok_writes_nothing_and_reports(
                  "import v3009_c3",
                  "MemAvailable kB", "peak RSS kB"):  # fmt: skip
         assert want in keys, want
+    assert f"destination: {tmp_path / 'out'} absent" in lines
     assert any(k.startswith("run directories (24)") for k in keys)
     assert any("exists=True" in ln for ln in lines if ln.startswith("default nuclear-ion table"))
     assert not any(ln.startswith("SEAL-OUTCOME") for ln in lines)
@@ -1525,6 +1526,14 @@ def test_preflight_leaves_a_previous_refusal_untouched(
     rc, _ = _pf(base, tmp_path, monkeypatch, mutate=prior)
     assert rc == 0 and [p.name for p in (tmp_path / "out").iterdir()] == ["refusal.json"]
     assert (tmp_path / "out/refusal.json").read_text() == "old"
+
+
+def test_preflight_reports_an_empty_destination(
+    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any
+) -> None:
+    rc, _ = _pf(base, tmp_path, monkeypatch, mutate=lambda t: (t / "out").mkdir(mode=0o755))
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert rc == 0 and f"destination: {tmp_path / 'out'} empty" in lines
 
 
 def test_preflight_refuses_like_the_build(
@@ -2229,9 +2238,11 @@ def test_build_ancestor_replaced_during_assembly(
         assert "destination path changed during publication" in cap.err
         assert [p.name for p in moved.iterdir()] == ["refusal.json"]
         assert (moved / "refusal.json").read_bytes() == b"old"
-    else:
-        assert "refusal.json may be outside the reported path" in cap.err
+    else:  # correction 19 (3): identity is checked before the refusal is written
+        line = f"refused: {REF}: destination path changed during publication: {out}: "
+        assert line + "refusal.json not written" in cap.err
         assert [p.name for p in moved.iterdir()] == ["refusal.json"]
+        assert (moved / "refusal.json").read_bytes() == b"old"
     assert list(out.iterdir()) == []
 
 
@@ -2468,7 +2479,7 @@ def test_resolve_rel_refuses_a_symlink_component(tmp_path: Path, present: bool) 
     rfd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
     try:
         with pytest.raises(OSError) as ei:
-            REC._resolve_rel(rfd, ("link", "out"), create=True)
+            REC._resolve_rel(rfd, ("link", "out"))
         assert ei.value.errno in (errno.ELOOP, errno.ENOTDIR)
         os.fstat(rfd)  # the caller's descriptor stays open
     finally:
@@ -2507,16 +2518,89 @@ def test_build_root_replaced_after_inspection_writes_nothing_below_the_new_root(
         if not old.exists():
             root.rename(old)
             root.mkdir(mode=0o755)
-            out.mkdir(mode=0o755)
         return result
 
     monkeypatch.setattr(REC, "_destination_state", replacing)
     rc, _ = _pf(base, tmp_path, monkeypatch, cmd_word="build", out=out)
     cap = capsys.readouterr()
-    assert rc == 2 and "destination path changed during publication" in cap.err
+    assert rc == 2
+    want = "destination path no longer corresponds to the held directory"
+    assert f"refused: {REF}: {want}: refusal.json not written" in cap.err
     assert "wrote " not in cap.out and "SEAL-OUTCOME" not in cap.out
-    assert list(root.iterdir()) == [out] and list(out.iterdir()) == []
-    assert list((old / "out").iterdir()) == []
+    assert list(root.iterdir()) == [] and list(old.iterdir()) == []
+
+
+def test_build_destination_moved_during_assembly_keeps_the_previous_refusal(
+    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any
+) -> None:
+    out, moved = tmp_path / "out", tmp_path / "out.moved"
+    out.mkdir(mode=0o755)
+    (out / "refusal.json").write_bytes(b"previous refusal\n")
+
+    def mutate(_: Path) -> None:
+        def moving(*a: Any, **kw: Any) -> Any:
+            out.rename(moved)
+            raise REC.C3Refusal(REC.STOP_REF, "boom", [])
+
+        monkeypatch.setattr(REC, "build_records_c3", moving)
+
+    rc, _ = _pf(base, tmp_path, monkeypatch, cmd_word="build", mutate=mutate)
+    err = capsys.readouterr().err
+    assert rc == 2
+    line = f"refused: {REF}: destination path changed during publication: {out}: "
+    assert line + "refusal.json not written" in err
+    assert (moved / "refusal.json").read_bytes() == b"previous refusal\n"
+    assert [p.name for p in moved.iterdir()] == ["refusal.json"] and not out.exists()
+    assert list(tmp_path.rglob("refusal.json")) == [moved / "refusal.json"]
+
+
+@pytest.mark.parametrize("present", [False, True])
+def test_preflight_destination_replaced_after_the_lexical_gate_is_refused(
+    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any, present: bool
+) -> None:
+    out, real = tmp_path / "out", REC._chain_problem
+
+    def replacing(path: Path) -> tuple[int, str | None]:
+        result = real(path)
+        if present:
+            out.rename(tmp_path / "out.x")
+        out.write_text("a file")
+        return result
+
+    def mutate(_: Path) -> None:
+        if present:
+            out.mkdir(mode=0o755)
+        monkeypatch.setattr(REC, "_chain_problem", replacing)
+
+    rc, _ = _pf(base, tmp_path, monkeypatch, mutate=mutate)
+    lines = capsys.readouterr().out.strip().splitlines()
+    want = f"destination {out} is not a directory"
+    assert rc == 2 and lines[-1] == f"PREFLIGHT REFUSED {REF}: {want}"
+    assert f"destination: {out} not a directory" in lines
+
+
+@pytest.mark.parametrize("present", [False, True])
+def test_preflight_destination_moved_after_resolution_is_refused(
+    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any, present: bool
+) -> None:
+    out, real = tmp_path / "out", REC._resolve_rel
+
+    def moving(rfd: int, parts: tuple[str, ...]) -> tuple[int, int]:
+        result = real(rfd, parts)
+        if present:
+            out.rename(tmp_path / "out.moved")
+        out.mkdir(mode=0o755)
+        return result
+
+    def mutate(_: Path) -> None:
+        if present:
+            out.mkdir(mode=0o755)
+        monkeypatch.setattr(REC, "_resolve_rel", moving)
+
+    rc, _ = _pf(base, tmp_path, monkeypatch, mutate=mutate)
+    lines = capsys.readouterr().out.strip().splitlines()
+    want = "destination path no longer corresponds to the inspected directory"
+    assert rc == 2 and lines[-1] == f"PREFLIGHT REFUSED {REF}: {want}"
 
 
 def test_verification_requires_the_chain_to_pass_through_the_pinned_root(tmp_path: Path) -> None:
