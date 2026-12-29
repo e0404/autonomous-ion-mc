@@ -38,6 +38,7 @@ import stat
 import subprocess
 import sys
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NamedTuple, TypeVar
 
@@ -2126,23 +2127,54 @@ def _resolve_rel(rfd: int, rel_parts: tuple[str, ...]) -> tuple[int, int]:
         raise
 
 
+@dataclass
+class _Held:
+    """Correction 20 (2): the descriptors of a kept inspection. ``dfd`` is -1 when --out is absent;
+    ``parent`` is its parent; ``own_root`` is the root the inspection opened itself (-1 with the
+    caller's). All are owned here; ``writable`` is the write-and-search permission read on the
+    destination descriptor, or on the parent's when absent."""
+
+    dfd: int
+    parent: int
+    own_root: int
+    writable: bool
+    absent: bool
+
+    def still_corresponds(self, out: Path) -> bool:
+        """The inspected directory, or the parent with the still-absent entry, is at ``out``."""
+        try:
+            if self.absent:
+                return _still_absent(out) and _same_directory(self.parent, out.parent)
+            return _same_directory(self.dfd, out)
+        except OSError:
+            return False
+
+    def close(self) -> None:
+        fds = {self.dfd, self.parent, self.own_root} - {-1}
+        self.dfd = self.parent = self.own_root = -1
+        for fd in fds:
+            os.close(fd)
+
+
 def _destination_state(out: Path, rfd: int | None = None) -> tuple[str, str | None]:
     """Clarification 14 (b) corrections 6 (2), 7 (2): ``(state, problem)`` of --out, both commands."""
     return _inspect_destination(out, rfd)[:2]
 
 
 def _inspect_destination(
-    out: Path, rfd: int | None = None
-) -> tuple[str, str | None, tuple[str | None, str]]:
-    """``(state, problem, chain)``: the chain is inspected once (correction 13 (4)), so the returned
+    out: Path, rfd: int | None = None, *, keep: bool = False
+) -> tuple[str, str | None, tuple[str | None, str], _Held | None]:
+    """``(state, problem, chain, held)``: the chain is inspected once (correction 13 (4)), so the returned
     ``chain = (violation, description)`` is the one the decision rests on. The lexical gate comes
     first, then the read-only resolution of --out from the verified root descriptor; the entry
     state, the pathname correspondence and the chain walk all use that one descriptor, the parent's
-    when --out is absent (correction 19 (4)); nothing is created. The pinned root ``rfd`` is the caller's and stays open; without it one is opened and closed."""
+    when --out is absent (correction 19 (4)); nothing is created. The pinned root ``rfd`` is the caller's and stays open; without it one is opened and closed.
+    With ``keep`` a successful inspection returns its open descriptors as ``held`` (correction 20
+    (2)), which the caller closes; every other return closes them and gives ``held`` None."""
     try:
         lexical = _chain_problem(out)[1]
         if lexical:
-            return "chain refused", lexical, (lexical, lexical)
+            return "chain refused", lexical, (lexical, lexical), None
         unwalked = (None, "not walked: the destination entry is refused")
         own = parent = dfd = -1
         try:
@@ -2152,13 +2184,13 @@ def _inspect_destination(
                 root_id = _root_id(rfd)
                 parts = _rel_parts(out)
             except OSError as exc:
-                return "chain refused", str(exc), (str(exc), str(exc))
+                return "chain refused", str(exc), (str(exc), str(exc)), None
             try:
                 parent, dfd = _resolve_rel(rfd, parts)
             except NotADirectoryError:
-                return "not a directory", f"destination {out} is not a directory", unwalked
+                return "not a directory", f"destination {out} is not a directory", unwalked, None
             except FileNotFoundError:  # only a component above --out can be missing here
-                return "absent, parent unwritable", _parent_unwritable(out), unwalked
+                return "absent, parent unwritable", _parent_unwritable(out), unwalked, None
             except PermissionError:
                 raise  # classified below as uninspectable
             except OSError as exc:
@@ -2166,47 +2198,54 @@ def _inspect_destination(
                     "destination component cannot be opened relative to the repository root: "
                     f"{type(exc).__name__}: {exc}"
                 )
-                return "chain refused", why, (why, why)
+                return "chain refused", why, (why, why), None
             if dfd >= 0:
-                state, problem = _inspect_entry_fd(dfd, out)
+                state, problem, writable = _inspect_entry_fd(dfd, out)
                 corresponds = _same_directory(dfd, out)
             else:
-                state, problem = _inspect_absent(parent, out)
+                state, problem, writable = _inspect_absent(parent, out)
                 corresponds = _still_absent(out) and _same_directory(parent, out.parent)
             if not corresponds:
                 why = "destination path no longer corresponds to the inspected directory"
-                return "moved", why, unwalked
+                return "moved", why, unwalked, None
             if problem:
-                return state, problem, unwalked
+                return state, problem, unwalked, None
             fd, name = (dfd, str(out)) if dfd >= 0 else (parent, str(out.parent))
             n, violation, info = _walk_chain(fd, name, through=root_id)
+            if violation or info is None:
+                return "chain refused", violation, (violation, str(violation)), None
+            uid, mode, dev, ino = info
+            ast = os.stat(_anchor())  # reported only; the walk verified it on a descriptor
+            par, host = ANCHOR_PARENT_ATTESTED, ANCHOR_HOST_ATTESTED
+            chain = (
+                f"{n} directories verified by descriptor walk from the repository root {DEST_ROOT} via "
+                f"{len(parts)} relative component(s) to {_anchor()}; anchor parent uid {uid} mode "
+                f"{mode:04o} dev {dev} ino {ino}; attested {ATTESTATION_REQUEST}: anchor parent dev "
+                f"{par['dev']} ino {par['ino']} host uid {par['uid']} mode {par['mode']:04o}; anchor "
+                f"uid {ast.st_uid} mode {stat.S_IMODE(ast.st_mode):04o} dev {ast.st_dev} ino "
+                f"{ast.st_ino}; attested anchor dev {host['dev']} ino {host['ino']} host uid "
+                f"{host['uid']} mode {host['mode']:04o}; uid_map {_uid_map_text()!r}; "
+                f"pinned root dev {root_id[0]} ino {root_id[1]}"
+            )  # fmt: skip
+            held = None
+            if keep:
+                if own < 0 and parent == rfd:
+                    parent = os.dup(rfd)  # a single component: never hand over the caller's root
+                held = _Held(dfd, parent, own, writable, dfd < 0)
+                dfd = parent = own = -1  # ownership passed to the caller
+            return state, None, (None, chain), held
         finally:
             close = {dfd, parent, own} - {-1}
             if own < 0 and rfd is not None:
                 close.discard(rfd)  # the caller's pinned root stays open
             for fd in close:
                 os.close(fd)
-        if violation or info is None:
-            return "chain refused", violation, (violation, str(violation))
-        uid, mode, dev, ino = info
-        ast = os.stat(_anchor())  # reported only; the walk verified it on a descriptor
-        par, host = ANCHOR_PARENT_ATTESTED, ANCHOR_HOST_ATTESTED
-        return state, None, (None, (
-            f"{n} directories verified by descriptor walk from the repository root {DEST_ROOT} via "
-            f"{len(parts)} relative component(s) to {_anchor()}; anchor parent uid {uid} mode "
-            f"{mode:04o} dev {dev} ino {ino}; attested {ATTESTATION_REQUEST}: anchor parent dev "
-            f"{par['dev']} ino {par['ino']} host uid {par['uid']} mode {par['mode']:04o}; anchor "
-            f"uid {ast.st_uid} mode {stat.S_IMODE(ast.st_mode):04o} dev {ast.st_dev} ino "
-            f"{ast.st_ino}; attested anchor dev {host['dev']} ino {host['ino']} host uid "
-            f"{host['uid']} mode {host['mode']:04o}; uid_map {_uid_map_text()!r}; "
-            f"pinned root dev {root_id[0]} ino {root_id[1]}"
-        ))  # fmt: skip
     except KeyError:
         why = _no_password_entry()
-        return "uninspectable", why, (why, why)
+        return "uninspectable", why, (why, why), None
     except OSError as exc:
         why = f"destination {out} cannot be inspected: {type(exc).__name__}: {exc}"
-        return "uninspectable", why, (why, why)
+        return "uninspectable", why, (why, why), None
 
 
 def _parent_unwritable(out: Path) -> str:
@@ -2221,28 +2260,29 @@ def _still_absent(out: Path) -> bool:
     return False
 
 
-def _inspect_absent(parent: int, out: Path) -> tuple[str, str | None]:
-    """``(state, problem)`` of an absent --out, from the held descriptor of its parent."""
+def _inspect_absent(parent: int, out: Path) -> tuple[str, str | None, bool]:
+    """``(state, problem, writable)`` of an absent --out, from the held descriptor of its parent."""
     if not os.access(".", os.W_OK | os.X_OK, dir_fd=parent):
-        return "absent, parent unwritable", _parent_unwritable(out)
-    return "absent", None
+        return "absent, parent unwritable", _parent_unwritable(out), False
+    return "absent", None, True
 
 
-def _inspect_entry_fd(dfd: int, out: Path) -> tuple[str, str | None]:
-    """``(state, problem)`` of the open directory ``dfd`` (correction 19 (4)); ``out`` only names
-    it in the messages."""
+def _inspect_entry_fd(dfd: int, out: Path) -> tuple[str, str | None, bool]:
+    """``(state, problem, writable)`` of the open directory ``dfd`` (correction 19 (4)); ``out`` only names
+    it in the messages. ``writable`` is False when not reached."""
     if problem := _replaceable_by_others(os.fstat(dfd), out, "destination"):
-        return "replaceable by others", problem
+        return "replaceable by others", problem, False
     if not os.access(".", os.W_OK | os.X_OK, dir_fd=dfd):
-        return "unwritable", f"no write permission on the destination {out}"
+        return "unwritable", f"no write permission on the destination {out}", False
     names = sorted(os.listdir(dfd))
     if not names:
-        return "empty", None
+        return "empty", None, True
     if names == ["refusal.json"] and stat.S_ISREG(
         os.stat("refusal.json", dir_fd=dfd, follow_symlinks=False).st_mode
     ):
-        return "only refusal.json", None
-    return f"stale {names}", f"stale output directory {out}: not empty and not a previous refusal.json"
+        return "only refusal.json", None, True
+    why = f"stale output directory {out}: not empty and not a previous refusal.json"
+    return f"stale {names}", why, True
 
 
 class _EnvironmentFailure(Exception):
@@ -2303,6 +2343,7 @@ def _preflight_c3(a: argparse.Namespace) -> int:
         print(f"{key}: {value}", flush=True)
 
     rfd = -1  # the pinned root (correction 18 (2)), opened once
+    held: _Held | None = None  # the inspected descriptors (correction 20 (2))
     try:
         # prerequisite phase: only the _external operations are environment failures
         if (why := _external(_cache_env_problem)) is not None:
@@ -2347,23 +2388,25 @@ def _preflight_c3(a: argparse.Namespace) -> int:
         except OSError as exc:
             item("destination chain", str(exc))
             raise _ref(str(exc)) from exc
-        state, problem, (violation, chain_text) = _inspect_destination(a.out, rfd)
+        state, problem, (violation, chain_text), held = _inspect_destination(a.out, rfd, keep=True)
         item("destination", f"{a.out} {state}")
         item("destination chain", chain_text)
-        if problem or violation:
+        if problem or violation or held is None:
             raise _ref(str(problem or violation))
         head = _external(lambda: default_git().rev_parse("HEAD"))
         clean = _external(_worktree_clean)
         item("HEAD", f"{head} clean={clean}")
         if not re.fullmatch(r"[0-9a-f]{40}", head) or not clean:
             raise _ref("HEAD is not a clean 40-hex commit")
-        out_item = ("--out", a.out) if a.out.exists() else ("--out parent", a.out.parent)
-        for label, path in (out_item, ("log root", logs_root)):
-            mode = os.W_OK | os.X_OK if label.startswith("--out") else os.W_OK
-            ok = os.access(path, mode)
-            item(f"write permission {label}", f"{path} {ok}")
-            if not ok:
-                raise _ref(f"no write permission on the {label} {path}")
+        label = "--out parent" if held.absent else "--out"
+        shown = a.out.parent if held.absent else a.out
+        item(f"write permission {label}", f"{shown} {held.writable} (held descriptor)")
+        if not held.writable:
+            raise _ref(f"no write permission on the {label} {shown}")
+        ok = os.access(logs_root, os.W_OK)
+        item("write permission log root", f"{logs_root} {ok}")
+        if not ok:
+            raise _ref(f"no write permission on the log root {logs_root}")
         # pipeline phase: every escaping exception, OSError included, is an unexpected failure
         recs = build_records_c3(
             attempts, a.cache, log_dir_name=a.log_dir_name, verify_seal=True, command="preflight",
@@ -2389,6 +2432,10 @@ def _preflight_c3(a: argparse.Namespace) -> int:
             sys.path.remove(str(HERE))
         item("MemAvailable kB", _mem_available_kb())
         item("peak RSS kB", resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+        if not held.still_corresponds(a.out):
+            raise _ref("destination path no longer corresponds to the inspected directory")
+        print("PREFLIGHT OK")  # the last statement: the descriptors close after the verdict
+        return 0
     except ValueError as exc:
         if isinstance(exc, C3Refusal):
             stop, reason = exc.stop, exc.reason
@@ -2405,10 +2452,10 @@ def _preflight_c3(a: argparse.Namespace) -> int:
         _preflight_footer(STOP_REF, str(exc), f"unexpected failure {type(exc).__name__}: ")
         return 2
     finally:
+        if held is not None:
+            held.close()
         if rfd >= 0:
             os.close(rfd)
-    print("PREFLIGHT OK")
-    return 0
 
 
 def _open_destination(out: Path, rfd: int) -> int:

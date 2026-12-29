@@ -1498,6 +1498,7 @@ def test_preflight_ok_writes_nothing_and_reports(
                  "MemAvailable kB", "peak RSS kB"):  # fmt: skip
         assert want in keys, want
     assert f"destination: {tmp_path / 'out'} absent" in lines
+    assert f"write permission --out parent: {tmp_path} True (held descriptor)" in lines
     assert any(k.startswith("run directories (24)") for k in keys)
     assert any("exists=True" in ln for ln in lines if ln.startswith("default nuclear-ion table"))
     assert not any(ln.startswith("SEAL-OUTCOME") for ln in lines)
@@ -1534,6 +1535,7 @@ def test_preflight_reports_an_empty_destination(
     rc, _ = _pf(base, tmp_path, monkeypatch, mutate=lambda t: (t / "out").mkdir(mode=0o755))
     lines = capsys.readouterr().out.strip().splitlines()
     assert rc == 0 and f"destination: {tmp_path / 'out'} empty" in lines
+    assert f"write permission --out: {tmp_path / 'out'} True (held descriptor)" in lines
 
 
 def test_preflight_refuses_like_the_build(
@@ -2601,6 +2603,52 @@ def test_preflight_destination_moved_after_resolution_is_refused(
     lines = capsys.readouterr().out.strip().splitlines()
     want = "destination path no longer corresponds to the inspected directory"
     assert rc == 2 and lines[-1] == f"PREFLIGHT REFUSED {REF}: {want}"
+
+
+@pytest.mark.parametrize("present", [False, True])
+def test_preflight_destination_replaced_after_inspection_is_refused(
+    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any, present: bool
+) -> None:
+    out, real = tmp_path / "out", REC._inspect_destination
+
+    def replacing(*args: Any, **kwargs: Any) -> Any:
+        result = real(*args, **kwargs)
+        if present:
+            out.rename(tmp_path / "out.x")
+        out.mkdir(mode=0o755)
+        if present:
+            (out / "stale.json").write_text("stale")
+        return result
+
+    def mutate(_: Path) -> None:
+        if present:
+            out.mkdir(mode=0o755)
+        monkeypatch.setattr(REC, "_inspect_destination", replacing)
+
+    rc, _ = _pf(base, tmp_path, monkeypatch, mutate=mutate)
+    lines = capsys.readouterr().out.strip().splitlines()
+    want = "destination path no longer corresponds to the inspected directory"
+    assert rc == 2 and lines[-1] == f"PREFLIGHT REFUSED {REF}: {want}"
+    assert "PREFLIGHT OK" not in lines
+
+
+@pytest.mark.parametrize("present", [False, True])
+def test_kept_inspection_owns_its_descriptors(tmp_path: Path, present: bool) -> None:
+    out = tmp_path / "out"  # a single component: the parent is the pinned root itself
+    if present:
+        out.mkdir(mode=0o755)
+    rfd = REC._open_root()
+    try:
+        before = sorted(os.listdir("/proc/self/fd"))
+        held = REC._inspect_destination(out, rfd, keep=True)[3]
+        assert held is not None and held.absent is not present and held.writable
+        assert held.still_corresponds(out)
+        held.close()
+        held.close()  # idempotent
+        os.fstat(rfd)  # the caller's root stays open
+        assert sorted(os.listdir("/proc/self/fd")) == before
+    finally:
+        os.close(rfd)
 
 
 def test_verification_requires_the_chain_to_pass_through_the_pinned_root(tmp_path: Path) -> None:
