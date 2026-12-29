@@ -75,9 +75,11 @@ T0 = datetime.datetime(2026, 12, 7, 10, 0, 0, tzinfo=datetime.UTC)
 @pytest.fixture(autouse=True)
 def _destination_anchor(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Corrections 12 (2), 14: each test's repository root is its temporary directory, strictly
-    inside the anchor (pytest's session directory, whose parent is checked too)."""
+    inside the anchor (pytest's session directory, whose parent is checked too). That parent is
+    owned by the test user, so the trusted-owner predicate is patched (correction 15 (5))."""
     monkeypatch.setattr(REC, "DEST_ANCHOR", tmp_path.parent)
     monkeypatch.setattr(REC, "DEST_ROOT", tmp_path)
+    monkeypatch.setattr(REC, "_trusted_owner", lambda uid: True)
 
 
 def slot(c: int, p: int, attempt: int = 0) -> datetime.datetime:
@@ -1489,8 +1491,10 @@ def test_preflight_ok_writes_nothing_and_reports(
     assert any("exists=True" in ln for ln in lines if ln.startswith("default nuclear-ion table"))
     assert not any(ln.startswith("SEAL-OUTCOME") for ln in lines)
     chain = next(ln for ln in lines if ln.startswith("destination chain:"))
-    assert f"verified from {tmp_path.parent} and its parent {tmp_path.parent.parent}" in chain
-    assert "trusted boundary" in chain
+    assert f"verified by descriptor walk from {tmp_path} to {tmp_path.parent};" in chain
+    parent = os.stat(tmp_path.parent.parent)
+    assert f"anchor parent uid {parent.st_uid} " in chain and f"ino {parent.st_ino};" in chain
+    assert "uid_map " in chain
 
 
 def test_preflight_leaves_a_previous_refusal_untouched(
@@ -2032,7 +2036,7 @@ def test_build_owner_only_destination_under_a_group_writable_parent(
     parent.mkdir(mode=0o755)
     out.mkdir(mode=0o755)
     parent.chmod(0o775)
-    want = f"chain directory {parent} is replaceable by other users"
+    want = f"chain directory #1 above {out} is replaceable by other users"
     assert REC._destination_state(out)[1].startswith(want)  # type: ignore[union-attr]
     rc, argv = _pf(base, tmp_path, monkeypatch, out=out)
     assert rc == 2 and want in capsys.readouterr().out.strip().splitlines()[-1]
@@ -2063,7 +2067,7 @@ def test_destination_chain_violation_is_refused(
         mid.mkdir(mode=0o755)
         out.mkdir(mode=0o755)
         mid.chmod(0o775)
-        want = f"chain directory {mid} is replaceable by other users"
+        want = f"chain directory #1 above {out} is replaceable by other users"
     elif kind == "symlink_chain":
         (tmp_path / "link").symlink_to(real)
         out = tmp_path / "link" / "out"
@@ -2072,7 +2076,7 @@ def test_destination_chain_violation_is_refused(
         out = real / "out"
         other = os.geteuid() + 1
         monkeypatch.setattr(REC, "_euid", lambda: other)
-        want = f"chain directory {real} is replaceable by other users"
+        want = f"chain directory #0 above {real} is replaceable by other users"
     elif kind == "outside":
         anchor = tmp_path / "anchor"
         anchor.mkdir(mode=0o755)
@@ -2245,7 +2249,7 @@ def test_anchor_parent_writable_is_refused(
     out = root / "out"
     monkeypatch.setattr(REC, "DEST_ANCHOR", anchor)
     monkeypatch.setattr(REC, "DEST_ROOT", root)
-    want = f"anchor parent {tmp_path} is writable by group or other (mode 0775)"
+    want = "anchor parent is writable by group or other (mode 0775)"
     tmp_path.chmod(0o775)
     try:
         rc, argv = _pf(base, tmp_path, monkeypatch, out=out)
@@ -2281,3 +2285,111 @@ def test_preflight_chain_violation_item_and_footer_agree(
         assert rc == 2 and lines[-1] == f"PREFLIGHT REFUSED {REF}: {violation}"
     else:
         assert rc == 0 and lines[-1] == "PREFLIGHT OK"
+
+
+def test_walk_chain_follows_the_real_parents(tmp_path: Path) -> None:
+    real, lnk = tmp_path / "real", tmp_path / "lnk"
+    real.mkdir(mode=0o755)
+    (real / "out").mkdir(mode=0o755)
+    lnk.symlink_to(real)
+    fd = os.open(lnk / "out", os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        n, problem, info = REC._walk_chain(fd, "lnk/out")
+        # out, real, tmp_path, the anchor and the anchor's parent
+        assert (n, problem) == (5, None) and info is not None
+        assert info[3] == os.stat(tmp_path.parent.parent).st_ino
+        real.chmod(0o775)
+        n, problem, info = REC._walk_chain(fd, "lnk/out")
+        assert n == 1 and info is None
+        assert problem is not None
+        assert problem.startswith("chain directory #1 above lnk/out is replaceable by other users")
+        os.fstat(fd)  # the caller's descriptor stays open
+    finally:
+        os.close(fd)
+
+
+def test_walk_chain_refuses_a_directory_outside_the_anchor(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    anchor, other = tmp_path / "home", tmp_path / "other"
+    anchor.mkdir(mode=0o755)
+    other.mkdir(mode=0o755)
+    monkeypatch.setattr(REC, "DEST_ANCHOR", anchor)
+    fd = os.open(other, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        problem = REC._walk_chain(fd, "other")[1]
+    finally:
+        os.close(fd)
+    assert problem is not None  # the walk reaches a foreign directory or the filesystem root
+
+
+def _refused_by_both(base: World, tmp_path: Path, monkeypatch: Any, capsys: Any, want: str) -> None:
+    rc, argv = _pf(base, tmp_path, monkeypatch)
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert rc == 2 and lines[-1].startswith(f"PREFLIGHT REFUSED {REF}: {want}")
+    assert any(ln.startswith(f"destination chain: {want}") for ln in lines)
+    assert REC.main(["build", *argv[1:]]) == 2
+    err = capsys.readouterr().err
+    assert want in err and "refusal.json not written" in err
+    assert not (tmp_path / "out").exists()
+
+
+def test_untrusted_anchor_parent_owner_is_refused(
+    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any
+) -> None:
+    monkeypatch.setattr(REC, "_trusted_owner", lambda uid: False)
+    uid = os.stat(tmp_path.parent.parent).st_uid
+    want = f"anchor parent is owned by untrusted uid {uid}"
+    _refused_by_both(base, tmp_path, monkeypatch, capsys, want)
+
+
+def test_missing_password_entry_is_a_classified_refusal(
+    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any
+) -> None:
+    def missing(uid: int) -> Any:
+        raise KeyError(uid)
+
+    monkeypatch.setattr(REC, "DEST_ANCHOR", None)
+    monkeypatch.setattr(REC.pwd, "getpwuid", missing)
+    want = f"no password-database entry for uid {os.geteuid()}"
+    _refused_by_both(base, tmp_path, monkeypatch, capsys, want)
+
+
+@pytest.mark.parametrize(
+    ("text", "identity"),
+    [("         0          0 4294967295\n", True), ("      1000       1000          1\n", False),
+     ("", False)],
+)  # fmt: skip
+def test_uid_map_text_identity(text: str, identity: bool) -> None:
+    assert REC._uid_map_text_is_identity(text) is identity
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_build_chain_problem_at_open_removes_only_a_created_destination(
+    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any, existing: bool
+) -> None:
+    out, real = tmp_path / "out", REC._walk_chain
+    if existing:
+        out.mkdir(mode=0o755)
+
+    def walk(fd: int, name: str) -> Any:
+        if name == str(out) and out.exists() and calls.append(name) is None and opening:
+            return 0, "chain changed before the open", None
+        return real(fd, name)
+
+    calls: list[str] = []
+    opening: list[bool] = []
+    real_open = REC._open_destination
+
+    def opened(path: Path) -> int:
+        opening.append(True)
+        return real_open(path)
+
+    monkeypatch.setattr(REC, "_walk_chain", walk)
+    monkeypatch.setattr(REC, "_open_destination", opened)
+    rc, _ = _pf(base, tmp_path, monkeypatch, cmd_word="build")
+    err = capsys.readouterr().err
+    assert rc == 2 and opening == [True]
+    assert f"refused: {REF}: chain changed before the open: refusal.json not written" in err
+    assert out.exists() is existing
+    assert not existing or list(out.iterdir()) == []

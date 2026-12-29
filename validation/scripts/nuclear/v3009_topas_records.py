@@ -55,9 +55,10 @@ if __name__ == "__main__":  # before any ionmc / v3009_* import (those are lazy,
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-# corrections 12 (2), 13 (2), 14 (2): the chain is checked up to the effective user's home directory,
-# taken from the password database (not the HOME variable), and its parent
-DEST_ANCHOR: Path = Path(pwd.getpwuid(os.geteuid()).pw_dir)
+# corrections 12 (2), 13 (2), 14 (2), 15 (4): the chain is checked up to the effective user's home
+# directory, taken from the password database (not the HOME variable), and its parent. It is looked
+# up only when the campaign-3 destination is inspected (``_anchor``); tests set DEST_ANCHOR.
+DEST_ANCHOR: Path | None = None
 DEST_ROOT: Path = ROOT  # correction 14 (3): --out lies inside the repository root
 RESULTS_REL = "validation/results/nuclear/v3-009"
 OUT_REL = f"{RESULTS_REL}/topas"
@@ -1870,16 +1871,112 @@ def _replaceable_by_others(path: Path, what: str) -> str | None:
     )
 
 
+def _anchor() -> Path:
+    """Correction 15 (4): the home directory of the effective user (KeyError without an entry)."""
+    return DEST_ANCHOR if DEST_ANCHOR is not None else Path(pwd.getpwuid(_euid()).pw_dir)
+
+
+def _no_password_entry() -> str:
+    return f"no password-database entry for uid {_euid()}"
+
+
+def _uid_map_text() -> str | None:
+    try:
+        return Path("/proc/self/uid_map").read_text().strip()
+    except OSError:
+        return None
+
+
+def _uid_map_text_is_identity(text: str) -> bool:
+    return text.split() == ["0", "0", "4294967295"]
+
+
+def _uid_map_is_identity() -> bool:
+    text = _uid_map_text()
+    # no namespace information: treated as identity, so that only uid 0 is trusted
+    return True if text is None else _uid_map_text_is_identity(text)
+
+
+def _overflow_uid() -> int:
+    try:
+        return int(Path("/proc/sys/kernel/overflowuid").read_text())
+    except (OSError, ValueError):
+        return 65534
+
+
+def _trusted_owner(uid: int) -> bool:
+    """Correction 15 (3): owners accepted for the anchor's parent. In a non-identity user namespace
+    the overflow uid denotes an owner outside the namespace, that is a host-level account."""
+    return uid == 0 or (not _uid_map_is_identity() and uid == _overflow_uid())
+
+
+def _walk_chain(
+    start_fd: int, start_name: str
+) -> tuple[int, str | None, tuple[int, int, int, int] | None]:
+    """Correction 15 (2): verify the chain of the open directory ``start_fd`` on descriptors.
+
+    Walks ".." from ``start_fd`` (left open and untouched) until the directory with the device and
+    inode of the home anchor. Every directory up to and including it must be the effective user's
+    and not group or other writable; the anchor's parent must not be group or other writable and
+    must have a trusted owner. Returns ``(directories verified, problem, anchor parent)`` with
+    ``anchor parent = (uid, mode, dev, ino)`` on success; the count includes the anchor's parent."""
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    try:
+        anchor = _anchor()
+    except KeyError:
+        return 0, _no_password_entry(), None
+    try:
+        afd = os.open(anchor, flags)
+    except OSError as exc:
+        return 0, f"cannot open the home directory {anchor}: {type(exc).__name__}: {exc}", None
+    cur, n = -1, 0
+    try:
+        ast = os.fstat(afd)
+        cur = os.dup(start_fd)
+        while True:
+            st = os.fstat(cur)
+            if st.st_uid != _euid() or st.st_mode & 0o022:
+                return n, (
+                    f"chain directory #{n} above {start_name} is replaceable by other users (owner "
+                    f"uid {st.st_uid}, mode {stat.S_IMODE(st.st_mode):04o}; it must be owned by "
+                    "the effective user without group or other write permission)"
+                ), None
+            n += 1
+            if (st.st_dev, st.st_ino) == (ast.st_dev, ast.st_ino):
+                break
+            parent = os.open("..", flags, dir_fd=cur)
+            os.close(cur)
+            cur = parent
+            pst = os.fstat(cur)
+            if (pst.st_dev, pst.st_ino) == (st.st_dev, st.st_ino):  # the filesystem root
+                return n, "destination is not under the home directory by its real chain", None
+        parent = os.open("..", flags, dir_fd=cur)  # of the anchor
+        os.close(cur)
+        cur = parent
+        pst = os.fstat(cur)
+        mode = stat.S_IMODE(pst.st_mode)
+        if not stat.S_ISDIR(pst.st_mode):
+            return n, "anchor parent is not a directory", None
+        if mode & 0o022:
+            return n, f"anchor parent is writable by group or other (mode {mode:04o})", None
+        if not _trusted_owner(pst.st_uid):
+            return n, f"anchor parent is owned by untrusted uid {pst.st_uid}", None
+        return n + 1, None, (pst.st_uid, mode, pst.st_dev, pst.st_ino)
+    finally:
+        if cur >= 0:
+            os.close(cur)
+        os.close(afd)
+
+
 def _chain_problem(out: Path) -> tuple[int, str | None]:
-    """Clarification 14 (b) correction 12 (2): ``(directories verified, problem)`` of the --out chain.
+    """Clarification 14 (b): the lexical pre-open gate of --out, ``(entries checked, problem)``.
 
-    Correction 14: --out lies inside ``DEST_ROOT``, which lies inside ``DEST_ANCHOR``; the count
-    includes the anchor's parent.
-
-    Paths are compared without resolving symbolic links. A ``..`` component is refused: the lexical
-    chain would not be the one the kernel walks."""
+    --out lies inside ``DEST_ROOT``, which lies inside the home anchor, and no chain entry up to the
+    anchor is a symbolic link or a non-directory. Paths are compared without resolving symbolic
+    links. A ``..`` component is refused: the lexical chain would not be the one the kernel walks.
+    Owners and modes are verified only on descriptors (``_walk_chain``)."""
     ap = Path(os.path.abspath(out))
-    anchor = Path(os.path.abspath(DEST_ANCHOR))
+    anchor = Path(os.path.abspath(_anchor()))
     root = Path(os.path.abspath(DEST_ROOT))
     if ap == root or not ap.is_relative_to(root):
         return 0, f"destination {out} is not inside the repository root {root}"
@@ -1897,25 +1994,10 @@ def _chain_problem(out: Path) -> tuple[int, str | None]:
             return n, f"chain directory {d} is a symbolic link"
         if not stat.S_ISDIR(st.st_mode):
             return n, f"chain entry {d} is not a directory"
-        if st.st_uid != _euid() or st.st_mode & 0o022:
-            return n, (
-                f"chain directory {d} is replaceable by other users (owner uid {st.st_uid}, mode "
-                f"{stat.S_IMODE(st.st_mode):04o}; it must be owned by the effective user without "
-                "group or other write permission)"
-            )
         n += 1
         if d == anchor:
             break
-    # correction 14 (2): the stable parent of the anchor's entry (its owner is not attributed)
-    pst = os.lstat(anchor.parent)
-    if not stat.S_ISDIR(pst.st_mode):
-        return n, f"anchor parent {anchor.parent} is not a real directory"
-    if pst.st_mode & 0o022:
-        return n, (
-            f"anchor parent {anchor.parent} is writable by group or other (mode "
-            f"{stat.S_IMODE(pst.st_mode):04o})"
-        )
-    return n + 1, None
+    return n, None
 
 
 def _destination_state(out: Path) -> tuple[str, str | None]:
@@ -1923,17 +2005,36 @@ def _destination_state(out: Path) -> tuple[str, str | None]:
     return _inspect_destination(out)[:2]
 
 
-def _inspect_destination(out: Path) -> tuple[str, str | None, tuple[int, str | None]]:
+def _inspect_destination(out: Path) -> tuple[str, str | None, tuple[str | None, str]]:
     """``(state, problem, chain)``: the chain is inspected once (correction 13 (4)), so the returned
-    ``chain = (directories verified, violation)`` is the one the decision rests on."""
+    ``chain = (violation, description)`` is the one the decision rests on. The lexical gate comes
+    first, then the entry checks, then the descriptor walk from --out (its parent when absent)."""
     try:
-        chain = _chain_problem(out)
+        lexical = _chain_problem(out)[1]
+        if lexical:
+            return "chain refused", lexical, (lexical, lexical)
+        state, problem = _inspect_entry(out)
+        if problem:
+            return state, problem, (None, "not walked: the destination entry is refused")
+        start = out.parent if state == "absent" else out
+        fd = os.open(start, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        try:
+            n, violation, info = _walk_chain(fd, str(start))
+        finally:
+            os.close(fd)
+        if violation or info is None:
+            return "chain refused", violation, (violation, str(violation))
+        uid, mode, dev, ino = info
+        return state, None, (None, (
+            f"{n} directories verified by descriptor walk from {start} to {_anchor()}; anchor "
+            f"parent uid {uid} mode {mode:04o} dev {dev} ino {ino}; uid_map {_uid_map_text()!r}"
+        ))  # fmt: skip
+    except KeyError:
+        why = _no_password_entry()
+        return "uninspectable", why, (why, why)
     except OSError as exc:
         why = f"destination {out} cannot be inspected: {type(exc).__name__}: {exc}"
-        return "uninspectable", why, (0, why)
-    if chain[1]:
-        return "chain refused", chain[1], chain
-    return (*_inspect_entry(out), chain)
+        return "uninspectable", why, (why, why)
 
 
 def _inspect_entry(out: Path) -> tuple[str, str | None]:
@@ -2062,12 +2163,9 @@ def _preflight_c3(a: argparse.Namespace) -> int:
         item(f"run directories ({len(listed)})", ",".join(listed))
         if incomplete:
             raise _ref(f"incomplete run directories: {incomplete}")
-        state, problem, (verified, violation) = _inspect_destination(a.out)
+        state, problem, (violation, chain_text) = _inspect_destination(a.out)
         item("destination", f"{a.out} {state}")
-        item("destination chain", violation or (
-            f"{verified} directories verified from {DEST_ANCHOR} and its parent "
-            f"{DEST_ANCHOR.parent} (directories above are the host's trusted boundary)"
-        ))  # fmt: skip
+        item("destination chain", chain_text)
         if problem or violation:
             raise _ref(str(problem or violation))
         head = _external(lambda: default_git().rev_parse("HEAD"))
@@ -2130,19 +2228,24 @@ def _open_destination(out: Path) -> int:
     """Clarification 14 (b) correction 11 (2): a verified descriptor of --out (created if absent).
 
     The build writes only relative to it; no pathname under ``out`` is resolved afterwards."""
-    if not out.exists():
+    created = not out.exists()
+    if created:
         os.mkdir(out, 0o755)
     dfd = os.open(out, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
     try:
         _verify_destination(dfd, out)
     except BaseException:
         os.close(dfd)
+        if created:  # a refused open leaves no empty --out behind (rmdir keeps a non-empty one)
+            with contextlib.suppress(OSError):
+                os.rmdir(out)
         raise
     return dfd
 
 
 def _verify_destination(dfd: int, out: Path) -> None:
-    """Owner, mode and listing of the open destination; ``out`` only names it in the message."""
+    """Owner, mode, listing and descriptor-walked chain of the open destination; ``out`` only names
+    it in the message."""
     st = os.fstat(dfd)
     if st.st_uid != _euid() or st.st_mode & 0o022:
         raise OSError(
@@ -2156,6 +2259,8 @@ def _verify_destination(dfd: int, out: Path) -> None:
         and stat.S_ISREG(os.stat("refusal.json", dir_fd=dfd, follow_symlinks=False).st_mode)
     ):
         raise OSError(f"stale output directory {out}: not empty and not a previous refusal.json")
+    if problem := _walk_chain(dfd, str(out))[1]:  # correction 15 (2): at open and before publishing
+        raise OSError(problem)
 
 
 def _same_directory(dfd: int, out: Path) -> bool:
