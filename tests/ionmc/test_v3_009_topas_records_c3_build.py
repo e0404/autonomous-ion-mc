@@ -14,6 +14,7 @@ import json
 import os
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -1746,6 +1747,7 @@ def test_build_replaces_a_previous_refusal_without_opening_it(
         (out / "refusal.json").chmod(0o400)
     else:
         os.link(out / "refusal.json", other)
+        other_mode = os.stat(other).st_mode
     args = ["build", "--campaign", "3", "--runs", str(runs), "--cache", str(base.cache),
             "--out", str(out), "--log-dir-name", LOG_NAME]  # fmt: skip
     assert REC.main(args) == 2
@@ -1753,6 +1755,10 @@ def test_build_replaces_a_previous_refusal_without_opening_it(
     assert json.loads((out / "refusal.json").read_text())["stop"]
     if kind == "hard_linked":
         assert other.read_text() == "old" and os.stat(other).st_nlink == 1
+        assert os.stat(other).st_mode == other_mode
+        mask = os.umask(0)
+        os.umask(mask)
+        assert stat.S_IMODE(os.stat(out / "refusal.json").st_mode) == 0o666 & ~mask
 
 
 def test_preflight_module_load_failure_is_an_unexpected_failure(
@@ -1790,6 +1796,28 @@ def test_preflight_probe_permission_error_is_an_environment_failure(
     finally:
         for path in locked:
             path.chmod(0o755)
+    last = capsys.readouterr().out.strip().splitlines()[-1]
+    assert rc == 2 and not (tmp_path / "out").exists()
+    assert last.startswith(f"PREFLIGHT REFUSED {REF}: environment failure PermissionError:")
+
+
+@pytest.mark.parametrize("probe", ["table", "runs"])
+def test_preflight_probe_permission_error_injected_is_an_environment_failure(
+    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any, probe: str
+) -> None:
+    present = REC._present
+
+    def denied(path: Path, kind: str) -> bool:
+        if probe == "table":
+            hit = kind == "file" and path.name.startswith("nuclear-ion-")
+        else:
+            hit = kind == "dir" and path.name == "work"
+        if hit:
+            raise PermissionError(13, "Permission denied")
+        return present(path, kind)
+
+    monkeypatch.setattr(REC, "_present", denied)
+    rc, _ = _pf(base, tmp_path, monkeypatch)
     last = capsys.readouterr().out.strip().splitlines()[-1]
     assert rc == 2 and not (tmp_path / "out").exists()
     assert last.startswith(f"PREFLIGHT REFUSED {REF}: environment failure PermissionError:")

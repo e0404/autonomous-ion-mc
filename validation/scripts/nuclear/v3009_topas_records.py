@@ -1903,6 +1903,16 @@ def _external(op: Callable[[], T]) -> T:
         raise _EnvironmentFailure(f"{type(exc).__name__}: {exc}") from exc
 
 
+def _present(path: Path, kind: str) -> bool:
+    """True if ``path`` exists as a regular file ("file") or directory ("dir"); a missing entry is
+    False, any other OSError propagates."""
+    try:
+        st = os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return stat.S_ISREG(st.st_mode) if kind == "file" else stat.S_ISDIR(st.st_mode)
+
+
 def _preflight_footer(stop: str, message: str, prefix: str = "") -> None:
     """The classified line is always the last physical line; a multi-line message is printed before it."""
     lines = message.splitlines()
@@ -1951,7 +1961,9 @@ def _preflight_c3(a: argparse.Namespace) -> int:
         logs_root = _test_logs_root(ROOT)
         item("test-logs root", logs_root)
         table = cache_dir / "derived" / f"nuclear-ion-{DEFAULT_TABLE_ID}.npz"
-        cached = _external(lambda: table.is_file() and table.with_suffix(".json").is_file())
+        cached = _external(
+            lambda: _present(table, "file") and _present(table.with_suffix(".json"), "file")
+        )
         item("default nuclear-ion table", f"{table} exists={cached}")
         if not cached:
             raise _ref(f"nuclear-ion table {DEFAULT_TABLE_ID} is not in {cache_dir}")
@@ -1964,8 +1976,9 @@ def _preflight_c3(a: argparse.Namespace) -> int:
         listed = sorted({r for _c, _p, rs in attempts for r in rs})
         incomplete = _external(lambda: [
             r for r in listed
-            if not all((a.cache / r / f).is_file() for f in ("record.json", "request.json", "stdout.txt", "stderr.txt"))
-            or not (a.cache / r / "work").is_dir()
+            if not all(_present(a.cache / r / f, "file")
+                       for f in ("record.json", "request.json", "stdout.txt", "stderr.txt"))
+            or not _present(a.cache / r / "work", "dir")
         ])  # fmt: skip
         item("cache root", a.cache)
         item(f"run directories ({len(listed)})", ",".join(listed))
@@ -2031,6 +2044,13 @@ def _preflight_c3(a: argparse.Namespace) -> int:
     return 0
 
 
+def _umask() -> int:
+    """The process umask (it can only be read by setting it, so it is restored at once)."""
+    mask = os.umask(0)
+    os.umask(mask)
+    return mask
+
+
 def _write_refusal(out: Path, c: C3Refusal) -> None:
     """Replace ``out/refusal.json`` atomically; no existing entry of ``out`` is ever opened."""
     # mkstemp: unpredictable name, O_CREAT | O_EXCL | O_NOFOLLOW, mode 0600
@@ -2038,7 +2058,7 @@ def _write_refusal(out: Path, c: C3Refusal) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(refusal_record_c3(c, _head_or_empty()))
-        os.chmod(tmp, 0o644)
+            os.fchmod(fh.fileno(), 0o666 & ~_umask())  # through the descriptor, not the name
         os.replace(tmp, out / "refusal.json")
     except BaseException:
         with contextlib.suppress(OSError):
