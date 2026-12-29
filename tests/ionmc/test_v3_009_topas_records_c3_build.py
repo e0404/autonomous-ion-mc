@@ -1506,6 +1506,8 @@ def test_preflight_ok_writes_nothing_and_reports(
     parent = os.stat(tmp_path.parent.parent)
     assert f"anchor parent uid {parent.st_uid} " in chain and f"ino {parent.st_ino};" in chain
     assert "uid_map " in chain
+    root = os.stat(tmp_path)
+    assert chain.endswith(f"; pinned root dev {root.st_dev} ino {root.st_ino}")
     assert f"attested {REC.ATTESTATION_REQUEST}: anchor parent dev {parent.st_dev} " in chain
     assert "attested IR-20261229-142345-CE7221" in chain
     anchor = os.stat(tmp_path.parent)
@@ -2092,7 +2094,7 @@ def test_destination_chain_violation_is_refused(
         out = real / "out"
         other = os.geteuid() + 1
         monkeypatch.setattr(REC, "_euid", lambda: other)
-        want = f"chain directory #0 above {tmp_path} is replaceable by other users"
+        want = f"root component {tmp_path.parent.name} is replaceable by other users"
     elif kind == "outside":
         anchor = tmp_path / "anchor"
         anchor.mkdir(mode=0o755)
@@ -2267,6 +2269,7 @@ def test_anchor_parent_writable_is_refused(
     out = root / "out"
     monkeypatch.setattr(REC, "DEST_ANCHOR", anchor)
     monkeypatch.setattr(REC, "DEST_ROOT", root)
+    _attest(monkeypatch, tmp_path)
     want = (
         "anchor parent is writable by group or other (mode 0775, attested "
         f"{REC.ANCHOR_PARENT_ATTESTED['mode']:04o}, {REC.ATTESTATION_REQUEST})"
@@ -2429,37 +2432,6 @@ def test_uid_map_text_identity(text: str, identity: bool) -> None:
     assert REC._uid_map_text_is_identity(text) is identity
 
 
-@pytest.mark.parametrize("existing", [False, True])
-def test_build_chain_problem_at_open_removes_only_a_created_destination(
-    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any, existing: bool
-) -> None:
-    out, real = tmp_path / "out", REC._walk_chain
-    if existing:
-        out.mkdir(mode=0o755)
-
-    def walk(fd: int, name: str) -> Any:
-        if name == str(out) and out.exists() and calls.append(name) is None and opening:
-            return 0, "chain changed before the open", None
-        return real(fd, name)
-
-    calls: list[str] = []
-    opening: list[bool] = []
-    real_open = REC._open_destination
-
-    def opened(path: Path) -> int:
-        opening.append(True)
-        return real_open(path)
-
-    monkeypatch.setattr(REC, "_walk_chain", walk)
-    monkeypatch.setattr(REC, "_open_destination", opened)
-    rc, _ = _pf(base, tmp_path, monkeypatch, cmd_word="build")
-    err = capsys.readouterr().err
-    assert rc == 2 and opening == [True]
-    assert f"refused: {REF}: chain changed before the open: refusal.json not written" in err
-    assert out.exists() is existing
-    assert not existing or list(out.iterdir()) == []
-
-
 def test_open_redirected_to_a_sibling_under_the_anchor_is_refused(
     base: World, tmp_path: Path, monkeypatch: Any, capsys: Any
 ) -> None:
@@ -2471,10 +2443,14 @@ def test_open_redirected_to_a_sibling_under_the_anchor_is_refused(
     _attest(monkeypatch, tmp_path.parent)
     monkeypatch.setattr(REC, "DEST_ROOT", root)
     want = f"destination {out} is not inside the repository root {root}"
-    with pytest.raises(OSError, match="is not inside the repository root"):
-        REC._open_destination(out)
+    rfd = REC._open_root()
+    try:
+        with pytest.raises(OSError, match="is not inside the repository root"):
+            REC._open_destination(out, rfd)
+    finally:
+        os.close(rfd)
     # a patched inspection that accepts the redirected path: the open itself refuses it
-    monkeypatch.setattr(REC, "_destination_state", lambda o: ("empty", None))
+    monkeypatch.setattr(REC, "_destination_state", lambda o, rfd=None: ("empty", None))
     rc, _ = _pf(base, tmp_path, monkeypatch, cmd_word="build", out=out)
     assert rc == 2
     assert f"refused: {REF}: {want}: refusal.json not written" in capsys.readouterr().err
@@ -2500,20 +2476,82 @@ def test_resolve_rel_refuses_a_symlink_component(tmp_path: Path, present: bool) 
     assert [p.name for p in real.iterdir()] == (["out"] if present else [])
 
 
-@pytest.mark.parametrize("replaced", [True, False])
-def test_failed_open_removes_the_created_directory_by_identity(
-    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any, replaced: bool
+def test_failed_open_leaves_the_created_directory_in_place(
+    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any
 ) -> None:
-    out, moved = tmp_path / "out", tmp_path / "out.moved"
+    out = tmp_path / "out"
 
-    def failing(dfd: int, path: Path) -> None:
-        if replaced:
-            _move_away(out)
+    def failing(dfd: int, path: Path, root_id: tuple[int, int]) -> None:
         raise OSError("injected")
 
     monkeypatch.setattr(REC, "_verify_destination", failing)
     rc, _ = _pf(base, tmp_path, monkeypatch, cmd_word="build")
     err = capsys.readouterr().err
-    assert rc == 2 and f"refused: {REF}: injected" in err
-    assert ("replacement entry was left in place" in err) is replaced
-    assert out.exists() is replaced and moved.exists() is replaced
+    assert rc == 2
+    want = "injected: the created destination directory was left in place"
+    assert f"refused: {REF}: {want}: refusal.json not written" in err
+    assert out.is_dir() and list(out.iterdir()) == []
+
+
+def test_build_root_replaced_after_inspection_writes_nothing_below_the_new_root(
+    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any
+) -> None:
+    root, old = tmp_path / "wt", tmp_path / "wt.old"
+    out = root / "out"
+    root.mkdir(mode=0o755)
+    monkeypatch.setattr(REC, "DEST_ROOT", root)
+    real = REC._destination_state
+
+    def replacing(path: Path, rfd: int | None = None) -> tuple[str, str | None]:
+        result = real(path, rfd)
+        if not old.exists():
+            root.rename(old)
+            root.mkdir(mode=0o755)
+            out.mkdir(mode=0o755)
+        return result
+
+    monkeypatch.setattr(REC, "_destination_state", replacing)
+    rc, _ = _pf(base, tmp_path, monkeypatch, cmd_word="build", out=out)
+    cap = capsys.readouterr()
+    assert rc == 2 and "destination path changed during publication" in cap.err
+    assert "wrote " not in cap.out and "SEAL-OUTCOME" not in cap.out
+    assert list(root.iterdir()) == [out] and list(out.iterdir()) == []
+    assert list((old / "out").iterdir()) == []
+
+
+def test_verification_requires_the_chain_to_pass_through_the_pinned_root(tmp_path: Path) -> None:
+    sib = tmp_path.parent / f"sib-{tmp_path.name}"
+    sib.mkdir(mode=0o700)
+    (sib / "out").mkdir(mode=0o755)
+    (tmp_path / "out").mkdir(mode=0o755)
+    rfd = REC._open_root()
+    fds = [rfd]
+    try:
+        root_id = REC._root_id(rfd)
+        st = os.stat(tmp_path)
+        assert root_id == (st.st_dev, st.st_ino)
+        fds.append(os.open(sib / "out", os.O_RDONLY | os.O_DIRECTORY))
+        with pytest.raises(OSError, match="not under the repository root by its real chain"):
+            REC._verify_destination(fds[-1], sib / "out", root_id)
+        fds.append(os.open(tmp_path / "out", os.O_RDONLY | os.O_DIRECTORY))
+        REC._verify_destination(fds[-1], tmp_path / "out", root_id)
+    finally:
+        for fd in fds:
+            os.close(fd)
+
+
+@pytest.mark.parametrize(
+    ("name", "want"),
+    [("link", "root component link cannot be opened"),
+     ("grp", "root component grp is replaceable by other users")],
+)  # fmt: skip
+def test_root_resolution_refuses_a_replaceable_component(
+    tmp_path: Path, monkeypatch: Any, name: str, want: str
+) -> None:
+    (tmp_path / "real").mkdir(mode=0o755)
+    (tmp_path / "link").symlink_to(tmp_path / "real")
+    (tmp_path / "grp").mkdir()
+    (tmp_path / "grp").chmod(0o775)
+    monkeypatch.setattr(REC, "DEST_ROOT", tmp_path / name)
+    with pytest.raises(OSError, match=want):
+        REC._open_root()
