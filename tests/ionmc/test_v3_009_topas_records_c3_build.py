@@ -1486,6 +1486,8 @@ def test_preflight_ok_writes_nothing_and_reports(
     assert any(k.startswith("run directories (24)") for k in keys)
     assert any("exists=True" in ln for ln in lines if ln.startswith("default nuclear-ion table"))
     assert not any(ln.startswith("SEAL-OUTCOME") for ln in lines)
+    chain = next(ln for ln in lines if ln.startswith("destination chain:"))
+    assert f"verified from {tmp_path}" in chain and "trusted boundary" in chain
 
 
 def test_preflight_leaves_a_previous_refusal_untouched(
@@ -2004,16 +2006,17 @@ def test_build_destination_made_stale_during_assembly_is_a_classified_refusal(
         monkeypatch.setattr(REC, "build_records_c3", alter)
 
     rc, _ = _pf(base, tmp_path, monkeypatch, cmd_word="build", mutate=mutate)
-    err = capsys.readouterr().err
-    reason = "stale output directory" if how == "stale" else f"destination {out} is replaceable"
-    assert rc == 2 and f"refused: {REF}: {reason}" in err
-    assert "refusal.json not written" in err
-    old_dir = out if how == "stale" else tmp_path / "out.moved"
-    kept = ["refusal.json", "x.json"] if how == "stale" else ["refusal.json"]
-    assert sorted(p.name for p in old_dir.iterdir()) == kept
-    assert (old_dir / "refusal.json").read_bytes() == b"old"
-    if how == "replaced":
-        assert "replaceable by other users" in err and list(out.iterdir()) == []
+    cap = capsys.readouterr()
+    assert rc == 2 and "wrote " not in cap.out
+    if how == "stale":
+        assert f"refused: {REF}: stale output directory" in cap.err
+        assert "refusal.json not written" in cap.err
+        assert sorted(p.name for p in out.iterdir()) == ["refusal.json", "x.json"]
+        assert (out / "refusal.json").read_bytes() == b"old"
+    else:  # published into the directory opened before assembly (correction 13 (3))
+        assert f"refused: {REF}: destination path changed during publication: {out}" in cap.err
+        assert (tmp_path / "out.moved" / "seal-outcome.json").is_file()
+        assert list(out.iterdir()) == []
 
 
 def test_build_owner_only_destination_under_a_group_writable_parent(
@@ -2070,7 +2073,7 @@ def test_destination_chain_violation_is_refused(
         anchor.mkdir(mode=0o755)
         monkeypatch.setattr(REC, "DEST_ANCHOR", anchor)
         out = real / "out"
-        want = f"destination {out} is not inside the repository root {anchor}"
+        want = f"destination {out} is not inside the home directory {anchor}"
     else:
         (tmp_path / "link").symlink_to(real)
         out = tmp_path / "link" / ".." / "out"
@@ -2154,3 +2157,71 @@ def test_build_record_write_failure_is_a_classified_refusal(
     out = tmp_path / "out"
     files = sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file())
     assert len(calls) == 2 and files == sorted(calls)
+
+
+def test_destination_outside_the_anchor_is_refused(
+    base: World, tmp_path: Path, tmp_path_factory: Any, monkeypatch: Any, capsys: Any
+) -> None:
+    out = tmp_path_factory.mktemp("sibling") / "out"
+    want = f"destination {out} is not inside the home directory {tmp_path}"
+    rc, argv = _pf(base, tmp_path, monkeypatch, out=out)
+    assert rc == 2 and capsys.readouterr().out.strip().splitlines()[-1].endswith(want)
+    assert REC.main(["build", *argv[1:]]) == 2
+    assert want in capsys.readouterr().err and not out.exists()
+
+
+@pytest.mark.parametrize("path", ["records", "refusal"])
+def test_build_ancestor_replaced_during_assembly(
+    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any, path: str
+) -> None:
+    mid = tmp_path / "mid"
+    out, moved = mid / "out", tmp_path / "mid.moved" / "out"
+    mid.mkdir(mode=0o755)
+    out.mkdir(mode=0o755)
+
+    def mutate(_: Path) -> None:
+        assemble = REC.build_records_c3
+
+        def replacing(*a: Any, **kw: Any) -> Any:
+            mid.rename(tmp_path / "mid.moved")
+            mid.mkdir(mode=0o755)
+            out.mkdir(mode=0o755)
+            if path == "refusal":
+                raise REC.C3Refusal(REC.STOP_REF, "boom", [])
+            return assemble(*a, **kw)
+
+        monkeypatch.setattr(REC, "build_records_c3", replacing)
+
+    rc, _ = _pf(base, tmp_path, monkeypatch, cmd_word="build", out=out, mutate=mutate)
+    cap = capsys.readouterr()
+    assert rc == 2 and "wrote " not in cap.out and "SEAL-OUTCOME" not in cap.out
+    if path == "records":
+        assert "destination path changed during publication" in cap.err
+        assert (moved / "seal-outcome.json").is_file() and (moved / "index.json").is_file()
+    else:
+        assert "refusal.json may be outside the reported path" in cap.err
+        assert [p.name for p in moved.iterdir()] == ["refusal.json"]
+    assert list(out.iterdir()) == []
+
+
+@pytest.mark.parametrize("first_violating_call", [1, 2])
+def test_preflight_chain_violation_item_and_footer_agree(
+    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any, first_violating_call: int
+) -> None:
+    real, calls = REC._chain_problem, []
+    violation = "chain directory X is a symbolic link"
+
+    def chain(out: Path) -> tuple[int, str | None]:
+        calls.append(out)
+        return (0, violation) if len(calls) >= first_violating_call else real(out)
+
+    monkeypatch.setattr(REC, "_chain_problem", chain)
+    rc, _ = _pf(base, tmp_path, monkeypatch)
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert len(calls) == 1  # one inspection drives both the item and the decision
+    shown = f"destination chain: {violation}" in lines
+    assert shown == (first_violating_call == 1)
+    if shown:
+        assert rc == 2 and lines[-1] == f"PREFLIGHT REFUSED {REF}: {violation}"
+    else:
+        assert rc == 0 and lines[-1] == "PREFLIGHT OK"

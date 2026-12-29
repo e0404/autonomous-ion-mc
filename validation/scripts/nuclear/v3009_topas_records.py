@@ -54,7 +54,8 @@ if __name__ == "__main__":  # before any ionmc / v3009_* import (those are lazy,
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-DEST_ANCHOR: Path = ROOT  # correction 12 (2): --out lies inside it; its chain is checked up to it
+# corrections 12 (2), 13 (2): --out lies inside it (the home directory); its chain is checked up to it
+DEST_ANCHOR: Path = Path(os.path.expanduser("~"))
 RESULTS_REL = "validation/results/nuclear/v3-009"
 OUT_REL = f"{RESULTS_REL}/topas"
 SEAL_MANIFEST_REL = f"{RESULTS_REL}/seal-manifest.json"
@@ -1874,7 +1875,7 @@ def _chain_problem(out: Path) -> tuple[int, str | None]:
     ap = Path(os.path.abspath(out))
     anchor = Path(os.path.abspath(DEST_ANCHOR))
     if ap == anchor or not ap.is_relative_to(anchor):
-        return 0, f"destination {out} is not inside the repository root {anchor}"
+        return 0, f"destination {out} is not inside the home directory {anchor}"
     if ".." in out.parts:
         return 0, f"destination {out} contains a '..' component"
     with contextlib.suppress(FileNotFoundError, NotADirectoryError):
@@ -1901,9 +1902,25 @@ def _chain_problem(out: Path) -> tuple[int, str | None]:
 
 def _destination_state(out: Path) -> tuple[str, str | None]:
     """Clarification 14 (b) corrections 6 (2), 7 (2): ``(state, problem)`` of --out, both commands."""
+    return _inspect_destination(out)[:2]
+
+
+def _inspect_destination(out: Path) -> tuple[str, str | None, tuple[int, str | None]]:
+    """``(state, problem, chain)``: the chain is inspected once (correction 13 (4)), so the returned
+    ``chain = (directories verified, violation)`` is the one the decision rests on."""
     try:
-        if problem := _chain_problem(out)[1]:
-            return "chain refused", problem
+        chain = _chain_problem(out)
+    except OSError as exc:
+        why = f"destination {out} cannot be inspected: {type(exc).__name__}: {exc}"
+        return "uninspectable", why, (0, why)
+    if chain[1]:
+        return "chain refused", chain[1], chain
+    return (*_inspect_entry(out), chain)
+
+
+def _inspect_entry(out: Path) -> tuple[str, str | None]:
+    """``(state, problem)`` of the --out entry itself, after its chain was accepted."""
+    try:
         try:
             os.lstat(out)
         except (FileNotFoundError, NotADirectoryError):
@@ -2027,15 +2044,14 @@ def _preflight_c3(a: argparse.Namespace) -> int:
         item(f"run directories ({len(listed)})", ",".join(listed))
         if incomplete:
             raise _ref(f"incomplete run directories: {incomplete}")
-        state, problem = _destination_state(a.out)
+        state, problem, (verified, violation) = _inspect_destination(a.out)
         item("destination", f"{a.out} {state}")
-        try:
-            verified, violation = _chain_problem(a.out)
-        except OSError as exc:
-            verified, violation = 0, f"cannot be inspected: {type(exc).__name__}: {exc}"
-        item("destination chain", violation or f"{verified} directories verified from {DEST_ANCHOR}")
-        if problem:
-            raise _ref(problem)
+        item("destination chain", violation or (
+            f"{verified} directories verified from {DEST_ANCHOR} "
+            "(directories above it are the host's trusted boundary)"
+        ))  # fmt: skip
+        if problem or violation:
+            raise _ref(str(problem or violation))
         head = _external(lambda: default_git().rev_parse("HEAD"))
         clean = _external(_worktree_clean)
         item("HEAD", f"{head} clean={clean}")
@@ -2100,23 +2116,28 @@ def _open_destination(out: Path) -> int:
         os.mkdir(out, 0o755)
     dfd = os.open(out, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
     try:
-        st = os.fstat(dfd)
-        if st.st_uid != _euid() or st.st_mode & 0o022:
-            raise OSError(
-                f"destination {out} is replaceable by other users (owner uid {st.st_uid}, mode "
-                f"{stat.S_IMODE(st.st_mode):04o}; it must be owned by the effective user without "
-                "group or other write permission)"
-            )
-        names = sorted(os.listdir(dfd))
-        if names and not (
-            names == ["refusal.json"]
-            and stat.S_ISREG(os.stat("refusal.json", dir_fd=dfd, follow_symlinks=False).st_mode)
-        ):
-            raise OSError(f"stale output directory {out}: not empty and not a previous refusal.json")
+        _verify_destination(dfd, out)
     except BaseException:
         os.close(dfd)
         raise
     return dfd
+
+
+def _verify_destination(dfd: int, out: Path) -> None:
+    """Owner, mode and listing of the open destination; ``out`` only names it in the message."""
+    st = os.fstat(dfd)
+    if st.st_uid != _euid() or st.st_mode & 0o022:
+        raise OSError(
+            f"destination {out} is replaceable by other users (owner uid {st.st_uid}, mode "
+            f"{stat.S_IMODE(st.st_mode):04o}; it must be owned by the effective user without "
+            "group or other write permission)"
+        )
+    names = sorted(os.listdir(dfd))
+    if names and not (
+        names == ["refusal.json"]
+        and stat.S_ISREG(os.stat("refusal.json", dir_fd=dfd, follow_symlinks=False).st_mode)
+    ):
+        raise OSError(f"stale output directory {out}: not empty and not a previous refusal.json")
 
 
 def _same_directory(dfd: int, out: Path) -> bool:
@@ -2164,74 +2185,84 @@ def _main_c3(a: argparse.Namespace) -> int:
     """``build|check|preflight --campaign 3`` (a refusal writes only ``refusal.json`` on build; exit 2)."""
     if a.cmd == "preflight":
         return _preflight_c3(a)
+    dfd = -1  # build: the destination, opened once before record assembly (correction 13 (3))
     try:
-        if a.cmd == "build" and (why := _cache_env_problem()) is not None:
-            raise _ref(why)
-        if not a.runs:
-            raise _ref(f"{a.cmd} needs --runs FILE")
-        if a.cmd == "build" and not a.log_dir_name:
-            raise _ref("build --campaign 3 needs --log-dir-name <UTC>-<label> (the logged seal run)")
-        if a.cmd == "build":  # F2: a clean destination (missing, empty or a previous refusal only)
-            if (problem := _destination_state(a.out)[1]) is not None:
-                raise _ref(problem)
-        raw_runs = a.runs.read_bytes()
-        attempts = parse_runs_c3(raw_runs.decode())
-        recs = build_records_c3(
-            attempts, a.cache, log_dir_name=a.log_dir_name, verify_seal=a.cmd == "build",
-            runs_path=a.runs, out_path=a.out, runs_sha256=hashlib.sha256(raw_runs).hexdigest(),
-        )  # fmt: skip
-    except ValueError as exc:
-        c = exc if isinstance(exc, C3Refusal) else C3Refusal(
-            STOP_C3 if STOP_C3 in str(exc) else STOP_REF, str(exc), []
-        )
-        print(f"refused: {c}", file=sys.stderr)
-        if a.cmd == "build":
-            if (problem := _destination_state(a.out)[1]) is not None:  # never beside old evidence
-                print(f"{a.out}: {problem}: refusal.json not written", file=sys.stderr)
-            else:
+        try:
+            if a.cmd == "build" and (why := _cache_env_problem()) is not None:
+                raise _ref(why)
+            if not a.runs:
+                raise _ref(f"{a.cmd} needs --runs FILE")
+            if a.cmd == "build" and not a.log_dir_name:
+                raise _ref("build --campaign 3 needs --log-dir-name <UTC>-<label> (the logged seal run)")
+            if a.cmd == "build":  # F2: a clean destination (missing, empty or a previous refusal only)
+                if (problem := _destination_state(a.out)[1]) is not None:
+                    raise _ref(problem)
                 try:
                     dfd = _open_destination(a.out)
-                    try:
-                        _write_refusal(dfd, c)
-                        if not _same_directory(dfd, a.out):
-                            print(
-                                f"{a.out}: destination path changed during publication: "
-                                "refusal.json may be outside the reported path",
-                                file=sys.stderr,
-                            )
-                    finally:
-                        os.close(dfd)
+                except OSError as exc:
+                    print(f"refused: {STOP_REF}: {exc}: refusal.json not written", file=sys.stderr)
+                    return 2
+            raw_runs = a.runs.read_bytes()
+            attempts = parse_runs_c3(raw_runs.decode())
+            recs = build_records_c3(
+                attempts, a.cache, log_dir_name=a.log_dir_name, verify_seal=a.cmd == "build",
+                runs_path=a.runs, out_path=a.out, runs_sha256=hashlib.sha256(raw_runs).hexdigest(),
+            )  # fmt: skip
+        except ValueError as exc:
+            c = exc if isinstance(exc, C3Refusal) else C3Refusal(
+                STOP_C3 if STOP_C3 in str(exc) else STOP_REF, str(exc), []
+            )
+            print(f"refused: {c}", file=sys.stderr)
+            if a.cmd == "build":
+                # before the destination was opened, the path decides; afterwards the descriptor
+                if dfd < 0 and (problem := _destination_state(a.out)[1]) is not None:
+                    # never beside old evidence
+                    print(f"{a.out}: {problem}: refusal.json not written", file=sys.stderr)
+                    return 2
+                try:
+                    if dfd < 0:
+                        dfd = _open_destination(a.out)
+                    else:
+                        _verify_destination(dfd, a.out)  # never beside old evidence
+                    _write_refusal(dfd, c)
+                    if not _same_directory(dfd, a.out):
+                        print(
+                            f"{a.out}: destination path changed during publication: "
+                            "refusal.json may be outside the reported path",
+                            file=sys.stderr,
+                        )
                 except OSError as err:  # the refusal stands; only its record is missing
                     why = f"{type(err).__name__}: {err}"
                     print(f"{a.out}: {why}: refusal.json not written", file=sys.stderr)
-        return 2
-    if a.cmd == "build":
-        try:  # correction 11 (3): the destination may have changed during record assembly
-            dfd = _open_destination(a.out)
-        except OSError as exc:
-            print(f"refused: {STOP_REF}: {exc}: refusal.json not written", file=sys.stderr)
             return 2
-        try:
-            with contextlib.suppress(FileNotFoundError):
-                os.unlink("refusal.json", dir_fd=dfd)
-            for rel, text in recs.items():
-                _create_rel(dfd, rel, text)
-            if not _same_directory(dfd, a.out):  # correction 12 (3): nothing is deleted
-                why = f"destination path changed during publication: {a.out}"
+        if a.cmd == "build":
+            try:  # correction 11 (3): the directory may have changed during record assembly
+                _verify_destination(dfd, a.out)
+            except OSError as exc:
+                print(f"refused: {STOP_REF}: {exc}: refusal.json not written", file=sys.stderr)
+                return 2
+            try:
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink("refusal.json", dir_fd=dfd)
+                for rel, text in recs.items():
+                    _create_rel(dfd, rel, text)
+                if not _same_directory(dfd, a.out):  # correction 12 (3): nothing is deleted
+                    why = f"destination path changed during publication: {a.out}"
+                    print(f"refused: {STOP_REF}: {why}", file=sys.stderr)
+                    return 2
+            except OSError as exc:  # what was written stays; nothing is deleted
+                why = f"record write failed after verification: {exc}"
                 print(f"refused: {STOP_REF}: {why}", file=sys.stderr)
                 return 2
-        except OSError as exc:  # what was written stays; nothing is deleted
-            why = f"record write failed after verification: {exc}"
-            print(f"refused: {STOP_REF}: {why}", file=sys.stderr)
-            return 2
-        finally:
+            print(f"wrote {len(recs)} records under {a.out}")
+            print(SEAL_OUTCOME_LINE.format(
+                manifest_sha256=json.loads(recs["seal-outcome.json"])["manifest_sha256"], log_dir=a.log_dir_name,
+                outputs_manifest_sha256=json.loads(recs["seal-outcome.json"])["outputs_manifest_sha256"],
+            ))  # fmt: skip
+            return 0
+    finally:
+        if dfd >= 0:
             os.close(dfd)
-        print(f"wrote {len(recs)} records under {a.out}")
-        print(SEAL_OUTCOME_LINE.format(
-            manifest_sha256=json.loads(recs["seal-outcome.json"])["manifest_sha256"], log_dir=a.log_dir_name,
-            outputs_manifest_sha256=json.loads(recs["seal-outcome.json"])["outputs_manifest_sha256"],
-        ))  # fmt: skip
-        return 0
     path = a.out / "seal-outcome.json"
     bad = check_seal_outcome_c3(path.read_text(), recs) if path.is_file() else ["missing: seal-outcome.json"]
     if path.is_file():  # the stored file must equal the fully validated expectation, byte for byte
