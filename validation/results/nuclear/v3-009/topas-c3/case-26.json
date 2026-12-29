@@ -1,0 +1,156 @@
+{
+ "campaign": 3,
+ "case": 26,
+ "cuts": "CutForAllParticles = 0.05 mm; CutForElectron = 1 km (campaign 3: like the THIN kind, matched electron cut, delta electrons deposit locally); EMRangeMax = 10 GeV; Ts/MaxStepNumber = 1e7",
+ "e_per_u_mev": 350.0,
+ "histories_per_part": 5000,
+ "ion": "C",
+ "k_parts": 4,
+ "log_totals": {
+  "g4exception_blocks": 0,
+  "g4exception_by_id": {},
+  "histories_reported": 20000,
+  "killed_or_stuck_lines": 0
+ },
+ "n_total": 20000,
+ "per_part": [
+  {
+   "entrance_fluence_zp": 9.905061523119608e-05,
+   "pa_equals_thin_max_rel": 0.0,
+   "pv_removed_fraction": {
+    "z4": 0.0006700605164460365,
+    "z5": 0.000449956505077553
+   },
+   "thin_partial": {
+    "z4": 0.0034312486625896,
+    "z5": 0.011669097557584721
+   },
+   "thin_partial_pa": {
+    "z4": 0.0034312486625896,
+    "z5": 0.011669097557584721
+   },
+   "thin_partial_pv": {
+    "z4": 0.0034289495183386903,
+    "z5": 0.011663846971230301
+   }
+  },
+  {
+   "entrance_fluence_zp": 9.894206523895263e-05,
+   "pa_equals_thin_max_rel": 0.0,
+   "pv_removed_fraction": {
+    "z4": 0.0024898451308734966,
+    "z5": 0.0014303920223912763
+   },
+   "thin_partial": {
+    "z4": 0.002433990487582805,
+    "z5": 0.011007601127886225
+   },
+   "thin_partial_pa": {
+    "z4": 0.002433990487582805,
+    "z5": 0.011007601127886225
+   },
+   "thin_partial_pv": {
+    "z4": 0.0024279302282187044,
+    "z5": 0.01099185594304723
+   }
+  },
+  {
+   "entrance_fluence_zp": 9.880313078562419e-05,
+   "pa_equals_thin_max_rel": 0.0,
+   "pv_removed_fraction": {
+    "z4": 4.679211081819983e-16,
+    "z5": 0.0006363535680969592
+   },
+   "thin_partial": {
+    "z4": 0.002290166055259156,
+    "z5": 0.011800540719058589
+   },
+   "thin_partial_pa": {
+    "z4": 0.002290166055259156,
+    "z5": 0.011800540719058589
+   },
+   "thin_partial_pv": {
+    "z4": 0.0022901660552591546,
+    "z5": 0.011793031402866543
+   }
+  },
+  {
+   "entrance_fluence_zp": 9.872952500979105e-05,
+   "pa_equals_thin_max_rel": 0.0,
+   "pv_removed_fraction": {
+    "z4": 0.002282810203118213,
+    "z5": 0.00019803649750751152
+   },
+   "thin_partial": {
+    "z4": 0.0033580344490504225,
+    "z5": 0.011287530150357411
+   },
+   "thin_partial_pa": {
+    "z4": 0.0033580344490504225,
+    "z5": 0.011287530150357411
+   },
+   "thin_partial_pv": {
+    "z4": 0.003350368693747708,
+    "z5": 0.011285294807420923
+   }
+  }
+ ],
+ "point": {
+  "entrance_fluence_zp": 9.888133406639101e-05,
+  "pa_equals_thin_max_rel": 0.0,
+  "pv_removed_fraction": {
+   "z4": 0.0013914597819885903,
+   "z5": 0.0006719069767969132
+  },
+  "thin_partial": {
+   "z4": 0.002878460504713514,
+   "z5": 0.011441211281690533
+  },
+  "thin_partial_pa": {
+   "z4": 0.002878460504713514,
+   "z5": 0.011441211281690533
+  },
+  "thin_partial_pv": {
+   "z4": 0.002874455242687162,
+   "z5": 0.011433523852007358
+  }
+ },
+ "run_ids": [
+  "REF-4984e2ceb111593c4b8e-2d74114e",
+  "REF-f8a44a0828632fdb4bc0-3cd1c07e",
+  "REF-367a27c99fbbdca87a57-41150847",
+  "REF-aa8d0e8d68cddb53ee4d-b4c6dff0"
+ ],
+ "schema": "ionmc-v3009-topas-case-1",
+ "se_part_to_part": {
+  "entrance_fluence_zp": 7.159267354679369e-08,
+  "pa_equals_thin_max_rel": 0.0,
+  "pv_removed_fraction": {
+   "z4": 0.0006092169384916839,
+   "z5": 0.00026617586682752085
+  },
+  "thin_partial": {
+   "z4": 0.00029989023415348765,
+   "z5": 0.00018089717463299712
+  },
+  "thin_partial_pa": {
+   "z4": 0.00029989023415348765,
+   "z5": 0.00018089717463299712
+  },
+  "thin_partial_pv": {
+   "z4": 0.00029926798420151936,
+   "z5": 0.00018242277104279863
+  }
+ },
+ "seal": {
+  "campaign": 3,
+  "evidence_sha": "87b9f250d0360e9854c92b039a43b21fbc35ff80",
+  "seal_manifest_commit": "89fbfaae4535d44046e57f546557dcfa1442c768",
+  "seal_review_head": "fdd94b95a373b93f724ca7a3946a57c386616beb",
+  "seal_review_id": "REVIEW-18aee963aa9643a6ac6864b787f0e486",
+  "sealing_head_sha": "8e52a05ce418a301749670906c6b6f485d6e5a50",
+  "validation_id": "VAL-20261225-053651-77A645"
+ },
+ "thin": true,
+ "z_p": 6
+}
