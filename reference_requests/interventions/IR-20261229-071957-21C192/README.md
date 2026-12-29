@@ -2,7 +2,7 @@
 
 **Task:** V3-009
 **Category:** inaccessible-information
-**Status:** open
+**Status:** resolved (2026-12-29T08:45:39Z, see response.json)
 
 ## Summary
 

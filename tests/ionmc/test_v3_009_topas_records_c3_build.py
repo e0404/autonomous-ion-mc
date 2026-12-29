@@ -1576,10 +1576,11 @@ def test_preflight_unexpected_exception_ends_in_a_classified_line(
     assert lines[-1] == f"PREFLIGHT REFUSED {REF}: unexpected failure RuntimeError: boom"
 
 
-BAD_DESTINATIONS = ["file", "unwritable", "refusal_dir", "refusal_link"]
+BAD_DESTINATIONS = ["file", "unwritable", "unreadable", "refusal_dir", "refusal_link"]
 DEST_REASON = {
     "file": "is not a directory",
     "unwritable": "no write permission on the destination",
+    "unreadable": "cannot be inspected",
     "refusal_dir": "stale output directory",
     "refusal_link": "stale output directory",
 }
@@ -1593,6 +1594,8 @@ def _bad_destination(tmp: Path, kind: str) -> None:
     out.mkdir()
     if kind == "unwritable":
         out.chmod(0o500)
+    elif kind == "unreadable":
+        out.chmod(0o300)
     elif kind == "refusal_dir":
         (out / "refusal.json").mkdir()
     else:
@@ -1605,7 +1608,10 @@ def _assert_destination_untouched(tmp: Path, kind: str) -> None:
     if kind == "file":
         assert out.read_text() == "evidence"
         return
-    assert [p.name for p in out.iterdir()] == ([] if kind == "unwritable" else ["refusal.json"])
+    if kind == "unreadable":
+        out.chmod(0o700)
+    empty = kind in ("unwritable", "unreadable")
+    assert [p.name for p in out.iterdir()] == ([] if empty else ["refusal.json"])
     if kind == "refusal_dir":
         assert (out / "refusal.json").is_dir() and not list((out / "refusal.json").iterdir())
     elif kind == "refusal_link":
@@ -1614,7 +1620,7 @@ def _assert_destination_untouched(tmp: Path, kind: str) -> None:
 
 
 def _skip_if_root(kind: str) -> None:
-    if kind == "unwritable" and os.geteuid() == 0:
+    if kind in ("unwritable", "unreadable") and os.geteuid() == 0:
         pytest.skip("root ignores directory permissions")
 
 
@@ -1633,7 +1639,7 @@ def test_preflight_refuses_a_bad_destination(
             assert any(ln.startswith("destination:") and "not a directory" in ln for ln in lines)
         _assert_destination_untouched(tmp_path, kind)
     finally:
-        if kind == "unwritable":
+        if kind in ("unwritable", "unreadable"):
             (tmp_path / "out").chmod(0o700)
 
 
@@ -1653,7 +1659,7 @@ def test_build_refuses_a_bad_destination_and_writes_nothing(
         assert DEST_REASON[kind] in err and "refusal.json not written" in err
         _assert_destination_untouched(tmp_path, kind)
     finally:
-        if kind == "unwritable":
+        if kind in ("unwritable", "unreadable"):
             (tmp_path / "out").chmod(0o700)
 
 
@@ -1680,22 +1686,86 @@ def test_preflight_multiline_message_ends_in_one_classified_line(
 
         return f
 
-    spy = None
+    spy = mutate = None
     if handler == "refusal":
         spy = Spy("line1\nline2")
         want, parts = "seal_problem refused at U: line1 | line2", ["line2"]
     elif handler == "environment":
-        monkeypatch.setattr(REC, "parse_runs_c3", raiser(OSError("a\nb")))
+        mutate = lambda _t: monkeypatch.setattr(REC, "default_git", raiser(OSError("a\nb")))  # noqa: E731
         want, parts = "environment failure OSError: a | b", ["a", "b"]
     else:
         monkeypatch.setattr(REC, "_mem_available_kb", raiser(RuntimeError("a\nb")))
         want, parts = "unexpected failure RuntimeError: a | b", ["a", "b"]
-    rc, _ = _pf(base, tmp_path, monkeypatch, spy=spy)
+    rc, _ = _pf(base, tmp_path, monkeypatch, spy=spy, mutate=mutate)
     lines = capsys.readouterr().out.strip().splitlines()
     assert rc == 2 and not (tmp_path / "out").exists()
     assert lines[-1] == f"PREFLIGHT REFUSED {REF}: {want}"
     for part in parts:
         assert f"diagnostic: {part}" in lines
+
+
+def _sticky_refusal(out: Path) -> None:
+    out.mkdir()
+    (out / "refusal.json").write_text("old")
+    out.chmod(0o1777)
+
+
+def test_sticky_destination_of_another_user_is_not_replaceable(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    out = tmp_path / "out"
+    _sticky_refusal(out)
+    assert REC._destination_state(out) == ("only refusal.json", None)
+    other = os.geteuid() + 1
+    monkeypatch.setattr(REC, "_euid", lambda: other)
+    state, problem = REC._destination_state(out)
+    assert state == "refusal.json not replaceable" and "sticky" in problem
+
+
+def test_preflight_refuses_a_non_replaceable_refusal(
+    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any
+) -> None:
+    other = os.geteuid() + 1
+    monkeypatch.setattr(REC, "_euid", lambda: other)
+    rc, _ = _pf(base, tmp_path, monkeypatch, mutate=lambda t: _sticky_refusal(t / "out"))
+    assert rc == 2 and "cannot be replaced" in capsys.readouterr().out.strip().splitlines()[-1]
+    assert (tmp_path / "out" / "refusal.json").read_text() == "old"
+
+
+@pytest.mark.parametrize("kind", ["read_only", "hard_linked"])
+def test_build_replaces_a_previous_refusal_without_opening_it(
+    base: World, tmp_path: Path, kind: str
+) -> None:
+    runs = tmp_path / "runs.txt"
+    runs.write_text("not a runs file\n")  # a refusing build
+    out, other = tmp_path / "out", tmp_path / "other.json"
+    out.mkdir()
+    (out / "refusal.json").write_text("old")
+    if kind == "read_only":
+        (out / "refusal.json").chmod(0o400)
+    else:
+        os.link(out / "refusal.json", other)
+    args = ["build", "--campaign", "3", "--runs", str(runs), "--cache", str(base.cache),
+            "--out", str(out), "--log-dir-name", LOG_NAME]  # fmt: skip
+    assert REC.main(args) == 2
+    assert [p.name for p in out.iterdir()] == ["refusal.json"]
+    assert json.loads((out / "refusal.json").read_text())["stop"]
+    if kind == "hard_linked":
+        assert other.read_text() == "old" and os.stat(other).st_nlink == 1
+
+
+def test_preflight_module_load_failure_is_an_unexpected_failure(
+    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any
+) -> None:
+    def disk(*_a: Any) -> Any:
+        raise OSError("disk")
+
+    rc, _ = _pf(
+        base, tmp_path, monkeypatch, mutate=lambda _t: monkeypatch.setattr(REC, "_modules", disk)
+    )
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert rc == 2 and not (tmp_path / "out").exists()
+    assert lines[-1] == f"PREFLIGHT REFUSED {REF}: unexpected failure OSError: disk"
 
 
 def test_preflight_and_build_logs_are_not_interchangeable(
