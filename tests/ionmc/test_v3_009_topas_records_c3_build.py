@@ -8,6 +8,7 @@ Not a clinical claim."""
 from __future__ import annotations
 
 import datetime
+import errno
 import hashlib
 import importlib.util
 import json
@@ -1491,7 +1492,8 @@ def test_preflight_ok_writes_nothing_and_reports(
     assert any("exists=True" in ln for ln in lines if ln.startswith("default nuclear-ion table"))
     assert not any(ln.startswith("SEAL-OUTCOME") for ln in lines)
     chain = next(ln for ln in lines if ln.startswith("destination chain:"))
-    assert f"verified by descriptor walk from {tmp_path} to {tmp_path.parent};" in chain
+    walked = f"verified by descriptor walk from the repository root {tmp_path} via 1 relative"
+    assert f"{walked} component(s) to {tmp_path.parent};" in chain
     parent = os.stat(tmp_path.parent.parent)
     assert f"anchor parent uid {parent.st_uid} " in chain and f"ino {parent.st_ino};" in chain
     assert "uid_map " in chain
@@ -2076,7 +2078,7 @@ def test_destination_chain_violation_is_refused(
         out = real / "out"
         other = os.geteuid() + 1
         monkeypatch.setattr(REC, "_euid", lambda: other)
-        want = f"chain directory #0 above {real} is replaceable by other users"
+        want = f"chain directory #0 above {tmp_path} is replaceable by other users"
     elif kind == "outside":
         anchor = tmp_path / "anchor"
         anchor.mkdir(mode=0o755)
@@ -2393,3 +2395,61 @@ def test_build_chain_problem_at_open_removes_only_a_created_destination(
     assert f"refused: {REF}: chain changed before the open: refusal.json not written" in err
     assert out.exists() is existing
     assert not existing or list(out.iterdir()) == []
+
+
+def test_open_redirected_to_a_sibling_under_the_anchor_is_refused(
+    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any
+) -> None:
+    root, out = tmp_path / "wt", tmp_path / "other" / "out"
+    root.mkdir(mode=0o755)
+    out.parent.mkdir(mode=0o755)
+    out.mkdir(mode=0o755)
+    monkeypatch.setattr(REC, "DEST_ANCHOR", tmp_path)
+    monkeypatch.setattr(REC, "DEST_ROOT", root)
+    want = f"destination {out} is not inside the repository root {root}"
+    with pytest.raises(OSError, match="is not inside the repository root"):
+        REC._open_destination(out)
+    # a patched inspection that accepts the redirected path: the open itself refuses it
+    monkeypatch.setattr(REC, "_destination_state", lambda o: ("empty", None))
+    rc, _ = _pf(base, tmp_path, monkeypatch, cmd_word="build", out=out)
+    assert rc == 2
+    assert f"refused: {REF}: {want}: refusal.json not written" in capsys.readouterr().err
+    assert list(out.iterdir()) == [] and list(root.iterdir()) == []
+
+
+@pytest.mark.parametrize("present", [False, True])
+def test_resolve_rel_refuses_a_symlink_component(tmp_path: Path, present: bool) -> None:
+    root = tmp_path / "wt"
+    real = root / "realdir"
+    real.mkdir(parents=True, mode=0o755)
+    if present:
+        (real / "out").mkdir(mode=0o755)
+    (root / "link").symlink_to(real)
+    rfd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        with pytest.raises(OSError) as ei:
+            REC._resolve_rel(rfd, ("link", "out"), create=True)
+        assert ei.value.errno in (errno.ELOOP, errno.ENOTDIR)
+        os.fstat(rfd)  # the caller's descriptor stays open
+    finally:
+        os.close(rfd)
+    assert [p.name for p in real.iterdir()] == (["out"] if present else [])
+
+
+@pytest.mark.parametrize("replaced", [True, False])
+def test_failed_open_removes_the_created_directory_by_identity(
+    base: World, tmp_path: Path, monkeypatch: Any, capsys: Any, replaced: bool
+) -> None:
+    out, moved = tmp_path / "out", tmp_path / "out.moved"
+
+    def failing(dfd: int, path: Path) -> None:
+        if replaced:
+            _move_away(out)
+        raise OSError("injected")
+
+    monkeypatch.setattr(REC, "_verify_destination", failing)
+    rc, _ = _pf(base, tmp_path, monkeypatch, cmd_word="build")
+    err = capsys.readouterr().err
+    assert rc == 2 and f"refused: {REF}: injected" in err
+    assert ("replacement entry was left in place" in err) is replaced
+    assert out.exists() is replaced and moved.exists() is replaced

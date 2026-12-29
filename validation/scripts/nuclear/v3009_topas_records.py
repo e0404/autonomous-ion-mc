@@ -2000,6 +2000,58 @@ def _chain_problem(out: Path) -> tuple[int, str | None]:
     return n, None
 
 
+def _open_root() -> int:
+    """Correction 16 (2): the repository root as a descriptor, its chain verified by the walk."""
+    rfd = os.open(DEST_ROOT, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        if problem := _walk_chain(rfd, str(DEST_ROOT))[1]:
+            raise OSError(problem)
+    except BaseException:
+        os.close(rfd)
+        raise
+    return rfd
+
+
+def _rel_parts(out: Path) -> tuple[str, ...]:
+    """The components of --out below the repository root (lexical; ``_chain_problem`` refuses
+    '..'). An --out that is not strictly inside the root is an OSError."""
+    root = Path(os.path.abspath(DEST_ROOT))
+    try:
+        parts = Path(os.path.abspath(out)).relative_to(root).parts
+    except ValueError:
+        parts = ()
+    if not parts:
+        raise OSError(f"destination {out} is not inside the repository root {root}")
+    return parts
+
+
+def _resolve_rel(rfd: int, rel_parts: tuple[str, ...], *, create: bool) -> tuple[int, int, bool]:
+    """Correction 16 (2): resolve ``rel_parts`` from the root descriptor, one component at a time,
+    never following a symbolic link. Returns ``(parent_fd, dest_fd, created)``; ``dest_fd`` is -1
+    when the last component is absent and ``create`` is false. ``parent_fd`` is ``rfd`` itself for a
+    single component; the caller owns ``rfd`` and closes the other descriptors."""
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    *dirs, last = rel_parts
+    cur = rfd
+    try:
+        for part in dirs:
+            fd = os.open(part, flags, dir_fd=cur)
+            if cur != rfd:
+                os.close(cur)
+            cur = fd
+        try:
+            return cur, os.open(last, flags, dir_fd=cur), False
+        except FileNotFoundError:
+            if not create:
+                return cur, -1, False
+        os.mkdir(last, 0o755, dir_fd=cur)
+        return cur, os.open(last, flags, dir_fd=cur), True
+    except BaseException:
+        if cur != rfd:
+            os.close(cur)
+        raise
+
+
 def _destination_state(out: Path) -> tuple[str, str | None]:
     """Clarification 14 (b) corrections 6 (2), 7 (2): ``(state, problem)`` of --out, both commands."""
     return _inspect_destination(out)[:2]
@@ -2008,7 +2060,8 @@ def _destination_state(out: Path) -> tuple[str, str | None]:
 def _inspect_destination(out: Path) -> tuple[str, str | None, tuple[str | None, str]]:
     """``(state, problem, chain)``: the chain is inspected once (correction 13 (4)), so the returned
     ``chain = (violation, description)`` is the one the decision rests on. The lexical gate comes
-    first, then the entry checks, then the descriptor walk from --out (its parent when absent)."""
+    first, then the entry checks, then the read-only resolution of --out from the verified root
+    descriptor and the descriptor walk from --out (its parent when absent); nothing is created."""
     try:
         lexical = _chain_problem(out)[1]
         if lexical:
@@ -2016,18 +2069,33 @@ def _inspect_destination(out: Path) -> tuple[str, str | None, tuple[str | None, 
         state, problem = _inspect_entry(out)
         if problem:
             return state, problem, (None, "not walked: the destination entry is refused")
-        start = out.parent if state == "absent" else out
-        fd = os.open(start, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        rfd = parent = dfd = -1
         try:
-            n, violation, info = _walk_chain(fd, str(start))
+            try:
+                rfd = _open_root()
+                parts = _rel_parts(out)
+            except OSError as exc:
+                return "chain refused", str(exc), (str(exc), str(exc))
+            try:
+                parent, dfd, _ = _resolve_rel(rfd, parts, create=False)
+            except OSError as exc:
+                why = (
+                    "destination component cannot be opened relative to the repository root: "
+                    f"{type(exc).__name__}: {exc}"
+                )
+                return "chain refused", why, (why, why)
+            fd, name = (dfd, str(out)) if dfd >= 0 else (parent, str(out.parent))
+            n, violation, info = _walk_chain(fd, name)
         finally:
-            os.close(fd)
+            for fd in {dfd, parent, rfd} - {-1}:
+                os.close(fd)
         if violation or info is None:
             return "chain refused", violation, (violation, str(violation))
         uid, mode, dev, ino = info
         return state, None, (None, (
-            f"{n} directories verified by descriptor walk from {start} to {_anchor()}; anchor "
-            f"parent uid {uid} mode {mode:04o} dev {dev} ino {ino}; uid_map {_uid_map_text()!r}"
+            f"{n} directories verified by descriptor walk from the repository root {DEST_ROOT} via "
+            f"{len(parts)} relative component(s) to {_anchor()}; anchor parent uid {uid} mode "
+            f"{mode:04o} dev {dev} ino {ino}; uid_map {_uid_map_text()!r}"
         ))  # fmt: skip
     except KeyError:
         why = _no_password_entry()
@@ -2225,22 +2293,49 @@ def _preflight_c3(a: argparse.Namespace) -> int:
 
 
 def _open_destination(out: Path) -> int:
-    """Clarification 14 (b) correction 11 (2): a verified descriptor of --out (created if absent).
+    """Clarification 14 (b) correction 11 (2): a verified descriptor of --out (created if absent),
+    resolved from the verified repository-root descriptor (correction 16 (2)).
 
-    The build writes only relative to it; no pathname under ``out`` is resolved afterwards."""
-    created = not out.exists()
-    if created:
-        os.mkdir(out, 0o755)
-    dfd = os.open(out, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    The build writes only relative to it; no pathname under ``out`` is resolved afterwards. A
+    directory created here that fails verification is removed by identity (correction 16 (3))."""
+    rfd = _open_root()
+    parent = -1
     try:
-        _verify_destination(dfd, out)
-    except BaseException:
-        os.close(dfd)
-        if created:  # a refused open leaves no empty --out behind (rmdir keeps a non-empty one)
-            with contextlib.suppress(OSError):
-                os.rmdir(out)
-        raise
-    return dfd
+        parts = _rel_parts(out)
+        parent, dfd, created = _resolve_rel(rfd, parts, create=True)
+        made: os.stat_result | None = None
+        try:
+            made = os.fstat(dfd) if created else None
+            _verify_destination(dfd, out)
+        except BaseException as exc:
+            try:
+                if made is not None and not _remove_created(parent, parts[-1], made):
+                    raise OSError(
+                        f"{exc}: a replacement entry was left in place at the destination path"
+                    ) from exc
+            finally:
+                os.close(dfd)
+            raise
+        return dfd
+    finally:
+        if parent >= 0 and parent != rfd:
+            os.close(parent)
+        os.close(rfd)
+
+
+def _remove_created(parent: int, name: str, made: os.stat_result) -> bool:
+    """Remove ``name`` below ``parent`` only if it is still the directory ``made`` (a refused open
+    leaves no empty --out behind). False if another entry is there; it is left in place."""
+    try:
+        now = os.lstat(name, dir_fd=parent)
+    except FileNotFoundError:
+        return True
+    same = (now.st_dev, now.st_ino) == (made.st_dev, made.st_ino)
+    if not (stat.S_ISDIR(now.st_mode) and same):
+        return False
+    with contextlib.suppress(OSError):  # rmdir keeps a non-empty directory
+        os.rmdir(name, dir_fd=parent)
+    return True
 
 
 def _verify_destination(dfd: int, out: Path) -> None:
