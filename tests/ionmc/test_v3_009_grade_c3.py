@@ -1274,17 +1274,6 @@ def test_run_c3_refuses_before_reading_when_both_targets_exist(
         assert str(target) in str(err.value) and target.read_bytes() == b"recorded"
 
 
-def test_run_c3_refuses_when_only_the_second_record_exists(
-    tmp_path: Path, monkeypatch: Any
-) -> None:
-    fx = Fx(tmp_path, good=ALL_GOOD)
-    target = fx.res / "c3" / "thin-c3.json"
-    target.write_bytes(b"recorded")
-    with pytest.raises(G.GradeError, match="not an interrupted publish"):
-        fx.run()
-    assert target.read_bytes() == b"recorded" and not (fx.res / "c3" / "main-c3.json").exists()
-
-
 def _forbid_evidence(monkeypatch: Any) -> None:
     def read(*args: Any, **kwargs: Any) -> Any:
         pytest.fail("evidence was read")
@@ -1367,168 +1356,26 @@ def _interrupt_publish(fx: Fx, monkeypatch: Any, at: int = 2) -> None:
     assert len(_staged(fx, ".main-c3.json.*.staged")) == 2 - at
 
 
-@pytest.mark.parametrize("leftover_main", [False, True])
-def test_run_c3_completes_an_interrupted_publish(
-    tmp_path: Path, monkeypatch: Any, leftover_main: bool
-) -> None:
-    fx = Fx(tmp_path, good=ALL_GOOD)
-    _interrupt_publish(fx, monkeypatch)
-    before = (fx.res / "c3/main-c3.json").read_bytes()
-    if leftover_main:  # interrupted between the link and the removal of the staging file
-        (fx.res / "c3" / f".main-c3.json.{sha(before)}.staged").write_bytes(before)
-    staged = _staged(fx, ".thin-c3.json.*.staged")[0].read_bytes()
-    _forbid_evidence(monkeypatch)
-    res = fx.run()
-    assert set(res) == {"main", "thin"}
-    assert (fx.res / "c3/main-c3.json").read_bytes() == before
-    assert (fx.res / "c3/thin-c3.json").read_bytes() == staged
-    assert not _staged(fx, ".*.staged")
-
-
-def test_run_c3_publishes_a_complete_staged_pair_without_grading(
-    tmp_path: Path, monkeypatch: Any
-) -> None:
-    fx = Fx(tmp_path, good=ALL_GOOD)
-    _interrupt_publish(fx, monkeypatch, at=1)
-    want = {
-        n: _staged(fx, f".{n}.*.staged")[0].read_bytes() for n in ("main-c3.json", "thin-c3.json")
-    }
-    _forbid_evidence(monkeypatch)
-    res = fx.run()
-    assert set(res) == {"main", "thin"}
-    assert all((fx.res / "c3" / n).read_bytes() == b for n, b in want.items())
-    assert not _staged(fx, ".*.staged")
-
-
 @pytest.mark.parametrize(
-    "what", ["extra", "main_only", "thin_only", "main_altered", "thin_altered"]
+    "what", ["main_only", "thin_only", "staged_only", "stray_staged", "staged_beside_main"]
 )
-def test_run_c3_refuses_unverified_staged_files_with_nothing_published(
+def test_run_c3_refuses_an_interrupted_publication_state(
     tmp_path: Path, monkeypatch: Any, what: str
 ) -> None:
     fx = Fx(tmp_path, good=ALL_GOOD)
-    _interrupt_publish(fx, monkeypatch, at=1)
-    main = _staged(fx, ".main-c3.json.*.staged")[0]
-    if what == "extra":
-        (fx.res / "c3/.other.0123.staged").write_bytes(b"x")
-    elif what == "main_only":
+    c3 = fx.res / "c3"
+    if what == "main_only":
+        _interrupt_publish(fx, monkeypatch, at=2)
         _staged(fx, ".thin-c3.json.*.staged")[0].unlink()
     elif what == "thin_only":
-        main.unlink()
-    elif what == "thin_altered":
-        thin = _staged(fx, ".thin-c3.json.*.staged")[0]
-        thin.write_bytes(_flip_verdict(thin.read_bytes()))
+        (c3 / "thin-c3.json").write_bytes(b"recorded")
+    elif what == "staged_only":
+        _interrupt_publish(fx, monkeypatch, at=1)
+    elif what == "stray_staged":
+        (c3 / ".other.staged").write_bytes(b"x")
     else:
-        main.write_bytes(main.read_bytes() + b" ")
-    _refuses(fx, monkeypatch, "not a complete verified publication")
-
-
-def test_run_c3_refuses_completion_without_a_staged_publication(
-    tmp_path: Path, monkeypatch: Any
-) -> None:
-    fx = Fx(tmp_path, good=ALL_GOOD)
-    _interrupt_publish(fx, monkeypatch)
-    _staged(fx, ".thin-c3.json.*.staged")[0].unlink()
-    _refuses(fx, monkeypatch, "not the publication bound")
-
-
-def test_run_c3_refuses_a_staged_thin_record_of_another_run(
-    tmp_path: Path, monkeypatch: Any
-) -> None:
-    fx = Fx(tmp_path, good=ALL_GOOD)
-    _interrupt_publish(fx, monkeypatch)
-    _staged(fx, ".thin-c3.json.*.staged")[0].rename(
-        fx.res / "c3" / f".thin-c3.json.{'0' * 64}.staged"
-    )
-    _refuses(fx, monkeypatch, "not the publication bound")
-
-
-def _flip_verdict(raw: bytes) -> bytes:
-    """A canonical, self-consistent thin record with a changed verdict."""
-    rec = G.loads(raw.decode())
-    assert rec["cons5"]["verdict"] == "PASS"
-    rec["cons5"]["verdict"] = "FAIL"
-    return G.dumps(G.with_digest(rec)).encode()
-
-
-def _bound_main(main_raw: bytes, thin_raw: bytes) -> bytes:
-    """``main_raw`` rebuilt (digest recomputed) to commit to ``thin_raw``."""
-    rec = {**G.loads(main_raw.decode()), "thin_sha256": sha(thin_raw)}
-    return G.dumps(G.with_digest(rec)).encode()
-
-
-def _rebind_main(fx: Fx) -> None:
-    """Rebuild the published main around the current staged thin, so the later checks are
-    reached."""
-    main = fx.res / "c3/main-c3.json"
-    thin = _staged(fx, ".thin-c3.json.*.staged")[0]
-    main.write_bytes(_bound_main(main.read_bytes(), thin.read_bytes()))
-    thin.rename(thin.parent / f".thin-c3.json.{sha(main.read_bytes())}.staged")
-
-
-@pytest.mark.parametrize(
-    "what,match", [("space", "corrupt"), ("field", "differs from main-c3.json in U")]
-)
-def test_run_c3_refuses_completion_of_a_tampered_staged_record(
-    tmp_path: Path, monkeypatch: Any, what: str, match: str
-) -> None:
-    fx = Fx(tmp_path, good=ALL_GOOD)
-    _interrupt_publish(fx, monkeypatch)
-    staged = _staged(fx, ".thin-c3.json.*.staged")[0]
-    if what == "space":
-        staged.write_bytes(staged.read_bytes() + b" ")
-    else:  # canonical and self-consistent, but not from the same grading
-        rec = G.with_digest({**G.loads(staged.read_text()), "U": HEX["T"]})
-        staged.write_bytes(G.dumps(rec).encode())
-    _rebind_main(fx)
-    _refuses(fx, monkeypatch, match)
-
-
-def test_run_c3_refuses_a_staged_thin_with_changed_verdicts(
-    tmp_path: Path, monkeypatch: Any
-) -> None:
-    fx = Fx(tmp_path, good=ALL_GOOD)
-    _interrupt_publish(fx, monkeypatch)
-    staged = _staged(fx, ".thin-c3.json.*.staged")[0]
-    staged.write_bytes(_flip_verdict(staged.read_bytes()))
-    _refuses(fx, monkeypatch, "does not match the binding")
-
-
-def test_run_c3_refuses_completion_with_a_rebuilt_staged_pair(
-    tmp_path: Path, monkeypatch: Any
-) -> None:
-    fx = Fx(tmp_path, good=ALL_GOOD)
-    _interrupt_publish(fx, monkeypatch)
-    staged = _staged(fx, ".thin-c3.json.*.staged")[0]
-    thin = _flip_verdict(staged.read_bytes())
-    main = _bound_main((fx.res / "c3/main-c3.json").read_bytes(), thin)
-    staged.unlink()
-    (fx.res / "c3" / f".main-c3.json.{sha(main)}.staged").write_bytes(main)
-    (fx.res / "c3" / f".thin-c3.json.{sha(main)}.staged").write_bytes(thin)
-    _refuses(fx, monkeypatch, "not the publication bound")
-
-
-def test_run_c3_refuses_completion_with_an_unrelated_staged_file(
-    tmp_path: Path, monkeypatch: Any
-) -> None:
-    fx = Fx(tmp_path, good=ALL_GOOD)
-    _interrupt_publish(fx, monkeypatch)
-    (fx.res / "c3/.other.staged").write_bytes(b"x")
-    _refuses(fx, monkeypatch, "not the publication bound")
-
-
-def test_run_c3_refuses_completion_when_main_has_no_thin_binding(
-    tmp_path: Path, monkeypatch: Any
-) -> None:
-    fx = Fx(tmp_path, good=ALL_GOOD)
-    _interrupt_publish(fx, monkeypatch)
-    main = fx.res / "c3/main-c3.json"
-    rec = G.loads(main.read_text())
-    del rec["thin_sha256"]
-    main.write_bytes(G.dumps(G.with_digest(rec)).encode())
-    thin = _staged(fx, ".thin-c3.json.*.staged")[0]
-    thin.rename(thin.parent / f".thin-c3.json.{sha(main.read_bytes())}.staged")
-    _refuses(fx, monkeypatch, "no thin binding")
+        _interrupt_publish(fx, monkeypatch, at=2)
+    _refuses(fx, monkeypatch, "dated disposition")
 
 
 def test_main_record_binds_the_thin_bytes(tmp_path: Path) -> None:
@@ -1538,113 +1385,37 @@ def test_main_record_binds_the_thin_bytes(tmp_path: Path) -> None:
     assert "thin_sha256" not in res["thin"]
 
 
-def _record_publish_events(monkeypatch: Any) -> list[tuple[str, str]]:
-    events: list[tuple[str, str]] = []
-    real_sync, real_link = G._fsync_dir, G.os.link
+def test_publish_c3_syncs_files_and_directory_before_publishing(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    events: list[tuple[str, Any]] = []
+    linked: dict[str, int] = {}
+    real_fsync, real_dir, real_link = G.os.fsync, G._fsync_dir, G.os.link
 
-    def sync(path: Path) -> None:
-        events.append(("sync", path.name))
-        real_sync(path)
+    def fsync(fd: int) -> None:
+        events.append(("fsync", os.fstat(fd).st_ino))
+        real_fsync(fd)
+
+    def sync_dir(path: Path) -> None:
+        events.append(("sync_dir", path.name))
+        real_dir(path)
 
     def link(src: Path, dst: Path) -> None:
+        linked[Path(dst).name] = os.stat(src).st_ino
         events.append(("link", Path(dst).name))
         real_link(src, dst)
 
-    monkeypatch.setattr(G, "_fsync_dir", sync)
+    monkeypatch.setattr(G.os, "fsync", fsync)
+    monkeypatch.setattr(G, "_fsync_dir", sync_dir)
     monkeypatch.setattr(G.os, "link", link)
-    return events
-
-
-SYNCED_PUBLISH = [
-    ("sync", "c3"),
-    ("link", "main-c3.json"),
-    ("sync", "c3"),
-    ("link", "thin-c3.json"),
-    ("sync", "c3"),
-]
-
-
-def test_resume_c3_syncs_the_directory_before_publishing(tmp_path: Path, monkeypatch: Any) -> None:
-    fx = Fx(tmp_path, good=ALL_GOOD)
-    _interrupt_publish(fx, monkeypatch, at=1)
-    events = _record_publish_events(monkeypatch)
-    _forbid_evidence(monkeypatch)
-    fx.run()
-    assert events == SYNCED_PUBLISH
-
-
-def test_publish_c3_syncs_the_directory_before_publishing(tmp_path: Path, monkeypatch: Any) -> None:
-    events = _record_publish_events(monkeypatch)
     fx = Fx(tmp_path, good=ALL_GOOD)
     fx.run()
-    assert events == SYNCED_PUBLISH
+    first_dir = events.index(("sync_dir", "c3"))
+    first_link = events.index(("link", "main-c3.json"))
+    assert first_dir < first_link < events.index(("link", "thin-c3.json"))
+    for name in ("main-c3.json", "thin-c3.json"):
+        assert events.index(("fsync", linked[name])) < first_dir
     assert not _staged(fx, ".*.staged")
-
-
-@pytest.mark.parametrize("at", [2, 1])  # 2: completion of thin; 1: resume of the pair
-def test_recovery_syncs_the_staged_files_before_the_directory_and_links(
-    tmp_path: Path, monkeypatch: Any, at: int
-) -> None:
-    fx = Fx(tmp_path, good=ALL_GOOD)
-    with monkeypatch.context() as m:  # the interrupted run left its staging files unsynced
-        m.setattr(G.os, "fsync", lambda fd: None)
-        _interrupt_publish(fx, monkeypatch, at=at)
-    staged = {p.name.split(".json.")[0][1:]: p.name for p in _staged(fx, ".*.staged")}
-    events = _record_publish_events(monkeypatch)
-    real = G._fsync_file
-
-    def sync_file(path: Path) -> None:
-        events.append(("file", path.name))
-        real(path)
-
-    monkeypatch.setattr(G, "_fsync_file", sync_file)
-    _forbid_evidence(monkeypatch)
-    fx.run()
-    if at == 2:
-        want = [("file", staged["thin-c3"]), ("sync", "c3"), *SYNCED_PUBLISH[3:]]
-    else:
-        want = [("file", staged["main-c3"]), ("file", staged["thin-c3"]), *SYNCED_PUBLISH]
-    assert events == want
-
-
-@pytest.mark.parametrize("at", [2, 1])
-@pytest.mark.parametrize("what", ["fifo", "symlink"])
-def test_recovery_refuses_a_non_regular_staged_entry(
-    tmp_path: Path, monkeypatch: Any, what: str, at: int
-) -> None:
-    fx = Fx(tmp_path, good=ALL_GOOD)
-    _interrupt_publish(fx, monkeypatch, at=at)
-    thin = _staged(fx, ".thin-c3.json.*.staged")[0]
-    copy = tmp_path / "thin-copy"
-    copy.write_bytes(thin.read_bytes())
-    thin.unlink()
-    if what == "fifo":
-        os.mkfifo(thin)  # never opened here: reading it would block
-    else:
-        thin.symlink_to(copy)
-    before = sorted(p.name for p in (fx.res / "c3").iterdir())
-    _forbid_evidence(monkeypatch)
-    real_read = Path.read_bytes
-
-    def read_bytes(self: Path) -> bytes:
-        assert ".staged" not in self.name, "a staged entry was read"
-        return real_read(self)
-
-    monkeypatch.setattr(Path, "read_bytes", read_bytes)
-    with pytest.raises(G.GradeError, match="dated disposition"):
-        fx.run()
-    assert sorted(p.name for p in (fx.res / "c3").iterdir()) == before
-
-
-@pytest.mark.parametrize("what", ["crlf", "replaced"])
-def test_run_c3_refuses_completion_when_main_was_changed(
-    tmp_path: Path, monkeypatch: Any, what: str
-) -> None:
-    fx = Fx(tmp_path, good=ALL_GOOD)
-    _interrupt_publish(fx, monkeypatch)
-    main = fx.res / "c3/main-c3.json"
-    main.write_bytes(main.read_bytes().replace(b"\n", b"\r\n") if what == "crlf" else b'{"x": 1}')
-    _refuses(fx, monkeypatch, "not in canonical form")
 
 
 def test_write_once_compares_bytes_not_decoded_text(tmp_path: Path) -> None:

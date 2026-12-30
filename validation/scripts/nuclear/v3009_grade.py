@@ -54,7 +54,6 @@ import importlib.util
 import json
 import math
 import os
-import re
 import secrets
 import sys
 from pathlib import Path
@@ -1227,20 +1226,6 @@ def stage_record(path: Path, data: bytes, token: str | None = None) -> Path:
     return tmp
 
 
-def _fsync_file(path: Path) -> None:
-    """Make the content of an existing file durable."""
-    fd = os.open(path, os.O_RDONLY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-
-
-def _regular(path: Path) -> bool:
-    """A regular file and not a symlink (reading anything else, e.g. a pipe, could block)."""
-    return path.is_file() and not path.is_symlink()
-
-
 def _fsync_dir(path: Path) -> None:
     """Make the entries of directory ``path`` durable."""
     fd = os.open(path, os.O_RDONLY)
@@ -1252,7 +1237,7 @@ def _fsync_dir(path: Path) -> None:
 
 def publish_staged(staged: Path, path: Path, data: bytes) -> None:
     """Publish a staged record without ever replacing ``path``; the staging file is removed once
-    ``path`` holds ``data`` durably and is left in place on any failure (the recovery source)."""
+    ``path`` holds ``data`` durably and is left in place on any failure."""
     try:
         os.link(staged, path)  # atomic publish that never replaces an existing record
     except FileExistsError:
@@ -2052,110 +2037,10 @@ def c3_report(kind: str, rec: dict[str, Any], sentences: dict[str, str]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _c3_record(raw: bytes, label: str, kind: str) -> dict[str, Any]:
-    """A campaign-3 record from bytes: canonical form, own digest and ``kind`` all verified."""
-    try:
-        rec = loads(raw.decode("utf-8"))
-        canonical = dumps(rec).encode("utf-8") == raw
-        intact = with_digest(rec)["digest"] == rec.get("digest")
-    except (ValueError, AttributeError):
-        canonical = intact = False
-    if not canonical:
-        raise GradeError(f"{label}: corrupt record, not in canonical form")
-    if not intact:
-        raise GradeError(f"{label}: corrupt record, digest does not match its content")
-    if rec.get("kind") != kind:
-        raise GradeError(f"{label}: kind is not {kind}")
-    return rec  # type: ignore[no-any-return]
-
-
-def _c3_pair(main_raw: bytes, thin_raw: bytes) -> dict[str, Any]:
-    """Both records verified and agreeing on the fields one grading run gives to both."""
-    main_rec = _c3_record(main_raw, "main-c3.json", "main-c3")
-    thin_rec = _c3_record(thin_raw, "staged thin-c3.json", "thin-c3")
-    for k in ("U", "manifest_sha256", "seal", "seal_outcome", "stop_flags", "stop", "labels",
-              "plan_sentences"):  # fmt: skip
-        if (k in main_rec, main_rec.get(k)) != (k in thin_rec, thin_rec.get(k)):
-            raise GradeError(f"staged thin-c3.json differs from main-c3.json in {k}")
-    return {"main": main_rec, "thin": thin_rec}
-
-
-def complete_c3_publish(out: Path) -> dict[str, Any]:
-    """Publish ``thin-c3.json`` from the staged record that the published ``main-c3.json`` commits
-    to (``thin_sha256``).  Nothing is graded and no evidence is read."""
-    main_raw = (out / "main-c3.json").read_bytes()
-    binding = _c3_record(main_raw, "main-c3.json", "main-c3").get("thin_sha256")
-    if not (isinstance(binding, str) and re.fullmatch("[0-9a-f]{64}", binding)):
-        raise GradeError(
-            "published main-c3.json carries no thin binding (write-once); grading is not repeated"
-        )
-    token = sha(main_raw)
-    s_main = out / f".main-c3.json.{token}.staged"
-    s_thin = out / f".thin-c3.json.{token}.staged"
-    staged = sorted(out.glob(".*.staged"))
-    if not all(map(_regular, staged)) or (
-        staged != [s_thin]
-        and not (staged == sorted([s_main, s_thin]) and s_main.read_bytes() == main_raw)
-    ):
-        raise GradeError(
-            "staged files present in c3/ that are not the publication bound to main-c3.json; they "
-            "are left for a dated disposition; nothing is graded: "
-            f"{', '.join(f.name for f in staged)}"
-        )
-    thin_raw = s_thin.read_bytes()
-    if sha(thin_raw) != binding:
-        raise GradeError(
-            "staged thin-c3.json does not match the binding in main-c3.json (write-once); "
-            "grading is not repeated"
-        )
-    res = _c3_pair(main_raw, thin_raw)
-    _fsync_file(s_thin)  # the interrupted run may not have synced it
-    _fsync_dir(out)
-    publish_staged(s_thin, out / "thin-c3.json", thin_raw)
-    s_main.unlink(missing_ok=True)  # if present it is byte-identical to the published record
-    return res
-
-
-def resume_c3_staged(out: Path) -> dict[str, Any] | None:
-    """With neither record published: ``None`` if nothing is staged; a complete verified staged
-    pair (nothing else staged, main committing to the thin bytes) is published without grading;
-    anything else refuses."""
-    staged = sorted(out.glob(".*.staged"))
-    if not staged:
-        return None
-    msg = (
-        "staged files present in c3/ that are not a complete verified publication; they are left "
-        f"for a dated disposition; nothing is graded: {', '.join(f.name for f in staged)}"
-    )
-    mains = list(out.glob(".main-c3.json.*.staged"))
-    if not all(map(_regular, staged)) or len(mains) != 1:
-        raise GradeError(msg)
-    main_raw = mains[0].read_bytes()
-    token = sha(main_raw)
-    s_main = out / f".main-c3.json.{token}.staged"
-    s_thin = out / f".thin-c3.json.{token}.staged"
-    if staged != sorted([s_main, s_thin]):
-        raise GradeError(msg)
-    thin_raw = s_thin.read_bytes()
-    try:
-        main_rec = _c3_record(main_raw, "main-c3.json", "main-c3")
-        if main_rec.get("thin_sha256") != sha(thin_raw):
-            raise GradeError("staged thin-c3.json does not match the binding in main-c3.json")
-        res = _c3_pair(main_raw, thin_raw)
-    except GradeError as exc:
-        raise GradeError(f"{msg} ({exc})") from None
-    _fsync_file(s_main)  # the interrupted run may not have synced them
-    _fsync_file(s_thin)
-    _fsync_dir(out)  # the staging entries are durable before either final name exists
-    publish_staged(s_main, out / "main-c3.json", main_raw)
-    publish_staged(s_thin, out / "thin-c3.json", thin_raw)
-    return res
-
-
 def _publish_c3(out: Path, main_rec: dict[str, Any], thin_rec: dict[str, Any]) -> None:
     """Stage both campaign-3 records under one token (sha256 of the main bytes), sync the
-    directory, then publish main before thin.  An interruption leaves the staged files as the
-    recovery source."""
+    directory, then publish main before thin.  An interruption leaves what it wrote in place; the
+    next run refuses."""
     main_data, thin_data = dumps(main_rec).encode("utf-8"), dumps(thin_rec).encode("utf-8")
     token = sha(main_data)
     s_main = stage_record(out / "main-c3.json", main_data, token)
@@ -2171,11 +2056,10 @@ def run_c3(results: Path = RESULTS, *, plan: Path | None = None, git: Any = None
     """Grade campaign 3 once and write ``c3/main-c3.json`` (22-24, controls, CONS-5, components)
     and ``c3/thin-c3.json`` (25-27).  Every verdict is final (write-once).  A passing control is
     recorded as NOT PROVEN for its (row, ion) and sets the section F STOP flag; the exit stays 0.
-    The repository results tree refuses outright.  Then, before any evidence is read: both local
-    records refuse; a record committed at HEAD or ever added in its history refuses.  A published
-    ``main-c3.json`` alone, or a complete staged publication, is completed from staging without
-    grading;
-    ``thin-c3.json`` alone and any other staged file refuse."""
+    The repository results tree refuses outright, as do two local records and a record committed
+    at HEAD or ever added in its history.  A single local record or any staged file (an
+    interrupted or foreign publication) refuses too: it is left for a dated disposition and
+    grading is not repeated."""
     if results.resolve() == RESULTS.resolve():
         raise GradeError(
             f"campaign 3 is graded and recorded ({C3_GRADING_RECORDED}); the repository results "
@@ -2202,15 +2086,13 @@ def run_c3(results: Path = RESULTS, *, plan: Path | None = None, git: Any = None
         raise GradeError(
             f"c3 grading already {where} (write-once): {rel}; nothing is read and nothing is graded"
         )
-    if done and done[0].name == "thin-c3.json":
+    staged = sorted(f.name for f in out.glob(".*.staged"))  # names only, nothing is read
+    if done or staged:
         raise GradeError(
-            f"{done[0]} exists without main-c3.json: not an interrupted publish (write-once)"
+            "c3/ holds an interrupted or foreign publication state "
+            f"({', '.join([p.name for p in done] + staged)}); it is left for a dated disposition; "
+            "grading is not repeated"
         )
-    if done:
-        return complete_c3_publish(out)
-    resumed = resume_c3_staged(out)
-    if resumed is not None:
-        return resumed
     plan_blob = g.blob("HEAD", rec_mod.PLAN_REL)  # every plan-derived text comes from the HEAD blob
     if plan is not None and plan.read_bytes() != plan_blob:
         raise GradeError("--plan is not byte-identical to the plan blob at HEAD")
