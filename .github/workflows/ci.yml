@@ -44,9 +44,13 @@ jobs:
       matrix:
         # deterministic disjoint partition of the test files, infrastructure/ci/partition_tests.py
         shard: [0, 1, 2]
-    # 30 minutes: the lightweight suite takes 12-18 minutes on the hosted runner (20 minutes was hit
-    # on 2026-11-17, run 44060676734, job cancelled by this limit, not by a test failure).
-    timeout-minutes: 30
+    # 45 minutes (raised from 30 on 2026-12-30): shard 0 needs 29:56 (run 52653525585) to 30:00
+    # (run 52688171400, cancelled by the 30-minute limit 0.2 s after its last test passed: 2031
+    # passed, 0 failed) on the hosted runner, while shards 1 and 2 take 10-15 minutes; the static
+    # weight table of infrastructure/ci/partition_tests.py does not yet know the heavy files added
+    # since 2026-12-07 (rebalancing needs per-file durations; V3-INFRA follow-up). Earlier: 20
+    # minutes was hit on 2026-11-17 (run 44060676734) and 30 on 2026-12-07 (run 47629506829).
+    timeout-minutes: 45
     env:
       # The sealed diagnostics of V3-008 amendment I3-FU-1 require the running interpreter's
       # major.minor to equal the lower bound of uv.lock's requires-python (3.12); without a pin
