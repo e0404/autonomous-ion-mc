@@ -1290,6 +1290,5 @@ def test_write_once_never_replaces_a_c3_record(tmp_path: Path, name: str) -> Non
 )
 def test_committed_c3_records_are_unchanged(name: str, digest: str) -> None:
     path = G.ROOT / "validation/results/nuclear/v3-009/c3" / name
-    if not path.is_file():
-        pytest.skip(f"{path} is absent")
+    assert path.is_file(), f"committed campaign-3 record missing: {path}"
     assert sha(path.read_bytes()) == digest
