@@ -30,6 +30,17 @@ def test_partition_complete_disjoint_deterministic_n3() -> None:
         assert f in expected
 
 
+def test_collect_files_matches_both_pytest_patterns(tmp_path: Path) -> None:
+    for rel in ("a/test_one.py", "a/two_test.py", "b/test_three_test.py", "b/helper.py"):
+        path = tmp_path / "tests" / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+    files = PT.collect_files(tmp_path)
+    assert files == ["tests/a/test_one.py", "tests/a/two_test.py", "tests/b/test_three_test.py"]
+    flat = [f for part in PT.partition(files, 2) for f in part]
+    assert sorted(flat) == files
+
+
 def test_heavy_files_are_spread() -> None:
     parts = [set(PT.shard_files(3, i)) for i in range(3)]
     assert all(len(p & set(PT.HEAVY_FILES)) == 2 for p in parts)

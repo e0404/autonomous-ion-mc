@@ -54,8 +54,8 @@ import importlib.util
 import json
 import math
 import os
+import secrets
 import sys
-import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -1216,20 +1216,11 @@ def write_once(path: Path, text: str) -> None:
             raise GradeError(f"{path.name} exists with different content; records are write-once")
         return
     path.parent.mkdir(parents=True, exist_ok=True)
-    fh = tempfile.NamedTemporaryFile(
-        dir=path.parent,
-        prefix=f".{path.name}.",
-        suffix=".tmp",
-        delete=False,
-        mode="w",
-        encoding="utf-8",
-    )
-    tmp = Path(fh.name)
-    umask = os.umask(0)
-    os.umask(umask)
-    os.chmod(tmp, 0o666 & ~umask)  # the mode open(path, "w") would have given, not the 0600 of the temporary
+    tmp = path.parent / f".{path.name}.{secrets.token_hex(8)}.tmp"
+    # mode 0o666 minus the umask, as open(path, "w") would give; O_EXCL: the file is ours
+    fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o666)
     try:
-        with fh:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(text)
             fh.flush()
             os.fsync(fh.fileno())

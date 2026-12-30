@@ -2,9 +2,10 @@
 
 ``python infrastructure/ci/partition_tests.py --shards N --index i`` prints the test files of
 shard ``i`` (one POSIX path per line, relative to the repository root). The partition is disjoint
-and complete over ``tests/**/test_*.py``: files are assigned longest-weight-first (ties by name)
-to the currently lightest shard (ties by index), with a static weight table for the known heavy
-files (everything else has weight 1).
+and complete over ``tests/**/test_*.py`` and ``tests/**/*_test.py`` (pytest's default
+``python_files``): files are assigned longest-weight-first (ties by name) to the currently lightest
+shard (ties by index), with a static weight table for the known heavy files (everything else has
+weight 1).
 """
 
 from __future__ import annotations
@@ -25,8 +26,9 @@ HEAVY_FILES = (
 
 
 def collect_files(root: Path = ROOT) -> list[str]:
-    """Every ``tests/**/test_*.py`` below ``root``, sorted, as POSIX paths."""
-    return sorted(p.relative_to(root).as_posix() for p in (root / "tests").rglob("test_*.py"))
+    """Every ``test_*.py`` or ``*_test.py`` below ``root/tests``, sorted, as POSIX paths."""
+    found = {p for pat in ("test_*.py", "*_test.py") for p in (root / "tests").rglob(pat)}
+    return sorted(p.relative_to(root).as_posix() for p in found)
 
 
 def partition(files: list[str], shards: int) -> list[list[str]]:

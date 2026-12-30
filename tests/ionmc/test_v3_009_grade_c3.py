@@ -9,6 +9,7 @@ import hashlib
 import importlib
 import importlib.util
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -1330,6 +1331,28 @@ def test_write_once_publishes_complete_content_atomically(tmp_path: Path) -> Non
     G.write_once(target, text)
     assert target.read_text(encoding="utf-8") == text
     assert list(tmp_path.iterdir()) == [target]
+    umask = os.umask(0)
+    os.umask(umask)
+    st = target.stat()
+    assert st.st_mode & 0o777 == 0o666 & ~umask and st.st_nlink == 1
+
+
+def test_write_once_failed_staging_write_leaves_no_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "main-c3.json"
+    staged: list[list[Path]] = []
+
+    def fsync(fd: int) -> None:
+        staged.append(list(tmp_path.iterdir()))
+        raise OSError("disk full")
+
+    monkeypatch.setattr(G.os, "fsync", fsync)
+    with pytest.raises(OSError, match="disk full"):
+        G.write_once(target, "wanted")
+    assert len(staged) == 1 and len(staged[0]) == 1  # the staging file existed at the failure
+    assert not target.exists()
+    assert list(tmp_path.iterdir()) == []
 
 
 @pytest.mark.parametrize(
