@@ -54,6 +54,7 @@ import importlib.util
 import json
 import math
 import os
+import re
 import secrets
 import sys
 from pathlib import Path
@@ -1524,7 +1525,6 @@ def _report_c2(out: Path) -> list[str]:
 SCHEMA_C3 = "ionmc-v3009-grading-c3-1"
 # campaign 3 was graded once at f3e3341f and its records committed at 4cab812c
 C3_GRADING_RECORDED = "4cab812c"
-C3_PUBLISH_SCHEMA = "c3-publish-1"
 C3_SEAL_VERIFY_LOG = "20261224T203933Z-c3-seal-verify-u"  # the logged ``seal --verify`` run at U
 C3_ION_CASES: dict[str, tuple[int, int]] = {"He": (22, 25), "C": (23, 26), "O": (24, 27)}
 C3_CASE_ION = {c: ion for ion, cs in C3_ION_CASES.items() for c in cs}
@@ -2066,52 +2066,42 @@ def _c3_pair(main_raw: bytes, thin_raw: bytes) -> dict[str, Any]:
     return {"main": main_rec, "thin": thin_rec}
 
 
-def _c3_sidecar_check(sidecar: Path, token: str, thin_raw: bytes) -> None:
-    """The publication sidecar binds the exact thin bytes staged with the main record ``token``."""
-    try:
-        raw = sidecar.read_bytes()
-        side = loads(raw.decode("utf-8"))
-        intact = (
-            dumps(side).encode("utf-8") == raw
-            and side.get("schema") == C3_PUBLISH_SCHEMA
-            and side.get("main_sha256") == token
-        )
-    except (ValueError, AttributeError):
-        intact = False
-    if not intact or side.get("thin_sha256") != sha(thin_raw):
-        raise GradeError(
-            "staged thin-c3.json does not match the staged publication (write-once); "
-            "grading is not repeated"
-        )
-
-
 def complete_c3_publish(out: Path) -> dict[str, Any]:
-    """Publish ``thin-c3.json`` from the staged publication bound (by the sha256 of the main record
-    bytes) to the published ``main-c3.json``.  Nothing is graded and no evidence is read."""
+    """Publish ``thin-c3.json`` from the staged record that the published ``main-c3.json`` commits
+    to (``thin_sha256``).  Nothing is graded and no evidence is read."""
     main_raw = (out / "main-c3.json").read_bytes()
-    _c3_record(main_raw, "main-c3.json", "main-c3")
-    token = sha(main_raw)
-    staged = out / f".thin-c3.json.{token}.staged"
-    sidecar = out / f".c3-publish.{token}.staged"
-    if not staged.is_file() or not sidecar.is_file():
+    binding = _c3_record(main_raw, "main-c3.json", "main-c3").get("thin_sha256")
+    if not (isinstance(binding, str) and re.fullmatch("[0-9a-f]{64}", binding)):
         raise GradeError(
-            "no staged publication bound to the published main-c3.json (write-once); "
+            "published main-c3.json carries no thin binding (write-once); grading is not repeated"
+        )
+    token = sha(main_raw)
+    s_main = out / f".main-c3.json.{token}.staged"
+    s_thin = out / f".thin-c3.json.{token}.staged"
+    staged = sorted(out.glob(".*.staged"))
+    if staged != [s_thin] and not (
+        staged == sorted([s_main, s_thin]) and s_main.read_bytes() == main_raw
+    ):
+        raise GradeError(
+            "staged files present in c3/ that are not the publication bound to main-c3.json; they "
+            "are left for a dated disposition; nothing is graded: "
+            f"{', '.join(f.name for f in staged)}"
+        )
+    thin_raw = s_thin.read_bytes()
+    if sha(thin_raw) != binding:
+        raise GradeError(
+            "staged thin-c3.json does not match the binding in main-c3.json (write-once); "
             "grading is not repeated"
         )
-    thin_raw = staged.read_bytes()
-    _c3_sidecar_check(sidecar, token, thin_raw)
     res = _c3_pair(main_raw, thin_raw)
-    publish_staged(staged, out / "thin-c3.json", thin_raw)
-    sidecar.unlink()
-    s_main = out / f".main-c3.json.{token}.staged"
-    if s_main.is_file() and s_main.read_bytes() == main_raw:
-        s_main.unlink()  # published
+    publish_staged(s_thin, out / "thin-c3.json", thin_raw)
+    s_main.unlink(missing_ok=True)  # if present it is byte-identical to the published record
     return res
 
 
 def resume_c3_staged(out: Path) -> dict[str, Any] | None:
     """With neither record published: ``None`` if nothing is staged; a complete verified staged
-    publication (both records and the sidecar, nothing else) is published without grading;
+    pair (nothing else staged, main committing to the thin bytes) is published without grading;
     anything else refuses."""
     staged = sorted(out.glob(".*.staged"))
     if not staged:
@@ -2127,35 +2117,33 @@ def resume_c3_staged(out: Path) -> dict[str, Any] | None:
     token = sha(main_raw)
     s_main = out / f".main-c3.json.{token}.staged"
     s_thin = out / f".thin-c3.json.{token}.staged"
-    sidecar = out / f".c3-publish.{token}.staged"
-    if staged != sorted([s_main, s_thin, sidecar]):
+    if staged != sorted([s_main, s_thin]):
         raise GradeError(msg)
     thin_raw = s_thin.read_bytes()
     try:
-        _c3_sidecar_check(sidecar, token, thin_raw)
+        main_rec = _c3_record(main_raw, "main-c3.json", "main-c3")
+        if main_rec.get("thin_sha256") != sha(thin_raw):
+            raise GradeError("staged thin-c3.json does not match the binding in main-c3.json")
         res = _c3_pair(main_raw, thin_raw)
     except GradeError as exc:
         raise GradeError(f"{msg} ({exc})") from None
+    _fsync_dir(out)  # the staging entries are durable before either final name exists
     publish_staged(s_main, out / "main-c3.json", main_raw)
     publish_staged(s_thin, out / "thin-c3.json", thin_raw)
-    sidecar.unlink()
     return res
 
 
 def _publish_c3(out: Path, main_rec: dict[str, Any], thin_rec: dict[str, Any]) -> None:
-    """Stage both campaign-3 records and a sidecar binding their bytes under one token (sha256 of
-    the main bytes), sync the directory, then publish main before thin.  An interruption leaves
-    the staged files as the recovery source."""
+    """Stage both campaign-3 records under one token (sha256 of the main bytes), sync the
+    directory, then publish main before thin.  An interruption leaves the staged files as the
+    recovery source."""
     main_data, thin_data = dumps(main_rec).encode("utf-8"), dumps(thin_rec).encode("utf-8")
     token = sha(main_data)
-    side = {"schema": C3_PUBLISH_SCHEMA, "main_sha256": token, "thin_sha256": sha(thin_data)}
     s_main = stage_record(out / "main-c3.json", main_data, token)
     s_thin = stage_record(out / "thin-c3.json", thin_data, token)
-    sidecar = stage_record(out / "c3-publish", dumps(side).encode("utf-8"), token)
-    _fsync_dir(out)  # all three staging entries are durable before either final name exists
+    _fsync_dir(out)  # both staging entries are durable before either final name exists
     publish_staged(s_main, out / "main-c3.json", main_data)
     publish_staged(s_thin, out / "thin-c3.json", thin_data)
-    sidecar.unlink()
 
 
 def run_c3(results: Path = RESULTS, *, plan: Path | None = None, git: Any = None,
@@ -2244,7 +2232,8 @@ def run_c3(results: Path = RESULTS, *, plan: Path | None = None, git: Any = None
     flags = {"control_pass": passing, "section_F_stop": bool(passing),
              "lat_frag_report_only_ions": lat_report}  # fmt: skip
 
-    def part(kind: str, cases: tuple[int, ...], unit_filter: Any) -> dict[str, Any]:
+    def part(kind: str, cases: tuple[int, ...], unit_filter: Any,
+             extra: dict[str, Any] | None = None) -> dict[str, Any]:  # fmt: skip
         cs = [cp for cp in comps if cp["case"] in cases]
         units = {u: s for u, s in sums.items() if unit_filter(u)}
         rec: dict[str, Any] = {
@@ -2264,12 +2253,14 @@ def run_c3(results: Path = RESULTS, *, plan: Path | None = None, git: Any = None
                           "c_blocking": sum(cp["blocks_default_switch"] for cp in cs)},  # fmt: skip
             "not_a_clinical_claim": True}  # fmt: skip
         rec["report"] = c3_report(kind, rec, sentences)
-        return with_digest(rec)
+        return with_digest({**rec, **(extra or {})})
 
     thin_set = {f"c3-case{c}-{a}" for c in C3_THIN_CASES for a in ("B", "K")}
     thin_set |= {f"c3-thin-{i}" for i in C3_ION_CASES}
-    main_rec = part("main-c3", C3_DEPTH_CASES, lambda u: True)  # CONS-5 of all 28 units
     thin_rec = part("thin-c3", C3_THIN_CASES, lambda u: u in thin_set)
+    # main commits to the exact thin bytes; CONS-5 of all 28 units
+    main_rec = part("main-c3", C3_DEPTH_CASES, lambda u: True,
+                    extra={"thin_sha256": sha(dumps(thin_rec).encode("utf-8"))})  # fmt: skip
     _publish_c3(out, main_rec, thin_rec)
     return {"main": main_rec, "thin": thin_rec}
 
