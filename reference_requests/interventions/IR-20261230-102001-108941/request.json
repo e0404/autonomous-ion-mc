@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "git_sha": "dd00c1491b01f0857042d349a687bfdeb1081b5c",
+  "request_id": "IR-20261230-102001-108941",
+  "created_at_utc": "2026-12-30T10:20:01.254057+00:00",
+  "task_id": "V3-009",
+  "category": "authorization",
+  "summary": "V3-009 (PR #97): decide the integration disposition after campaign 3 was graded once (A-13 item (17)). The default ion nuclear model (table d882c587) fails the TOPAS-graded gating rows at the fresh blind cases He 200 / C 350 / O 350 MeV/u, as it did in campaigns 1 and 2; the candidate table K is not adopted (no component supports it, three contradict it); the plan's integration criterion 'every gating row PASS' is not met and every FAIL is retained. Merging PR #97 with the limitations declared, or any other disposition, is reserved to the operator. The request also asks whether a separately named, versioned corrected evaluation of the three TD-FULL-N controls (not compared because of a disclosed grader defect) is authorised. Not a clinical claim.",
+  "investigation": {
+    "blocked_claim": "Integration of V3-009 (PR #97) requires the operator's disposition: the plan's section F criterion 'every baseline gating row PASS' is not met after three campaigns. Campaign 3 (records validation/results/nuclear/v3-009/c3/main-c3.json sha256 dd635d36703345d37cd27803e9f3d22edf6cad4a2c1686c4146c3d2a6ca31fc3 and thin-c3.json sha256 8f0329150682665313bd33b6b463f6d67be1f487394b2da8d183352aad03f79e, commit 4cab812c, graded once at f3e3341f): arm B (default table d882c587): ATT He, C, O FAIL; BUILD-Z He, C, O FAIL (2 of 4, 15 of 20, 9 of 28 components pass); DIST He, C, O FAIL; LAT-FRAG He PASS, C and O FAIL; THIN, THIN-PA, THIN-PV He, C, O FAIL; TD-FULL-N He and C pass, O fails, all three NOT PROVEN because their controls were not compared. Arm K (d89fb421, C and O only): ATT FAIL; BUILD-Z 13 of 20 (C) and 9 of 28 (O); DIST C PASS, O FAIL; LAT-FRAG FAIL; TD-FULL-N C passes, O fails. Item (11): no switch (no component supports K, three BUILD-Z-C components contradict it). CONS-5 FAIL as recorded in main-c3 (grader defect, clarification 15; the records stand), PASS in thin-c3; the 21 compared controls fail as required. TOPAS agreement is not data validation; H1-12C FIRED and uncorrected (limitation 26). The orchestrator may not merge, re-grade or reduce the scope.",
+    "budget": "Campaign 3 consumed: 34 sealed ionmc evidence runs at 87b9f250 (bounded-memory seal chain after two OOM kills, operator directive 2026-12-23), 24 TOPAS reference runs (5674 s of a 36000 s cap, run HEAD bde514e5), one records build after two refused attempts (operator directive 2026-12-28, IR-3320F7), one grading run, 20 FX code commits each with a signed Codex review, a full local CI-equivalent suite (~3.5 h) before every push and a green CI run after it. Option (A) costs one review/CI/merge cycle. Option (B) is estimated at days: a reviewed amendment, new tables or physics, fresh blind cases, 20-40 TOPAS runs and the full gate chain. Option (C) costs nothing now. Q1 costs one reviewed amendment, one bounded grading run of three units (minutes) and one review/CI cycle; no simulation is repeated.",
+    "alternatives": [
+      "(A) amend the scope: ion nuclear model declared non-validated (limitations 22-26 + campaign-3 outcome); merge PR #97 with the limitations declared; default d882c587 kept; K unadopted; GPU nuclear deferred",
+      "(B) keep V3-009 open; authorise a further source-justified model investigation with fresh blind cases under a new reviewed amendment",
+      "(C) keep V3-009 open and PR #97 unmerged; continue other tasks",
+      "Q1 corrected post-hoc evaluation of the three TD-FULL-N controls in a separately named versioned record (originals preserved) / Q2 leave them NOT PROVEN"
+    ],
+    "attempts": [
+      {
+        "approach": "Campaign 1 (A-1..A-9; sealed de0c2a15; graded 2026-12-08; records commit 1922d0fd): the ion nuclear model against TOPAS on the campaign-1 depth and THIN sets",
+        "outcome": "CONS-5 FAIL and THIN-He FAIL recorded; both stand (frozen-criteria-after-FAIL rule); QUAL-6 (data calibration, A-2) FAIL stands",
+        "artifact": "validation/results/nuclear/v3-009/grading/cons5.json, thin-he.json; plan Status entries 2026-12-08"
+      },
+      {
+        "approach": "Campaign 2 (A-11/A-12; graded 2026-12-15): main (cases 1-15), held-out and blind (cases 16-18: He 150, C 250, O 200 MeV/u) sets against TOPAS",
+        "outcome": "gating rows BUILD-Z, DIST, LAT-FRAG and THIN FAIL for C and O (TD-FULL-N-C passes, TD-FULL-N-O fails); decision 0047 limitation 22; operator Option B (IR-20261215-104439-4BBA08): PR #97 unmerged, continue toward qualification with fresh blind cases; then the B2 model investigation (A-12 addenda, A-14/A-15): H1-12C FIRED and uncorrected (limitation 26), H4-16O (limitation 25); operator Option C (IR-20261220-163255-DFBCA9, 2026-12-21): autonomous architecture revision, Warp CPU priority, GPU nuclear deferred",
+        "artifact": "validation/results/nuclear/v3-009/grading/main-c2.json, heldout-c2.json, blind-c2.json, cons5-c2.json; b2/, b2-a14/; decisions/0047 limitations 22-26"
+      },
+      {
+        "approach": "Campaign 3 (A-13, sealed 2026-12-22, evidence at 87b9f250, TOPAS at bde514e5, graded once 2026-12-29 at f3e3341f): baseline arm B (d882c587) and candidate arm K (d89fb421) vs TOPAS at He 200 / C 350 / O 350 MeV/u, depth and 2 cm THIN",
+        "outcome": "arm B gating rows FAIL (see blocked_claim); no switch to K (item (11)); CONS-5 FAIL as recorded because of a disclosed grader defect (clarification 15; FX20 08c5697b fixes the exemption on synthetic data only); three TD-FULL-N controls not compared, rows NOT PROVEN",
+        "artifact": "validation/results/nuclear/v3-009/c3/main-c3.json, thin-c3.json (4cab812c); topas-c3/ (5135af00); plan Status entries 2026-12-29 and 2026-12-30; Codex REVIEW-9a72984148fc4425b5195946dddc7dca, REVIEW-6c2c89c3f4314e9691038715419ea534"
+      },
+      {
+        "approach": "Documentation (item (14) (xii)): decision 0047 'Later validation outcome' note and ledger rows V1-MUST-005, V1-MUST-015, V2-ION",
+        "outcome": "written as insertions only, no status change; commit f30bb18b; plan Status entry bdc72ffb",
+        "artifact": "decisions/0047-ion-nuclear-fragmentation.md; validation/requirement-ledger.md"
+      },
+      {
+        "approach": "Gates on the documentation state (2026-12-30): plan Status entry bdc72ffb, plan correction 6e6ed602 (recorded NOT PROVEN disposition; FX21 prescribed), FX21 78caa518 (exclusive-create write_once), CI shard timeout eca0a697, plan Status entry 891030b3",
+        "outcome": "Codex REVIEW-431f9f0fe34a4b349fa5a9238719b9e3 on bdc72ffb: changes required (unevaluated controls; write-once race); after the correction and FX21: REVIEW-eee8a0d581104c3b965eb19bd16ea184 PASS and REVIEW-bbec1c17d49142e9a4a257fd7513b679 PASS (minor findings FX22 atomic publication and a CI partitioner check, deferred, prescribed in the plan); full suites baseline-identical (logs 20261230T020749Z-ci-equivalent-c3-fx21, 20261230T061700Z-ci-equivalent-c3-citimeout); VAL-20261230-053723-DC8EFD and VAL-20261230-094551-FB1520 passed; CI run 52688171400 on 78caa518 lost shard 0 to the 30-minute job limit 0.2 s after its last test passed (no failure; remedy eca0a697: 45 minutes); CI run 52724127676 on 891030b3 fully green (pre-commit, tests (0)-(2), docs, aggregate); pushed head 891030b3",
+        "artifact": "validation/plans/v3-009-acceptance.md (entries of 2026-12-30); .github/workflows/ci.yml; validation/scripts/nuclear/v3009_grade.py; tests/ionmc/test_v3_009_grade_c3.py"
+      }
+    ]
+  },
+  "reason_autonomous_resolution_not_possible": "Plan section F and A-13 items (15) and (17): the orchestrator may neither merge past a failed gate nor reduce the validation scope. Campaign 3 (A-13) ended with gating rows FAIL and no default switch (item (11)); the records are write-once and final; the decision-0047 note and the requirement-ledger notes are written (commit f30bb18b). The one open technical item, the three TD-FULL-N controls, cannot be evaluated without an operator decision because the evaluation would come after the campaign-3 verdicts were seen (clarification 15 (d)). Not a clinical claim.",
+  "requested_input": "Choose one disposition and, separately, answer the control question. (A) Amend the scope: the ion nuclear model stays an explicitly declared, non-validated capability (limitations 22-26 of decision 0047 plus the campaign-3 outcome); merge PR #97 with the limitations declared, GPU nuclear deferred, the default table d882c587 retained and K an unadopted candidate; the ledger rows V1-MUST-005, V1-MUST-015 and V2-ION keep their current status. (B) Keep V3-009 open and PR #97 unmerged; authorise a new reviewed amendment for a further source-justified model investigation (a new table or physics change) with fresh blind cases and TOPAS evidence; the resource restrictions stay. (C) Keep V3-009 open, PR #97 unmerged, and continue with other tasks; no further nuclear work now. Control question (independent of A/B/C): (Q1) authorise a separately named, versioned corrected evaluation of the three sealed TD-FULL-N nuclear-off controls (c3-tdfulln-He, -C, -O) against the campaign-3 TOPAS records under its own reviewed amendment, with the original records main-c3.json and thin-c3.json preserved unchanged and the new record disclosed as post-hoc; a control that passes would be the section F STOP of item (15); or (Q2) leave the three rows NOT PROVEN. If you choose (A), state whether the merge may proceed before or only after Q1 is resolved. Recorded disposition (plan, first dated correction to A-13 clarification 15, commit 6e6ed602, after Codex REVIEW-431f9f0fe34a4b349fa5a9238719b9e3): the rows TD-FULL-N-He, -C and -O of main-c3 are NOT PROVEN, with the control invalid, and stay so; this is the disposition of record under clarification 15 (d) unless the operator, answering this request, authorizes the separately named, versioned corrected evaluation (its own reviewed amendment; the original records preserved unchanged; disclosed as post-hoc; a passing control is the §F STOP of item (15)). No command compares the three sealed summaries with the TOPAS records before that authorization; declining it leaves the disposition as recorded. Not a clinical claim.",
+  "decisions_or_tasks_blocked": null,
+  "status": "open",
+  "notification": {
+    "status": "sent",
+    "http_status": 200
+  }
+}
