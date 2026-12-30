@@ -1210,11 +1210,19 @@ def grade_c2(results: Path, which: str, note: dict[str, Any],
 def write_once(path: Path, text: str) -> None:
     """A committed record is never overwritten with different content (a FAIL stays FAIL)."""
     if path.exists():
-        if path.read_text() != text:
+        if path.read_text(encoding="utf-8") != text:
             raise GradeError(f"{path.name} exists with different content; records are write-once")
         return
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text)
+    try:
+        with open(path, "x", encoding="utf-8") as fh:
+            fh.write(text)
+    except FileExistsError:
+        if path.read_text(encoding="utf-8") == text:
+            return
+        raise GradeError(
+            f"{path.name} exists with different content; records are write-once"
+        ) from None
 
 
 def load_record(path: Path) -> dict[str, Any]:

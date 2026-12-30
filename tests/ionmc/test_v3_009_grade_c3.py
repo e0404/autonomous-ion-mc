@@ -1281,6 +1281,34 @@ def test_write_once_never_replaces_a_c3_record(tmp_path: Path, name: str) -> Non
     assert target.read_bytes() == b"recorded"
 
 
+def test_write_once_refuses_a_record_created_after_the_existence_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "main-c3.json"
+    real_exists = Path.exists
+    raced: list[bool] = []
+
+    def exists(self: Path, *args: Any, **kwargs: Any) -> bool:
+        if self == target and not raced:
+            raced.append(True)
+            target.write_bytes(b"different")  # appears between the check and the write
+            return False
+        return real_exists(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "exists", exists)
+    with pytest.raises(G.GradeError, match="write-once"):
+        G.write_once(target, "wanted")
+    assert raced and target.read_bytes() == b"different"
+
+
+def test_write_once_accepts_an_identical_existing_record(tmp_path: Path) -> None:
+    target = tmp_path / "main-c3.json"
+    target.write_bytes(b"recorded")
+    before = target.stat().st_mtime_ns
+    G.write_once(target, "recorded")
+    assert target.read_bytes() == b"recorded" and target.stat().st_mtime_ns == before
+
+
 @pytest.mark.parametrize(
     "name,digest",
     [
