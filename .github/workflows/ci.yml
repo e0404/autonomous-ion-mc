@@ -77,14 +77,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          files=$(python3 infrastructure/ci/partition_tests.py --shards 3 --index ${{ matrix.shard }})
-          if [ -z "$files" ]; then
+          out=$(python3 infrastructure/ci/partition_tests.py --shards 3 --index ${{ matrix.shard }})
+          mapfile -t files <<< "$out"
+          if [ "${#files[@]}" -eq 0 ] || [ -z "${files[0]}" ]; then
             echo "partition_tests.py returned no test files for shard ${{ matrix.shard }}" >&2
             exit 1
           fi
-          echo "shard ${{ matrix.shard }}: $(printf '%s\n' "$files" | wc -l) test files"
-          # shellcheck disable=SC2086
-          uv run pytest $files -q -m "not cuda and not host"
+          echo "shard ${{ matrix.shard }}: ${#files[@]} test files"
+          uv run pytest "${files[@]}" -q -m "not cuda and not host"
 
   tests:
     name: tests

@@ -1255,22 +1255,73 @@ def test_unit_status_each_campaign_has_its_own_representation() -> None:
         assert G.unit_status(_off(u, "nuclear-off")) == REFUSED
 
 
-@pytest.mark.parametrize("name", ["main-c3.json", "thin-c3.json"])
-def test_run_c3_refuses_before_reading_when_a_target_exists(
-    tmp_path: Path, monkeypatch: Any, name: str
+def test_run_c3_refuses_before_reading_when_both_targets_exist(
+    tmp_path: Path, monkeypatch: Any
 ) -> None:
     fx = Fx(tmp_path, good=ALL_GOOD)
-    target = fx.res / "c3" / name
-    target.write_bytes(b"recorded")
+    targets = [fx.res / "c3" / n for n in ("main-c3.json", "thin-c3.json")]
+    for target in targets:
+        target.write_bytes(b"recorded")
 
     def forbidden(*args: Any, **kwargs: Any) -> Any:
         raise AssertionError("must not be called")
 
     monkeypatch.setattr(G, "load_summaries_c3", forbidden)
     monkeypatch.setattr(G, "_records", forbidden)
-    with pytest.raises(G.GradeError, match="write-once") as err:
+    with pytest.raises(G.GradeError, match="already recorded") as err:
         G.run_c3(fx.res, plan=fx.plan, git=None)
-    assert str(target) in str(err.value) and target.read_bytes() == b"recorded"
+    for target in targets:
+        assert str(target) in str(err.value) and target.read_bytes() == b"recorded"
+
+
+def test_run_c3_refuses_when_only_the_second_record_exists(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    fx = Fx(tmp_path, good=ALL_GOOD)
+    target = fx.res / "c3" / "thin-c3.json"
+    target.write_bytes(b"recorded")
+    with pytest.raises(G.GradeError, match="not an interrupted publish"):
+        fx.run()
+    assert target.read_bytes() == b"recorded" and not (fx.res / "c3" / "main-c3.json").exists()
+
+
+def _interrupt_after_first_publish(fx: Fx, monkeypatch: Any) -> None:
+    """Run the grader with the second write_once call failing: only main-c3.json is published."""
+    real, calls = G.write_once, []
+
+    def flaky(path: Path, text: str) -> None:
+        calls.append(path)
+        if len(calls) > 1:
+            raise OSError("interrupted")
+        real(path, text)
+
+    with monkeypatch.context() as m:
+        m.setattr(G, "write_once", flaky)
+        with pytest.raises(OSError, match="interrupted"):
+            fx.run()
+    assert (fx.res / "c3/main-c3.json").is_file() and not (fx.res / "c3/thin-c3.json").exists()
+
+
+def test_run_c3_completes_an_interrupted_publish(tmp_path: Path, monkeypatch: Any) -> None:
+    fx = Fx(tmp_path, good=ALL_GOOD)
+    _interrupt_after_first_publish(fx, monkeypatch)
+    before = (fx.res / "c3/main-c3.json").read_bytes()
+    res = fx.run()
+    assert set(res) == {"main", "thin"}
+    assert (fx.res / "c3/main-c3.json").read_bytes() == before
+    assert (fx.res / "c3/thin-c3.json").read_text() == G.dumps(res["thin"])
+
+
+def test_run_c3_refuses_completion_when_the_published_record_differs(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    fx = Fx(tmp_path, good=ALL_GOOD)
+    _interrupt_after_first_publish(fx, monkeypatch)
+    (fx.res / "c3/main-c3.json").write_bytes(b'{"x": 1}')
+    with pytest.raises(G.GradeError, match="write-once"):
+        fx.run()
+    assert (fx.res / "c3/main-c3.json").read_bytes() == b'{"x": 1}'
+    assert not (fx.res / "c3/thin-c3.json").exists()
 
 
 @pytest.mark.parametrize("name", ["main-c3.json", "thin-c3.json"])

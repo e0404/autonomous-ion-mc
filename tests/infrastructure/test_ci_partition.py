@@ -19,7 +19,8 @@ _spec.loader.exec_module(PT)
 
 
 def test_partition_complete_disjoint_deterministic_n3() -> None:
-    expected = sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "tests").rglob("test_*.py"))
+    found = {p for pat in ("test_*.py", "*_test.py") for p in (ROOT / "tests").rglob(pat)}
+    expected = sorted(p.relative_to(ROOT).as_posix() for p in found)
     parts = [PT.shard_files(3, i) for i in range(3)]
     flat = [f for p in parts for f in p]
     assert sorted(flat) == expected

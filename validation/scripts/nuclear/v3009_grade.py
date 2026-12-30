@@ -2014,10 +2014,17 @@ def run_c3(results: Path = RESULTS, *, plan: Path | None = None, git: Any = None
     """Grade campaign 3 once and write ``c3/main-c3.json`` (22-24, controls, CONS-5, components)
     and ``c3/thin-c3.json`` (25-27).  Every verdict is final (write-once).  A passing control is
     recorded as NOT PROVEN for its (row, ion) and sets the section F STOP flag; the exit stays 0.
-    If either target already exists, nothing is read and nothing is graded."""
+    If both targets exist, nothing is read and nothing is graded; if neither exists, both are graded.
+    If only ``main-c3.json`` exists (a publish interrupted before the second record, which is always
+    written second), grading completes it: write-once keeps the published record unchanged (a
+    differing one is refused) and publishes the missing one.  Only ``thin-c3.json`` is refused."""
     done = [p for n in ("main-c3.json", "thin-c3.json") if (p := results / "c3" / n).exists()]
-    if done:
+    if len(done) == 2:
         raise GradeError(f"c3 grading already recorded (write-once): {', '.join(map(str, done))}")
+    if done and done[0].name == "thin-c3.json":
+        raise GradeError(
+            f"{done[0]} exists without main-c3.json: not an interrupted publish (write-once)"
+        )
     rec_mod = _records()
     g = git if git is not None else rec_mod.default_git(ROOT)
     plan_blob = g.blob("HEAD", rec_mod.PLAN_REL)  # every plan-derived text comes from the HEAD blob
