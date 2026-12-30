@@ -53,7 +53,9 @@ import hashlib
 import importlib.util
 import json
 import math
+import os
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -1214,15 +1216,33 @@ def write_once(path: Path, text: str) -> None:
             raise GradeError(f"{path.name} exists with different content; records are write-once")
         return
     path.parent.mkdir(parents=True, exist_ok=True)
+    fh = tempfile.NamedTemporaryFile(
+        dir=path.parent,
+        prefix=f".{path.name}.",
+        suffix=".tmp",
+        delete=False,
+        mode="w",
+        encoding="utf-8",
+    )
+    tmp = Path(fh.name)
+    umask = os.umask(0)
+    os.umask(umask)
+    os.chmod(tmp, 0o666 & ~umask)  # the mode open(path, "w") would have given, not the 0600 of the temporary
     try:
-        with open(path, "x", encoding="utf-8") as fh:
+        with fh:
             fh.write(text)
-    except FileExistsError:
-        if path.read_text(encoding="utf-8") == text:
-            return
-        raise GradeError(
-            f"{path.name} exists with different content; records are write-once"
-        ) from None
+            fh.flush()
+            os.fsync(fh.fileno())
+        try:
+            os.link(tmp, path)  # atomic publish that never replaces an existing record
+        except FileExistsError:
+            if path.read_text(encoding="utf-8") == text:
+                return
+            raise GradeError(
+                f"{path.name} exists with different content; records are write-once"
+            ) from None
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def load_record(path: Path) -> dict[str, Any]:

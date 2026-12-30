@@ -1309,6 +1309,29 @@ def test_write_once_accepts_an_identical_existing_record(tmp_path: Path) -> None
     assert target.read_bytes() == b"recorded" and target.stat().st_mtime_ns == before
 
 
+def test_write_once_failed_write_leaves_no_final_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "main-c3.json"
+
+    def link(*args: Any, **kwargs: Any) -> None:
+        raise OSError("simulated link failure")
+
+    monkeypatch.setattr(G.os, "link", link)
+    with pytest.raises(OSError, match="simulated link failure"):
+        G.write_once(target, "wanted")
+    assert not target.exists()
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_write_once_publishes_complete_content_atomically(tmp_path: Path) -> None:
+    target = tmp_path / "main-c3.json"
+    text = "".join(f"line {i}\n" for i in range(2000))
+    G.write_once(target, text)
+    assert target.read_text(encoding="utf-8") == text
+    assert list(tmp_path.iterdir()) == [target]
+
+
 @pytest.mark.parametrize(
     "name,digest",
     [
