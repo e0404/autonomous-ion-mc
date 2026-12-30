@@ -1226,6 +1226,15 @@ def stage_record(path: Path, data: bytes, token: str | None = None) -> Path:
     return tmp
 
 
+def _fsync_dir(path: Path) -> None:
+    """Make the entries of directory ``path`` durable."""
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def publish_staged(staged: Path, path: Path, data: bytes) -> None:
     """Publish a staged record without ever replacing ``path``; the staging file is removed once
     ``path`` holds ``data`` durably and is left in place on any failure (the recovery source)."""
@@ -1236,11 +1245,7 @@ def publish_staged(staged: Path, path: Path, data: bytes) -> None:
             raise GradeError(
                 f"{path.name} exists with different content; records are write-once"
             ) from None
-    fd = os.open(path.parent, os.O_RDONLY)
-    try:
-        os.fsync(fd)  # the new directory entry is durable before the staging file goes
-    finally:
-        os.close(fd)
+    _fsync_dir(path.parent)  # the new entry is durable before the staging file goes
     staged.unlink(missing_ok=True)
 
 
@@ -1519,6 +1524,7 @@ def _report_c2(out: Path) -> list[str]:
 SCHEMA_C3 = "ionmc-v3009-grading-c3-1"
 # campaign 3 was graded once at f3e3341f and its records committed at 4cab812c
 C3_GRADING_RECORDED = "4cab812c"
+C3_PUBLISH_SCHEMA = "c3-publish-1"
 C3_SEAL_VERIFY_LOG = "20261224T203933Z-c3-seal-verify-u"  # the logged ``seal --verify`` run at U
 C3_ION_CASES: dict[str, tuple[int, int]] = {"He": (22, 25), "C": (23, 26), "O": (24, 27)}
 C3_CASE_ION = {c: ion for ion, cs in C3_ION_CASES.items() for c in cs}
@@ -2060,21 +2066,43 @@ def _c3_pair(main_raw: bytes, thin_raw: bytes) -> dict[str, Any]:
     return {"main": main_rec, "thin": thin_rec}
 
 
+def _c3_sidecar_check(sidecar: Path, token: str, thin_raw: bytes) -> None:
+    """The publication sidecar binds the exact thin bytes staged with the main record ``token``."""
+    try:
+        raw = sidecar.read_bytes()
+        side = loads(raw.decode("utf-8"))
+        intact = (
+            dumps(side).encode("utf-8") == raw
+            and side.get("schema") == C3_PUBLISH_SCHEMA
+            and side.get("main_sha256") == token
+        )
+    except (ValueError, AttributeError):
+        intact = False
+    if not intact or side.get("thin_sha256") != sha(thin_raw):
+        raise GradeError(
+            "staged thin-c3.json does not match the staged publication (write-once); "
+            "grading is not repeated"
+        )
+
+
 def complete_c3_publish(out: Path) -> dict[str, Any]:
-    """Publish ``thin-c3.json`` from the staged record bound (by the sha256 of the main record
+    """Publish ``thin-c3.json`` from the staged publication bound (by the sha256 of the main record
     bytes) to the published ``main-c3.json``.  Nothing is graded and no evidence is read."""
     main_raw = (out / "main-c3.json").read_bytes()
     _c3_record(main_raw, "main-c3.json", "main-c3")
     token = sha(main_raw)
     staged = out / f".thin-c3.json.{token}.staged"
-    if not staged.is_file():
+    sidecar = out / f".c3-publish.{token}.staged"
+    if not staged.is_file() or not sidecar.is_file():
         raise GradeError(
             "no staged publication bound to the published main-c3.json (write-once); "
             "grading is not repeated"
         )
     thin_raw = staged.read_bytes()
+    _c3_sidecar_check(sidecar, token, thin_raw)
     res = _c3_pair(main_raw, thin_raw)
     publish_staged(staged, out / "thin-c3.json", thin_raw)
+    sidecar.unlink()
     s_main = out / f".main-c3.json.{token}.staged"
     if s_main.is_file() and s_main.read_bytes() == main_raw:
         s_main.unlink()  # published
@@ -2083,7 +2111,8 @@ def complete_c3_publish(out: Path) -> dict[str, Any]:
 
 def resume_c3_staged(out: Path) -> dict[str, Any] | None:
     """With neither record published: ``None`` if nothing is staged; a complete verified staged
-    pair (and nothing else staged) is published without grading; anything else refuses."""
+    publication (both records and the sidecar, nothing else) is published without grading;
+    anything else refuses."""
     staged = sorted(out.glob(".*.staged"))
     if not staged:
         return None
@@ -2098,27 +2127,35 @@ def resume_c3_staged(out: Path) -> dict[str, Any] | None:
     token = sha(main_raw)
     s_main = out / f".main-c3.json.{token}.staged"
     s_thin = out / f".thin-c3.json.{token}.staged"
-    if staged != sorted([s_main, s_thin]):
+    sidecar = out / f".c3-publish.{token}.staged"
+    if staged != sorted([s_main, s_thin, sidecar]):
         raise GradeError(msg)
     thin_raw = s_thin.read_bytes()
     try:
+        _c3_sidecar_check(sidecar, token, thin_raw)
         res = _c3_pair(main_raw, thin_raw)
     except GradeError as exc:
         raise GradeError(f"{msg} ({exc})") from None
     publish_staged(s_main, out / "main-c3.json", main_raw)
     publish_staged(s_thin, out / "thin-c3.json", thin_raw)
+    sidecar.unlink()
     return res
 
 
 def _publish_c3(out: Path, main_rec: dict[str, Any], thin_rec: dict[str, Any]) -> None:
-    """Stage both campaign-3 records under one token (sha256 of the main bytes), then publish main
-    before thin.  An interruption leaves the staged files as the recovery source."""
+    """Stage both campaign-3 records and a sidecar binding their bytes under one token (sha256 of
+    the main bytes), sync the directory, then publish main before thin.  An interruption leaves
+    the staged files as the recovery source."""
     main_data, thin_data = dumps(main_rec).encode("utf-8"), dumps(thin_rec).encode("utf-8")
     token = sha(main_data)
+    side = {"schema": C3_PUBLISH_SCHEMA, "main_sha256": token, "thin_sha256": sha(thin_data)}
     s_main = stage_record(out / "main-c3.json", main_data, token)
     s_thin = stage_record(out / "thin-c3.json", thin_data, token)
+    sidecar = stage_record(out / "c3-publish", dumps(side).encode("utf-8"), token)
+    _fsync_dir(out)  # all three staging entries are durable before either final name exists
     publish_staged(s_main, out / "main-c3.json", main_data)
     publish_staged(s_thin, out / "thin-c3.json", thin_data)
+    sidecar.unlink()
 
 
 def run_c3(results: Path = RESULTS, *, plan: Path | None = None, git: Any = None,
@@ -2129,7 +2166,8 @@ def run_c3(results: Path = RESULTS, *, plan: Path | None = None, git: Any = None
     recorded as NOT PROVEN for its (row, ion) and sets the section F STOP flag; the exit stays 0.
     The repository results tree refuses outright.  Then, before any evidence is read: both local
     records refuse; a record committed at HEAD or ever added in its history refuses.  A published
-    ``main-c3.json`` alone, or a complete staged pair, is published from staging without grading;
+    ``main-c3.json`` alone, or a complete staged publication, is completed from staging without
+    grading;
     ``thin-c3.json`` alone and any other staged file refuse."""
     if results.resolve() == RESULTS.resolve():
         raise GradeError(
