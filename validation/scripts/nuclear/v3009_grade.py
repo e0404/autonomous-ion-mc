@@ -1227,6 +1227,20 @@ def stage_record(path: Path, data: bytes, token: str | None = None) -> Path:
     return tmp
 
 
+def _fsync_file(path: Path) -> None:
+    """Make the content of an existing file durable."""
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _regular(path: Path) -> bool:
+    """A regular file and not a symlink (reading anything else, e.g. a pipe, could block)."""
+    return path.is_file() and not path.is_symlink()
+
+
 def _fsync_dir(path: Path) -> None:
     """Make the entries of directory ``path`` durable."""
     fd = os.open(path, os.O_RDONLY)
@@ -2079,8 +2093,9 @@ def complete_c3_publish(out: Path) -> dict[str, Any]:
     s_main = out / f".main-c3.json.{token}.staged"
     s_thin = out / f".thin-c3.json.{token}.staged"
     staged = sorted(out.glob(".*.staged"))
-    if staged != [s_thin] and not (
-        staged == sorted([s_main, s_thin]) and s_main.read_bytes() == main_raw
+    if not all(map(_regular, staged)) or (
+        staged != [s_thin]
+        and not (staged == sorted([s_main, s_thin]) and s_main.read_bytes() == main_raw)
     ):
         raise GradeError(
             "staged files present in c3/ that are not the publication bound to main-c3.json; they "
@@ -2094,6 +2109,8 @@ def complete_c3_publish(out: Path) -> dict[str, Any]:
             "grading is not repeated"
         )
     res = _c3_pair(main_raw, thin_raw)
+    _fsync_file(s_thin)  # the interrupted run may not have synced it
+    _fsync_dir(out)
     publish_staged(s_thin, out / "thin-c3.json", thin_raw)
     s_main.unlink(missing_ok=True)  # if present it is byte-identical to the published record
     return res
@@ -2111,7 +2128,7 @@ def resume_c3_staged(out: Path) -> dict[str, Any] | None:
         f"for a dated disposition; nothing is graded: {', '.join(f.name for f in staged)}"
     )
     mains = list(out.glob(".main-c3.json.*.staged"))
-    if len(mains) != 1:
+    if not all(map(_regular, staged)) or len(mains) != 1:
         raise GradeError(msg)
     main_raw = mains[0].read_bytes()
     token = sha(main_raw)
@@ -2127,6 +2144,8 @@ def resume_c3_staged(out: Path) -> dict[str, Any] | None:
         res = _c3_pair(main_raw, thin_raw)
     except GradeError as exc:
         raise GradeError(f"{msg} ({exc})") from None
+    _fsync_file(s_main)  # the interrupted run may not have synced them
+    _fsync_file(s_thin)
     _fsync_dir(out)  # the staging entries are durable before either final name exists
     publish_staged(s_main, out / "main-c3.json", main_raw)
     publish_staged(s_thin, out / "thin-c3.json", thin_raw)

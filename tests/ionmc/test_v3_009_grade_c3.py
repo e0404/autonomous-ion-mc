@@ -1581,6 +1581,61 @@ def test_publish_c3_syncs_the_directory_before_publishing(tmp_path: Path, monkey
     assert not _staged(fx, ".*.staged")
 
 
+@pytest.mark.parametrize("at", [2, 1])  # 2: completion of thin; 1: resume of the pair
+def test_recovery_syncs_the_staged_files_before_the_directory_and_links(
+    tmp_path: Path, monkeypatch: Any, at: int
+) -> None:
+    fx = Fx(tmp_path, good=ALL_GOOD)
+    with monkeypatch.context() as m:  # the interrupted run left its staging files unsynced
+        m.setattr(G.os, "fsync", lambda fd: None)
+        _interrupt_publish(fx, monkeypatch, at=at)
+    staged = {p.name.split(".json.")[0][1:]: p.name for p in _staged(fx, ".*.staged")}
+    events = _record_publish_events(monkeypatch)
+    real = G._fsync_file
+
+    def sync_file(path: Path) -> None:
+        events.append(("file", path.name))
+        real(path)
+
+    monkeypatch.setattr(G, "_fsync_file", sync_file)
+    _forbid_evidence(monkeypatch)
+    fx.run()
+    if at == 2:
+        want = [("file", staged["thin-c3"]), ("sync", "c3"), *SYNCED_PUBLISH[3:]]
+    else:
+        want = [("file", staged["main-c3"]), ("file", staged["thin-c3"]), *SYNCED_PUBLISH]
+    assert events == want
+
+
+@pytest.mark.parametrize("at", [2, 1])
+@pytest.mark.parametrize("what", ["fifo", "symlink"])
+def test_recovery_refuses_a_non_regular_staged_entry(
+    tmp_path: Path, monkeypatch: Any, what: str, at: int
+) -> None:
+    fx = Fx(tmp_path, good=ALL_GOOD)
+    _interrupt_publish(fx, monkeypatch, at=at)
+    thin = _staged(fx, ".thin-c3.json.*.staged")[0]
+    copy = tmp_path / "thin-copy"
+    copy.write_bytes(thin.read_bytes())
+    thin.unlink()
+    if what == "fifo":
+        os.mkfifo(thin)  # never opened here: reading it would block
+    else:
+        thin.symlink_to(copy)
+    before = sorted(p.name for p in (fx.res / "c3").iterdir())
+    _forbid_evidence(monkeypatch)
+    real_read = Path.read_bytes
+
+    def read_bytes(self: Path) -> bytes:
+        assert ".staged" not in self.name, "a staged entry was read"
+        return real_read(self)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    with pytest.raises(G.GradeError, match="dated disposition"):
+        fx.run()
+    assert sorted(p.name for p in (fx.res / "c3").iterdir()) == before
+
+
 @pytest.mark.parametrize("what", ["crlf", "replaced"])
 def test_run_c3_refuses_completion_when_main_was_changed(
     tmp_path: Path, monkeypatch: Any, what: str
