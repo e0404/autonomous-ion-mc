@@ -71,10 +71,20 @@ jobs:
         run: uv sync --extra dev --locked
 
       - name: Run lightweight tests
-        run: >-
-          uv run pytest
-          $(python3 infrastructure/ci/partition_tests.py --shards 3 --index ${{ matrix.shard }})
-          -q -m "not cuda and not host"
+        # The partitioner runs first and must succeed with a non-empty list: inside a command
+        # substitution its failure or an empty output would let pytest discover every test file,
+        # and the shard could pass on the wrong set (Codex REVIEW-bbec1c17d49142e9a4a257fd7513b679).
+        shell: bash
+        run: |
+          set -euo pipefail
+          files=$(python3 infrastructure/ci/partition_tests.py --shards 3 --index ${{ matrix.shard }})
+          if [ -z "$files" ]; then
+            echo "partition_tests.py returned no test files for shard ${{ matrix.shard }}" >&2
+            exit 1
+          fi
+          echo "shard ${{ matrix.shard }}: $(printf '%s\n' "$files" | wc -l) test files"
+          # shellcheck disable=SC2086
+          uv run pytest $files -q -m "not cuda and not host"
 
   tests:
     name: tests
