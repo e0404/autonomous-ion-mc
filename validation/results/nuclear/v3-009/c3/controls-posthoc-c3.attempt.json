@@ -1,0 +1,22 @@
+{
+ "digests": {
+  "control_test": "e586c16f9626a1b67fc39eaa996bad93bf388880439113eb335c7607d773faf9",
+  "grade_controls_c3_at_grading": "e137c4a30c7b823fe2109150152da0728cd623e55d4f88bb084a9c1ef8c15071",
+  "grade_controls_c3_evaluation": "fccd254182449b6e398284b3b1e2a861d6a98e4e6f4fe56987d82a6af2e69a7d",
+  "observables_file": "d64999c333d62c477464ae3339c06cc5f0f0d61854fde1d34a3db7b9ff8dbb20",
+  "unit_status_segment": "8ced28fcfdf552839bd46d6b7b091bebac9b9549b36d6e37e3c97c8e1c65c4f4"
+ },
+ "evaluation_sha": "8bd48db91a5801bcb92d709ef46621f90beef292",
+ "inputs_sha256": {
+  "c3/summary-c3-tdfulln-C.json": "6abd4e6cddb77de99ca1d2e06bf596155974e2c2d98810603657ae07f6b7dce0",
+  "c3/summary-c3-tdfulln-He.json": "920b69158a521b9467631dc5bc94e729fd028d045e5044eada5ccce6bd0520b8",
+  "c3/summary-c3-tdfulln-O.json": "3ed3348afb83711fb340bdc572d77717165d9885d21571edad3894ae88c85ee9",
+  "topas-c3/case-22.json": "9087daf260df9249904f20518ee94bfd9a44c9804fb6a9e92f7e1e91e1e5e00e",
+  "topas-c3/case-23.json": "8a0d43182d1bdd58529be3028a5781a96012c41223c39fb50cc3e66118538f2e",
+  "topas-c3/case-24.json": "d414f6ae61552a6838c1049cd21b889d1e840c42065784694e24f08f60671326"
+ },
+ "kind": "controls-posthoc-c3-attempt",
+ "not_a_clinical_claim": true,
+ "pid": 31,
+ "started_utc": "2026-12-31T04:47:57.766455+00:00"
+}
