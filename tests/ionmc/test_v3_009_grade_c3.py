@@ -161,6 +161,7 @@ def summary(
                          "idd_mev_per_primary_1mm": idd(good), "nuclear": not off}  # fmt: skip
     if off:
         s["control"], s["effective_control"] = "nuclear-off", "none"  # the sealed representation
+        s["r80_batch_se_mm"], s["tail_fractions_r80_plus_1_to_10cm"] = 0.01, tails()
         return s
     thin = case >= 25
     n = 20 if thin else 200
@@ -220,7 +221,8 @@ class Fx:
     def __init__(self, tmp: Path, *, good: set[str] = frozenset(), cons5_bad: set[str] = frozenset(),
                  n_of: dict[str, int] | None = None,
                  est: dict[str, Any] | None = None,
-                 flag_false: set[str] = frozenset(), lat_bad: set[str] = frozenset()) -> None:  # fmt: skip
+                 flag_false: set[str] = frozenset(), lat_bad: set[str] = frozenset(),
+                 override: dict[str, dict[str, Any]] | None = None) -> None:  # fmt: skip
         self.res, self.plan = tmp / "res", tmp / "plan.md"
         self.good, self.est, self.comps = set(good), est or {}, components()
         for cp in self.comps:  # the recorded-only pre-label flag (A-13 clarification 1 (b))
@@ -262,6 +264,7 @@ class Fx:
                 (n_of or {}).get(u, 20000),
                 u in lat_bad,
             )
+            s.update((override or {}).get(u, {}))
             raw = json.dumps(s).encode()
             (c3 / f"summary-{u}.json").write_bytes(raw)
             units[u] = {"summary_sha256": sha(raw)}
@@ -1415,6 +1418,9 @@ def test_publish_c3_syncs_files_and_directory_before_publishing(
     assert first_dir < first_link < events.index(("link", "thin-c3.json"))
     for name in ("main-c3.json", "thin-c3.json"):
         assert events.index(("fsync", linked[name])) < first_dir
+    # each final link is followed by a directory sync before the next event
+    for name in ("main-c3.json", "thin-c3.json"):
+        assert events[events.index(("link", name)) + 1] == ("sync_dir", "c3")
     assert not _staged(fx, ".*.staged")
 
 
@@ -1519,3 +1525,454 @@ def test_committed_c3_records_are_unchanged(name: str, digest: str) -> None:
     path = G.ROOT / "validation/results/nuclear/v3-009/c3" / name
     assert path.is_file(), f"committed campaign-3 record missing: {path}"
     assert sha(path.read_bytes()) == digest
+
+
+# ---- FX30: run_c3 early refusal counts directory entries
+@pytest.mark.parametrize("name", ["main-c3.json", "thin-c3.json"])
+def test_run_c3_refuses_a_dangling_symlink_at_a_final_name(
+    tmp_path: Path, monkeypatch: Any, name: str
+) -> None:
+    fx = Fx(tmp_path, good=ALL_GOOD)
+    link = fx.res / "c3" / name
+    link.symlink_to(tmp_path / "nowhere")
+    _forbid_evidence(monkeypatch)
+    with pytest.raises(G.GradeError, match=f"{name} \\(dangling symbolic link\\)"):
+        fx.run()
+    assert link.is_symlink() and os.readlink(link) == str(tmp_path / "nowhere")
+    assert [p.name for p in (fx.res / "c3").glob("*c3.json*")] == [name]
+
+
+# ---- amendment A-16: post-hoc evaluation of the three nuclear-off controls (synthetic only)
+REC_NAME, ATT_NAME = "controls-posthoc-c3.json", "controls-posthoc-c3.attempt.json"
+A16_LINE = "**[2026-12-31, A-16 (orchestrator; synthetic)]**\n"
+OFF = {ion: f"c3-tdfulln-{ion}" for ion in ("He", "C", "O")}
+O_ARMS_FAIL = ALL_GOOD - {"c3-case24-B", "c3-case24-K"}
+
+
+def _script(name: str) -> str:
+    return f"validation/scripts/nuclear/{name}"
+
+
+def posthoc_fx(tmp_path: Path, monkeypatch: Any, **kw: Any) -> Fx:
+    """A synthetic campaign whose originals carry the recorded defect state, and its fake git."""
+    kw.setdefault("good", set(O_ARMS_FAIL))
+    fx = Fx(tmp_path, **kw)
+    assert fx.res.resolve().is_relative_to(tmp_path.resolve())
+    assert fx.res.resolve() != G.RESULTS.resolve()
+    with monkeypatch.context() as m:  # the defect of clarification 15 (a)
+        m.setattr(G, "C3_NUCLEAR_OFF_UNITS", frozenset())
+        fx.run()
+    pins = {n: sha((fx.res / "c3" / n).read_bytes()) for n in ("main-c3.json", "thin-c3.json")}
+    monkeypatch.setattr(G, "C3_ORIGINAL_SHA256", pins)
+    for n in pins:
+        fx.blobs[("HEAD", f"{REC.C3_REL}/{n}")] = (fx.res / "c3" / n).read_bytes()
+    fx.blobs[("HEAD", REC.PLAN_REL)] += A16_LINE.encode()
+    for name in G.C3_POSTHOC_SCRIPTS:
+        now = (NUC / name).read_bytes()
+        fx.blobs[("HEAD", _script(name))] = now
+        fx.blobs[("f3e3341f", _script(name))] = now
+    old = (NUC / "v3009_grade.py").read_text()
+    for a, b in G.C3_ROWS_SUBSTITUTIONS:
+        old = old.replace(b, a)
+    fx.blobs[("f3e3341f", _script("v3009_grade.py"))] = old.encode()
+    fx.blobs[("08c5697b", _script("v3009_grade.py"))] = (NUC / "v3009_grade.py").read_bytes()
+    return fx
+
+
+def posthoc(fx: Fx, git: Any = None) -> dict[str, Any]:
+    return G.run_c3_controls_posthoc(fx.res, git=git or fx.git())
+
+
+def _tree(fx: Fx) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for p in (fx.res / "c3").iterdir():
+        out[p.name] = os.readlink(p) if p.is_symlink() else p.is_dir() or p.read_bytes()
+    return out
+
+
+def _sentinels(monkeypatch: Any, loaders: tuple[str, ...] = ()) -> None:
+    def forbidden(*a: Any, **kw: Any) -> Any:
+        pytest.fail("called past the refusal")
+
+    def printer(*a: Any, **kw: Any) -> None:
+        assert "comparison starts" not in " ".join(map(str, a))
+
+    monkeypatch.setattr(G, "print", printer, raising=False)
+    for nm in ("grade_controls_c3", "td_full_n", "dist", *loaders):
+        monkeypatch.setattr(G, nm, forbidden)
+
+
+LOADERS = ("verify_seal_c3_light", "load_summaries_c3", "verify_topas_c3_outputs")
+
+
+@pytest.mark.parametrize(
+    "passing", [(), ("He",), ("C",), ("O",), ("He", "C", "O")], ids=lambda v: "-".join(v) or "none"
+)
+def test_posthoc_outcomes_readings_and_stop(
+    tmp_path: Path, monkeypatch: Any, capsys: Any, passing: tuple[str, ...]
+) -> None:
+    fx = posthoc_fx(tmp_path, monkeypatch, good=O_ARMS_FAIL | {OFF[i] for i in passing})
+    before = _tree(fx)
+    capsys.readouterr()
+    res = posthoc(fx)
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == "comparison starts" and lines[-1] == res["stop"]["determination"]
+    names = sorted(OFF[i] for i in passing)
+    assert res["stop"]["control_pass"] == names
+    assert res["stop"]["section_F_stop"] is bool(passing)
+    assert lines[-1].startswith("STOP" if passing else "NO STOP")
+    assert sorted(res["controls"]) == sorted(OFF.values())
+    arms = {"He": "B PASS", "C": "B PASS, K PASS", "O": "B FAIL, K FAIL"}
+    for ion, unit in OFF.items():
+        assert res["controls"][unit]["valid"] is True
+        assert res["controls"][unit]["failed"] is (ion not in passing)
+        row = res["rows"][f"TD-FULL-N-{ion}"]
+        text = row["conditional_reading"]
+        assert row["recorded_state"]["class"] == G.NOT_PROVEN and arms[ion] in text
+        assert "post-hoc" in text and "CONS-5 FAIL" in text
+        assert (G.NOT_PROVEN in text) is (ion in passing)
+        assert ("had the control been valid at grading" in text) is (ion not in passing)
+    disk = G.load_record(fx.res / "c3" / REC_NAME)
+    assert (fx.res / "c3" / REC_NAME).read_text() == G.dumps(res) and disk["digest"]
+    assert disk["schema"] == "ionmc-v3009-grading-c3-controls-posthoc-1"
+    assert disk["kind"] == "controls-posthoc-c3" and disk["not_a_clinical_claim"] is True
+    assert set(disk["unit_status"]) == set(OFF.values()) and disk["digests"] == G.C3_DIGESTS
+    assert len(disk["inputs_sha256"]) == 6
+    for rel, digest in disk["inputs_sha256"].items():
+        assert sha((fx.res / rel).read_bytes()) == digest
+    for ion, (case, _) in G.C3_ION_CASES.items():
+        t = json.loads((fx.res / f"topas-c3/case-{case}.json").read_text())
+        got = disk["controls"][OFF[ion]]["result"]["td_full_n_a"]["topas"]
+        assert got == t["point"]["r80_t_mm"]
+    assert (
+        disk["seal_verification"]["builder_outcome"]
+        == G.loads((fx.res / "c3/main-c3.json").read_text())["seal_outcome"]
+    )
+    att = json.loads((fx.res / "c3" / ATT_NAME).read_text())
+    assert att["evaluation_sha"] == disk["evaluation_sha"] and att["pid"] == os.getpid()
+    assert att["inputs_sha256"] == disk["inputs_sha256"] and att["digests"] == disk["digests"]
+    assert att["started_utc"]
+    after = _tree(fx)
+    assert set(after) == set(before) | {REC_NAME, ATT_NAME}
+    assert all(after[k] == v for k, v in before.items())  # the originals are byte-identical
+    _sentinels(monkeypatch, LOADERS)
+    with pytest.raises(G.GradeError, match="run once"):
+        posthoc(fx)
+    assert _tree(fx) == after
+
+
+@pytest.mark.parametrize("how", ["a_only", "dist_only"])
+def test_posthoc_control_fails_by_one_part_alone(
+    tmp_path: Path, monkeypatch: Any, how: str
+) -> None:
+    over = {"r80_mm": 110.0} if how == "a_only" else {"idd_mev_per_primary_1mm": idd(False)}
+    fx = posthoc_fx(
+        tmp_path, monkeypatch, good=O_ARMS_FAIL | {OFF["He"]}, override={OFF["He"]: over}
+    )
+    ent = posthoc(fx)["controls"][OFF["He"]]
+    assert ent["failed"] is True
+    assert ent["result"]["td_full_n_a"]["pass"] is (how == "dist_only")
+    assert ent["result"]["dist_pass"] is (how == "a_only")
+
+
+def test_posthoc_entries_equal_unrestricted_and_call_counts(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    fx = posthoc_fx(tmp_path, monkeypatch, good=O_ARMS_FAIL | {OFF["C"]})
+    man = json.loads((fx.res / "c3/seal-manifest.json").read_text())
+    sums = G.load_summaries_c3(fx.res, man)
+    topas = G.load_topas_c3(fx.res, fx.index)
+    status = {u: G.unit_status(s, u) for u, s in sums.items()}
+    full = G.grade_controls_c3(sums, topas, status)
+    calls: list[str] = []
+    for nm in ("td_full_n", "dist", "att", "build_z", "lat_frag", "thin", "thin_pa", "thin_pv"):
+        real = getattr(G, nm)
+        monkeypatch.setattr(G, nm, lambda *a, _n=nm, _f=real, **k: calls.append(_n) or _f(*a, **k))
+    res = posthoc(fx)
+    assert sorted(calls) == ["dist"] * 3 + ["td_full_n"] * 3
+    for unit in OFF.values():
+        assert res["controls"][unit] == G.clean(full[unit])
+
+
+def _entry(fx: Fx, name: str, kind: str) -> None:
+    p = fx.res / "c3" / name
+    if kind == "file":
+        p.write_bytes(b"x")
+    elif kind == "dir":
+        p.mkdir()
+    else:
+        p.symlink_to(fx.res / "nowhere")
+
+
+@pytest.mark.parametrize("kind", ["file", "dir", "dangling"])
+@pytest.mark.parametrize("name", [REC_NAME, ATT_NAME])
+def test_posthoc_refuses_an_existing_entry(
+    tmp_path: Path, monkeypatch: Any, name: str, kind: str
+) -> None:
+    fx = posthoc_fx(tmp_path, monkeypatch)
+    _entry(fx, name, kind)
+    before = _tree(fx)
+    _sentinels(monkeypatch, LOADERS)
+    with pytest.raises(G.GradeError, match="already exists"):
+        posthoc(fx)
+    assert _tree(fx) == before
+
+
+@pytest.mark.parametrize(
+    "what,match",
+    [
+        ("staged", "staged files"),
+        ("record_head", "committed at HEAD"),
+        ("attempt_head", "committed at HEAD"),
+        ("record_history", "history"),
+        ("attempt_history", "history"),
+        ("unreadable", "not readable"),
+        ("no_adders", "adders"),
+        ("no_heading", "A-16 line"),
+        ("two_headings", "A-16 line"),
+        ("main_tree", "pinned"),
+        ("thin_head", "pinned"),
+        ("state_control", "recorded state"),
+        ("state_row", "recorded state"),
+        ("script_head", "HEAD blob"),
+        ("digest_control_test", "control test"),
+        ("digest_observables", "observables"),
+        ("digest_unit_status", "unit_status"),
+        ("digest_function", "grade_controls_c3"),
+        ("digest_records", "v3009_topas_records.py differs"),
+        ("digest_c3", "v3009_c3.py differs"),
+        ("seal", "seal-outcome"),
+        ("summary", "sha256 differs"),
+    ],
+)
+def test_posthoc_refusals_before_the_comparison(
+    tmp_path: Path, monkeypatch: Any, what: str, match: str
+) -> None:
+    fx = posthoc_fx(tmp_path, monkeypatch)
+    c3, plan_key = fx.res / "c3", ("HEAD", REC.PLAN_REL)
+    git = None
+    loaders = LOADERS
+    grade = ("f3e3341f", _script("v3009_grade.py"))
+    if what == "staged":
+        (c3 / ".other.staged").write_bytes(b"x")
+    elif what in ("record_head", "attempt_head"):
+        name = REC_NAME if what == "record_head" else ATT_NAME
+        fx.blobs[("HEAD", f"{REC.C3_REL}/{name}")] = b"{}"
+    elif what in ("record_history", "attempt_history"):
+        name = REC_NAME if what == "record_history" else ATT_NAME
+        fx.adders[f"{REC.C3_REL}/{name}"] = [HEX["T"]]
+    elif what == "unreadable":
+        fx.unreadable.add(("HEAD", f"{REC.C3_REL}/{ATT_NAME}"))
+    elif what == "no_adders":
+        git = fx.git()._replace(adders=None)
+    elif what == "no_heading":
+        fx.blobs[plan_key] = fx.blobs[plan_key].replace(A16_LINE.encode(), b"")
+    elif what == "two_headings":
+        fx.blobs[plan_key] += A16_LINE.encode()
+    elif what == "main_tree":
+        (c3 / "main-c3.json").write_bytes((c3 / "main-c3.json").read_bytes() + b"\n")
+    elif what == "thin_head":
+        fx.blobs[("HEAD", f"{REC.C3_REL}/thin-c3.json")] += b"\n"
+    elif what in ("state_control", "state_row"):
+        d = json.loads((c3 / "main-c3.json").read_text())
+        if what == "state_control":
+            d["controls"][OFF["C"]]["valid"] = True
+        else:
+            next(x for x in d["components"] if x["id"] == "TD-FULL-N-O")["class"] = "x"
+        raw = G.dumps(d).encode()
+        (c3 / "main-c3.json").write_bytes(raw)
+        fx.blobs[("HEAD", f"{REC.C3_REL}/main-c3.json")] = raw
+        G.C3_ORIGINAL_SHA256["main-c3.json"] = sha(raw)
+    elif what == "script_head":
+        fx.blobs[("HEAD", _script("v3009_c3.py"))] += b"\n"
+    elif what == "digest_control_test":
+        fx.blobs[grade] = fx.blobs[grade].replace(b"R80_REL, R80_CAP_MM", b"R80_REL,  R80_CAP_MM")
+    elif what == "digest_observables":
+        fx.blobs[("f3e3341f", _script("v3009_observables.py"))] += b"\n"
+    elif what == "digest_unit_status":
+        key = ("08c5697b", _script("v3009_grade.py"))
+        fx.blobs[key] = fx.blobs[key].replace(b'"nuclear_off": True}', b'"nuclear_off": 1}')
+    elif what == "digest_function":
+        fx.blobs[grade] = fx.blobs[grade].replace(b"One entry per (row, ion)", b"One entry")
+    elif what in ("digest_records", "digest_c3"):
+        name = "v3009_topas_records.py" if what == "digest_records" else "v3009_c3.py"
+        fx.blobs[("f3e3341f", _script(name))] += b"\n"
+    elif what == "seal":
+        (fx.res / "topas-c3/seal-outcome.json").unlink()
+        loaders = ("load_summaries_c3",)
+    else:
+        (c3 / f"summary-{OFF['O']}.json").write_bytes(b"{}")
+        loaders = ()  # the seal verification itself reads the topas outputs
+    before = _tree(fx)
+    _sentinels(monkeypatch, loaders)
+    with pytest.raises(G.GradeError, match=match):
+        posthoc(fx, git)
+    assert _tree(fx) == before
+
+
+@pytest.mark.parametrize(
+    "key,value,match",
+    [
+        ("nuclear", True, "nuclear-off unit"),
+        ("case", 99, "control case"),
+        ("r80_batch_se_mm", None, "r80_batch_se_mm"),
+        ("idd_mev_per_primary_1mm", [1.0, None], "idd_mev"),
+        ("tail_fractions_r80_plus_1_to_10cm", [0.0] * 9, "tail_fractions"),
+    ],
+)
+def test_posthoc_refuses_invalid_units_and_fields(
+    tmp_path: Path, monkeypatch: Any, key: str, value: Any, match: str
+) -> None:
+    fx = posthoc_fx(tmp_path, monkeypatch)
+    real = G.load_summaries_c3
+
+    def altered(*a: Any) -> Any:
+        sums = real(*a)
+        sums[OFF["O"]][key] = value  # the last unit: all are checked before any comparison
+        return sums
+
+    monkeypatch.setattr(G, "load_summaries_c3", altered)
+    before = _tree(fx)
+    _sentinels(monkeypatch)
+    with pytest.raises(G.GradeError, match=match):
+        posthoc(fx)
+    assert _tree(fx) == before
+
+
+@pytest.mark.parametrize(
+    "coherent,match",
+    [(False, "differs from seal-outcome.json outputs_sha256"), (True, "from main-c3")],
+)
+def test_posthoc_refuses_files_replaced_after_the_seal_verification(
+    tmp_path: Path, monkeypatch: Any, coherent: bool, match: str
+) -> None:
+    fx = posthoc_fx(tmp_path, monkeypatch)
+    real = G.verify_seal_c3_light
+
+    def replace_after(*a: Any, **k: Any) -> Any:
+        sv = real(*a, **k)
+        if coherent:  # case file, summary.json and seal-outcome.json together
+            fx.rewrite("topas-c3/case-22.json", lambda d: d["point"].update(r80_t_mm=101.0), False)
+            fx.rewrite(
+                "topas-c3/summary.json",
+                lambda d: d["cases"]["22"]["point"].update(r80_t_mm=101.0),
+            )
+        else:  # the same point and seal note, different values
+            fx.rewrite(
+                "topas-c3/case-22.json",
+                lambda d: d["se_part_to_part"].update(r80_t_mm=0.5),
+                False,
+            )
+        return sv
+
+    monkeypatch.setattr(G, "verify_seal_c3_light", replace_after)
+    before = _tree(fx)
+    _sentinels(monkeypatch)
+    with pytest.raises(G.GradeError, match=match):
+        posthoc(fx)
+    assert _tree(fx) == before
+
+
+def _refused_again(fx: Fx, monkeypatch: Any) -> None:
+    before = _tree(fx)
+    _sentinels(monkeypatch, LOADERS)
+    with pytest.raises(G.GradeError, match="already exists|staged files"):
+        posthoc(fx)
+    assert _tree(fx) == before
+
+
+def test_posthoc_interruption_after_the_attempt_record(tmp_path: Path, monkeypatch: Any) -> None:
+    fx = posthoc_fx(tmp_path, monkeypatch)
+    before = _tree(fx)
+    with monkeypatch.context() as m:
+
+        def boom(*a: Any, **k: Any) -> Any:
+            raise OSError("interrupted")
+
+        m.setattr(G, "stage_record", boom)
+        with pytest.raises(OSError, match="interrupted"):
+            posthoc(fx)
+    after = _tree(fx)
+    assert set(after) == set(before) | {ATT_NAME}
+    assert all(after[k] == v for k, v in before.items())
+    _refused_again(fx, monkeypatch)
+
+
+def test_posthoc_interrupted_publication_keeps_the_staged_file(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    fx = posthoc_fx(tmp_path, monkeypatch)
+    with monkeypatch.context() as m:
+
+        def boom(*a: Any) -> None:
+            raise OSError("interrupted")
+
+        m.setattr(G, "publish_staged", boom)
+        with pytest.raises(OSError, match="interrupted"):
+            posthoc(fx)
+    assert len(_staged(fx, f".{REC_NAME}.*.staged")) == 1
+    assert (fx.res / "c3" / ATT_NAME).is_file() and not (fx.res / "c3" / REC_NAME).exists()
+    _refused_again(fx, monkeypatch)
+
+
+def test_posthoc_competing_invocation_is_refused(tmp_path: Path, monkeypatch: Any) -> None:
+    fx = posthoc_fx(tmp_path, monkeypatch)
+    real = G._prepare_c3_posthoc
+
+    def then_compete(*a: Any, **k: Any) -> Any:
+        p = real(*a, **k)
+        (fx.res / "c3" / ATT_NAME).write_bytes(b"competitor")
+        return p
+
+    monkeypatch.setattr(G, "_prepare_c3_posthoc", then_compete)
+    before = _tree(fx)
+    _sentinels(monkeypatch)
+    with pytest.raises(G.GradeError, match="competing"):
+        posthoc(fx)
+    assert _tree(fx) == {**before, ATT_NAME: b"competitor"}
+
+
+def test_posthoc_frozen_digests_on_the_real_sources() -> None:
+    now = (NUC / "v3009_grade.py").read_text()
+    assert G.c3_control_test_digest(now) == G.C3_DIGESTS["control_test"]
+    assert sha((NUC / "v3009_observables.py").read_bytes()) == G.C3_DIGESTS["observables_file"]
+    status = G._top_segment(now, "unit_status")
+    assert sha(status.encode()) == G.C3_DIGESTS["unit_status_segment"]
+    seg = G._top_segment(now, "grade_controls_c3")
+    assert sha(seg.encode()) == "fccd254182449b6e398284b3b1e2a861d6a98e4e6f4fe56987d82a6af2e69a7d"
+    for a, b in G.C3_ROWS_SUBSTITUTIONS:
+        assert seg.count(b) == 1
+        seg = seg.replace(b, a)
+    assert sha(seg.encode()) == "e137c4a30c7b823fe2109150152da0728cd623e55d4f88bb084a9c1ef8c15071"
+
+
+def test_posthoc_command_line_accepts_only_the_repository_tree(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    calls: list[Path] = []  # the evaluator itself is replaced: nothing real is compared
+    monkeypatch.setattr(G, "run_c3_controls_posthoc", lambda r, **k: calls.append(r))
+    assert G.main(["c3-controls-posthoc", "--results", str(tmp_path)]) == 2
+    assert G.main(["c3-controls-posthoc", "--campaign", "1"]) == 2
+    assert G.main(["c3-controls-posthoc", "--plan", str(tmp_path / "p.md")]) == 2
+    assert not calls
+    assert G.main(["c3-controls-posthoc"]) == 0 and calls == [G.RESULTS]
+
+
+def test_committed_posthoc_record_is_consistent() -> None:
+    c3 = G.ROOT / "validation/results/nuclear/v3-009/c3"
+    if not (c3 / REC_NAME).exists():
+        pytest.skip("the post-hoc evaluation has not been recorded")
+    rec = G.load_record(c3 / REC_NAME)
+    att = json.loads((c3 / ATT_NAME).read_text())
+    assert rec["schema"] == G.SCHEMA_C3_POSTHOC and rec["kind"] == G.C3_POSTHOC_KIND
+    assert rec["original_commit"] == "4cab812c" and rec["grading_sha"] == "f3e3341f"
+    for name, digest in G.C3_ORIGINAL_SHA256.items():
+        assert rec["original_records"][name]["sha256"] == digest == sha((c3 / name).read_bytes())
+    assert rec["digests"] == att["digests"] == G.C3_DIGESTS
+    assert len(rec["evaluation_sha"]) == 40 and rec["evaluation_sha"] == att["evaluation_sha"]
+    assert rec["inputs_sha256"] == att["inputs_sha256"] and len(att["inputs_sha256"]) == 6
+    assert sorted(rec["controls"]) == sorted(OFF.values())
+    passing = sorted(u for u, v in rec["controls"].items() if v["failed"] is False)
+    assert rec["stop"]["control_pass"] == passing
+    assert rec["stop"]["section_F_stop"] is bool(passing)
+    assert rec["stop"]["determination"].startswith("STOP" if passing else "NO STOP")

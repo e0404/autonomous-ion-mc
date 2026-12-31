@@ -49,6 +49,8 @@ invariant); ``topas_c2_regeneration`` records the file count and digest.  The re
 from __future__ import annotations
 
 import argparse
+import ast
+import datetime
 import hashlib
 import importlib.util
 import json
@@ -1799,11 +1801,12 @@ def grade_thin_c3(c: int, s: dict[str, Any], t: dict[str, Any]) -> dict[str, Any
 
 
 def grade_controls_c3(sums: dict[str, dict[str, Any]], topas: dict[int, dict[str, Any]],
-                      status: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:  # fmt: skip
+                      status: dict[str, dict[str, Any]],
+                      rows: dict[str, str] = C3_CONTROL_ROW) -> dict[str, dict[str, Any]]:  # fmt: skip
     """One entry per (row, ion): ``failed`` True is the required outcome; ``valid`` False if the
     control unit is CONS-5-invalid (no comparison is computed, the row cannot PASS)."""
     out: dict[str, dict[str, Any]] = {}
-    for prefix, row in C3_CONTROL_ROW.items():
+    for prefix, row in rows.items():
         for ion, (dc, tc) in C3_ION_CASES.items():
             unit = f"c3-{prefix}-{ion}"
             s = sums[unit]
@@ -2050,6 +2053,16 @@ def _publish_c3(out: Path, main_rec: dict[str, Any], thin_rec: dict[str, Any]) -
     publish_staged(s_thin, out / "thin-c3.json", thin_data)
 
 
+def _entry_kind(path: Path) -> str | None:
+    """What kind of directory entry is at ``path`` (symbolic links are not followed); None if
+    there is none."""
+    if path.is_symlink():
+        return "symbolic link" if path.exists() else "dangling symbolic link"
+    if not os.path.lexists(path):
+        return None
+    return "directory" if path.is_dir() else "file"
+
+
 def run_c3(results: Path = RESULTS, *, plan: Path | None = None, git: Any = None,
            seal_check: Any = None, log_root: Path | None = None,
            wt_root: Path | None = None) -> dict[str, Any]:  # fmt: skip
@@ -2066,9 +2079,11 @@ def run_c3(results: Path = RESULTS, *, plan: Path | None = None, git: Any = None
             "tree is write-once"
         )
     out = results / "c3"
-    done = [p for n in ("main-c3.json", "thin-c3.json") if (p := out / n).exists()]
+    found = {p: k for n in ("main-c3.json", "thin-c3.json") if (k := _entry_kind(p := out / n))}
+    done = list(found)
     if len(done) == 2:
-        raise GradeError(f"c3 grading already recorded (write-once): {', '.join(map(str, done))}")
+        raise GradeError("c3 grading already recorded (write-once): "
+                         f"{', '.join(f'{p} ({k})' for p, k in found.items())}")  # fmt: skip
     rec_mod = _records()
     g = git if git is not None else rec_mod.default_git(ROOT)
     if g.adders is None:
@@ -2090,7 +2105,7 @@ def run_c3(results: Path = RESULTS, *, plan: Path | None = None, git: Any = None
     if done or staged:
         raise GradeError(
             "c3/ holds an interrupted or foreign publication state "
-            f"({', '.join([p.name for p in done] + staged)}); it is left for a dated disposition; "
+            f"({', '.join([f'{p.name} ({k})' for p, k in found.items()] + staged)}); it is left for a dated disposition; "
             "grading is not repeated"
         )
     plan_blob = g.blob("HEAD", rec_mod.PLAN_REL)  # every plan-derived text comes from the HEAD blob
@@ -2166,17 +2181,362 @@ def run_c3(results: Path = RESULTS, *, plan: Path | None = None, git: Any = None
     return {"main": main_rec, "thin": thin_rec}
 
 
+# ---- amendment A-16 (as corrected): post-hoc, non-binding evaluation of the three TD-FULL-N
+# nuclear-off controls; the original records are read, never written
+SCHEMA_C3_POSTHOC = "ionmc-v3009-grading-c3-controls-posthoc-1"
+C3_POSTHOC_KIND = "controls-posthoc-c3"
+C3_POSTHOC_RECORD = "controls-posthoc-c3.json"
+C3_POSTHOC_ATTEMPT = "controls-posthoc-c3.attempt.json"
+C3_GRADING_SHA = "f3e3341f"
+C3_UNIT_STATUS_SHA = "08c5697b"  # unit_status as corrected by FX20
+C3_ORIGINAL_SHA256 = {
+    "main-c3.json": "dd635d36703345d37cd27803e9f3d22edf6cad4a2c1686c4146c3d2a6ca31fc3",
+    "thin-c3.json": "8f0329150682665313bd33b6b463f6d67be1f487394b2da8d183352aad03f79e",
+}
+C3_A16_HEADING = "**[2026-12-31, A-16 (orchestrator;"
+C3_SCRIPTS_REL = "validation/scripts/nuclear"
+C3_POSTHOC_SCRIPTS = ("v3009_grade.py", "v3009_observables.py", "v3009_topas_records.py",
+                      "v3009_c3.py")  # fmt: skip
+C3_CONTROL_TEST_NAMES = (
+    "TOL_SET", "TOL", "R80_REL", "C3_ION_CASES", "C3_CONTROL_ROW", "C3_NUCLEAR_OFF_UNITS",
+    "loads", "rel", "_pt", "td_full_n", "dist", "load_summaries_c3", "load_topas_c3",
+    "verify_seal_c3_light", "verify_topas_c3_outputs")  # fmt: skip
+C3_DIGESTS = {
+    "control_test": "e586c16f9626a1b67fc39eaa996bad93bf388880439113eb335c7607d773faf9",
+    "observables_file": "d64999c333d62c477464ae3339c06cc5f0f0d61854fde1d34a3db7b9ff8dbb20",
+    "unit_status_segment": "8ced28fcfdf552839bd46d6b7b091bebac9b9549b36d6e37e3c97c8e1c65c4f4",
+    "grade_controls_c3_at_grading":
+        "e137c4a30c7b823fe2109150152da0728cd623e55d4f88bb084a9c1ef8c15071",
+    "grade_controls_c3_evaluation":
+        "fccd254182449b6e398284b3b1e2a861d6a98e4e6f4fe56987d82a6af2e69a7d",
+}  # fmt: skip
+C3_ROWS_SUBSTITUTIONS = (
+    ("status: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:  # fmt: skip",
+     "status: dict[str, dict[str, Any]],\n" + " " * 22
+     + "rows: dict[str, str] = C3_CONTROL_ROW) -> dict[str, dict[str, Any]]:  # fmt: skip"),
+    ("for prefix, row in C3_CONTROL_ROW.items():", "for prefix, row in rows.items():"),
+)  # fmt: skip
+C3_POSTHOC_STATEMENT = (
+    "Post-hoc and non-binding (amendment A-16): no class, control state, verdict or count of "
+    "main-c3 / thin-c3 changes; a conditional reading is quoted only together with the recorded "
+    "disposition and the word post-hoc and is never counted as a row PASS. Not a clinical claim.")  # fmt: skip
+C3_POSTHOC_DISCLOSURES = (
+    "Post-hoc: defined after every campaign-3 verdict was seen, including the TOPAS R80, "
+    "R20 - R80 and depth-dose tail values printed in main-c3 for cases 22-24; the three "
+    "summaries have been in the repository since 8e52a05c (2026-12-24). Not blind evidence.",
+    "Test, constants, inputs, readings and consequences were fixed in A-16, by reference to code "
+    "frozen before grading, before any comparison was run.",
+    "Cause: the grader DEFECT of clarification 15 (a) (exemption keyed to control 'none' while "
+    "the sealed units carry 'nuclear-off'), not a property of any simulation, summary, seal or "
+    "TOPAS record.",
+    "The campaign-2 controls of this row at C 400 and O 400 failed as required; He has no "
+    "earlier control.",
+    "TD-FULL-N was never evidence in support of K. The item (11) result 'no switch' stands, the "
+    "default table stays d882c587 and K stays unadopted. TOPAS agreement is not data validation "
+    "(item (10)). This evaluation changes no verdict.",
+)
+
+
+def _top_segment(source: str, name: str) -> str:
+    """Source segment of the one module-level statement of ``source`` that defines ``name``."""
+    found = []
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.FunctionDef):
+            names = [node.name]
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            names = [n.id for t in targets for n in ast.walk(t) if isinstance(n, ast.Name)]
+        else:
+            continue
+        if name in names:
+            found.append(ast.get_source_segment(source, node))
+    if len(found) != 1 or found[0] is None:
+        raise GradeError(f"expected exactly one module-level definition of {name}")
+    return found[0]
+
+
+def c3_control_test_digest(source: str) -> str:
+    return sha("\n".join(_top_segment(source, n) for n in C3_CONTROL_TEST_NAMES).encode("utf-8"))
+
+
+def c3_posthoc_digests(git: Any) -> dict[str, str]:
+    """A-16 (2)(c)-(d): recomputed from the running files and from the git blobs; all must agree
+    with the frozen values."""
+
+    def run(name: str) -> bytes:
+        return (HERE / name).read_bytes()
+
+    def blob(rev: str, name: str) -> bytes:
+        return bytes(git.blob(rev, f"{C3_SCRIPTS_REL}/{name}"))
+
+    def need(what: str, got: str, key: str) -> None:
+        if got != C3_DIGESTS[key]:
+            raise GradeError(f"A-16 (2): digest of {what} differs from the frozen value")
+
+    now = run("v3009_grade.py").decode("utf-8")
+    old = blob(C3_GRADING_SHA, "v3009_grade.py").decode("utf-8")
+    fx20 = blob(C3_UNIT_STATUS_SHA, "v3009_grade.py").decode("utf-8")
+    for what, src in (("the running control test", now), ("the control test at f3e3341f", old)):
+        need(what, c3_control_test_digest(src), "control_test")
+    need("the running v3009_observables.py", sha(run("v3009_observables.py")), "observables_file")
+    need("v3009_observables.py at f3e3341f",
+         sha(blob(C3_GRADING_SHA, "v3009_observables.py")), "observables_file")  # fmt: skip
+    for what, src in (("the running unit_status", now), ("unit_status at 08c5697b", fx20)):
+        need(what, sha(_top_segment(src, "unit_status").encode()), "unit_status_segment")
+    seg = _top_segment(old, "grade_controls_c3")
+    need("grade_controls_c3 at f3e3341f", sha(seg.encode()), "grade_controls_c3_at_grading")
+    for a, b in C3_ROWS_SUBSTITUTIONS:
+        if seg.count(a) != 1:
+            raise GradeError("A-16 (2)(d): a substitution string does not occur exactly once")
+        seg = seg.replace(a, b)
+    if seg != _top_segment(now, "grade_controls_c3"):
+        raise GradeError("A-16 (2)(d): the running grade_controls_c3 differs from the substituted one")
+    need("the running grade_controls_c3", sha(seg.encode()), "grade_controls_c3_evaluation")
+    for name in ("v3009_topas_records.py", "v3009_c3.py"):
+        if run(name) != blob(C3_GRADING_SHA, name):
+            raise GradeError(f"A-16 (2)(c): {name} differs from its f3e3341f blob")
+    return dict(C3_DIGESTS)
+
+
+def _originals_c3(out: Path, git: Any, rel_dir: str) -> dict[str, bytes]:
+    """The two original records, in the tree and at HEAD, with the pinned sha256."""
+    data: dict[str, bytes] = {}
+    for name, want in C3_ORIGINAL_SHA256.items():
+        data[name] = (out / name).read_bytes()
+        if sha(data[name]) != want or sha(git.blob("HEAD", f"{rel_dir}/{name}")) != want:
+            raise GradeError(f"{name}: sha256 in the tree or at HEAD differs from the pinned value")
+    return data
+
+
+def _recorded_state_c3(main_rec: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """main-c3 must hold the recorded defect state of the three controls and TD-FULL-N rows."""
+    out: dict[str, dict[str, Any]] = {}
+    for ion in C3_ION_CASES:
+        ctl = (main_rec.get("controls") or {}).get(f"c3-tdfulln-{ion}") or {}
+        if not (ctl.get("valid") is False and ctl.get("failed", 0) is None
+                and ctl.get("result", 0) is None):  # fmt: skip
+            raise GradeError(f"main-c3 control c3-tdfulln-{ion} is not in the recorded state")
+        rows = [c for c in main_rec.get("components") or []
+                if c.get("row") == "TD-FULL-N" and c.get("ion") == ion]  # fmt: skip
+        if (len(rows) != 1 or rows[0].get("class") != NOT_PROVEN or rows[0].get("control") != "invalid"
+                or rows[0].get("B") not in ("pass", "fail")
+                or rows[0].get("K") not in (("pass", "fail") if ion != "He" else (None,))):  # fmt: skip
+            raise GradeError(f"main-c3 row TD-FULL-N-{ion} is not in the recorded state")
+        out[ion] = {k: rows[0][k] for k in ("id", "class", "control", "B", "K")}
+    return out
+
+
+def _need_numbers(v: Any, what: str, n: int | None = None) -> None:
+    """``v`` is a finite number (``n`` None), a list of ``n`` finite numbers, or (``n`` 0) a
+    non-empty list of finite numbers; no value is printed."""
+    vals = [v] if n is None else v
+    if (not isinstance(vals, list) or not vals or (n and len(vals) != n)
+            or any(isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x)
+                   for x in vals)):  # fmt: skip
+        raise GradeError(f"{what} is absent, not finite or of an unexpected length")
+
+
+def _check_fields_c3(unit: str, s: dict[str, Any], case: int, t: dict[str, Any]) -> None:
+    """Every field read by ``td_full_n`` and ``dist``."""
+    if s.get("case") != case:
+        raise GradeError(f"{unit}: control case {s.get('case')!r}, expected {case}")
+    point, se = t.get("point") or {}, t.get("se_part_to_part") or {}
+    for k in ("r80_mm", "r20_minus_r80_mm", "r80_batch_se_mm"):
+        _need_numbers(s.get(k), f"{unit}: {k}")
+    _need_numbers(s.get("idd_mev_per_primary_1mm"), f"{unit}: idd_mev_per_primary_1mm", 0)
+    k = "tail_fractions_r80_plus_1_to_10cm"
+    _need_numbers(s.get(k), f"{unit}: {k}", 10)
+    for k in ("r80_t_mm", "r20_minus_r80_mm", "idd_peak_fraction"):
+        _need_numbers(point.get(k), f"case-{case}: point.{k}")
+    _need_numbers(point.get("tail_fractions"), f"case-{case}: point.tail_fractions", 10)
+    _need_numbers(se.get("r80_t_mm"), f"case-{case}: se_part_to_part.r80_t_mm")
+
+
+def _prepare_c3_posthoc(results: Path, *, plan: Path | None, git: Any, log_root: Path | None,
+                        wt_root: Path | None) -> dict[str, Any]:  # fmt: skip
+    """A-16 (7)(b)-(h): every check and all comparison-independent content; writes nothing."""
+    out = results / "c3"
+    for name in (C3_POSTHOC_RECORD, C3_POSTHOC_ATTEMPT):  # (b)
+        if kind := _entry_kind(out / name):
+            raise GradeError(f"{name} already exists ({kind}); the evaluation is run once")
+    staged = sorted(f.name for f in out.glob(".*.staged"))
+    if staged:
+        raise GradeError(f"c3/ holds staged files ({', '.join(staged)}); left for a dated disposition")
+    rec_mod = _records()
+    g = git if git is not None else rec_mod.default_git(ROOT)
+    if g.adders is None:
+        raise GradeError("the git adders lookup is required for the post-hoc evaluation")
+    for name in (C3_POSTHOC_RECORD, C3_POSTHOC_ATTEMPT):  # (c)
+        rel = f"{rec_mod.C3_REL}/{name}"
+        try:
+            g.blob("HEAD", rel)
+        except rec_mod.MissingPath:
+            if not g.adders("HEAD", rel):
+                continue
+            raise GradeError(f"{rel} is recorded in the history of HEAD; run once") from None
+        raise GradeError(f"{rel} is committed at HEAD; the evaluation is run once")
+    plan_blob = g.blob("HEAD", rec_mod.PLAN_REL)  # (d)
+    if plan is not None and plan.read_bytes() != plan_blob:
+        raise GradeError("--plan is not byte-identical to the plan blob at HEAD")
+    heads = [ln for ln in plan_blob.decode().split("\n") if ln.startswith(C3_A16_HEADING)]
+    if len(heads) != 1:
+        raise GradeError("the plan at HEAD does not hold exactly one A-16 line")
+    originals = _originals_c3(out, g, rec_mod.C3_REL)  # (e)
+    main_rec = loads(originals["main-c3.json"].decode())
+    recorded = _recorded_state_c3(main_rec)
+    for name in C3_POSTHOC_SCRIPTS:  # (f)
+        if (HERE / name).read_bytes() != g.blob("HEAD", f"{C3_SCRIPTS_REL}/{name}"):
+            raise GradeError(f"{name} in the tree differs from its HEAD blob")
+    digests = c3_posthoc_digests(g)
+    sv = verify_seal_c3_light(results, plan=plan, git=g, log_root=log_root, wt_root=wt_root)  # (g)
+    man = sv["manifest"]
+    sums = load_summaries_c3(results, man)
+    top = results / "topas-c3"
+    files = verify_topas_c3_outputs(top, sv["index"], sv["U"], rec_mod, git=g,
+                                    seal_review_head=sv["seal_note"]["seal_review_head"])  # fmt: skip
+    # the builder outcome is that of the hash-verified main-c3 bytes, not of the tree file
+    bound = main_rec["seal_outcome"]["outputs_sha256"]
+    if set(files) != set(bound):
+        raise GradeError("topas-c3 outputs differ from main-c3 seal_outcome.outputs_sha256")
+    for name, raw in sorted(files.items()):
+        if sha(raw) != bound[name]:
+            raise GradeError(f"topas-c3/{name}: sha256 differs from main-c3 seal_outcome.outputs_sha256")
+    summ = loads(files["summary.json"].decode())
+    if summ.get("schema") != "ionmc-v3009-topas-summary-c3-1":
+        raise GradeError("topas-c3/summary.json has an unexpected schema")
+    topas: dict[int, dict[str, Any]] = {}
+    status: dict[str, dict[str, Any]] = {}
+    inputs: dict[str, str] = {}
+    exempt: dict[str, Any] = {"has_counters": False, "within_bounds": None, "violations": [],
+                              "nuclear_off": True}  # fmt: skip
+    for ion, (c, _tc) in C3_ION_CASES.items():  # (h)
+        unit, name = f"c3-tdfulln-{ion}", f"case-{c}.json"
+        t = loads(files[name].decode())
+        if (t.get("campaign") != 3 or t.get("case") != c or t.get("seal") != sv["index"].get("seal")
+                or t.get("schema") != "ionmc-v3009-topas-case-1"):  # fmt: skip
+            raise GradeError(f"topas-c3/{name} is not bound to campaign 3 / the seal note")
+        if (summ.get("cases") or {}).get(str(c), {}).get("point") != t.get("point"):
+            raise GradeError(f"topas-c3/{name} point differs from topas-c3/summary.json")
+        topas[c] = t
+        status[unit] = unit_status(sums[unit], unit)
+        if status[unit] != exempt:
+            raise GradeError(f"{unit}: unit_status is not that of a valid nuclear-off unit")
+        _check_fields_c3(unit, sums[unit], c, t)
+        inputs[f"c3/summary-{unit}.json"] = man["units"][unit]["summary_sha256"]
+        inputs[f"topas-c3/{name}"] = sha(files[name])
+    c3mod = _c3()
+    if man.get("item10_reading") != c3mod.ITEM10_READING or man.get("h1_caveat") != c3mod.H1_CAVEAT:
+        raise GradeError("seal manifest item10_reading / h1_caveat differ from the frozen constants")
+    head = g.rev_parse("HEAD")
+    body: dict[str, Any] = {
+        "schema": SCHEMA_C3_POSTHOC, "kind": C3_POSTHOC_KIND, "campaign": 3,
+        "statement": C3_POSTHOC_STATEMENT, "amendment": "A-16 with its first dated correction",
+        "original_records": {n: {"path": f"{rec_mod.C3_REL}/{n}", "sha256": h}
+                             for n, h in C3_ORIGINAL_SHA256.items()},
+        "original_commit": C3_GRADING_RECORDED, "grading_sha": C3_GRADING_SHA,
+        "evaluation_sha": head, "digests": digests,
+        "seal_verification": {
+            "U": sv["U"], "manifest_sha256": sv["manifest_sha256"], "seal_note_3": sv["seal_note"],
+            "builder_outcome": main_rec["seal_outcome"],
+            "seal_verify_log_at_U": C3_SEAL_VERIFY_LOG},
+        "inputs_sha256": inputs, "unit_status": status,
+        "recorded_cons5_verdict": (main_rec.get("cons5") or {}).get("verdict"),
+        "disclosures": list(C3_POSTHOC_DISCLOSURES), "labels": man["labels"],
+        "seen_adjacent": man["seen_adjacent"], "item10_reading": man["item10_reading"],
+        "h1_caveat": man["h1_caveat"], "not_a_clinical_claim": True}  # fmt: skip
+    return {"git": g, "rel": rec_mod.C3_REL, "out": out, "sums": sums, "topas": topas,
+            "status": status, "recorded": recorded, "body": body}  # fmt: skip
+
+
+def _create_attempt_c3(out: Path, body: dict[str, Any]) -> None:
+    """The exclusive, durable attempt record (single-comparison boundary); it is never deleted."""
+    data = dumps({
+        "kind": "controls-posthoc-c3-attempt", "evaluation_sha": body["evaluation_sha"],
+        "started_utc": datetime.datetime.now(datetime.UTC).isoformat(), "pid": os.getpid(),
+        "digests": body["digests"], "inputs_sha256": body["inputs_sha256"],
+        "not_a_clinical_claim": True}).encode("utf-8")  # fmt: skip
+    try:
+        fd = os.open(out / C3_POSTHOC_ATTEMPT, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o666)
+    except FileExistsError:
+        raise GradeError(f"{C3_POSTHOC_ATTEMPT} exists (a competing or earlier attempt); "
+                         "nothing is compared") from None  # fmt: skip
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(data)
+        fh.flush()
+        os.fsync(fh.fileno())
+    _fsync_dir(out)
+
+
+def run_c3_controls_posthoc(results: Path = RESULTS, *, plan: Path | None = None, git: Any = None,
+                            log_root: Path | None = None,
+                            wt_root: Path | None = None) -> dict[str, Any]:  # fmt: skip
+    """Amendment A-16: evaluate the three campaign-3 TD-FULL-N nuclear-off controls once and write
+    ``c3/controls-posthoc-c3.json`` (post-hoc, non-binding).  Every refusal is a GradeError; up to
+    the attempt record nothing is written."""
+    try:
+        p = _prepare_c3_posthoc(results, plan=plan, git=git, log_root=log_root, wt_root=wt_root)
+    except GradeError:
+        raise
+    except Exception as exc:  # any failed read or check before the comparison is a refusal
+        raise GradeError(f"post-hoc evaluation refused: {type(exc).__name__}: {exc}") from exc
+    out, body, recorded = p["out"], p["body"], p["recorded"]
+    _create_attempt_c3(out, body)
+    print("comparison starts", flush=True)  # (i): from here on there is no second run
+    rows = {k: v for k, v in C3_CONTROL_ROW.items() if k == "tdfulln"}
+    ctl = grade_controls_c3(p["sums"], p["topas"], p["status"], rows=rows)
+    readings: dict[str, Any] = {}
+    for ion, state in recorded.items():
+        failed = ctl[f"c3-tdfulln-{ion}"]["failed"]
+        arms = ", ".join(f"{a} {state[a].upper()}" for a in ("B", "K") if state[a])
+        if failed:
+            text = f"had the control been valid at grading: {arms}"
+        else:
+            text = f"{NOT_PROVEN}, on a computed comparison; recorded arm verdicts: {arms}"
+        readings[f"TD-FULL-N-{ion}"] = {
+            "recorded_state": state, "control_fails_as_required": failed,
+            "conditional_reading": f"post-hoc, non-binding: {text} (recorded disposition: NOT "
+                                   f"PROVEN, control invalid, CONS-5 {body['recorded_cons5_verdict']})"}  # fmt: skip
+    passing = sorted(u for u, v in ctl.items() if v["failed"] is False)
+    if passing:
+        verdict = (f"STOP: section F STOP of item (15): control(s) passed: {', '.join(passing)}; "
+                   "A-17 is not written, PR #97 stays unmerged, an operator request is raised")  # fmt: skip
+    else:
+        verdict = ("NO STOP: all three nuclear-off controls fail as required (post-hoc, "
+                   "non-binding); section F stays unmet")  # fmt: skip
+    record = with_digest({**body, "controls": ctl, "rows": readings,
+                          "stop": {"section_F_stop": bool(passing), "control_pass": passing,
+                                   "determination": verdict}})  # fmt: skip
+    data = dumps(record).encode("utf-8")
+    _originals_c3(out, p["git"], p["rel"])  # (j)
+    path = out / C3_POSTHOC_RECORD
+    staged = stage_record(path, data, sha(data))
+    _fsync_dir(out)
+    publish_staged(staged, path, data)
+    _originals_c3(out, p["git"], p["rel"])
+    print(verdict, flush=True)
+    return record
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("cmd", choices=("cons5", "thin-he", "main", "heldout", "blind", "report", "c3"))
+    ap.add_argument("cmd", choices=("cons5", "thin-he", "main", "heldout", "blind", "report", "c3",
+                                    "c3-controls-posthoc"))  # fmt: skip
     ap.add_argument("--results", type=Path, default=RESULTS)
     ap.add_argument("--out", type=Path, default=GRADING)
-    ap.add_argument("--campaign", type=int, choices=(1, 2), default=1)
+    ap.add_argument("--campaign", type=int, choices=(1, 2), default=None, help="default 1")
     ap.add_argument("--plan", type=Path, default=PLAN, help="plan with the campaign-2 seal note")
     ap.add_argument("--cache", type=Path, default=C2_REGEN["cache"],
                     help="reference-run cache holding the signed campaign-2 TOPAS runs")  # fmt: skip
     a = ap.parse_args(argv)
+    campaign_given, a.campaign = a.campaign is not None, a.campaign or 1
     try:
+        if a.cmd == "c3-controls-posthoc":
+            if campaign_given:
+                raise GradeError("the post-hoc control evaluation has no campaign flag")
+            if a.results.resolve() != RESULTS.resolve() or a.plan != PLAN:
+                raise GradeError("the post-hoc control evaluation reads only the repository tree")
+            run_c3_controls_posthoc(a.results)
+            return 0
         c2 = a.campaign == 2 and a.cmd != "report"
         if a.cmd == "c3":
             if a.campaign != 1:
