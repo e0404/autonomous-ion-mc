@@ -10,6 +10,7 @@ import importlib
 import importlib.util
 import json
 import os
+import stat
 import sys
 from pathlib import Path
 from typing import Any
@@ -1942,24 +1943,23 @@ def test_posthoc_attempt_record_is_durable_before_the_comparison(
     out = fx.res / "c3"
     att = out / ATT_NAME
     events: list[tuple[str, ...]] = []
-    real_fsync, real_dir, real_td = os.fsync, G._fsync_dir, G.td_full_n
+    real_fsync, real_td = os.fsync, G.td_full_n
 
     def fsync(fd: int) -> None:
         real_fsync(fd)
-        if att.exists() and os.fstat(fd).st_ino == att.stat().st_ino:
+        if not att.exists():  # only syncs that can make the attempt record durable
+            return
+        st = os.fstat(fd)
+        if stat.S_ISDIR(st.st_mode) and os.path.samestat(st, out.stat()):
+            events.append(("fsync_dir",))  # the real directory sync, not a call to its helper
+        elif os.path.samestat(st, att.stat()):
             events.append(("fsync_attempt", att.read_text()))
-
-    def fsync_dir(path: Path) -> None:
-        real_dir(path)
-        if path == out and att.exists():  # the attempt entry is there to be made durable
-            events.append(("fsync_dir",))
 
     def td_full_n(*a: Any, **k: Any) -> Any:
         events.append(("td_full_n",))
         return real_td(*a, **k)
 
     monkeypatch.setattr(os, "fsync", fsync)
-    monkeypatch.setattr(G, "_fsync_dir", fsync_dir)
     monkeypatch.setattr(G, "td_full_n", td_full_n)
     posthoc(fx)
     before_first = events[: events.index(("td_full_n",))]
