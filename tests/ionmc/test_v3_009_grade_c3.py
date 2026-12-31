@@ -1873,6 +1873,43 @@ def test_posthoc_refuses_files_replaced_after_the_seal_verification(
     assert _tree(fx) == before
 
 
+def test_posthoc_uses_the_verified_bytes_when_files_change_after_the_read(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    (tmp_path / "ref").mkdir()
+    with monkeypatch.context() as m:  # the same campaign, left untouched
+        ref = posthoc(posthoc_fx(tmp_path / "ref", m))
+    fx = posthoc_fx(tmp_path, monkeypatch)
+    names = ("topas-c3/case-22.json", "topas-c3/summary.json")
+    original = {n: (fx.res / n).read_bytes() for n in names}
+    real_seal, real_verify = G.verify_seal_c3_light, G.verify_topas_c3_outputs
+    sealed: list[bool] = []
+    replaced: list[bool] = []
+
+    def seal(*a: Any, **k: Any) -> Any:
+        sv = real_seal(*a, **k)  # reads the outputs itself: replace only after the later read
+        sealed.append(True)
+        return sv
+
+    def replace_after(*a: Any, **k: Any) -> Any:
+        files = real_verify(*a, **k)
+        if sealed:
+            fx.rewrite(names[0], lambda d: d["point"].update(r80_t_mm=101.0), False)
+            fx.rewrite(names[1], lambda d: d["cases"]["22"]["point"].update(r80_t_mm=101.0), False)
+            replaced.append(True)
+        return files
+
+    monkeypatch.setattr(G, "verify_seal_c3_light", seal)
+    monkeypatch.setattr(G, "verify_topas_c3_outputs", replace_after)
+    res = posthoc(fx)
+    assert replaced == [True]
+    assert all((fx.res / n).read_bytes() != original[n] for n in names)
+    assert res["controls"] == ref["controls"]
+    disk = G.load_record(fx.res / "c3" / REC_NAME)
+    assert disk["inputs_sha256"][names[0]] == sha(original[names[0]])
+    assert disk["inputs_sha256"][names[0]] != sha((fx.res / names[0]).read_bytes())
+
+
 def _refused_again(fx: Fx, monkeypatch: Any) -> None:
     before = _tree(fx)
     _sentinels(monkeypatch, LOADERS)
@@ -1896,6 +1933,38 @@ def test_posthoc_interruption_after_the_attempt_record(tmp_path: Path, monkeypat
     assert set(after) == set(before) | {ATT_NAME}
     assert all(after[k] == v for k, v in before.items())
     _refused_again(fx, monkeypatch)
+
+
+def test_posthoc_attempt_record_is_durable_before_the_comparison(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    fx = posthoc_fx(tmp_path, monkeypatch)
+    out = fx.res / "c3"
+    att = out / ATT_NAME
+    events: list[tuple[str, ...]] = []
+    real_fsync, real_dir, real_td = os.fsync, G._fsync_dir, G.td_full_n
+
+    def fsync(fd: int) -> None:
+        real_fsync(fd)
+        if att.exists() and os.fstat(fd).st_ino == att.stat().st_ino:
+            events.append(("fsync_attempt", att.read_text()))
+
+    def fsync_dir(path: Path) -> None:
+        real_dir(path)
+        if path == out and att.exists():  # the attempt entry is there to be made durable
+            events.append(("fsync_dir",))
+
+    def td_full_n(*a: Any, **k: Any) -> Any:
+        events.append(("td_full_n",))
+        return real_td(*a, **k)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    monkeypatch.setattr(G, "_fsync_dir", fsync_dir)
+    monkeypatch.setattr(G, "td_full_n", td_full_n)
+    posthoc(fx)
+    before_first = events[: events.index(("td_full_n",))]
+    assert [e[0] for e in before_first] == ["fsync_attempt", "fsync_dir"]
+    assert before_first[0][1] == att.read_text()  # the complete record was synced
 
 
 def test_posthoc_interrupted_publication_keeps_the_staged_file(
