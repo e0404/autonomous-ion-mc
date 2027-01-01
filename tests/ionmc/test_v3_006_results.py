@@ -47,6 +47,31 @@ from ionmc.simulation import Result, Simulation
 from ionmc.sources import PencilBeamSource
 
 DATA = Path(__file__).resolve().parent / "data" / "v3_006"
+ROOT = Path(__file__).resolve().parents[2]
+
+# V3-009 A-17, second dated correction (6)(a): only the size assertion of REG-4 is delegated, only
+# for these fifteen files, listed by path; their limit is held by test_v3_009_reg4.py.
+_V3_009 = "validation/results/nuclear/v3-009/"
+REG4_SIZE_DELEGATED_TO_V3_009 = frozenset(
+    _V3_009 + name
+    for name in (
+        "b2-a14/data/E1.json",
+        "b2-a14/data/second-read/e1/reader-A/E1.json",
+        "b2-a14/data/second-read/e1/reader-B/E1.json",
+        "b2/d5a.json",
+        "b2/d5a-2.json",
+        "c3/summary-c3-att-C.json",
+        "c3/summary-c3-att-O.json",
+        "c3/summary-c3-buildz-C.json",
+        "c3/summary-c3-buildz-O.json",
+        "c3/summary-c3-case23-B.json",
+        "c3/summary-c3-case23-K.json",
+        "c3/summary-c3-case24-B.json",
+        "c3/summary-c3-case24-K.json",
+        "c3/summary-c3-lat-C.json",
+        "c3/summary-c3-lat-O.json",
+    )
+)
 SRC = Path(__file__).resolve().parents[2] / "src"
 SLAB_TOML = DATA / "voxel_slab_lookup.toml"
 BOX_TOML = DATA / "proton_box.toml"
@@ -622,8 +647,14 @@ def test_prov8_edited_input_or_config_file_between_load_and_save(
 
 
 def _added_files() -> list[Path]:
-    """Files added by V3-006: from git when the base is reachable, else the known set."""
-    root = Path(__file__).resolve().parents[2]
+    """Files added by V3-006: from git when the base is reachable, else the known set.
+
+    With IONMC_REG4_REQUIRE_BASE=1 (CI, pull requests into v3/develop) there is no fallback: a
+    difference that cannot be computed fails, and a computed one is used as it is, even if empty
+    (V3-009 A-17, second dated correction (6)(b)).
+    """
+    root = ROOT
+    require_base = os.environ.get("IONMC_REG4_REQUIRE_BASE") == "1"
     for base in ("origin/v3/develop", "v3/develop"):
         try:
             out = subprocess.run(
@@ -634,8 +665,10 @@ def _added_files() -> list[Path]:
         except (OSError, subprocess.SubprocessError):
             continue
         files = [root / ln for ln in out.splitlines() if ln and (root / ln).is_file()]
-        if files:
+        if files or require_base:
             return files
+    if require_base:
+        pytest.fail("IONMC_REG4_REQUIRE_BASE=1: the difference to v3/develop cannot be computed")
     known = [
         *sorted((root / "src" / "ionmc").glob("configio.py")),
         *sorted((root / "src" / "ionmc").glob("results.py")),
@@ -643,6 +676,22 @@ def _added_files() -> list[Path]:
         *sorted((root / "tests" / "ionmc").glob("test_v3_006_*.py")),
     ]
     return [f for f in known if f.is_file()]
+
+
+def _check_added_file(p: Path, root: Path, tables: list[Any], digests: set[str]) -> None:
+    """The REG-4 checks of one added file."""
+    assert p.suffix != ".npz", p  # no bundle committed
+    if p.suffix == ".npy":
+        a = np.load(p, allow_pickle=False)
+        assert a.size < 2000 and array_content_sha256(a) not in digests, p
+    if p.suffix in (".json", ".toml", ".csv", ".dat", ".txt"):
+        rel = p.relative_to(root).as_posix() if p.is_relative_to(root) else None
+        if rel not in REG4_SIZE_DELEGATED_TO_V3_009:
+            assert p.stat().st_size < 600_000, p
+        text = p.read_text(encoding="utf-8", errors="replace")
+        for t in tables[:40]:  # a table row printed in text: first 3 values at full precision
+            row = ", ".join(repr(float(x)) for x in t.ravel()[:3])
+            assert row not in text, p
 
 
 def test_reg4_no_table_values_in_files_added_by_this_task(case_d: Case, case_a: Case) -> None:
@@ -653,17 +702,52 @@ def test_reg4_no_table_values_in_files_added_by_this_task(case_d: Case, case_a: 
     assert tables
     digests = {array_content_sha256(t) for t in tables}
     for p in added:
-        assert p.suffix != ".npz", p  # no bundle committed
-        if p.suffix == ".npy":
-            a = np.load(p, allow_pickle=False)
-            assert a.size < 2000 and array_content_sha256(a) not in digests, p
-        if p.suffix in (".json", ".toml", ".csv", ".dat", ".txt"):
-            assert p.stat().st_size < 600_000, p
-            text = p.read_text(encoding="utf-8", errors="replace")
-            for t in tables[:40]:  # a table row printed in text: first 3 values at full precision
-                row = ", ".join(repr(float(x)) for x in t.ravel()[:3])
-                assert row not in text, p
+        _check_added_file(p, ROOT, tables, digests)
     assert not [p for p in added if p.suffix in (".npz", ".h5", ".hdf5", ".pkl")]
+
+
+def _synthetic_file(root: Path, rel: str, text: str) -> Path:
+    p = root / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text, encoding="utf-8")
+    return p
+
+
+@pytest.mark.parametrize(
+    "rel",
+    [
+        _V3_009 + "c3/summary-c3-unlisted.json",  # a sixteenth file below the directory
+        "validation/results/other/c3/summary-c3-att-C.json",  # listed name, another directory
+        "tests/ionmc/data/v3_006/large.json",
+    ],
+)
+def test_reg4_size_limit_holds_for_unlisted_files(tmp_path: Path, rel: str) -> None:
+    p = _synthetic_file(tmp_path, rel, " " * 600_000)
+    with pytest.raises(AssertionError):
+        _check_added_file(p, tmp_path, [], set())
+
+
+def test_reg4_listed_file_is_delegated_on_size_only(tmp_path: Path) -> None:
+    assert len(REG4_SIZE_DELEGATED_TO_V3_009) == 15
+    table = np.array([1.25, 2.5, 3.75])
+    rel = min(REG4_SIZE_DELEGATED_TO_V3_009)
+    p = _synthetic_file(tmp_path, rel, " " * 600_000)
+    _check_added_file(p, tmp_path, [table], set())
+    p.write_text(" " * 600_000 + "1.25, 2.5, 3.75", encoding="utf-8")  # a printed table row
+    with pytest.raises(AssertionError):
+        _check_added_file(p, tmp_path, [table], set())
+
+
+def test_reg4_required_base_unreachable_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    def unreachable(*args: Any, **kwargs: Any) -> None:
+        raise subprocess.CalledProcessError(128, "git")
+
+    monkeypatch.setattr(subprocess, "run", unreachable)
+    monkeypatch.setenv("IONMC_REG4_REQUIRE_BASE", "1")
+    with pytest.raises(pytest.fail.Exception, match="cannot be computed"):
+        _added_files()
+    monkeypatch.delenv("IONMC_REG4_REQUIRE_BASE")
+    assert _added_files()  # without the variable: the known set, as before
 
 
 def test_reg5_single_process_only() -> None:

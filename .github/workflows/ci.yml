@@ -60,6 +60,19 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v6
+        with:
+          # the merge commit and its parents: HEAD^1 is the base of a pull request (REG-4)
+          fetch-depth: 2
+
+      - name: Require the pull request base for REG-4
+        if: github.event_name == 'pull_request' && github.base_ref == 'v3/develop'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git update-ref refs/remotes/origin/v3/develop HEAD^1
+          echo "REG-4 base: $(git rev-parse HEAD^1)"
+          echo "REG-4 added files: $(git diff --name-only --diff-filter=A origin/v3/develop...HEAD | wc -l)"
+          echo "IONMC_REG4_REQUIRE_BASE=1" >> "$GITHUB_ENV"
 
       - name: Install uv
         uses: astral-sh/setup-uv@v10.0.1
