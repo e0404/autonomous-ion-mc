@@ -2160,7 +2160,7 @@ def compute_rehearsal_record(generated: Path, host_records: Path, *,
     def work(u: dict[str, Any]) -> None:
         nonlocal first
         nm = u["unit"]
-        pair = [_as_refusal(D.load_partial, where[(nm, sh)][0]) for sh in (0, 1)]
+        pair = [_as_refusal(D.load_partial, where[(nm, sh)][0], files) for sh in (0, 1)]
         if not firsts:
             first = pair[0][0]
             firsts.append(first)
@@ -2835,7 +2835,7 @@ def _bind_unit(u: Mapping[str, Any], run_id: str, generated: Path, host_records:
         jsha = _sha_file(jp)
         if files.get(_gkey(sub, jp.name)) != jsha or jsha != want_rec_sha[sh]:
             raise refuse(f"{nm}: shard {sh} json differs from the signed run's manifest or the bound digest")
-        rec, part = _as_refusal(D.load_partial, jp)
+        rec, part = _as_refusal(D.load_partial, jp, files)
         if not (isinstance(rec.get("pkl"), str)
                 and files.get(_gkey(sub, rec["pkl"])) == _sha_file(jp.parent / rec["pkl"])):  # fmt: skip
             raise refuse(f"{nm}: shard {sh} pickle differs from the signed run's manifest")
@@ -4013,7 +4013,7 @@ def rebuild_unit_summary(u: Mapping[str, Any], run_id: str, generated: Path, hos
         _need(jp.is_file(), f"{nm}: the published shard {sh} is missing")
         _need(files.get(_gkey(sub, jp.name)) == _sha_file(jp),
               f"{nm}: shard {sh} json differs from the signed run's manifest")  # fmt: skip
-        rec, part = D.load_partial(jp)
+        rec, part = D.load_partial(jp, files)
         _need(isinstance(rec.get("pkl"), str)
               and files.get(_gkey(sub, rec["pkl"])) == _sha_file(jp.parent / rec["pkl"]),
               f"{nm}: shard {sh} pickle differs from the signed run's manifest")  # fmt: skip

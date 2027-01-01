@@ -1039,9 +1039,15 @@ def test_witness_at_t_is_allowed_once_and_refused_after_seal_witness(
 
 
 # --- A-13 clarification 8: campaign-3 freeze and the `rehearse --gates` pre-flight ---------------
+def _current_driver_sha() -> str:
+    return hashlib.sha256((SCRIPTS / "v3009_driver.py").read_bytes()).hexdigest()
+
+
 def test_require_c3_frozen_passes_at_head_and_refuses_tree_or_cap_mismatch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # FX34: the historical campaign-3 driver pin no longer matches HEAD (positive control only)
+    monkeypatch.setattr(C, "C3_DRIVER_SHA256", _current_driver_sha())
     monkeypatch.setattr(D, "git_src_tree", lambda: C.C3_SRC_TREE)
     C.require_c3_frozen("c3 shard")  # the real cap check, the (stubbed) campaign-3 tree
     with monkeypatch.context() as mp:
@@ -1063,17 +1069,19 @@ def test_require_c3_frozen_passes_at_head_and_refuses_tree_or_cap_mismatch(
 def test_require_c3_frozen_binds_the_driver_bytes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(D, "git_src_tree", lambda: C.C3_SRC_TREE)
     monkeypatch.setattr(C, "ROOT", ROOT)
-    C.require_c3_frozen("c3 shard")  # passes at HEAD (the real driver bytes)
+    monkeypatch.setattr(C, "C3_DRIVER_SHA256", _current_driver_sha())
+    C.require_c3_frozen("c3 shard")  # positive control: the driver bytes at HEAD
     monkeypatch.setattr(C, "C3_DRIVER_SHA256", "0" * 64)
     with pytest.raises(SystemExit) as exc:
         C.require_c3_frozen("c3 shard")
     assert exc.value.code == 2
 
 
-def test_require_c3_frozen_at_the_real_tree() -> None:
-    if D.git_src_tree() != C.C3_SRC_TREE:
-        pytest.skip("src/ionmc is not the campaign-3 tree in this checkout")
-    C.require_c3_frozen("c3 shard")
+def test_require_c3_frozen_refuses_at_head_with_the_real_constants() -> None:
+    """FX34 (c): campaign 3 is complete; the historical pins are kept and refuse at HEAD."""
+    with pytest.raises(SystemExit) as exc:
+        C.require_c3_frozen("c3 shard")
+    assert exc.value.code == 2
 
 
 def test_rehearse_gates_preflight_passes_and_refuses_a_tree_mismatch(
@@ -1086,6 +1094,8 @@ def test_rehearse_gates_preflight_passes_and_refuses_a_tree_mismatch(
     drv = root / "validation/scripts/nuclear/v3009_driver.py"
     drv.parent.mkdir(parents=True)
     drv.write_bytes((SCRIPTS / "v3009_driver.py").read_bytes())
+    # FX34: the historical campaign-3 driver pin no longer matches HEAD (positive control only)
+    monkeypatch.setattr(C, "C3_DRIVER_SHA256", _current_driver_sha())
     built: list[Any] = []
     monkeypatch.setattr(C, "build_eff", lambda p: built.append(p))
     before = sorted(p.relative_to(root) for p in root.rglob("*"))

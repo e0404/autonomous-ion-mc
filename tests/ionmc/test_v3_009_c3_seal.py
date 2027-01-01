@@ -3658,8 +3658,8 @@ class _Tracked:
 def _tracking_load(refs: list[Any], peaks: list[int]) -> Any:
     real = D.load_partial
 
-    def load(path: Path) -> Any:
-        rec, part = real(path)
+    def load(path: Path, manifest: Any = None) -> Any:
+        rec, part = real(path, manifest)
         t = _Tracked()
         t.obj = part
         gc.collect()
@@ -4591,3 +4591,53 @@ def test_clarification_10_is_pinned_to_the_plan_paragraph() -> None:
     disp = json.loads(C.head_blob(C.HOLD_DISPOSITION_REL, "HEAD") or b"{}")
     section = C.plan_section_bytes(text, disp["amendment_heading"])
     assert section is not None and _sha(section) == disp["amendment_text_sha256"]
+
+
+# --- FX34: every caller that binds a signed run hands load_partial its verified manifest ---------
+def _recording_load(mp: pytest.MonkeyPatch) -> list[tuple[Path, Any]]:
+    real = D.load_partial
+    seen: list[tuple[Path, Any]] = []
+
+    def load(path: Path, manifest: Any = None) -> Any:
+        seen.append((path, manifest))
+        return real(path, manifest)
+
+    mp.setattr(D, "load_partial", load)
+    return seen
+
+
+def _assert_verified(seen: list[tuple[Path, Any]], gen: Path) -> None:
+    """Each call got the whole published manifest of the run that holds the partial."""
+    assert seen
+    for path, manifest in seen:
+        assert manifest is not None
+        top = gen / path.relative_to(gen).parts[0]
+        assert manifest == {
+            f"validation/generated/{f.relative_to(top).as_posix()}": _sha(f.read_bytes())
+            for f in top.rglob("*")
+            if f.is_file()
+        }
+
+
+def test_rehearsal_recompute_passes_the_verified_manifest(bindw: Any) -> None:
+    seen = _recording_load(bindw["mp"])
+    C.compute_rehearsal_record(bindw["gen"], bindw["hr"])
+    assert len(seen) == 56
+    _assert_verified(seen, bindw["gen"])
+
+
+def test_seal_bind_unit_passes_the_verified_manifest(repo: Any) -> None:
+    gen, hr = bound(repo)
+    seen = _recording_load(repo["mp"])
+    assert run_bind(repo, gen, hr) == 0
+    assert len(seen) == 56
+    _assert_verified(seen, gen)
+
+
+def test_rebuild_unit_summary_passes_the_verified_manifest(repo: Any) -> None:
+    gen, hr = bound(repo)
+    seen = _recording_load(repo["mp"])
+    u = C.unit_by_name("c3-case23-K")
+    C.rebuild_unit_summary(u, "RUN-c3-case23-K", gen, hr, repo["reh"], repo["S"])
+    assert len(seen) == 2
+    _assert_verified(seen, gen)

@@ -31,7 +31,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -839,18 +839,42 @@ def write_partial(rec: dict[str, Any], part: Any, rehearsal: bool, out_dir: Path
     return d / f"{stem}.json"
 
 
-def load_partial(path: Path) -> tuple[dict[str, Any], Any]:
+def load_partial(
+    path: Path, manifest: Mapping[str, str] | None = None
+) -> tuple[dict[str, Any], Any]:
+    """Load one partial.  The JSON and the pickle are each read ONCE; every comparison is made on
+    these bytes, and only the same bytes are then parsed / deserialised.
+
+    ``manifest``: the verified published manifest of the signed run, ``{key: sha256}`` with keys
+    ``validation/generated/v3009/<directory of path>/<file name>``.  When given, both files must
+    have their entry there.  Without it (local unsigned partials) only the record's digests apply."""
     import pickle
 
-    rec = json.loads(path.read_text())
-    pkl = path.parent / rec["pkl"]
-    if _sha(pkl) != rec["pkl_sha256"]:
+    def entry(name: str, data: bytes) -> None:
+        if manifest is None:
+            return
+        key = f"validation/generated/v3009/{path.parent.name}/{name}"
+        if manifest.get(key) != hashlib.sha256(data).hexdigest():
+            raise SystemExit(f"partial {name}: sha256 differs from the signed run's manifest")
+
+    raw = path.read_bytes()
+    entry(path.name, raw)
+    rec = json.loads(raw.decode("utf-8"))
+    name = rec["pkl"]
+    if manifest is not None and not (
+        isinstance(name, str) and name not in ("", ".", "..") and Path(name).name == name
+    ):
+        raise SystemExit(f"partial {path.name}: the pickle name is not a plain file name")
+    pkl = path.parent / name
+    payload = pkl.read_bytes()
+    entry(pkl.name, payload)
+    if hashlib.sha256(payload).hexdigest() != rec["pkl_sha256"]:
         raise SystemExit(f"partial {pkl.name}: sha256 differs from its record (tampered)")
     body = {k: v for k, v in rec.items() if k != "content_sha256"}
     want = hashlib.sha256(json.dumps(body, sort_keys=True, default=str).encode()).hexdigest()
     if want != rec["content_sha256"]:
         raise SystemExit(f"partial {path.name}: record digest differs (tampered)")
-    return rec, pickle.loads(pkl.read_bytes())  # noqa: S301
+    return rec, pickle.loads(payload)  # noqa: S301
 
 
 def _embed(part: Any, j: int, n: int, b_s: int, b_t: int) -> Any:
@@ -1043,11 +1067,13 @@ def verify_host_run(rid: str, generated: Path, host_records: Path, sha: str,
 
 def bind_artifacts(items: list[tuple[Path, str]], rehearsal: bool, generated: Path,
                    host_records: Path, sha: str, argv: list[str],
-                   subdir: str | None = None) -> dict[str, str]:  # fmt: skip
+                   subdir: str | None = None,
+                   manifests: dict[str, dict[str, str]] | None = None) -> dict[str, str]:  # fmt: skip
     """Every artifact's bytes equal its published-manifest entry of a verified signed run;
-    returns {RUN id: sha256 of its record file}."""
+    returns {RUN id: sha256 of its record file}.  ``manifests``, if given, receives the verified
+    published manifest of each run."""
     out: dict[str, str] = {}
-    cache: dict[str, dict[str, str]] = {}
+    cache: dict[str, dict[str, str]] = {} if manifests is None else manifests
     for path, rid in items:
         if rid not in cache:
             cache[rid], out[rid] = verify_host_run(rid, generated, host_records, sha, argv)
@@ -1067,10 +1093,12 @@ def load_shard(p: dict[str, Any], rehearsal: bool, generated: Path, host_records
     pp, rid2 = discover(generated, rehearsal, pkl_name)
     if rid2 != rid:
         raise SystemExit(f"refused: {jp.name} and {pkl_name} come from different runs")
+    manifests: dict[str, dict[str, str]] = {}
     recs = bind_artifacts(
-        [(jp, rid), (pp, rid)], rehearsal, generated, host_records, sha, expected_argv(p, rehearsal)
-    )
-    rec, part = load_partial(jp)
+        [(jp, rid), (pp, rid)], rehearsal, generated, host_records, sha, expected_argv(p, rehearsal),
+        manifests=manifests,
+    )  # fmt: skip
+    rec, part = load_partial(jp, manifests[rid])
     return rec, part, rid, recs
 
 

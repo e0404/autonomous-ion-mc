@@ -3,7 +3,9 @@ subcommands are not implemented yet.  Not a clinical claim."""
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -1061,3 +1063,129 @@ def test_ledger_subcommand_merges_campaign2_entries_keeping_existing_ones() -> N
     assert merged["entries"][:5] == base["entries"]
     assert [e["seed"] for e in merged["entries"]] == [e["seed"] for e in old["entries"]]
     assert DRV.merged_ledger(merged) == merged  # idempotent
+
+
+# --- FX34: load_partial reads each file once and checks the signed manifest first ----------------
+class _FlagOnLoad:
+    """Deserialising this payload creates the directory ``flag``."""
+
+    def __init__(self, flag: Path) -> None:
+        self.flag = str(flag)
+
+    def __reduce__(self) -> tuple:
+        return (os.mkdir, (self.flag,))
+
+
+def _flag_partial(tmp_path: Path) -> tuple[Path, Path, Path, dict[str, str]]:
+    """A written partial with a flag payload and its manifest, as a signed run publishes it."""
+    d = tmp_path / "rehearsal"
+    flag = tmp_path / "deserialised"
+    rec = {"plan": {"unit": "fx34", "shard": 0}}
+    jp = DRV.write_partial(rec, _FlagOnLoad(flag), True, d)
+    pkl = d / "fx34-s0.pkl"
+    manifest = {
+        f"validation/generated/v3009/rehearsal/{f.name}": hashlib.sha256(f.read_bytes()).hexdigest()
+        for f in (jp, pkl)
+    }
+    return jp, pkl, flag, manifest
+
+
+def _rewrite_record(jp: Path, **kw: object) -> None:
+    """Change the record and recompute its own digest (a self-consistent rewrite)."""
+    rec = {**json.loads(jp.read_text()), **kw}
+    rec.pop("content_sha256")
+    rec["content_sha256"] = hashlib.sha256(
+        json.dumps(rec, sort_keys=True, default=str).encode()
+    ).hexdigest()
+    jp.write_text(json.dumps(rec))
+
+
+def test_load_partial_flag_payload_is_detected_and_manifest_keys_match(tmp_path: Path) -> None:
+    jp, _pkl, flag, manifest = _flag_partial(tmp_path)
+    DRV.load_partial(jp, manifest)
+    assert flag.is_dir()  # the flag works: a deserialised payload sets it
+    with pytest.raises(SystemExit, match="signed run's manifest"):  # no entry, no load
+        DRV.load_partial(jp, {})
+
+
+def test_load_partial_refuses_a_payload_differing_from_the_manifest(tmp_path: Path) -> None:
+    jp, pkl, flag, manifest = _flag_partial(tmp_path)
+    pkl.write_bytes(pkl.read_bytes() + b"x")
+    _rewrite_record(jp, pkl_sha256=hashlib.sha256(pkl.read_bytes()).hexdigest())
+    # the record matches the payload; the manifest entry of the record is rewritten too, so that
+    # only the payload entry differs
+    manifest["validation/generated/v3009/rehearsal/fx34-s0.json"] = hashlib.sha256(
+        jp.read_bytes()
+    ).hexdigest()
+    with pytest.raises(SystemExit, match=r"fx34-s0\.pkl.*signed run's manifest"):
+        DRV.load_partial(jp, manifest)
+    assert not flag.exists()
+
+
+def test_load_partial_refuses_a_record_differing_from_the_manifest(tmp_path: Path) -> None:
+    jp, _pkl, flag, manifest = _flag_partial(tmp_path)
+    _rewrite_record(jp, extra=1)
+    with pytest.raises(SystemExit, match=r"fx34-s0\.json.*signed run's manifest"):
+        DRV.load_partial(jp, manifest)
+    assert not flag.exists()
+
+
+def test_load_partial_refuses_a_payload_name_that_is_not_plain(tmp_path: Path) -> None:
+    jp, _pkl, flag, manifest = _flag_partial(tmp_path)
+    _rewrite_record(jp, pkl="../rehearsal/fx34-s0.pkl")
+    manifest["validation/generated/v3009/rehearsal/fx34-s0.json"] = hashlib.sha256(
+        jp.read_bytes()
+    ).hexdigest()
+    with pytest.raises(SystemExit, match="not a plain file name"):
+        DRV.load_partial(jp, manifest)
+    assert not flag.exists()
+
+
+@pytest.mark.parametrize("signed", [True, False])
+def test_load_partial_uses_the_verified_bytes_of_one_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, signed: bool
+) -> None:
+    jp, pkl, flag, manifest = _flag_partial(tmp_path)
+    real = Path.read_bytes
+    reads: list[str] = []
+
+    def once(self: Path) -> bytes:
+        if self not in (jp, pkl):
+            return real(self)
+        reads.append(self.name)
+        data = real(self)
+        self.write_bytes(b"replaced after the first read")
+        return data
+
+    def no_text(self: Path, *a: object, **k: object) -> str:
+        raise AssertionError(f"{self.name} opened a second time")
+
+    monkeypatch.setattr(Path, "read_bytes", once)
+    monkeypatch.setattr(Path, "read_text", no_text)
+    rec, _ = DRV.load_partial(jp, manifest if signed else None)
+    assert reads == [jp.name, pkl.name] and rec["plan"]["unit"] == "fx34"
+    assert flag.is_dir()  # the payload that was read (and verified), not the replacement
+
+
+def test_load_shard_passes_the_verified_manifest(
+    shards: dict, fake: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake.build()
+    real = DRV.load_partial
+    seen: list[tuple[Path, object]] = []
+
+    def record(path: Path, manifest: object = None) -> object:
+        seen.append((path, manifest))
+        return real(path, manifest)
+
+    monkeypatch.setattr(DRV, "load_partial", record)
+    _cu(fake)
+    assert len(seen) == 2
+    for path, manifest in seen:
+        files = [path, path.with_suffix(".pkl")]
+        assert manifest == {
+            f"validation/generated/v3009/rehearsal/{f.name}": hashlib.sha256(
+                f.read_bytes()
+            ).hexdigest()
+            for f in files
+        }
