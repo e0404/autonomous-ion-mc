@@ -166,10 +166,10 @@ def _trust(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> N
     """The synthetic-record tests (hand-written signed run records; they test the grading logic and
     the cheap pre-checks) skip the regeneration step; every ``test_c2_regen*`` test runs the REAL
     regeneration (``c2_regenerate``) on a cache built by the records module.  Synthetic trees carry
-    their own manifest, so all tests but ``test_fx40*`` also skip the comparison with the committed
-    seal-manifest blob."""
-    if not request.node.name.startswith("test_fx40"):
-        monkeypatch.setattr(G, "require_sealed_manifest_c2", lambda raw, commit: None)
+    their own manifest and note, so all tests but ``test_fx40*`` / ``test_fx41*`` also skip the
+    comparison with the pinned seal."""
+    if not request.node.name.startswith(("test_fx40", "test_fx41")):
+        monkeypatch.setattr(G, "require_sealed_manifest_c2", lambda raw, note: None)
     if request.node.name.startswith("test_c2_regen"):
         monkeypatch.setattr(G, "c2_trust", lambda: SY.TRUST)
     else:
@@ -1971,7 +1971,7 @@ def test_fx39_cons5_reads_the_seal_manifest_once(
     assert len(reads) == 1
 
 
-# -- FX40 (J1): the campaign-2 seal manifest is used only if it is the committed blob ------------
+# -- FX40 (J1) / FX41 (K1, K2): the campaign-2 seal note and manifest are pinned in the grader ---
 SEALED = G.RESULTS
 
 
@@ -1984,12 +1984,13 @@ def _sealed_copy(tmp_path: Path) -> Path:
     return res
 
 
-def _need_seal_commit() -> None:
-    commit = G.parse_note2(G.PLAN.read_text())["seal_manifest_commit"]
-    r = subprocess.run(["git", "cat-file", "-e", f"{commit}^{{commit}}"], cwd=ROOT,
-                       capture_output=True, check=False)  # fmt: skip
-    if r.returncode:
-        pytest.skip("the seal_manifest_commit of seal note 2 is not in this clone")
+def _no_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every git lookup of these scripts starts a process through ``subprocess.Popen``."""
+
+    def refuse(*a: Any, **k: Any) -> Any:
+        raise AssertionError(f"a process was started: {a[:1]}")
+
+    monkeypatch.setattr(subprocess, "Popen", refuse)
 
 
 def _edit_manifest(res: Path, fn: Any) -> None:
@@ -2025,13 +2026,17 @@ def _additional_unit(res: Path) -> None:
     ],
 )
 def test_fx40_altered_seal_manifest_is_refused(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], cmd: str, change: Any
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    cmd: str,
+    change: Any,
 ) -> None:
-    _need_seal_commit()
+    _no_process(monkeypatch)
     res, out = _sealed_copy(tmp_path), tmp_path / "grading"
     change(res)
     assert G.main([cmd, "--campaign", "2", "--results", str(res), "--out", str(out)]) == 2
-    assert "differs from the blob at the seal_manifest_commit" in capsys.readouterr().err
+    assert "sealed campaign-2 manifest pinned in the grader" in capsys.readouterr().err
     assert not out.exists()
 
 
@@ -2039,7 +2044,7 @@ def test_fx40_altered_seal_manifest_is_refused(
 def test_fx40_cons5_requires_exactly_the_sealed_units(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: Any
 ) -> None:
-    monkeypatch.setattr(G, "require_sealed_manifest_c2", lambda raw, commit: None)
+    monkeypatch.setattr(G, "require_sealed_manifest_c2", lambda raw, note: None)
     res, out = _sealed_copy(tmp_path), tmp_path / "grading"
     change(res)
     note = G.parse_note2(G.PLAN.read_text())
@@ -2048,15 +2053,70 @@ def test_fx40_cons5_requires_exactly_the_sealed_units(
     assert not out.exists()
 
 
-def test_fx40_committed_manifest_passes_with_the_real_git(tmp_path: Path) -> None:
-    _need_seal_commit()
+def test_fx41_pins_equal_the_committed_note_and_manifest() -> None:
+    assert G.parse_note2(G.PLAN.read_text()) == G.C2_SEAL_NOTE
+    assert G.dumps(G.parse_note2(G.PLAN.read_text())) == G.dumps(G.C2_SEAL_NOTE)
+    assert G.sha((SEALED / "seal-manifest.json").read_bytes()) == G.C2_SEAL_MANIFEST_SHA256
+
+
+def _altered_plan(tmp_path: Path, key: str, value: Any) -> Path:
+    """The committed plan with one value of the JSON line of seal note 2 changed."""
+    lines = G.PLAN.read_text().split("\n")
+    (i,) = [i for i, ln in enumerate(lines) if ln.startswith('{"campaign": 2, "evidence_sha"')]
+    note = json.loads(lines[i])
+    assert key in note and json.dumps(note[key]) != json.dumps(value)
+    lines[i] = json.dumps({**note, key: value})
+    plan = tmp_path / "plan.md"
+    plan.write_text("\n".join(lines))
+    assert G.dumps(G.parse_note2(plan.read_text())) != G.dumps(G.C2_SEAL_NOTE)
+    return plan
+
+
+NOTE_ALTERATIONS = [(k, "0" + v[1:] if v[0] != "0" else "1" + v[1:])
+                    for k, v in G.C2_SEAL_NOTE.items() if k != "campaign"] + [
+    ("campaign", 2.0)
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("cmd", ["cons5", "main"])
+@pytest.mark.parametrize("key,value", NOTE_ALTERATIONS, ids=[k for k, _ in NOTE_ALTERATIONS])
+def test_fx41_altered_seal_note_is_refused(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    cmd: str,
+    key: str,
+    value: Any,
+) -> None:
+    _no_process(monkeypatch)
+    res, out = _sealed_copy(tmp_path), tmp_path / "grading"
+    plan = _altered_plan(tmp_path, key, value)
+    args = ["--campaign", "2", "--plan", str(plan), "--results", str(res), "--out", str(out)]
+    assert G.main([cmd, *args]) == 2
+    assert "differs from the seal note 2 pinned in the grader" in capsys.readouterr().err
+    assert not out.exists()
+
+
+def test_fx41_another_seal_with_matching_manifest_and_summary_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _no_process(monkeypatch)
+    res, out = _sealed_copy(tmp_path), tmp_path / "grading"
+    _changed_summary(res)
+    man = json.loads((res / "seal-manifest.json").read_text())
+    assert sum(k.startswith("summary/summary-") for k in man["digests"]) == 33
+    plan = _altered_plan(tmp_path, "seal_manifest_commit", "0" * 40)
+    args = ["--campaign", "2", "--plan", str(plan), "--results", str(res), "--out", str(out)]
+    assert G.main(["cons5", *args]) == 2
+    assert "differs from the seal note 2 pinned in the grader" in capsys.readouterr().err
+    assert not out.exists()
+
+
+def test_fx41_committed_manifest_gives_the_committed_cons5(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _no_process(monkeypatch)
     assert len(G.C2_SEALED_SUMMARIES) == 33
     res, out = _sealed_copy(tmp_path), tmp_path / "grading"
     assert G.main(["cons5", "--campaign", "2", "--results", str(res), "--out", str(out)]) == 0
     assert (out / "cons5-c2.json").read_bytes() == (SEALED / "grading/cons5-c2.json").read_bytes()
-
-
-def test_fx40_unreadable_seal_commit_refuses() -> None:
-    raw = (SEALED / "seal-manifest.json").read_bytes()
-    with pytest.raises(G.GradeError, match="cannot be checked against seal note 2"):
-        G.require_sealed_manifest_c2(raw, "0" * 40)
