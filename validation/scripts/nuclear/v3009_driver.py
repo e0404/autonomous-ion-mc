@@ -1044,7 +1044,8 @@ def verify_host_run(rid: str, generated: Path, host_records: Path, sha: str,
     f = host_records / f"{rid}.json"
     if not f.is_file():
         raise SystemExit(f"refused: no host-run record for {rid}")
-    rec = json.loads(f.read_text())
+    raw = f.read_bytes()  # read once: the digest returned is of the bytes that are verified
+    rec = json.loads(raw)
     try:
         digest, files = r2_io.published_manifest(generated.parent.parent, rid)
     except Exception as exc:  # noqa: BLE001  (RecordError of the reproducer)
@@ -1062,7 +1063,7 @@ def verify_host_run(rid: str, generated: Path, host_records: Path, sha: str,
           and rec.get("committed_state_unchanged") is True)  # fmt: skip
     if not ok:
         raise SystemExit(f"refused: host run {rid} did not succeed cleanly on {sha[:12]}")
-    return files, _sha(f)
+    return files, hashlib.sha256(raw).hexdigest()
 
 
 def bind_artifacts(items: list[tuple[Path, str]], rehearsal: bool, generated: Path,
@@ -1084,8 +1085,10 @@ def bind_artifacts(items: list[tuple[Path, str]], rehearsal: bool, generated: Pa
 
 
 def load_shard(p: dict[str, Any], rehearsal: bool, generated: Path, host_records: Path,
-               sha: str) -> tuple[dict[str, Any], Any, str, dict[str, str]]:  # fmt: skip
-    """Discover, bind (json AND pkl) and load the partial of planned shard ``p``."""
+               sha: str, verified: dict[str, str] | None = None,
+               ) -> tuple[dict[str, Any], Any, str, dict[str, str]]:  # fmt: skip
+    """Discover, bind (json AND pkl) and load the partial of planned shard ``p``.  ``verified``, if
+    given, receives {file name: the manifest entry the loaded bytes of json and pkl equal}."""
     jp, rid = discover(generated, rehearsal, f"{p['unit']}-s{p['shard']}.json")
     pkl_name = json.loads(jp.read_text()).get("pkl")
     if not isinstance(pkl_name, str):
@@ -1099,6 +1102,9 @@ def load_shard(p: dict[str, Any], rehearsal: bool, generated: Path, host_records
         manifests=manifests,
     )  # fmt: skip
     rec, part = load_partial(jp, manifests[rid])
+    if verified is not None:
+        for name in (jp.name, rec["pkl"]):  # both compared with these entries by load_partial
+            verified[name] = manifests[rid][f"validation/generated/v3009/{jp.parent.name}/{name}"]
     return rec, part, rid, recs
 
 
@@ -1454,11 +1460,14 @@ def make_manifest(
 
     recs: dict[tuple[str, int], dict[str, Any]] = {}
     parts: dict[tuple[str, int], Any] = {}
-    files: dict[str, Path] = {}
+    recorded: dict[str, str] = {}  # digests of the verified bytes (never a later read)
     run_ids: dict[str, str] = {}
     host: dict[str, str] = {}
     for p in shards:
-        rec, _part, rid, rsha = load_shard(p, rehearsal, generated, host_records, sha)
+        entries: dict[str, str] = {}
+        rec, _part, rid, rsha = load_shard(
+            p, rehearsal, generated, host_records, sha, verified=entries
+        )
         name = f"{p['unit']}-s{p['shard']}"
         if any(k not in rec for k in LINEAGE_KEYS) or rec["plan"] != p:
             raise SystemExit(f"manifest refused: {name}.json lacks lineage fields or its plan "
@@ -1468,8 +1477,7 @@ def make_manifest(
         parts[(p["unit"], p["shard"])] = _part
         run_ids[name] = rid
         host.update(rsha)
-        files[f"{rid}/{name}.json"] = generated / rid / "v3009" / _mode(rehearsal) / f"{name}.json"
-        files[f"{rid}/{rec['pkl']}"] = generated / rid / "v3009" / _mode(rehearsal) / rec["pkl"]
+        recorded.update({f"{rid}/{n}": v for n, v in entries.items()})
     if any(r.get("dirty") or r.get("code_sha") != sha for r in recs.values()):
         raise SystemExit("manifest refused: a record's code sha / dirty flag differs from the "
                          f"evidence sha {sha[:12]}")  # fmt: skip
@@ -1480,7 +1488,8 @@ def make_manifest(
         f = summaries / f"summary-{u}.json"
         if not f.is_file():
             raise SystemExit(f"manifest refused: missing summary {f.name}")
-        sm = json.loads(f.read_text())
+        raw = f.read_bytes()  # read once: compared and recorded
+        sm = json.loads(raw)
         ids = {q["shard"]: run_ids[f"{u}-s{q['shard']}"] for q in shards if q["unit"] == u}
         comb = combine(
             [(recs[(u, q)], parts[(u, q)]) for q in sorted(ids)], rehearsal,
@@ -1495,10 +1504,11 @@ def make_manifest(
         if canon(sm) != canon(sm_new):
             raise SystemExit(f"manifest refused: summary {f.name} differs from the summary "
                              "recomputed from the verified partials")  # fmt: skip
-        files[f"summary/{f.name}"] = f
+        recorded[f"summary/{f.name}"] = hashlib.sha256(raw).hexdigest()
     seeds = [r["plan"]["seed"] for r in recs.values()]
     if prof:
         pp, rid = discover(generated, rehearsal, "prof1.json")
+        manifests: dict[str, dict[str, str]] = {}
         host.update(
             bind_artifacts(
                 [(pp, rid)],
@@ -1507,9 +1517,14 @@ def make_manifest(
                 host_records,
                 sha,
                 expected_argv(prof[0], rehearsal),
+                manifests=manifests,
             )
         )
-        pj = json.loads(pp.read_text())
+        raw = pp.read_bytes()  # read once: compared with the entry and parsed
+        entry = manifests[rid].get(f"validation/generated/v3009/{_mode(rehearsal)}/{pp.name}")
+        if entry != hashlib.sha256(raw).hexdigest():
+            raise SystemExit(f"manifest refused: {pp.name} differs from the published manifest")
+        pj = json.loads(raw)
         if (any(k not in pj for k in PROF1_KEYS) or pj["plan"] != prof[0]
                 or pj["seed"] != prof[0]["seed"] or pj["n"] != prof[0]["n"]
                 or pj["dirty"] or pj["code_sha"] != sha or not pj["eff_digest"]
@@ -1518,7 +1533,7 @@ def make_manifest(
                              "entry and the current clean code / table")  # fmt: skip
         bound("prof1.json", pj, prof[0])
         run_ids["prof1"] = rid
-        files[f"{rid}/prof1.json"] = pp
+        recorded[f"{rid}/prof1.json"] = entry
         seeds.append(prof[0]["seed"])
     if seeds != [p["seed"] for p in plan if p["unit"] != "prof1"] + [p["seed"] for p in prof]:
         raise SystemExit("manifest refused: the verified seeds differ from the plan's")
@@ -1535,7 +1550,7 @@ def make_manifest(
         "run_ids": run_ids,
         "host_records": host,
         "ledger_sha256": check_ledger(plan, run_ids),
-        "digests": {n: _sha(f) for n, f in sorted(files.items())},
+        "digests": dict(sorted(recorded.items())),
     }
 
 

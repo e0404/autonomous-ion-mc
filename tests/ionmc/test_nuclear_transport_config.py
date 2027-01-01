@@ -8,6 +8,7 @@ without one (``IONMC_REQUIRE_DATA=1`` makes that a failure)."""
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
@@ -382,7 +383,13 @@ def test_nuclear_effective_config_and_capabilities(make_config: MakeConfig, tid:
     assert cap["nuclear"]["max_particles_per_history"] == MAX_PARTICLES
     base = ionmc.capabilities()
     base["backends"].pop("warp-cuda")  # host dependent
-    digest = hashlib.sha256(json.dumps(base, sort_keys=True).encode()).hexdigest()
+    a17 = "; status: unvalidated (V3-009 A-17)"  # the only words added since the pin
+    pinned = copy.deepcopy(base)
+    for ion in ("alpha", "carbon12", "oxygen16"):
+        text = pinned["species_details"][ion]["nuclear"]
+        assert text.endswith(a17)
+        pinned["species_details"][ion]["nuclear"] = text.removesuffix(a17)
+    digest = hashlib.sha256(json.dumps(pinned, sort_keys=True).encode()).hexdigest()
     assert digest == CAPABILITIES_SHA256  # the species-aware report of V3-008 (nuclear=False)
     # the tally section is consistent with the nuclear one (secondaries transported and accepted)
     assert {(p["species"], p["generation"]) for p in cap["tallies"]["producible"]} == producible(

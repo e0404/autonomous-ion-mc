@@ -5,9 +5,13 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import json
 import os
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
+
+import pytest
 
 from ionmc import nuclear_controls as NC
 
@@ -40,11 +44,9 @@ def test_plan_seeds_unique_and_in_family() -> None:
 
 # --- shard / combine / summarise on the synthetic table (tiny, MS off) ----------------------------
 import importlib.util as _ilu  # noqa: E402
-import json  # noqa: E402
 import sys  # noqa: E402
 
 import numpy as np  # noqa: E402
-import pytest  # noqa: E402
 
 SHA = "a" * 40
 EXTRA = {"multiple_scattering": False}
@@ -1189,3 +1191,50 @@ def test_load_shard_passes_the_verified_manifest(
             ).hexdigest()
             for f in files
         }
+
+
+def test_verify_host_run_digest_is_of_the_verified_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FX36: a record file replaced after the read does not change the returned digest."""
+    argv = ["python", "x"]
+    sha = "a" * 40
+    raw = json.dumps({
+        "argv": argv, "sha_after": sha, "succeeded": True, "exit_code": 0, "timed_out": False,
+        "dirty_before": False, "dirty_after": False, "committed_state_unchanged": True,
+    }).encode()  # fmt: skip
+    f = tmp_path / "RUN-x.json"
+    f.write_bytes(raw)
+
+    def verify(rec: Any, *a: Any, **kw: Any) -> tuple[str, str]:
+        f.write_bytes(b"{}")  # replaced between the read and the return
+        return "verified", ""
+
+    r2_io = SimpleNamespace(published_manifest=lambda root, rid: ("d", {}))
+    hrr = SimpleNamespace(verify_run_record=verify)
+    monkeypatch.setattr(DRV, "pinned_trust", lambda: None)
+    monkeypatch.setattr(DRV, "_host_modules", lambda: (None, hrr, r2_io))
+    _files, got = DRV.verify_host_run("RUN-x", tmp_path / "a" / "b", tmp_path, sha, argv)
+    assert got == hashlib.sha256(raw).hexdigest()
+    assert f.read_bytes() == b"{}"
+
+
+def test_manifest_records_the_verified_digests(
+    shards: dict, fake: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FX36: shard files, prof1.json and the summary replaced after their verified reads."""
+    fake.build()
+    gen = fake.tmp / "validation/generated"  # type: ignore[attr-defined]
+    files = [*gen.glob("RUN-*/v3009/rehearsal/*"), fake.tmp / "summaries/summary-case3.json"]  # type: ignore[attr-defined]
+    before = {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in files}
+    real = DRV.check_ledger
+
+    def replace(*a: Any) -> Any:  # runs after every read, before the manifest is assembled
+        for f in files:
+            f.write_bytes(b"replaced")
+        return real(*a)
+
+    monkeypatch.setattr(DRV, "check_ledger", replace)
+    got = {n.split("/", 1)[1]: v for n, v in _mf(fake)["digests"].items()}
+    assert got == before and {"prof1.json", "summary-case3.json"} <= set(got)
+    assert all(f.read_bytes() == b"replaced" for f in files)

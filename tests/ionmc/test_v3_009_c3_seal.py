@@ -4641,3 +4641,136 @@ def test_rebuild_unit_summary_passes_the_verified_manifest(repo: Any) -> None:
     C.rebuild_unit_summary(u, "RUN-c3-case23-K", gen, hr, repo["reh"], repo["S"])
     assert len(seen) == 2
     _assert_verified(seen, gen)
+
+
+# --- FX36: recorded digests are those of the verified bytes, not of a later read ------------------
+def _replace_after_load(mp: pytest.MonkeyPatch) -> dict[Path, str]:
+    """Each partial's JSON is changed right after ``load_partial``; returns the verified digests."""
+    real = D.load_partial
+    verified: dict[Path, str] = {}
+
+    def load(path: Path, manifest: Any = None) -> Any:
+        data = path.read_bytes()
+        out = real(path, manifest)
+        verified[path] = _sha(data)
+        path.write_bytes(data + b" ")
+        return out
+
+    mp.setattr(D, "load_partial", load)
+    return verified
+
+
+def _recording_summary(mp: pytest.MonkeyPatch) -> list[str]:
+    real = C.unit_summary
+    seen: list[str] = []
+
+    def summary(u: Any, comb: Any, shards: Any, *a: Any) -> Any:
+        seen.extend(d for _r, d in shards)
+        return real(u, comb, shards, *a)
+
+    mp.setattr(C, "unit_summary", summary)
+    return seen
+
+
+def test_rebuild_unit_summary_records_the_verified_digest(repo: Any) -> None:
+    gen, hr = bound(repo)
+    verified = _replace_after_load(repo["mp"])
+    seen = _recording_summary(repo["mp"])
+    u = C.unit_by_name("c3-case23-K")
+    C.rebuild_unit_summary(u, "RUN-c3-case23-K", gen, hr, repo["reh"], repo["S"])
+    assert len(verified) == 2 and seen == list(verified.values())
+    assert all(_sha(p.read_bytes()) != d for p, d in verified.items())
+
+
+def test_seal_bind_records_the_verified_digest(repo: Any) -> None:
+    gen, hr = bound(repo)
+    verified = _replace_after_load(repo["mp"])
+    seen = _recording_summary(repo["mp"])
+    assert run_bind(repo, gen, hr) == 0
+    evidence = [d for p, d in verified.items() if p.is_relative_to(gen)]
+    assert len(evidence) == 56 and sorted(seen) == sorted(evidence)
+    binding = json.loads((repo["root"] / C.C3_REL / C.BINDING_NAME).read_text())
+    assert sorted(e["record_sha256"] for e in binding["entries"]) == sorted(evidence)
+
+
+def test_rehearsal_recompute_records_the_verified_digest(bindw: Any) -> None:
+    verified = _replace_after_load(bindw["mp"])
+    rec = C.compute_rehearsal_record(bindw["gen"], bindw["hr"])
+    got = [e["record_sha256"] for e in rec["consumed_seeds"]]
+    assert len(verified) == 56 and sorted(got) == sorted(verified.values())
+
+
+def test_rebuild_parhist_copy_records_the_verified_digest(repo: Any) -> None:
+    gen, hr = bound(repo)
+    f = next(gen.glob("RUN-ph-he150-B/v3009/*/par-hist-he150-B.json"))
+    data = f.read_bytes()
+    real = Path.read_bytes
+    reads: list[int] = []
+
+    def read(self: Path) -> bytes:
+        out = real(self)
+        if self == f:
+            reads.append(1)
+            if len(reads) == 2:  # the first read is the stub verifier's manifest
+                f.write_bytes(b"{}")
+        return out
+
+    repo["mp"].setattr(Path, "read_bytes", read)
+    cp = C.rebuild_parhist_copy("he150", "B", "RUN-ph-he150-B", gen, hr, repo["S"])
+    assert len(reads) == 2 and cp["published_record_sha256"] == _sha(data)
+    assert cp["verdict"] == "PASS" and real(f) == b"{}"
+
+
+def test_seal_bind_records_the_digest_of_the_bytes_read_first(repo: Any) -> None:
+    """A shard and a PAR-HIST record replaced after the binding (the shard restored before the
+    second phase reads it again): the binding keeps the verified digests."""
+    gen, hr = bound(repo)
+    shard = next(gen.glob("RUN-c3-case23-K/v3009/*/c3-case23-K-s0.json"))
+    ph = next(gen.glob("RUN-ph-he150-B/v3009/*/par-hist-he150-B.json"))
+    want = {f: f.read_bytes() for f in (shard, ph)}
+    real_stage, real_status = C.rehearsal_stage_block, C.MEM.read_status
+    replaced: list[int] = []
+
+    def stage(*a: Any) -> Any:
+        out = real_stage(*a)
+        if len(a) == 3:  # the seal call, after every bind_artifacts
+            replaced.append(1)
+            for f, data in want.items():
+                f.write_bytes(data + b" ")
+        return out
+
+    def status() -> Any:
+        if replaced:
+            shard.write_bytes(want[shard])
+        return real_status()
+
+    repo["mp"].setattr(C, "rehearsal_stage_block", stage)
+    repo["mp"].setattr(C.MEM, "read_status", status)
+    assert run_bind(repo, gen, hr) == 0
+    assert replaced and ph.read_bytes() != want[ph]
+    binding = json.loads((repo["root"] / C.C3_REL / C.BINDING_NAME).read_text())
+    e = [x for x in binding["entries"] if x["unit"] == "c3-case23-K" and x["shard"] == 0]
+    p = [x for x in binding["parhist_entries"] if (x["case"], x["arm"]) == ("he150", "B")]
+    assert e[0]["record_sha256"] == _sha(want[shard]) and p[0]["record_sha256"] == _sha(want[ph])
+
+
+@pytest.mark.parametrize("which", ["c3-case23-K-s0", "par-hist-he150-B"])
+def test_seal_bind_refuses_first_bytes_that_differ_from_the_manifest(
+    repo: Any, capsys: pytest.CaptureFixture[str], which: str
+) -> None:
+    gen, hr = bound(repo)
+    f = next(gen.glob(f"RUN-*/v3009/*/{which}.json"))
+    real = Path.read_bytes
+    reads: list[int] = []
+
+    def read(self: Path) -> bytes:
+        out = real(self)
+        if self == f:
+            reads.append(1)
+            if len(reads) == 1:  # valid JSON, other bytes than the signed ones
+                return out + b" "
+        return out
+
+    repo["mp"].setattr(Path, "read_bytes", read)
+    refused(repo, gen, hr)
+    assert "bytes read differ from the signed run's manifest" in capsys.readouterr().err

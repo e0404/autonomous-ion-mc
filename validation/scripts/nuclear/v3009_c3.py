@@ -2209,7 +2209,7 @@ def compute_rehearsal_record(generated: Path, host_records: Path, *,
             jp = where[(u["unit"], sh)][0]
             consumed.append({"seed": seed_of[(u["unit"], sh)], "unit": u["unit"], "shard": sh,
                              "run_id": rid, "host_record_sha256": rsha[rid], "code_sha": r_sha,
-                             "record_sha256": B.sha256_bytes(jp.read_bytes())})  # fmt: skip
+                             "record_sha256": files[_pkey(jp.name)]})  # verified by load_partial  # fmt: skip
     rec = {"schema": SCHEMA_REHEARSAL, "verdict": verdict, "stop_units": stop, "code_sha": r_sha,
            "src_ionmc_tree": C3_SRC_TREE, "run_id": rid, "host_record_sha256": rsha[rid],
            "duration_seconds": duration, "published_manifest": dict(sorted(files.items())),
@@ -2846,7 +2846,7 @@ def _bind_unit(u: Mapping[str, Any], run_id: str, generated: Path, host_records:
         if rec.get("eff_digest") != want_dig:
             raise refuse(f"{jp.name}: eff_digest differs from the rehearsal digest of the unit")
         parts.append((rec, part))
-        shards.append((rec, jsha))
+        shards.append((rec, files[_gkey(sub, jp.name)]))
         seeds.append(int(rec["plan"]["seed"]))
         del rec, part
     comb = c3_combine(parts, "evidence", run_ids={0: run_id, 1: run_id})
@@ -2938,12 +2938,20 @@ def _seal_bind_body(ident: Mapping[str, str], p_sha: str, c3dir: Path, lraw: byt
     # -- phase 1 (JSON only: no pickle is opened or loaded) -------------------------------------
     unit_files: dict[str, tuple[dict[int, tuple[Path, Path]], str]] = {}
     ph_files: dict[tuple[str, str], tuple[Path, str]] = {}
+    first: dict[Path, Any] = {}  # each JSON record is read once ...
+    first_sha: dict[Path, str] = {}  # ... and this is the digest of the bytes parsed into ``first``
+
+    def read_record(p: Path) -> Any:
+        raw = p.read_bytes()
+        first[p], first_sha[p] = json.loads(raw.decode("utf-8")), _sha(raw)
+        return first[p]
+
     for u in c3_units():
         by_shard: dict[int, tuple[Path, Path]] = {}
         rids = set()
         for sh in (0, 1):
             jp, rid = find(f"{u['unit']}-s{sh}.json")
-            pkl_name = json.loads(jp.read_text(encoding="utf-8")).get("pkl")
+            pkl_name = read_record(jp).get("pkl")
             if not isinstance(pkl_name, str):
                 raise refuse(f"{jp.name} names no pickle")
             pp, rid2 = find(pkl_name)
@@ -2960,9 +2968,8 @@ def _seal_bind_body(ident: Mapping[str, str], p_sha: str, c3dir: Path, lraw: byt
         raise refuse(f"the published evidence directories hold {total} artifacts, not the planned "
                      f"{N_EVIDENCE_ARTIFACTS + N_PARHIST}")  # fmt: skip
     # -- one evidence sha S for all 34 runs; HEAD = P obeys the S -> P rule (clarification 9 (b), (c))
-    first = {p: json.loads(p.read_text(encoding="utf-8")) for p in
-             [jp for fs, _ in unit_files.values() for jp, _ in fs.values()]
-             + [jp for jp, _ in ph_files.values()]}  # fmt: skip
+    for jp, _rid in ph_files.values():
+        read_record(jp)
     shas = {r.get("code_sha") for r in first.values()}
     if len(shas) != 1:
         raise refuse(f"the 34 runs carry {len(shas)} different code shas (one S is required)")
@@ -2986,15 +2993,27 @@ def _seal_bind_body(ident: Mapping[str, str], p_sha: str, c3dir: Path, lraw: byt
     if tuple(reh.get(k) for k in HOLD_KEYS) != tuple(hold[k] for k in HOLD_KEYS):
         raise refuse("the live hold outcome differs from the rehearsal record's")
     host_sha: dict[str, str] = {}
+    published: dict[str, dict[str, str]] = {}  # verified manifest of each signed run
+
+    def bind(items: list[tuple[Path, str]], argv: list[str]) -> None:
+        found: dict[str, dict[str, str]] = {}  # fresh per call: every call verifies its own argv
+        host_sha.update(_as_refusal(D.bind_artifacts, items, False, generated, host_records, s_sha,
+                                    argv, sub, found))  # fmt: skip
+        published.update(found)
+
+    def signed_digest(jp: Path, rid: str) -> str:
+        want = published[rid].get(_gkey(sub, jp.name))
+        if want is None or first_sha[jp] != want:
+            raise refuse(f"{jp.name}: the bytes read differ from the signed run's manifest")
+        return want
+
     for u in c3_units():
         by_shard, rid = unit_files[u["unit"]]
         items = [(jp, rid) for jp, _pp in by_shard.values()]  # JSON items; pickles are checked per unit
-        host_sha.update(_as_refusal(D.bind_artifacts, items, False, generated, host_records, s_sha,
-                                    expected_argv_c3({"cmd": "run", "unit": u["unit"]}), sub))  # fmt: skip
+        bind(items, expected_argv_c3({"cmd": "run", "unit": u["unit"]}))
     for (case, arm), (jp, rid) in ph_files.items():
         argv = expected_argv_c3({"cmd": "run", "par_hist": True, "case": case, "arm": arm})
-        host_sha.update(_as_refusal(D.bind_artifacts, [(jp, rid)], False, generated, host_records,
-                                    s_sha, argv, sub))  # fmt: skip
+        bind([(jp, rid)], argv)
     duration: dict[str, float] = {}  # actual LV seconds of each signed run (the verified record files)
     for rid in host_sha:
         hb = (host_records / f"{rid}.json").read_bytes()
@@ -3015,10 +3034,10 @@ def _seal_bind_body(ident: Mapping[str, str], p_sha: str, c3dir: Path, lraw: byt
         raise refuse("the live hold-marker line differs from the rehearsal record's")
     rec_sha: dict[tuple[str, int], str] = {}
     for u in c3_units():
-        by_shard, _rid = unit_files[u["unit"]]
+        by_shard, rid = unit_files[u["unit"]]
         for sh, (jp, _pp) in by_shard.items():
             rec = first[jp]
-            rec_sha[(u["unit"], sh)] = _sha_file(jp)
+            rec_sha[(u["unit"], sh)] = signed_digest(jp, rid)
             bad = [k for k, want in live.items() if rec.get(k) != want]
             if bad or rec.get("mode") != "evidence" or rec.get("dirty") is not False:
                 raise refuse(f"{jp.name}: provenance differs from the rehearsal / live values in "
@@ -3098,7 +3117,7 @@ def _seal_bind_body(ident: Mapping[str, str], p_sha: str, c3dir: Path, lraw: byt
                                          duration_seconds=duration[b.run_id]))
     ph_entries, ph_copies = [], {}
     for (case, arm), (jp, rid) in ph_files.items():
-        rsha = _sha_file(jp)
+        rsha = signed_digest(jp, rid)
         ph_entries.append(_bound_record({"run_id": rid, "host_record_sha256": host_sha[rid],
                                          "code_sha": s_sha, "record_sha256": rsha},
                                         seed=int(ph_recs[(case, arm)]["seeds"][0]), case=case, arm=arm,
@@ -4022,7 +4041,7 @@ def rebuild_unit_summary(u: Mapping[str, Any], run_id: str, generated: Path, hos
         want_dig = ((rehearsal_record.get("units") or {}).get(nm) or {}).get("eff_digest")
         _need(rec.get("eff_digest") == want_dig, f"{nm}: eff_digest differs from the rehearsal's")
         parts.append((rec, part))
-        shards.append((rec, _sha_file(jp)))
+        shards.append((rec, files[_gkey(sub, jp.name)]))  # the bytes load_partial verified
     comb = c3_combine(parts, "evidence", run_ids={0: run_id, 1: run_id})
     row = cons5_table({nm: comb})[nm]
     return unit_summary(u, comb, shards, run_id, host_sha, row)
@@ -4036,10 +4055,11 @@ def rebuild_parhist_copy(case: str, arm: str, run_id: str, generated: Path, host
     files, host_sha = D.verify_host_run(run_id, generated, host_records, s_sha, argv)
     jp = generated / run_id / "v3009" / sub / f"par-hist-{case}-{arm}.json"
     _need(jp.is_file(), f"PAR-HIST {case}-{arm}: the published record is missing")
-    rsha = _sha_file(jp)
+    raw = jp.read_bytes()  # read once: hashed and parsed
+    rsha = _sha(raw)
     _need(files.get(_gkey(sub, jp.name)) == rsha,
           f"PAR-HIST {case}-{arm}: the record differs from the signed run's manifest")  # fmt: skip
-    rec = json.loads(jp.read_text(encoding="utf-8"))
+    rec = json.loads(raw.decode("utf-8"))
     cp = {**rec, "schema_copy": SCHEMA_PARHIST_COPY, "bound_run_id": run_id,
           "host_record_sha256": host_sha, "published_record_sha256": rsha}  # fmt: skip
     _walk_no_source(cp)

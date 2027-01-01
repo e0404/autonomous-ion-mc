@@ -151,3 +151,7 @@ evaluation reference.
 `src/ionmc/nuclear/data/toshito_2007_table3.json` contains values of Table III of T. Toshito
 et al., Phys. Rev. C 75 (2007) 054606, arXiv:nucl-ex/0703043. The licence text of that source
 was not read; no licence is claimed for these values.
+Basis for bundling and redistribution: the values are a transcription of numerical measurement
+results published in the cited peer-reviewed article, read from the cited arXiv preprint, and are
+reproduced with attribution as calibration data of the ion nuclear table. The terms of the journal
+and of the preprint were not read; this is the project's basis, not legal advice.
