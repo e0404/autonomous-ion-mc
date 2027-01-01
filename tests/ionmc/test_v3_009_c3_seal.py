@@ -4774,3 +4774,74 @@ def test_seal_bind_refuses_first_bytes_that_differ_from_the_manifest(
     repo["mp"].setattr(Path, "read_bytes", read)
     refused(repo, gen, hr)
     assert "bytes read differ from the signed run's manifest" in capsys.readouterr().err
+
+
+# --- FX37: a PAR-HIST record is verified before any of its fields is used ------------------------
+def _first_read_differs(mp: pytest.MonkeyPatch, f: Path, other: bytes) -> None:
+    """The first read of ``f`` returns ``other``; later reads (the manifest) the file's bytes."""
+    real = Path.read_bytes
+    reads: list[int] = []
+
+    def read(self: Path) -> bytes:
+        out = real(self)
+        if self == f:
+            reads.append(1)
+            if len(reads) == 1:
+                return other
+        return out
+
+    mp.setattr(Path, "read_bytes", read)
+
+
+def _ph_c250(gen: Path) -> Path:
+    return next(gen.glob("RUN-ph-c250-K/v3009/*/par-hist-c250-K.json"))
+
+
+def test_seal_bind_stop_refuses_an_unverified_parhist_record(
+    repo: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    gen, hr = bound(repo)
+    f = _ph_c250(gen)
+    fail = json.dumps({**json.loads(f.read_text()), "verdict": "FAIL"}).encode()
+    _first_read_differs(repo["mp"], f, fail)
+    refused(repo, gen, hr)  # no seal-stop.json
+    assert "bytes read differ from the signed run's manifest" in capsys.readouterr().err
+
+
+def test_seal_bind_stop_from_an_authentic_parhist_fail_uses_the_verified_digest(
+    repo: Any,
+) -> None:
+    gen, hr = bound(repo)
+    f = _ph_c250(gen)
+    f.write_text(json.dumps({**json.loads(f.read_text()), "verdict": "FAIL"}))
+    data = f.read_bytes()
+    real = D.bind_artifacts
+    manifest: dict[str, str] = {}
+
+    def bind(*a: Any) -> Any:
+        out = real(*a)
+        if "RUN-ph-c250-K" in a[-1]:  # the verified manifest of this PAR-HIST run
+            manifest.update(a[-1]["RUN-ph-c250-K"])
+            f.write_bytes(data + b" ")  # a later read is not what is judged
+        return out
+
+    repo["mp"].setattr(D, "bind_artifacts", bind)
+    assert run_bind(repo, gen, hr) == C.EXIT_STOP
+    assert list(manifest.values()) == [_sha(data)]
+    stop = json.loads((repo["root"] / C.C3_REL / C.SEAL_STOP_NAME).read_text())
+    assert stop["par_hist_not_pass"] == [{"case": "c250", "arm": "K", "verdict": "FAIL"}]
+
+
+def test_seal_bind_probe_refuses_an_unverified_parhist_record(
+    repo: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    gen, hr = bound(repo)
+    f = _ph_c250(gen)
+    _first_read_differs(repo["mp"], f, f.read_bytes() + b" ")
+    with pytest.raises(SystemExit) as exc:
+        C.cmd_seal_bind(gen, hr, "c3-case24-B")
+    assert exc.value.code == 2
+    got = capsys.readouterr()
+    assert "probe OK" not in got.out
+    assert "bytes read differ from the signed run's manifest" in got.err
+    assert not (repo["root"] / C.C3_REL / C.SEAL_STOP_NAME).exists()

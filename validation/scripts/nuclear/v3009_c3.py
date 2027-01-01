@@ -3047,7 +3047,9 @@ def _seal_bind_body(ident: Mapping[str, str], p_sha: str, c3dir: Path, lraw: byt
                 raise refuse(f"{jp.name}: eff_digest differs from the rehearsal digest of the unit")
     ph_recs: dict[tuple[str, str], dict[str, Any]] = {}
     ph_ent = {(e["case"], e["arm"]): e for e in ph_doc["entries"]}
-    for key, (jp, _rid) in ph_files.items():
+    ph_sha: dict[tuple[str, str], str] = {}
+    for key, (jp, rid) in ph_files.items():
+        ph_sha[key] = signed_digest(jp, rid)  # verified before any field is used (probe, STOP)
         rec = first[jp]
         bad = [k for k, want in live.items() if rec.get(k) != want]
         ent = ph_ent[key]
@@ -3117,7 +3119,7 @@ def _seal_bind_body(ident: Mapping[str, str], p_sha: str, c3dir: Path, lraw: byt
                                          duration_seconds=duration[b.run_id]))
     ph_entries, ph_copies = [], {}
     for (case, arm), (jp, rid) in ph_files.items():
-        rsha = signed_digest(jp, rid)
+        rsha = ph_sha[(case, arm)]
         ph_entries.append(_bound_record({"run_id": rid, "host_record_sha256": host_sha[rid],
                                          "code_sha": s_sha, "record_sha256": rsha},
                                         seed=int(ph_recs[(case, arm)]["seeds"][0]), case=case, arm=arm,

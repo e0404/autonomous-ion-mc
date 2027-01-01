@@ -339,6 +339,96 @@ def test_bind_requires_published_hash(tmp_path: Path, monkeypatch: pytest.Monkey
     assert not list(b1.glob("par-hist-*"))
 
 
+# -- FX37: cmd_bind records the bytes it read once ----------------------------------------
+def _replacing_verifier(monkeypatch: pytest.MonkeyPatch, name: str, before_manifest: bool) -> None:
+    """Replaces ``name`` (verdict FAIL) inside the stub verifier, before or after it hashes."""
+    real = D.verify_host_run
+
+    def verify(rid: str, g: Path, h: Path, sha: str, argv: list[str]) -> tuple[dict[str, str], str]:
+        f = g / rid / "v3009b1" / "14" / name
+        doc = json.loads(f.read_text())
+        other = json.dumps({**doc, "verdict": "FAIL", "seeds": [20901999]})
+        if before_manifest and "c250" in argv:
+            f.write_text(other)
+        out = real(rid, g, h, sha, argv)
+        if not before_manifest and "c250" in argv:
+            f.write_text(other)
+        return out
+
+    monkeypatch.setattr(D, "verify_host_run", verify)
+
+
+def test_bind_record_and_digest_come_from_the_verified_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gen, b1 = _bind_world(tmp_path, monkeypatch)
+    name = "par-hist-c250-attempt-1.json"
+    f = gen / "RUN-1" / "v3009b1" / "14" / name
+    data = f.read_bytes()
+    _replacing_verifier(monkeypatch, name, before_manifest=False)
+    assert B.cmd_bind(14, 1) == 0
+    out = json.loads((b1 / name).read_text())
+    assert f.read_bytes() != data and out["verdict"] == "PASS"
+    assert out["content_sha256"] == out["published_sha256"] == B.sha256_bytes(data)
+    led = json.loads((b1 / "seed-ledger-b1.json").read_text())
+    st = {x["seed"]: x["status"] for x in led["entries"]}
+    assert out["seeds"] == [20901411] and st[20901411] == "consumed"  # the snapshot's seeds
+
+
+def test_bind_snapshot_differing_from_the_manifest_writes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, b1 = _bind_world(tmp_path, monkeypatch)
+    before = (b1 / "seed-ledger-b1.json").read_bytes()
+    _replacing_verifier(monkeypatch, "par-hist-c250-attempt-1.json", before_manifest=True)
+    with pytest.raises(SystemExit, match="published manifest"):
+        B.cmd_bind(14, 1)
+    assert not list(b1.glob("par-hist-*"))
+    assert (b1 / "seed-ledger-b1.json").read_bytes() == before
+
+
+def test_bind_ledger_digest_is_of_the_compared_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, b1 = _bind_world(tmp_path, monkeypatch)
+    assert B.cmd_bind(14, 1) == 0
+    dest = b1 / "par-hist-c250-attempt-1.json"
+    compared = dest.read_bytes()
+    real = Path.read_text
+
+    def read_text(self: Path, *a: Any, **k: Any) -> str:
+        if self == B.LEDGER_B1:  # read after every comparison, before the ledger update
+            dest.write_bytes(compared + b" ")
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    assert B.cmd_bind(14, 1) == 0
+    assert dest.read_bytes() != compared
+    led = json.loads(real(B.LEDGER_B1))
+    got = [x["record_sha256"] for x in led["entries"] if x["seed"] == 20901411]
+    assert got == [B.sha256_bytes(compared)]
+
+
+def test_bind_refuses_a_record_appearing_after_the_comparison(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, b1 = _bind_world(tmp_path, monkeypatch)
+    before = (b1 / "seed-ledger-b1.json").read_bytes()
+    dest = b1 / "par-hist-he150-attempt-1.json"
+    real = Path.read_text
+
+    def read_text(self: Path, *a: Any, **k: Any) -> str:
+        if self == B.LEDGER_B1:  # read after every comparison, before any write
+            dest.write_bytes(b"other")
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    with pytest.raises(SystemExit, match="appeared after the comparison"):
+        B.cmd_bind(14, 1)
+    assert dest.read_bytes() == b"other"
+    assert (b1 / "seed-ledger-b1.json").read_bytes() == before
+
+
 # -- 3b. attempts 2-3: grade-record unlock, ledger attempt N, planned-seed refusal ---------
 @pytest.mark.parametrize(
     "row,grade",

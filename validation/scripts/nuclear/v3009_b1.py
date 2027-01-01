@@ -1259,12 +1259,12 @@ def _nan_to_null(data: bytes) -> bytes:
     return bytes(out)
 
 
-def _canonical_bytes(dest: Path) -> bytes:
+def _canonical_bytes(dest: Path, held: bytes | None = None) -> bytes:
     """The committed bytes with every bare ``NaN`` value token (the legacy records written before the
     strict writer; bound evidence bytes, never rewritten) replaced by ``null`` and nothing else changed:
     formatting, line endings, key order, ``Infinity`` tokens, string contents or any other byte
     difference still make the committed file differ from its null-writing reconstruction."""
-    return _nan_to_null(dest.read_bytes())
+    return _nan_to_null(dest.read_bytes() if held is None else held)
 
 
 def canonical_argv(argv: list[str]) -> tuple[str, ...]:
@@ -1297,7 +1297,7 @@ def cmd_bind(row: int, attempt: int) -> int:
     names = planned_record_names(row, attempt)
     gen = D.generated_dir()
     host_records = D.host_records_dir()
-    plan: list[tuple[Path, dict[str, Any], dict[str, Any], str]] = []
+    plan: list[tuple[Path, bytes, bytes | None, dict[str, Any], str]] = []
     for name in names:
         hits = sorted(gen.glob(f"RUN-*/v3009b1/{row}/{name}"))
         if not hits:
@@ -1306,33 +1306,42 @@ def cmd_bind(row: int, attempt: int) -> int:
             raise SystemExit(f"refused: duplicate host runs; operator decision required: {name} in "
                              f"{[h.parents[2].name for h in hits]}")  # fmt: skip
         f = hits[0]
-        rec = json.loads(f.read_text())
+        raw = f.read_bytes()  # one read: the parsed record and its digest are the same bytes
+        rec = json.loads(raw)
         if rec.get("attempt") != attempt or rec.get("row") != row:
             raise SystemExit(f"refused: {name} does not carry row {row} attempt {attempt}")
         rid = f.parents[2].name
         files, host_sha = D.verify_host_run(rid, gen, host_records, rec["code_sha"],
                                             executed_argv(rid, host_records, expected_argv_b1(entry_of(rec))))  # fmt: skip
-        content_sha = sha256_bytes(f.read_bytes())
+        content_sha = sha256_bytes(raw)
         pub_sha = files.get(f"validation/generated/v3009b1/{f.parent.name}/{f.name}")
         if pub_sha is None or pub_sha != content_sha:
             raise SystemExit(f"refused: {name} differs from (or is absent in) the published manifest of {rid}")
         out = {**rec, "run_id": rid, "host_record_sha256": host_sha, "published_sha256": pub_sha,
                "content_sha256": content_sha}  # fmt: skip
         dest = B1_DIR / name
-        if dest.exists() and _canonical_bytes(dest) != dumps(out).encode():
+        data = dumps(out).encode()
+        held = dest.read_bytes() if dest.exists() else None  # one read: compared and recorded
+        if held is not None and _canonical_bytes(dest, held) != data:
             raise SystemExit(f"refused: {dest.name} is already committed and differs from the record "
                              "reconstructed from the verified artifact")  # fmt: skip
-        plan.append((dest, out, rec, rid))
+        plan.append((dest, data, held, rec, rid))
     ledger = json.loads(LEDGER_B1.read_text())
     B1_DIR.mkdir(parents=True, exist_ok=True)
-    for dest, out, rec, rid in plan:
-        if not dest.exists():
-            dest.write_text(dumps(out))
+    for dest, data, held, rec, rid in plan:
+        if held is None:
+            try:
+                with dest.open("xb") as fh:  # exclusive: nothing is overwritten
+                    fh.write(data)
+            except FileExistsError:
+                raise SystemExit(f"refused: {dest.name} appeared after the comparison; it is neither "
+                                 "compared nor written") from None  # fmt: skip
+        dest_sha = sha256_bytes(data if held is None else held)  # never a later read of the path
         seeds = [s["seed"] if isinstance(s, dict) else s
                  for s in (rec["seeds"].values() if isinstance(rec["seeds"], dict) else rec["seeds"])]  # fmt: skip
         for x in ledger["entries"]:
             if x["seed"] in seeds and x["attempt"] == attempt:
-                x["status"], x["run_id"], x["record_sha256"] = "consumed", rid, sha256_bytes(dest.read_bytes())
+                x["status"], x["run_id"], x["record_sha256"] = "consumed", rid, dest_sha
     LEDGER_B1.write_text(dumps(ledger))
     print(f"bound {len(plan)} record(s) of row {row} attempt {attempt}")
     return 0
