@@ -416,12 +416,6 @@ def topas_block() -> dict[str, Any]:
             "entries": entries}  # fmt: skip
 
 
-def _ledger_entries(path: Path) -> list[Mapping[str, Any]]:
-    if not path.is_file():
-        raise refuse(f"collision guard cannot read {path}")
-    return list(json.loads(path.read_text(encoding="utf-8")).get("entries", []))
-
-
 def topas_bundle_seed(name: str) -> int:
     m = re.fullmatch(r"v3009(?:c2)?-(\d+)-p(\d+)", name)
     if m is None:
@@ -443,8 +437,11 @@ def collision_guard(evidence: Sequence[Mapping[str, Any]], rehearsal: Sequence[M
     committed: dict[int, str] = {}
     for rel in LEDGER_SOURCES:
         path = root / rel
-        ents = _ledger_entries(path)
-        sources.append({"path": rel, "sha256": B.sha256_bytes(path.read_bytes()),
+        if not path.is_file():
+            raise refuse(f"collision guard cannot read {path}")
+        raw = path.read_bytes()  # one read: the parsed and the hashed ledger are the same bytes
+        ents = list(json.loads(raw.decode("utf-8")).get("entries", []))
+        sources.append({"path": rel, "sha256": B.sha256_bytes(raw),
                         "n_seeds": sum(1 for e in ents if e.get("seed") is not None)})  # fmt: skip
         for e in ents:
             if e.get("seed") is not None:
@@ -461,8 +458,9 @@ def collision_guard(evidence: Sequence[Mapping[str, Any]], rehearsal: Sequence[M
         path = root / rel
         if not path.is_file():
             raise refuse(f"collision guard cannot read {path}")
-        bundles = json.loads(path.read_text(encoding="utf-8")).get("bundles", {})
-        manifests.append({"path": rel, "sha256": B.sha256_bytes(path.read_bytes()),
+        raw = path.read_bytes()
+        bundles = json.loads(raw.decode("utf-8")).get("bundles", {})
+        manifests.append({"path": rel, "sha256": B.sha256_bytes(raw),
                           "n_bundles": len(bundles)})  # fmt: skip
         for name in bundles:
             topas_old.setdefault(topas_bundle_seed(name), name)
@@ -2298,6 +2296,8 @@ def cmd_rehearse_bind(generated: Path | None = None, host_records: Path | None =
     print(f"projection: {proj['total_h']:.2f} h (cap {PROJ_CAP_H:g} h, STOP {PROJ_STOP_H:g} h); verdict {verdict}")
     out.parent.mkdir(parents=True, exist_ok=True)
     hbytes = (host_records / f"{rec['run_id']}.json").read_bytes()
+    if _sha(hbytes) != rec["host_record_sha256"]:
+        raise refuse("the host-record file differs from the verified record of the rehearsal run")
     stage_rehearsal(generated, rec, hbytes)  # before any record: a refusal here writes nothing else
     with hout.open("xb") as fh:  # the verbatim signed record, written once
         fh.write(hbytes)
@@ -3021,7 +3021,7 @@ def _seal_bind_body(ident: Mapping[str, str], p_sha: str, c3dir: Path, lraw: byt
             raise refuse(f"the host-record file of {rid} differs from the verified record")
         duration[rid] = _duration_of(json.loads(hb.decode("utf-8")))
     try:
-        rehearsal_stage_block(reh, host_records, sorted(host_sha))
+        rehearsal_stage_block(reh, host_records, sorted(host_sha), host_sha=host_sha)
     except _Problem as exc:
         raise refuse(str(exc)) from exc
     # -- uniform provenance equal to the rehearsal record's (the plan: the plan blob at S, the plan of every record)
@@ -3468,13 +3468,22 @@ def _binding_run_ids(binding: Mapping[str, Any]) -> list[str]:
     return sorted({str(e["run_id"]) for e in [*binding["entries"], *binding["parhist_entries"]]})
 
 
+def _binding_host_shas(binding: Mapping[str, Any]) -> dict[str, str]:
+    """The host-record digest the committed binding records for each of its runs."""
+    return {str(e["run_id"]): str(e["host_record_sha256"])
+            for e in [*binding["entries"], *binding["parhist_entries"]]}  # fmt: skip
+
+
 def rehearsal_stage_block(reh: Mapping[str, Any], host_records: Path,
-                          run_ids: Sequence[str]) -> dict[str, Any]:  # fmt: skip
+                          run_ids: Sequence[str], *,
+                          host_sha: Mapping[str, str]) -> dict[str, Any]:  # fmt: skip
     """Prove that every host job of ``run_ids`` (the 28 unit and six PAR-HIST runs) SAW the genuine
     rehearsal artifacts: its materialized input manifest ``<RUN>.inputs.json`` (sandbox tool
     ``materialize_host_input_manifest``) must hash to the signed record's ``input_manifest_sha256``
     and list every staged file ``REH_STAGE_REL/<rehearsal run>/v3009/c3-rehearsal/<name>`` with the
-    sha256 of the rehearsal artifact (``reh["published_manifest"]``).  Returns the manifest block."""
+    sha256 of the rehearsal artifact (``reh["published_manifest"]``).  ``host_sha`` holds the
+    verified host-record digest of every run: the signed record is read once and only those bytes,
+    hashing to that digest, are parsed.  Returns the manifest block."""
     rrid, sub = str(reh["run_id"]), GENERATED_SUBDIR["rehearsal"]
     pub: Mapping[str, str] = reh["published_manifest"]
     want = {f"{REH_STAGE_REL}/{rrid}/{k.split('/', 2)[2]}": v for k, v in pub.items()}
@@ -3486,7 +3495,10 @@ def rehearsal_stage_block(reh: Mapping[str, Any], host_records: Path,
         _need(f.is_file(), f"no materialized input manifest of host run {hint}")
         _need(g.is_file(), f"no signed host-run record of {rid}")
         raw = f.read_bytes()
-        signed = json.loads(g.read_bytes().decode("utf-8")).get("input_manifest_sha256")
+        hb = g.read_bytes()  # one read: the checked and the parsed record are the same bytes
+        _need(_sha(hb) == host_sha.get(rid),
+              f"the host-record file of {rid} differs from the verified record")  # fmt: skip
+        signed = json.loads(hb.decode("utf-8")).get("input_manifest_sha256")
         _need(isinstance(signed, str) and _sha(raw) == signed,
               f"the input manifest of {hint} does not hash to the signed input_manifest_sha256")  # fmt: skip
         try:
@@ -3562,8 +3574,7 @@ def lv_inventory(host_records: Path, reh_run_id: str, t_sha: str | None = None,
     recs: dict[str, tuple[dict[str, Any], bytes]] = {}
 
     def load(stem: str, task: str | None) -> None:
-        raw = (host_records / f"{stem}.json").read_bytes()
-        rec = json.loads(raw.decode("utf-8"))
+        rec, raw = raws[stem]  # the bytes already read: no second read
         status, why = _verify_run_record(rec, task or rec.get("task_id"), rec.get("sha"), stem, trust)
         _need(status == "verified", f"host-run record {stem} is not verified: {why}")
         recs[stem] = (rec, raw)
@@ -3574,7 +3585,7 @@ def lv_inventory(host_records: Path, reh_run_id: str, t_sha: str | None = None,
     except Exception as exc:  # noqa: BLE001  (ArchiveInventoryError)
         raise _Problem(f"the terminal witness {src} has no usable archive inventory: {exc}") from exc
     for r in sorted(inv):
-        if r not in recs and (host_records / f"{r}.json").is_file():
+        if r not in recs and r in raws:
             load(r, None)
     window: dict[str, str | None] = dict(inv)
     window.setdefault(src, None)
@@ -4358,7 +4369,8 @@ def build_manifest(t_sha: str, s_sha: str, c3dir_rel: str = C3_REL, *, rebuilt: 
         "lv_accounting": lv,
         "seal_witness": seal_witness(binding, reh, host_records, t_sha, generated=generated),
         "rehearsal_stage": rehearsal_stage_block(
-            reh, host_records if host_records is not None else D.host_records_dir(), _binding_run_ids(binding)),
+            reh, host_records if host_records is not None else D.host_records_dir(), _binding_run_ids(binding),
+            host_sha=_binding_host_shas(binding)),
         "tables": {"baseline": {"table_id": DEFAULT_TABLE_ID, "npz_sha256": next(iter(npz["M_B"]))},
                    "candidate": {"table_id": CANDIDATE_TABLE_ID, "npz_sha256": next(iter(npz["M_K"]))}},
         "ledger_sha256": _sha(ledger_raw),
@@ -4519,7 +4531,8 @@ def _seal_check(m: Mapping[str, Any], head: str, generated: Path | None,
           "the manifest's lv_accounting differs from the recomputed actual LV duration")  # fmt: skip
     # every evidence host job saw the genuine staged rehearsal artifacts
     _need(m.get("rehearsal_stage") == rehearsal_stage_block(
-        reh, host_records if host_records is not None else D.host_records_dir(), _binding_run_ids(binding)),
+        reh, host_records if host_records is not None else D.host_records_dir(), _binding_run_ids(binding),
+        host_sha=_binding_host_shas(binding)),
         "the manifest's rehearsal_stage differs from the recomputed input-manifest proof")  # fmt: skip
     # per unit
     _need(set(m["units"]) == {u["unit"] for u in c3_units()}, "the manifest units are not the 28")
@@ -4641,15 +4654,26 @@ def _seal_check(m: Mapping[str, Any], head: str, generated: Path | None,
     _need(why is None, f"the committed rehearsal record is not valid: {why}")
     signed: list[dict[str, Any]] = []  # durations re-read from the signed record files
     lvd: dict[str, Any] = lv or {}
+    want = _binding_host_shas(binding)
+    want[str(m["rehearsal_run_id"])] = str(m["rehearsal_host_record_sha256"])
+    tw = lvd.get("terminal_witness") or {}
+    want[str(tw.get("run_id"))] = str(tw.get("record_sha256"))
+    for rid, pin in REHEARSAL_VOID_RECORD_SHA256.items():
+        want.setdefault(rid, pin)
+
+    def duration(run_id: str) -> Any:
+        hb = hrs / f"{run_id}.json"
+        _need(hb.is_file(), f"no host-run record file for {run_id}")
+        raw = hb.read_bytes()  # one read: the checked and the parsed record are the same bytes
+        _need(_sha(raw) == want.get(run_id),
+              f"the host-record file of {run_id} differs from its recorded digest (or none is recorded)")  # fmt: skip
+        return json.loads(raw.decode("utf-8")).get("duration_seconds")
+
     for r in lvd["runs"]:
-        hb = hrs / f"{r['run_id']}.json"
-        _need(hb.is_file(), f"no host-run record file for {r['run_id']}")
-        signed.append(_lv_run(r["run_id"], r["kind"], json.loads(hb.read_text(encoding="utf-8")).get("duration_seconds")))
+        signed.append(_lv_run(r["run_id"], r["kind"], duration(r["run_id"])))
     sig_extra: list[dict[str, Any]] = []  # the witness (extra run): duration re-read from its record
     for x in lvd.get("extra_runs", []):
-        hb = hrs / f"{x['run_id']}.json"
-        _need(hb.is_file(), f"no host-run record file for {x['run_id']}")
-        sig_extra.append(_lv_run(x["run_id"], "extra", json.loads(hb.read_text(encoding="utf-8")).get("duration_seconds")))
+        sig_extra.append(_lv_run(x["run_id"], "extra", duration(x["run_id"])))
     _need(_lv_block(sorted(signed, key=lambda r: r["run_id"]), sig_extra)["total_seconds"] == lvd["total_seconds"]
           and sorted(signed, key=lambda r: r["run_id"]) == sorted(lvd["runs"], key=lambda r: r["run_id"]),
           "the manifest's LV durations differ from the signed host-run records")  # fmt: skip

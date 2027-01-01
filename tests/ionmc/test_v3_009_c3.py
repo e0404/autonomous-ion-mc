@@ -299,6 +299,29 @@ def test_guard_other_hits(tmp_path: Path) -> None:
         _guard(root2)  # an unreadable source is a refusal
 
 
+def test_guard_parses_and_hashes_one_read_of_each_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = fake_root(tmp_path)
+    rels = [*C.LEDGER_SOURCES, *(rel for rel, _ in C.TOPAS_MANIFESTS)]
+    want = {rel: hashlib.sha256((root / rel).read_bytes()).hexdigest() for rel in rels}
+    watched = {root / rel for rel in rels}
+    real = Path.read_bytes
+
+    def read_bytes(self: Path) -> bytes:  # replaced after the first read
+        data = real(self)
+        if self in watched:
+            self.write_text("not json")
+        return data
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    g = C.collision_guard(
+        C.evidence_entries(), C.rehearsal_entries(), C.topas_block()["entries"], root
+    )
+    got = {e["path"]: e["sha256"] for e in [*g["sources"], *g["topas_manifests"]]}
+    assert got == want
+
+
 def test_collision_refuses_before_write(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     seeds_env(monkeypatch, fake_root(tmp_path, {LEDGER_FILES[4]: [{"seed": 20904421}]}))
     with pytest.raises(SystemExit) as exc:

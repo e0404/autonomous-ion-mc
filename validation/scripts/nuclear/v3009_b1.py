@@ -19,6 +19,7 @@ import importlib.util
 import json
 import math
 import os
+import re
 import statistics
 import subprocess
 import sys
@@ -297,8 +298,86 @@ def src_tree(rev: str = "HEAD") -> str:
     return r.stdout.strip()
 
 
+# sha256 of the committed B1 files for which the seed ledger holds no digest: the perf-python records
+# (their seed entries carry the perf-warp digest) and the grade files.
+B1_PINNED_SHA256: dict[str, str] = {
+    "perf-python-c400-attempt-1.json":
+        "c6336bb0ca6da471e68460f8d63c6e788ba0bb200e7d9ba5d18b56efedd27904",
+    "perf-python-he220-attempt-1.json":
+        "2565e756b1d724323c6d72c7463c905d6f24a3580c15338c25d017aa39413096",
+    "perf-python-o400-attempt-1.json":
+        "81b3f7f5c5c72a282bf8403a50946d5dc4e20e8541c800bb3412c9c5ee584702",
+    "perf-python-c400-attempt-2.json":
+        "407efbe0eeef652a13f6870f728c810e2174f152bf4c6be77c286714eb6e3d5b",
+    "perf-python-he220-attempt-2.json":
+        "9676aac639fd885a9700c025477ae4a2a40a7542ade518bfc787471fc5f0fb40",
+    "perf-python-o400-attempt-2.json":
+        "1f265bc654dd1c68232b2c648662e0d3b8a7d2940ecf9eb64bfce17057db03f8",
+    "par-stat-grade-attempt-1.json":
+        "bc5139ffda767b2676d0c715f98a130354b49c062df6ff6745f03456d1ff30b9",
+    "par-stat-b-grade-attempt-1.json":
+        "8f0adf2f1a341c04fa9af2e1dee9a847e02291b5b412cf26e55cdadf1650633f",
+    "par-stat-b-grade-attempt-2.json":
+        "c8b8866f848f64858cb58ff6b3d0e45291b7d373f959093a955180b27a5899e2",
+    "perf-grade-attempt-1.json":
+        "0c2ff5ab5066bd382b6019879e20c1cae1f347cf4d3b2f72a3de258058c45645",
+    "perf-grade-attempt-2.json":
+        "672f145d7cb59cb8acdd6eeac92c197617bf871289818d161d1bd919ae2e9862",
+}
+
+
+_RECORD_NAME = re.compile(r"(par-hist|par-stat-b|par-stat|perf-python|perf-warp|par-fn)"
+                          r"(?:-(he150|c250|o300|he220|c400|o400|python|warp-control|warp))?-attempt-(\d+)\.json")  # fmt: skip
+
+
+def _ledger_problem(root: Path, name: str, raw: bytes) -> str | None:
+    """None if ``raw``, the bytes of record ``name`` that the caller is about to use, are the bytes the
+    consumed entries of the seed ledger under ``root`` record (``record_sha256``), else the defect.  The
+    ledger entries of a record are those of its row, attempt, case and control arm.  A ``perf-python``
+    record shares its entries with the ``perf-warp`` record of the same case, whose digest they hold, so
+    its consumed entries are required and its bytes must hash to its ``B1_PINNED_SHA256`` entry."""
+    m = _RECORD_NAME.fullmatch(name)
+    if m is None:
+        return f"record {name} is not a B1 record name of the seed ledger"
+    kind, part, attempt = m.group(1), m.group(2), int(m.group(3))
+    case = part if kind == "par-hist" or kind.startswith("perf-") else None
+    control = part == "warp-control"
+    if kind.startswith("par-stat"):
+        py_row, warp_row = (19, 20) if kind == "par-stat-b" else (15, 16)
+        row = py_row if part == "python" else warp_row
+    else:
+        row = {"par-hist": 14, "par-fn": 18}.get(kind, 17)
+    try:
+        entries = json.loads((root / LEDGER_B1.name).read_bytes())["entries"]
+        mine = [e for e in entries if e["r"] == row and e["attempt"] == attempt
+                and (case is None or e["case"] == case)
+                and (not kind.startswith("par-stat") or (e["control"] is not None) == control)]  # fmt: skip
+    except (OSError, ValueError, KeyError, TypeError):
+        return f"record {name}: the seed ledger {LEDGER_B1.name} is missing or malformed"
+    if not mine or any(e.get("status") != "consumed" for e in mine):
+        return f"record {name} has no consumed seed-ledger entry"
+    if kind == "perf-python":
+        if name not in B1_PINNED_SHA256:
+            return f"record {name} has no pinned sha256"
+        if sha256_bytes(raw) != B1_PINNED_SHA256[name]:
+            return f"record {name} differs from its pinned sha256"
+        return None
+    if any(e.get("record_sha256") != sha256_bytes(raw) for e in mine):
+        return f"record {name} differs from the seed ledger record_sha256"
+    return None
+
+
+def _bound_json(root: Path, name: str) -> Any:
+    """The record ``name`` parsed from one read whose bytes match the seed ledger; refused otherwise."""
+    raw = (root / name).read_bytes()
+    problem = _ledger_problem(root, name, raw)
+    if problem is not None:
+        raise SystemExit(f"refused: {problem}")
+    return json.loads(raw)
+
+
 def _records_of(row: int, attempt: int, root: Path) -> list[dict[str, Any]]:
-    recs = [json.loads(f.read_text()) for f in sorted(root.glob(f"{ROW_FILES[row]}*attempt-{attempt}.json"))
+    recs = [_bound_json(root, f.name) for f in sorted(root.glob(f"{ROW_FILES[row]}*attempt-{attempt}.json"))
             if not f.name.endswith("grade-attempt-" + str(attempt) + ".json")]  # fmt: skip
     return [r for r in recs if r.get("row", row) == row]  # rows 15/16 share the par-stat- prefix
 
@@ -317,8 +396,8 @@ def attempt_failed(row: int, attempt: int, root: Path) -> bool:
     PASS/FAIL is in the committed grade record, read only after ``_evidence_problem`` (records AND the grade
     bound to them) is None; rows 14 and 18 carry it in the host record."""
     if row in GRADE_FILES:
-        return (_evidence_problem(row, attempt, root) is None
-                and _grade_of(row, attempt, root).get("verdict") == "FAIL")  # fmt: skip
+        problem, grade = _evidence_gate(row, attempt, root)  # verdict of the checked bytes
+        return problem is None and grade.get("verdict") == "FAIL"
     return any(r.get("verdict") == "FAIL" for r in _records_of(row, attempt, root))
 
 
@@ -343,13 +422,25 @@ def _grade_binding_problem(row: int, attempt: int, root: Path) -> str | None:
     (code_sha binds as above); at attempt >= 2 it is refused ("provenance missing").
     The grade shared by rows 15/16 (and by 19/20) is validated on EVERY read against the union of the
     planned records of both rows of the pair (python, warp, control), all of which must exist."""
+    problem, g = _read_grade(row, attempt, root)
+    return problem if problem is not None else _binding_of(row, attempt, root, g)
+
+
+def _read_grade(row: int, attempt: int, root: Path) -> tuple[str | None, dict[str, Any]]:
+    """One read of the grade file of ``row``: ``(problem, grade)``."""
     gname = GRADE_FILES[row].format(a=attempt)
     try:
-        g = json.loads((root / gname).read_text())
+        g = json.loads((root / gname).read_bytes())
     except (OSError, ValueError):
-        return f"grade record {gname} is not valid JSON"
+        return f"grade record {gname} is not valid JSON", {}
     if not isinstance(g, dict):
-        return f"grade record {gname} is not a JSON object"
+        return f"grade record {gname} is not a JSON object", {}
+    return None, g
+
+
+def _binding_of(row: int, attempt: int, root: Path, g: dict[str, Any]) -> str | None:
+    """The binding checks of ``_grade_binding_problem`` on the grade ``g`` already read."""
+    gname = GRADE_FILES[row].format(a=attempt)
     if g.get("attempt") != attempt:
         return f"grade record {gname} field attempt is {g.get('attempt')!r}, expected {attempt!r}"
     want_variant = "b" if row in (19, 20) else None
@@ -361,9 +452,13 @@ def _grade_binding_problem(row: int, attempt: int, root: Path) -> str | None:
     trees: set[str] = set()
     for r_of, n in [(r, m) for r in SHARED_GRADE_ROWS.get(row, (row,)) for m in planned_record_names(r, attempt)]:
         try:
-            rec = json.loads((root / n).read_text())
+            raw = (root / n).read_bytes()
+            rec = json.loads(raw)
         except (OSError, ValueError):
             return f"grade record {gname} is bound to record {n}, which is missing or not valid JSON"
+        problem = _ledger_problem(root, n, raw)
+        if problem is not None:
+            return f"grade record {gname} is bound to record {n}: {problem}"
         if not isinstance(rec, dict):
             return f"grade record {gname} is bound to record {n}, which is not a JSON object"
         # every union member (both rows of a shared pair), not only the asking row's records
@@ -433,7 +528,7 @@ def _recompute_grade(row: int, attempt: int, root: Path) -> dict[str, Any]:
     rebuild of the effective-configuration digest (needs the LV cache), is answered from the records' own
     ``eff_digest``; that digest is bound separately to the grade provenance by ``_grade_binding_problem``."""
     def load(n: str) -> dict[str, Any]:
-        d = json.loads((root / n).read_text())
+        d = _bound_json(root, n)
         assert isinstance(d, dict)
         return d
     if row == 17:
@@ -479,11 +574,21 @@ def _grade_problem(row: int, attempt: int, root: Path) -> str | None:
     JSON round trip: verdict, main, power_control, control_pair, ratio_min, cases, report_only, variant,
     attempt, status, code_sha, provenance).  ``provenance`` is not compared only for the pre-B1-R attempt-1
     PERF grade that has none.  Any difference refuses, naming the first differing key path."""
-    p = _grade_binding_problem(row, attempt, root)
-    if p is not None:
-        return p
+    return _graded(row, attempt, root)[0]
+
+
+def _graded(row: int, attempt: int, root: Path) -> tuple[str | None, dict[str, Any]]:
+    """``(_grade_problem, grade)`` from one read of the grade file: the checked grade is the used one."""
+    problem, stored = _read_grade(row, attempt, root)
+    if problem is None:
+        problem = _binding_of(row, attempt, root, stored)
+    if problem is None:
+        problem = _rederivation_problem(row, attempt, root, stored)
+    return problem, stored
+
+
+def _rederivation_problem(row: int, attempt: int, root: Path, stored: dict[str, Any]) -> str | None:
     gname = GRADE_FILES[row].format(a=attempt)
-    stored = _grade_of(row, attempt, root)
     try:
         fresh = _recompute_grade(row, attempt, root)
     except (SystemExit, Exception) as e:  # grader refusal or unreadable record: fail closed
@@ -503,41 +608,51 @@ def _evidence_problem(row: int, attempt: int, root: Path) -> str | None:
     field): every record of ``planned_record_names`` exists, parses, carries the row, the attempt and one
     ``src_ionmc_tree`` equal across the row, and, for the rows in GRADE_FILES, the grade file
     exists and is bound to the records (``_grade_problem``)."""
+    return _evidence_gate(row, attempt, root)[0]
+
+
+def _evidence_gate(row: int, attempt: int, root: Path) -> tuple[str | None, dict[str, Any]]:
+    """``(_evidence_problem, grade)``: the grade is the one that was checked ({} for ungraded rows)."""
     trees: set[Any] = set()
     for name in planned_record_names(row, attempt):
         f = root / name
         if not f.is_file():
-            return f"record {name} is missing"
+            return f"record {name} is missing", {}
+        raw = f.read_bytes()
         try:
-            rec = json.loads(f.read_text())
+            rec = json.loads(raw)
         except ValueError:
-            return f"record {name} is not valid JSON"
+            return f"record {name} is not valid JSON", {}
+        problem = _ledger_problem(root, name, raw)
+        if problem is not None:
+            return problem, {}
         if not isinstance(rec, dict):
-            return f"record {name} is not a JSON object"
+            return f"record {name} is not a JSON object", {}
         for key, want in (("row", row), ("attempt", attempt)):
             if rec.get(key) != want:
-                return f"record {name} field {key} is {rec.get(key)!r}, expected {want!r}"
+                return f"record {name} field {key} is {rec.get(key)!r}, expected {want!r}", {}
         tree = rec.get("src_ionmc_tree")
         if not isinstance(tree, str) or not tree:
-            return f"record {name} field src_ionmc_tree is {tree!r}"
+            return f"record {name} field src_ionmc_tree is {tree!r}", {}
         trees.add(tree)
     if len(trees) != 1:
-        return f"records of row {row} carry different src_ionmc_tree fields {sorted(trees)}"
+        return f"records of row {row} carry different src_ionmc_tree fields {sorted(trees)}", {}
     if row in GRADE_FILES:
         if not (root / GRADE_FILES[row].format(a=attempt)).is_file():
-            return f"grade record {GRADE_FILES[row].format(a=attempt)} is missing"
-        return _grade_problem(row, attempt, root)
-    return None
+            return f"grade record {GRADE_FILES[row].format(a=attempt)} is missing", {}
+        return _graded(row, attempt, root)
+    return None, {}
 
 
 def attempt_passed(row: int, attempt: int, root: Path) -> bool:
     """PASS of ``row`` at ``attempt`` with COMPLETE evidence (``_evidence_problem``), read where
     ``attempt_failed`` reads the FAIL: the committed grade record for the rows in GRADE_FILES (the row-20
     control FAIL is encoded in that grade), else every host record of the row."""
-    if _evidence_problem(row, attempt, root) is not None:
+    problem, grade = _evidence_gate(row, attempt, root)
+    if problem is not None:
         return False
     if row in GRADE_FILES:
-        return _grade_of(row, attempt, root).get("verdict") == "PASS"
+        return grade.get("verdict") == "PASS"
     return all(r.get("verdict") == "PASS" for r in _records_of(row, attempt, root))
 
 
@@ -1168,7 +1283,7 @@ def _load_b1(name: str) -> dict[str, Any]:
     f = B1_DIR / name
     if not f.is_file():
         raise SystemExit(f"refused: no committed record {name}")
-    return json.loads(f.read_text())  # type: ignore[no-any-return]
+    return _bound_json(B1_DIR, name)  # type: ignore[no-any-return]
 
 
 def cmd_par_stat_grade(attempt: int, variant: str = "a") -> int:
@@ -1342,6 +1457,13 @@ def cmd_bind(row: int, attempt: int) -> int:
         for x in ledger["entries"]:
             if x["seed"] in seeds and x["attempt"] == attempt:
                 x["status"], x["run_id"], x["record_sha256"] = "consumed", rid, dest_sha
+    for dest, data, held, _rec, _rid in plan:  # check only: the recorded digest stays the snapshot's
+        try:
+            now = dest.read_bytes()
+        except OSError:
+            raise SystemExit(f"refused: {dest.name} cannot be read after the comparison") from None
+        if now != (data if held is None else held):
+            raise SystemExit(f"refused: {dest.name} changed after the comparison")
     LEDGER_B1.write_text(dumps(ledger))
     print(f"bound {len(plan)} record(s) of row {row} attempt {attempt}")
     return 0
@@ -1451,9 +1573,18 @@ def render_summary(recs: dict[str, dict[str, Any]], ledger: dict[str, Any],
 def cmd_summary() -> int:
     files = [f for f in sorted(B1_DIR.glob("*-attempt-*.json"))
              if f.name.split("-")[0] in ("par", "perf") and "grade" not in f.name]  # fmt: skip
-    recs = {f.name: json.loads(f.read_text()) for f in files}
-    nonstd = {f.name: _strict_token_count(f.read_text()) for f in files}
-    grades = {f.name: json.loads(f.read_text()) for f in sorted(B1_DIR.glob("*grade-attempt-*.json"))}
+    raws = {f.name: f.read_bytes() for f in files}
+    for name, raw in raws.items():
+        problem = _ledger_problem(B1_DIR, name, raw)
+        if problem is not None:
+            raise SystemExit(f"refused: {problem}")
+    recs = {n: json.loads(raw) for n, raw in raws.items()}
+    nonstd = {n: _strict_token_count(raw.decode()) for n, raw in raws.items()}
+    graw = {f.name: f.read_bytes() for f in sorted(B1_DIR.glob("*grade-attempt-*.json"))}
+    for name, raw in graw.items():
+        if name not in B1_PINNED_SHA256 or sha256_bytes(raw) != B1_PINNED_SHA256[name]:
+            raise SystemExit(f"refused: grade record {name} has no pinned sha256 or differs from it")
+    grades = {n: json.loads(raw) for n, raw in graw.items()}
     (B1_DIR / "README.md").write_text(render_summary(recs, json.loads(LEDGER_B1.read_text()), grades, nonstd))
     return 0
 

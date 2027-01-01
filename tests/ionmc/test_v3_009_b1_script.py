@@ -9,6 +9,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import statistics
 import subprocess
 import sys
@@ -43,6 +44,25 @@ D = B.D
 @pytest.fixture
 def real_recompute() -> None:
     """Marker fixture: the test grades its synthetic records for real (see ``_stub_recompute``)."""
+
+
+@pytest.fixture
+def real_ledger() -> None:
+    """Marker fixture: the test's readers check its synthetic records against its seed ledger."""
+
+
+@pytest.fixture(autouse=True)
+def _stub_ledger_check(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests with hand-written records and no seed ledger skip the FX38 digest check of records
+    outside the committed directory; tests requesting ``real_ledger`` run it everywhere."""
+    if "real_ledger" in request.fixturenames:
+        return
+    real, committed = B._ledger_problem, B.B1_DIR
+
+    def check(root: Path, name: str, raw: bytes) -> str | None:
+        return real(root, name, raw) if root == committed else None
+
+    monkeypatch.setattr(B, "_ledger_problem", check)
 
 
 @pytest.fixture(autouse=True)
@@ -402,11 +422,11 @@ def test_bind_ledger_digest_is_of_the_compared_bytes(
         return real(self, *a, **k)
 
     monkeypatch.setattr(Path, "read_text", read_text)
-    assert B.cmd_bind(14, 1) == 0
+    before = B.LEDGER_B1.read_bytes()
+    with pytest.raises(SystemExit, match="changed after the comparison"):
+        B.cmd_bind(14, 1)
     assert dest.read_bytes() != compared
-    led = json.loads(real(B.LEDGER_B1))
-    got = [x["record_sha256"] for x in led["entries"] if x["seed"] == 20901411]
-    assert got == [B.sha256_bytes(compared)]
+    assert B.LEDGER_B1.read_bytes() == before
 
 
 def test_bind_refuses_a_record_appearing_after_the_comparison(
@@ -1277,6 +1297,38 @@ TREE_OLD, TREE_NEW = "t" * 40, "f272f9f96a68b1c45bab835561b75fe80cb76a0c"
 
 
 TABLE_ID, CODE_SHA = "tbl-1", "c" * 40
+
+
+def _ledger_rows(root: Path, names: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Consumed seed-ledger entries of ``names`` with the digest of their current bytes (perf: the
+    warp record's digest, as ``cmd_bind`` leaves it) and pins of the perf-python records."""
+    f = root / "seed-ledger-b1.json"
+    doc = json.loads(f.read_text()) if f.is_file() else {"entries": []}
+    for name in sorted(names):  # perf-python sorts before perf-warp
+        m = B._RECORD_NAME.fullmatch(name)
+        assert m is not None
+        kind, part, a = m.group(1), m.group(2), int(m.group(3))
+        if kind == "perf-python":
+            monkeypatch.setitem(
+                B.B1_PINNED_SHA256, name, B.sha256_bytes((root / name).read_bytes())
+            )
+        row = {"par-hist": 14, "par-fn": 18, "par-stat": 15, "par-stat-b": 19}.get(kind, 17)
+        if kind.startswith("par-stat") and part != "python":
+            row += 1
+        key = {
+            "r": row, "attempt": a,
+            "case": part if kind == "par-hist" or kind.startswith("perf") else None,
+            "control": "x" if part == "warp-control" else None,
+        }  # fmt: skip
+        doc["entries"] = [e for e in doc["entries"] if any(e[k] != v for k, v in key.items())]
+        doc["entries"].append(
+            {
+                **key,
+                "status": "consumed",
+                "record_sha256": B.sha256_bytes((root / name).read_bytes()),
+            }
+        )
+    f.write_text(json.dumps(doc))
 
 
 def _write_row_evidence(
@@ -2444,3 +2496,201 @@ def test_legacy_perf_grade_without_provenance_still_rederives_results(
     assert B._grade_problem(17, 1, tmp_path) is None  # provenance exempt only here
     gf.write_text(json.dumps({**legacy, "ratio_min": 1.0}))
     assert "ratio_min" in str(B._grade_problem(17, 1, tmp_path))
+
+
+# -- FX38: a reader verifies the bytes it parses against the seed ledger -------------------------
+@pytest.mark.parametrize("row", [14, 16, 17, 18, 20])
+def test_readers_refuse_a_record_whose_bytes_differ_from_the_ledger(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, real_ledger: None, row: int
+) -> None:
+    for r in B.SHARED_GRADE_ROWS.get(row, (row,)):  # a shared grade binds both rows
+        _write_row_evidence(tmp_path, r, 1, "tree-old")
+        _ledger_rows(tmp_path, B.planned_record_names(r, 1), monkeypatch)
+    assert B._records_of(row, 1, tmp_path)
+    assert B._evidence_problem(row, 1, tmp_path) is None
+    name = B.planned_record_names(row, 1)[-1]  # a record that holds its own ledger digest
+    f = tmp_path / name
+    f.write_bytes(f.read_bytes() + b" ")
+    with pytest.raises(SystemExit, match="differs from the seed ledger record_sha256"):
+        B._records_of(row, 1, tmp_path)
+    assert "seed ledger record_sha256" in str(B._evidence_problem(row, 1, tmp_path))
+    assert not B.attempt_passed(row, 1, tmp_path)
+    (tmp_path / "seed-ledger-b1.json").write_text(json.dumps({"entries": []}))
+    with pytest.raises(SystemExit, match="no consumed seed-ledger entry"):
+        B._records_of(row, 1, tmp_path)
+
+
+def test_grade_command_refuses_a_record_that_differs_from_the_ledger(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, real_ledger: None
+) -> None:
+    monkeypatch.setattr(B, "B1_DIR", tmp_path)
+    _write_row_evidence(tmp_path, 17, 1, "tree-old")
+    _ledger_rows(tmp_path, B.planned_record_names(17, 1), monkeypatch)
+    f = tmp_path / "perf-warp-c400-attempt-1.json"
+    f.write_bytes(f.read_bytes() + b" ")
+    grade = (tmp_path / "perf-grade-attempt-1.json").read_bytes()
+    for cmd in (lambda: B.cmd_perf_grade(1), B.cmd_summary):
+        with pytest.raises(SystemExit, match="seed ledger record_sha256"):
+            cmd()
+    assert (tmp_path / "perf-grade-attempt-1.json").read_bytes() == grade
+
+
+def test_every_committed_record_named_by_the_ledger_matches_its_digest() -> None:
+    root = B.B1_DIR
+    led = json.loads((root / "seed-ledger-b1.json").read_bytes())
+    want = {e["record_sha256"] for e in led["entries"] if e["status"] == "consumed"}
+    names = [
+        f.name for f in sorted(root.glob("*-attempt-*.json")) if B._RECORD_NAME.fullmatch(f.name)
+    ]
+    assert names and {n: B._ledger_problem(root, n, (root / n).read_bytes()) for n in names} == {
+        n: None for n in names
+    }
+    held = {B.sha256_bytes((root / n).read_bytes()) for n in names}
+    assert want <= held  # every consumed digest is that of a committed record
+
+
+def _sealed_rows(root: Path, monkeypatch: pytest.MonkeyPatch, *rows: int) -> None:
+    for row in rows:
+        _write_row_evidence(root, row, 1, "tree-old")
+        _ledger_rows(root, B.planned_record_names(row, 1), monkeypatch)
+
+
+def _touch(f: Path) -> None:
+    f.write_bytes(f.read_bytes() + b" ")
+
+
+@pytest.mark.parametrize("rows", [(15, 16), (19, 20), (17,)])
+def test_grade_binding_and_rederivation_refuse_other_record_bytes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    real_ledger: None,
+    real_recompute: None,
+    rows: tuple[int, ...],
+) -> None:
+    _sealed_rows(tmp_path, monkeypatch, *rows)
+    row = rows[-1]
+    assert B._grade_binding_problem(row, 1, tmp_path) is None
+
+    def stub(*a: Any, **k: Any) -> dict[str, Any]:  # the grading itself: only the reads are tested
+        return {"verdict": "PASS"}
+
+    monkeypatch.setattr(B, "par_stat_grade", stub)
+    monkeypatch.setattr(B, "perf_grade", stub)
+    assert B._recompute_grade(row, 1, tmp_path)["verdict"] == "PASS"
+    name = B.planned_record_names(row, 1)[-1]
+    _touch(tmp_path / name)
+    why = str(B._grade_binding_problem(row, 1, tmp_path))
+    assert name in why and "record_sha256" in why
+    with pytest.raises(SystemExit, match="record_sha256"):
+        B._recompute_grade(row, 1, tmp_path)
+
+
+def test_perf_python_record_needs_its_pin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, real_ledger: None
+) -> None:
+    _sealed_rows(tmp_path, monkeypatch, 17)
+    monkeypatch.setattr(B, "B1_DIR", tmp_path)
+    name = "perf-python-he220-attempt-1.json"
+    assert B._load_b1(name)["row"] == 17
+    _touch(tmp_path / name)
+    with pytest.raises(SystemExit, match="differs from its pinned sha256"):
+        B._load_b1(name)
+    assert "pinned sha256" in str(B._evidence_problem(17, 1, tmp_path))
+    monkeypatch.delitem(B.B1_PINNED_SHA256, name)
+    with pytest.raises(SystemExit, match="has no pinned sha256"):
+        B._records_of(17, 1, tmp_path)
+
+
+def test_gate_takes_the_verdict_of_the_checked_grade_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_row_evidence(tmp_path, 17, 1, "tree-old", "PASS")
+    g = tmp_path / "perf-grade-attempt-1.json"
+    original = g.read_bytes()
+
+    def recompute(row: int, attempt: int, root: Path) -> dict[str, Any]:
+        out = B._grade_of(row, attempt, root)
+        g.write_bytes(original.replace(b'"PASS"', b'"FAIL"'))  # replaced after the check
+        return out
+
+    monkeypatch.setattr(B, "_recompute_grade", recompute)
+    assert B.attempt_passed(17, 1, tmp_path)
+    g.write_bytes(original)
+    assert not B.attempt_failed(17, 1, tmp_path)
+    assert g.read_bytes() != original
+
+
+def test_summary_refuses_a_grade_without_or_other_than_its_pin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(B, "B1_DIR", tmp_path)
+    monkeypatch.setattr(B, "LEDGER_B1", tmp_path / "seed-ledger-b1.json")
+    g = tmp_path / "perf-grade-attempt-1.json"
+    g.write_text(json.dumps({"attempt": 1, "verdict": "PASS"}))
+    monkeypatch.setitem(B.B1_PINNED_SHA256, g.name, B.sha256_bytes(g.read_bytes()))
+    _touch(g)
+    with pytest.raises(SystemExit, match="pinned sha256"):
+        B.cmd_summary()
+    monkeypatch.delitem(B.B1_PINNED_SHA256, g.name)
+    with pytest.raises(SystemExit, match="pinned sha256"):
+        B.cmd_summary()
+    assert not (tmp_path / "README.md").exists()
+
+
+def test_committed_records_and_grades_pass_the_byte_checks(real_ledger: None) -> None:
+    root = B.B1_DIR
+    files = sorted(root.glob("*-attempt-*.json"))
+    records = [f.name for f in files if B._RECORD_NAME.fullmatch(f.name)]
+    grades = [f.name for f in files if "grade" in f.name]
+    assert len(records) == 29 and len(grades) == 5
+    for n in records:
+        assert B._bound_json(root, n)["attempt"] in (1, 2)
+    for n in grades:
+        assert B.sha256_bytes((root / n).read_bytes()) == B.B1_PINNED_SHA256[n]
+    seal = json.loads((root.parent / "c3" / "seal-manifest.json").read_bytes())
+    sealed = seal["b1r_attempt2_records"]
+    attempt2 = [n for n in B.B1_PINNED_SHA256 if n.endswith("attempt-2.json")]
+    assert len(attempt2) == 5
+    assert {n: B.B1_PINNED_SHA256[n] for n in attempt2} == {n: sealed[n] for n in attempt2}
+
+
+def _committed_copy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A copy of the committed B1 directory (real ledger file, records and grades)."""
+    root = tmp_path / "b1-copy"
+    shutil.copytree(B.B1_DIR, root)
+    monkeypatch.setattr(B, "B1_DIR", root)
+    monkeypatch.setattr(B, "LEDGER_B1", root / "seed-ledger-b1.json")
+    return root
+
+
+def test_readers_accept_the_committed_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, real_ledger: None
+) -> None:
+    root = _committed_copy(tmp_path, monkeypatch)
+    committed = (root / "README.md").read_bytes()
+    assert B.cmd_summary() == 0  # every record and grade byte check
+    assert (root / "README.md").read_bytes() == committed
+    assert B._load_b1("perf-warp-c400-attempt-2.json")["attempt"] == 2  # its own attempt's entries
+    assert B._load_b1("perf-python-c400-attempt-2.json")["attempt"] == 2
+
+
+@pytest.mark.parametrize(
+    "src, dst",
+    [
+        ("perf-warp-c400-attempt-1.json", "perf-warp-he220-attempt-1.json"),
+        ("perf-python-c400-attempt-1.json", "perf-python-he220-attempt-1.json"),
+        ("perf-warp-c400-attempt-1.json", "perf-warp-c400-attempt-2.json"),
+        ("par-stat-b-warp-attempt-1.json", "par-stat-b-warp-control-attempt-1.json"),
+        ("par-hist-c250-attempt-1.json", "par-hist-he150-attempt-1.json"),
+    ],
+)
+def test_a_bound_record_under_another_name_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, real_ledger: None, src: str, dst: str
+) -> None:
+    root = _committed_copy(tmp_path, monkeypatch)
+    committed = (root / "README.md").read_bytes()
+    (root / dst).write_bytes((root / src).read_bytes())
+    for read in (lambda: B._load_b1(dst), B.cmd_summary):
+        with pytest.raises(SystemExit, match="sha256"):
+            read()
+    assert (root / "README.md").read_bytes() == committed

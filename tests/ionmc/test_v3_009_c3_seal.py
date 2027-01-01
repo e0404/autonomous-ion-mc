@@ -2677,14 +2677,23 @@ def test_seal_binds_and_reverifies_the_rehearsal_stage_proof(repo: Any) -> None:
     t_sha, pend = repo["T"], repo["pending"]
     assert C.seal_problem(m, t_sha, generated=gen, host_records=hr, pending=pend) is None
     victim = "RUN-c3-case22-B"
-    write_inputs(
-        hr,
-        victim,
-        inputs_manifest(wrong=f"{C.REH_STAGE_REL}/RUN-reh/v3009/c3-rehearsal/c3-att-C-s1.pkl"),
-    )
+    bound_record = (hr / f"{victim}.json").read_bytes()
+    wrong = inputs_manifest(wrong=f"{C.REH_STAGE_REL}/RUN-reh/v3009/c3-rehearsal/c3-att-C-s1.pkl")
+    # the materialized manifest alone differs from what the signed record names
+    (hr / f"{victim}.inputs.json").write_bytes(wrong)
     why = C.seal_problem(m, t_sha, generated=gen, host_records=hr, pending=pend)
     assert why is not None and "materialize_host_input_manifest" in why
+    # a signed record naming that manifest: the staged-artifact check itself refuses, and the
+    # changed record is no longer the bound one
+    reh = json.loads((repo["root"] / C.C3_REL / C.REHEARSAL_NAME).read_text())
+    write_inputs(hr, victim, wrong)
+    now = {victim: _sha((hr / f"{victim}.json").read_bytes())}
+    with pytest.raises(C._Problem, match="differs on 1 staged rehearsal"):
+        C.rehearsal_stage_block(reh, hr, [victim], host_sha=now)
+    why = C.seal_problem(m, t_sha, generated=gen, host_records=hr, pending=pend)
+    assert why is not None and "differs from the verified record" in why
     (hr / f"{victim}.inputs.json").unlink()
+    (hr / f"{victim}.json").write_bytes(bound_record)
     why = C.seal_problem(m, t_sha, generated=gen, host_records=hr, pending=pend)
     assert why is not None and "materialize_host_input_manifest" in why
 
@@ -4731,8 +4740,8 @@ def test_seal_bind_records_the_digest_of_the_bytes_read_first(repo: Any) -> None
     real_stage, real_status = C.rehearsal_stage_block, C.MEM.read_status
     replaced: list[int] = []
 
-    def stage(*a: Any) -> Any:
-        out = real_stage(*a)
+    def stage(*a: Any, **k: Any) -> Any:
+        out = real_stage(*a, **k)
         if len(a) == 3:  # the seal call, after every bind_artifacts
             replaced.append(1)
             for f, data in want.items():
@@ -4845,3 +4854,95 @@ def test_seal_bind_probe_refuses_an_unverified_parhist_record(
     assert "probe OK" not in got.out
     assert "bytes read differ from the signed run's manifest" in got.err
     assert not (repo["root"] / C.C3_REL / C.SEAL_STOP_NAME).exists()
+
+
+# -- FX38: the staging check parses the verified host-record bytes --------------------------------
+def test_stage_check_refuses_a_host_record_changed_after_its_verification(
+    repo: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    gen, hr = bound(repo)
+    real = C.rehearsal_stage_block
+    blocks: list[Any] = []
+
+    def recording(*a: Any, **k: Any) -> Any:
+        blocks.append((a, k, real(*a, **k)))
+        return blocks[-1][2]
+
+    repo["mp"].setattr(C, "rehearsal_stage_block", recording)
+    assert run_bind(repo, gen, hr) == 0
+    a, k, out = blocks[0]
+    assert real(*a, **k) == out  # unchanged records pass with the same block
+    rid = a[2][0]
+    f = hr / f"{rid}.json"
+    f.write_bytes(f.read_bytes() + b" ")  # still the same signed input_manifest_sha256
+    with pytest.raises(C._Problem, match="differs from the verified record"):
+        real(*a, **k)
+
+
+@pytest.mark.parametrize("which", ["evidence", "parhist", "rehearsal", "witness"])
+def test_seal_check_refuses_a_host_record_replaced_before_its_duration_is_used(
+    repo: Any, which: str
+) -> None:
+    gen, hr, m, _u = _seal_setup(repo)
+    t_sha, pend = repo["T"], repo["pending"]
+    assert C.seal_problem(m, t_sha, generated=gen, host_records=hr, pending=pend) is None
+    lv = m["lv_accounting"]
+    binding = json.loads((repo["root"] / C.C3_REL / C.BINDING_NAME).read_text())
+    rid = {
+        "evidence": binding["entries"][0]["run_id"],
+        "parhist": binding["parhist_entries"][0]["run_id"],
+        "rehearsal": m["rehearsal_run_id"],
+        "witness": lv["terminal_witness"]["run_id"],
+    }[which]
+    assert rid in {r["run_id"] for r in [*lv["runs"], *lv.get("extra_runs", [])]}
+    real = C.rehearsal_validate_c3
+
+    def validate(*a: Any, **k: Any) -> Any:  # the last step before the durations are read
+        out = real(*a, **k)
+        _touch_record(hr / f"{rid}.json")
+        return out
+
+    repo["mp"].setattr(C, "rehearsal_validate_c3", validate)
+    why = C.seal_problem(m, t_sha, generated=gen, host_records=hr, pending=pend)
+    assert why is not None and "differs from its recorded digest" in why and rid in why
+
+
+def _touch_record(f: Path) -> None:
+    f.write_bytes(f.read_bytes() + b" ")
+
+
+def test_lv_inventory_uses_the_bytes_already_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src, other = "RUN-20261221T110000Z-bbbbbbbb", "RUN-20261221T100000Z-aaaaaaaa"
+    (tmp_path / f"{src}.json").write_text(json.dumps({"argv": _wit_argv()}))
+    (tmp_path / f"{other}.json").write_text(json.dumps({"argv": _unit_argv()}))
+    want = {r: (tmp_path / f"{r}.json").read_bytes() for r in (src, other)}
+    gone = "RUN-20261221T090000Z-99999999"
+
+    def verify(rec: Any, *a: Any) -> tuple[str, str]:  # replaces every file after the first read
+        for r in want:
+            (tmp_path / f"{r}.json").write_text("{}")
+        return "verified", ""
+
+    monkeypatch.setattr(C, "_verify_run_record", verify)
+    monkeypatch.setattr(
+        D._host_modules()[1], "inventory_entries", lambda rec: {other: "x", gone: "y"}
+    )
+    out = REAL_LV_INVENTORY(tmp_path, other)
+    assert out["source"] == src and {r: raw for r, (_, raw) in out["records"].items()} == want
+
+
+def test_rehearse_bind_refuses_a_host_record_replaced_after_its_verification(bindw: Any) -> None:
+    real = C.compute_rehearsal_record
+
+    def compute(*a: Any, **k: Any) -> Any:
+        rec = real(*a, **k)
+        _touch_record(bindw["hr"] / f"{rec['run_id']}.json")
+        return rec
+
+    bindw["mp"].setattr(C, "compute_rehearsal_record", compute)
+    with pytest.raises(SystemExit) as exc:
+        C.cmd_rehearse_bind(bindw["gen"], bindw["hr"])
+    assert exc.value.code == 2 and not bindw["out"].exists()
+    assert not (bindw["root"] / C.REH_STAGE_REL).exists()
