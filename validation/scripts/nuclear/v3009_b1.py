@@ -214,8 +214,8 @@ def cause_path(attempt: int, root: Path) -> Path:
     return root / f"b1r-cause-attempt-{attempt}.json"
 
 
-def ledger_doc(existing: dict[str, Any] | None = None, attempt: int = 1,
-               root: Path | None = None, b1r: bool = False) -> dict[str, Any]:  # fmt: skip
+def ledger_doc(existing: dict[str, Any] | None = None, attempt: int = 1, root: Path | None = None,
+               b1r: bool = False, ledger: LedgerSnapshot | None = None) -> dict[str, Any]:  # fmt: skip
     """Appends the planned entries of ``attempt`` (idempotent).  Attempt A > 1 only when the committed
     records show a FAIL of attempt A - 1 for at least one row.  ``b1r`` (A-13 item (12)) plans rows 14, 17,
     18, 19, 20 only (never the superseded rows 15/16): attempt 2 needs the committed cause record
@@ -233,12 +233,13 @@ def ledger_doc(existing: dict[str, Any] | None = None, attempt: int = 1,
                 raise SystemExit(f"refused: no committed {cause_path(attempt, root).name}; B1-R seeds are not planned")
             rows = set(B1R_ROWS)
         else:
-            rows = _b1r_retry_rows(attempt, root)
+            rows = _b1r_retry_rows(attempt, root, ledger)
         new = [x for x in [*planned_entries(attempt), *planned_entries_b(attempt)] if x["r"] in rows]
     else:
         if attempt > 1 and cause_path(attempt, root).is_file():
             raise SystemExit(f"refused: {cause_path(attempt, root).name} exists; plan the seeds with --b1r")
-        if attempt > 1 and not any(attempt_failed(r, attempt - 1, root) for r in ROWS):
+        gate = ledger or LedgerSnapshot(root)
+        if attempt > 1 and not any(attempt_failed(r, attempt - 1, root, gate) for r in ROWS):
             raise SystemExit(f"refused: no committed attempt-{attempt - 1} FAIL record of any row; "
                              f"attempt {attempt} seeds are not planned")  # fmt: skip
         new = [*planned_entries(attempt), *(planned_entries_b(attempt) if attempt == 1 else [])]
@@ -251,9 +252,20 @@ def ledger_doc(existing: dict[str, Any] | None = None, attempt: int = 1,
 
 
 def cmd_ledger(attempt: int = 1, b1r: bool = False) -> int:
-    ex = json.loads(LEDGER_B1.read_text()) if LEDGER_B1.is_file() else None
+    if attempt > B1_CLOSED_ATTEMPT:
+        raise SystemExit(f"refused: no seeds for attempt {attempt}: {B1_CLOSED}")
+    ledger = LedgerSnapshot(B1_DIR)  # the one read of the committed ledger: pinned before it is extended
+    ex = None
+    if LEDGER_B1.is_file():
+        try:
+            ex = {"entries": ledger.entries()}
+        except ValueError as e:
+            raise SystemExit(f"refused: {e}") from None
     B1_DIR.mkdir(parents=True, exist_ok=True)
-    LEDGER_B1.write_text(dumps(ledger_doc(ex, attempt, B1_DIR, b1r)))
+    text = dumps(ledger_doc(ex, attempt, B1_DIR, b1r, ledger))
+    if ex is not None and sha256_bytes(text.encode()) != B1_LEDGER_SHA256:  # a committed ledger stays as pinned
+        raise SystemExit(f"refused: this would change the committed seed ledger: {B1_CLOSED}")
+    LEDGER_B1.write_text(text)
     print(f"wrote {B1_REL}/seed-ledger-b1.json (attempt {attempt})")
     return 0
 
@@ -263,7 +275,10 @@ def require_planned(row: int, attempt: int, seeds: list[int]) -> None:
     untimed PERF warm-up seed is shared by all attempts: any attempt's entry counts)."""
     if not LEDGER_B1.is_file():
         raise SystemExit("refused: no committed B1 seed ledger")
-    ents = json.loads(LEDGER_B1.read_text())["entries"]
+    try:
+        ents = LedgerSnapshot(LEDGER_B1.parent).entries()  # pinned bytes only
+    except ValueError as e:
+        raise SystemExit(f"refused: {e}") from None
     for sd in seeds:
         ok = any(x["seed"] == sd and x["r"] == row and (x["attempt"] == attempt or x.get("repeat") == 0)
                  for x in ents)  # fmt: skip
@@ -330,9 +345,53 @@ _RECORD_NAME = re.compile(r"(par-hist|par-stat-b|par-stat|perf-python|perf-warp|
                           r"(?:-(he150|c250|o300|he220|c400|o400|python|warp-control|warp))?-attempt-(\d+)\.json")  # fmt: skip
 
 
-def _ledger_problem(root: Path, name: str, raw: bytes) -> str | None:
+# sha256 of the committed seed-ledger-b1.json (B1 closed at attempt 2; also bound by the campaign-3 PAR-HIST
+# seed ledger).  Reopening B1 needs a dated plan amendment updating this value and ``B1_PINNED_SHA256``.
+B1_LEDGER_SHA256 = "bef4deb31b80d9cc5c581290aeea8991fe559bcf68f4a2e162adcf66ce424132"
+B1_CLOSED_ATTEMPT = 2  # the last attempt of the closed campaign
+B1_CLOSED = ("the B1 campaign is closed at attempt 2; reopening B1 requires a dated plan amendment updating "
+             "B1_LEDGER_SHA256 and B1_PINNED_SHA256")
+
+
+class LedgerSnapshot:
+    """One read of the seed ledger under ``root`` per operation: its bytes must hash to
+    ``B1_LEDGER_SHA256`` before any entry is used; every check of the operation uses these entries."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self._entries: list[Any] | None = None
+
+    def entries(self) -> list[Any]:
+        """The authenticated entries (read once); ``ValueError`` naming the defect otherwise."""
+        if self._entries is None:
+            bad = f"the seed ledger {LEDGER_B1.name} is missing or malformed"
+            try:
+                raw = (self.root / LEDGER_B1.name).read_bytes()
+            except OSError:
+                raise ValueError(bad) from None
+            if sha256_bytes(raw) != B1_LEDGER_SHA256:
+                raise ValueError(f"the seed ledger {LEDGER_B1.name} differs from B1_LEDGER_SHA256")
+            try:
+                got = json.loads(raw)["entries"]
+            except (ValueError, KeyError, TypeError):
+                raise ValueError(bad) from None
+            if not isinstance(got, list):
+                raise ValueError(bad)
+            self._entries = got
+        return self._entries
+
+    def problem(self, name: str, raw: bytes) -> str | None:
+        """``_ledger_problem`` of the record bytes ``raw`` against this snapshot."""
+        try:
+            entries = self.entries()
+        except ValueError as e:
+            return f"record {name}: {e}"
+        return _ledger_problem(entries, name, raw)
+
+
+def _ledger_problem(entries: list[Any], name: str, raw: bytes) -> str | None:
     """None if ``raw``, the bytes of record ``name`` that the caller is about to use, are the bytes the
-    consumed entries of the seed ledger under ``root`` record (``record_sha256``), else the defect.  The
+    consumed ``entries`` of the authenticated seed ledger record (``record_sha256``), else the defect.  The
     ledger entries of a record are those of its row, attempt, case and control arm.  A ``perf-python``
     record shares its entries with the ``perf-warp`` record of the same case, whose digest they hold, so
     its consumed entries are required and its bytes must hash to its ``B1_PINNED_SHA256`` entry."""
@@ -348,11 +407,10 @@ def _ledger_problem(root: Path, name: str, raw: bytes) -> str | None:
     else:
         row = {"par-hist": 14, "par-fn": 18}.get(kind, 17)
     try:
-        entries = json.loads((root / LEDGER_B1.name).read_bytes())["entries"]
         mine = [e for e in entries if e["r"] == row and e["attempt"] == attempt
                 and (case is None or e["case"] == case)
                 and (not kind.startswith("par-stat") or (e["control"] is not None) == control)]  # fmt: skip
-    except (OSError, ValueError, KeyError, TypeError):
+    except (KeyError, TypeError):
         return f"record {name}: the seed ledger {LEDGER_B1.name} is missing or malformed"
     if not mine or any(e.get("status") != "consumed" for e in mine):
         return f"record {name} has no consumed seed-ledger entry"
@@ -367,17 +425,19 @@ def _ledger_problem(root: Path, name: str, raw: bytes) -> str | None:
     return None
 
 
-def _bound_json(root: Path, name: str) -> Any:
+def _bound_json(root: Path, name: str, ledger: LedgerSnapshot | None = None) -> Any:
     """The record ``name`` parsed from one read whose bytes match the seed ledger; refused otherwise."""
     raw = (root / name).read_bytes()
-    problem = _ledger_problem(root, name, raw)
+    problem = (ledger or LedgerSnapshot(root)).problem(name, raw)
     if problem is not None:
         raise SystemExit(f"refused: {problem}")
     return json.loads(raw)
 
 
-def _records_of(row: int, attempt: int, root: Path) -> list[dict[str, Any]]:
-    recs = [_bound_json(root, f.name) for f in sorted(root.glob(f"{ROW_FILES[row]}*attempt-{attempt}.json"))
+def _records_of(row: int, attempt: int, root: Path,
+                ledger: LedgerSnapshot | None = None) -> list[dict[str, Any]]:  # fmt: skip
+    ledger = ledger or LedgerSnapshot(root)
+    recs = [_bound_json(root, f.name, ledger) for f in sorted(root.glob(f"{ROW_FILES[row]}*attempt-{attempt}.json"))
             if not f.name.endswith("grade-attempt-" + str(attempt) + ".json")]  # fmt: skip
     return [r for r in recs if r.get("row", row) == row]  # rows 15/16 share the par-stat- prefix
 
@@ -391,14 +451,16 @@ GRADE_FILES = {15: "par-stat-grade-attempt-{a}.json", 16: "par-stat-grade-attemp
 SHARED_GRADE_ROWS = {15: (15, 16), 16: (15, 16), 19: (19, 20), 20: (19, 20)}
 
 
-def attempt_failed(row: int, attempt: int, root: Path) -> bool:
+def attempt_failed(row: int, attempt: int, root: Path,
+                   ledger: LedgerSnapshot | None = None) -> bool:  # fmt: skip
     """FAIL of ``row`` at ``attempt``: rows 15/16/17/19/20 carry verdict RECORDED in the host records, the
     PASS/FAIL is in the committed grade record, read only after ``_evidence_problem`` (records AND the grade
     bound to them) is None; rows 14 and 18 carry it in the host record."""
+    ledger = ledger or LedgerSnapshot(root)
     if row in GRADE_FILES:
-        problem, grade = _evidence_gate(row, attempt, root)  # verdict of the checked bytes
+        problem, grade = _evidence_gate(row, attempt, root, ledger)  # verdict of the checked bytes
         return problem is None and grade.get("verdict") == "FAIL"
-    return any(r.get("verdict") == "FAIL" for r in _records_of(row, attempt, root))
+    return any(r.get("verdict") == "FAIL" for r in _records_of(row, attempt, root, ledger))
 
 
 def _grade_of(row: int, attempt: int, root: Path) -> dict[str, Any]:
@@ -407,7 +469,8 @@ def _grade_of(row: int, attempt: int, root: Path) -> dict[str, Any]:
     return g
 
 
-def _grade_binding_problem(row: int, attempt: int, root: Path) -> str | None:
+def _grade_binding_problem(row: int, attempt: int, root: Path,
+                           ledger: LedgerSnapshot | None = None) -> str | None:  # fmt: skip
     """None if the grade file of ``row`` at ``attempt`` parses to an object bound to EVERY planned host record
     of the row, else the first defect naming the grade file and the field.  The bound keys are those the real
     writers emit: ``attempt`` and ``verdict`` (PASS/FAIL) for all; ``variant`` ("b" for rows 19/20, absent
@@ -423,7 +486,7 @@ def _grade_binding_problem(row: int, attempt: int, root: Path) -> str | None:
     The grade shared by rows 15/16 (and by 19/20) is validated on EVERY read against the union of the
     planned records of both rows of the pair (python, warp, control), all of which must exist."""
     problem, g = _read_grade(row, attempt, root)
-    return problem if problem is not None else _binding_of(row, attempt, root, g)
+    return problem if problem is not None else _binding_of(row, attempt, root, g, ledger)
 
 
 def _read_grade(row: int, attempt: int, root: Path) -> tuple[str | None, dict[str, Any]]:
@@ -438,8 +501,10 @@ def _read_grade(row: int, attempt: int, root: Path) -> tuple[str | None, dict[st
     return None, g
 
 
-def _binding_of(row: int, attempt: int, root: Path, g: dict[str, Any]) -> str | None:
+def _binding_of(row: int, attempt: int, root: Path, g: dict[str, Any],
+                ledger: LedgerSnapshot | None = None) -> str | None:  # fmt: skip
     """The binding checks of ``_grade_binding_problem`` on the grade ``g`` already read."""
+    ledger = ledger or LedgerSnapshot(root)
     gname = GRADE_FILES[row].format(a=attempt)
     if g.get("attempt") != attempt:
         return f"grade record {gname} field attempt is {g.get('attempt')!r}, expected {attempt!r}"
@@ -456,7 +521,7 @@ def _binding_of(row: int, attempt: int, root: Path, g: dict[str, Any]) -> str | 
             rec = json.loads(raw)
         except (OSError, ValueError):
             return f"grade record {gname} is bound to record {n}, which is missing or not valid JSON"
-        problem = _ledger_problem(root, n, raw)
+        problem = ledger.problem(n, raw)
         if problem is not None:
             return f"grade record {gname} is bound to record {n}: {problem}"
         if not isinstance(rec, dict):
@@ -519,7 +584,8 @@ def _binding_of(row: int, attempt: int, root: Path, g: dict[str, Any]) -> str | 
     return None
 
 
-def _recompute_grade(row: int, attempt: int, root: Path) -> dict[str, Any]:
+def _recompute_grade(row: int, attempt: int, root: Path,
+                     ledger: LedgerSnapshot | None = None) -> dict[str, Any]:  # fmt: skip
     """The grade of ``row`` at ``attempt`` re-derived from the planned host records under ``root`` by the SAME
     grading function the CLI uses (``par_stat_grade`` for rows 15/16 (variant a) and 19/20 (variant b), over
     the union python / warp / warp-control; ``perf_grade`` for row 17), shaped as the committed grade file
@@ -527,8 +593,9 @@ def _recompute_grade(row: int, attempt: int, root: Path) -> dict[str, Any]:
     refusal) or a data error on records the grader cannot grade.  The only run-time input of the grader, the
     rebuild of the effective-configuration digest (needs the LV cache), is answered from the records' own
     ``eff_digest``; that digest is bound separately to the grade provenance by ``_grade_binding_problem``."""
+    ledger = ledger or LedgerSnapshot(root)
     def load(n: str) -> dict[str, Any]:
-        d = _bound_json(root, n)
+        d = _bound_json(root, n, ledger)
         assert isinstance(d, dict)
         return d
     if row == 17:
@@ -567,30 +634,34 @@ def _first_diff(a: Any, b: Any, path: str) -> str | None:
 GRADE_IGNORED_KEYS = frozenset({"footer"})  # run-time text, not a result
 
 
-def _grade_problem(row: int, attempt: int, root: Path) -> str | None:
+def _grade_problem(row: int, attempt: int, root: Path,
+                   ledger: LedgerSnapshot | None = None) -> str | None:  # fmt: skip
     """``_grade_binding_problem`` (grade bound to the provenance of EVERY union record, each validated for its
     row, attempt and src_ionmc_tree) and then the grade <-> result binding: the stored grade must equal the
     grade RE-DERIVED from the records (``_recompute_grade``) on every key but ``footer`` (exact equality after a
     JSON round trip: verdict, main, power_control, control_pair, ratio_min, cases, report_only, variant,
     attempt, status, code_sha, provenance).  ``provenance`` is not compared only for the pre-B1-R attempt-1
     PERF grade that has none.  Any difference refuses, naming the first differing key path."""
-    return _graded(row, attempt, root)[0]
+    return _graded(row, attempt, root, ledger)[0]
 
 
-def _graded(row: int, attempt: int, root: Path) -> tuple[str | None, dict[str, Any]]:
+def _graded(row: int, attempt: int, root: Path,
+            ledger: LedgerSnapshot | None = None) -> tuple[str | None, dict[str, Any]]:  # fmt: skip
     """``(_grade_problem, grade)`` from one read of the grade file: the checked grade is the used one."""
+    ledger = ledger or LedgerSnapshot(root)
     problem, stored = _read_grade(row, attempt, root)
     if problem is None:
-        problem = _binding_of(row, attempt, root, stored)
+        problem = _binding_of(row, attempt, root, stored, ledger)
     if problem is None:
-        problem = _rederivation_problem(row, attempt, root, stored)
+        problem = _rederivation_problem(row, attempt, root, stored, ledger)
     return problem, stored
 
 
-def _rederivation_problem(row: int, attempt: int, root: Path, stored: dict[str, Any]) -> str | None:
+def _rederivation_problem(row: int, attempt: int, root: Path, stored: dict[str, Any],
+                          ledger: LedgerSnapshot | None = None) -> str | None:  # fmt: skip
     gname = GRADE_FILES[row].format(a=attempt)
     try:
-        fresh = _recompute_grade(row, attempt, root)
+        fresh = _recompute_grade(row, attempt, root, ledger)
     except (SystemExit, Exception) as e:  # grader refusal or unreadable record: fail closed
         return f"grade record {gname} cannot be re-derived from its records: {e}"
     ignore = set(GRADE_IGNORED_KEYS)
@@ -603,16 +674,19 @@ def _rederivation_problem(row: int, attempt: int, root: Path, stored: dict[str, 
     return None
 
 
-def _evidence_problem(row: int, attempt: int, root: Path) -> str | None:
+def _evidence_problem(row: int, attempt: int, root: Path,
+                      ledger: LedgerSnapshot | None = None) -> str | None:  # fmt: skip
     """None if the evidence of ``row`` at ``attempt`` is COMPLETE, else the first defect (naming the record or
     field): every record of ``planned_record_names`` exists, parses, carries the row, the attempt and one
     ``src_ionmc_tree`` equal across the row, and, for the rows in GRADE_FILES, the grade file
     exists and is bound to the records (``_grade_problem``)."""
-    return _evidence_gate(row, attempt, root)[0]
+    return _evidence_gate(row, attempt, root, ledger)[0]
 
 
-def _evidence_gate(row: int, attempt: int, root: Path) -> tuple[str | None, dict[str, Any]]:
+def _evidence_gate(row: int, attempt: int, root: Path,
+                   ledger: LedgerSnapshot | None = None) -> tuple[str | None, dict[str, Any]]:  # fmt: skip
     """``(_evidence_problem, grade)``: the grade is the one that was checked ({} for ungraded rows)."""
+    ledger = ledger or LedgerSnapshot(root)
     trees: set[Any] = set()
     for name in planned_record_names(row, attempt):
         f = root / name
@@ -623,7 +697,7 @@ def _evidence_gate(row: int, attempt: int, root: Path) -> tuple[str | None, dict
             rec = json.loads(raw)
         except ValueError:
             return f"record {name} is not valid JSON", {}
-        problem = _ledger_problem(root, name, raw)
+        problem = ledger.problem(name, raw)
         if problem is not None:
             return problem, {}
         if not isinstance(rec, dict):
@@ -640,41 +714,48 @@ def _evidence_gate(row: int, attempt: int, root: Path) -> tuple[str | None, dict
     if row in GRADE_FILES:
         if not (root / GRADE_FILES[row].format(a=attempt)).is_file():
             return f"grade record {GRADE_FILES[row].format(a=attempt)} is missing", {}
-        return _graded(row, attempt, root)
+        return _graded(row, attempt, root, ledger)
     return None, {}
 
 
-def attempt_passed(row: int, attempt: int, root: Path) -> bool:
+def attempt_passed(row: int, attempt: int, root: Path,
+                   ledger: LedgerSnapshot | None = None) -> bool:  # fmt: skip
     """PASS of ``row`` at ``attempt`` with COMPLETE evidence (``_evidence_problem``), read where
     ``attempt_failed`` reads the FAIL: the committed grade record for the rows in GRADE_FILES (the row-20
     control FAIL is encoded in that grade), else every host record of the row."""
-    problem, grade = _evidence_gate(row, attempt, root)
+    ledger = ledger or LedgerSnapshot(root)
+    problem, grade = _evidence_gate(row, attempt, root, ledger)
     if problem is not None:
         return False
     if row in GRADE_FILES:
         return grade.get("verdict") == "PASS"
-    return all(r.get("verdict") == "PASS" for r in _records_of(row, attempt, root))
+    return all(r.get("verdict") == "PASS" for r in _records_of(row, attempt, root, ledger))
 
 
-def _b1r_failed(row: int, attempt: int, root: Path) -> bool:
+def _b1r_failed(row: int, attempt: int, root: Path,
+                ledger: LedgerSnapshot | None = None) -> bool:  # fmt: skip
     """FAIL of a B1-R row at ``attempt`` with COMPLETE a12-k evidence (the retry rule of clarification 3 (d))."""
-    return (_evidence_problem(row, attempt, root) is None and attempt_failed(row, attempt, root)
-            and all(arm_name(x) == "a12-k" for x in _records_of(row, attempt, root)))  # fmt: skip
+    ledger = ledger or LedgerSnapshot(root)
+    return (_evidence_problem(row, attempt, root, ledger) is None and attempt_failed(row, attempt, root, ledger)
+            and all(arm_name(x) == "a12-k" for x in _records_of(row, attempt, root, ledger)))  # fmt: skip
 
 
-def _b1r_retry_rows(attempt: int, root: Path) -> set[int]:
+def _b1r_retry_rows(attempt: int, root: Path,
+                    ledger: LedgerSnapshot | None = None) -> set[int]:  # fmt: skip
     """B1-R attempt A >= 3 (clarification 3 (d): failure-only gate): the rows to plan are those whose
     attempt-(A-1) a12-k record FAILED; the attempt-2 cause file must exist; no planned row may already have an
     attempt-A record."""
+    ledger = ledger or LedgerSnapshot(root)
     cf = cause_path(2, root)
     if not cf.is_file():
         raise SystemExit(f"refused: no committed {cf.name}; B1-R attempt {attempt} is not planned")
-    _validate_b1r_cause(json.loads(cf.read_text()), root, attempt=attempt, current_tree_rule="lineage")
-    rows = {r for r in B1R_ROWS if _b1r_failed(r, attempt - 1, root)}
+    _validate_b1r_cause(json.loads(cf.read_text()), root, attempt=attempt, current_tree_rule="lineage",
+                        ledger=ledger)  # fmt: skip
+    rows = {r for r in B1R_ROWS if _b1r_failed(r, attempt - 1, root, ledger)}
     if not rows:
         raise SystemExit(f"refused: no committed B1-R attempt-{attempt - 1} FAIL record of rows {B1R_ROWS}; "
                          f"attempt {attempt} seeds are not planned")  # fmt: skip
-    done = sorted(r for r in rows if _records_of(r, attempt, root))
+    done = sorted(r for r in rows if _records_of(r, attempt, root, ledger))
     if done:
         raise SystemExit(f"refused: rows {done} already have an attempt-{attempt} record")
     return rows
@@ -685,13 +766,15 @@ def _check_ion_candidate(candidate: str) -> None:
         raise SystemExit(f"refused: --ion-candidate must be one of {ION_CANDIDATES}, got {candidate!r}")
 
 
-def _validate_b1r_cause(doc: dict[str, Any], root: Path, *, attempt: int, current_tree_rule: str) -> None:
+def _validate_b1r_cause(doc: dict[str, Any], root: Path, *, attempt: int, current_tree_rule: str,
+                        ledger: LedgerSnapshot | None = None) -> None:  # fmt: skip
     """Exact validation of the B1-R attempt-2 cause record for the B1-R attempt ``attempt``; every refusal
     names the offending field.  The invariant fields (phase, amendment, attempt == 2, src_change, cause text,
     attempt1_trees complete and equal to the attempt-1 records, attempt-1 PASS evidence complete) are checked
     identically for every attempt.  ``current_tree_rule`` binds the source tree: "equal" (attempt 2): the cause
     tree == current tree == B1R_SRC_TREE; "lineage" (attempt >= 3): the cause tree is the tree of every
     attempt-2 record, and the current tree differs from it and equals B1R_SRC_TREE (amendment re-pin)."""
+    ledger = ledger or LedgerSnapshot(root)
     name = cause_path(2, root).name
     tree = src_tree()
     checks = (("phase", "B1-R"), ("amendment", "A-13 (12)"), ("attempt", 2),
@@ -706,7 +789,7 @@ def _validate_b1r_cause(doc: dict[str, Any], root: Path, *, attempt: int, curren
     elif current_tree_rule == "lineage":
         cause_tree = doc.get("src_ionmc_tree")
         for row in B1R_ROWS:
-            for rec in _records_of(row, 2, root):
+            for rec in _records_of(row, 2, root, ledger):
                 if rec.get("src_ionmc_tree") != cause_tree:
                     raise SystemExit(f"refused: {name} field src_ionmc_tree {cause_tree!r} is not the src/ionmc "
                                      f"tree of the attempt-2 record(s) of row {row}")  # fmt: skip
@@ -719,7 +802,7 @@ def _validate_b1r_cause(doc: dict[str, Any], root: Path, *, attempt: int, curren
         raise SystemExit(f"refused: unknown current_tree_rule {current_tree_rule!r}")
     if current_tree_rule == "equal":
         for row in B1R_ROWS:
-            if any(r.get("src_ionmc_tree") == tree for r in _records_of(row, 1, root)):
+            if any(r.get("src_ionmc_tree") == tree for r in _records_of(row, 1, root, ledger)):
                 raise SystemExit("refused: src/ionmc is unchanged since the attempt-(A-1) records (no re-run on "
                                  "an unchanged tree)")  # fmt: skip
     trees = doc.get("attempt1_trees")
@@ -727,27 +810,30 @@ def _validate_b1r_cause(doc: dict[str, Any], root: Path, *, attempt: int, curren
         raise SystemExit(f"refused: {name} field attempt1_trees must have exactly the keys "
                          f"{[str(r) for r in B1R_ROWS]}")  # fmt: skip
     for row in B1R_ROWS:
-        problem = _evidence_problem(row, 1, root)
-        if problem is not None or not attempt_passed(row, 1, root):
+        problem = _evidence_problem(row, 1, root, ledger)
+        if problem is not None or not attempt_passed(row, 1, root, ledger):
             raise SystemExit(f"refused: {name} requires a complete PASS attempt-1 evidence of row {row} "
                              f"(attempt1_trees): {problem or 'verdict is not PASS'}")  # fmt: skip
-        if {r.get("src_ionmc_tree") for r in _records_of(row, 1, root)} != {trees[str(row)]}:
+        if {r.get("src_ionmc_tree") for r in _records_of(row, 1, root, ledger)} != {trees[str(row)]}:
             raise SystemExit(f"refused: {name} field attempt1_trees[{row}] is not the src/ionmc tree of the "
                              f"attempt-1 record(s) of row {row}")  # fmt: skip
 
 
-def _require_b1r_cause(row: int, attempt: int, root: Path) -> None:
+def _require_b1r_cause(row: int, attempt: int, root: Path,
+                       ledger: LedgerSnapshot | None = None) -> None:  # fmt: skip
     """A-8 (d) conditions (1)-(3) of the B1-R re-qualification re-run (attempt 2) of a row that has
     attempt-(A-1) records: the committed cause record validated exactly (``_validate_b1r_cause``: phase,
     amendment, attempt, src_change, cause text, src_ionmc_tree == current tree == B1R_SRC_TREE, attempt1_trees
     equal to the trees of the PASS attempt-1 records of rows 14, 17, 18, 19, 20), no attempt-A record."""
-    if not _records_of(row, attempt - 1, root):
+    ledger = ledger or LedgerSnapshot(root)
+    if not _records_of(row, attempt - 1, root, ledger):
         raise SystemExit(f"refused: row {row} has no attempt-{attempt - 1} record to re-qualify")
     cf = cause_path(attempt, root)
     if not cf.is_file():
         raise SystemExit(f"refused: no committed cause record {cf.name} (B1-R re-qualification of row {row})")
-    _validate_b1r_cause(json.loads(cf.read_text()), root, attempt=attempt, current_tree_rule="equal")
-    if _records_of(row, attempt, root):
+    _validate_b1r_cause(json.loads(cf.read_text()), root, attempt=attempt, current_tree_rule="equal",
+                        ledger=ledger)  # fmt: skip
+    if _records_of(row, attempt, root, ledger):
         raise SystemExit(f"refused: row {row} already has an attempt-{attempt} record")
 
 
@@ -760,6 +846,7 @@ def require_attempt(row: int, attempt: int, root: Path | None = None, candidate:
     and no attempt-A record exists; no attempt-A cause file is needed.  The arm "none" is
     refused at an attempt whose B1-R cause record exists."""
     root = B1_DIR if root is None else root
+    ledger = LedgerSnapshot(root)  # one ledger read for the whole decision
     _check_ion_candidate(candidate)
     if row not in ROW_FILES:
         raise SystemExit(f"refused: row {row} is not a B1 row")
@@ -773,27 +860,28 @@ def require_attempt(row: int, attempt: int, root: Path | None = None, candidate:
         if attempt == 1:
             raise SystemExit("refused: the a12-k arm is B1-R only (attempt >= 2)")
         if attempt == 2:
-            _require_b1r_cause(row, attempt, root)
+            _require_b1r_cause(row, attempt, root, ledger)
             return
         cf = cause_path(2, root)
         if not cf.is_file():
             raise SystemExit(f"refused: no committed {cf.name}; B1-R attempt {attempt} refused")
-        _validate_b1r_cause(json.loads(cf.read_text()), root, attempt=attempt, current_tree_rule="lineage")
-        if not _b1r_failed(row, attempt - 1, root):
+        _validate_b1r_cause(json.loads(cf.read_text()), root, attempt=attempt, current_tree_rule="lineage",
+                            ledger=ledger)  # fmt: skip
+        if not _b1r_failed(row, attempt - 1, root, ledger):
             raise SystemExit(f"refused: B1-R attempt {attempt} of row {row} needs a committed B1-R (a12-k) "
                              f"attempt-{attempt - 1} FAIL record of that row (complete evidence)")  # fmt: skip
-        if _records_of(row, attempt, root):
+        if _records_of(row, attempt, root, ledger):
             raise SystemExit(f"refused: row {row} already has an attempt-{attempt} record")
         return
     elif attempt >= 2 and cause_path(attempt, root).is_file():
         raise SystemExit(f"refused: {cause_path(attempt, root).name} exists: attempt {attempt} is a B1-R attempt "
                          "and needs --ion-candidate a12-k")  # fmt: skip
     if attempt == 1:
-        if _records_of(row, 1, root):
+        if _records_of(row, 1, root, ledger):
             raise SystemExit(f"refused: row {row} already has an attempt-1 record")
         return
-    prev = _records_of(row, attempt - 1, root)
-    if not prev or not attempt_failed(row, attempt - 1, root):
+    prev = _records_of(row, attempt - 1, root, ledger)
+    if not prev or not attempt_failed(row, attempt - 1, root, ledger):
         raise SystemExit(f"refused: attempt {attempt} of row {row} needs a committed attempt-{attempt - 1} FAIL record")
     fix = root / f"attempt-record-row{row}-attempt-{attempt}.json"
     if not fix.is_file():
@@ -803,7 +891,7 @@ def require_attempt(row: int, attempt: int, root: Path | None = None, candidate:
         raise SystemExit(f"refused: {fix.name} must name src_change and cause")
     if any(r.get("src_ionmc_tree") == src_tree() for r in prev):
         raise SystemExit("refused: src/ionmc is unchanged since the failed attempt (no re-run on an unchanged tree)")
-    if _records_of(row, attempt, root):
+    if _records_of(row, attempt, root, ledger):
         raise SystemExit(f"refused: row {row} already has an attempt-{attempt} record")
 
 
@@ -1279,16 +1367,18 @@ def perf_grade(recs: dict[tuple[str, str], dict[str, Any]]) -> dict[str, Any]:
             "footer": FOOTER}  # fmt: skip
 
 
-def _load_b1(name: str) -> dict[str, Any]:
+def _load_b1(name: str, ledger: LedgerSnapshot | None = None) -> dict[str, Any]:
     f = B1_DIR / name
     if not f.is_file():
         raise SystemExit(f"refused: no committed record {name}")
-    return _bound_json(B1_DIR, name)  # type: ignore[no-any-return]
+    return _bound_json(B1_DIR, name, ledger)  # type: ignore[no-any-return]
 
 
 def cmd_par_stat_grade(attempt: int, variant: str = "a") -> int:
     pre = "par-stat-b-" if variant == "b" else "par-stat-"
-    py, w, c = (_load_b1(f"{pre}{s}-attempt-{attempt}.json") for s in ("python", "warp", "warp-control"))
+    ledger = LedgerSnapshot(B1_DIR)
+    py, w, c = (_load_b1(f"{pre}{s}-attempt-{attempt}.json", ledger)
+                for s in ("python", "warp", "warp-control"))  # fmt: skip
     dest = B1_DIR / f"{pre}grade-attempt-{attempt}.json"
     if attempt >= 2 and dest.exists():
         raise SystemExit(f"refused: {dest.name} already exists (no overwrite of a grade at attempt >= 2)")
@@ -1300,7 +1390,9 @@ def cmd_par_stat_grade(attempt: int, variant: str = "a") -> int:
 
 
 def cmd_perf_grade(attempt: int) -> int:
-    recs = {(s, c): _load_b1(f"perf-{s}-{c}-attempt-{attempt}.json") for c in PERF_CASES for s in ("python", "warp")}
+    ledger = LedgerSnapshot(B1_DIR)
+    recs = {(s, c): _load_b1(f"perf-{s}-{c}-attempt-{attempt}.json", ledger)
+            for c in PERF_CASES for s in ("python", "warp")}  # fmt: skip
     dest = B1_DIR / f"perf-grade-attempt-{attempt}.json"
     if attempt >= 2 and dest.exists():
         raise SystemExit(f"refused: {dest.name} already exists (no overwrite of a grade at attempt >= 2)")
@@ -1441,9 +1533,27 @@ def cmd_bind(row: int, attempt: int) -> int:
             raise SystemExit(f"refused: {dest.name} is already committed and differs from the record "
                              "reconstructed from the verified artifact")  # fmt: skip
         plan.append((dest, data, held, rec, rid))
-    ledger = json.loads(LEDGER_B1.read_text())
+    ledger_raw = LEDGER_B1.read_bytes()  # one read: pinned, then extended in memory
+    if sha256_bytes(ledger_raw) != B1_LEDGER_SHA256:
+        raise SystemExit(f"refused: the seed ledger {LEDGER_B1.name} differs from B1_LEDGER_SHA256: {B1_CLOSED}")
+    ledger = json.loads(ledger_raw)
+    for dest, data, held, _rec, _rid in plan:  # the ledger holds the perf-warp digest only
+        if dest.name.startswith("perf-python-"):
+            if B1_PINNED_SHA256.get(dest.name) != sha256_bytes(data if held is None else held):
+                raise SystemExit(f"refused: {dest.name} differs from (or has no) B1_PINNED_SHA256 entry: "
+                                 f"{B1_CLOSED}")  # fmt: skip
+    for _dest, data, held, rec, rid in plan:  # the ledger after this bind, in memory
+        dest_sha = sha256_bytes(data if held is None else held)  # never a later read of the path
+        seeds = [s["seed"] if isinstance(s, dict) else s
+                 for s in (rec["seeds"].values() if isinstance(rec["seeds"], dict) else rec["seeds"])]  # fmt: skip
+        for x in ledger["entries"]:
+            if x["seed"] in seeds and x["attempt"] == attempt:
+                x["status"], x["run_id"], x["record_sha256"] = "consumed", rid, dest_sha
+    ledger_text = dumps(ledger)
+    if sha256_bytes(ledger_text.encode()) != B1_LEDGER_SHA256:  # before any write
+        raise SystemExit(f"refused: this bind would change the seed ledger away from B1_LEDGER_SHA256: {B1_CLOSED}")
     B1_DIR.mkdir(parents=True, exist_ok=True)
-    for dest, data, held, rec, rid in plan:
+    for dest, data, held, _rec, _rid in plan:
         if held is None:
             try:
                 with dest.open("xb") as fh:  # exclusive: nothing is overwritten
@@ -1451,12 +1561,6 @@ def cmd_bind(row: int, attempt: int) -> int:
             except FileExistsError:
                 raise SystemExit(f"refused: {dest.name} appeared after the comparison; it is neither "
                                  "compared nor written") from None  # fmt: skip
-        dest_sha = sha256_bytes(data if held is None else held)  # never a later read of the path
-        seeds = [s["seed"] if isinstance(s, dict) else s
-                 for s in (rec["seeds"].values() if isinstance(rec["seeds"], dict) else rec["seeds"])]  # fmt: skip
-        for x in ledger["entries"]:
-            if x["seed"] in seeds and x["attempt"] == attempt:
-                x["status"], x["run_id"], x["record_sha256"] = "consumed", rid, dest_sha
     for dest, data, held, _rec, _rid in plan:  # check only: the recorded digest stays the snapshot's
         try:
             now = dest.read_bytes()
@@ -1464,7 +1568,7 @@ def cmd_bind(row: int, attempt: int) -> int:
             raise SystemExit(f"refused: {dest.name} cannot be read after the comparison") from None
         if now != (data if held is None else held):
             raise SystemExit(f"refused: {dest.name} changed after the comparison")
-    LEDGER_B1.write_text(dumps(ledger))
+    LEDGER_B1.write_text(ledger_text)
     print(f"bound {len(plan)} record(s) of row {row} attempt {attempt}")
     return 0
 
@@ -1488,7 +1592,8 @@ def cmd_b1r_cause(attempt: int, root: Path | None = None) -> int:
     tree = src_tree()
     if tree != B1R_SRC_TREE:
         raise SystemExit(f"refused: src/ionmc tree {tree} is not the B1-R tree {B1R_SRC_TREE}")
-    trees = {str(row): sorted({r["src_ionmc_tree"] for r in _records_of(row, attempt - 1, root)
+    ledger = LedgerSnapshot(root)
+    trees = {str(row): sorted({r["src_ionmc_tree"] for r in _records_of(row, attempt - 1, root, ledger)
                                if r.get("src_ionmc_tree")}) for row in B1R_ROWS}  # fmt: skip
     if not any(trees.values()):
         raise SystemExit(f"refused: no committed attempt-{attempt - 1} record of rows {B1R_ROWS}")
@@ -1501,7 +1606,7 @@ def cmd_b1r_cause(attempt: int, root: Path | None = None) -> int:
     doc = {"phase": "B1-R", "amendment": "A-13 (12)", "attempt": attempt, "src_change": B1R_SRC_CHANGE,
            "src_ionmc_tree": tree, "attempt1_trees": {k: v[0] for k, v in trees.items()}, "cause": B1R_CAUSE,
            "code_sha": head.stdout.strip(), "footer": FOOTER}  # fmt: skip
-    _validate_b1r_cause(doc, root, attempt=attempt, current_tree_rule="equal")
+    _validate_b1r_cause(doc, root, attempt=attempt, current_tree_rule="equal", ledger=ledger)
     root.mkdir(parents=True, exist_ok=True)
     dest.write_text(dumps(doc))
     print(f"wrote {dest.name}")
@@ -1574,8 +1679,13 @@ def cmd_summary() -> int:
     files = [f for f in sorted(B1_DIR.glob("*-attempt-*.json"))
              if f.name.split("-")[0] in ("par", "perf") and "grade" not in f.name]  # fmt: skip
     raws = {f.name: f.read_bytes() for f in files}
+    ledger = LedgerSnapshot(B1_DIR)  # one read: checks the records and is what the summary counts
+    try:
+        entries = ledger.entries()
+    except ValueError as e:
+        raise SystemExit(f"refused: {e}") from None
     for name, raw in raws.items():
-        problem = _ledger_problem(B1_DIR, name, raw)
+        problem = ledger.problem(name, raw)
         if problem is not None:
             raise SystemExit(f"refused: {problem}")
     recs = {n: json.loads(raw) for n, raw in raws.items()}
@@ -1585,7 +1695,7 @@ def cmd_summary() -> int:
         if name not in B1_PINNED_SHA256 or sha256_bytes(raw) != B1_PINNED_SHA256[name]:
             raise SystemExit(f"refused: grade record {name} has no pinned sha256 or differs from it")
     grades = {n: json.loads(raw) for n, raw in graw.items()}
-    (B1_DIR / "README.md").write_text(render_summary(recs, json.loads(LEDGER_B1.read_text()), grades, nonstd))
+    (B1_DIR / "README.md").write_text(render_summary(recs, {"entries": entries}, grades, nonstd))
     return 0
 
 

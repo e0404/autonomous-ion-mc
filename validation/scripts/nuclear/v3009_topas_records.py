@@ -37,7 +37,8 @@ import shlex
 import stat
 import subprocess
 import sys
-from collections.abc import Callable
+import tempfile
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NamedTuple, TypeVar
@@ -657,11 +658,37 @@ def _bind_run(
         "log": log,
         "work_sha256": common.digest(inv),
         "bundle_files": bundle_files,
+        "inventory": inv,  # the signed work/ inventory: every scorer file is checked against it when read
+        "record_sha256": hashlib.sha256(raw_rec).hexdigest(),  # of the verified record.json bytes
         "work_dir": str(run_dir / "work"),
         "case_json": case_json,
         "case": case,
         "part": part,
     }
+
+
+@contextlib.contextmanager
+def _verified_work(b: dict[str, Any]) -> Iterator[Path]:
+    """A private directory holding the scorer files (``case_json['expected_outputs']``) of the bound run
+    ``b``, each read once from ``work/`` and equal to its signed inventory entry; refused otherwise.  The
+    parsers read only these verified bytes."""
+    rid, work = b["record"]["run_id"], Path(b["work_dir"])
+    stop = f"{STOP_REF}: " if b["bundle"].startswith("v3009c3-") else ""
+    with tempfile.TemporaryDirectory() as tmp:
+        for name in b["case_json"]["expected_outputs"]:
+            ent = b["inventory"].get(name)
+            if ent is None:
+                raise RecordsError(f"{stop}{rid}: work/{name} is not in the signed work inventory")
+            try:
+                data = (work / name).read_bytes()
+            except OSError as exc:
+                raise RecordsError(f"{stop}{rid}: work/{name} is unreadable ({exc})") from exc
+            if hashlib.sha256(data).hexdigest() != ent["sha256"]:
+                raise RecordsError(f"{stop}{rid}: work/{name} differs from the signed work inventory")
+            dest = Path(tmp) / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(data)
+        yield Path(tmp)
 
 
 _G4EXC = re.compile(r"^\*\*\* G4Exception : (\S+)", re.MULTILINE)
@@ -830,7 +857,8 @@ def build_records(
                 }
             )
             logs.append(b["log"])
-            curves.append(io.part_curves(Path(b["work_dir"]), b["case_json"], z_p, thin))
+            with _verified_work(b) as work:
+                curves.append(io.part_curves(work, b["case_json"], z_p, thin))
             ids.append(rid)
         res = io.combine_parts(curves, z_p, thin)
         out[f"case-{c}.json"] = io.dumps(
@@ -875,26 +903,26 @@ def _pa_smoke_record(
     same run: the data rows of the two CSV files (the header differs by the scorer name) and the
     parsed per-primary values.  Equality is the expected outcome (A-7(iv) item 6); inequality is a
     STOP, recorded with its provenance (campaign, seal note, case, part, configuration, bundle set)."""
-    work = Path(b["work_dir"])
     n = int(b["case_json"]["histories"])
     per: dict[str, Any] = {}
-    for z in (z for z in (z_p - 1, z_p - 2) if z >= 1):
-        def rows(name: str) -> bytes:
-            text = (work / name).read_text()
-            return "\n".join(
-                ln for ln in text.splitlines() if ln.strip() and not ln.startswith("#")
-            ).encode()
+    with _verified_work(b) as work:
+        for z in (z for z in (z_p - 1, z_p - 2) if z >= 1):
+            def rows(name: str) -> bytes:
+                text = (work / name).read_text()
+                return "\n".join(
+                    ln for ln in text.splitlines() if ln.strip() and not ln.startswith("#")
+                ).encode()
 
-        pa = io.read_fluence_curve(work / f"flu_pa_z{z}.csv", 10, n, f"FluPAZ{z}")
-        fl = io.read_fluence_curve(work / f"flu_z{z}.csv", 10, n, f"FluZ{z}")
-        rows_eq = rows(f"flu_pa_z{z}.csv") == rows(f"flu_z{z}.csv")
-        vals_eq = bool((pa.values == fl.values).all())
-        per[f"z{z}"] = {
-            "data_rows_identical": rows_eq,
-            "values_identical": vals_eq,
-            "bitwise_equal": rows_eq and vals_eq,
-            "n_bins_differing": int((pa.values != fl.values).sum()),
-        }
+            pa = io.read_fluence_curve(work / f"flu_pa_z{z}.csv", 10, n, f"FluPAZ{z}")
+            fl = io.read_fluence_curve(work / f"flu_z{z}.csv", 10, n, f"FluZ{z}")
+            rows_eq = rows(f"flu_pa_z{z}.csv") == rows(f"flu_z{z}.csv")
+            vals_eq = bool((pa.values == fl.values).all())
+            per[f"z{z}"] = {
+                "data_rows_identical": rows_eq,
+                "values_identical": vals_eq,
+                "bitwise_equal": rows_eq and vals_eq,
+                "n_bins_differing": int((pa.values != fl.values).sum()),
+            }
     equal = all(v["bitwise_equal"] for v in per.values())
     return {
         "schema": PA_SMOKE_SCHEMA,
@@ -1013,9 +1041,8 @@ def build_records_c2(
             b = bind(c, p, EVIDENCE_HISTORIES)
             logs.append(b["log"])
             run_ids.append(rid_of[(c, p)])
-            curves.append(
-                io.part_curves(Path(b["work_dir"]), b["case_json"], z_p, thin, pa=thin, pv=thin)
-            )
+            with _verified_work(b) as work:
+                curves.append(io.part_curves(work, b["case_json"], z_p, thin, pa=thin, pv=thin))
         res = io.combine_parts(curves, z_p, thin)
         rec = {
             "schema": CASE_SCHEMA, "campaign": 2, "seal": seal, "case": c, "ion": ion, "z_p": z_p,
@@ -1420,9 +1447,8 @@ def _build_records_c3(
             )  # fmt: skip
             logs.append(b["log"])
             run_ids.append(rid)
-            curves.append(
-                io.part_curves(Path(b["work_dir"]), b["case_json"], z_p, thin, pa=thin, pv=thin)
-            )
+            with _verified_work(b) as work:
+                curves.append(io.part_curves(work, b["case_json"], z_p, thin, pa=thin, pv=thin))
         res = io.combine_parts(curves, z_p, thin)
         out[f"case-{c}.json"] = io.dumps(
             {
@@ -1439,7 +1465,7 @@ def _build_records_c3(
         {
             "case": c, "part": p, "seed": seed_of(p, c), "bundle": f"v3009c3-{c}-p{p}",
             "run_id": rid_of[(c, p)],
-            "record_sha256": hashlib.sha256((Path(cache) / rid_of[(c, p)] / "record.json").read_bytes()).hexdigest(),
+            "record_sha256": bound[(c, p)]["record_sha256"],
             "run_record_sha256": record_object_sha256(bound[(c, p)]["record"]),
         }
         for c in C3_CASES
@@ -1812,7 +1838,8 @@ def pfilt_record(
         root=root,
     )
     z_p, _a = gen.registry(gen.CASES[c][0])
-    fc = io.filter_consistency(Path(b["work_dir"]), int(b["case_json"]["histories"]), z_p)
+    with _verified_work(b) as work:
+        fc = io.filter_consistency(work, int(b["case_json"]["histories"]), z_p)
     return str(
         io.dumps(
             {
@@ -2681,12 +2708,15 @@ def _main_c3(a: argparse.Namespace) -> int:
         if rfd >= 0:
             os.close(rfd)
     path = a.out / "seal-outcome.json"
-    bad = check_seal_outcome_c3(path.read_text(), recs) if path.is_file() else ["missing: seal-outcome.json"]
-    if path.is_file():  # the stored file must equal the fully validated expectation, byte for byte
-        want, _why = expected_seal_outcome_c3(path.read_text(), recs)
+    stored = path.read_text() if path.is_file() else None  # one read: validated and compared
+    bad = check_seal_outcome_c3(stored, recs) if stored is not None else ["missing: seal-outcome.json"]
+    if stored is not None:  # the stored file must equal the fully validated expectation, byte for byte
+        want, _why = expected_seal_outcome_c3(stored, recs)
         if want is not None:
             recs["seal-outcome.json"] = _modules(ROOT)[2].dumps(want)
-    bad += check_records(recs, a.out)
+            if stored != recs["seal-outcome.json"]:  # the validated text itself, not a later read
+                bad.append("differs: seal-outcome.json")
+    bad += [b for b in check_records(recs, a.out) if b not in bad]
     for b in bad:
         print(b)
     print("records match a fresh regeneration" if not bad else "RECORDS DIFFER")

@@ -203,10 +203,13 @@ def parse_note2(plan_text: str) -> dict[str, Any]:
     return out
 
 
-def verify_seal_c2(results: Path, note: dict[str, Any]) -> dict[str, Any]:
+def verify_seal_c2(results: Path, note: dict[str, Any],
+                   man: dict[str, Any] | None = None) -> dict[str, Any]:  # fmt: skip
     """``seal-manifest.json`` must carry ``seal_sha`` == note2.sealing_head_sha and
-    ``evidence_sha`` == note2.evidence_sha (fail closed)."""
-    man = loads((results / "seal-manifest.json").read_text())
+    ``evidence_sha`` == note2.evidence_sha (fail closed).  ``man``: the manifest the caller has
+    already read and parsed (no second read); returned."""
+    if man is None:
+        man = loads((results / "seal-manifest.json").read_text())
     if note.get("campaign") != 2:
         raise GradeError("campaign-2 grading needs seal note 2 (campaign 2)")
     if man.get("seal_sha") != note["sealing_head_sha"]:
@@ -228,13 +231,17 @@ def refuse_if_resealed(results: Path) -> None:
 
 
 def verify_summaries(results: Path, names: list[str],
-                     note: dict[str, Any] | None = None) -> dict[str, Any]:  # fmt: skip
+                     note: dict[str, Any] | None = None,
+                     man: dict[str, Any] | None = None) -> dict[str, Any]:  # fmt: skip
     """Digest checks of the sealed summaries against ``seal-manifest.json`` BEFORE any number is
     read; returns ``{"summaries": {file name: parsed}, "digests": {file name: sha256}}``.  With
-    ``note`` (campaign 2) the manifest is first bound to seal note 2."""
+    ``note`` (campaign 2) the manifest is first bound to seal note 2.  The manifest is read once: the
+    checked (``verify_seal_c2``) object is the one the digests are taken from; a caller that already
+    holds the parsed manifest passes ``man``."""
     if note is not None:
-        verify_seal_c2(results, note)
-    man = loads((results / "seal-manifest.json").read_text())
+        man = verify_seal_c2(results, note, man)
+    elif man is None:
+        man = loads((results / "seal-manifest.json").read_text())
     out: dict[str, Any] = {"summaries": {}, "digests": {}}
     for nm in names:
         raw = (results / nm).read_bytes()
@@ -317,7 +324,28 @@ def _records() -> Any:
     return m
 
 
-def c2_regenerate(results: Path, index: dict[str, Any]) -> None:
+def _held_bytes(results: Path, name: str, held: dict[str, bytes]) -> bytes:
+    """The bytes of ``name`` (relative to ``results``): one read per command, and for a regenerated tree
+    the regenerated record (a file that is not part of the regeneration is refused)."""
+    if name not in held:
+        tree = name.split("/", 1)[0]
+        if f"{tree}/" in held:
+            raise GradeError(f"{name}: missing from the records regenerated from the signed runs")
+        held[name] = (results / name).read_bytes()
+    return held[name]
+
+
+def _hold_regenerated(held: dict[str, bytes], tree: str, regen: dict[str, bytes]) -> None:
+    """Adopt the regenerated ``tree`` as the snapshot of the command; every byte string of that tree
+    already read must be the regenerated one.  The key ``<tree>/`` marks the tree as regenerated."""
+    for name, raw in held.items():
+        if name.startswith(f"{tree}/") and name != f"{tree}/" and regen.get(name) != raw:
+            raise GradeError(f"{name}: the bytes read differ from the record regenerated from the signed runs")
+    held.update(regen)
+    held[f"{tree}/"] = b""
+
+
+def c2_regenerate(results: Path, index: dict[str, Any]) -> dict[str, bytes]:
     """Authenticate ``topas-c2/`` by REGENERATION (review REVIEW-93f42efa): rebuild the whole tree
     (case and report-only records, ``pa-smoke.json``, ``runs/*.json``, ``index.json``,
     ``summary.json``) from the signed runs of the reference-run cache with
@@ -325,7 +353,8 @@ def c2_regenerate(results: Path, index: dict[str, Any]) -> None:
     pinned trust, engine/task, configuration reconstructed from ``request.json``, ``work/case.json``
     and ``input.txt`` against the frozen manifest, the committed bundle and the git blob, seed rule,
     code-SHA ancestry of the seal commit, output inventory) and require the committed files to be
-    byte-identical, with no missing, differing or extra file."""
+    byte-identical, with no missing, differing or extra file.  Returns ``{path: bytes}`` of the
+    regenerated records (paths relative to ``results``): the verified snapshot to grade from."""
     rec = _records()
     top = results / "topas-c2"
     try:
@@ -341,24 +370,32 @@ def c2_regenerate(results: Path, index: dict[str, Any]) -> None:
     if bad:
         raise GradeError("topas-c2 does not regenerate from the signed runs: "
                          + "; ".join(bad[:5]))  # fmt: skip
+    return {f"topas-c2/{r}": text.encode() for r, text in records.items()}
 
 
-def c2_regeneration_info(results: Path) -> dict[str, Any]:
-    """Provenance entry of the grading records (after ``c2_regenerate`` passed: the files equal the
-    regenerated ones): number of files and the sha256 of the sorted ``(path, sha256)`` pairs."""
-    top = results / "topas-c2"
-    pairs = sorted([p.relative_to(top).as_posix(), sha(p.read_bytes())]
-                   for p in top.rglob("*") if p.is_file())  # fmt: skip
+def _regeneration_info(held: dict[str, bytes], tree: str) -> dict[str, Any]:
+    if f"{tree}/" not in held:
+        raise GradeError(f"{tree}: no regenerated snapshot")
+    skip = (f"{tree}/", f"{tree}/{C1_EXEMPT}")
+    pairs = sorted([name[len(tree) + 1:], sha(raw)] for name, raw in held.items()
+                   if name.startswith(f"{tree}/") and name not in skip)  # fmt: skip
     return {"regenerated": True, "n_files": len(pairs), "sha256_of_all": _digest(pairs)}
 
 
-def c1_regenerate(results: Path) -> None:
+def c2_regeneration_info(held: dict[str, bytes]) -> dict[str, Any]:
+    """Provenance entry of the grading records, from the verified snapshot ``held`` (after
+    ``c2_regenerate``): number of files and the sha256 of the sorted ``(path, sha256)`` pairs."""
+    return _regeneration_info(held, "topas-c2")
+
+
+def c1_regenerate(results: Path) -> dict[str, bytes]:
     """Authenticate the REUSED campaign-1 ``topas/`` records of a campaign-2 command (review
     REVIEW-17c6137c) by REGENERATION from the 52 signed runs of the committed
     ``topas-evidence-runs.txt`` (``v3009_topas_records.build_records``, campaign 1, every
     ``bind_run`` invariant).  ``topas/index.json`` must list exactly those runs and the committed
     files must be byte-identical to the regenerated ones, with no extra file (the records module's
-    ``filter-consistency.json`` is the one exemption)."""
+    ``filter-consistency.json`` is the one exemption).  Returns ``{path: bytes}`` of the regenerated
+    records (paths relative to ``results``): the verified snapshot to grade from."""
     rec = _records()
     top = results / "topas"
     try:
@@ -381,14 +418,12 @@ def c1_regenerate(results: Path) -> None:
     if bad:
         raise GradeError("topas (campaign 1) does not regenerate from the signed runs: "
                          + "; ".join(bad[:5]))  # fmt: skip
+    return {f"topas/{r}": text.encode() for r, text in records.items()}
 
 
-def c1_regeneration_info(results: Path) -> dict[str, Any]:
-    """As ``c2_regeneration_info`` for ``topas/`` (after ``c1_regenerate`` passed)."""
-    top = results / "topas"
-    pairs = sorted([p.relative_to(top).as_posix(), sha(p.read_bytes())]
-                   for p in top.rglob("*") if p.is_file() and p.name != C1_EXEMPT)  # fmt: skip
-    return {"regenerated": True, "n_files": len(pairs), "sha256_of_all": _digest(pairs)}
+def c1_regeneration_info(held: dict[str, bytes]) -> dict[str, Any]:
+    """As ``c2_regeneration_info`` for ``topas/`` (after ``c1_regenerate``)."""
+    return _regeneration_info(held, "topas")
 
 
 def c2_expected_outputs(case: int) -> set[str]:
@@ -418,8 +453,8 @@ def _digest(v: Any) -> str:
                                      allow_nan=False).encode()).hexdigest()  # fmt: skip
 
 
-def c2_bind_runs(results: Path, index: dict[str, Any],
-                 note: dict[str, Any]) -> dict[str, str]:  # fmt: skip
+def c2_bind_runs(results: Path, index: dict[str, Any], note: dict[str, Any],
+                 held: dict[str, bytes] | None = None) -> dict[str, str]:  # fmt: skip
     """Bind ``topas-c2/index.json`` to the 37 signed per-run records (review REVIEW-ff83b9a4).
 
     The index must carry seal note 2, the frozen c2 manifest's ``bundle_set_digest`` and EXACTLY the
@@ -442,16 +477,16 @@ def c2_bind_runs(results: Path, index: dict[str, Any],
     ids = [r.get("run_id") for r in runs]
     if len(set(ids)) != len(ids) or not all(isinstance(i, str) and i for i in ids):
         raise GradeError(f"{idx}: run_id values are not unique non-empty strings")
+    held = {} if held is None else held
     verify = _verify_reference_record()
     trust = c2_trust()
     dig: dict[str, str] = {}
     for e in runs:
         rid, c, p = e["run_id"], e["case"], e["part"]
         name = f"topas-c2/runs/{rid}.json"
-        f = results / name
-        if not f.is_file():
+        if name not in held and not (results / name).is_file():
             raise GradeError(f"{name}: missing (index entry case {c} part {p})")
-        raw = f.read_bytes()
+        raw = _held_bytes(results, name, held)
         run = loads(raw.decode())
         rec = run.get("record")
         if not isinstance(rec, dict):
@@ -499,14 +534,15 @@ def c2_bind_runs(results: Path, index: dict[str, Any],
 
 
 def c2_check_smoke(results: Path, index: dict[str, Any], note: dict[str, Any],
-                   dig: dict[str, str]) -> bytes:  # fmt: skip
+                   dig: dict[str, str], held: dict[str, bytes] | None = None) -> bytes:  # fmt: skip
     """The PA smoke record, authenticated against the per-run record of the index ``pa-smoke``
     entry and the frozen manifest (A-7(iv) item 6)."""
     msg = "PA smoke gate not passed (A-7(iv) item 6)"
-    f = results / "topas-c2/pa-smoke.json"
-    if not f.is_file():
+    held = {} if held is None else held
+    name = "topas-c2/pa-smoke.json"
+    if name not in held and not (results / name).is_file():
         raise GradeError(f"{msg}: topas-c2/pa-smoke.json is missing")
-    raw = f.read_bytes()
+    raw = _held_bytes(results, name, held)
     smoke = loads(raw.decode())
     want = [r for r in index["runs"] if r.get("role") == "pa-smoke"]
     if (smoke.get("campaign") != 2 or smoke.get("seal") != note
@@ -514,7 +550,7 @@ def c2_check_smoke(results: Path, index: dict[str, Any], note: dict[str, Any],
             or len(want) != 1 or smoke.get("run_id") != want[0]["run_id"]):  # fmt: skip
         raise GradeError(f"{msg}: topas-c2/pa-smoke.json is not bound, bitwise equal and "
                          "named by the index pa-smoke run")  # fmt: skip
-    run = loads((results / f"topas-c2/runs/{want[0]['run_id']}.json").read_text())
+    run = loads(_held_bytes(results, f"topas-c2/runs/{want[0]['run_id']}.json", held).decode())
     scorers = smoke.get("scorers")
     for k, v in (("code_sha", run["record"]["code_sha"]),
                  ("configuration_id", run["record"]["configuration_id"]),
@@ -532,17 +568,19 @@ def c2_check_smoke(results: Path, index: dict[str, Any], note: dict[str, Any],
     return raw
 
 
-def c2_gate(results: Path, note: dict[str, Any] | None) -> tuple[dict[str, Any], dict[str, str]]:
+def c2_gate(results: Path, note: dict[str, Any] | None,
+            held: dict[str, bytes] | None = None) -> tuple[dict[str, Any], dict[str, str]]:  # fmt: skip
     """``topas-c2/index.json`` bound to seal note 2, to the 37 signed per-run records
     (``c2_bind_runs``) and to the PA smoke record (A-7(iv) item 6); returns
     ``(index, {path: sha256})``."""
-    raw = (results / "topas-c2/index.json").read_bytes()
+    held = {} if held is None else held
+    raw = _held_bytes(results, "topas-c2/index.json", held)
     index = loads(raw.decode())
     if note is None or index.get("campaign") != 2 or index.get("seal") != note:
         raise GradeError("topas-c2/index.json is not bound to seal note 2")
-    dig = c2_bind_runs(results, index, note)
-    sraw = c2_check_smoke(results, index, note, dig)
-    c2_regenerate(results, index)
+    dig = c2_bind_runs(results, index, note, held)
+    sraw = c2_check_smoke(results, index, note, dig, held)
+    _hold_regenerated(held, "topas-c2", c2_regenerate(results, index))
     return index, {"topas-c2/index.json": sha(raw), "topas-c2/pa-smoke.json": sha(sraw), **dig}
 
 
@@ -562,24 +600,26 @@ def c2_check_group(rec: dict[str, Any], index: dict[str, Any], case: int, role: 
         raise GradeError(f"{name}: field log_totals differs from the sum of the per-run logs")
 
 
-def verify_topas(results: Path, cases: list[int],
-                 note: dict[str, Any] | None = None) -> dict[str, Any]:  # fmt: skip
+def verify_topas(results: Path, cases: list[int], note: dict[str, Any] | None = None,
+                 held: dict[str, bytes] | None = None) -> dict[str, Any]:  # fmt: skip
     """The TOPAS case records, bound to ``topas/index.json`` (run ids of the four parts); the
     blind cases 16-21 come from ``topas-c2/``: the index (``campaign`` 2, ``seal`` == seal note 2,
     ``note`` required) and the PA smoke gate, and each record must carry ``campaign`` 2,
     ``seal`` == note and the run ids of the index ``evidence`` entries (parts 0..3)."""
+    held = {} if held is None else held  # one read per file; regenerated trees come from their snapshot
     out: dict[str, Any] = {"topas": {}, "digests": {}}
     indexes: dict[str, Any] = {}
     for sub in sorted({topas_dir(c) for c in cases}):
         if sub == "topas-c2":
-            indexes[sub], dg = c2_gate(results, note)
+            indexes[sub], dg = c2_gate(results, note, held)
             out["digests"].update(dg)
         else:
-            indexes[sub] = loads((results / sub / "index.json").read_text())
-            out["digests"][f"{sub}/index.json"] = sha((results / sub / "index.json").read_bytes())
+            iraw = _held_bytes(results, f"{sub}/index.json", held)
+            indexes[sub] = loads(iraw.decode())
+            out["digests"][f"{sub}/index.json"] = sha(iraw)
     for c in cases:
         sub = topas_dir(c)
-        raw = (results / f"{sub}/case-{c}.json").read_bytes()
+        raw = _held_bytes(results, f"{sub}/case-{c}.json", held)
         rec = loads(raw.decode())
         if sub == "topas-c2":
             ids = c2_index_ids(indexes[sub], c, "evidence")
@@ -598,23 +638,25 @@ def verify_topas(results: Path, cases: list[int],
 
 
 def load_report_only(results: Path, cases: tuple[int, ...], note: dict[str, Any],
-                     index: dict[str, Any]) -> tuple[dict[int, Any], dict[str, str]]:  # fmt: skip
+                     index: dict[str, Any], held: dict[str, bytes] | None = None,
+                     ) -> tuple[dict[int, Any], dict[str, str]]:  # fmt: skip
     """The report-only THIN-PA / THIN-PV references ``topas-c2/report-only/case-<n>.json`` (11-13).
     Each record must carry ``campaign`` 2, ``seal`` == seal note 2, ``report_only`` true, its
     ``case`` and the run ids of the index ``report-only`` entries of that case (parts 4..7).  A
     case with neither a record nor index entries is not available; one without the other is an
     error.  Returns ``({case: record}, {path: sha256})``."""
+    held = {} if held is None else held
     recs: dict[int, Any] = {}
     dig: dict[str, str] = {}
     for c in cases:
         name = f"topas-c2/report-only/case-{c}.json"
-        f = results / name
         ids = c2_index_ids(index, c, "report-only")
-        if not f.is_file():
+        present = name in held or ("topas-c2/" not in held and (results / name).is_file())
+        if not present:
             if ids:
                 raise GradeError(f"{name}: missing although topas-c2/index.json lists its runs")
             continue
-        raw = f.read_bytes()
+        raw = _held_bytes(results, name, held)
         rec = loads(raw.decode())
         if rec.get("case") != c or not isinstance(rec.get("point"), dict):
             raise GradeError(f"{name}: not a record of case {c}")
@@ -1112,19 +1154,20 @@ def invalid_control(name: str, row: str, case: int) -> dict[str, Any]:
             "invalid": CONTROL_INVALID, "result": None}  # fmt: skip
 
 
-def controls_c2(results: Path, note: dict[str, Any]) -> tuple[dict[str, Any], dict[str, str],
-                                                              dict[str, Any]]:  # fmt: skip
+def controls_c2(results: Path, note: dict[str, Any], held: dict[str, bytes] | None = None,
+                ) -> tuple[dict[str, Any], dict[str, str], dict[str, Any]]:  # fmt: skip
     """The campaign-2 control outcomes (the 14 controls and the 3 THIN-PV controls) recomputed from
     the tree: ``(controls, input digests, control unit summaries)``.  A CONS-5-invalid control
     unit gives ``invalid`` and no comparison; a missing report-only THIN-PV reference is recorded
     as not available (the control then cannot discriminate)."""
     sv = verify_summaries(results, [f"summary-{n}.json" for n in sorted(CONTROLS)], note)
-    c1_regenerate(results)  # the controls read the campaign-1 records of topas/
+    held = {} if held is None else held
+    _hold_regenerated(held, "topas", c1_regenerate(results))  # the controls read topas/
     units = {n: sv["summaries"][f"summary-{n}.json"] for n in sorted(CONTROLS)}
     valid = {n: unit_status(s, n)["within_bounds"] is not False for n, s in units.items()}
-    tv = verify_topas(results, sorted({c for _r, c in CONTROLS.values()}), note)
-    index, gate = c2_gate(results, note)
-    ro, rod = load_report_only(results, THIN_CASES, note, index)
+    tv = verify_topas(results, sorted({c for _r, c in CONTROLS.values()}), note, held)
+    index, gate = c2_gate(results, note, held)
+    ro, rod = load_report_only(results, THIN_CASES, note, index, held)
     ctl: dict[str, Any] = {}
     for n in sorted(CONTROLS):
         row, c = CONTROLS[n]
@@ -1142,7 +1185,8 @@ def controls_c2(results: Path, note: dict[str, Any]) -> tuple[dict[str, Any], di
 
 
 def bound_main_controls_c2(results: Path, main_rec: dict[str, Any] | None, main_name: str,
-                           note: dict[str, Any]) -> dict[str, Any]:  # fmt: skip
+                           note: dict[str, Any],
+                           held: dict[str, bytes] | None = None) -> dict[str, Any]:  # fmt: skip
     """As ``bound_main_controls`` for campaign 2: the committed ``main-c2.json`` must be bound to
     seal note 2 and record every control with the input digests of the current tree; the outcomes
     are RECOMPUTED (never copied) and must equal the recorded ones."""
@@ -1153,7 +1197,7 @@ def bound_main_controls_c2(results: Path, main_rec: dict[str, Any] | None, main_
     assert main_rec is not None
     if main_rec.get("campaign") != 2 or main_rec.get("seal") != note:
         raise GradeError(f"{main_name} is not bound to seal note 2")
-    fresh, digs, _units = controls_c2(results, note)
+    fresh, digs, _units = controls_c2(results, note, held)
     dig = main_rec.get("input_digests", {})
     for k, v in digs.items():
         if dig.get(k) != v:
@@ -1179,23 +1223,25 @@ def grade_c2(results: Path, which: str, note: dict[str, Any],
     sv = verify_summaries(results, [f"summary-case{c}.json" for c in cases], note)
     sm = {c: sv["summaries"][f"summary-case{c}.json"] for c in cases}
     st = {c: unit_status(s, f"case{c}") for c, s in sm.items()}  # BEFORE any comparison
-    c1_regenerate(results)  # every campaign-2 command reads campaign-1 records (cases / controls)
-    tv = verify_topas(results, cases, note)
-    index, gate = c2_gate(results, note)
-    ro, rod = load_report_only(results, THIN_CASES, note, index) if which == "main" else ({}, {})
+    held: dict[str, bytes] = {}  # the one verified snapshot of the TOPAS records of this command
+    _hold_regenerated(held, "topas", c1_regenerate(results))  # cases / controls read campaign 1
+    tv = verify_topas(results, cases, note, held)
+    index, gate = c2_gate(results, note, held)
+    ro, rod = (load_report_only(results, THIN_CASES, note, index, held)
+               if which == "main" else ({}, {}))  # fmt: skip
     graded = {c: (not_evaluable_case(c, st[c]) if st[c]["within_bounds"] is False else
                   grade_case(c, sm[c], tv["topas"][c], c2=True, ro=ro.get(c)))
               for c in cases}  # fmt: skip
     units = {f"case{c}": s for c, s in sm.items()}
     digests = {**sv["digests"], **tv["digests"], **gate, **rod}
-    regen = c2_regeneration_info(results)
-    regen1 = c1_regeneration_info(results)
+    regen = c2_regeneration_info(held)
+    regen1 = c1_regeneration_info(held)
     if which == "main":
-        ctl, cdig, cunits = controls_c2(results, note)
+        ctl, cdig, cunits = controls_c2(results, note, held)
         digests.update(cdig)
         units.update(cunits)
     else:
-        ctl = bound_main_controls_c2(results, main_rec, "main-c2.json", note)
+        ctl = bound_main_controls_c2(results, main_rec, "main-c2.json", note, held)
     ctl_ok = row_control_ok(ctl)
     ctl_ok["thin_pa"] = ctl_ok["thin"]  # THIN-PA inherits the THIN control
     nonfail = sorted(k for k, v in ctl.items() if not v["failed"])
@@ -1361,9 +1407,9 @@ def run_cons5(results: Path = RESULTS, out: Path = GRADING, campaign: int = 1,
         refuse_if_resealed(results)
     else:
         note = _need_note(note)
-    man = loads((results / "seal-manifest.json").read_text())
+    man = loads((results / "seal-manifest.json").read_text())  # read once: names, note and digests
     names = sorted(k[len("summary/"):] for k in man["digests"] if k.startswith("summary/summary-"))
-    sv = verify_summaries(results, names, note if campaign == 2 else None)
+    sv = verify_summaries(results, names, note if campaign == 2 else None, man=man)
     units: dict[str, Any] = {}
     nocounters: list[str] = []
     maxima: dict[str, Any] = {}

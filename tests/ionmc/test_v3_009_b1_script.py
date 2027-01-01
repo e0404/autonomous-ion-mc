@@ -16,6 +16,7 @@ import sys
 import types
 from pathlib import Path
 from typing import Any
+from unittest.mock import ANY
 
 import numpy as np
 import pytest
@@ -57,12 +58,24 @@ def _stub_ledger_check(request: pytest.FixtureRequest, monkeypatch: pytest.Monke
     outside the committed directory; tests requesting ``real_ledger`` run it everywhere."""
     if "real_ledger" in request.fixturenames:
         return
-    real, committed = B._ledger_problem, B.B1_DIR
+    real, committed = B.LedgerSnapshot.problem, B.B1_DIR
 
-    def check(root: Path, name: str, raw: bytes) -> str | None:
-        return real(root, name, raw) if root == committed else None
+    def check(self: object, name: str, raw: bytes) -> str | None:
+        return real(self, name, raw) if self.root == committed else None  # type: ignore[attr-defined]
 
-    monkeypatch.setattr(B, "_ledger_problem", check)
+    monkeypatch.setattr(B.LedgerSnapshot, "problem", check)
+
+
+@pytest.fixture
+def real_pin() -> None:
+    """Marker fixture: the test keeps the committed ``B1_LEDGER_SHA256``."""
+
+
+@pytest.fixture(autouse=True)
+def _synthetic_ledger_pin(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Synthetic seed ledgers cannot hash to the committed pin; ``ANY`` accepts them."""
+    if "real_pin" not in request.fixturenames:
+        monkeypatch.setattr(B, "B1_LEDGER_SHA256", ANY)
 
 
 @pytest.fixture(autouse=True)
@@ -72,7 +85,9 @@ def _stub_recompute(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPa
     if "real_recompute" in request.fixturenames:
         return
     monkeypatch.setattr(
-        B, "_recompute_grade", lambda row, attempt, root: B._grade_of(row, attempt, root)
+        B,
+        "_recompute_grade",
+        lambda row, attempt, root, ledger=None: B._grade_of(row, attempt, root),
     )
 
 
@@ -414,19 +429,19 @@ def test_bind_ledger_digest_is_of_the_compared_bytes(
     assert B.cmd_bind(14, 1) == 0
     dest = b1 / "par-hist-c250-attempt-1.json"
     compared = dest.read_bytes()
-    real = Path.read_text
+    real = Path.read_bytes
 
-    def read_text(self: Path, *a: Any, **k: Any) -> str:
+    def read_bytes(self: Path, *a: Any, **k: Any) -> bytes:
         if self == B.LEDGER_B1:  # read after every comparison, before the ledger update
             dest.write_bytes(compared + b" ")
         return real(self, *a, **k)
 
-    monkeypatch.setattr(Path, "read_text", read_text)
-    before = B.LEDGER_B1.read_bytes()
+    before = B.LEDGER_B1.read_bytes()  # read before the hook is installed
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
     with pytest.raises(SystemExit, match="changed after the comparison"):
         B.cmd_bind(14, 1)
     assert dest.read_bytes() != compared
-    assert B.LEDGER_B1.read_bytes() == before
+    assert real(B.LEDGER_B1) == before
 
 
 def test_bind_refuses_a_record_appearing_after_the_comparison(
@@ -435,14 +450,14 @@ def test_bind_refuses_a_record_appearing_after_the_comparison(
     _, b1 = _bind_world(tmp_path, monkeypatch)
     before = (b1 / "seed-ledger-b1.json").read_bytes()
     dest = b1 / "par-hist-he150-attempt-1.json"
-    real = Path.read_text
+    real = Path.read_bytes
 
-    def read_text(self: Path, *a: Any, **k: Any) -> str:
+    def read_bytes(self: Path, *a: Any, **k: Any) -> bytes:
         if self == B.LEDGER_B1:  # read after every comparison, before any write
             dest.write_bytes(b"other")
         return real(self, *a, **k)
 
-    monkeypatch.setattr(Path, "read_text", read_text)
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
     with pytest.raises(SystemExit, match="appeared after the comparison"):
         B.cmd_bind(14, 1)
     assert dest.read_bytes() == b"other"
@@ -2535,14 +2550,15 @@ def test_grade_command_refuses_a_record_that_differs_from_the_ledger(
     assert (tmp_path / "perf-grade-attempt-1.json").read_bytes() == grade
 
 
-def test_every_committed_record_named_by_the_ledger_matches_its_digest() -> None:
+def test_every_committed_record_named_by_the_ledger_matches_its_digest(real_pin: None) -> None:
     root = B.B1_DIR
     led = json.loads((root / "seed-ledger-b1.json").read_bytes())
     want = {e["record_sha256"] for e in led["entries"] if e["status"] == "consumed"}
     names = [
         f.name for f in sorted(root.glob("*-attempt-*.json")) if B._RECORD_NAME.fullmatch(f.name)
     ]
-    assert names and {n: B._ledger_problem(root, n, (root / n).read_bytes()) for n in names} == {
+    entries = B.LedgerSnapshot(root).entries()
+    assert names and {n: B._ledger_problem(entries, n, (root / n).read_bytes()) for n in names} == {
         n: None for n in names
     }
     held = {B.sha256_bytes((root / n).read_bytes()) for n in names}
@@ -2608,7 +2624,7 @@ def test_gate_takes_the_verdict_of_the_checked_grade_bytes(
     g = tmp_path / "perf-grade-attempt-1.json"
     original = g.read_bytes()
 
-    def recompute(row: int, attempt: int, root: Path) -> dict[str, Any]:
+    def recompute(row: int, attempt: int, root: Path, ledger: Any = None) -> dict[str, Any]:
         out = B._grade_of(row, attempt, root)
         g.write_bytes(original.replace(b'"PASS"', b'"FAIL"'))  # replaced after the check
         return out
@@ -2625,6 +2641,7 @@ def test_summary_refuses_a_grade_without_or_other_than_its_pin(
 ) -> None:
     monkeypatch.setattr(B, "B1_DIR", tmp_path)
     monkeypatch.setattr(B, "LEDGER_B1", tmp_path / "seed-ledger-b1.json")
+    B.LEDGER_B1.write_text(json.dumps({"entries": []}))
     g = tmp_path / "perf-grade-attempt-1.json"
     g.write_text(json.dumps({"attempt": 1, "verdict": "PASS"}))
     monkeypatch.setitem(B.B1_PINNED_SHA256, g.name, B.sha256_bytes(g.read_bytes()))
@@ -2694,3 +2711,161 @@ def test_a_bound_record_under_another_name_is_refused(
         with pytest.raises(SystemExit, match="sha256"):
             read()
     assert (root / "README.md").read_bytes() == committed
+
+
+# -- FX39 (findings I3, I4): one authenticated ledger snapshot; B1 closed at attempt 2 ---------
+def test_committed_ledger_is_pinned(real_pin: None) -> None:
+    assert B.sha256_bytes((B.B1_DIR / "seed-ledger-b1.json").read_bytes()) == B.B1_LEDGER_SHA256
+
+
+def test_changed_record_with_matching_changed_ledger_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, real_ledger: None, real_pin: None
+) -> None:
+    root = _committed_copy(tmp_path, monkeypatch)
+    name = "perf-warp-c400-attempt-2.json"
+    old = B.sha256_bytes((root / name).read_bytes())
+    (root / name).write_bytes((root / name).read_bytes() + b"\n")
+    ledger = root / "seed-ledger-b1.json"
+    new = B.sha256_bytes((root / name).read_bytes())
+    ledger.write_bytes(ledger.read_bytes().replace(old.encode(), new.encode()))
+    committed = (root / "README.md").read_bytes()
+    for read in (lambda: B._load_b1(name), B.cmd_summary, lambda: B._records_of(17, 2, root),
+                 lambda: B.cmd_perf_grade(2)):  # fmt: skip
+        with pytest.raises(SystemExit, match="differs from B1_LEDGER_SHA256"):
+            read()
+    for gate in (B._evidence_problem, B._grade_binding_problem):
+        assert "differs from B1_LEDGER_SHA256" in str(gate(17, 2, root))
+    assert not B.attempt_passed(17, 2, root)
+    assert (root / "README.md").read_bytes() == committed
+
+
+@pytest.mark.parametrize("op", ["summary", "passed", "evidence", "records", "perf_grade"])
+def test_one_ledger_read_per_operation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, real_ledger: None, real_pin: None,
+    real_recompute: None, op: str,
+) -> None:  # fmt: skip
+    root = _committed_copy(tmp_path, monkeypatch)
+    reads: list[str] = []
+    real_bytes, real_text = Path.read_bytes, Path.read_text
+
+    def count(p: Path) -> None:
+        if p.name == "seed-ledger-b1.json":
+            reads.append(str(p))
+
+    def read_bytes(self: Path) -> bytes:
+        count(self)
+        return real_bytes(self)
+
+    def read_text(self: Path, *a: Any, **k: Any) -> str:
+        count(self)
+        return real_text(self, *a, **k)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    monkeypatch.setattr(Path, "read_text", read_text)
+    if op == "summary":
+        assert B.cmd_summary() == 0
+    elif op == "passed":
+        assert B.attempt_passed(17, 2, root)
+    elif op == "evidence":
+        assert B._evidence_problem(20, 2, root) is None
+    elif op == "records":
+        assert B._records_of(17, 2, root)
+    else:
+        with pytest.raises(SystemExit, match="already exists"):
+            B.cmd_perf_grade(2)
+    assert len(reads) == 1
+
+
+@pytest.mark.parametrize("pinned", ["other", "planned"])
+def test_bind_against_the_closed_ledger_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, real_pin: None, pinned: str
+) -> None:
+    """``other``: the ledger read is not the pinned one; ``planned``: it is, but the bind (a new
+    consumption) would change it."""
+    _, b1 = _bind_world(tmp_path, monkeypatch)
+    before = (b1 / "seed-ledger-b1.json").read_bytes()
+    if pinned == "planned":
+        monkeypatch.setattr(B, "B1_LEDGER_SHA256", B.sha256_bytes(before))
+    listing = sorted(p.name for p in b1.iterdir())
+    with pytest.raises(SystemExit, match="dated plan amendment"):
+        B.cmd_bind(14, 1)
+    assert (b1 / "seed-ledger-b1.json").read_bytes() == before
+    assert sorted(p.name for p in b1.iterdir()) == listing
+
+
+@pytest.mark.parametrize("cmd", ["ledger", "require_planned"])
+def test_seed_commands_require_the_pinned_ledger(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, real_pin: None, cmd: str
+) -> None:
+    root = _committed_copy(tmp_path, monkeypatch)
+    ledger = root / "seed-ledger-b1.json"
+    ledger.write_bytes(ledger.read_bytes() + b"\n")
+    before = ledger.read_bytes()
+    run = {"ledger": lambda: B.cmd_ledger(2, b1r=True),
+           "require_planned": lambda: B.require_planned(17, 2, [20901700])}[cmd]  # fmt: skip
+    with pytest.raises(SystemExit, match="differs from B1_LEDGER_SHA256"):
+        run()
+    assert ledger.read_bytes() == before
+
+
+def test_bind_compares_perf_python_destinations_with_their_pins(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The ledger holds the perf-warp digest only: an unpinned perf-python record is not bound."""
+    _, b1 = _bind_world(tmp_path, monkeypatch)
+    gen = tmp_path / "perf-gen"
+    (gen / "RUN-9" / "v3009b1" / "17").mkdir(parents=True)
+    for name in B.planned_record_names(17, 1):
+        side, case = name.split("-")[1:3]
+        rec = {"row": 17, "cmd": "perf", "case": case, "side": side, "control": None,
+               "attempt": 1, "code_sha": "a" * 40, "seeds": [], "verdict": "RECORDED"}  # fmt: skip
+        (gen / "RUN-9" / "v3009b1" / "17" / name).write_text(json.dumps(rec))
+    monkeypatch.setattr(D, "generated_dir", lambda: gen)
+    before = (b1 / "seed-ledger-b1.json").read_bytes()
+    listing = sorted(p.name for p in b1.iterdir())
+    with pytest.raises(SystemExit, match="B1_PINNED_SHA256"):
+        B.cmd_bind(17, 1)
+    assert (b1 / "seed-ledger-b1.json").read_bytes() == before
+    assert sorted(p.name for p in b1.iterdir()) == listing
+
+
+@pytest.mark.parametrize("b1r", [False, True])
+def test_ledger_of_a_further_attempt_is_refused_as_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, real_pin: None, b1r: bool
+) -> None:
+    root = _committed_copy(tmp_path, monkeypatch)
+    before = {p.name: p.read_bytes() for p in root.iterdir() if p.is_file()}
+    with pytest.raises(SystemExit, match="closed at attempt 2.*dated plan amendment"):
+        B.cmd_ledger(3, b1r=b1r)
+    assert {p.name: p.read_bytes() for p in root.iterdir() if p.is_file()} == before
+
+
+def test_every_reader_accepts_the_committed_files_with_the_real_pins(
+    real_ledger: None, real_pin: None, real_recompute: None
+) -> None:
+    """Nothing is monkeypatched; read only (``summary`` on a copy: ``test_readers_accept_...``)."""
+    root = B.B1_DIR
+    assert B.sha256_bytes((root / B.LEDGER_B1.name).read_bytes()) == B.B1_LEDGER_SHA256
+    assert B.LedgerSnapshot(root).entries()
+    records = [
+        f.name for f in sorted(root.glob("*-attempt-*.json")) if B._RECORD_NAME.fullmatch(f.name)
+    ]
+    assert len(records) == 29
+    for name in records:
+        assert B._load_b1(name)["attempt"] in (1, 2)
+    grades = 0
+    for row in B.ROW_FILES:
+        for attempt in (1, 2):
+            names = B.planned_record_names(row, attempt)
+            if not (root / names[0]).is_file():
+                continue
+            assert B._records_of(row, attempt, root)
+            assert B._evidence_problem(row, attempt, root) is None, (row, attempt)
+            if row in B.GRADE_FILES:
+                grades += 1
+                assert B._grade_binding_problem(row, attempt, root) is None
+                assert B._recompute_grade(row, attempt, root)["attempt"] == attempt
+            assert B.attempt_passed(row, attempt, root) != B.attempt_failed(row, attempt, root)
+    assert grades >= 5
+    for name, want in B.B1_PINNED_SHA256.items():
+        assert B.sha256_bytes((root / name).read_bytes()) == want

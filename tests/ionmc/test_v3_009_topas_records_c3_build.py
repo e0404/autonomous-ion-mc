@@ -435,6 +435,17 @@ def test_f3_check_mode_compares_the_stored_file(
     ]
     assert REC.main(args) == 0
     p = out / "seal-outcome.json"
+    good = p.read_text()
+    p.write_text(json.dumps(json.loads(good)))  # FX39 (T-3): right values, other bytes
+    wrapped = REC.expected_seal_outcome_c3
+
+    def restore_after_first_read(t: str, r: Any, **kw: Any) -> Any:
+        p.write_text(good)
+        return wrapped(t, r, **kw)
+
+    with monkeypatch.context() as m:
+        m.setattr(REC, "expected_seal_outcome_c3", restore_after_first_read)
+        assert REC.main(args) == 1
     o = json.loads(p.read_text())
     o["h1_caveat"] = "weaker sentence"
     p.write_text(json.dumps(o))
@@ -2782,3 +2793,48 @@ def test_root_resolution_refuses_a_replaceable_component(
     monkeypatch.setattr(REC, "DEST_ROOT", tmp_path / name)
     with pytest.raises(OSError, match=want):
         REC._open_root()
+
+
+# -- FX39 (finding I1): files replaced after verification --------------------------------------
+def _after_bind(monkeypatch: Any, rid: str, change: Any) -> None:
+    real = REC.bind_run
+
+    def bind_then_change(run_dir: Path, run_id: str, *a: Any, **k: Any) -> dict[str, Any]:
+        out: dict[str, Any] = real(run_dir, run_id, *a, **k)
+        if run_id == rid:
+            change(Path(run_dir))
+        return out
+
+    monkeypatch.setattr(REC, "bind_run", bind_then_change)
+
+
+def _world_copy(base: World, tmp_path: Path) -> World:
+    cache = tmp_path / "cache"
+    shutil.copytree(base.cache, cache)
+    return World(cache, base.attempts)
+
+
+def test_fx39_scorer_file_replaced_after_inventory_verification_is_refused(
+    base: World, tmp_path: Path, monkeypatch: Any
+) -> None:
+    w = _world_copy(base, tmp_path)
+    rid = w.attempts[0][2][0]
+
+    def change(d: Path) -> None:
+        f = d / "work" / "flu_z1.csv"
+        f.write_bytes(f.read_bytes() + b"\n")
+
+    _after_bind(monkeypatch, rid, change)
+    refused(w, tmp_path / "x", "flu_z1.csv differs from the signed work inventory")
+
+
+def test_fx39_record_replaced_after_verification_keeps_the_verified_digest(
+    base: World, tmp_path: Path, monkeypatch: Any
+) -> None:
+    w = _world_copy(base, tmp_path)
+    c, p, (rid, *_) = w.attempts[0]
+    raw = (w.cache / rid / "record.json").read_bytes()
+    _after_bind(monkeypatch, rid, lambda d: (d / "record.json").write_bytes(raw + b"\n"))
+    sb = json.loads(build(w, tmp_path / "x")["seed-binding-topas-c3.json"])
+    (got,) = [e["record_sha256"] for e in sb["entries"] if (e["case"], e["part"]) == (c, p)]
+    assert got == hashlib.sha256(raw).hexdigest()

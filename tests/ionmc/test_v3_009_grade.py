@@ -169,8 +169,15 @@ def _trust(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> N
         monkeypatch.setattr(G, "c2_trust", lambda: SY.TRUST)
     else:
         monkeypatch.setattr(G, "c2_trust", lambda: TRUST)
-        monkeypatch.setattr(G, "c2_regenerate", lambda results, index: None)
-        monkeypatch.setattr(G, "c1_regenerate", lambda results: None)
+
+        def tree(
+            results: Path, name: str
+        ) -> dict[str, bytes]:  # the synthetic tree as its snapshot
+            return {p.relative_to(results).as_posix(): p.read_bytes()
+                    for p in (results / name).rglob("*") if p.is_file()}  # fmt: skip
+
+        monkeypatch.setattr(G, "c2_regenerate", lambda results, index: tree(results, "topas-c2"))
+        monkeypatch.setattr(G, "c1_regenerate", lambda results: tree(results, "topas"))
 
 
 def c2_run_id(case: int, part: int) -> str:
@@ -1846,3 +1853,113 @@ def test_c2_regen_missing_cache_run_is_rejected(
     monkeypatch.setitem(G.C2_REGEN, "cache", tmp_path / "empty-cache")
     with pytest.raises(G.GradeError, match="does not regenerate from the signed runs"):
         G.run_main(res, out, 2, SY.NOTE2)
+
+
+# -- FX39 (finding I2): grading uses the verified snapshot of the TOPAS records ----------------
+@pytest.mark.parametrize("rel", ["topas-c2/case-16.json", "topas-c2/report-only/case-12.json",
+                                 "topas/case-1.json"])  # fmt: skip
+def test_fx39_change_after_regeneration_does_not_reach_the_grade(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rel: str
+) -> None:
+    res, out = _all_c2(tmp_path)
+    which = "blind" if rel.endswith("case-16.json") else "main"
+    main = G.run_main(res, out, 2, NOTE2)
+    ref = G.grade_c2(res, which, NOTE2, main)
+    original = (res / rel).read_bytes()
+    name = "c1_regenerate" if rel.startswith("topas/") else "c2_regenerate"
+    real = getattr(G, name)
+    first: dict[str, bytes] = {}  # the regeneration is from the signed runs: it does not change
+
+    def regenerate_then_change(*a: Any) -> dict[str, bytes]:
+        if not first:
+            first.update(real(*a))
+        (res / rel).write_bytes(original + b"\n ")
+        return dict(first)
+
+    monkeypatch.setattr(G, name, regenerate_then_change)
+    # the snapshot is the verified record: the replacement is read by neither grade nor digest
+    got = G.grade_c2(res, which, NOTE2, main)
+    assert (res / rel).read_bytes() != original
+    assert got == ref
+    assert got["input_digests"][rel] == G.sha(original)
+
+
+def test_fx39_bytes_read_before_regeneration_must_be_the_regenerated_ones(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    res, _out = _all_c2(tmp_path)
+    real = G.c2_regenerate
+    rel = "topas-c2/index.json"
+
+    def regenerate_other(*a: Any) -> dict[str, bytes]:
+        return {**real(*a), rel: b"{}"}
+
+    monkeypatch.setattr(G, "c2_regenerate", regenerate_other)
+    with pytest.raises(G.GradeError, match="differ from the record regenerated"):
+        G.c2_gate(res, NOTE2)
+
+
+# -- FX39 (G-1, G-2): one read of the seal manifest and of main-c2.json ------------------------
+def test_fx39_summaries_use_the_manifest_checked_against_the_note(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    res, _out = _all_c2(tmp_path)
+    name = "summary-case1.json"
+    real = G.verify_seal_c2
+
+    def then_change(*a: Any) -> dict[str, Any]:
+        man = real(*a)
+        f = res / name
+        f.write_bytes(f.read_bytes() + b"\n")  # the summary and the manifest changed to match
+        disk = json.loads((res / "seal-manifest.json").read_text())
+        disk["digests"][f"summary/{name}"] = G.sha(f.read_bytes())
+        (res / "seal-manifest.json").write_text(json.dumps(disk))
+        return man
+
+    monkeypatch.setattr(G, "verify_seal_c2", then_change)
+    with pytest.raises(G.GradeError, match="sha256 differs from seal-manifest.json"):
+        G.verify_summaries(res, [name], NOTE2)
+
+
+def test_fx39_cons5_takes_names_and_digests_from_one_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    res, out = _all_c2(tmp_path)
+    G.run_cons5(res, out, 2, NOTE2)
+    real = G.verify_summaries
+
+    def change_then_verify(*a: Any, **k: Any) -> dict[str, Any]:
+        f = res / "seal-manifest.json"
+        disk = json.loads(f.read_text())
+        del disk["digests"]["summary/summary-case1.json"]
+        f.write_text(json.dumps(disk))
+        return real(*a, **k)
+
+    monkeypatch.setattr(G, "verify_summaries", change_then_verify)
+    G.run_cons5(res, tmp_path / "again", 2, NOTE2)
+    assert (tmp_path / "again/cons5-c2.json").read_bytes() == (out / "cons5-c2.json").read_bytes()
+
+
+def test_fx39_cons5_reads_the_seal_manifest_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    res, out = _all_c2(tmp_path)
+    reads: list[str] = []
+    real_text, real_bytes = Path.read_text, Path.read_bytes
+
+    def count(p: Path) -> None:
+        if p == res / "seal-manifest.json":
+            reads.append(p.name)
+
+    def read_text(self: Path, *a: Any, **k: Any) -> str:
+        count(self)
+        return real_text(self, *a, **k)
+
+    def read_bytes(self: Path) -> bytes:
+        count(self)
+        return real_bytes(self)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    G.run_cons5(res, out, 2, NOTE2)
+    assert len(reads) == 1
