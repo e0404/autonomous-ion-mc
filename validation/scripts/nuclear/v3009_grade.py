@@ -111,6 +111,10 @@ PV_CONTROLS: dict[str, tuple[str, int]] = {
     "thinpvctl-He": ("thinctl-He", 11), "thinpvctl-C": ("thinctl-C", 12),
     "thinpvctl-O": ("thinctl-O", 13),
 }  # fmt: skip
+# campaign 2: the summaries of exactly the 33 sealed units (19 cases, 14 controls)
+C2_SEALED_SUMMARIES = frozenset(
+    [f"summary-case{c}.json" for c in ALL_CASES] + [f"summary-{n}.json" for n in CONTROLS]
+)
 ROWS = ("td_full_n", "att", "build_z", "dist", "lat_frag")
 ROW_LABEL = {"td_full_n": "TD-FULL-N", "att": "ATT", "build_z": "BUILD-Z", "dist": "DIST",
              "lat_frag": "LAT-FRAG", "thin": "THIN", "thin_pa": "THIN-PA",
@@ -203,21 +207,37 @@ def parse_note2(plan_text: str) -> dict[str, Any]:
     return out
 
 
-def verify_seal_c2(results: Path, note: dict[str, Any],
-                   man: dict[str, Any] | None = None) -> dict[str, Any]:  # fmt: skip
-    """``seal-manifest.json`` must carry ``seal_sha`` == note2.sealing_head_sha and
-    ``evidence_sha`` == note2.evidence_sha (fail closed).  ``man``: the manifest the caller has
-    already read and parsed (no second read); returned."""
-    if man is None:
-        man = loads((results / "seal-manifest.json").read_text())
+def require_sealed_manifest_c2(raw: bytes, commit: str) -> None:
+    """``raw`` must be the blob of the repository's ``seal-manifest.json`` path at ``commit``
+    (``seal_manifest_commit`` of seal note 2); an unreadable commit refuses.  Real git of the
+    repository, also when ``--results`` names a copy."""
+    rec = _records()
+    g = rec.default_git(ROOT)
+    try:
+        blob = g.blob(g.rev_parse(commit), rec.SEAL_MANIFEST_REL)
+    except rec.RecordsError as exc:
+        raise GradeError(f"seal-manifest.json cannot be checked against seal note 2: {exc}") from exc
+    if raw != blob:
+        raise GradeError("seal-manifest.json differs from the blob at the seal_manifest_commit of "
+                         "seal note 2")  # fmt: skip
+
+
+def verify_seal_c2(results: Path, note: dict[str, Any], raw: bytes | None = None) -> dict[str, Any]:
+    """The bytes of ``seal-manifest.json`` must be the ones committed at note2.seal_manifest_commit
+    (checked before they are parsed), and the manifest must carry ``seal_sha`` ==
+    note2.sealing_head_sha and ``evidence_sha`` == note2.evidence_sha (fail closed).  ``raw``: the
+    bytes the caller has already read (no second read); returns the parsed manifest."""
+    if raw is None:
+        raw = (results / "seal-manifest.json").read_bytes()
     if note.get("campaign") != 2:
         raise GradeError("campaign-2 grading needs seal note 2 (campaign 2)")
+    require_sealed_manifest_c2(raw, note["seal_manifest_commit"])
+    man: dict[str, Any] = loads(raw.decode())
     if man.get("seal_sha") != note["sealing_head_sha"]:
         raise GradeError("seal-manifest.json seal_sha differs from the sealing head of seal note 2")
     if man.get("evidence_sha") != note["evidence_sha"]:
         raise GradeError("seal-manifest.json evidence_sha differs from seal note 2")
-    out: dict[str, Any] = man
-    return out
+    return man
 
 
 def refuse_if_resealed(results: Path) -> None:
@@ -232,16 +252,17 @@ def refuse_if_resealed(results: Path) -> None:
 
 def verify_summaries(results: Path, names: list[str],
                      note: dict[str, Any] | None = None,
-                     man: dict[str, Any] | None = None) -> dict[str, Any]:  # fmt: skip
+                     raw: bytes | None = None) -> dict[str, Any]:  # fmt: skip
     """Digest checks of the sealed summaries against ``seal-manifest.json`` BEFORE any number is
     read; returns ``{"summaries": {file name: parsed}, "digests": {file name: sha256}}``.  With
     ``note`` (campaign 2) the manifest is first bound to seal note 2.  The manifest is read once: the
-    checked (``verify_seal_c2``) object is the one the digests are taken from; a caller that already
-    holds the parsed manifest passes ``man``."""
+    checked (``verify_seal_c2``) bytes are the ones the digests are taken from; a caller that already
+    holds them passes ``raw``."""
     if note is not None:
-        man = verify_seal_c2(results, note, man)
-    elif man is None:
-        man = loads((results / "seal-manifest.json").read_text())
+        man = verify_seal_c2(results, note, raw)
+    else:
+        man = loads((results / "seal-manifest.json").read_bytes().decode() if raw is None
+                    else raw.decode())  # fmt: skip
     out: dict[str, Any] = {"summaries": {}, "digests": {}}
     for nm in names:
         raw = (results / nm).read_bytes()
@@ -1407,9 +1428,14 @@ def run_cons5(results: Path = RESULTS, out: Path = GRADING, campaign: int = 1,
         refuse_if_resealed(results)
     else:
         note = _need_note(note)
-    man = loads((results / "seal-manifest.json").read_text())  # read once: names, note and digests
+    raw = (results / "seal-manifest.json").read_bytes()  # read once: names, note and digests
+    man = verify_seal_c2(results, _need_note(note), raw) if campaign == 2 else loads(raw.decode())
     names = sorted(k[len("summary/"):] for k in man["digests"] if k.startswith("summary/summary-"))
-    sv = verify_summaries(results, names, note if campaign == 2 else None, man=man)
+    if campaign == 2 and set(names) != C2_SEALED_SUMMARIES:
+        raise GradeError("seal-manifest.json does not list exactly the 33 sealed units: missing "
+                         f"{sorted(C2_SEALED_SUMMARIES - set(names))}, additional "
+                         f"{sorted(set(names) - C2_SEALED_SUMMARIES)}")  # fmt: skip
+    sv = verify_summaries(results, names, note if campaign == 2 else None, raw=raw)
     units: dict[str, Any] = {}
     nocounters: list[str] = []
     maxima: dict[str, Any] = {}

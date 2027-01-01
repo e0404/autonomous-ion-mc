@@ -1191,6 +1191,7 @@ def run_triggers(records: Mapping[str, Mapping[str, Any]],
     ledger_bind: dict[str, Any] = {}
     closure_bind: dict[str, Any] = {}
     entries: dict[int, Any] = {}
+    ledger_raw = b""  # the one read of the ledger: parsed, digested and closure-checked
     if "d5a" in later:  # D5a seed binding whenever D5a evidence is present (with or without d5)
         if out is None or out.resolve() != canonical_b2_dir():
             raise SystemExit("refused: d5.json is consumed only from the canonical B2 record "
@@ -1198,7 +1199,8 @@ def run_triggers(records: Mapping[str, Mapping[str, Any]],
         led_p = canonical_b2_dir() / LEDGER_NAME
         if not led_p.is_file():
             raise SystemExit(f"refused: the canonical ledger {B2_REL}/{LEDGER_NAME} is missing")
-        ledger = json.loads(led_p.read_text(encoding="utf-8"))
+        ledger_raw = led_p.read_bytes()
+        ledger = json.loads(ledger_raw.decode("utf-8"))
         why = ledger_validate(ledger)
         if why is not None:
             raise SystemExit(f"refused: the canonical ledger is invalid: {why}")
@@ -1206,7 +1208,7 @@ def run_triggers(records: Mapping[str, Mapping[str, Any]],
             rel = str(led_p.resolve().relative_to(ROOT.resolve()))
         except ValueError:
             rel = str(led_p)
-        ledger_bind = {"ledger_path": rel, "ledger_sha256": sha256_bytes(led_p.read_bytes())}
+        ledger_bind = {"ledger_path": rel, "ledger_sha256": sha256_bytes(ledger_raw)}
         entries = {int(e["seed"]): e for e in ledger["entries"]}
         for attempt, rid in ((1, D5A_ATTEMPT1_RUN_ID), (2, later["d5a"].get("run_id"))):
             for sd in d5a_seeds(attempt):
@@ -1245,8 +1247,8 @@ def run_triggers(records: Mapping[str, Mapping[str, Any]],
                         want is not None and o.get("reason") != want):  # fmt: skip
                     raise SystemExit(f"refused: d5.json H5 outcome of {nm} differs from the "
                                      "reconstruction from its attempts")  # fmt: skip
-        closure_bind = {"d5_archive_closure": d5b_check_campaign(d5)}  # records, chain, witness,
-        # identity, rebuilt result, and the current archive closure
+        closure_bind = {"d5_archive_closure": d5b_check_campaign(d5, ledger_raw)}  # records, chain,
+        # witness, identity, rebuilt result, the ledger bytes, and the current archive closure
         for key, (c, name, _en) in D5B_ROWS.items():
             sd = seed(5, 10 * c)
             e = entries.get(sd)
@@ -3564,11 +3566,12 @@ def d5b_check_voids(d5: Mapping[str, Any], wid: str, cid: str) -> list[str]:
     return [v["host_run_id"] for v in want]
 
 
-def d5b_check_campaign(d5: Mapping[str, Any]) -> dict[str, Any]:
+def d5b_check_campaign(d5: Mapping[str, Any], ledger_raw: bytes) -> dict[str, Any]:
     """``triggers``: re-verify the signed records, the order chain, the witness, the collection
     run (and its signed archive snapshot), bind the record identity to the campaign SHA, rebuild
     the complete D5 result from the verified published jobs, and check the sealed record bytes;
-    any difference with ``d5`` is refused."""
+    any difference with ``d5`` is refused.  ``ledger_raw`` are the ledger bytes the caller parsed
+    and digests; these bytes are verified here (the ledger is not read a second time)."""
     att = d5["attempts"]
     attempts, jobs = d5b_verify_attempts(att)
     sha = attempts[0]["sha"]
@@ -3615,11 +3618,10 @@ def d5b_check_campaign(d5: Mapping[str, Any]) -> dict[str, Any]:
     d5b_check_snapshot(blk_entries, attempts, w, exact=False, voids=voids)
     if col.get("newest_run_id") != str(w["host_run_id"]):
         raise SystemExit("refused: d5.json collection newest_run_id is not the witness")
-    d5_path, led_path = b2 / "d5.json", b2 / "seed-ledger.json"
+    d5_path = b2 / "d5.json"
     d5_raw = d5_path.read_bytes() if d5_path.is_file() else b""
-    led_raw = led_path.read_bytes() if led_path.is_file() else b""
-    sealed = {"d5_sha256": sha256_bytes(d5_raw), "ledger_sha256": sha256_bytes(led_raw)}
-    if {k: cr.get(k) for k in sealed} != sealed or not d5_raw or not led_raw:
+    sealed = {"d5_sha256": sha256_bytes(d5_raw), "ledger_sha256": sha256_bytes(ledger_raw)}
+    if {k: cr.get(k) for k in sealed} != sealed or not d5_raw or not ledger_raw:
         raise SystemExit(f"refused: the record directory files differ from {D5_COLLECT_RUN_NAME}")
     # The manifest of the two canonical files is ALWAYS recomputed and compared with the SIGNED
     # output manifest of the collect run (it covers every byte of d5.json and of the ledger, so no

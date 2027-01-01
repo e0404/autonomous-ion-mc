@@ -261,10 +261,11 @@ def cmd_ledger(attempt: int = 1, b1r: bool = False) -> int:
             ex = {"entries": ledger.entries()}
         except ValueError as e:
             raise SystemExit(f"refused: {e}") from None
-    B1_DIR.mkdir(parents=True, exist_ok=True)
     text = dumps(ledger_doc(ex, attempt, B1_DIR, b1r, ledger))
-    if ex is not None and sha256_bytes(text.encode()) != B1_LEDGER_SHA256:  # a committed ledger stays as pinned
-        raise SystemExit(f"refused: this would change the committed seed ledger: {B1_CLOSED}")
+    # only the pinned bytes are ever written, also when no ledger file exists; checked before any write
+    if sha256_bytes(text.encode()) != B1_LEDGER_SHA256:
+        raise SystemExit(f"refused: this would write a seed ledger other than the pinned one: {B1_CLOSED}")
+    B1_DIR.mkdir(parents=True, exist_ok=True)
     LEDGER_B1.write_text(text)
     print(f"wrote {B1_REL}/seed-ledger-b1.json (attempt {attempt})")
     return 0
@@ -1374,17 +1375,35 @@ def _load_b1(name: str, ledger: LedgerSnapshot | None = None) -> dict[str, Any]:
     return _bound_json(B1_DIR, name, ledger)  # type: ignore[no-any-return]
 
 
+def _refuse_existing_grade(dest: Path) -> None:
+    """A grade file is a historical record: it is never replaced, at any attempt."""
+    if dest.exists():
+        raise SystemExit(f"refused: {dest.name} already exists (no overwrite of a grade): {B1_CLOSED}")
+
+
+def _write_pinned_grade(dest: Path, text: str) -> None:
+    """Writes a missing grade file only if its bytes are the ``B1_PINNED_SHA256`` entry of its name, with
+    exclusive creation."""
+    data = text.encode()
+    if B1_PINNED_SHA256.get(dest.name) != sha256_bytes(data):
+        raise SystemExit(f"refused: {dest.name} differs from (or has no) B1_PINNED_SHA256 entry: {B1_CLOSED}")
+    try:
+        with dest.open("xb") as fh:
+            fh.write(data)
+    except FileExistsError:
+        raise SystemExit(f"refused: {dest.name} already exists (no overwrite of a grade): {B1_CLOSED}") from None
+
+
 def cmd_par_stat_grade(attempt: int, variant: str = "a") -> int:
     pre = "par-stat-b-" if variant == "b" else "par-stat-"
     ledger = LedgerSnapshot(B1_DIR)
     py, w, c = (_load_b1(f"{pre}{s}-attempt-{attempt}.json", ledger)
                 for s in ("python", "warp", "warp-control"))  # fmt: skip
     dest = B1_DIR / f"{pre}grade-attempt-{attempt}.json"
-    if attempt >= 2 and dest.exists():
-        raise SystemExit(f"refused: {dest.name} already exists (no overwrite of a grade at attempt >= 2)")
+    _refuse_existing_grade(dest)  # before grading
     out = par_stat_grade(py, w, c)
     extra = {"variant": "b"} if variant == "b" else {}
-    dest.write_text(dumps({"attempt": attempt, **extra, **out}))
+    _write_pinned_grade(dest, dumps({"attempt": attempt, **extra, **out}))
     print(out["verdict"], out.get("status", ""))
     return 0 if out["verdict"] == "PASS" else 1
 
@@ -1394,10 +1413,9 @@ def cmd_perf_grade(attempt: int) -> int:
     recs = {(s, c): _load_b1(f"perf-{s}-{c}-attempt-{attempt}.json", ledger)
             for c in PERF_CASES for s in ("python", "warp")}  # fmt: skip
     dest = B1_DIR / f"perf-grade-attempt-{attempt}.json"
-    if attempt >= 2 and dest.exists():
-        raise SystemExit(f"refused: {dest.name} already exists (no overwrite of a grade at attempt >= 2)")
+    _refuse_existing_grade(dest)  # before grading
     out = perf_grade(recs)
-    dest.write_text(dumps({"attempt": attempt, **out}))
+    _write_pinned_grade(dest, dumps({"attempt": attempt, **out}))
     print(out["verdict"])
     return 0 if out["verdict"] == "PASS" else 1
 
@@ -1702,6 +1720,14 @@ def cmd_summary() -> int:
         if name not in B1_PINNED_SHA256 or sha256_bytes(raw) != B1_PINNED_SHA256[name]:
             raise SystemExit(f"refused: grade record {name} has no pinned sha256 or differs from it")
     grades = {n: json.loads(raw) for n, raw in graw.items()}
+    # the summary is written only from the complete closed campaign: every planned record of every
+    # (row, attempt) of the pinned ledger and every pinned grade
+    planned = {n for r, a in {(e["r"], e["attempt"]) for e in entries} for n in planned_record_names(r, a)}
+    pinned_grades = {n for n in B1_PINNED_SHA256 if "-grade-attempt-" in n}
+    missing = sorted((planned - set(raws)) | (pinned_grades - set(graw)))
+    extra = sorted(set(raws) - planned)
+    if missing or extra:
+        raise SystemExit(f"refused: the B1 files are not the planned ones: missing {missing}, unplanned {extra}")
     (B1_DIR / "README.md").write_text(render_summary(recs, {"entries": entries}, grades, nonstd))
     return 0
 

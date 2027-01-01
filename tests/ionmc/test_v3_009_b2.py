@@ -12,6 +12,7 @@ import importlib.util
 import json
 import math
 import os
+import re
 import sys
 import types
 from pathlib import Path
@@ -1836,7 +1837,7 @@ def _rt(recs: Any, chain: Any = None, **kw: Any) -> Any:
         (out / "seed-ledger.json").write_text(json.dumps(led), encoding="utf-8")
     kw.setdefault("plan_path", None)
     if not kw.pop("verify", False):  # the host records are exercised by the d5b_env tests
-        _MP[0].setattr(B, "d5b_check_campaign", lambda d5: None)
+        _MP[0].setattr(B, "d5b_check_campaign", lambda d5, ledger_raw: None)
     run_out = kw.pop("out", out)
     return B.run_triggers(recs, chain, out=run_out, **kw)
 
@@ -3348,7 +3349,7 @@ def test_triggers_read_only_the_canonical_ledger(
     canon = tmp_path / "b2"
     canon.mkdir()  # the canonical record directory has NO ledger; a good one lies outside it
     monkeypatch.setattr(B, "canonical_b2_dir", lambda: canon.resolve())
-    monkeypatch.setattr(B, "d5b_check_campaign", lambda d5: None)
+    monkeypatch.setattr(B, "d5b_check_campaign", lambda d5, ledger_raw: None)
     with pytest.raises(SystemExit, match="canonical"):
         B.run_triggers(recs, CHAIN, out=other)
     with pytest.raises(SystemExit, match="canonical"):
@@ -3703,3 +3704,123 @@ def test_triggers_refuse_an_unpinned_attempt_two_record(tmp_path: Path) -> None:
     (tmp_path / "d5a-2.json").write_bytes(json.dumps(recs["d5a"]).encode())  # bytes are not the pin
     with pytest.raises(SystemExit, match="pinned attempt-2 record"):
         B.cmd_run("triggers", tmp_path, tmp_path)
+
+
+def _sealed_campaign(
+    env: _D5bEnv, tmp_path: Path, mp: pytest.MonkeyPatch
+) -> tuple[Any, Path, bytes, bytes]:
+    """A sealed campaign checked by the real ``d5b_check_campaign``: records, ledger path, the
+    sealed ledger bytes and other bytes of a valid ledger."""
+    recs, _part, led_dir = _e2e(env, tmp_path, mp, SC_FULL)
+    led = led_dir / "seed-ledger.json"
+    sealed = led.read_bytes()
+    other = json.dumps(dict(json.loads(sealed), note="altered")).encode("utf-8")
+    assert other != sealed and B.ledger_validate(json.loads(other)) is None
+    return recs, led, sealed, other
+
+
+def _write_at_parse(mp: pytest.MonkeyPatch, path: Path, data: bytes) -> None:
+    """Replace the ledger file right after it has been parsed (``ledger_validate`` follows)."""
+    orig = B.ledger_validate
+
+    def validate(doc: Any) -> Any:
+        path.write_bytes(data)
+        return orig(doc)
+
+    mp.setattr(B, "ledger_validate", validate)
+
+
+def test_triggers_read_the_ledger_once(
+    d5b_env: _D5bEnv, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recs, led, sealed, _other = _sealed_campaign(d5b_env, tmp_path, monkeypatch)
+    reads: list[str] = []
+
+    def counted(orig: Any) -> Any:
+        def opener(file: Any, *a: Any, **kw: Any) -> Any:
+            if isinstance(file, str | Path) and Path(file) == led:
+                reads.append(str(file))
+            return orig(file, *a, **kw)
+
+        return opener
+
+    with monkeypatch.context() as m:
+        m.setattr(Path, "open", counted(Path.open))  # read_bytes / read_text
+        m.setattr("builtins.open", counted(open))
+        res = B.run_triggers(recs, CHAIN, out=led.parent)
+    assert len(reads) == 1
+    assert res["ledger_sha256"] == B.sha256_bytes(sealed)
+
+
+def test_triggers_refuse_a_ledger_restored_before_the_closure_check(
+    d5b_env: _D5bEnv, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recs, led, sealed, other = _sealed_campaign(d5b_env, tmp_path, monkeypatch)
+    led.write_bytes(other)  # parsed altered; the sealed bytes are back before the closure check
+    _write_at_parse(monkeypatch, led, sealed)
+    with pytest.raises(SystemExit, match="record directory files differ"):
+        B.run_triggers(recs, CHAIN, out=led.parent)
+    assert led.read_bytes() == sealed
+
+
+def test_triggers_ledger_changed_after_the_read_changes_nothing(
+    d5b_env: _D5bEnv, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recs, led, sealed, other = _sealed_campaign(d5b_env, tmp_path, monkeypatch)
+    want = B.run_triggers(recs, CHAIN, out=led.parent)
+    _write_at_parse(monkeypatch, led, other)
+    got = B.run_triggers(recs, CHAIN, out=led.parent)
+    assert led.read_bytes() == other
+    assert got == want and got["ledger_sha256"] == B.sha256_bytes(sealed)
+
+
+# --- the committed triggers record is reproduced (needs the local host-record archive) ----------
+COLLECT_RUN_COMMITTED = "RUN-20261220T161042Z-3bfcce5e"
+
+
+def _tree_state(top: Path) -> dict[str, tuple[int, int]]:
+    return {str(f): (f.stat().st_size, f.stat().st_mtime_ns) for f in sorted(top.rglob("*"))}
+
+
+def test_committed_triggers_record_is_reproduced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``run_triggers`` on the committed records, with the host records up to the collection run
+    as the archive (later runs left out), plus the header of the ``triggers`` command, equals the
+    committed ``b2/triggers.json`` byte for byte (the code identity taken from that record)."""
+    src = B.d5b_host_records_dir()
+    if not (src / f"{COLLECT_RUN_COMMITTED}.json").is_file():
+        pytest.skip(f"local host-record archive absent ({COLLECT_RUN_COMMITTED} not in {src})")
+    view = tmp_path / "host-run-records"
+    view.mkdir()
+    for f in src.glob("RUN-*.json"):
+        if (
+            re.fullmatch(r"RUN-\d{8}T\d{6}Z-[0-9a-f]{8}", f.stem)
+            and f.stem <= COLLECT_RUN_COMMITTED
+        ):
+            (view / f.name).write_bytes(f.read_bytes())
+    assert len(list(view.iterdir())) == 348
+    monkeypatch.setattr(B, "d5b_host_records_dir", lambda: view)
+    results = B.ROOT / "validation" / "results"
+    before = _tree_state(results)
+    out = B.canonical_b2_dir()
+    committed = (out / "triggers.json").read_bytes()
+    recs = {
+        n: json.loads((out / f"{n}.json").read_text(encoding="utf-8"))
+        for n in ("d1", "d2", "d3", "d3a", "d4", "d5")
+    }
+    raw2 = (out / B.D5A_RECORD[2]).read_bytes()
+    assert B.d5a_attempt2_problem(raw2) is None
+    raw1 = (out / B.D5A_RECORD[1]).read_bytes()
+    assert B.d5a_attempt1_problem(raw1) is None
+    recs["d5a"], recs["d5a_fail"] = json.loads(raw2), json.loads(raw1)
+    chain = json.loads((B.ROOT / B.CHAIN_REL).read_text(encoding="utf-8"))
+    body = B.run_triggers(recs, chain, out=out, d5a_sha256=B.sha256_bytes(raw2))
+    acqs = [a for r in recs.values() for a in r.get("data_acquisitions", [])]
+    uniq = {json.dumps(a, sort_keys=True): a for a in acqs}
+    full = B.common("triggers", B.TABLE_ID, list(uniq.values()), []) | body
+    recorded = json.loads(committed)
+    for k in ("code_sha", "src_ionmc_tree", "scripts_tree_sha256"):
+        full[k] = recorded[k]
+    assert B.write_json(tmp_path / "triggers.json", full).read_bytes() == committed
+    assert _tree_state(results) == before
