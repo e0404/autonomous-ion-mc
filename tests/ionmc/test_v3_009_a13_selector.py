@@ -290,17 +290,32 @@ def _key_paths(obj: Any, prefix: str = "") -> list[str]:
 # -- test 5: capability report, pre/post -----------------------------------------------------------
 
 
+A17_WORDS = "; status: unvalidated (V3-009 A-17)"
+A17_STATUS = {"scope": "ion-nuclear", "status": "unvalidated", "amendment": "V3-009 A-17"}
+
+
+def _strip_a17_words(report: dict[str, Any]) -> None:
+    """Remove exactly the A-17 (8)(c) words from the three ion nuclear entry texts."""
+    for ion in ("alpha", "carbon12", "oxygen16"):
+        text = report["species_details"][ion]["nuclear"]
+        assert text.endswith(A17_WORDS)
+        report["species_details"][ion]["nuclear"] = text.removesuffix(A17_WORDS)
+
+
 def test_capability_reports_equal_the_pre_a13_file_except_the_one_key() -> None:
     flip = _flip()
     pre = json.loads(A13_HISTORY.read_text())
     assert pre["date"] == "2026-12-20" and len(pre["commit"]) == 40
     live = json.loads(json.dumps(ionmc.capabilities()))
+    _strip_a17_words(live)
     assert json.dumps(live, sort_keys=True, separators=(",", ":")) == json.dumps(
         pre["capabilities"], sort_keys=True, separators=(",", ":")
     )
     live_n = json.loads(json.dumps(ionmc.capabilities(nuclear=True)))
     assert live_n["nuclear"]["ion"]["candidates"] == CANDIDATE_LITERAL
     del live_n["nuclear"]["ion"]["candidates"]
+    assert live_n["nuclear"]["ion"].pop("validation_status") == A17_STATUS
+    _strip_a17_words(live_n)
     assert json.dumps(live_n, sort_keys=True, separators=(",", ":")) == json.dumps(
         pre["capabilities_nuclear"], sort_keys=True, separators=(",", ":")
     )

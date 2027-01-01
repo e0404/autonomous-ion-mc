@@ -98,7 +98,15 @@ SPECIES_AXIS: tuple[dict[str, object], ...] = tuple(
 N_SPECIES = len(SPECIES_AXIS)  # 16
 
 #: keys that exist in schema 1.2 only (a 1.0/1.1 document carrying one is refused)
-TOP_KEYS_1_2 = ("species_axis",)
+TOP_KEYS_1_2 = ("species_axis", "validation_status")
+#: [V3-009 A-17 (8)(c)] the only value of the optional top-level key ``validation_status``: the
+#: writer adds it to every ion + nuclear run, the reader refuses any other value and refuses the
+#: key in any other run; a bundle without it stays readable
+VALIDATION_STATUS_ION_NUCLEAR: dict[str, str] = {
+    "scope": "ion-nuclear",
+    "status": "unvalidated",
+    "amendment": "V3-009 A-17",
+}
 RTOL_DERIVED = 1e-12  # tier-1 relative tolerance of the derived ion + nuclear fields
 
 # registered model ``bethe-ionmc-v2`` (decision 0047 section 8; a data copy of the registry entry,

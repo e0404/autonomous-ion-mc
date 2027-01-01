@@ -145,3 +145,9 @@ run time from the user's verified provenance cache (SHA-256 pinned), never commi
 repository and never redistributed with the package; the ICRU report is cited, not reproduced; no
 value derived node by node from the arrays is committed. In every other run the arrays remain an
 evaluation reference.
+
+## Toshito et al. (2007), carbon on water partial cross sections
+
+`src/ionmc/nuclear/data/toshito_2007_table3.json` contains values of Table III of T. Toshito
+et al., Phys. Rev. C 75 (2007) 054606, arXiv:nucl-ex/0703043. The licence text of that source
+was not read; no licence is claimed for these values.

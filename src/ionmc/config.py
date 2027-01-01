@@ -22,6 +22,7 @@ from typing import Any, Literal
 import numpy as np
 
 from ionmc import nuclear_controls as _nuclear_controls
+from ionmc._result_schema_1_0 import ICRU_I_VALUE_EV, WATER_FRACTIONS
 from ionmc._result_schema_1_2 import N_SPECIES
 from ionmc._validate import choice, fail, integer, real
 from ionmc.errors import BackendUnavailableError
@@ -1303,6 +1304,25 @@ class D5ProtonSetup:
     rows: tuple[Any, ...]
 
 
+def _is_campaign_water(geometry: VoxelGeometry) -> bool:
+    """True if the geometry is the water of the ion campaigns (V3-009 A-17, second dated
+    correction (8)(a)): every material has H and O alone with mass fractions within 1e-4 of
+    water, a density within 1e-6 of 1 g/cm3 and a mean excitation energy within 1e-9 eV of
+    78 eV, and every voxel density override is within 1e-6 of 1 g/cm3. The material name is not
+    used. Same comparisons as the ``water_i78`` rule of ``results._check_material_rule``."""
+    for m in geometry.materials:
+        fr = m.mass_fractions
+        if not (
+            set(fr) == set(WATER_FRACTIONS)
+            and all(abs(fr[k] - v) <= 1e-4 for k, v in WATER_FRACTIONS.items())
+            and abs(m.density_g_cm3 - 1.0) <= 1e-6
+            and abs(m.mean_excitation_eV - ICRU_I_VALUE_EV) <= 1e-9
+        ):
+            return False
+    rho = geometry.density_g_cm3
+    return rho is None or bool(np.all(np.abs(rho - 1.0) <= 1e-6))
+
+
 def _d5_proton_setup(geometry: VoxelGeometry) -> D5ProtonSetup:
     """Load the 0041 table ``D5_PROTON_TABLE_ID`` and its rows of the geometry materials (the
     loader and ``material_rows`` fail closed: missing / stale table, element without an entry)."""
@@ -1524,7 +1544,6 @@ def _ion_nuclear_tables(
         tuple((sym, float(w) / ELEMENTS[sym].A_g_mol) for sym, w in m.mass_fractions.items())
         for m in geometry.materials
     )
-    water_only = all(m.name == WATER.name for m in geometry.materials)
     return IonNuclearSetup(
         table=table,
         kin=kin,
@@ -1537,7 +1556,7 @@ def _ion_nuclear_tables(
         kappa_z1=float(table.info["kappa_z1"]),
         mat_elements=mat_elements,
         producible=producible(src.projectile, True),
-        evidence_class="evidence" if water_only else "theory-only",
+        evidence_class="evidence" if _is_campaign_water(geometry) else "theory-only",
         nuclear_control=ctl["control"],
         ion_candidate=ph.nuclear_ion_candidate,
         d5_proton=(

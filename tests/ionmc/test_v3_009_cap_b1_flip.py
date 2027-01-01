@@ -305,7 +305,11 @@ def test_cap_b1_nuclear_section_post_flip() -> None:
     # the A-13 key `candidates` is compared against
     # tests/ionmc/data/cap_a13_history/pre-a13-2026-12-20.json (test_v3_009_a13_selector.py)
     live["ion"] = {k: v for k, v in live["ion"].items() if k != "candidates"}
-    assert {k for k in live["ion"] if k not in old["ion"]} == {"backends", "backend_qualification"}
+    assert {k for k in live["ion"] if k not in old["ion"]} == {
+        "backends",
+        "backend_qualification",
+        "validation_status",  # [V3-009 A-17 (8)(c)]
+    }
     for k in old["ion"]:
         assert live["ion"][k] == old["ion"][k], k
     for k in changed - {"ion"}:

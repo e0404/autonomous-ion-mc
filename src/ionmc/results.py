@@ -1114,6 +1114,7 @@ def build_document(
     if result.ion_nuclear_tallies and schema_version == frozen12.SCHEMA_VERSION:
         doc["accounting"]["ion_nuclear"] = _ion_nuclear_accounting(result)
         doc["species_axis"] = [dict(r) for r in frozen12.SPECIES_AXIS]
+        doc["validation_status"] = dict(frozen12.VALIDATION_STATUS_ION_NUCLEAR)
     if is_bl:
         doc["beamlets"] = _beamlets_block(cfg, requested)
         if cfg.influence is not None:
@@ -3136,6 +3137,9 @@ def _check_ion_nuclear_keys(doc: dict[str, Any], version: str) -> None:
             raise _fail(f"ion + nuclear document: missing {sorted(missing)}")
         _need(doc["species_axis"] == [dict(r) for r in frozen12.SPECIES_AXIS],
               "species_axis differs from the frozen species axis")  # fmt: skip
+        if "validation_status" in doc:
+            _need(doc["validation_status"] == frozen12.VALIDATION_STATUS_ION_NUCLEAR,
+                  "validation_status differs from the frozen value")  # fmt: skip
     elif found:
         raise _fail(f"key {found[0]!r} is only part of an ion + nuclear document")
 

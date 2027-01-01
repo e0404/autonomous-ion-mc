@@ -29,6 +29,12 @@ Arrays = Mapping[str, "np.ndarray[Any, Any]"]
 Doc = Mapping[str, Any]
 
 LAST_LINE = "Not a clinical claim."
+#: [V3-009 A-17 (8)(c)] printed when result.json holds ``validation_status``
+UNVALIDATED_ION_NUCLEAR_LINE = (
+    "Unvalidated capability (V3-009, amendment A-17): the ion nuclear interaction and "
+    "fragmentation model failed required comparisons with the specified TOPAS configuration "
+    "and has no accepted validation against measured data."
+)
 SHARED_LINEAGE_NOTE = "shared stopping-data lineage; transport agreement only"
 EVIDENCE_FENCE = "```evidence"
 _RESERVED = re.compile(r"\bvalidated\b")
@@ -915,6 +921,8 @@ def render_report(doc: Doc, arrays: Arrays) -> str:
     lines += _accounting(doc)
     lines += _schema12(doc, arrays)
     lines += _missing(doc)
+    if "validation_status" in doc:
+        lines += [UNVALIDATED_ION_NUCLEAR_LINE, ""]
     lines += [LAST_LINE]
     return "\n".join(lines) + "\n"
 
