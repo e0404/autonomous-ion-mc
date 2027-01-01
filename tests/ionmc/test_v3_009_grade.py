@@ -1857,7 +1857,8 @@ def test_c2_regen_missing_cache_run_is_rejected(
 
 # -- FX39 (finding I2): grading uses the verified snapshot of the TOPAS records ----------------
 @pytest.mark.parametrize("rel", ["topas-c2/case-16.json", "topas-c2/report-only/case-12.json",
-                                 "topas/case-1.json"])  # fmt: skip
+                                 "topas/case-1.json",
+                                 f"topas-c2/runs/{c2_run_id(16, 0)}.json"])  # fmt: skip
 def test_fx39_change_after_regeneration_does_not_reach_the_grade(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rel: str
 ) -> None:

@@ -297,6 +297,30 @@ def test_pfilt_record_binds_and_reports(tmp_path: Path) -> None:
     assert "NaN" not in text
 
 
+def test_pfilt_filt_file_replaced_after_binding_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rid = make_run(tmp_path, 4, 12, z_p=6)
+    work = tmp_path / rid / "work"
+    TIO._write_filt(work, 6, 200, n=1000)
+    inv = common.inventory(work, allow_internal_links=True)
+    _resign(tmp_path, rid, output_files_sha256=common.digest(inv), output_count=len(inv))
+    (tmp_path / rid / "transfer-manifest.json").write_text(
+        json.dumps({"files": {f"work/{k}": v for k, v in inv.items()}})
+    )
+    bind = REC.bind_run
+
+    def bind_then_replace(*args: Any, **kwargs: Any) -> Any:
+        b = bind(*args, **kwargs)  # record and inventory verified here
+        p = work / "flu_ancestor.csv"
+        p.write_text(p.read_text() + "# replaced\n")  # before the scorer files are read
+        return b
+
+    monkeypatch.setattr(REC, "bind_run", bind_then_replace)
+    with pytest.raises(REC.RecordsError, match="flu_ancestor.csv differs from the signed work"):
+        REC.pfilt_record(rid, tmp_path, root=ROOT, git=FakeGit().git(), trust=TRUST)
+
+
 def _resign(cache: Path, rid: str, **fields: Any) -> None:
     rec = json.loads((cache / rid / "record.json").read_text())
     rec.pop("attestation")
@@ -589,6 +613,38 @@ def test_c2_case_records_carry_campaign_and_seal(tmp_path: Path) -> None:
         rec = json.loads(r[rel])
         assert rec["campaign"] == 2 and rec["seal"] == seal
     assert seal["seal_manifest_commit"]
+
+
+def _replace_after_bind(monkeypatch: pytest.MonkeyPatch, rid: str) -> None:
+    """Rewrite ``work/flu_z1.csv`` of run ``rid`` once its record and inventory are verified."""
+    bind = REC.bind_run
+
+    def bind_then_replace(run_dir: Path, run_id: str, *args: Any, **kwargs: Any) -> Any:
+        b = bind(run_dir, run_id, *args, **kwargs)
+        if run_id == rid:
+            p = Path(run_dir) / "work" / "flu_z1.csv"
+            p.write_bytes(p.read_bytes() + b"\n")
+        return b
+
+    monkeypatch.setattr(REC, "bind_run", bind_then_replace)
+
+
+def test_c1_scorer_file_replaced_after_binding_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runs = make_case(tmp_path)
+    _replace_after_bind(monkeypatch, runs[1][2])
+    refuse(runs, tmp_path, "flu_z1.csv differs from the signed work inventory")
+
+
+@pytest.mark.parametrize("index", [0, 4, 8], ids=["blind", "report-only", "pa-smoke"])
+def test_c2_scorer_file_replaced_after_binding_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, index: int
+) -> None:
+    runs = c2_runs(tmp_path)
+    _replace_after_bind(monkeypatch, runs[index][2])
+    with pytest.raises(REC.RecordsError, match="flu_z1.csv differs from the signed work inventory"):
+        build_c2(runs, tmp_path)
 
 
 def _smoke_env(monkeypatch: pytest.MonkeyPatch) -> None:

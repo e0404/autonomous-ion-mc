@@ -1500,7 +1500,8 @@ def executed_argv(rid: str, host_records: Path, planned: list[str]) -> list[str]
 
 def cmd_bind(row: int, attempt: int) -> int:
     """One-to-one: every planned record of (row, attempt) must exist exactly once across ``RUN-*``, be
-    verified against its signed host run and equal its published-manifest entry; nothing is overwritten."""
+    verified against its signed host run and equal its published-manifest entry; nothing is overwritten.
+    Only records of the pinned seed ledger are written (``_ledger_problem``)."""
     names = planned_record_names(row, attempt)
     gen = D.generated_dir()
     host_records = D.host_records_dir()
@@ -1552,6 +1553,12 @@ def cmd_bind(row: int, attempt: int) -> int:
     ledger_text = dumps(ledger)
     if sha256_bytes(ledger_text.encode()) != B1_LEDGER_SHA256:  # before any write
         raise SystemExit(f"refused: this bind would change the seed ledger away from B1_LEDGER_SHA256: {B1_CLOSED}")
+    # ``ledger`` is now the pinned ledger: every record must be one of its consumed records (a row or
+    # attempt without entries changes nothing above and is refused here, before any write)
+    for dest, data, held, _rec, _rid in plan:
+        problem = _ledger_problem(ledger["entries"], dest.name, data if held is None else held)
+        if problem is not None:
+            raise SystemExit(f"refused: {problem}: {B1_CLOSED}")
     B1_DIR.mkdir(parents=True, exist_ok=True)
     for dest, data, held, _rec, _rid in plan:
         if held is None:

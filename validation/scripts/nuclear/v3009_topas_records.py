@@ -668,14 +668,14 @@ def _bind_run(
 
 
 @contextlib.contextmanager
-def _verified_work(b: dict[str, Any]) -> Iterator[Path]:
-    """A private directory holding the scorer files (``case_json['expected_outputs']``) of the bound run
-    ``b``, each read once from ``work/`` and equal to its signed inventory entry; refused otherwise.  The
-    parsers read only these verified bytes."""
+def _verified_work(b: dict[str, Any], names: list[str] | None = None) -> Iterator[Path]:
+    """A private directory holding the scorer files the calling parser reads (``names``, default all of
+    ``case_json['expected_outputs']``) of the bound run ``b``, each read once from ``work/`` and equal to
+    its signed inventory entry; refused otherwise.  The parsers read only these verified bytes."""
     rid, work = b["record"]["run_id"], Path(b["work_dir"])
     stop = f"{STOP_REF}: " if b["bundle"].startswith("v3009c3-") else ""
     with tempfile.TemporaryDirectory() as tmp:
-        for name in b["case_json"]["expected_outputs"]:
+        for name in b["case_json"]["expected_outputs"] if names is None else names:
             ent = b["inventory"].get(name)
             if ent is None:
                 raise RecordsError(f"{stop}{rid}: work/{name} is not in the signed work inventory")
@@ -1838,7 +1838,10 @@ def pfilt_record(
         root=root,
     )
     z_p, _a = gen.registry(gen.CASES[c][0])
-    with _verified_work(b) as work:
+    # exactly the files io.filter_consistency reads (no IDD or lateral files)
+    names = [f"flu_z{z}.csv" for z in range(1, z_p + 1)]
+    names += ["flu_charged_all.csv", f"flu_prim_z{z_p}.csv", "flu_ancestor.csv", "eflu_zp.csv"]
+    with _verified_work(b, names) as work:
         fc = io.filter_consistency(work, int(b["case_json"]["histories"]), z_p)
     return str(
         io.dumps(

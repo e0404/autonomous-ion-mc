@@ -464,6 +464,72 @@ def test_bind_refuses_a_record_appearing_after_the_comparison(
     assert (b1 / "seed-ledger-b1.json").read_bytes() == before
 
 
+# -- FX39b: cmd_bind writes only records of the pinned ledger ------------------------------
+def _pinned_world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, row: int, attempt: int) -> Path:
+    """A copy of the committed seed ledger and synthetic host artifacts of (row, attempt); only the
+    host-run verification is stubbed."""
+    b1, gen = tmp_path / "b1", tmp_path / "generated"
+    b1.mkdir()
+    committed = ROOT / "validation/results/nuclear/v3-009/b1/seed-ledger-b1.json"
+    (b1 / "seed-ledger-b1.json").write_bytes(committed.read_bytes())
+    monkeypatch.setattr(B, "B1_DIR", b1)
+    monkeypatch.setattr(B, "LEDGER_B1", b1 / "seed-ledger-b1.json")
+    monkeypatch.setattr(D, "generated_dir", lambda: gen)
+    monkeypatch.setattr(D, "host_records_dir", lambda: tmp_path / "records")
+    out = gen / "RUN-1" / "v3009b1" / str(row)
+    out.mkdir(parents=True)
+    suffix = f"-attempt-{attempt}.json"
+    cmd = {14: "par-hist", 17: "perf", 18: "par-fn-record"}.get(row, "par-stat")
+    for name in B.planned_record_names(row, attempt):
+        part = name.removesuffix(suffix)
+        control = B.CONTROL if part.endswith("warp-control") else None
+        rec = {"row": row, "cmd": cmd, "attempt": attempt, "control": control,
+               "case": next((c for c in (*B.PC, *B.PERF_CASES) if c in part), None),
+               "side": "warp" if "warp" in part else "python", "code_sha": "a" * 40,
+               "seeds": [B.seed_of(row, 99)], "verdict": "PASS"}  # fmt: skip
+        if row in B.ROWS_B:
+            rec["variant"] = "b"
+        (out / name).write_text(json.dumps(rec))
+
+    def verify(rid: str, g: Path, h: Path, sha: str, argv: list[str]) -> tuple[dict[str, str], str]:
+        files = {f"validation/generated/v3009b1/{row}/{f.name}": B.sha256_bytes(f.read_bytes())
+                 for f in out.glob("*.json")}  # fmt: skip
+        return files, "h" * 64
+
+    monkeypatch.setattr(D, "verify_host_run", verify)
+    return b1
+
+
+@pytest.mark.parametrize(
+    ("row", "attempt", "match"),
+    [
+        (14, 3, "no consumed seed-ledger entry"),
+        (17, 3, "B1_PINNED_SHA256"),
+        (18, 3, "no consumed seed-ledger entry"),
+        (19, 3, "no consumed seed-ledger entry"),
+        (20, 3, "no consumed seed-ledger entry"),
+        (15, 2, "no consumed seed-ledger entry"),
+        (16, 2, "no consumed seed-ledger entry"),
+        (14, 2, "differs from the seed ledger record_sha256"),  # other bytes than the recorded ones
+    ],
+)
+def test_bind_writes_only_records_of_the_pinned_ledger(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    real_pin: None,
+    real_ledger: None,
+    row: int,
+    attempt: int,
+    match: str,
+) -> None:
+    b1 = _pinned_world(tmp_path, monkeypatch, row, attempt)
+    before = (b1 / "seed-ledger-b1.json").read_bytes()
+    with pytest.raises(SystemExit, match=match):
+        B.cmd_bind(row, attempt)
+    assert [f.name for f in b1.iterdir()] == ["seed-ledger-b1.json"]
+    assert (b1 / "seed-ledger-b1.json").read_bytes() == before
+
+
 # -- 3b. attempts 2-3: grade-record unlock, ledger attempt N, planned-seed refusal ---------
 @pytest.mark.parametrize(
     "row,grade",
