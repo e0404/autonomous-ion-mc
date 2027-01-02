@@ -36,6 +36,16 @@ Repository paths are relative to the repository root.
   measured rates; FG-1b of an unselected route is diagnostic only; on the EM route FG-1e is evaluated from the
   creation-point data of recorded ParentID = 1 products without inference, else NOT EVALUABLE ("feasibility not
   established"). No threshold, node or cap changes.
+- **Start of V3-015 (2027-01-02):** the V3-009 merge has taken place, and V3-015 starts. PR #97 was squash-merged into
+  `v3/develop` as bd73f8d77a2dcb27e4942a816feda24faa784a2e (head L2 = bfb9f3c21a35b0b3bca0b415ceacf047eeaabab2, same
+  tree) as an explicitly non-validated capability under amendment A-17 of `validation/plans/v3-009-acceptance.md`;
+  section F of that plan is not met.
+  - Decision 0048 stays Proposed / OPEN until the FG-1 outcome amendment, and no library arm inherits evidence from this
+    merge.
+  - Nothing in §0 to §7 changes. Next are the steps of §6 "Later": FG-1 bundles and reader, pilot, FG-1 outcome
+    amendment.
+  - Identifiers, the full suite at the merged state and the open CI observation: Status entry of 2027-01-02 in
+    `validation/plans/v3-015-acceptance.md`. Not a clinical claim.
 
 ---
 

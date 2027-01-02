@@ -713,3 +713,14 @@ OPEN. Not a clinical claim."
   the derivation commit 7b79878d and its tree 3845bd83... (the LV-tier reproduction test compares the recomputed
   predictions, including the tree key, with the committed file; the sealed V3-013 values are untouched). Not a
   clinical claim.
+
+- 2027-01-02 (orchestrator, recorded by the first commit of V3-015, as the third dated correction to A-17, item (4)(c),
+  of `validation/plans/v3-009-acceptance.md`, line 3755, prescribes): known local failure after the V3-009 merge
+  (bd73f8d7). `tests/ionmc/test_steps_v13.py::test_predictions_reproduce_from_the_committed_inputs` fails where the
+  ICRU 90 object is in the cache, because V3-009 changed `src/ionmc` and the committed `vc-predictions.json` records
+  the tree of 7b79878d. At the V3-009 head bfb9f3c2 (same tree as bd73f8d7; log 20270102T034510Z-ci-equivalent-l2) the
+  message is ('/src_ionmc_tree', '3845bd83165b96cb12f23394069cff76ab6533db',
+  'aa59c0d600800b0f8855006a406a71b1b2806bc1'). The tree id is the last key compared, so every entry before it agreed
+  within the tolerances of the test. Unlike on 2026-11-25 and 2026-11-28, the predictions were not derived again, and
+  neither the record nor the test was edited. Open maintenance item of V3-013: a new derivation of these predictions,
+  and how the old record is kept. Until it is done, the test also fails locally on `v3/develop`. Not a clinical claim.

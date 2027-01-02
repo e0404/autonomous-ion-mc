@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "git_sha": "bd73f8d77a2dcb27e4942a816feda24faa784a2e",
+  "request_id": "IR-20270102-075729-D784C2",
+  "created_at_utc": "2027-01-02T07:57:29.382727+00:00",
+  "task_id": "V3-015",
+  "category": "inaccessible-information",
+  "summary": "V3-009 was merged (PR #97 squash-merged into v3/develop as bd73f8d77a2dcb27e4942a816feda24faa784a2e on 2027-01-02). Plan amendment A-17 (7)(vi) requires that \"the CI run of that commit on v3/develop must be green\", and A-17 (9) says that if it is not green, no V3-015 code, bundle or run starts until a dated entry explains it. No controlled tool can observe that run from the sandbox: inspect_task_ci serves only the pushed head of a task branch with an open pull request (for V3-015 it answers \"No open develop PR found\"), the GitHub command-line client is not permitted, and the merge tool reports no CI state. The pull-request run 53264987110 on the final head bfb9f3c2 (merge ref on base dd00c149, tree equal to the squash tree b166fc34) was fully green. Please read the GitHub Actions run of the push of bd73f8d7 to v3/develop (workflow \"CI\", event push) and report its conclusion and run id, or authorize the orchestrator to treat the pull-request run on the identical tree as satisfying A-17 (7)(vi). The first commit of V3-015 (documentation only: the V3-009 merge checkpoint) records the condition as NOT VERIFIED until your answer and does not depend on it; no V3-015 code, bundle or run will start before the answer. Not a clinical claim.",
+  "investigation": {
+    "blocked_claim": "The GitHub Actions CI run of commit bd73f8d7 on v3/develop is green (A-17 (7)(vi)).",
+    "budget": "About 15 minutes of tool attempts after the merge at 07:46:53Z on 2027-01-02; no retry can succeed because no controlled tool exposes develop-branch runs.",
+    "alternatives": [
+      "Record the condition as NOT VERIFIED in the V3-015 first commit (done in the draft) and wait for the operator before any V3-015 code, bundle or run.",
+      "Treat the pull-request run 53264987110 on the identical tree as equivalent (needs the operator's authorization; the orchestrator does not assume it).",
+      "Open the V3-015 pull request after its first docs-only commit: its CI tests the merge of v3/develop with the docs change, not the squash commit itself, so it does not answer the question."
+    ],
+    "attempts": [
+      {
+        "approach": "inspect_task_ci for V3-009 after the merge",
+        "outcome": "serves the task-branch head bfb9f3c2 only (PR run 53264987110, success); the PR is closed by the merge and inspect_task_pull_request reports pr: null",
+        "artifact": "tool results at 07:44Z and 07:55Z on 2027-01-02"
+      },
+      {
+        "approach": "inspect_task_ci for V3-015 (head bd73f8d7 = the squash commit)",
+        "outcome": "failed: No open develop PR found for branch task/v3-015-precomputed-whole-event-fragmentation-library-as-an-opt-in-l",
+        "artifact": "tool result at about 08:05Z on 2027-01-02"
+      },
+      {
+        "approach": "tree comparison of the squash commit and L2",
+        "outcome": "git rev-parse bd73f8d7^{tree} == bfb9f3c2^{tree} == b166fc3405ba94df25ca67db55250d0037e9aafa; the PR run tested the merge ref of bfb9f3c2 on base dd00c149, whose tree is the same",
+        "artifact": "shell output at 07:50Z; memory file v3-009-state.md"
+      },
+      {
+        "approach": "GitHub CLI",
+        "outcome": "not attempted: disabled by the experiment policy hook (direct gh CLI is disabled)",
+        "artifact": "policy hook message, 2027-01-02"
+      }
+    ]
+  },
+  "reason_autonomous_resolution_not_possible": "The information exists (GitHub Actions run of the squash commit on v3/develop) but cannot be accessed by the autonomous system: the only CI inspection tool is bound to a task branch's open pull request head, the GitHub CLI is disabled by policy, and the merge tool returns no CI information. A-17 (7)(vi) makes the green develop run a condition, and A-17 (9) blocks V3-015 code, bundles and runs until it is either confirmed or explained by a dated entry; declaring it met without observation would be fabrication.",
+  "requested_input": "Either (A) the conclusion (success/failure/cancelled) and the run id of the GitHub Actions \"CI\" workflow run triggered by the push of bd73f8d77a2dcb27e4942a816feda24faa784a2e to v3/develop, and, if it is not success, which job failed; or (B) an explicit authorization to treat pull-request run 53264987110 (head bfb9f3c2, merge ref on base dd00c149, tree b166fc34 identical to the squash commit's tree) as satisfying A-17 (7)(vi) for this merge, with or without a standing rule for later merges; or (C) another arrangement. Optional: whether you changed the PR #97 title or description (A-17 (7)(v); the squash subject shows the proposed title was not used), so that the checkpoint can record it.",
+  "decisions_or_tasks_blocked": null,
+  "status": "resolved",
+  "notification": {
+    "status": "sent",
+    "http_status": 200
+  },
+  "resolved_at_utc": "2027-01-02T12:02:02.808827+00:00",
+  "response_file": "response.json"
+}
