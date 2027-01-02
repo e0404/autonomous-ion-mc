@@ -327,3 +327,53 @@ None in L0. Phase L3 lists its evaluation-role sets by acquisition id: only sets
       unchanged. The next step is D.3, the code commit, subject to (4) and (5). No V3-009 row, verdict, tolerance, table,
       default or record changes; section F of the V3-009 plan stays unmet, and the merge satisfies no requirement.
       Not a clinical claim.
+- 2027-01-02 (second commit of V3-015, documentation only; dated clarification of the first-commit entry above, answering Codex REVIEW-fbe49c552018419f980b7d1fc45118fc on 3e685c50, verdict changes_required; nothing above is rewritten):
+  (1) Restoration of the skipped tests, per test (corrects the expectation in items (5) and (6) above, which named no
+      evidence). Checked on 2027-01-02 from this worktree:
+      (a) Git objects. The historical V3-009 commits the tests resolve (14497245 for the campaign-1 summary; de0c2a15, 96720385 and eb64e763 for the TOPAS records) are present
+          here, although none is an ancestor of the squash commit: the task branch
+          `task/v3-009-nuclear-reaction-cross-sections-and-projectile-fragmentation` is preserved in the shared
+          repository and `git cat-file -e <sha>^{commit}` succeeds for all four. The squash commit itself carries none
+          of that history; a fresh clone without the task branch would not resolve them.
+      (b) Host-run records (`test_v3_009_b2.py` 1, `test_v3_009_c3_seal.py` 3). The V3-009 archive persists:
+          `list_host_run_records` for V3-009 returned 401 runs with records available. `materialize_host_run_records`
+          writes into the cache of the task that owns the archive, and that worktree is retired: a call for V3-015 with
+          the V3-009 run id RUN-20261206T043458Z-c5e50a26 failed (tool error), as did `list_host_run_records` for
+          V3-015. No controlled path from V3-015 to those records exists today. The four tests stay skipped until one
+          exists; the options are an infrastructure follow-up that serves another task's signed records read-only, or a
+          task-manager command that re-attaches a worktree to an existing task branch (today `create` refuses an ID whose
+          branch exists). Both need an infrastructure change; neither is attempted here or is a V3-015 step.
+      (c) Campaign-1 shard records (`test_v3_009_capprobe.py` 1, `validation/generated/*/v3009/evidence/*-s0.json`)
+          and the sealed campaign-1 table ca653279… (`test_v3_009_capprobe.py` 1). The shard records are published host-run outputs. The
+          record tool exports only record.json and the input manifest, so no controlled path to them is known, not even
+          for V3-009. That test also needs the sealed table. The sealed
+          table is a derived table of the campaign-1 builder path (the legacy loader); its rebuild recipe was not
+          identified for this entry. Both tests stay skipped.
+      (d) TOPAS runs (`test_v3_009_topas_records.py` 1, 52 reference-engine runs under `.ionmc-cache/reference-runs`).
+          `list_reference_artifacts` and `materialize_reference_artifacts` work from V3-015: `record.json` of
+          REF-b0f042348b128d68ad08-da6e0742 (3730 bytes, source SHA eb64e763) was materialized as a probe. The 52 runs
+          are expected to be restorable this way (one file of one run was tested); that restoration and the logged re-run of this test are a later dated entry.
+      (e) `test_perf_calibration_smoke.py` 1 and `test_perf_propose.py` 1 need an earlier commit touching
+          `benchmarks/transport/perf_calibration.py`; the squashed history has none. Not restorable by any cache step.
+      (f) Separation. Seven are reproductions of historical V3-009 evidence that need local data; CI skips them for
+          lack of it. Two (e) are regression tests of the calibration scripts that need earlier history; the shallow CI
+          checkout and the squashed history do not have it. All nine also execute code of the merged tree, and that code
+          path was not exercised at the squash commit. Their last passing run is the suite at L2 (identical tree); it is
+          historical evidence and is not counted as a run at the squash commit. The merged-tree comparison of item (5) above rests on the 17 baseline ids
+          and the 15 explained ids; the nine skips change neither. The sentence of item (5) above ("expected to
+          run again once … materialized again … through the controlled tools") holds only for (d).
+  (2) Clean-primary precondition for the V3-015 integration. IR-20270102-075729-D784C2 was generated in the primary
+      checkout, where its directory is untracked; its committed copy is in 3e685c50. Before `merge_task_pull_request` is
+      called for V3-015: every untracked intervention directory in the primary checkout is compared byte for byte with
+      its committed copy on the task branch, including the resolution once it exists, and removed only after that check
+      and under the operator's authorization, as the C1 step of the V3-009 integration did; any difference is a STOP.
+      The authoritative request and its resolution live in the intervention store of the controlled tool; the committed
+      copies are the branch's record. The merge is not called while the primary checkout is dirty.
+  (3) Times in `request.json` of IR-20270102-075729-D784C2 (file preserved unchanged). The attempt recorded as "tool
+      result at about 08:05Z" preceded the request's creation at 07:57:29Z; "08:05Z" is an estimate error, and the order
+      is fixed by the request quoting that attempt's failure text. The 07:44Z `inspect_task_ci` observation of the V3-009
+      head was made before the merge (07:46:53Z), while PR #97 was open; the 07:55Z `inspect_task_pull_request` result
+      (pr: null) was made after it. The approach label "after the merge" therefore applies to the 07:55Z result only. The "about 15 minutes" of
+      the budget field is also an estimate; the merge and the request are 10 min 36 s apart.
+  (4) State. No V3-015 code, bundle, seed or run exists; D.3 does not start before the develop-CI result is recorded
+      (item (4) of the first-commit entry). Not a clinical claim.
