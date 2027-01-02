@@ -377,3 +377,55 @@ None in L0. Phase L3 lists its evaluation-role sets by acquisition id: only sets
       the budget field is also an estimate; the merge and the request are 10 min 36 s apart.
   (4) State. No V3-015 code, bundle, seed or run exists; D.3 does not start before the develop-CI result is recorded
       (item (4) of the first-commit entry). Not a clinical claim.
+- 2027-01-02 (third commit of V3-015, documentation only; the operator's answer to IR-20270102-075729-D784C2, and the
+  consequences for items (4) and (9) of the first-commit entry):
+  (1) Answer, verbatim (paragraph breaks removed), resolved 2027-01-02T12:02:02Z through the intervention tool: "In response to
+      IR-20270102-075729-D784C2, Option A. The GitHub Actions CI workflow triggered by the push of
+      bd73f8d77a2dcb27e4942a816feda24faa784a2e to v3/develop completed successfully. Run ID 53268108396. All six jobs
+      passed. The PR title and description remain without the proposed A-17 updates. Authorize removal of this
+      intervention's untracked directory from the primary checkout after verifying byte-identical committed copies,
+      including the resolution. Record this response and resume the autonomous development loop, proceeding with
+      V3-015." The copies of `request.json` (the tool changed only `status` and added `resolved_at_utc` and `response_file`) and `response.json` are committed with this entry
+      under `reference_requests/interventions/IR-20270102-075729-D784C2/`; `README.md` is unchanged by the tool and
+      still reads "Status: open".
+  (2) A-17 (7)(vi). The operator reports the develop-branch run of bd73f8d7, run id 53268108396, as completed
+      successfully with all six jobs passed. The condition is recorded as MET on the operator's report; the run was not
+      observed from the sandbox, and the report is the record. With item (5) of the first-commit entry and the second
+      entry, no A-17 (9) condition remains open: the 15 new ids are explained, and the nine skips are no failure ids.
+      Step D.3 may start after this commit has passed its gates (Codex review, validation record, push, pull request, CI).
+      D.3 reads no V3-009 host-run record, shard record or TOPAS run, so the restoration of item (1) of the second entry
+      stays a later dated entry and does not precede D.3.
+  (3) PR text. Item (7) of the first-commit entry stands: the operator confirms that the title and description of PR #97
+      were not changed. The label is carried by decision 0047, the notices and the commit body of bd73f8d7.
+  (4) Removal. The operator authorizes the removal of the untracked directory of this request from the primary checkout
+      after byte-identical verification of the committed copies including the resolution. It is done after this commit,
+      with a logged comparison of the three files against this commit, and is recorded in the next dated entry. Item (2)
+      of the second entry (clean-primary precondition) is satisfied for this request only once that comparison and removal are recorded.
+  (5) Disclosure. The `operator_note` field of `response.json` says the answer was pasted "at about 12:30Z"; the
+      resolution timestamp in the same file is 12:02:02Z, and the note's time is an estimate error: the answer was pasted between the commit 13551da (11:59:31Z)
+      and that timestamp. The file
+      is preserved as written.
+  (6) Corrections to the second entry, answering Codex REVIEW-8b7b261d06294d7f922130f970b8cb87 on 13551da
+      (changes_required; one important, one minor finding):
+      (a) Item (2) of the second entry says the authoritative request and resolution "live in the intervention store of
+          the controlled tool". That is wrong. Both intervention scripts use the primary checkout itself:
+          `infrastructure/interventions/request_intervention.py:16` and `resolve_intervention.py:12` set the request
+          root to `reference_requests/interventions` under the repository root, and `resolve_intervention.py` locates
+          a request by its directory there (line 32). There is no separate store; telemetry records the request id, category and summary, but neither the full request nor the response.
+          Rules from here on: an OPEN request is never removed from the primary checkout, because the resolution needs
+          its directory; removal follows resolution and the byte-identical check of the committed copies including
+          `response.json`. Before `merge_task_pull_request` is called for V3-015, the primary checkout is verified clean
+          and on `v3/develop` by a logged `git status --porcelain` and `git branch --show-current`, because the tool
+          squashes the pull request on the remote first and only then runs `sync_develop`
+          (`infrastructure/tasks/task_integration.py:584-600`, called at line 659), which refuses a dirty checkout or another branch after
+          the remote squash has happened. An open V3-015 request therefore blocks the merge until it is resolved, copied, committed and removed. If
+          `sync_develop` refuses after the squash, work stops: the cause is recorded, a resolved directory is removed
+          only after a byte-identical check against the squash commit and under the operator's authorization, an open
+          one is not removed, and then the fast-forward is repeated.
+      (b) Item (1)(d) of the second entry: the probe run REF-b0f042348b128d68ad08-da6e0742 is the separate P-FILT smoke
+          run, whose id is not in `validation/results/nuclear/v3-009/topas-evidence-runs.txt`. The probe shows only that
+          V3-015 can read reference artifacts of a V3-009 run. Restoration of `test_v3_009_topas_records.py` needs the
+          complete artifacts of the 52 runs listed in that file, at the commits named there; the test also reads the
+          committed P-FILT summary.
+  (7) State. No V3-015 code, bundle, seed or run exists. Next: D.3, the code commit, prepared by a planning read of
+      sections B to E and Clarification 1. Not a clinical claim.

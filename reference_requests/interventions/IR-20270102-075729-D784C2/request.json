@@ -40,9 +40,11 @@
   "reason_autonomous_resolution_not_possible": "The information exists (GitHub Actions run of the squash commit on v3/develop) but cannot be accessed by the autonomous system: the only CI inspection tool is bound to a task branch's open pull request head, the GitHub CLI is disabled by policy, and the merge tool returns no CI information. A-17 (7)(vi) makes the green develop run a condition, and A-17 (9) blocks V3-015 code, bundles and runs until it is either confirmed or explained by a dated entry; declaring it met without observation would be fabrication.",
   "requested_input": "Either (A) the conclusion (success/failure/cancelled) and the run id of the GitHub Actions \"CI\" workflow run triggered by the push of bd73f8d77a2dcb27e4942a816feda24faa784a2e to v3/develop, and, if it is not success, which job failed; or (B) an explicit authorization to treat pull-request run 53264987110 (head bfb9f3c2, merge ref on base dd00c149, tree b166fc34 identical to the squash commit's tree) as satisfying A-17 (7)(vi) for this merge, with or without a standing rule for later merges; or (C) another arrangement. Optional: whether you changed the PR #97 title or description (A-17 (7)(v); the squash subject shows the proposed title was not used), so that the checkpoint can record it.",
   "decisions_or_tasks_blocked": null,
-  "status": "open",
+  "status": "resolved",
   "notification": {
     "status": "sent",
     "http_status": 200
-  }
+  },
+  "resolved_at_utc": "2027-01-02T12:02:02.808827+00:00",
+  "response_file": "response.json"
 }
