@@ -1,0 +1,55 @@
+{
+ "components": {
+  "channel_acc": "5f6bba14683fe1675e5c93f4cf9afc53775e853cb6b400dbefbe5f78d1a4c225",
+  "counter_names": "9a2c207a7997a356eb605af989093c0ace557f8b6e8a8e340f90930e6f8c0d08",
+  "counter_rows": "0372a4b822e8d0aac5ea1a7ba18b0a4d61c27f73813d646da806aed115f0dd9b",
+  "counter_sums": "b1fbf169cebbabae0b35353f99690734f50d5895c4c996e22e4c2b9c37926818",
+  "diag.control_displacement": "7592cec94bec05a0a07428949d049caf00ea8d27cf5fb7ade364fa43bddba6f5",
+  "diag.control_residual": "c16ea9c1cec8795a43068fa44117c1f42fd4c6f9a89fd6861a5ed4409ad0df60",
+  "diag.end_code": "86f10889bb8eb46dff4f2f5da8c294a8ac01776647309e2bb2b53bcee67f0152",
+  "diag.end_direction": "c76c15e86c7b5d200e9c4cc913b9d143ffe52b3e7e799581c23c3e0d1cc02313",
+  "diag.end_energy_mev": "50d6bf01d863b1c8f15bf796ead56c7ac5f1aa0c4aa1a9bae3223ec76a4aed31",
+  "diag.end_position_mm": "6d9d9577d9879d6d3b8108bb5ea55e6792a39a42bd48d867b37cf18f4e4395e2",
+  "diag.trace_float": "682f50bf38a720d729816b4a77e32152021b82e8f1b7f66c47986f22ad5a1305",
+  "diag.trace_int": "170eaefbb97db22c9351449631a4e1876b4076ae9c7de0776632879755c99c4a",
+  "edep[0]": "bb826c197662923e616a010b9a7270ae325c1de11cc0a4bfc6be1df4e1e91c8b",
+  "edep[1]": "cebce6a059d67cbe18895544dd2165dcfb6433c7b3d3a4de42b785f29870921c",
+  "edep[2]": "7b089f6af4bfa2a3da9d54faa3b975667a625de955a545ca90dbf38db4f6d4fd",
+  "edep_sp[0]": "3320c1596d9f70770bf851b5e85c618082a128d9b53c2187062ab17f77c74be8",
+  "edep_sp[1]": "570df55345056739f44b4fed67496771946c85de343805b6becb7bfdf83b7871",
+  "edep_sp[2]": "72a916092865a319e967c694d021445ee60309728970f4a14662d5d34a3d9749",
+  "meta_nuclear_diagnostics": "140bedbf9c3f6d56a9846d2ba7088798683f4da0c248231336e6a05679e4fdfe",
+  "ntally_names": "831d93970896226384496b8fa47037ac16291a1fc82560c5a220b8d3437addb3",
+  "nuc_diag": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+  "tally_components": "5c0b395b048468576ae3c7cf21babdbe3f5823fe8b0dc98b27dd51fe1031cec5",
+  "tally_rows": "c1bed14b9392a0a24cb2445e7c41f8e03d6b8614d6c864ae5bdbda746ae40a84"
+ },
+ "digest": "1428e0ce7e33753f6ba272009c67b99ba8a135a6f827d0df4b5ca3a652df729f",
+ "fingerprint": {
+  "cpu_model": "13th Gen Intel(R) Core(TM) i9-13900K",
+  "libc": [
+   "glibc",
+   "2.39"
+  ],
+  "machine": "x86_64",
+  "numpy": "2.5.3",
+  "platform": "Linux-6.18.40.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+  "python": "3.12.0"
+ },
+ "ion_candidate": {
+  "evidence_class": "a13-candidate",
+  "k1_status": "UNVALIDATED",
+  "labels": [
+   "single-node",
+   "same-technique"
+  ],
+  "name": "a12-k",
+  "table_id": "d89fb4213fd1bfdb78f5b6d662fa7b2a5877002ce60c2b75fca3202d95587f8a"
+ },
+ "n": 20,
+ "note": "regression guard, not an independent reference",
+ "npz_sha256": "160def0dec458c58be67b67f95b64da0555aed5c44680b91c44c698915a7a815",
+ "seed": 20901801,
+ "selector_commit": "ea14b449c168c8d969443bc51b15d221ee83ab25",
+ "table_id": "d89fb4213fd1bfdb78f5b6d662fa7b2a5877002ce60c2b75fca3202d95587f8a"
+}

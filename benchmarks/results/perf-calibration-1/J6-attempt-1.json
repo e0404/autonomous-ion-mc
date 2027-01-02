@@ -1,0 +1,2467 @@
+{
+ "amendment": "A-10",
+ "archive_file_sha256": "2981f8bde829e7619ce43f4abbdbd322f519600a3ae545cb0c5929748450e00b",
+ "archive_inventory": {
+  "complete_runs": 335,
+  "digest": "43554f2b64da0ad198cc938d5e37d2d118961626d34f785e614c6eab5634b258",
+  "file_sha256": "2981f8bde829e7619ce43f4abbdbd322f519600a3ae545cb0c5929748450e00b",
+  "run_id": "RUN-20261217T003053Z-34d27dec",
+  "total_runs": 335
+ },
+ "archive_inventory_digest": "43554f2b64da0ad198cc938d5e37d2d118961626d34f785e614c6eab5634b258",
+ "archive_run_id": "RUN-20261217T003053Z-34d27dec",
+ "archive_total_runs": 335,
+ "argv": [
+  "benchmarks/transport/perf_calibration.py",
+  "run",
+  "--job",
+  "J6",
+  "--attempt",
+  "1",
+  "--out",
+  "benchmarks/generated/perf-calibration-1",
+  "--cumulative-hours",
+  "0.85",
+  "--host-runs-total",
+  "335",
+  "--j0",
+  "benchmarks/results/perf-calibration-1/J0-attempt-2.json"
+ ],
+ "attempt": 1,
+ "budget_hours": 8.0,
+ "cap_h": 1.4,
+ "code_sha": "a884c7622523e88eabd62a99e578d36efd08c432",
+ "cpu_workers": 1,
+ "cumulative_hours_derived": 0.8458973336374928,
+ "cumulative_hours_in": 0.85,
+ "cumulative_hours_supplied": 0.85,
+ "device": "cpu",
+ "dirty": false,
+ "footer": "Not a clinical claim.",
+ "hardware": {
+  "cpu_model": "13th Gen Intel(R) Core(TM) i9-13900K",
+  "libc": "glibc 2.39",
+  "logical_cpus": 32,
+  "machine": "x86_64",
+  "platform": "Linux-6.18.40.1-microsoft-standard-WSL2-x86_64-with-glibc2.39"
+ },
+ "host_env": {
+  "IONMC_CACHE_DIR": ".ionmc-cache/ionmc-data",
+  "IONMC_REQUIRE_DATA": "1",
+  "IONMC_SINGLE_PROCESS": "1",
+  "MKL_NUM_THREADS": "1",
+  "NUMEXPR_NUM_THREADS": "1",
+  "OMP_NUM_THREADS": "1",
+  "OPENBLAS_NUM_THREADS": "1"
+ },
+ "host_env_before_numpy": true,
+ "host_record_sha256": "78cb2c3f69f613a2f2c1fcbec70bd6e9994771eb8059192ec97cc4886d29faeb",
+ "host_run_ids_seen": [
+  "RUN-20261206T043458Z-c5e50a26",
+  "RUN-20261206T043603Z-c1507697",
+  "RUN-20261206T043651Z-3627549e",
+  "RUN-20261206T043717Z-62871c8e",
+  "RUN-20261206T043742Z-77c326b7",
+  "RUN-20261206T043839Z-183006e5",
+  "RUN-20261206T043942Z-d37b0b4b",
+  "RUN-20261206T044028Z-f3725e61",
+  "RUN-20261206T044111Z-2c918fa8",
+  "RUN-20261206T044135Z-55e3f0cd",
+  "RUN-20261206T044201Z-8625fa17",
+  "RUN-20261206T044305Z-28a71f78",
+  "RUN-20261206T044404Z-cc0d5adc",
+  "RUN-20261206T044424Z-e85d51d5",
+  "RUN-20261206T044443Z-912051ef",
+  "RUN-20261206T044526Z-f654d590",
+  "RUN-20261206T044607Z-a09e8088",
+  "RUN-20261206T044620Z-27c542fc",
+  "RUN-20261206T044632Z-1d8b81a8",
+  "RUN-20261206T044653Z-480055fd",
+  "RUN-20261206T044717Z-416285f6",
+  "RUN-20261206T044744Z-2f73595d",
+  "RUN-20261206T044816Z-d34a8c6f",
+  "RUN-20261206T044839Z-003f2513",
+  "RUN-20261206T044905Z-7c3a7ef9",
+  "RUN-20261206T044929Z-78cd5d0f",
+  "RUN-20261206T044959Z-9e9b020a",
+  "RUN-20261206T045038Z-11081b4b",
+  "RUN-20261206T045119Z-e5269d5c",
+  "RUN-20261206T045151Z-c94154c3",
+  "RUN-20261206T045221Z-bf57e83b",
+  "RUN-20261206T045314Z-00b79c96",
+  "RUN-20261206T045410Z-7db098c4",
+  "RUN-20261206T045521Z-804875c5",
+  "RUN-20261206T045618Z-aaeb9de4",
+  "RUN-20261206T045639Z-35e5e119",
+  "RUN-20261206T045701Z-cf57a6a8",
+  "RUN-20261206T045739Z-7a86a2d5",
+  "RUN-20261206T045811Z-109f4269",
+  "RUN-20261206T045835Z-6a340bf2",
+  "RUN-20261206T045856Z-9664b8a2",
+  "RUN-20261206T045917Z-594f6e3e",
+  "RUN-20261206T045936Z-dc78a2c0",
+  "RUN-20261206T050043Z-991479a6",
+  "RUN-20261206T050145Z-2294fb01",
+  "RUN-20261206T050216Z-1c46dc0a",
+  "RUN-20261206T050247Z-cd354fa6",
+  "RUN-20261206T050315Z-7dbcca08",
+  "RUN-20261206T050342Z-492e1719",
+  "RUN-20261206T050400Z-53338c96",
+  "RUN-20261206T050417Z-57276fee",
+  "RUN-20261206T050430Z-bf6a6d51",
+  "RUN-20261206T050439Z-98d6c606",
+  "RUN-20261206T050453Z-203bdfbd",
+  "RUN-20261206T050511Z-182d3e29",
+  "RUN-20261207T100312Z-fd54de70",
+  "RUN-20261207T101033Z-3d9d6704",
+  "RUN-20261207T101757Z-de376c54",
+  "RUN-20261207T102943Z-0c8285d2",
+  "RUN-20261207T104123Z-1da30f20",
+  "RUN-20261207T105236Z-b0ce41d7",
+  "RUN-20261207T110349Z-2608bffa",
+  "RUN-20261207T112456Z-b8a120d8",
+  "RUN-20261207T114522Z-c646a96e",
+  "RUN-20261207T115502Z-d333ab51",
+  "RUN-20261207T120457Z-509f4d81",
+  "RUN-20261207T122524Z-c424fa8f",
+  "RUN-20261207T124559Z-7811a998",
+  "RUN-20261207T131230Z-cc60385c",
+  "RUN-20261207T133854Z-dfd8eabc",
+  "RUN-20261207T134836Z-48db4842",
+  "RUN-20261207T135820Z-f643c59b",
+  "RUN-20261207T141457Z-59ef57c5",
+  "RUN-20261207T143046Z-d64af5b4",
+  "RUN-20261207T144558Z-ebd2ade1",
+  "RUN-20261207T150117Z-d6157dad",
+  "RUN-20261207T150403Z-e424f74d",
+  "RUN-20261207T150648Z-7e0062be",
+  "RUN-20261207T151036Z-7dba4911",
+  "RUN-20261207T151422Z-6b042de3",
+  "RUN-20261207T151836Z-bc175abf",
+  "RUN-20261207T152311Z-cebb87ea",
+  "RUN-20261207T153813Z-91568d97",
+  "RUN-20261207T155318Z-f1ffacd1",
+  "RUN-20261207T161921Z-7d050aa5",
+  "RUN-20261207T164524Z-62fdaede",
+  "RUN-20261207T174110Z-12b9a269",
+  "RUN-20261207T181937Z-11cdd9a3",
+  "RUN-20261207T182719Z-675df0f0",
+  "RUN-20261207T183852Z-ba15ddc5",
+  "RUN-20261207T184929Z-aec0618c",
+  "RUN-20261207T190725Z-b21f92da",
+  "RUN-20261207T192032Z-86c17019",
+  "RUN-20261207T193709Z-6a34e226",
+  "RUN-20261207T195552Z-3e6d3802",
+  "RUN-20261207T201510Z-806f9cbb",
+  "RUN-20261207T203117Z-f481c782",
+  "RUN-20261207T204727Z-bf98fd20",
+  "RUN-20261207T204811Z-fbbcc16c",
+  "RUN-20261207T204921Z-68a1346c",
+  "RUN-20261207T205041Z-ead879f2",
+  "RUN-20261208T170647Z-621ee4b6",
+  "RUN-20261208T171852Z-86389fdf",
+  "RUN-20261208T183848Z-5fe6773b",
+  "RUN-20261208T185037Z-8342a309",
+  "RUN-20261208T190235Z-3c87305e",
+  "RUN-20261208T191436Z-cb4a4bce",
+  "RUN-20261208T192634Z-f13adbc6",
+  "RUN-20261208T195138Z-d714f00d",
+  "RUN-20261208T205305Z-7815b459",
+  "RUN-20261208T214751Z-d022ac94",
+  "RUN-20261208T224009Z-1f4a367a",
+  "RUN-20261208T225852Z-b410a6bf",
+  "RUN-20261208T231713Z-627c8f4f",
+  "RUN-20261208T233515Z-bd7df204",
+  "RUN-20261208T235330Z-649e3413",
+  "RUN-20261209T003547Z-2ac07409",
+  "RUN-20261209T011757Z-a6afb7a5",
+  "RUN-20261209T020006Z-32fa8dc7",
+  "RUN-20261209T024214Z-cf68b902",
+  "RUN-20261209T025749Z-659f8e6c",
+  "RUN-20261209T031314Z-fe322af8",
+  "RUN-20261209T032919Z-193837e0",
+  "RUN-20261209T034515Z-4091f7d6",
+  "RUN-20261209T043223Z-bd39a875",
+  "RUN-20261209T051931Z-d1615df7",
+  "RUN-20261209T060640Z-f8f44215",
+  "RUN-20261209T065348Z-0029b7ae",
+  "RUN-20261209T074100Z-60c9e63d",
+  "RUN-20261209T082808Z-1cc17d59",
+  "RUN-20261209T091517Z-c73f50af",
+  "RUN-20261209T100226Z-cffb9a9b",
+  "RUN-20261209T101907Z-2f8395ef",
+  "RUN-20261209T103512Z-a3837655",
+  "RUN-20261209T105113Z-ffe5c477",
+  "RUN-20261209T110723Z-2b8401b2",
+  "RUN-20261209T113401Z-8c0e2811",
+  "RUN-20261209T120105Z-5ace2869",
+  "RUN-20261209T122817Z-bc56f99d",
+  "RUN-20261209T130336Z-fe70f37d",
+  "RUN-20261209T132940Z-e7f5c1fb",
+  "RUN-20261209T135509Z-3c0b6f0d",
+  "RUN-20261209T144051Z-97c17ed9",
+  "RUN-20261209T153324Z-afcae502",
+  "RUN-20261209T153540Z-4ee827c2",
+  "RUN-20261209T153711Z-dc6ee03f",
+  "RUN-20261209T153841Z-38f78789",
+  "RUN-20261209T154027Z-670c2bcd",
+  "RUN-20261209T154357Z-d141d963",
+  "RUN-20261209T154638Z-a53efc1b",
+  "RUN-20261209T154854Z-31ea2a2f",
+  "RUN-20261209T155206Z-63b5da6c",
+  "RUN-20261209T155941Z-0b276514",
+  "RUN-20261209T160318Z-36d119ad",
+  "RUN-20261209T160554Z-0c758898",
+  "RUN-20261209T161021Z-a47cc7a0",
+  "RUN-20261209T162534Z-637ac3ce",
+  "RUN-20261209T163940Z-31b2b446",
+  "RUN-20261209T165327Z-85f4916b",
+  "RUN-20261209T170719Z-f54ee082",
+  "RUN-20261209T172905Z-430b8d78",
+  "RUN-20261209T175036Z-b32aa92d",
+  "RUN-20261209T181201Z-704e2066",
+  "RUN-20261209T183330Z-02db6816",
+  "RUN-20261209T185340Z-23c43a64",
+  "RUN-20261209T191353Z-795a3ca0",
+  "RUN-20261209T193410Z-6e9778e8",
+  "RUN-20261209T195440Z-7bdbbc4c",
+  "RUN-20261209T195605Z-30ea2c66",
+  "RUN-20261209T195730Z-8fe420d6",
+  "RUN-20261209T195854Z-2aa7371d",
+  "RUN-20261209T200018Z-ae52d78e",
+  "RUN-20261209T200206Z-82157ebe",
+  "RUN-20261209T200353Z-d019fd14",
+  "RUN-20261209T200538Z-596c312f",
+  "RUN-20261209T200726Z-6cf27578",
+  "RUN-20261209T200928Z-dd21e574",
+  "RUN-20261209T201129Z-a74a446f",
+  "RUN-20261209T201331Z-103fe983",
+  "RUN-20261214T102605Z-7dcf0b08",
+  "RUN-20261214T102655Z-119b627c",
+  "RUN-20261214T102743Z-e83d0b0c",
+  "RUN-20261214T102808Z-d5b26261",
+  "RUN-20261214T102832Z-9467b3fc",
+  "RUN-20261214T102936Z-41019183",
+  "RUN-20261214T103040Z-1e431cee",
+  "RUN-20261214T103123Z-105beb8b",
+  "RUN-20261214T103203Z-b2af0090",
+  "RUN-20261214T103237Z-2125cfb2",
+  "RUN-20261214T103332Z-86c40e40",
+  "RUN-20261214T103445Z-f2dabd6b",
+  "RUN-20261214T103616Z-30cbef97",
+  "RUN-20261214T103640Z-814bd784",
+  "RUN-20261214T103700Z-e845cf58",
+  "RUN-20261214T103717Z-196d19b9",
+  "RUN-20261214T103801Z-dee70a3f",
+  "RUN-20261214T103839Z-80d341ee",
+  "RUN-20261214T103853Z-d67cb485",
+  "RUN-20261214T103906Z-b3628f33",
+  "RUN-20261214T103928Z-a7072c22",
+  "RUN-20261214T103952Z-e3709106",
+  "RUN-20261214T104019Z-692b3ac6",
+  "RUN-20261214T104047Z-78c2b301",
+  "RUN-20261214T104108Z-effca284",
+  "RUN-20261214T104128Z-2e4d3155",
+  "RUN-20261214T104204Z-5e975948",
+  "RUN-20261214T104235Z-db03ef59",
+  "RUN-20261214T104312Z-5d08472d",
+  "RUN-20261214T104348Z-c81149ae",
+  "RUN-20261214T104400Z-5f80d586",
+  "RUN-20261214T104413Z-b0a118b8",
+  "RUN-20261214T104436Z-2b94092b",
+  "RUN-20261214T104500Z-59eb5b0b",
+  "RUN-20261214T104515Z-2722ff7d",
+  "RUN-20261214T104536Z-7bf0d526",
+  "RUN-20261214T104607Z-f9294f02",
+  "RUN-20261214T104633Z-0bd6fa94",
+  "RUN-20261214T104701Z-e41c5b2a",
+  "RUN-20261214T104729Z-cd32ff21",
+  "RUN-20261214T104814Z-f412013b",
+  "RUN-20261214T104854Z-38ce9682",
+  "RUN-20261214T104926Z-36593b0f",
+  "RUN-20261214T104955Z-fb836de9",
+  "RUN-20261214T105050Z-5e93da7f",
+  "RUN-20261214T105144Z-854b6b49",
+  "RUN-20261214T105242Z-e225748a",
+  "RUN-20261214T105337Z-ac4ec9b5",
+  "RUN-20261214T105357Z-bad08d54",
+  "RUN-20261214T105419Z-62208c20",
+  "RUN-20261214T105451Z-e3107bb3",
+  "RUN-20261214T105528Z-b94f6c5e",
+  "RUN-20261214T105546Z-13b8b161",
+  "RUN-20261214T105604Z-834e4df0",
+  "RUN-20261214T105624Z-5a7a59c2",
+  "RUN-20261214T105724Z-c1e01486",
+  "RUN-20261214T105820Z-706b74e2",
+  "RUN-20261214T105849Z-3609e950",
+  "RUN-20261214T105918Z-6e396ff2",
+  "RUN-20261214T105944Z-0fc9046e",
+  "RUN-20261214T110010Z-fc4a0a1c",
+  "RUN-20261214T110024Z-a2189cb6",
+  "RUN-20261214T110038Z-d15bdc09",
+  "RUN-20261214T110046Z-71f3d61d",
+  "RUN-20261214T110055Z-bbe28d9f",
+  "RUN-20261214T110110Z-e264475f",
+  "RUN-20261214T110124Z-65d0fe32",
+  "RUN-20261214T154117Z-62e40e76",
+  "RUN-20261214T154826Z-7945d8ec",
+  "RUN-20261214T155534Z-d704686e",
+  "RUN-20261214T161120Z-992faf03",
+  "RUN-20261214T162649Z-eac5b6bf",
+  "RUN-20261214T162934Z-dc216a2e",
+  "RUN-20261214T163220Z-81505ee0",
+  "RUN-20261214T163609Z-720b4072",
+  "RUN-20261214T163956Z-d1df3231",
+  "RUN-20261214T164414Z-53c18407",
+  "RUN-20261214T164826Z-439c6b52",
+  "RUN-20261214T165949Z-6defdcc1",
+  "RUN-20261214T171109Z-e6ef99d5",
+  "RUN-20261214T172205Z-97348fc0",
+  "RUN-20261214T173308Z-843ff0a5",
+  "RUN-20261214T175244Z-e9b7bdc8",
+  "RUN-20261214T181240Z-beea1bb0",
+  "RUN-20261214T182218Z-bf570e8c",
+  "RUN-20261214T183155Z-ce1aef72",
+  "RUN-20261214T185115Z-4b94e7d7",
+  "RUN-20261214T191101Z-f5463a21",
+  "RUN-20261214T193607Z-c2d89c90",
+  "RUN-20261214T200144Z-2d66243b",
+  "RUN-20261214T201122Z-c2cd2870",
+  "RUN-20261214T202058Z-935cd54a",
+  "RUN-20261214T203718Z-9a9fd20d",
+  "RUN-20261214T205328Z-854069bc",
+  "RUN-20261214T210152Z-cef3dece",
+  "RUN-20261214T211014Z-3c50c4bb",
+  "RUN-20261214T212323Z-408f21e1",
+  "RUN-20261214T213609Z-cb7f0c0c",
+  "RUN-20261214T214820Z-6c0d8ae8",
+  "RUN-20261214T220024Z-44a2fd09",
+  "RUN-20261214T220305Z-6f04924e",
+  "RUN-20261214T220546Z-7ac58106",
+  "RUN-20261214T220856Z-28f6c3d3",
+  "RUN-20261214T221210Z-3e782896",
+  "RUN-20261214T221535Z-41de9ef7",
+  "RUN-20261214T221903Z-221cf27f",
+  "RUN-20261214T224508Z-6549f32e",
+  "RUN-20261214T231125Z-9bf0d971",
+  "RUN-20261214T232642Z-9300135e",
+  "RUN-20261214T234149Z-4d9008a8",
+  "RUN-20261215T003716Z-c4155cd5",
+  "RUN-20261215T011708Z-c32e9858",
+  "RUN-20261215T012925Z-302b59c0",
+  "RUN-20261215T014010Z-700d58ef",
+  "RUN-20261215T015804Z-eedcfd29",
+  "RUN-20261215T020115Z-8f79ba1d",
+  "RUN-20261215T021957Z-4253179f",
+  "RUN-20261215T023831Z-a1d5e02d",
+  "RUN-20261215T025444Z-7843a01d",
+  "RUN-20261215T031045Z-5259d573",
+  "RUN-20261215T032408Z-7d4e27ee",
+  "RUN-20261215T033144Z-2dec6f91",
+  "RUN-20261215T034821Z-36222872",
+  "RUN-20261215T034930Z-5f8def59",
+  "RUN-20261215T035017Z-913f2f8c",
+  "RUN-20261216T052521Z-74812096",
+  "RUN-20261216T052842Z-9748c6d6",
+  "RUN-20261216T055432Z-7151782d",
+  "RUN-20261216T062105Z-d110cd50",
+  "RUN-20261216T062312Z-f1eec0d9",
+  "RUN-20261216T062559Z-b069bc08",
+  "RUN-20261216T063004Z-d42136f7",
+  "RUN-20261216T075506Z-10c06014",
+  "RUN-20261216T082117Z-d25df37d",
+  "RUN-20261216T082305Z-34fd3ec4",
+  "RUN-20261216T082552Z-049a31ba",
+  "RUN-20261216T082951Z-5154d363",
+  "RUN-20261216T083358Z-41ee13db",
+  "RUN-20261216T083947Z-8f0c9720",
+  "RUN-20261216T084548Z-a5574626",
+  "RUN-20261216T091223Z-72bf3c95",
+  "RUN-20261216T091440Z-99699663",
+  "RUN-20261216T092022Z-5907f592",
+  "RUN-20261216T093001Z-47389e79",
+  "RUN-20261216T094629Z-9ee4af2e",
+  "RUN-20261216T112254Z-08cadc99",
+  "RUN-20261216T130923Z-700a343c",
+  "RUN-20261216T131521Z-cae6e3e7",
+  "RUN-20261216T211351Z-a1b1058b",
+  "RUN-20261216T223030Z-cbb82a13",
+  "RUN-20261216T233232Z-b1e1d763",
+  "RUN-20261216T233529Z-b41916f5",
+  "RUN-20261216T235108Z-4aaedf13",
+  "RUN-20261217T000047Z-2e92359c",
+  "RUN-20261217T001115Z-6b2ca810",
+  "RUN-20261217T002116Z-8f43c95e"
+ ],
+ "host_runs_total": 335,
+ "inputs": [
+  {
+   "path": "benchmarks/transport/perf_calibration.py",
+   "sha256": "946e3fdaca5f7e89b6ee933926c342940a2b8eefc297c1dd9b6cbdaada9b8678"
+  },
+  {
+   "path": "validation/scripts/influence/inf7_cases.py",
+   "sha256": "1bc8fdbb320e23b5b43dbe8f20a90711cd3b3043084c0060d8fdfc29cb9a90c4"
+  },
+  {
+   "path": "benchmarks/results/perf-calibration-1/J0-attempt-2.json",
+   "sha256": "dd54df065c24e591996befa385088720aa3260f90a13d6982bcdbe695ec5a585"
+  }
+ ],
+ "j0_path": "benchmarks/results/perf-calibration-1/J0-attempt-2.json",
+ "job": "J6",
+ "job_wall_seconds": 1985.2463201160135,
+ "label": "calibration measurement; no target; no pass/fail",
+ "output_manifest_sha256": "342da5d75c976e21f829bdb43c6d75e5bc74158ebee0270216e7feed4a6a2619",
+ "points": [
+  {
+   "accuracy": {
+    "derived_label": "derived, 1/sqrt(N) scaling, not measured",
+    "max_dose_gy_per_history": 8.91912719420105e-08,
+    "max_voxel_rel_se": 0.1192438572400015,
+    "mean_rel_se_above_50pct": 0.1786961771820636,
+    "n_hist_to_2pct_derived": 35548,
+    "n_voxels_above_50pct": 68
+   },
+   "backend": "warp-cpu",
+   "beam": {
+    "energy_per_u_mev": 290.0,
+    "sigma_e_rel": 0.005,
+    "sigma_lat_mm": 3.0,
+    "species": "carbon12"
+   },
+   "cv": {
+    "histories_per_second": null,
+    "wall_seconds": null
+   },
+   "eff_digest": "4ca69818b756df812f62b5e6a83fa59c410894547df4208941181e7ea876019f",
+   "frozen": {
+    "backend": "warp-cpu",
+    "budget": "31|33",
+    "grid_mm": 2.0,
+    "j0_gated": false,
+    "label": "dose-only subset; not the performance.json carbon-fragments scorer set",
+    "n": 1000,
+    "n_batches": 20,
+    "nbeamlets": 0,
+    "p": 0,
+    "precision": "float64",
+    "runner": "perf_calibration",
+    "runs": [
+     [
+      1,
+      "single"
+     ]
+    ],
+    "variant": "",
+    "workload": "CF-D"
+   },
+   "geometry": {
+    "kind": "box",
+    "scoring_grid_mm": 2.0,
+    "shape": [
+     60,
+     60,
+     150
+    ]
+   },
+   "label": "dose-only subset; not the performance.json carbon-fragments scorer set",
+   "metrics": {
+    "basis": "timed/single runs",
+    "cold_start_seconds": null,
+    "compilation_seconds": null,
+    "compilation_seconds_warm": 0.055351085000438616,
+    "cpu_kernel_seconds": null,
+    "definitions": {
+     "cold_start_seconds": "external process wall of the cold run (empty Warp cache)",
+     "compilation_seconds": "timings.compile of the cold run",
+     "histories_per_second": "N / wall_seconds, median",
+     "histories_per_second_runner": "N / (timings.transport - timings.compile)",
+     "host_peak_mib": "max wait4 ru_maxrss over runs",
+     "host_seconds": "warp: instrumented wall - sum of wp.launch time; python: wall",
+     "transport_seconds": "child-internal Simulation(cfg) + run() only; equals wall_seconds at every non-INF point (no save)",
+     "wall_seconds": "child-internal Simulation(cfg) + run(), plus results.save for the influence workload (A-10 clarification 1 (6)); median of timed/single runs"
+    },
+    "gpu_kernel_seconds": null,
+    "gpu_peak_mib": null,
+    "histories_per_second": 23.238287001894083,
+    "histories_per_second_runner": 25.653785350378033,
+    "host_peak_mib": 5206.640625,
+    "host_seconds": null,
+    "null_reasons": {
+     "cold_start_seconds": "no cold run at this point",
+     "compilation_seconds": "no cold run at this point",
+     "gpu_kernel_seconds": "no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+     "gpu_peak_mib": "no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+     "host_seconds": "no instrumented repeat at this point"
+    },
+    "transport_seconds": 43.032431775995065,
+    "wall_seconds": 43.032431775995065
+   },
+   "p": 0,
+   "physics": {
+    "em_only": false,
+    "nuclear": true,
+    "nuclear_control": "none",
+    "nuclear_table_id": "d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095",
+    "stopping_model": "bethe-ionmc-v3"
+   },
+   "precision": "float64",
+   "projected_s": 13.675966540002264,
+   "refusal": null,
+   "run": {
+    "accumulator_bytes": 1814400000,
+    "batches_fallback": null,
+    "batches_rule": "frozen by A-10 (3)",
+    "hist_per_batch": 50,
+    "memory_budget_bytes": 2147483648,
+    "n": 1000,
+    "n_batches": 20,
+    "nbeamlets": 0
+   },
+   "runs": [
+    {
+     "accuracy": {
+      "derived_label": "derived, 1/sqrt(N) scaling, not measured",
+      "max_dose_gy_per_history": 8.91912719420105e-08,
+      "max_voxel_rel_se": 0.1192438572400015,
+      "mean_rel_se_above_50pct": 0.1786961771820636,
+      "n_hist_to_2pct_derived": 35548,
+      "n_voxels_above_50pct": 68
+     },
+     "bundle_bytes": null,
+     "cache_state": "warm",
+     "cold_valid": null,
+     "compilation_seconds": 0.055351085000438616,
+     "eff_digest": "4ca69818b756df812f62b5e6a83fa59c410894547df4208941181e7ea876019f",
+     "exit_code": 0,
+     "histories_per_second": 23.238287001894083,
+     "histories_per_second_runner": 25.653785350378033,
+     "host_peak_mib": 5206.640625,
+     "kernel": null,
+     "kind": "single",
+     "process_wall_seconds": 43.79997103300411,
+     "r": 1,
+     "save_seconds": null,
+     "seed": 21006001,
+     "status": "consumed",
+     "threads": 1,
+     "threads_after": 3,
+     "transport_seconds": 43.032431775995065,
+     "valid": true,
+     "wall_seconds": 43.032431775995065,
+     "warm_cache_compiled": false,
+     "warp_cache_entries_after": 198,
+     "warp_cache_entries_before": 198
+    }
+   ],
+   "status": "RECORDED",
+   "variant": "",
+   "workload": "CF-D"
+  },
+  {
+   "accuracy": {
+    "derived_label": "derived, 1/sqrt(N) scaling, not measured",
+    "max_dose_gy_per_history": 9.64554300754975e-08,
+    "max_voxel_rel_se": 0.0820930417594195,
+    "mean_rel_se_above_50pct": 0.07166617389510838,
+    "n_hist_to_2pct_derived": 168482,
+    "n_voxels_above_50pct": 41
+   },
+   "backend": "warp-cpu",
+   "beam": {
+    "energy_per_u_mev": 290.0,
+    "sigma_e_rel": 0.005,
+    "sigma_lat_mm": 3.0,
+    "species": "carbon12"
+   },
+   "cv": {
+    "histories_per_second": null,
+    "wall_seconds": null
+   },
+   "eff_digest": "f7a0e8cf38d0983871a2af39e8c74d6d3879aaae79e38cc5345104c676e911c0",
+   "frozen": {
+    "backend": "warp-cpu",
+    "budget": "31|33",
+    "grid_mm": 2.0,
+    "j0_gated": false,
+    "label": "dose-only subset; not the performance.json carbon-fragments scorer set",
+    "n": 10000,
+    "n_batches": 20,
+    "nbeamlets": 0,
+    "p": 1,
+    "precision": "float64",
+    "runner": "perf_calibration",
+    "runs": [
+     [
+      1,
+      "single"
+     ]
+    ],
+    "variant": "",
+    "workload": "CF-D"
+   },
+   "geometry": {
+    "kind": "box",
+    "scoring_grid_mm": 2.0,
+    "shape": [
+     60,
+     60,
+     150
+    ]
+   },
+   "label": "dose-only subset; not the performance.json carbon-fragments scorer set",
+   "metrics": {
+    "basis": "timed/single runs",
+    "cold_start_seconds": null,
+    "compilation_seconds": null,
+    "compilation_seconds_warm": 0.056901497999206185,
+    "cpu_kernel_seconds": null,
+    "definitions": {
+     "cold_start_seconds": "external process wall of the cold run (empty Warp cache)",
+     "compilation_seconds": "timings.compile of the cold run",
+     "histories_per_second": "N / wall_seconds, median",
+     "histories_per_second_runner": "N / (timings.transport - timings.compile)",
+     "host_peak_mib": "max wait4 ru_maxrss over runs",
+     "host_seconds": "warp: instrumented wall - sum of wp.launch time; python: wall",
+     "transport_seconds": "child-internal Simulation(cfg) + run() only; equals wall_seconds at every non-INF point (no save)",
+     "wall_seconds": "child-internal Simulation(cfg) + run(), plus results.save for the influence workload (A-10 clarification 1 (6)); median of timed/single runs"
+    },
+    "gpu_kernel_seconds": null,
+    "gpu_peak_mib": null,
+    "histories_per_second": 78.71161820753642,
+    "histories_per_second_runner": 81.44015564322706,
+    "host_peak_mib": 5207.06640625,
+    "host_seconds": null,
+    "null_reasons": {
+     "cold_start_seconds": "no cold run at this point",
+     "compilation_seconds": "no cold run at this point",
+     "gpu_kernel_seconds": "no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+     "gpu_peak_mib": "no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+     "host_seconds": "no instrumented repeat at this point"
+    },
+    "transport_seconds": 127.04604768299032,
+    "wall_seconds": 127.04604768299032
+   },
+   "p": 1,
+   "physics": {
+    "em_only": false,
+    "nuclear": true,
+    "nuclear_control": "none",
+    "nuclear_table_id": "d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095",
+    "stopping_model": "bethe-ionmc-v3"
+   },
+   "precision": "float64",
+   "projected_s": 430.32431775995065,
+   "refusal": null,
+   "run": {
+    "accumulator_bytes": 1814400000,
+    "batches_fallback": null,
+    "batches_rule": "frozen by A-10 (3)",
+    "hist_per_batch": 500,
+    "memory_budget_bytes": 2147483648,
+    "n": 10000,
+    "n_batches": 20,
+    "nbeamlets": 0
+   },
+   "runs": [
+    {
+     "accuracy": {
+      "derived_label": "derived, 1/sqrt(N) scaling, not measured",
+      "max_dose_gy_per_history": 9.64554300754975e-08,
+      "max_voxel_rel_se": 0.0820930417594195,
+      "mean_rel_se_above_50pct": 0.07166617389510838,
+      "n_hist_to_2pct_derived": 168482,
+      "n_voxels_above_50pct": 41
+     },
+     "bundle_bytes": null,
+     "cache_state": "warm",
+     "cold_valid": null,
+     "compilation_seconds": 0.056901497999206185,
+     "eff_digest": "f7a0e8cf38d0983871a2af39e8c74d6d3879aaae79e38cc5345104c676e911c0",
+     "exit_code": 0,
+     "histories_per_second": 78.71161820753642,
+     "histories_per_second_runner": 81.44015564322706,
+     "host_peak_mib": 5207.06640625,
+     "kernel": null,
+     "kind": "single",
+     "process_wall_seconds": 127.83919856700231,
+     "r": 1,
+     "save_seconds": null,
+     "seed": 21006011,
+     "status": "consumed",
+     "threads": 1,
+     "threads_after": 3,
+     "transport_seconds": 127.04604768299032,
+     "valid": true,
+     "wall_seconds": 127.04604768299032,
+     "warm_cache_compiled": false,
+     "warp_cache_entries_after": 198,
+     "warp_cache_entries_before": 198
+    }
+   ],
+   "status": "RECORDED",
+   "variant": "",
+   "workload": "CF-D"
+  },
+  {
+   "accuracy": {
+    "derived_label": "derived, 1/sqrt(N) scaling, not measured",
+    "max_dose_gy_per_history": 8.943896152376592e-08,
+    "max_voxel_rel_se": 0.016410245297053518,
+    "mean_rel_se_above_50pct": 0.021050776252950248,
+    "n_hist_to_2pct_derived": 67325,
+    "n_voxels_above_50pct": 47
+   },
+   "backend": "warp-cpu",
+   "beam": {
+    "energy_per_u_mev": 290.0,
+    "sigma_e_rel": 0.005,
+    "sigma_lat_mm": 3.0,
+    "species": "carbon12"
+   },
+   "cv": {
+    "histories_per_second": null,
+    "wall_seconds": null
+   },
+   "eff_digest": "306b23fdcea91da49e3e4199017e83c875ac3899f4479ab7c310575aa26f65a6",
+   "frozen": {
+    "backend": "warp-cpu",
+    "budget": "31|33",
+    "grid_mm": 2.0,
+    "j0_gated": false,
+    "label": "dose-only subset; not the performance.json carbon-fragments scorer set",
+    "n": 100000,
+    "n_batches": 20,
+    "nbeamlets": 0,
+    "p": 2,
+    "precision": "float64",
+    "runner": "perf_calibration",
+    "runs": [
+     [
+      1,
+      "single"
+     ]
+    ],
+    "variant": "",
+    "workload": "CF-D"
+   },
+   "geometry": {
+    "kind": "box",
+    "scoring_grid_mm": 2.0,
+    "shape": [
+     60,
+     60,
+     150
+    ]
+   },
+   "label": "dose-only subset; not the performance.json carbon-fragments scorer set",
+   "metrics": {
+    "basis": "timed/single runs",
+    "cold_start_seconds": null,
+    "compilation_seconds": null,
+    "compilation_seconds_warm": 0.05462372399051674,
+    "cpu_kernel_seconds": null,
+    "definitions": {
+     "cold_start_seconds": "external process wall of the cold run (empty Warp cache)",
+     "compilation_seconds": "timings.compile of the cold run",
+     "histories_per_second": "N / wall_seconds, median",
+     "histories_per_second_runner": "N / (timings.transport - timings.compile)",
+     "host_peak_mib": "max wait4 ru_maxrss over runs",
+     "host_seconds": "warp: instrumented wall - sum of wp.launch time; python: wall",
+     "transport_seconds": "child-internal Simulation(cfg) + run() only; equals wall_seconds at every non-INF point (no save)",
+     "wall_seconds": "child-internal Simulation(cfg) + run(), plus results.save for the influence workload (A-10 clarification 1 (6)); median of timed/single runs"
+    },
+    "gpu_kernel_seconds": null,
+    "gpu_peak_mib": null,
+    "histories_per_second": 106.39468795015098,
+    "histories_per_second_runner": 106.87124249397824,
+    "host_peak_mib": 5256.39453125,
+    "host_seconds": null,
+    "null_reasons": {
+     "cold_start_seconds": "no cold run at this point",
+     "compilation_seconds": "no cold run at this point",
+     "gpu_kernel_seconds": "no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+     "gpu_peak_mib": "no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+     "host_seconds": "no instrumented repeat at this point"
+    },
+    "transport_seconds": 939.8965486590168,
+    "wall_seconds": 939.8965486590168
+   },
+   "p": 2,
+   "physics": {
+    "em_only": false,
+    "nuclear": true,
+    "nuclear_control": "none",
+    "nuclear_table_id": "d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095",
+    "stopping_model": "bethe-ionmc-v3"
+   },
+   "precision": "float64",
+   "projected_s": 1270.4604768299032,
+   "refusal": null,
+   "run": {
+    "accumulator_bytes": 1814400000,
+    "batches_fallback": null,
+    "batches_rule": "frozen by A-10 (3)",
+    "hist_per_batch": 5000,
+    "memory_budget_bytes": 2147483648,
+    "n": 100000,
+    "n_batches": 20,
+    "nbeamlets": 0
+   },
+   "runs": [
+    {
+     "accuracy": {
+      "derived_label": "derived, 1/sqrt(N) scaling, not measured",
+      "max_dose_gy_per_history": 8.943896152376592e-08,
+      "max_voxel_rel_se": 0.016410245297053518,
+      "mean_rel_se_above_50pct": 0.021050776252950248,
+      "n_hist_to_2pct_derived": 67325,
+      "n_voxels_above_50pct": 47
+     },
+     "bundle_bytes": null,
+     "cache_state": "warm",
+     "cold_valid": null,
+     "compilation_seconds": 0.05462372399051674,
+     "eff_digest": "306b23fdcea91da49e3e4199017e83c875ac3899f4479ab7c310575aa26f65a6",
+     "exit_code": 0,
+     "histories_per_second": 106.39468795015098,
+     "histories_per_second_runner": 106.87124249397824,
+     "host_peak_mib": 5256.39453125,
+     "kernel": null,
+     "kind": "single",
+     "process_wall_seconds": 940.7103597529931,
+     "r": 1,
+     "save_seconds": null,
+     "seed": 21006021,
+     "status": "consumed",
+     "threads": 1,
+     "threads_after": 3,
+     "transport_seconds": 939.8965486590168,
+     "valid": true,
+     "wall_seconds": 939.8965486590168,
+     "warm_cache_compiled": false,
+     "warp_cache_entries_after": 198,
+     "warp_cache_entries_before": 198
+    }
+   ],
+   "status": "RECORDED",
+   "variant": "",
+   "workload": "CF-D"
+  },
+  {
+   "accuracy": {
+    "derived_label": "derived, 1/sqrt(N) scaling, not measured",
+    "max_dose_gy_per_history": 1.2762698146892977e-07,
+    "max_voxel_rel_se": 0.08572954201585352,
+    "mean_rel_se_above_50pct": 0.1460042894150911,
+    "n_hist_to_2pct_derived": 183739,
+    "n_voxels_above_50pct": 135
+   },
+   "backend": "warp-cpu",
+   "beam": {
+    "energy_per_u_mev": 290.0,
+    "sigma_e_rel": 0.005,
+    "sigma_lat_mm": 3.0,
+    "species": "carbon12"
+   },
+   "cv": {
+    "histories_per_second": null,
+    "wall_seconds": null
+   },
+   "eff_digest": "7d142bd85e3e16a01a6c83ac22b8374c73bdf4690cf07d4e73702062753bf154",
+   "frozen": {
+    "backend": "warp-cpu",
+    "budget": "31|33",
+    "grid_mm": 1.0,
+    "j0_gated": false,
+    "label": "dose-only subset; not the performance.json carbon-fragments scorer set",
+    "n": 10000,
+    "n_batches": 10,
+    "nbeamlets": 0,
+    "p": 3,
+    "precision": "float64",
+    "runner": "perf_calibration",
+    "runs": [
+     [
+      1,
+      "single"
+     ]
+    ],
+    "variant": "",
+    "workload": "CF-D"
+   },
+   "geometry": {
+    "kind": "box",
+    "scoring_grid_mm": 1.0,
+    "shape": [
+     120,
+     120,
+     300
+    ]
+   },
+   "label": "dose-only subset; not the performance.json carbon-fragments scorer set",
+   "metrics": {
+    "basis": "timed/single runs",
+    "cold_start_seconds": null,
+    "compilation_seconds": null,
+    "compilation_seconds_warm": 0.05357311601983383,
+    "cpu_kernel_seconds": null,
+    "definitions": {
+     "cold_start_seconds": "external process wall of the cold run (empty Warp cache)",
+     "compilation_seconds": "timings.compile of the cold run",
+     "histories_per_second": "N / wall_seconds, median",
+     "histories_per_second_runner": "N / (timings.transport - timings.compile)",
+     "host_peak_mib": "max wait4 ru_maxrss over runs",
+     "host_seconds": "warp: instrumented wall - sum of wp.launch time; python: wall",
+     "transport_seconds": "child-internal Simulation(cfg) + run() only; equals wall_seconds at every non-INF point (no save)",
+     "wall_seconds": "child-internal Simulation(cfg) + run(), plus results.save for the influence workload (A-10 clarification 1 (6)); median of timed/single runs"
+    },
+    "gpu_kernel_seconds": null,
+    "gpu_peak_mib": null,
+    "histories_per_second": 71.1587711985907,
+    "histories_per_second_runner": 77.33220884108994,
+    "host_peak_mib": 19791.42578125,
+    "host_seconds": null,
+    "null_reasons": {
+     "cold_start_seconds": "no cold run at this point",
+     "compilation_seconds": "no cold run at this point",
+     "gpu_kernel_seconds": "no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+     "gpu_peak_mib": "no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+     "host_seconds": "no instrumented repeat at this point"
+    },
+    "transport_seconds": 140.53081344100065,
+    "wall_seconds": 140.53081344100065
+   },
+   "p": 3,
+   "physics": {
+    "em_only": false,
+    "nuclear": true,
+    "nuclear_control": "none",
+    "nuclear_table_id": "d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095",
+    "stopping_model": "bethe-ionmc-v3"
+   },
+   "precision": "float64",
+   "projected_s": 127.04604768299032,
+   "refusal": null,
+   "run": {
+    "accumulator_bytes": 7257600000,
+    "batches_fallback": null,
+    "batches_rule": "frozen by A-10 (3)",
+    "hist_per_batch": 1000,
+    "memory_budget_bytes": 8589934592,
+    "n": 10000,
+    "n_batches": 10,
+    "nbeamlets": 0
+   },
+   "runs": [
+    {
+     "accuracy": {
+      "derived_label": "derived, 1/sqrt(N) scaling, not measured",
+      "max_dose_gy_per_history": 1.2762698146892977e-07,
+      "max_voxel_rel_se": 0.08572954201585352,
+      "mean_rel_se_above_50pct": 0.1460042894150911,
+      "n_hist_to_2pct_derived": 183739,
+      "n_voxels_above_50pct": 135
+     },
+     "bundle_bytes": null,
+     "cache_state": "warm",
+     "cold_valid": null,
+     "compilation_seconds": 0.05357311601983383,
+     "eff_digest": "7d142bd85e3e16a01a6c83ac22b8374c73bdf4690cf07d4e73702062753bf154",
+     "exit_code": 0,
+     "histories_per_second": 71.1587711985907,
+     "histories_per_second_runner": 77.33220884108994,
+     "host_peak_mib": 19791.42578125,
+     "kernel": null,
+     "kind": "single",
+     "process_wall_seconds": 141.3581264449749,
+     "r": 1,
+     "save_seconds": null,
+     "seed": 21006031,
+     "status": "consumed",
+     "threads": 1,
+     "threads_after": 3,
+     "transport_seconds": 140.53081344100065,
+     "valid": true,
+     "wall_seconds": 140.53081344100065,
+     "warm_cache_compiled": false,
+     "warp_cache_entries_after": 198,
+     "warp_cache_entries_before": 198
+    }
+   ],
+   "status": "RECORDED",
+   "variant": "",
+   "workload": "CF-D"
+  },
+  {
+   "accuracy": {
+    "derived_label": "derived, 1/sqrt(N) scaling, not measured",
+    "max_dose_gy_per_history": 6.371926420209279e-08,
+    "max_voxel_rel_se": 0.03708685414868022,
+    "mean_rel_se_above_50pct": 0.0299389574799361,
+    "n_hist_to_2pct_derived": 34386,
+    "n_voxels_above_50pct": 13
+   },
+   "backend": "warp-cpu",
+   "beam": {
+    "energy_per_u_mev": 290.0,
+    "sigma_e_rel": 0.005,
+    "sigma_lat_mm": 3.0,
+    "species": "carbon12"
+   },
+   "cv": {
+    "histories_per_second": null,
+    "wall_seconds": null
+   },
+   "eff_digest": "9a964118c080be4ff8e2e6a01554f56d6bc2f8f60dfa9c95ad27328ced6e655b",
+   "frozen": {
+    "backend": "warp-cpu",
+    "budget": "31|33",
+    "grid_mm": 4.0,
+    "j0_gated": false,
+    "label": "dose-only subset; not the performance.json carbon-fragments scorer set",
+    "n": 10000,
+    "n_batches": 10,
+    "nbeamlets": 0,
+    "p": 4,
+    "precision": "float64",
+    "runner": "perf_calibration",
+    "runs": [
+     [
+      1,
+      "single"
+     ]
+    ],
+    "variant": "",
+    "workload": "CF-D"
+   },
+   "geometry": {
+    "kind": "box",
+    "scoring_grid_mm": 4.0,
+    "shape": [
+     30,
+     30,
+     75
+    ]
+   },
+   "label": "dose-only subset; not the performance.json carbon-fragments scorer set",
+   "metrics": {
+    "basis": "timed/single runs",
+    "cold_start_seconds": null,
+    "compilation_seconds": null,
+    "compilation_seconds_warm": 0.057137608993798494,
+    "cpu_kernel_seconds": null,
+    "definitions": {
+     "cold_start_seconds": "external process wall of the cold run (empty Warp cache)",
+     "compilation_seconds": "timings.compile of the cold run",
+     "histories_per_second": "N / wall_seconds, median",
+     "histories_per_second_runner": "N / (timings.transport - timings.compile)",
+     "host_peak_mib": "max wait4 ru_maxrss over runs",
+     "host_seconds": "warp: instrumented wall - sum of wp.launch time; python: wall",
+     "transport_seconds": "child-internal Simulation(cfg) + run() only; equals wall_seconds at every non-INF point (no save)",
+     "wall_seconds": "child-internal Simulation(cfg) + run(), plus results.save for the influence workload (A-10 clarification 1 (6)); median of timed/single runs"
+    },
+    "gpu_kernel_seconds": null,
+    "gpu_peak_mib": null,
+    "histories_per_second": 84.34685273299525,
+    "histories_per_second_runner": 85.8868566989228,
+    "host_peak_mib": 659.9921875,
+    "host_seconds": null,
+    "null_reasons": {
+     "cold_start_seconds": "no cold run at this point",
+     "compilation_seconds": "no cold run at this point",
+     "gpu_kernel_seconds": "no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+     "gpu_peak_mib": "no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+     "host_seconds": "no instrumented repeat at this point"
+    },
+    "transport_seconds": 118.55806916300207,
+    "wall_seconds": 118.55806916300207
+   },
+   "p": 4,
+   "physics": {
+    "em_only": false,
+    "nuclear": true,
+    "nuclear_control": "none",
+    "nuclear_table_id": "d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095",
+    "stopping_model": "bethe-ionmc-v3"
+   },
+   "precision": "float64",
+   "projected_s": 127.04604768299032,
+   "refusal": null,
+   "run": {
+    "accumulator_bytes": 113400000,
+    "batches_fallback": null,
+    "batches_rule": "frozen by A-10 (3)",
+    "hist_per_batch": 1000,
+    "memory_budget_bytes": 2147483648,
+    "n": 10000,
+    "n_batches": 10,
+    "nbeamlets": 0
+   },
+   "runs": [
+    {
+     "accuracy": {
+      "derived_label": "derived, 1/sqrt(N) scaling, not measured",
+      "max_dose_gy_per_history": 6.371926420209279e-08,
+      "max_voxel_rel_se": 0.03708685414868022,
+      "mean_rel_se_above_50pct": 0.0299389574799361,
+      "n_hist_to_2pct_derived": 34386,
+      "n_voxels_above_50pct": 13
+     },
+     "bundle_bytes": null,
+     "cache_state": "warm",
+     "cold_valid": null,
+     "compilation_seconds": 0.057137608993798494,
+     "eff_digest": "9a964118c080be4ff8e2e6a01554f56d6bc2f8f60dfa9c95ad27328ced6e655b",
+     "exit_code": 0,
+     "histories_per_second": 84.34685273299525,
+     "histories_per_second_runner": 85.8868566989228,
+     "host_peak_mib": 659.9921875,
+     "kernel": null,
+     "kind": "single",
+     "process_wall_seconds": 119.39081753601204,
+     "r": 1,
+     "save_seconds": null,
+     "seed": 21006041,
+     "status": "consumed",
+     "threads": 1,
+     "threads_after": 3,
+     "transport_seconds": 118.55806916300207,
+     "valid": true,
+     "wall_seconds": 118.55806916300207,
+     "warm_cache_compiled": false,
+     "warp_cache_entries_after": 198,
+     "warp_cache_entries_before": 198
+    }
+   ],
+   "status": "RECORDED",
+   "variant": "",
+   "workload": "CF-D"
+  },
+  {
+   "accuracy": {
+    "derived_label": "derived, 1/sqrt(N) scaling, not measured",
+    "max_dose_gy_per_history": 8.787382961626174e-08,
+    "max_voxel_rel_se": 0.04170900843176631,
+    "mean_rel_se_above_50pct": 0.05737509512260434,
+    "n_hist_to_2pct_derived": 43492,
+    "n_voxels_above_50pct": 42
+   },
+   "backend": "warp-cpu",
+   "beam": {
+    "energy_per_u_mev": 290.0,
+    "sigma_e_rel": 0.005,
+    "sigma_lat_mm": 3.0,
+    "species": "carbon12"
+   },
+   "cv": {
+    "histories_per_second": null,
+    "wall_seconds": null
+   },
+   "eff_digest": "306b23fdcea91da49e3e4199017e83c875ac3899f4479ab7c310575aa26f65a6",
+   "frozen": {
+    "backend": "warp-cpu",
+    "budget": "31|33",
+    "grid_mm": 2.0,
+    "j0_gated": false,
+    "label": "dose-only subset; not the performance.json carbon-fragments scorer set",
+    "n": 10000,
+    "n_batches": 2,
+    "nbeamlets": 0,
+    "p": 5,
+    "precision": "float64",
+    "runner": "perf_calibration",
+    "runs": [
+     [
+      1,
+      "single"
+     ]
+    ],
+    "variant": "",
+    "workload": "CF-D"
+   },
+   "geometry": {
+    "kind": "box",
+    "scoring_grid_mm": 2.0,
+    "shape": [
+     60,
+     60,
+     150
+    ]
+   },
+   "label": "dose-only subset; not the performance.json carbon-fragments scorer set",
+   "metrics": {
+    "basis": "timed/single runs",
+    "cold_start_seconds": null,
+    "compilation_seconds": null,
+    "compilation_seconds_warm": 0.05331451800884679,
+    "cpu_kernel_seconds": null,
+    "definitions": {
+     "cold_start_seconds": "external process wall of the cold run (empty Warp cache)",
+     "compilation_seconds": "timings.compile of the cold run",
+     "histories_per_second": "N / wall_seconds, median",
+     "histories_per_second_runner": "N / (timings.transport - timings.compile)",
+     "host_peak_mib": "max wait4 ru_maxrss over runs",
+     "host_seconds": "warp: instrumented wall - sum of wp.launch time; python: wall",
+     "transport_seconds": "child-internal Simulation(cfg) + run() only; equals wall_seconds at every non-INF point (no save)",
+     "wall_seconds": "child-internal Simulation(cfg) + run(), plus results.save for the influence workload (A-10 clarification 1 (6)); median of timed/single runs"
+    },
+    "gpu_kernel_seconds": null,
+    "gpu_peak_mib": null,
+    "histories_per_second": 83.6973308497563,
+    "histories_per_second_runner": 85.42253366311121,
+    "host_peak_mib": 852.44921875,
+    "host_seconds": null,
+    "null_reasons": {
+     "cold_start_seconds": "no cold run at this point",
+     "compilation_seconds": "no cold run at this point",
+     "gpu_kernel_seconds": "no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+     "gpu_peak_mib": "no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+     "host_seconds": "no instrumented repeat at this point"
+    },
+    "transport_seconds": 119.47812311901362,
+    "wall_seconds": 119.47812311901362
+   },
+   "p": 5,
+   "physics": {
+    "em_only": false,
+    "nuclear": true,
+    "nuclear_control": "none",
+    "nuclear_table_id": "d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095",
+    "stopping_model": "bethe-ionmc-v3"
+   },
+   "precision": "float64",
+   "projected_s": 127.04604768299032,
+   "refusal": null,
+   "run": {
+    "accumulator_bytes": 181440000,
+    "batches_fallback": null,
+    "batches_rule": "frozen by A-10 (3)",
+    "hist_per_batch": 5000,
+    "memory_budget_bytes": 2147483648,
+    "n": 10000,
+    "n_batches": 2,
+    "nbeamlets": 0
+   },
+   "runs": [
+    {
+     "accuracy": {
+      "derived_label": "derived, 1/sqrt(N) scaling, not measured",
+      "max_dose_gy_per_history": 8.787382961626174e-08,
+      "max_voxel_rel_se": 0.04170900843176631,
+      "mean_rel_se_above_50pct": 0.05737509512260434,
+      "n_hist_to_2pct_derived": 43492,
+      "n_voxels_above_50pct": 42
+     },
+     "bundle_bytes": null,
+     "cache_state": "warm",
+     "cold_valid": null,
+     "compilation_seconds": 0.05331451800884679,
+     "eff_digest": "306b23fdcea91da49e3e4199017e83c875ac3899f4479ab7c310575aa26f65a6",
+     "exit_code": 0,
+     "histories_per_second": 83.6973308497563,
+     "histories_per_second_runner": 85.42253366311121,
+     "host_peak_mib": 852.44921875,
+     "kernel": null,
+     "kind": "single",
+     "process_wall_seconds": 120.27919828699669,
+     "r": 1,
+     "save_seconds": null,
+     "seed": 21006051,
+     "status": "consumed",
+     "threads": 1,
+     "threads_after": 3,
+     "transport_seconds": 119.47812311901362,
+     "valid": true,
+     "wall_seconds": 119.47812311901362,
+     "warm_cache_compiled": false,
+     "warp_cache_entries_after": 198,
+     "warp_cache_entries_before": 198
+    }
+   ],
+   "status": "RECORDED",
+   "variant": "",
+   "workload": "CF-D"
+  },
+  {
+   "accuracy": {
+    "derived_label": "derived, 1/sqrt(N) scaling, not measured",
+    "max_dose_gy_per_history": 9.423260443077829e-08,
+    "max_voxel_rel_se": 0.09124242026201669,
+    "mean_rel_se_above_50pct": 0.07078505948953018,
+    "n_hist_to_2pct_derived": 208130,
+    "n_voxels_above_50pct": 38
+   },
+   "backend": "warp-cpu",
+   "beam": {
+    "energy_per_u_mev": 290.0,
+    "sigma_e_rel": 0.005,
+    "sigma_lat_mm": 3.0,
+    "species": "carbon12"
+   },
+   "cv": {
+    "histories_per_second": null,
+    "wall_seconds": null
+   },
+   "eff_digest": "87ce6fc077bb00962c0f777fbc36b0692e7b855beaff2c4b65dd70a1d47bebb5",
+   "frozen": {
+    "backend": "warp-cpu",
+    "budget": "31|33",
+    "grid_mm": 2.0,
+    "j0_gated": false,
+    "label": "dose-only subset; not the performance.json carbon-fragments scorer set",
+    "n": 10000,
+    "n_batches": 10,
+    "nbeamlets": 0,
+    "p": 6,
+    "precision": "float64",
+    "runner": "perf_calibration",
+    "runs": [
+     [
+      1,
+      "single"
+     ]
+    ],
+    "variant": "",
+    "workload": "CF-D"
+   },
+   "geometry": {
+    "kind": "box",
+    "scoring_grid_mm": 2.0,
+    "shape": [
+     60,
+     60,
+     150
+    ]
+   },
+   "label": "dose-only subset; not the performance.json carbon-fragments scorer set",
+   "metrics": {
+    "basis": "timed/single runs",
+    "cold_start_seconds": null,
+    "compilation_seconds": null,
+    "compilation_seconds_warm": 0.0532553149969317,
+    "cpu_kernel_seconds": null,
+    "definitions": {
+     "cold_start_seconds": "external process wall of the cold run (empty Warp cache)",
+     "compilation_seconds": "timings.compile of the cold run",
+     "histories_per_second": "N / wall_seconds, median",
+     "histories_per_second_runner": "N / (timings.transport - timings.compile)",
+     "host_peak_mib": "max wait4 ru_maxrss over runs",
+     "host_seconds": "warp: instrumented wall - sum of wp.launch time; python: wall",
+     "transport_seconds": "child-internal Simulation(cfg) + run() only; equals wall_seconds at every non-INF point (no save)",
+     "wall_seconds": "child-internal Simulation(cfg) + run(), plus results.save for the influence workload (A-10 clarification 1 (6)); median of timed/single runs"
+    },
+    "gpu_kernel_seconds": null,
+    "gpu_peak_mib": null,
+    "histories_per_second": 82.47444911919163,
+    "histories_per_second_runner": 84.65255776643856,
+    "host_peak_mib": 2776.62890625,
+    "host_seconds": null,
+    "null_reasons": {
+     "cold_start_seconds": "no cold run at this point",
+     "compilation_seconds": "no cold run at this point",
+     "gpu_kernel_seconds": "no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+     "gpu_peak_mib": "no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+     "host_seconds": "no instrumented repeat at this point"
+    },
+    "transport_seconds": 121.24967316299444,
+    "wall_seconds": 121.24967316299444
+   },
+   "p": 6,
+   "physics": {
+    "em_only": false,
+    "nuclear": true,
+    "nuclear_control": "none",
+    "nuclear_table_id": "d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095",
+    "stopping_model": "bethe-ionmc-v3"
+   },
+   "precision": "float64",
+   "projected_s": 127.04604768299032,
+   "refusal": null,
+   "run": {
+    "accumulator_bytes": 907200000,
+    "batches_fallback": null,
+    "batches_rule": "frozen by A-10 (3)",
+    "hist_per_batch": 1000,
+    "memory_budget_bytes": 2147483648,
+    "n": 10000,
+    "n_batches": 10,
+    "nbeamlets": 0
+   },
+   "runs": [
+    {
+     "accuracy": {
+      "derived_label": "derived, 1/sqrt(N) scaling, not measured",
+      "max_dose_gy_per_history": 9.423260443077829e-08,
+      "max_voxel_rel_se": 0.09124242026201669,
+      "mean_rel_se_above_50pct": 0.07078505948953018,
+      "n_hist_to_2pct_derived": 208130,
+      "n_voxels_above_50pct": 38
+     },
+     "bundle_bytes": null,
+     "cache_state": "warm",
+     "cold_valid": null,
+     "compilation_seconds": 0.0532553149969317,
+     "eff_digest": "87ce6fc077bb00962c0f777fbc36b0692e7b855beaff2c4b65dd70a1d47bebb5",
+     "exit_code": 0,
+     "histories_per_second": 82.47444911919163,
+     "histories_per_second_runner": 84.65255776643856,
+     "host_peak_mib": 2776.62890625,
+     "kernel": null,
+     "kind": "single",
+     "process_wall_seconds": 122.04321753501426,
+     "r": 1,
+     "save_seconds": null,
+     "seed": 21006061,
+     "status": "consumed",
+     "threads": 1,
+     "threads_after": 3,
+     "transport_seconds": 121.24967316299444,
+     "valid": true,
+     "wall_seconds": 121.24967316299444,
+     "warm_cache_compiled": false,
+     "warp_cache_entries_after": 198,
+     "warp_cache_entries_before": 198
+    }
+   ],
+   "status": "RECORDED",
+   "variant": "",
+   "workload": "CF-D"
+  },
+  {
+   "accuracy": {
+    "derived_label": "derived, 1/sqrt(N) scaling, not measured",
+    "max_dose_gy_per_history": 9.962208128901164e-08,
+    "max_voxel_rel_se": 0.050046839264147054,
+    "mean_rel_se_above_50pct": 0.06635954324337763,
+    "n_hist_to_2pct_derived": 62618,
+    "n_voxels_above_50pct": 35
+   },
+   "backend": "warp-cpu",
+   "beam": {
+    "energy_per_u_mev": 290.0,
+    "sigma_e_rel": 0.005,
+    "sigma_lat_mm": 3.0,
+    "species": "carbon12"
+   },
+   "cv": {
+    "histories_per_second": null,
+    "wall_seconds": null
+   },
+   "eff_digest": "69d96f4f8a90a0312e0c0ae10379385d93e8b625632d1528d9f33a2df5ae50e5",
+   "frozen": {
+    "backend": "warp-cpu",
+    "budget": "31|33",
+    "grid_mm": 2.0,
+    "j0_gated": false,
+    "label": "dose-only subset; not the performance.json carbon-fragments scorer set",
+    "n": 10000,
+    "n_batches": 40,
+    "nbeamlets": 0,
+    "p": 7,
+    "precision": "float64",
+    "runner": "perf_calibration",
+    "runs": [
+     [
+      1,
+      "single"
+     ]
+    ],
+    "variant": "",
+    "workload": "CF-D"
+   },
+   "geometry": {
+    "kind": "box",
+    "scoring_grid_mm": 2.0,
+    "shape": [
+     60,
+     60,
+     150
+    ]
+   },
+   "label": "dose-only subset; not the performance.json carbon-fragments scorer set",
+   "metrics": {
+    "basis": "timed/single runs",
+    "cold_start_seconds": null,
+    "compilation_seconds": null,
+    "compilation_seconds_warm": 0.05607963600778021,
+    "cpu_kernel_seconds": null,
+    "definitions": {
+     "cold_start_seconds": "external process wall of the cold run (empty Warp cache)",
+     "compilation_seconds": "timings.compile of the cold run",
+     "histories_per_second": "N / wall_seconds, median",
+     "histories_per_second_runner": "N / (timings.transport - timings.compile)",
+     "host_peak_mib": "max wait4 ru_maxrss over runs",
+     "host_seconds": "warp: instrumented wall - sum of wp.launch time; python: wall",
+     "transport_seconds": "child-internal Simulation(cfg) + run() only; equals wall_seconds at every non-INF point (no save)",
+     "wall_seconds": "child-internal Simulation(cfg) + run(), plus results.save for the influence workload (A-10 clarification 1 (6)); median of timed/single runs"
+    },
+    "gpu_kernel_seconds": null,
+    "gpu_peak_mib": null,
+    "histories_per_second": 79.20125735472719,
+    "histories_per_second_runner": 82.95421726851332,
+    "host_peak_mib": 10068.90234375,
+    "host_seconds": null,
+    "null_reasons": {
+     "cold_start_seconds": "no cold run at this point",
+     "compilation_seconds": "no cold run at this point",
+     "gpu_kernel_seconds": "no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+     "gpu_peak_mib": "no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+     "host_seconds": "no instrumented repeat at this point"
+    },
+    "transport_seconds": 126.2606217880093,
+    "wall_seconds": 126.2606217880093
+   },
+   "p": 7,
+   "physics": {
+    "em_only": false,
+    "nuclear": true,
+    "nuclear_control": "none",
+    "nuclear_table_id": "d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095",
+    "stopping_model": "bethe-ionmc-v3"
+   },
+   "precision": "float64",
+   "projected_s": 127.04604768299032,
+   "refusal": null,
+   "run": {
+    "accumulator_bytes": 3628800000,
+    "batches_fallback": null,
+    "batches_rule": "frozen by A-10 (3)",
+    "hist_per_batch": 250,
+    "memory_budget_bytes": 8589934592,
+    "n": 10000,
+    "n_batches": 40,
+    "nbeamlets": 0
+   },
+   "runs": [
+    {
+     "accuracy": {
+      "derived_label": "derived, 1/sqrt(N) scaling, not measured",
+      "max_dose_gy_per_history": 9.962208128901164e-08,
+      "max_voxel_rel_se": 0.050046839264147054,
+      "mean_rel_se_above_50pct": 0.06635954324337763,
+      "n_hist_to_2pct_derived": 62618,
+      "n_voxels_above_50pct": 35
+     },
+     "bundle_bytes": null,
+     "cache_state": "warm",
+     "cold_valid": null,
+     "compilation_seconds": 0.05607963600778021,
+     "eff_digest": "69d96f4f8a90a0312e0c0ae10379385d93e8b625632d1528d9f33a2df5ae50e5",
+     "exit_code": 0,
+     "histories_per_second": 79.20125735472719,
+     "histories_per_second_runner": 82.95421726851332,
+     "host_peak_mib": 10068.90234375,
+     "kernel": null,
+     "kind": "single",
+     "process_wall_seconds": 127.04353138100123,
+     "r": 1,
+     "save_seconds": null,
+     "seed": 21006071,
+     "status": "consumed",
+     "threads": 1,
+     "threads_after": 3,
+     "transport_seconds": 126.2606217880093,
+     "valid": true,
+     "wall_seconds": 126.2606217880093,
+     "warm_cache_compiled": false,
+     "warp_cache_entries_after": 198,
+     "warp_cache_entries_before": 198
+    }
+   ],
+   "status": "RECORDED",
+   "variant": "",
+   "workload": "CF-D"
+  },
+  {
+   "accuracy": {
+    "derived_label": "derived, 1/sqrt(N) scaling, not measured",
+    "max_dose_gy_per_history": 6.904816397063626e-08,
+    "max_voxel_rel_se": 0.09144928403284641,
+    "mean_rel_se_above_50pct": 0.10722950151174138,
+    "n_hist_to_2pct_derived": 20908,
+    "n_voxels_above_50pct": 10
+   },
+   "backend": "warp-cpu",
+   "beam": {
+    "energy_per_u_mev": 290.0,
+    "sigma_e_rel": 0.005,
+    "sigma_lat_mm": 3.0,
+    "species": "carbon12"
+   },
+   "cv": {
+    "histories_per_second": null,
+    "wall_seconds": null
+   },
+   "eff_digest": "21eedf271b319e1e2799638da54faf71bbba9b3fc9eb64cdca42f0a3581013d6",
+   "frozen": {
+    "backend": "warp-cpu",
+    "budget": "31|33",
+    "grid_mm": 4.0,
+    "j0_gated": false,
+    "label": "",
+    "n": 1000,
+    "n_batches": 20,
+    "nbeamlets": 0,
+    "p": 8,
+    "precision": "float64",
+    "runner": "perf_calibration",
+    "runs": [
+     [
+      1,
+      "single"
+     ]
+    ],
+    "variant": "",
+    "workload": "CF-DL"
+   },
+   "geometry": {
+    "kind": "box",
+    "scoring_grid_mm": 4.0,
+    "shape": [
+     30,
+     30,
+     75
+    ]
+   },
+   "label": "",
+   "metrics": {
+    "basis": "timed/single runs",
+    "cold_start_seconds": null,
+    "compilation_seconds": null,
+    "compilation_seconds_warm": 0.05354753098799847,
+    "cpu_kernel_seconds": null,
+    "definitions": {
+     "cold_start_seconds": "external process wall of the cold run (empty Warp cache)",
+     "compilation_seconds": "timings.compile of the cold run",
+     "histories_per_second": "N / wall_seconds, median",
+     "histories_per_second_runner": "N / (timings.transport - timings.compile)",
+     "host_peak_mib": "max wait4 ru_maxrss over runs",
+     "host_seconds": "warp: instrumented wall - sum of wp.launch time; python: wall",
+     "transport_seconds": "child-internal Simulation(cfg) + run() only; equals wall_seconds at every non-INF point (no save)",
+     "wall_seconds": "child-internal Simulation(cfg) + run(), plus results.save for the influence workload (A-10 clarification 1 (6)); median of timed/single runs"
+    },
+    "gpu_kernel_seconds": null,
+    "gpu_peak_mib": null,
+    "histories_per_second": 25.09574791053812,
+    "histories_per_second_runner": 26.887350953625273,
+    "host_peak_mib": 1350.70703125,
+    "host_seconds": null,
+    "null_reasons": {
+     "cold_start_seconds": "no cold run at this point",
+     "compilation_seconds": "no cold run at this point",
+     "gpu_kernel_seconds": "no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+     "gpu_peak_mib": "no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+     "host_seconds": "no instrumented repeat at this point"
+    },
+    "transport_seconds": 39.84738783497596,
+    "wall_seconds": 39.84738783497596
+   },
+   "p": 8,
+   "physics": {
+    "em_only": false,
+    "nuclear": true,
+    "nuclear_control": "none",
+    "nuclear_table_id": "d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095",
+    "stopping_model": "bethe-ionmc-v3"
+   },
+   "precision": "float64",
+   "projected_s": 51.64703356902464,
+   "refusal": null,
+   "run": {
+    "accumulator_bytes": 442800000,
+    "batches_fallback": null,
+    "batches_rule": "frozen by A-10 (3)",
+    "hist_per_batch": 50,
+    "memory_budget_bytes": 2147483648,
+    "n": 1000,
+    "n_batches": 20,
+    "nbeamlets": 0
+   },
+   "runs": [
+    {
+     "accuracy": {
+      "derived_label": "derived, 1/sqrt(N) scaling, not measured",
+      "max_dose_gy_per_history": 6.904816397063626e-08,
+      "max_voxel_rel_se": 0.09144928403284641,
+      "mean_rel_se_above_50pct": 0.10722950151174138,
+      "n_hist_to_2pct_derived": 20908,
+      "n_voxels_above_50pct": 10
+     },
+     "bundle_bytes": null,
+     "cache_state": "warm",
+     "cold_valid": null,
+     "compilation_seconds": 0.05354753098799847,
+     "eff_digest": "21eedf271b319e1e2799638da54faf71bbba9b3fc9eb64cdca42f0a3581013d6",
+     "exit_code": 0,
+     "histories_per_second": 25.09574791053812,
+     "histories_per_second_runner": 26.887350953625273,
+     "host_peak_mib": 1350.70703125,
+     "kernel": null,
+     "kind": "single",
+     "process_wall_seconds": 40.64805190701736,
+     "r": 1,
+     "save_seconds": null,
+     "seed": 21006081,
+     "status": "consumed",
+     "threads": 1,
+     "threads_after": 3,
+     "transport_seconds": 39.84738783497596,
+     "valid": true,
+     "wall_seconds": 39.84738783497596,
+     "warm_cache_compiled": false,
+     "warp_cache_entries_after": 198,
+     "warp_cache_entries_before": 198
+    }
+   ],
+   "status": "RECORDED",
+   "variant": "",
+   "workload": "CF-DL"
+  },
+  {
+   "accuracy": {
+    "derived_label": "derived, 1/sqrt(N) scaling, not measured",
+    "max_dose_gy_per_history": 6.063623542287798e-08,
+    "max_voxel_rel_se": 0.06983716467406706,
+    "mean_rel_se_above_50pct": 0.05344479210266909,
+    "n_hist_to_2pct_derived": 43408,
+    "n_voxels_above_50pct": 13
+   },
+   "backend": "warp-cpu",
+   "beam": {
+    "energy_per_u_mev": 290.0,
+    "sigma_e_rel": 0.005,
+    "sigma_lat_mm": 3.0,
+    "species": "carbon12"
+   },
+   "cv": {
+    "histories_per_second": null,
+    "wall_seconds": null
+   },
+   "eff_digest": "5841b1f1a34133fb1883ed93684088df740d92a5c460da5d715c0e89860ade86",
+   "frozen": {
+    "backend": "warp-cpu",
+    "budget": "31|33",
+    "grid_mm": 4.0,
+    "j0_gated": false,
+    "label": "",
+    "n": 3560,
+    "n_batches": 20,
+    "nbeamlets": 0,
+    "p": 9,
+    "precision": "float64",
+    "runner": "perf_calibration",
+    "runs": [
+     [
+      1,
+      "single"
+     ]
+    ],
+    "variant": "",
+    "workload": "CF-DL"
+   },
+   "geometry": {
+    "kind": "box",
+    "scoring_grid_mm": 4.0,
+    "shape": [
+     30,
+     30,
+     75
+    ]
+   },
+   "label": "",
+   "metrics": {
+    "basis": "timed/single runs",
+    "cold_start_seconds": null,
+    "compilation_seconds": null,
+    "compilation_seconds_warm": 0.05901798899867572,
+    "cpu_kernel_seconds": null,
+    "definitions": {
+     "cold_start_seconds": "external process wall of the cold run (empty Warp cache)",
+     "compilation_seconds": "timings.compile of the cold run",
+     "histories_per_second": "N / wall_seconds, median",
+     "histories_per_second_runner": "N / (timings.transport - timings.compile)",
+     "host_peak_mib": "max wait4 ru_maxrss over runs",
+     "host_seconds": "warp: instrumented wall - sum of wp.launch time; python: wall",
+     "transport_seconds": "child-internal Simulation(cfg) + run() only; equals wall_seconds at every non-INF point (no save)",
+     "wall_seconds": "child-internal Simulation(cfg) + run(), plus results.save for the influence workload (A-10 clarification 1 (6)); median of timed/single runs"
+    },
+    "gpu_kernel_seconds": null,
+    "gpu_peak_mib": null,
+    "histories_per_second": 56.36497536550913,
+    "histories_per_second_runner": 58.94156150441062,
+    "host_peak_mib": 1354.875,
+    "host_seconds": null,
+    "null_reasons": {
+     "cold_start_seconds": "no cold run at this point",
+     "compilation_seconds": "no cold run at this point",
+     "gpu_kernel_seconds": "no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+     "gpu_peak_mib": "no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+     "host_seconds": "no instrumented repeat at this point"
+    },
+    "transport_seconds": 63.159789867990185,
+    "wall_seconds": 63.159789867990185
+   },
+   "p": 9,
+   "physics": {
+    "em_only": false,
+    "nuclear": true,
+    "nuclear_control": "none",
+    "nuclear_table_id": "d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095",
+    "stopping_model": "bethe-ionmc-v3"
+   },
+   "precision": "float64",
+   "projected_s": 141.85670069251444,
+   "refusal": null,
+   "run": {
+    "accumulator_bytes": 442800000,
+    "batches_fallback": null,
+    "batches_rule": "frozen by A-10 (3)",
+    "hist_per_batch": 178,
+    "memory_budget_bytes": 2147483648,
+    "n": 3560,
+    "n_batches": 20,
+    "nbeamlets": 0
+   },
+   "runs": [
+    {
+     "accuracy": {
+      "derived_label": "derived, 1/sqrt(N) scaling, not measured",
+      "max_dose_gy_per_history": 6.063623542287798e-08,
+      "max_voxel_rel_se": 0.06983716467406706,
+      "mean_rel_se_above_50pct": 0.05344479210266909,
+      "n_hist_to_2pct_derived": 43408,
+      "n_voxels_above_50pct": 13
+     },
+     "bundle_bytes": null,
+     "cache_state": "warm",
+     "cold_valid": null,
+     "compilation_seconds": 0.05901798899867572,
+     "eff_digest": "5841b1f1a34133fb1883ed93684088df740d92a5c460da5d715c0e89860ade86",
+     "exit_code": 0,
+     "histories_per_second": 56.36497536550913,
+     "histories_per_second_runner": 58.94156150441062,
+     "host_peak_mib": 1354.875,
+     "kernel": null,
+     "kind": "single",
+     "process_wall_seconds": 63.9257072909968,
+     "r": 1,
+     "save_seconds": null,
+     "seed": 21006091,
+     "status": "consumed",
+     "threads": 1,
+     "threads_after": 3,
+     "transport_seconds": 63.159789867990185,
+     "valid": true,
+     "wall_seconds": 63.159789867990185,
+     "warm_cache_compiled": false,
+     "warp_cache_entries_after": 198,
+     "warp_cache_entries_before": 198
+    }
+   ],
+   "status": "RECORDED",
+   "variant": "",
+   "workload": "CF-DL"
+  },
+  {
+   "accuracy": {
+    "derived_label": "derived, 1/sqrt(N) scaling, not measured",
+    "max_dose_gy_per_history": 4.84828566910886e-07,
+    "max_voxel_rel_se": 0.9374938585066708,
+    "mean_rel_se_above_50pct": 0.6799689544028744,
+    "n_hist_to_2pct_derived": 439448,
+    "n_voxels_above_50pct": 10
+   },
+   "backend": "warp-cpu",
+   "beam": {
+    "energy_per_u_mev": 290.0,
+    "sigma_e_rel": 0.005,
+    "sigma_lat_mm": 3.0,
+    "species": "carbon12"
+   },
+   "cv": {
+    "histories_per_second": null,
+    "wall_seconds": null
+   },
+   "eff_digest": "6cc66a5547ffadba4056340c0a537000d901b5deffc98e09ba5223a1fcadece2",
+   "frozen": {
+    "backend": "warp-cpu",
+    "budget": "33",
+    "grid_mm": 1.0,
+    "j0_gated": false,
+    "label": "1 mm report-only",
+    "n": 200,
+    "n_batches": 4,
+    "nbeamlets": 0,
+    "p": 10,
+    "precision": "float64",
+    "runner": "perf_calibration",
+    "runs": [
+     [
+      1,
+      "single"
+     ]
+    ],
+    "variant": "",
+    "workload": "CF-DL"
+   },
+   "geometry": {
+    "kind": "box",
+    "scoring_grid_mm": 1.0,
+    "shape": [
+     120,
+     120,
+     300
+    ]
+   },
+   "label": "1 mm report-only",
+   "metrics": {
+    "basis": "timed/single runs",
+    "cold_start_seconds": null,
+    "compilation_seconds": null,
+    "compilation_seconds_warm": 0.05443082199781202,
+    "cpu_kernel_seconds": null,
+    "definitions": {
+     "cold_start_seconds": "external process wall of the cold run (empty Warp cache)",
+     "compilation_seconds": "timings.compile of the cold run",
+     "histories_per_second": "N / wall_seconds, median",
+     "histories_per_second_runner": "N / (timings.transport - timings.compile)",
+     "host_peak_mib": "max wait4 ru_maxrss over runs",
+     "host_seconds": "warp: instrumented wall - sum of wp.launch time; python: wall",
+     "transport_seconds": "child-internal Simulation(cfg) + run() only; equals wall_seconds at every non-INF point (no save)",
+     "wall_seconds": "child-internal Simulation(cfg) + run(), plus results.save for the influence workload (A-10 clarification 1 (6)); median of timed/single runs"
+    },
+    "gpu_kernel_seconds": null,
+    "gpu_peak_mib": null,
+    "histories_per_second": 4.04132645732873,
+    "histories_per_second_runner": 5.521135389189628,
+    "host_peak_mib": 13397.49609375,
+    "host_seconds": null,
+    "null_reasons": {
+     "cold_start_seconds": "no cold run at this point",
+     "compilation_seconds": "no cold run at this point",
+     "gpu_kernel_seconds": "no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+     "gpu_peak_mib": "no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+     "host_seconds": "no instrumented repeat at this point"
+    },
+    "transport_seconds": 49.488701819005655,
+    "wall_seconds": 49.488701819005655
+   },
+   "p": 10,
+   "physics": {
+    "em_only": false,
+    "nuclear": true,
+    "nuclear_control": "none",
+    "nuclear_table_id": "d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095",
+    "stopping_model": "bethe-ionmc-v3"
+   },
+   "precision": "float64",
+   "projected_s": 10.329406713804929,
+   "refusal": null,
+   "run": {
+    "accumulator_bytes": 5667840000,
+    "batches_fallback": null,
+    "batches_rule": "frozen by A-10 (3)",
+    "hist_per_batch": 50,
+    "memory_budget_bytes": 8589934592,
+    "n": 200,
+    "n_batches": 4,
+    "nbeamlets": 0
+   },
+   "runs": [
+    {
+     "accuracy": {
+      "derived_label": "derived, 1/sqrt(N) scaling, not measured",
+      "max_dose_gy_per_history": 4.84828566910886e-07,
+      "max_voxel_rel_se": 0.9374938585066708,
+      "mean_rel_se_above_50pct": 0.6799689544028744,
+      "n_hist_to_2pct_derived": 439448,
+      "n_voxels_above_50pct": 10
+     },
+     "bundle_bytes": null,
+     "cache_state": "warm",
+     "cold_valid": null,
+     "compilation_seconds": 0.05443082199781202,
+     "eff_digest": "6cc66a5547ffadba4056340c0a537000d901b5deffc98e09ba5223a1fcadece2",
+     "exit_code": 0,
+     "histories_per_second": 4.04132645732873,
+     "histories_per_second_runner": 5.521135389189628,
+     "host_peak_mib": 13397.49609375,
+     "kernel": null,
+     "kind": "single",
+     "process_wall_seconds": 50.32356620000792,
+     "r": 1,
+     "save_seconds": null,
+     "seed": 21006101,
+     "status": "consumed",
+     "threads": 1,
+     "threads_after": 3,
+     "transport_seconds": 49.488701819005655,
+     "valid": true,
+     "wall_seconds": 49.488701819005655,
+     "warm_cache_compiled": false,
+     "warp_cache_entries_after": 198,
+     "warp_cache_entries_before": 198
+    }
+   ],
+   "status": "RECORDED",
+   "variant": "",
+   "workload": "CF-DL"
+  },
+  {
+   "accuracy": {
+    "derived_label": "derived, 1/sqrt(N) scaling, not measured",
+    "max_dose_gy_per_history": 1.6964752445911547e-07,
+    "max_voxel_rel_se": 0.2593974186349344,
+    "mean_rel_se_above_50pct": 0.3188450569738744,
+    "n_hist_to_2pct_derived": 33644,
+    "n_voxels_above_50pct": 13
+   },
+   "backend": "warp-cpu",
+   "beam": {
+    "energy_per_u_mev": 290.0,
+    "sigma_e_rel": 0.005,
+    "sigma_lat_mm": 3.0,
+    "species": "carbon12"
+   },
+   "cv": {
+    "histories_per_second": null,
+    "wall_seconds": null
+   },
+   "eff_digest": "77c4fa60cbbf4513e5a8c8cee9dd478623173e9c58c767e1f906cd6c33967307",
+   "frozen": {
+    "backend": "warp-cpu",
+    "budget": "33",
+    "grid_mm": 2.0,
+    "j0_gated": false,
+    "label": "",
+    "n": 200,
+    "n_batches": 4,
+    "nbeamlets": 0,
+    "p": 11,
+    "precision": "float64",
+    "runner": "perf_calibration",
+    "runs": [
+     [
+      1,
+      "single"
+     ]
+    ],
+    "variant": "",
+    "workload": "CF-DL"
+   },
+   "geometry": {
+    "kind": "box",
+    "scoring_grid_mm": 2.0,
+    "shape": [
+     60,
+     60,
+     150
+    ]
+   },
+   "label": "",
+   "metrics": {
+    "basis": "timed/single runs",
+    "cold_start_seconds": null,
+    "compilation_seconds": null,
+    "compilation_seconds_warm": 0.058140790002653375,
+    "cpu_kernel_seconds": null,
+    "definitions": {
+     "cold_start_seconds": "external process wall of the cold run (empty Warp cache)",
+     "compilation_seconds": "timings.compile of the cold run",
+     "histories_per_second": "N / wall_seconds, median",
+     "histories_per_second_runner": "N / (timings.transport - timings.compile)",
+     "host_peak_mib": "max wait4 ru_maxrss over runs",
+     "host_seconds": "warp: instrumented wall - sum of wp.launch time; python: wall",
+     "transport_seconds": "child-internal Simulation(cfg) + run() only; equals wall_seconds at every non-INF point (no save)",
+     "wall_seconds": "child-internal Simulation(cfg) + run(), plus results.save for the influence workload (A-10 clarification 1 (6)); median of timed/single runs"
+    },
+    "gpu_kernel_seconds": null,
+    "gpu_peak_mib": null,
+    "histories_per_second": 5.990640320666877,
+    "histories_per_second_runner": 6.643227190574714,
+    "host_peak_mib": 1962.05078125,
+    "host_seconds": null,
+    "null_reasons": {
+     "cold_start_seconds": "no cold run at this point",
+     "compilation_seconds": "no cold run at this point",
+     "gpu_kernel_seconds": "no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+     "gpu_peak_mib": "no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+     "host_seconds": "no instrumented repeat at this point"
+    },
+    "transport_seconds": 33.38541279302444,
+    "wall_seconds": 33.38541279302444
+   },
+   "p": 11,
+   "physics": {
+    "em_only": false,
+    "nuclear": true,
+    "nuclear_control": "none",
+    "nuclear_table_id": "d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095",
+    "stopping_model": "bethe-ionmc-v3"
+   },
+   "precision": "float64",
+   "projected_s": 49.488701819005655,
+   "refusal": null,
+   "run": {
+    "accumulator_bytes": 708480000,
+    "batches_fallback": null,
+    "batches_rule": "frozen by A-10 (3)",
+    "hist_per_batch": 50,
+    "memory_budget_bytes": 8589934592,
+    "n": 200,
+    "n_batches": 4,
+    "nbeamlets": 0
+   },
+   "runs": [
+    {
+     "accuracy": {
+      "derived_label": "derived, 1/sqrt(N) scaling, not measured",
+      "max_dose_gy_per_history": 1.6964752445911547e-07,
+      "max_voxel_rel_se": 0.2593974186349344,
+      "mean_rel_se_above_50pct": 0.3188450569738744,
+      "n_hist_to_2pct_derived": 33644,
+      "n_voxels_above_50pct": 13
+     },
+     "bundle_bytes": null,
+     "cache_state": "warm",
+     "cold_valid": null,
+     "compilation_seconds": 0.058140790002653375,
+     "eff_digest": "77c4fa60cbbf4513e5a8c8cee9dd478623173e9c58c767e1f906cd6c33967307",
+     "exit_code": 0,
+     "histories_per_second": 5.990640320666877,
+     "histories_per_second_runner": 6.643227190574714,
+     "host_peak_mib": 1962.05078125,
+     "kernel": null,
+     "kind": "single",
+     "process_wall_seconds": 34.18806645300356,
+     "r": 1,
+     "save_seconds": null,
+     "seed": 21006111,
+     "status": "consumed",
+     "threads": 1,
+     "threads_after": 3,
+     "transport_seconds": 33.38541279302444,
+     "valid": true,
+     "wall_seconds": 33.38541279302444,
+     "warm_cache_compiled": false,
+     "warp_cache_entries_after": 198,
+     "warp_cache_entries_before": 198
+    }
+   ],
+   "status": "RECORDED",
+   "variant": "",
+   "workload": "CF-DL"
+  },
+  {
+   "accuracy": {
+    "derived_label": "derived, 1/sqrt(N) scaling, not measured",
+    "max_dose_gy_per_history": 6.774707732056072e-08,
+    "max_voxel_rel_se": 0.024171553904153438,
+    "mean_rel_se_above_50pct": 0.2423794039541982,
+    "n_hist_to_2pct_derived": 293,
+    "n_voxels_above_50pct": 10
+   },
+   "backend": "warp-cpu",
+   "beam": {
+    "energy_per_u_mev": 290.0,
+    "sigma_e_rel": 0.005,
+    "sigma_lat_mm": 3.0,
+    "species": "carbon12"
+   },
+   "cv": {
+    "histories_per_second": null,
+    "wall_seconds": null
+   },
+   "eff_digest": "21eedf271b319e1e2799638da54faf71bbba9b3fc9eb64cdca42f0a3581013d6",
+   "frozen": {
+    "backend": "warp-cpu",
+    "budget": "33",
+    "grid_mm": 4.0,
+    "j0_gated": false,
+    "label": "",
+    "n": 200,
+    "n_batches": 4,
+    "nbeamlets": 0,
+    "p": 12,
+    "precision": "float64",
+    "runner": "perf_calibration",
+    "runs": [
+     [
+      1,
+      "single"
+     ]
+    ],
+    "variant": "",
+    "workload": "CF-DL"
+   },
+   "geometry": {
+    "kind": "box",
+    "scoring_grid_mm": 4.0,
+    "shape": [
+     30,
+     30,
+     75
+    ]
+   },
+   "label": "",
+   "metrics": {
+    "basis": "timed/single runs",
+    "cold_start_seconds": null,
+    "compilation_seconds": null,
+    "compilation_seconds_warm": 0.05340331300976686,
+    "cpu_kernel_seconds": null,
+    "definitions": {
+     "cold_start_seconds": "external process wall of the cold run (empty Warp cache)",
+     "compilation_seconds": "timings.compile of the cold run",
+     "histories_per_second": "N / wall_seconds, median",
+     "histories_per_second_runner": "N / (timings.transport - timings.compile)",
+     "host_peak_mib": "max wait4 ru_maxrss over runs",
+     "host_seconds": "warp: instrumented wall - sum of wp.launch time; python: wall",
+     "transport_seconds": "child-internal Simulation(cfg) + run() only; equals wall_seconds at every non-INF point (no save)",
+     "wall_seconds": "child-internal Simulation(cfg) + run(), plus results.save for the influence workload (A-10 clarification 1 (6)); median of timed/single runs"
+    },
+    "gpu_kernel_seconds": null,
+    "gpu_peak_mib": null,
+    "histories_per_second": 6.306752413299132,
+    "histories_per_second_runner": 6.775572126606768,
+    "host_peak_mib": 660.5546875,
+    "host_seconds": null,
+    "null_reasons": {
+     "cold_start_seconds": "no cold run at this point",
+     "compilation_seconds": "no cold run at this point",
+     "gpu_kernel_seconds": "no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+     "gpu_peak_mib": "no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+     "host_seconds": "no instrumented repeat at this point"
+    },
+    "transport_seconds": 31.712042410013964,
+    "wall_seconds": 31.712042410013964
+   },
+   "p": 12,
+   "physics": {
+    "em_only": false,
+    "nuclear": true,
+    "nuclear_control": "none",
+    "nuclear_table_id": "d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095",
+    "stopping_model": "bethe-ionmc-v3"
+   },
+   "precision": "float64",
+   "projected_s": 49.488701819005655,
+   "refusal": null,
+   "run": {
+    "accumulator_bytes": 88560000,
+    "batches_fallback": null,
+    "batches_rule": "frozen by A-10 (3)",
+    "hist_per_batch": 50,
+    "memory_budget_bytes": 8589934592,
+    "n": 200,
+    "n_batches": 4,
+    "nbeamlets": 0
+   },
+   "runs": [
+    {
+     "accuracy": {
+      "derived_label": "derived, 1/sqrt(N) scaling, not measured",
+      "max_dose_gy_per_history": 6.774707732056072e-08,
+      "max_voxel_rel_se": 0.024171553904153438,
+      "mean_rel_se_above_50pct": 0.2423794039541982,
+      "n_hist_to_2pct_derived": 293,
+      "n_voxels_above_50pct": 10
+     },
+     "bundle_bytes": null,
+     "cache_state": "warm",
+     "cold_valid": null,
+     "compilation_seconds": 0.05340331300976686,
+     "eff_digest": "21eedf271b319e1e2799638da54faf71bbba9b3fc9eb64cdca42f0a3581013d6",
+     "exit_code": 0,
+     "histories_per_second": 6.306752413299132,
+     "histories_per_second_runner": 6.775572126606768,
+     "host_peak_mib": 660.5546875,
+     "kernel": null,
+     "kind": "single",
+     "process_wall_seconds": 32.49796250401414,
+     "r": 1,
+     "save_seconds": null,
+     "seed": 21006121,
+     "status": "consumed",
+     "threads": 1,
+     "threads_after": 3,
+     "transport_seconds": 31.712042410013964,
+     "valid": true,
+     "wall_seconds": 31.712042410013964,
+     "warm_cache_compiled": false,
+     "warp_cache_entries_after": 198,
+     "warp_cache_entries_before": 198
+    }
+   ],
+   "status": "RECORDED",
+   "variant": "",
+   "workload": "CF-DL"
+  }
+ ],
+ "projection_h": 0.9,
+ "proton_table_id": "00e8031d5f67704f256e904ebab89b0c2a75845bcf1887c29e1518bffaafe5fb",
+ "provenance": "git",
+ "published_manifest": {
+  "benchmarks/generated/perf-calibration-1/J6-attempt-1.json": "5f98e3b76e13415d1ab11fffc2a1de7bb2c139479632d3bebaaa7f2cde768683",
+  "benchmarks/generated/perf-calibration-1/J6-work/j6p0/p0r1/child.log": "578a7317e4eb45d70c2b067f34f75aa0c0761aeaa060eaa85be00cce0ac79223",
+  "benchmarks/generated/perf-calibration-1/J6-work/j6p0/p0r1/spec.json": "52d0cf53745db2bfa7d719affebe9cea8e9fa99c6f76458c164d31a0750d3eba",
+  "benchmarks/generated/perf-calibration-1/J6-work/j6p1/p1r1/child.log": "3f6a94db7edc9f365369baf0b704ddf10927398e89e62b3d25b7fba422f984e4",
+  "benchmarks/generated/perf-calibration-1/J6-work/j6p1/p1r1/spec.json": "0d50761313d1dd391bfa9520a1c1273bce27f46c3f9b317c149fc79113867b2f",
+  "benchmarks/generated/perf-calibration-1/J6-work/j6p10/p10r1/child.log": "a8140476303b52674c35fc01526f6ffc3b33c7a591d7fdbb8eeb4e54ad7108a8",
+  "benchmarks/generated/perf-calibration-1/J6-work/j6p10/p10r1/spec.json": "034919b0426dd08a0aef01ecc2b0ca03fb7c1eb65af204e056bd79394c549ec3",
+  "benchmarks/generated/perf-calibration-1/J6-work/j6p11/p11r1/child.log": "b49b2f2519183f51b029e18b0a4c5dc30783f827762c4280fbad44e0f3c69871",
+  "benchmarks/generated/perf-calibration-1/J6-work/j6p11/p11r1/spec.json": "6623b021a92bd491892fa93f062d86b230a4546af53d6a64e64a424a80212cfd",
+  "benchmarks/generated/perf-calibration-1/J6-work/j6p12/p12r1/child.log": "a7276b63da79188eb851d26ab203f3802e4aa32d367cb4ebec41c56561d2de6b",
+  "benchmarks/generated/perf-calibration-1/J6-work/j6p12/p12r1/spec.json": "5c1dd278cd332ffcbc960b038f49bbd6742a2839f23fcf41d5432563043f3877",
+  "benchmarks/generated/perf-calibration-1/J6-work/j6p2/p2r1/child.log": "8ca4dfda25811ec35032639e4d883c4299a5255348d43a802eb065eca38044b8",
+  "benchmarks/generated/perf-calibration-1/J6-work/j6p2/p2r1/spec.json": "afe6c71cf1cd8ba2b40beb8dc0aa185233f5beba4295cc1dafd9ac8835088b10",
+  "benchmarks/generated/perf-calibration-1/J6-work/j6p3/p3r1/child.log": "3a3f4e8e555aaf837258614c744959d829cff2b3f05d9a5d52969472ef26d8a0",
+  "benchmarks/generated/perf-calibration-1/J6-work/j6p3/p3r1/spec.json": "9ac69d6bff8d310aa429c8d05a2cb9311efcb6013743b104f87f6931293d64a3",
+  "benchmarks/generated/perf-calibration-1/J6-work/j6p4/p4r1/child.log": "368bfc59ff8071ab051b2d7660e20557d57d69cdac75b202b58c35ba68dd314f",
+  "benchmarks/generated/perf-calibration-1/J6-work/j6p4/p4r1/spec.json": "5079170d8822abfe7025360be2625d9f12595bde64aa8b7b2e260ec03312583f",
+  "benchmarks/generated/perf-calibration-1/J6-work/j6p5/p5r1/child.log": "a861ffd573b6dca0ed33e150b9dd7cea9175cedf4827c17872d31555d8b9f241",
+  "benchmarks/generated/perf-calibration-1/J6-work/j6p5/p5r1/spec.json": "d997a98519e6199e238fd2ffa071d6ddc3f65e040f35b5e33acc4a1e361c2959",
+  "benchmarks/generated/perf-calibration-1/J6-work/j6p6/p6r1/child.log": "0babcebd01c61fda252024f19ec4ca494de0ab31ff97755ee40c5507b35a898b",
+  "benchmarks/generated/perf-calibration-1/J6-work/j6p6/p6r1/spec.json": "6e671b397ca1cc30852816c7745ed5c9f71c29b359024b2638c6480af66a7ba9",
+  "benchmarks/generated/perf-calibration-1/J6-work/j6p7/p7r1/child.log": "fbb7e46e91fd97f947a31cdc012d75a7e97483faf8d5c31063e0ed8f4e290f4f",
+  "benchmarks/generated/perf-calibration-1/J6-work/j6p7/p7r1/spec.json": "1cfb5ade8710d135d515456d4258fac5ca977b88bf71b512067b7fb32fff3679",
+  "benchmarks/generated/perf-calibration-1/J6-work/j6p8/p8r1/child.log": "a4452a349a5664647e136481d9189707ca094ddf6411921931e4a3ca8fbed4b3",
+  "benchmarks/generated/perf-calibration-1/J6-work/j6p8/p8r1/spec.json": "74ed1e6de3ff518fda3df26dd7a521ac00b181bf9675f5b01572d02ad974977b",
+  "benchmarks/generated/perf-calibration-1/J6-work/j6p9/p9r1/child.log": "755b7679f944a9cd8cbb5168f207be2e71c92d330af68d7f4387fde0cd39a88d",
+  "benchmarks/generated/perf-calibration-1/J6-work/j6p9/p9r1/spec.json": "3e3106c117f6b34af70e4555d93ebdfb85a5684001b445f9a1e03cce81a3448f"
+ },
+ "published_sha256": "5f98e3b76e13415d1ab11fffc2a1de7bb2c139479632d3bebaaa7f2cde768683",
+ "ratio_to_projection": 0.612730345714819,
+ "refs_refused": [],
+ "run_id": "RUN-20261217T003053Z-34d27dec",
+ "schema": "ionmc-perf-calib-1",
+ "scripts_tree_sha256": "3ea5c2e52b428d10c3bbbcbcb9b88869c658e47b8643d3cfd3d65bfd82d35468",
+ "seeds": [
+  {
+   "attempt": 1,
+   "kind": "single",
+   "p": 0,
+   "r": 1,
+   "seed": 21006001,
+   "status": "consumed"
+  },
+  {
+   "attempt": 1,
+   "kind": "single",
+   "p": 1,
+   "r": 1,
+   "seed": 21006011,
+   "status": "consumed"
+  },
+  {
+   "attempt": 1,
+   "kind": "single",
+   "p": 2,
+   "r": 1,
+   "seed": 21006021,
+   "status": "consumed"
+  },
+  {
+   "attempt": 1,
+   "kind": "single",
+   "p": 3,
+   "r": 1,
+   "seed": 21006031,
+   "status": "consumed"
+  },
+  {
+   "attempt": 1,
+   "kind": "single",
+   "p": 4,
+   "r": 1,
+   "seed": 21006041,
+   "status": "consumed"
+  },
+  {
+   "attempt": 1,
+   "kind": "single",
+   "p": 5,
+   "r": 1,
+   "seed": 21006051,
+   "status": "consumed"
+  },
+  {
+   "attempt": 1,
+   "kind": "single",
+   "p": 6,
+   "r": 1,
+   "seed": 21006061,
+   "status": "consumed"
+  },
+  {
+   "attempt": 1,
+   "kind": "single",
+   "p": 7,
+   "r": 1,
+   "seed": 21006071,
+   "status": "consumed"
+  },
+  {
+   "attempt": 1,
+   "kind": "single",
+   "p": 8,
+   "r": 1,
+   "seed": 21006081,
+   "status": "consumed"
+  },
+  {
+   "attempt": 1,
+   "kind": "single",
+   "p": 9,
+   "r": 1,
+   "seed": 21006091,
+   "status": "consumed"
+  },
+  {
+   "attempt": 1,
+   "kind": "single",
+   "p": 10,
+   "r": 1,
+   "seed": 21006101,
+   "status": "consumed"
+  },
+  {
+   "attempt": 1,
+   "kind": "single",
+   "p": 11,
+   "r": 1,
+   "seed": 21006111,
+   "status": "consumed"
+  },
+  {
+   "attempt": 1,
+   "kind": "single",
+   "p": 12,
+   "r": 1,
+   "seed": 21006121,
+   "status": "consumed"
+  }
+ ],
+ "signed_duration_seconds": 1991.6696244080085,
+ "smoke_child_failed": null,
+ "src_ionmc_tree": "0124d919c045cddeded6bf9bcb99bdbac8fabb43",
+ "status": "RECORDED",
+ "step": "perf-calibration-1",
+ "table_id": "d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095",
+ "thread_probe": {
+  "blas_shape": [
+   512,
+   512
+  ],
+  "method": "proc-status-threads-after-blas-matmul-v1",
+  "threads": 1
+ },
+ "validate_only": false,
+ "versions": {
+  "numpy": "2.5.3",
+  "python": "3.12.0",
+  "warp": "1.17.0"
+ }
+}

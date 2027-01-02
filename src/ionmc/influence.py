@@ -44,14 +44,16 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 from numpy.typing import NDArray
 
+from ionmc._result_schema_1_2 import SPECIES_AXIS
 from ionmc.errors import UnsupportedCombinationError
 from ionmc.scoring import MEV_PER_G_TO_GY, reduce_batches
-from ionmc.transport.tally import QUANTUM_MEV, BeamletRaw
+from ionmc.transport.species_raw import SpeciesBeamletRaw
+from ionmc.transport.tally import QUANTUM_MEV, BeamletAccumulation, BeamletRaw
 
 if TYPE_CHECKING:
     from ionmc.results import LoadedResult
 
-__all__ = ["InfluenceMatrix"]
+__all__ = ["InfluenceMatrix", "SpeciesInfluence"]
 
 F64 = NDArray[np.float64]
 I64 = NDArray[np.int64]
@@ -366,8 +368,10 @@ class InfluenceMatrix:
         )
 
     @classmethod
-    def from_loaded(cls, loaded: LoadedResult) -> InfluenceMatrix:
-        """Rehydrate the matrix of a loaded ``kind = "influence"`` bundle (schema 1.1), exactly.
+    def from_loaded(cls, loaded: LoadedResult, *, species: str | None = None) -> InfluenceMatrix:
+        """Rehydrate (``species``: the slice ``"s<idx>"`` of a schema-1.2 ion + nuclear bundle,
+        else the composite or the only matrix) the matrix of a loaded ``kind = "influence"``
+        bundle (schema 1.1), exactly.
 
         Every field is the persisted value: the ``influence__*`` arrays (CSC structure, energies,
         doses, standard errors, batch values when ``influence.batches.status`` is ``persisted``
@@ -386,8 +390,10 @@ class InfluenceMatrix:
             )
         blk = doc["influence"]
 
+        pre = "influence__" if species is None else f"influence__{species}__"
+
         def i(name: str) -> Any:
-            return arr[f"influence__{name}"]
+            return arr[pre + name]
 
         persisted = blk["batches"]["status"] == "persisted"
         shape = blk["shape"]
@@ -525,3 +531,113 @@ class InfluenceMatrix:
         np.add.at(var, self.voxel, (self.dose_std_gy * x[self._column_index()]) ** 2)
         out: F64 = np.sqrt(var)
         return out
+
+
+def slice_name(index: int) -> str:
+    """Array-name part of species slice ``index`` (``influence__s03__<array>``)."""
+    return f"s{index:02d}"
+
+
+@dataclass(frozen=True, eq=False)
+class SpeciesInfluence:
+    """Species-resolved influence of an ion + nuclear beamlet run (V3-009 S5b, decision 0047
+    section 13, rule E): ``slices`` are the 16 :class:`InfluenceMatrix` of the species axis
+    ``species_axis`` (index = 2 (Z - 1) + {0 primary, 1 secondary}) and ``composite`` is their sum.
+
+    The composite is assembled from the EXACT int64 sum of the slice quanta (before conversion
+    to Gy) and truncated on its own: its discarded accounting is measured on the composite, as in
+    schema 1.1; each slice is thresholded on its own column maximum with its own accounting.
+    At ``tau = 0`` the slices therefore sum to the composite to rounding (1e-12). At ``tau > 0``
+    (documented property) every dose entry satisfies ``|composite - sum of truncated slices| <=
+    n_sp * tau * max_v composite[:, j]`` (each slice drops entries below ``tau`` times its own
+    column maximum, which is at most the composite maximum).
+    ``plan_dose`` / ``plan_uncertainty`` act on the composite; :meth:`plan_dose_by_species`
+    returns the 16 slice plan doses, which sum to ``plan_dose`` to rounding (1e-12)
+    only at ``tau = 0``; at ``tau > 0`` the bound above applies."""
+
+    composite: InfluenceMatrix
+    slices: tuple[InfluenceMatrix, ...]
+    species_axis: tuple[dict[str, object], ...] = SPECIES_AXIS
+
+    def __post_init__(self) -> None:
+        if len(self.slices) != len(self.species_axis):
+            raise ValueError("SpeciesInfluence: one InfluenceMatrix per species slice is required")
+        for m in self.slices:
+            if (
+                m.n_beamlets != self.composite.n_beamlets
+                or m.grid_shape != self.composite.grid_shape
+            ):
+                raise ValueError("SpeciesInfluence: slice and composite shapes differ")
+
+    @property
+    def n_beamlets(self) -> int:
+        return self.composite.n_beamlets
+
+    @classmethod
+    def from_accumulation(
+        cls,
+        raw: SpeciesBeamletRaw,
+        *,
+        grid_shape: Sequence[int],
+        mass_g: Any,
+        n_batches: int,
+        threshold_rel: float = 0.0,
+        persist_batches: bool = True,
+        weights: Sequence[float | None] | None = None,
+        labels: Sequence[str | None] | None = None,
+    ) -> SpeciesInfluence:
+        """Assemble the 16 slices and the composite from ``raw`` (never densifies)."""
+        if not isinstance(raw, SpeciesBeamletRaw) or len(raw.species_accumulations) != len(
+            SPECIES_AXIS
+        ):
+            raise ValueError("the beamlet run carries no species influence accumulations")
+        kw: dict[str, Any] = {
+            "grid_shape": grid_shape, "mass_g": mass_g, "n_batches": n_batches,
+            "persist_batches": persist_batches, "weights": weights, "labels": labels,
+        }  # fmt: skip
+
+        def as_raw(accs: Sequence[BeamletAccumulation]) -> BeamletRaw:
+            return BeamletRaw(raw.offsets, raw.group_size, raw.balances, tuple(accs),
+                              raw.influence_grid)  # fmt: skip
+
+        slices = tuple(
+            InfluenceMatrix.from_accumulation(as_raw(a), threshold_rel=threshold_rel, **kw)
+            for a in raw.species_accumulations
+        )
+        # raw.accumulations is the exact int64 slice sum: the composite is assembled from it and
+        # truncated on ITS OWN (tau, its own measured discarded accounting, as in schema 1.1)
+        return cls(
+            InfluenceMatrix.from_accumulation(raw, threshold_rel=threshold_rel, **kw), slices
+        )
+
+    @classmethod
+    def from_loaded(cls, loaded: LoadedResult) -> SpeciesInfluence:
+        """Rehydrate the composite (the plain ``influence__*`` arrays) and the 16 slices
+        (``influence__s<idx>__*``) of a loaded schema-1.2 ion + nuclear influence bundle, exactly.
+        Refuses any other document with ``UnsupportedCombinationError``."""
+        doc = loaded.doc
+        if doc.get("kind") != "influence" or "species_axis" not in doc:
+            raise UnsupportedCombinationError(
+                "SpeciesInfluence.from_loaded needs an ion + nuclear bundle of kind 'influence' "
+                "(schema 1.2)"
+            )
+        axis = tuple(dict(r) for r in doc["species_axis"])
+        slices = tuple(
+            InfluenceMatrix.from_loaded(loaded, species=slice_name(int(r["index"]))) for r in axis
+        )
+        return cls(InfluenceMatrix.from_loaded(loaded), slices, axis)
+
+    def plan_dose(self, weights: Any = None) -> F64:
+        """Composite plan dose [Gy] (the rules of :meth:`InfluenceMatrix.plan_dose`)."""
+        return self.composite.plan_dose(weights)
+
+    def plan_uncertainty(self, weights: Any = None) -> F64:
+        """Standard error of the composite plan dose [Gy]."""
+        return self.composite.plan_uncertainty(weights)
+
+    def plan_dose_by_species(self, weights: Any = None) -> list[F64]:
+        """The 16 plan-dose vectors of the species slices (same weights). At threshold
+        tau = 0 their sum equals :meth:`plan_dose` to rounding (1e-12 of the maximum); for
+        tau > 0 only the bound |composite - sum of truncated slices| <= n_sp tau (column maximum
+        of the composite dose) applies."""
+        return [m.plan_dose(weights) for m in self.slices]

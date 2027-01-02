@@ -1,0 +1,64 @@
+{
+ "attempt": 2,
+ "cases": {
+  "c400": {
+   "median_python_hist_s": 1.2950405270317038,
+   "median_warp_hist_s": 71.19097147493034,
+   "pass": true,
+   "ratio": 54.97200279755223,
+   "report_only": {
+    "campaign2_case7_seconds": 3016.0,
+    "seconds_per_3000_warp": 42.14017505093943
+   }
+  },
+  "he220": {
+   "median_python_hist_s": 2.1910339837926744,
+   "median_warp_hist_s": 121.13247398235698,
+   "pass": true,
+   "ratio": 55.28552951637791,
+   "report_only": {
+    "campaign2_case7_seconds": 3016.0,
+    "seconds_per_3000_warp": 24.766273661982268
+   }
+  },
+  "o400": {
+   "median_python_hist_s": 0.9870683124713526,
+   "median_warp_hist_s": 54.16323524385143,
+   "pass": true,
+   "ratio": 54.87283358153937,
+   "report_only": {
+    "campaign2_case7_seconds": 3016.0,
+    "seconds_per_3000_warp": 55.388124185963534
+   }
+  }
+ },
+ "code_sha": "0a2529e80e370f1e3ec12f785baa764943c2cd8b",
+ "footer": "Not a clinical claim.",
+ "provenance": {
+  "code_sha": "0a2529e80e370f1e3ec12f785baa764943c2cd8b",
+  "eff_digest": {
+   "c400": {
+    "python": "1d3847fa68941023226446d98ea51abdfa9325982ac43efb53889820b4fff963",
+    "warp": "1d3847fa68941023226446d98ea51abdfa9325982ac43efb53889820b4fff963"
+   },
+   "he220": {
+    "python": "18fbc47a7c68ccb61ab9fbc966377a363e65afec2dab3c3e87b32bcd6b1817a9",
+    "warp": "18fbc47a7c68ccb61ab9fbc966377a363e65afec2dab3c3e87b32bcd6b1817a9"
+   },
+   "o400": {
+    "python": "0186921b00ff702e2719b9446f5815a92c9af91777bef1c7a58e0e3a4c8e44c6",
+    "warp": "0186921b00ff702e2719b9446f5815a92c9af91777bef1c7a58e0e3a4c8e44c6"
+   }
+  },
+  "ion_candidate": "a12-k",
+  "src_ionmc_tree": "f272f9f96a68b1c45bab835561b75fe80cb76a0c",
+  "table_id": "d89fb4213fd1bfdb78f5b6d662fa7b2a5877002ce60c2b75fca3202d95587f8a"
+ },
+ "ratio_min": 54.87283358153937,
+ "report_only": {
+  "campaign2_equivalent_h": 0.21066890928499601,
+  "campaign2_equivalent_h_n2e4": 1.4044593952333069,
+  "expected_ratio": "45-65x"
+ },
+ "verdict": "PASS"
+}

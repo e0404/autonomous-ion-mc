@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "git_sha": "dd00c1491b01f0857042d349a687bfdeb1081b5c",
+  "request_id": "IR-20270101-193635-650E52",
+  "created_at_utc": "2027-01-01T19:36:35.808133+00:00",
+  "task_id": "V3-009",
+  "category": "authorization",
+  "summary": "PR #97 integration under A-17 is at the escalation bound of the sixth dated correction to A-17 (plan line 3761, item (4)): the seventh signed Codex review of the range, REVIEW-df365038ebf04e138600c5a67dae2595 on FX39b e7f34b39, again returned changes_required with an important finding of the one-read-checked/another-read-used class (J4, v3009_b2.py:1201) plus four findings on evidence authentication and preservation (J1 v3009_grade.py:206, J2 v3009_b1.py:1396, J3 v3009_b1.py:1685, J5 minor v3009_b1.py:259). Under that bound nothing is pushed and no seventh correction is written before the operator answers how far the D2 answer of IR-20261231-093810-B7A766 reaches. The operator is asked to choose between continuing to close the remaining audited sites (45 of 69 open; now J1–J5 in addition), accepting the documented boundary, or another arrangement, and to authorize the removal of this request's own untracked directory from the primary checkout (C1 covered exactly six).",
+  "investigation": {
+    "blocked_claim": "Integration of PR #97 under A-17 (operator decisions IR-20261230-102001-108941 Option A and IR-20261231-093810-B7A766 A/B/C/D1-D3) is at the bound of the sixth dated correction to A-17 (4): the signed Codex review of FX39b e7f34b39 (REVIEW-df365038ebf04e138600c5a67dae2595, gpt-6.2-sol, signed 2027-01-01T19:28:00Z) is changes_required with J4 (important, v3009_b2.py:1201: 'B2 trigger generation parses the seed ledger, then reopens it to record its digest. The D5 closure separately authenticates another read against the signed collection. The entries used to decide which seeds were consumed can therefore come from a different snapshot than the one the report names and the closure authenticates. Pass a single ledger snapshot through trigger evaluation and signed closure verification.'), a finding of the class 'bytes checked in one read, used from another' at a file never opened under A-17; J1 (important, v3009_grade.py:206: 'Campaign 2 checks the seal and evidence identifiers in the working-tree manifest but never checks the manifest bytes against the seal commit named in the note. A changed summary and a matching changed digest are accepted together. The CONS-5 command also derives its entire unit list from that manifest, so an empty digest map yields PASS with zero units. Verify the manifest snapshot against the seal commit and require the complete sealed unit set. The current manifest matches the commit and lists 33 units.'); J2 (important, v3009_b1.py:1396: '`perf-grade --attempt 1` can overwrite the pinned historical grade and return success. The committed grade has no `provenance` field, while the current grader always emits one. The resulting file therefore fails the digest check in `summary` even though the grading command succeeded. Preserve the historical bytes and make grading of pinned attempts verification-only, or refuse before writing. Cover the attempt-1 command with the real pins.'); J3 (important, v3009_b1.py:1685: 'B1 summary authenticates the files it finds but never requires the complete pinned record and grade sets. If `par-stat-grade-attempt-1.json` is missing, summary succeeds and rewrites the README without its historical FAIL. Missing host records also reduce the reported wall time while the ledger still counts their seeds as consumed. Require all expected records and grades before writing the closed-campaign summary.'); J5 (minor, v3009_b1.py:259: 'The closed B1 ledger command skips the output digest check when the ledger file is missing. `ledger --attempt 1` can then report success after creating a planned ledger that every authenticated reader will refuse. Require the historical ledger to be present, or restore only bytes that match the historical pin.'). Summary verbatim: 'Reviewed the follow-up diff and reassessed the full change using the prior review and the affected source, tests, and committed evidence. The follow-up verifies the scorer bytes used by the TOPAS parser, carries the verified Campaign 3 record digest into the seed binding, grades Campaign 2 from regenerated TOPAS snapshots, and refuses new B1 bindings outside the closed ledger. All 42 committed B1 ledger entries and all 11 record and grade pins match. The remaining findings concern evidence authentication and preservation. The follow-up changes neither transport code nor recorded scientific results. Campaign 3 TD-FULL-N remains NOT PROVEN, its main CONS-5 remains FAIL, three BUILD-Z contradictions still block the table switch, and performance targets remain unratified. Test coverage was inspected in source. Tests were not executed.' No committed record, verdict or scientific result is affected by any finding.",
+    "budget": "No simulation or reference run is involved. Since the operator's answer of 2027-01-01: seven signed Codex reviews (REVIEW-7c05e6e2 on 5f80f8a4, -dde5fcbc on 19943a99, -aeca34be on 0ff8c85a, -6f947174 on 38999cb4, -33f7aaa6 on d2415f81, -df365038 on e7f34b39, plus the earlier one on c0e252b6), six dated corrections plus one addendum to A-17 (plan lines 3753-3763), code commits FX33-FX39b, two capability-probe chain links (28, 29), and about forty logged test runs; the last full CI-equivalent suite ran at 88e688d3 (earlier range). Each further round costs about one day of orchestrator and agent time and one Codex review.",
+    "alternatives": "(A) continue closing sites round by round under reviewed corrections (risk: open-ended; the audit lists 45 open sites and the reviews keep naming new ones, now in v3009_b2.py); (B) accept the documented boundary and integrate with the findings recorded verbatim in L and a post-merge task (requires the operator to override, for this head only, the rule that a changes_required head is not pushed); (C) close only J1-J5 in one further reviewed correction, then (B) or (A); (D) other. The orchestrator did not choose: the sixth correction (4) reserves this decision for the operator, and (B) needs an authority the orchestrator does not have.",
+    "attempts": [
+      {
+        "approach": "FX33-FX37 (REG-4 delegation; single-read partial loader; evidence label by composition and validation_status; verified manifest digests; ledger digests from verified bytes) under the second to fourth corrections to A-17",
+        "outcome": "each signed review passed the previous findings and raised new sites of the same class (F3 -> G1/G2 -> H1/H2)",
+        "artifact": "REVIEW-dde5fcbc0f6c40039c05e03a9d799a41, REVIEW-aeca34bee4794cd2ac384d2734e14645, REVIEW-6f947174985e436c96bf9297742e0722; plan lines 3753-3757"
+      },
+      {
+        "approach": "FX38 (fifth correction): 14 time-of-check/time-of-use sites in v3009_b1.py and v3009_c3.py after a 69-site audit of the seven campaign scripts",
+        "outcome": "H1/H2 closed; review raised I1-I4 in v3009_topas_records.py, v3009_grade.py and v3009_b1.py",
+        "artifact": "REVIEW-33f7aaa6c38540418edb6a03009c8cbd on d2415f81; toctou-audit.md (scratchpad); plan line 3759"
+      },
+      {
+        "approach": "FX39 and FX39b (sixth correction and addendum): I1-I4 plus three audited sites; B1 closed at attempt 2 with the ledger pinned (bef4deb3...); P-FILT scope; bind restricted to the pinned ledger; all gates at e7f34b39 on a clean tree",
+        "outcome": "I1-I4 closed; review raised J1-J5 (J4 in v3009_b2.py, never opened under A-17; J1-J3 preservation rules); gates: 20270101T185531Z-fx39b-clean-commit-run 1383 passed; fx39b-topas-check-c1/c2 match; fx39b-pfilt-repro and fx39b-grade-{cons5,main,heldout,blind}-c2 byte-identical; 192433Z-a17-steps-v13-exact-head-fx39b differs only in the src tree id",
+        "artifact": "REVIEW-df365038ebf04e138600c5a67dae2595 on e7f34b39; plan lines 3761 and 3763; telemetry/test-logs/20270101T185531Z-fx39b-clean-commit-run"
+      }
+    ],
+    "task_branch_head": "e7f34b3931416eca42558e944cb2dc61e921c31c (FX39b; clean tree)",
+    "pushed_head": "1ba42a2e (unpushed range 72c2d659..e7f34b39, all local)",
+    "plan_entries": "validation/plans/v3-009-acceptance.md lines 3753 (second correction), 3755 (third), 3757 (fourth), 3759 (fifth), 3761 (sixth), 3763 (addendum to the sixth)",
+    "open_sites_after_fx39b": {
+      "v3009_b1.py": 3,
+      "v3009_c3.py": 7,
+      "v3009_grade.py": 7,
+      "v3009_topas_records.py": 4,
+      "v3009_b2.py": 12,
+      "v3009_b2_a14.py": 5,
+      "v3009_driver.py": 7,
+      "not_audited": [
+        "benchmarks/transport/perf_calibration.py b1_refs",
+        "validation/scripts/nuclear/v3009_b2_a15.py"
+      ],
+      "new_from_review_df365038": [
+        "J1 grade.py:206",
+        "J2 b1.py:1396",
+        "J3 b1.py:1685",
+        "J4 b2.py:1201",
+        "J5 b1.py:259"
+      ]
+    },
+    "untracked_in_primary_checkout": "IR-20261228-115903-3320F7, IR-20261229-045930-85809F, IR-20261229-071957-21C192, IR-20261229-142345-CE7221, IR-20261230-102001-108941, IR-20261231-093810-B7A766 (C1 authorized) and this request (not covered)",
+    "preserved": "All historical failures (QUAL-6, CONS-5 FAIL, TD-FULL-N NOT PROVEN, BUILD-Z contradictions, unratified performance targets), all frozen tolerances, all 34 campaign-3 evidence runs, the B1 ledger and records, the campaign-2 records and grades; nothing is re-graded or rewritten.",
+    "not_a_clinical_claim": true
+  },
+  "reason_autonomous_resolution_not_possible": "EXPERIMENT.md category 5 (ambiguous experimental boundary), as the sixth correction (4) prescribes: the operator's answer D1–D3 of 2027-01-01 authorized \"narrowly scoped pre-merge corrections through reviewed amendments\" for three named findings, and the second correction (12) limited it to those three. Since then the mandatory Codex gate has required, in seven consecutive signed reviews (c0e252b6 → … → e7f34b39), further corrections of the same class at new sites: FX33–FX39b closed 24 of the 69 audited sites across validation/scripts/nuclear/{v3009_b1,v3009_c3,v3009_grade,v3009_topas_records}.py. The orchestrator extended its reading of D2 twice by dated correction (fifth: b1/c3 only; sixth: grade and topas_records for verified-snapshot reads) with disagreement of the operator declared a STOP. The latest review names v3009_b2.py (never opened under A-17) and asks for preservation rules (verification-only grading of pinned attempts; complete record sets before the summary; manifest verified against the seal commit) that go beyond one-read fixes. Whether \"narrowly scoped\" still covers this, and whether the integration may proceed with the boundary documented instead, cannot be resolved from the repository. The rule \"no push of a head whose Codex review is changes_required\" and the bound in the plan both block further autonomous progress.",
+  "requested_input": "Please choose one: (A) Continue closing: authorize reviewed dated corrections and code commits (FX40…) that close J1–J5 and, at the orchestrator's discretion, the remaining 45 audited sites (b1 3, c3 7, grade 7, topas_records 4, b2 12, b2_a14 5, driver 7, plus b1_refs in benchmarks/transport/perf_calibration.py and v3009_b2_a15.py not yet audited), including v3009_b2.py and the driver if needed (a driver change needs a PY-REF run and a capability-probe chain link); each round costs about one day and a further Codex round may name further sites; state whether a bound applies (e.g. at most N further rounds). (B) Accept the documented boundary: authorize the labelling commit L to record REVIEW-df365038ebf04e138600c5a67dae2595's five findings and the 45 open sites verbatim as a post-merge open item (a later task under its own plan), and state explicitly that the Codex changes_required verdict on the final head is accepted as a documented limitation for this integration only, so that the push and merge may proceed after the remaining gates (full suite, validation, CI); note that this overrides the standing rule \"no push of a head whose Codex review is changes_required\" for this head only, which only the operator can do. (C) Close J1–J5 only (one further reviewed correction, FX40, limited to the five named sites including v3009_b2.py:1201), then proceed as (B) if the next review raises further sites of this class, or as (A) if you prefer. (D) Other. In every case: please authorize the removal of this request's own untracked directory reference_requests/interventions/<this id>/ from the primary checkout after its committed copy is verified byte-identical (C1 covered exactly the six directories of the second correction (4)), and confirm that all historical verdicts, unmet requirements, tolerances and records remain preserved. No simulation, reference run or regrading is requested.",
+  "decisions_or_tasks_blocked": "IR-20261231-093810-B7A766",
+  "status": "resolved",
+  "notification": {
+    "status": "sent",
+    "http_status": 200
+  },
+  "resolved_at_utc": "2027-01-01T20:56:53.172906+00:00",
+  "response_file": "response.json"
+}

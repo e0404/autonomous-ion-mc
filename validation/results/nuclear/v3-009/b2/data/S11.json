@@ -1,0 +1,54 @@
+{
+  "source_id": "S11",
+  "acquisition_id": "f832687fd9884812974aef635e9e4e2d",
+  "pdf_sha256": "4bdfef9880ce38628960285dc30a96ce2f8f4f4b961b9d5b0964073201903334",
+  "reader": "A",
+  "pages_rendered": [
+    5
+  ],
+  "tables": {
+    "Table I": {
+      "rows": [
+        {
+          "isotope": "12C",
+          "target": "C",
+          "E_per_A_MeV": 937,
+          "sigma_cc_mb": 733,
+          "sigma_cc_err_mb": 7
+        }
+      ],
+      "notes": [
+        "Transcribed from the rendered image of PDF page 5 (printed page 5), top of left column. 12C row read with certainty: E/A (MeV) 937, sigma_cc^ex (mb) 733(7); parenthesised error recorded as sigma_cc_err_mb = 7.",
+        "Other printed columns of the 12C row (not requested): R_p^ex 2.32(2) fm, R_p^(e-,mu) 2.33(1) fm, R_m^ex 2.35(2) fm.",
+        "Target: carbon, 4.01 g/cm2 at F4 (text p.2).",
+        "Energy convention: the paper says only 'energies of the isotopes at the reaction target'; it does not state explicitly whether this is mid-target or incident (front-face) energy. Table caption: 'Secondary beam energies'. No 'middle'/'mid-target'/'incident energy' phrase found in the text.",
+        "Caption: 'TABLE I: Secondary beam energies, measured sigma_cc and the root mean square proton and matter radii derived from the data for the carbon isotopes.'"
+      ],
+      "verbatim": {
+        "target_sentence": "while the final one, F4, is achromatic, where the reaction target, C (4.01 g/cm2) was placed.",
+        "energy_convention_sentence": "The energies of the isotopes at the reaction target were ∼900A MeV and are listed in Table 1."
+      }
+    }
+  },
+  "not_a_clinical_claim": true,
+  "schema": "ionmc-v3009-b2-transcription-1",
+  "role": "evaluation",
+  "second_read": {
+    "rule": "two independent readers (A, B) from the page images; full row identity (identifier fields) with exact value comparison of every field present in both readings; null cells not compared; fields present in one reading only are listed, never compared",
+    "script": "validation/results/nuclear/v3-009/b2/data/second-read/a12/compare_identity_a12.py",
+    "reader_a_file": "validation/results/nuclear/v3-009/b2/data/second-read/a12/reader-A/S11.json",
+    "reader_a_sha256": "e2fa63cd5a3bb8a38d4aabb3dc593c1e70a6b18697a8bda8520786e79a1a5a2a",
+    "reader_b_file": "validation/results/nuclear/v3-009/b2/data/second-read/a12/reader-B/S11.json",
+    "reader_b_sha256": "175d4665d56827892ebfd4fefa42fcc45ce8cc33ea609e56968b9380ce4fcef2",
+    "identity_rows_a": 1,
+    "identity_rows_b": 1,
+    "cells_compared": 5,
+    "only_a": [],
+    "only_b": [],
+    "fields_only_in_a": [],
+    "fields_only_in_b": [],
+    "value_mismatches": [],
+    "pdf_sha256_equal": true,
+    "result": "AGREE"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "amendment_heading": "### Amendment A-15 \u2014 disposition of the A-14 FIRED row: H1-12C FIRED and uncorrected (2026-12-22)",
+  "amendment_text_sha256": "8b6cbd69de0fa4b3d0751f86852df82927bf18627fa27d4d623b69c8748911c0",
+  "disposition": "no_model_change",
+  "recorded_at_utc": "2026-12-22T09:04:39Z",
+  "request_id": "IR-20261220-163255-DFBCA9",
+  "response_sha256": "68364ca3c4b37b16f4ef4d2dbc4089c978a52b3e590e44a3bcf21ed08225a537",
+  "review_id": "REVIEW-acabeaba00ea44098c20fd9a91f75a2d",
+  "schema": "ionmc-c3-hold-disposition-1"
+}

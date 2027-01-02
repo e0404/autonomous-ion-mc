@@ -1,0 +1,89 @@
+{
+ "source_id": "S14",
+ "acquisition_id": "c4706a6fa67d42f49590897cc4fa7bb6",
+ "pdf_sha256": "c2e2441446dab05abf913ceef4b2475b4dfc9ffd9e4267e4d911b82091364b1c",
+ "reader": "B",
+ "pages_rendered": [
+  1,
+  2,
+  3,
+  4,
+  5,
+  6,
+  7,
+  8,
+  9,
+  10,
+  11,
+  12,
+  13,
+  14,
+  15
+ ],
+ "rows": [
+  {
+   "target": "water",
+   "E_in_MeV_per_u": 200,
+   "E_out_MeV_per_u": 136,
+   "absorber_thickness_cm": 4,
+   "quantity": "TCRCS",
+   "sigma_mb": 1303,
+   "err_mb": 20,
+   "err_kind": "statistical only",
+   "page": 5,
+   "sentence": "For a 200 MeV/u carbon beam impinging on a 4 cm thick water absorber (outcoming energy 136 MeV/u) we obtained a value of TCRCS of (1303 ± 20) mb (the presented error is statistical only) which is very close to that measured earlier [9], i.e. (1264 ± 16) mb (incoming and outcoming energy values were 192 and 128 MeV/u, respectively)."
+  },
+  {
+   "target": "water",
+   "E_in_MeV_per_u": 200,
+   "E_out_MeV_per_u": 136,
+   "absorber_thickness_cm": 4,
+   "quantity": "partial",
+   "fragment_Z": 5,
+   "sigma_mb": 232,
+   "err_mb": 21,
+   "err_kind": "statistical only (per text p.6: errors in brackets in second column of each Table are statistical only; printed as bracket digits in last place)",
+   "page": 13,
+   "table": "Table 3",
+   "sentence": "Table 3: Production of B, Be and Li fragments in reaction of a 200 MeV/u carbon beam with a 4 cm thick water absorber (outcoming energy 136 MeV/u); experiment (this work) 232(21) mb"
+  },
+  {
+   "target": "water",
+   "E_in_MeV_per_u": 200,
+   "E_out_MeV_per_u": 136,
+   "absorber_thickness_cm": 4,
+   "quantity": "partial",
+   "fragment_Z": 4,
+   "sigma_mb": 115,
+   "err_mb": 18,
+   "err_kind": "statistical only (per text p.6: errors in brackets in second column of each Table are statistical only; printed as bracket digits in last place)",
+   "page": 13,
+   "table": "Table 3",
+   "sentence": "Table 3: Production of B, Be and Li fragments in reaction of a 200 MeV/u carbon beam with a 4 cm thick water absorber (outcoming energy 136 MeV/u); experiment (this work) 115(18) mb"
+  },
+  {
+   "target": "water",
+   "E_in_MeV_per_u": 200,
+   "E_out_MeV_per_u": 136,
+   "absorber_thickness_cm": 4,
+   "quantity": "partial",
+   "fragment_Z": 3,
+   "sigma_mb": 182,
+   "err_mb": 19,
+   "err_kind": "statistical only (per text p.6: errors in brackets in second column of each Table are statistical only; printed as bracket digits in last place)",
+   "page": 13,
+   "table": "Table 3",
+   "sentence": "Table 3: Production of B, Be and Li fragments in reaction of a 200 MeV/u carbon beam with a 4 cm thick water absorber (outcoming energy 136 MeV/u); experiment (this work) 182(19) mb"
+  }
+ ],
+ "stated_mean_energy_text": "Our TCRCS value for ~ 168 MeV/u 12C reactions with water is in a good agreement with the prior experiment [9] and the Tripathi et al. model [6] while the Sihver et al. model [5] underestimates it by ~ 15 %. (page 7, Conclusions)",
+ "schall_quote": "...which is very close to that measured earlier [9], i.e. (1264 ± 16) mb (incoming and outcoming energy values were 192 and 128 MeV/u, respectively). (page 5)",
+ "notes": [
+  "Printed in-text TCRCS energies are 200 in / 136 out MeV/u; the ~168 MeV/u mean is only stated in Conclusions (p.7), not as a computed average; 168 = (200+136)/2.",
+  "Table 3 bracket errors printed as (21),(18),(19) in last digits; p.6 says errors in brackets are statistical only.",
+  "Schall et al. value (1264±16 mb, 192->128 MeV/u) is in text only, not a row.",
+  "Table 3 theory columns (Tsao/Sihver/Wilson): B 243/255/209; Be 57/135/136; Li 77/196/94 (not recorded as rows).",
+  "No cell uncertain; text layer and images agree."
+ ],
+ "not_a_clinical_claim": true
+}

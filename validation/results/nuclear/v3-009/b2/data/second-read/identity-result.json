@@ -1,0 +1,30 @@
+{
+  "S1": {
+    "identity_rows_a": 242,
+    "identity_rows_b": 242,
+    "only_a": 0,
+    "only_b": 0,
+    "value_mismatches": 0
+  },
+  "S2": {
+    "identity_rows_a": 16,
+    "identity_rows_b": 16,
+    "only_a": 0,
+    "only_b": 0,
+    "value_mismatches": 0
+  },
+  "S3": {
+    "identity_rows_a": 124,
+    "identity_rows_b": 124,
+    "only_a": 0,
+    "only_b": 0,
+    "value_mismatches": 0
+  },
+  "S4": {
+    "identity_rows_a": 40,
+    "identity_rows_b": 40,
+    "only_a": 0,
+    "only_b": 0,
+    "value_mismatches": 0
+  }
+}

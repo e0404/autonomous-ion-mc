@@ -1,0 +1,635 @@
+{
+  "attempts": [
+    {
+      "arm": "tau",
+      "case": "he",
+      "finished_at": "2026-12-20T14:35:29.511031+00:00",
+      "host_run_id": "RUN-20261220T143101Z-7a4f404c",
+      "input_sha256": "db272b2c3ba4438d5aad17f7dcc0ab5fc364ee24b4293ccd6536979bf4aef486",
+      "inventory_chain_ok": true,
+      "outcome": "completed",
+      "record_sha256": "2d75e5ad996609905a43d18988b6c3158c6803937736c0f2a702e2cad234ba2a",
+      "sha": "942e4d7f0be1787dc78a9f47cc5347d22fe9236c",
+      "started_at": "2026-12-20T14:31:42.068215+00:00",
+      "wall_s": 227.4427942050388
+    },
+    {
+      "arm": "nuclear",
+      "case": "he",
+      "finished_at": "2026-12-20T14:39:57.833283+00:00",
+      "host_run_id": "RUN-20261220T143533Z-bffe1fb3",
+      "input_sha256": "06a87488a14835765e990c5503f47a33320f2d209270c181ee6c273a58c13f48",
+      "inventory_chain_ok": true,
+      "outcome": "completed",
+      "record_sha256": "5a3a9053838bc022c1b7ee8182b20febcba61dd19343f224ec79ea7bbd2d2d18",
+      "sha": "942e4d7f0be1787dc78a9f47cc5347d22fe9236c",
+      "started_at": "2026-12-20T14:36:08.282011+00:00",
+      "wall_s": 229.5512516188901
+    },
+    {
+      "arm": "tau",
+      "case": "c",
+      "finished_at": "2026-12-20T14:47:34.089353+00:00",
+      "host_run_id": "RUN-20261220T144001Z-d1d3937f",
+      "input_sha256": "e912b663107cb34c2c3dac99b0f4715663ba4ce2f2967a014cd2dfb2a71d9df8",
+      "inventory_chain_ok": true,
+      "outcome": "completed",
+      "record_sha256": "54224530beb893baf1ddfe4fd54db653bf7fa7d7cec55300412249aa0967d198",
+      "sha": "942e4d7f0be1787dc78a9f47cc5347d22fe9236c",
+      "started_at": "2026-12-20T14:40:34.683513+00:00",
+      "wall_s": 419.4058175019454
+    },
+    {
+      "arm": "nuclear",
+      "case": "c",
+      "finished_at": "2026-12-20T14:55:16.757317+00:00",
+      "host_run_id": "RUN-20261220T144739Z-954dbdac",
+      "input_sha256": "01b9ed503d9f99f7c0b2f523783af94b72c469174b390e54426422c2a42646d9",
+      "inventory_chain_ok": true,
+      "outcome": "completed",
+      "record_sha256": "9f26ae99e50eda76bbf9b6ddab441e9f0edf342d969af6fa06a37b982e80944f",
+      "sha": "942e4d7f0be1787dc78a9f47cc5347d22fe9236c",
+      "started_at": "2026-12-20T14:48:13.226430+00:00",
+      "wall_s": 423.5308639900759
+    },
+    {
+      "arm": "tau",
+      "case": "o",
+      "finished_at": "2026-12-20T15:04:42.385783+00:00",
+      "host_run_id": "RUN-20261220T145520Z-cd96f8f3",
+      "input_sha256": "2755e349417234400b6a6f4eb15503af1f1df8a90f452273433fee84de5b65d2",
+      "inventory_chain_ok": true,
+      "outcome": "completed",
+      "record_sha256": "9c1dee409da21e727fcaba0cadd9e8a27576f97d8f02ebf11f2f7642629c04cf",
+      "sha": "942e4d7f0be1787dc78a9f47cc5347d22fe9236c",
+      "started_at": "2026-12-20T14:55:53.563830+00:00",
+      "wall_s": 528.82193113002
+    },
+    {
+      "arm": "nuclear",
+      "case": "o",
+      "finished_at": "2026-12-20T15:14:14.534767+00:00",
+      "host_run_id": "RUN-20261220T150446Z-37534a2b",
+      "input_sha256": "13497fa4f1f88e1f17770ddc760b5b9649ffbbbbd16caeb32b85a4d356f19186",
+      "inventory_chain_ok": true,
+      "outcome": "completed",
+      "record_sha256": "8f2e0b6acf048bd087ff217b391889d22ff6dfaedadb59d21f19eb7945076cee",
+      "sha": "942e4d7f0be1787dc78a9f47cc5347d22fe9236c",
+      "started_at": "2026-12-20T15:05:19.659587+00:00",
+      "wall_s": 534.8751568890875
+    }
+  ],
+  "budget_cutoff_index": null,
+  "budget_exceeded": false,
+  "budget_s": 3600.0,
+  "cases_missing": [],
+  "cases_present": [
+    "c",
+    "he",
+    "o"
+  ],
+  "code_sha": "942e4d7f0be1787dc78a9f47cc5347d22fe9236c",
+  "code_sha_jobs": "942e4d7f0be1787dc78a9f47cc5347d22fe9236c",
+  "collect_code_sha": "e0493b730bd336865e2b19e516f217da185f098a",
+  "collection": {
+    "collect_run_id": "RUN-20261220T161042Z-3bfcce5e",
+    "inventory_digest": "00f612400a321d5c6a12ac0d40d755cb05969242d6f81fbc258152858fd787b7",
+    "inventory_sha256": "f9559e4142c7a32484e39d62167b85a89ac1eea56eacb5a23b900dd2eede0f69",
+    "inventory_total_runs": 347,
+    "newest_listed_run_id": "RUN-20261220T151615Z-d0c389ef",
+    "newest_run_id": "RUN-20261220T151417Z-bdde82d6"
+  },
+  "complete": true,
+  "cumulative_wall_s": 2363.6278153350577,
+  "d5_rule_text_sha256": "ef58740347a79c6d9a4049280aafe07c83bb7bcb13f368f9813c98e6cd6de230",
+  "data_acquisitions": [],
+  "host_jobs": [
+    {
+      "argv": [
+        "python",
+        "validation/scripts/nuclear/v3009_b2.py",
+        "d5b-run",
+        "--case",
+        "he",
+        "--arm",
+        "tau",
+        "--out",
+        "validation/generated/v3009/evidence/d5b-he-tau.json"
+      ],
+      "arm": "tau",
+      "case": "he",
+      "host_run_id": "RUN-20261220T143101Z-7a4f404c",
+      "log_dir": null,
+      "wall_s": 224.99882851506118
+    },
+    {
+      "argv": [
+        "python",
+        "validation/scripts/nuclear/v3009_b2.py",
+        "d5b-run",
+        "--case",
+        "he",
+        "--arm",
+        "nuclear",
+        "--out",
+        "validation/generated/v3009/evidence/d5b-he-nuclear.json"
+      ],
+      "arm": "nuclear",
+      "case": "he",
+      "host_run_id": "RUN-20261220T143533Z-bffe1fb3",
+      "log_dir": null,
+      "wall_s": 227.05963331193198
+    },
+    {
+      "argv": [
+        "python",
+        "validation/scripts/nuclear/v3009_b2.py",
+        "d5b-run",
+        "--case",
+        "c",
+        "--arm",
+        "tau",
+        "--out",
+        "validation/generated/v3009/evidence/d5b-c-tau.json"
+      ],
+      "arm": "tau",
+      "case": "c",
+      "host_run_id": "RUN-20261220T144001Z-d1d3937f",
+      "log_dir": null,
+      "wall_s": 415.9402798960218
+    },
+    {
+      "argv": [
+        "python",
+        "validation/scripts/nuclear/v3009_b2.py",
+        "d5b-run",
+        "--case",
+        "c",
+        "--arm",
+        "nuclear",
+        "--out",
+        "validation/generated/v3009/evidence/d5b-c-nuclear.json"
+      ],
+      "arm": "nuclear",
+      "case": "c",
+      "host_run_id": "RUN-20261220T144739Z-954dbdac",
+      "log_dir": null,
+      "wall_s": 420.1379503409844
+    },
+    {
+      "argv": [
+        "python",
+        "validation/scripts/nuclear/v3009_b2.py",
+        "d5b-run",
+        "--case",
+        "o",
+        "--arm",
+        "tau",
+        "--out",
+        "validation/generated/v3009/evidence/d5b-o-tau.json"
+      ],
+      "arm": "tau",
+      "case": "o",
+      "host_run_id": "RUN-20261220T145520Z-cd96f8f3",
+      "log_dir": null,
+      "wall_s": 524.3731521270238
+    },
+    {
+      "argv": [
+        "python",
+        "validation/scripts/nuclear/v3009_b2.py",
+        "d5b-run",
+        "--case",
+        "o",
+        "--arm",
+        "nuclear",
+        "--out",
+        "validation/generated/v3009/evidence/d5b-o-nuclear.json"
+      ],
+      "arm": "nuclear",
+      "case": "o",
+      "host_run_id": "RUN-20261220T150446Z-37534a2b",
+      "log_dir": null,
+      "wall_s": 530.287758559105
+    }
+  ],
+  "information_rows": "sr1 (kappa_z1, M_estimate) of each job next to the 0041 tau (clarification 3 (9)); H5 uses the 0041 tau",
+  "input_sha256": {
+    "d5b-c-nuclear.json": "01b9ed503d9f99f7c0b2f523783af94b72c469174b390e54426422c2a42646d9",
+    "d5b-c-tau.json": "e912b663107cb34c2c3dac99b0f4715663ba4ce2f2967a014cd2dfb2a71d9df8",
+    "d5b-he-nuclear.json": "06a87488a14835765e990c5503f47a33320f2d209270c181ee6c273a58c13f48",
+    "d5b-he-tau.json": "db272b2c3ba4438d5aad17f7dcc0ab5fc364ee24b4293ccd6536979bf4aef486",
+    "d5b-o-nuclear.json": "13497fa4f1f88e1f17770ddc760b5b9649ffbbbbd16caeb32b85a4d356f19186",
+    "d5b-o-tau.json": "2755e349417234400b6a6f4eb15503af1f1df8a90f452273433fee84de5b65d2"
+  },
+  "invalid_ions": [],
+  "ledger_complete": true,
+  "ledger_consumed": [
+    30092520,
+    30092510,
+    30092530
+  ],
+  "not_a_clinical_claim": true,
+  "outcomes": {
+    "H5": {
+      "C": {
+        "outcome": "FIRED",
+        "reason": "r_k resolved (> 3 SE) at 4 planes, (A) agrees everywhere"
+      },
+      "He": {
+        "outcome": "FIRED",
+        "reason": "r_k resolved (> 3 SE) at 4 planes, (A) agrees everywhere"
+      },
+      "O": {
+        "outcome": "FIRED",
+        "reason": "r_k resolved (> 3 SE) at 3 planes, (A) agrees everywhere"
+      }
+    }
+  },
+  "per_ion": {
+    "C": {
+      "C_distal_dose_ratio_on_over_off": 1.0010460567257058,
+      "C_se": 0.05930403526668158,
+      "C_window_mm": [
+        276.0120963305922,
+        376.0120963305922
+      ],
+      "hist_per_s": {
+        "nuclear": 1.1900853031586398,
+        "tau": 1.2020956473005975
+      },
+      "invalid": false,
+      "k": 3.0,
+      "n_planes_resolved": 4,
+      "outcome": "FIRED",
+      "planes": [
+        {
+          "A_E_off_exptau": 0.7696547300410549,
+          "A_F_on_unint": 0.772,
+          "A_SE_E": 0.06611370999852667,
+          "A_SE_F": 0.06607739569794062,
+          "A_agree": true,
+          "A_diff": 0.0023452699589451287,
+          "B_fz1_off": 8.90331767867372e-05,
+          "B_fz1_on": 8.90331767867372e-05,
+          "B_fz1_ratio_on_over_off": 1.0,
+          "B_fz1_ratio_se": 0.12623836463395793,
+          "b_fragment_proton_crossings": 1.0,
+          "depth_mm": 68.0,
+          "fraction": 0.25,
+          "plane": 34,
+          "r_k": 0.0033038504263647184,
+          "r_k_resolved": true,
+          "r_k_se": 0.0008204507201172311
+        },
+        {
+          "A_E_off_exptau": 1.5638390671614462,
+          "A_F_on_unint": 1.574,
+          "A_SE_E": 0.10160538954830448,
+          "A_SE_F": 0.1035395791204718,
+          "A_agree": true,
+          "A_diff": 0.010160932838553904,
+          "B_fz1_off": 0.00017826391664013872,
+          "B_fz1_on": 0.00017830676028524243,
+          "B_fz1_ratio_on_over_off": 1.0002403382911764,
+          "B_fz1_ratio_se": 0.08357467132308607,
+          "b_fragment_proton_crossings": 0.9987357774968394,
+          "depth_mm": 138.0,
+          "fraction": 0.5,
+          "plane": 69,
+          "r_k": 0.011727423697733719,
+          "r_k_resolved": true,
+          "r_k_se": 0.0007262730892197095
+        },
+        {
+          "A_E_off_exptau": 1.9714441418172615,
+          "A_F_on_unint": 1.984,
+          "A_SE_E": 0.08654245504488832,
+          "A_SE_F": 0.0923664200646293,
+          "A_agree": true,
+          "A_diff": 0.012555858182738522,
+          "B_fz1_off": 0.00023116414519442518,
+          "B_fz1_on": 0.00022856484764036786,
+          "B_fz1_ratio_on_over_off": 0.9887556197269645,
+          "B_fz1_ratio_se": 0.05232346367392166,
+          "b_fragment_proton_crossings": 0.9852507374631269,
+          "depth_mm": 206.0,
+          "fraction": 0.75,
+          "plane": 103,
+          "r_k": 0.030872772996740294,
+          "r_k_resolved": true,
+          "r_k_se": 0.0006196755036042929
+        },
+        {
+          "A_E_off_exptau": 2.1843170059069132,
+          "A_F_on_unint": 2.196,
+          "A_SE_E": 0.10329826193105912,
+          "A_SE_F": 0.10884443537044561,
+          "A_agree": true,
+          "A_diff": 0.01168299409308693,
+          "B_fz1_off": 0.000262848830752849,
+          "B_fz1_on": 0.00025907536342489483,
+          "B_fz1_ratio_on_over_off": 0.9856439638055599,
+          "B_fz1_ratio_se": 0.05402291230379179,
+          "b_fragment_proton_crossings": 0.9747826086956521,
+          "depth_mm": 262.0,
+          "fraction": 0.95,
+          "plane": 131,
+          "r_k": 0.05058520558075075,
+          "r_k_resolved": true,
+          "r_k_se": 0.0009953605914695665
+        }
+      ],
+      "r80_tau_mm": 276.0120963305922,
+      "reason": "r_k resolved (> 3 SE) at 4 planes, (A) agrees everywhere",
+      "sr1_information": {
+        "nuclear": {
+          "M_d_estimate": 0.01204439874091995,
+          "M_estimate": 0.06330054447669865,
+          "M_p_estimate": 0.042696930291894704,
+          "M_t_estimate": 0.008559215443884003,
+          "kappa_z1": 1.3
+        },
+        "tau": {
+          "M_d_estimate": 0.011931677129555208,
+          "M_estimate": 0.06429441872775007,
+          "M_p_estimate": 0.04380352615431086,
+          "M_t_estimate": 0.008559215443884003,
+          "kappa_z1": 1.3
+        }
+      },
+      "wall_s": {
+        "nuclear": 420.1379503409844,
+        "tau": 415.9402798960218
+      }
+    },
+    "He": {
+      "C_distal_dose_ratio_on_over_off": 0.9687435927258984,
+      "C_se": 0.06028618038448397,
+      "C_window_mm": [
+        307.13856929397684,
+        407.13856929397684
+      ],
+      "hist_per_s": {
+        "nuclear": 2.202064685417269,
+        "tau": 2.222233792504082
+      },
+      "invalid": false,
+      "k": 3.0,
+      "n_planes_resolved": 4,
+      "outcome": "FIRED",
+      "planes": [
+        {
+          "A_E_off_exptau": 0.19325514474777233,
+          "A_F_on_unint": 0.19,
+          "A_SE_E": 0.02108145395236758,
+          "A_SE_F": 0.02352303835250313,
+          "A_agree": true,
+          "A_diff": -0.0032551447477723316,
+          "B_fz1_off": 2.574434907642717e-05,
+          "B_fz1_on": 2.5274663822941425e-05,
+          "B_fz1_ratio_on_over_off": 0.981755792228757,
+          "B_fz1_ratio_se": 0.18142214340742865,
+          "b_fragment_proton_crossings": 0.96,
+          "depth_mm": 76.0,
+          "fraction": 0.25,
+          "plane": 38,
+          "r_k": 0.03165659209920868,
+          "r_k_resolved": true,
+          "r_k_se": 0.0036121733881780433
+        },
+        {
+          "A_E_off_exptau": 0.3126526088907265,
+          "A_F_on_unint": 0.29799999999999993,
+          "A_SE_E": 0.03595840807009125,
+          "A_SE_F": 0.03595676416043147,
+          "A_agree": true,
+          "A_diff": -0.01465260889072656,
+          "B_fz1_off": 4.406481921645017e-05,
+          "B_fz1_on": 4.1030306550856495e-05,
+          "B_fz1_ratio_on_over_off": 0.9311352521228354,
+          "B_fz1_ratio_se": 0.15477874477525352,
+          "b_fragment_proton_crossings": 0.9047619047619048,
+          "depth_mm": 152.0,
+          "fraction": 0.5,
+          "plane": 76,
+          "r_k": 0.07042322191208927,
+          "r_k_resolved": true,
+          "r_k_se": 0.004574397173658061
+        },
+        {
+          "A_E_off_exptau": 0.30398440507258656,
+          "A_F_on_unint": 0.29799999999999993,
+          "A_SE_E": 0.016347816077428908,
+          "A_SE_F": 0.021592179654268864,
+          "A_agree": true,
+          "A_diff": -0.005984405072586629,
+          "B_fz1_off": 4.8096097286171796e-05,
+          "B_fz1_on": 4.498447839159609e-05,
+          "B_fz1_ratio_on_over_off": 0.9353041292298298,
+          "B_fz1_ratio_se": 0.0989691744538315,
+          "b_fragment_proton_crossings": 0.9053254437869822,
+          "depth_mm": 230.0,
+          "fraction": 0.75,
+          "plane": 115,
+          "r_k": 0.10201257832489163,
+          "r_k_resolved": true,
+          "r_k_se": 0.006827943721225899
+        },
+        {
+          "A_E_off_exptau": 0.2086866967022754,
+          "A_F_on_unint": 0.21000000000000002,
+          "A_SE_E": 0.02123139537631278,
+          "A_SE_F": 0.01960725489313699,
+          "A_agree": true,
+          "A_diff": 0.0013133032977246106,
+          "B_fz1_off": 3.8981679798419466e-05,
+          "B_fz1_on": 3.665590972230776e-05,
+          "B_fz1_ratio_on_over_off": 0.9403368431494323,
+          "B_fz1_ratio_se": 0.13760863885567748,
+          "b_fragment_proton_crossings": 0.8991596638655462,
+          "depth_mm": 290.0,
+          "fraction": 0.95,
+          "plane": 145,
+          "r_k": 0.12518594310060505,
+          "r_k_resolved": true,
+          "r_k_se": 0.005811593710384154
+        }
+      ],
+      "r80_tau_mm": 307.13856929397684,
+      "reason": "r_k resolved (> 3 SE) at 4 planes, (A) agrees everywhere",
+      "sr1_information": {
+        "nuclear": {
+          "M_d_estimate": 0.013077198645371326,
+          "M_estimate": 0.05944915647293042,
+          "M_p_estimate": 0.020482590799054595,
+          "M_t_estimate": 0.025889367028504497,
+          "kappa_z1": 1.3
+        },
+        "tau": {
+          "M_d_estimate": 0.012916572081450596,
+          "M_estimate": 0.0614297125540286,
+          "M_p_estimate": 0.022623773444073503,
+          "M_t_estimate": 0.025889367028504497,
+          "kappa_z1": 1.3
+        }
+      },
+      "wall_s": {
+        "nuclear": 227.05963331193198,
+        "tau": 224.99882851506118
+      }
+    },
+    "O": {
+      "C_distal_dose_ratio_on_over_off": 1.0013809401418723,
+      "C_se": 0.02618167231752993,
+      "C_window_mm": [
+        206.423481908307,
+        306.423481908307
+      ],
+      "hist_per_s": {
+        "nuclear": 0.9428842961764708,
+        "tau": 0.9535194507419792
+      },
+      "invalid": false,
+      "k": 3.0,
+      "n_planes_resolved": 3,
+      "outcome": "FIRED",
+      "planes": [
+        {
+          "A_E_off_exptau": 0.24755219466179873,
+          "A_F_on_unint": 0.248,
+          "A_SE_E": 0.029636514688217333,
+          "A_SE_F": 0.029694743268426783,
+          "A_agree": true,
+          "A_diff": 0.0004478053382012681,
+          "B_fz1_off": 3.285996836039048e-05,
+          "B_fz1_on": 3.285996836039048e-05,
+          "B_fz1_ratio_on_over_off": 1.0,
+          "B_fz1_ratio_se": 0.14606217155772633,
+          "b_fragment_proton_crossings": 1.0,
+          "depth_mm": 50.0,
+          "fraction": 0.25,
+          "plane": 25,
+          "r_k": 0.001853865837461166,
+          "r_k_resolved": false,
+          "r_k_se": 0.0006885976953269459
+        },
+        {
+          "A_E_off_exptau": 0.6866987416882089,
+          "A_F_on_unint": 0.69,
+          "A_SE_E": 0.05274658839527438,
+          "A_SE_F": 0.05268354160034759,
+          "A_agree": true,
+          "A_diff": 0.0033012583117910665,
+          "B_fz1_off": 8.525859104368657e-05,
+          "B_fz1_on": 8.505299615033973e-05,
+          "B_fz1_ratio_on_over_off": 0.9975885727076877,
+          "B_fz1_ratio_se": 0.09485663863102024,
+          "b_fragment_proton_crossings": 0.9971098265895953,
+          "depth_mm": 102.0,
+          "fraction": 0.5,
+          "plane": 51,
+          "r_k": 0.008018785505356618,
+          "r_k_resolved": true,
+          "r_k_se": 0.0014093190735451296
+        },
+        {
+          "A_E_off_exptau": 1.1345532038236221,
+          "A_F_on_unint": 1.142,
+          "A_SE_E": 0.08329659222761568,
+          "A_SE_F": 0.08518998376178583,
+          "A_agree": true,
+          "A_diff": 0.007446796176377779,
+          "B_fz1_off": 0.00013946252401082228,
+          "B_fz1_on": 0.00013875357618708706,
+          "B_fz1_ratio_on_over_off": 0.9949165711092378,
+          "B_fz1_ratio_se": 0.08935234794856838,
+          "b_fragment_proton_crossings": 0.9913494809688581,
+          "depth_mm": 154.0,
+          "fraction": 0.75,
+          "plane": 77,
+          "r_k": 0.01878929085829939,
+          "r_k_resolved": true,
+          "r_k_se": 0.0015079424756767699
+        },
+        {
+          "A_E_off_exptau": 1.391029965417774,
+          "A_F_on_unint": 1.402,
+          "A_SE_E": 0.0956021171518834,
+          "A_SE_F": 0.09975302835837449,
+          "A_agree": true,
+          "A_diff": 0.010970034582225896,
+          "B_fz1_off": 0.00017539882513716763,
+          "B_fz1_on": 0.00017446081622066593,
+          "B_fz1_ratio_on_over_off": 0.9946521368329112,
+          "B_fz1_ratio_se": 0.08207764773713382,
+          "b_fragment_proton_crossings": 0.9860917941585535,
+          "depth_mm": 196.0,
+          "fraction": 0.95,
+          "plane": 98,
+          "r_k": 0.03260203482918622,
+          "r_k_resolved": true,
+          "r_k_se": 0.0018880181760646505
+        }
+      ],
+      "r80_tau_mm": 206.423481908307,
+      "reason": "r_k resolved (> 3 SE) at 3 planes, (A) agrees everywhere",
+      "sr1_information": {
+        "nuclear": {
+          "M_d_estimate": 0.009577620148296136,
+          "M_estimate": 0.03855437761249178,
+          "M_p_estimate": 0.019874334365507784,
+          "M_t_estimate": 0.009102423098687857,
+          "kappa_z1": 1.3
+        },
+        "tau": {
+          "M_d_estimate": 0.009519864465278308,
+          "M_estimate": 0.03912648974747703,
+          "M_p_estimate": 0.020504202183510865,
+          "M_t_estimate": 0.009102423098687857,
+          "kappa_z1": 1.3
+        }
+      },
+      "wall_s": {
+        "nuclear": 530.287758559105,
+        "tau": 524.3731521270238
+      }
+    }
+  },
+  "published_input_root": ".ionmc-cache/v3009-d5b-generated",
+  "rule_text_sha256": "9cafc6253498818653128e2db87727e8abc4e1e608685f8a002dd43941305cac",
+  "run_id": "d5-e0493b73-20261220T161123Z",
+  "schema": "ionmc-v3009-b2-diag-1",
+  "scripts_tree_sha256": "670b5dd9d309989430078a83fbc02d2e6900212bf5828321bbc87a212f629de5",
+  "section": "d5",
+  "seed_family": "b2diag",
+  "seeds": [
+    30092510,
+    30092520,
+    30092530
+  ],
+  "src_ionmc_tree": "43f0af5b53bfea02a79a0c966abf82751bd3b735",
+  "src_ionmc_tree_jobs": "43f0af5b53bfea02a79a0c966abf82751bd3b735",
+  "status": "OK",
+  "subcommand": "d5b-collect",
+  "table_id": "d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095",
+  "timed_out": [],
+  "void_collections": [
+    {
+      "exit_code": 1,
+      "host_run_id": "RUN-20261220T151615Z-d0c389ef",
+      "record_sha256": "60437358164b7dfdcb2b358d2c65caf1614d1b6ad74dfb3110a78280d0b7ed8f",
+      "sha": "942e4d7f0be1787dc78a9f47cc5347d22fe9236c",
+      "started_at": "2026-12-20T15:16:49.107138+00:00",
+      "stderr_sha256": "999b1dd49da7eb4e78136bde330ece3f7a69375360073317c528d1f9a228a5d8"
+    }
+  ],
+  "witness": {
+    "host_run_id": "RUN-20261220T151417Z-bdde82d6",
+    "inventory_digest": "216c1cf7cecce2b98073ac20b08d5afc0b4f1b3ca2f03dcbdff5ac29759252d7",
+    "inventory_total_runs": 345,
+    "record_sha256": "71bf017fea92206523459fc0d414a644058ebc73460b236751f8d314f093d9e7",
+    "sha": "942e4d7f0be1787dc78a9f47cc5347d22fe9236c",
+    "started_at": "2026-12-20T15:14:52.263999+00:00"
+  }
+}

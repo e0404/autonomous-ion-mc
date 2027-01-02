@@ -1,0 +1,132 @@
+{
+ "campaign": 2,
+ "case": 19,
+ "cuts": "CutForAllParticles = 0.05 mm; CutForElectron = 1 km (campaign 2: like the THIN kind, matched electron cut, delta electrons deposit locally); EMRangeMax = 10 GeV; Ts/MaxStepNumber = 1e7",
+ "e_per_u_mev": 150.0,
+ "histories_per_part": 5000,
+ "ion": "He",
+ "k_parts": 4,
+ "log_totals": {
+  "g4exception_blocks": 0,
+  "g4exception_by_id": {},
+  "histories_reported": 20000,
+  "killed_or_stuck_lines": 0
+ },
+ "n_total": 20000,
+ "per_part": [
+  {
+   "entrance_fluence_zp": 9.955848455429077e-05,
+   "pa_equals_thin_max_rel": 0.0,
+   "pv_removed_fraction": {
+    "z1": 0.11486192791605877
+   },
+   "thin_partial": {
+    "z1": 0.10680043760628988
+   },
+   "thin_partial_pa": {
+    "z1": 0.10680043760628988
+   },
+   "thin_partial_pv": {
+    "z1": 0.09453313344055268
+   }
+  },
+  {
+   "entrance_fluence_zp": 9.940061767896016e-05,
+   "pa_equals_thin_max_rel": 0.0,
+   "pv_removed_fraction": {
+    "z1": 0.1007242618553516
+   },
+   "thin_partial": {
+    "z1": 0.12324875466143104
+   },
+   "thin_partial_pa": {
+    "z1": 0.12324875466143104
+   },
+   "thin_partial_pv": {
+    "z1": 0.11083461482356707
+   }
+  },
+  {
+   "entrance_fluence_zp": 9.94611422220866e-05,
+   "pa_equals_thin_max_rel": 0.0,
+   "pv_removed_fraction": {
+    "z1": 0.125028471796427
+   },
+   "thin_partial": {
+    "z1": 0.10167193023823685
+   },
+   "thin_partial_pa": {
+    "z1": 0.10167193023823685
+   },
+   "thin_partial_pv": {
+    "z1": 0.08896004417595717
+   }
+  },
+  {
+   "entrance_fluence_zp": 9.940154949824014e-05,
+   "pa_equals_thin_max_rel": 0.0,
+   "pv_removed_fraction": {
+    "z1": 0.11579645996670973
+   },
+   "thin_partial": {
+    "z1": 0.12617623895277513
+   },
+   "thin_partial_pa": {
+    "z1": 0.12617623895277513
+   },
+   "thin_partial_pv": {
+    "z1": 0.1115654771501301
+   }
+  }
+ ],
+ "point": {
+  "entrance_fluence_zp": 9.945544848839441e-05,
+  "pa_equals_thin_max_rel": 0.0,
+  "pv_removed_fraction": {
+   "z1": 0.11357353537730691
+  },
+  "thin_partial": {
+   "z1": 0.11446937479706179
+  },
+  "thin_partial_pa": {
+   "z1": 0.11446937479706179
+  },
+  "thin_partial_pv": {
+   "z1": 0.10146868320892949
+  }
+ },
+ "run_ids": [
+  "REF-d969332cd33564474d4b-6cce5e99",
+  "REF-408f46a0b70377b4da2a-2bd34906",
+  "REF-e329283595a8eac1b7a9-3713cfc3",
+  "REF-7f954db0f60dcc8f0ee0-949e0c2b"
+ ],
+ "schema": "ionmc-v3009-topas-case-1",
+ "se_part_to_part": {
+  "entrance_fluence_zp": 3.714876431505034e-08,
+  "pa_equals_thin_max_rel": 0.0,
+  "pv_removed_fraction": {
+   "z1": 0.005014980445004152
+  },
+  "thin_partial": {
+   "z1": 0.006032656030638394
+  },
+  "thin_partial_pa": {
+   "z1": 0.006032656030638394
+  },
+  "thin_partial_pv": {
+   "z1": 0.00573173721516978
+  }
+ },
+ "seal": {
+  "campaign": 2,
+  "evidence_sha": "7313726ea8cea75e37b55d1eebb72907d7729eaf",
+  "seal_manifest_commit": "59d46ffe5a6b59842d07849765f7dbfdbf12f6c7",
+  "seal_review_head": "e57e92ea0f9e1d7b452e30a80b3b1d8c5c0bb3f2",
+  "seal_review_id": "REVIEW-869174a5e5bc4d1c86324375bf7ee2af",
+  "sealing_head_sha": "5b07a40f94bfaa3645f6630f7437a3232f144da1",
+  "validation_id": "VAL-20261215-044820-7DB69A"
+ },
+ "thin": true,
+ "z_p": 2
+}

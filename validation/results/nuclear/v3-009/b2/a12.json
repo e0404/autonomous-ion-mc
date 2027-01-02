@@ -1,0 +1,616 @@
+{
+  "a11_rule_text_sha256": "9cafc6253498818653128e2db87727e8abc4e1e608685f8a002dd43941305cac",
+  "allowance": 0.06,
+  "code_sha": "147f38252b5b91901429bd98501961d4ca66859d",
+  "data_acquisitions": [
+    {
+      "acquisition_id": "f832687fd9884812974aef635e9e4e2d",
+      "data_origin": "S11",
+      "file": "validation/results/nuclear/v3-009/b2/data/S11.json",
+      "pdf_sha256": "4bdfef9880ce38628960285dc30a96ce2f8f4f4b961b9d5b0964073201903334",
+      "role": "evaluation",
+      "transcription_sha256": "acfd617cb892fd491680db9d77ffd4d835f4617f33133aeacd042730557c1736"
+    },
+    {
+      "acquisition_id": "7f3ce09cd51940c1ad5978ec660ca438",
+      "data_origin": "S12",
+      "file": "validation/results/nuclear/v3-009/b2/data/S12.json",
+      "pdf_sha256": "0c94b137c247b051d629c81eb5c1ad95b074beef8d316e613a8a541269127bf9",
+      "role": "evaluation",
+      "transcription_sha256": "efa3a5cbefe41cd4faf7029b1f99d29383de85ff9f5ceda943cdb599d0de0ce2"
+    },
+    {
+      "acquisition_id": "f86ac92cabe34ea99a767a0f9c4c0e46",
+      "data_origin": "S13",
+      "file": "validation/results/nuclear/v3-009/b2/data/S13.json",
+      "pdf_sha256": "d68037cc33f49592c0f3226dedd00101a5796ed1b8e98af5eab6edad9ade78ee",
+      "role": "evaluation",
+      "transcription_sha256": "f828393ccd22f064043e62be7cccbac38a8d88d36d4d02339bc29324bb6b68c4"
+    },
+    {
+      "acquisition_id": "c4706a6fa67d42f49590897cc4fa7bb6",
+      "data_origin": "S14",
+      "file": "validation/results/nuclear/v3-009/b2/data/S14.json",
+      "pdf_sha256": "c2e2441446dab05abf913ceef4b2475b4dfc9ffd9e4267e4d911b82091364b1c",
+      "role": "evaluation",
+      "transcription_sha256": "d33105f1b6e4600e6b807deb04262363eac37794925df08b9a2ddb3f4ea2fb8b"
+    }
+  ],
+  "decisions": {
+    "K1": {
+      "N3_information": {
+        "B": {
+          "a": 0.06,
+          "d": 0.1813130478547278,
+          "deviates": true,
+          "m": [
+            902.5231685610121,
+            909.8038075556954
+          ],
+          "u_rel": 0.006544502617801047,
+          "x": 764.0
+        },
+        "K": {
+          "a": 0.06,
+          "d": 0.13400267372375763,
+          "deviates": true,
+          "m": [
+            866.3780427249508,
+            873.6605921603467
+          ],
+          "u_rel": 0.006544502617801047,
+          "x": 764.0
+        },
+        "N": {
+          "a": 0.06,
+          "d": 0.08669229959278724,
+          "deviates": true,
+          "m": [
+            830.2329168888895,
+            837.5154663242854
+          ],
+          "u_rel": 0.006544502617801047,
+          "x": 764.0
+        }
+      },
+      "decision": "UNVALIDATED",
+      "in_domain_nodes": [],
+      "reason": "no in-domain node"
+    },
+    "K2": {
+      "arm_deviates": {
+        "B": true,
+        "K": false,
+        "N": true
+      },
+      "decision": "ACCEPTED_SINGLE_NODE",
+      "labels": [
+        "single-node",
+        "same-technique"
+      ],
+      "node": "N4"
+    },
+    "b_outcomes": "information at every node (not a re-grade)"
+  },
+  "head_sha": "147f38252b5b91901429bd98501961d4ca66859d",
+  "nodes": [
+    {
+      "arm_n": {
+        "degenerate": null,
+        "dz_span": [
+          4,
+          6
+        ],
+        "interval_mb": {
+          "B": [
+            226.09315052433166,
+            231.72185184522473
+          ],
+          "K": [
+            207.5570538054594,
+            213.1880554778
+          ],
+          "N": [
+            189.02095708658715,
+            194.65195875892775
+          ]
+        },
+        "retained_mb": {
+          "B": 226.09315052433166,
+          "K": 207.5570538054594,
+          "N": 189.02095708658715
+        },
+        "scale": 0.784704860189297,
+        "scaled_rows": [
+          "H"
+        ],
+        "scaled_sum_k_mb": 86.09621534034642
+      },
+      "arms": {
+        "B": {
+          "a": 0.06,
+          "d": 0.2817072025188869,
+          "deviates": true,
+          "m": [
+            226.09315052433166,
+            231.72185184522473
+          ],
+          "u_rel": 0.025,
+          "x": 176.4
+        },
+        "K": {
+          "a": 0.06,
+          "d": 0.1766272891465952,
+          "deviates": true,
+          "m": [
+            207.5570538054594,
+            213.1880554778
+          ],
+          "u_rel": 0.025,
+          "x": 176.4
+        },
+        "N": {
+          "a": 0.06,
+          "d": 0.07154737577430348,
+          "deviates": false,
+          "m": [
+            189.02095708658715,
+            194.65195875892775
+          ],
+          "u_rel": 0.025,
+          "x": 176.4
+        }
+      },
+      "branch": "K2",
+      "dz0_share_of_sigma_eff": {
+        "B": {
+          "C": 0.03685165936010931,
+          "H": 0.025652994098213998,
+          "O": 0.013849402729315369
+        },
+        "K": {
+          "C": 0.07542287593838258,
+          "H": 0.1055253187347169,
+          "O": 0.15662317076712537
+        }
+      },
+      "energy_mev_u": 362.0,
+      "in_domain": {
+        "K1": false,
+        "K2": false
+      },
+      "model_function": "a12_sigma_cc: D4 sigma_cc interval [retained, retained + dropped]",
+      "node": "N1",
+      "record": "S13 Table 1 (liquid hydrogen column)",
+      "target": "H",
+      "u_rel": 0.025,
+      "x_mb": 176.4
+    },
+    {
+      "arm_n": {
+        "degenerate": null,
+        "dz_span": [
+          4,
+          6
+        ],
+        "interval_mb": {
+          "B": [
+            249.44192293828652,
+            255.07884734189432
+          ],
+          "K": [
+            228.99356502064748,
+            234.6330261432837
+          ],
+          "N": [
+            208.54520710300847,
+            214.18466822564469
+          ]
+        },
+        "retained_mb": {
+          "B": 249.44192293828652,
+          "K": 228.99356502064748,
+          "N": 208.54520710300847
+        },
+        "scale": 0.7847048601892974,
+        "scaled_rows": [
+          "H"
+        ],
+        "scaled_sum_k_mb": 94.9782607058301
+      },
+      "arms": {
+        "B": {
+          "a": 0.06,
+          "d": 0.14950194902436187,
+          "deviates": true,
+          "m": [
+            249.44192293828652,
+            255.07884734189432
+          ],
+          "u_rel": 0.018433179723502304,
+          "x": 217.0
+        },
+        "K": {
+          "a": 0.06,
+          "d": 0.0552698848877764,
+          "deviates": false,
+          "m": [
+            228.99356502064748,
+            234.6330261432837
+          ],
+          "u_rel": 0.018433179723502304,
+          "x": 217.0
+        },
+        "N": {
+          "a": 0.06,
+          "d": 0.012973879144494549,
+          "deviates": false,
+          "m": [
+            208.54520710300847,
+            214.18466822564469
+          ],
+          "u_rel": 0.018433179723502304,
+          "x": 217.0
+        }
+      },
+      "branch": "K2",
+      "dz0_share_of_sigma_eff": {
+        "B": {
+          "C": 0.03685239941924018,
+          "H": 0.025680686354185876,
+          "O": 0.013830804042685
+        },
+        "K": {
+          "C": 0.07542358648688197,
+          "H": 0.10554304108577758,
+          "O": 0.15665544205067677
+        }
+      },
+      "energy_mev_u": 928.0,
+      "in_domain": {
+        "K1": false,
+        "K2": false
+      },
+      "model_function": "a12_sigma_cc: D4 sigma_cc interval [retained, retained + dropped]",
+      "node": "N2",
+      "record": "S12 Table 1",
+      "same_experiment_as": "N3",
+      "target": "H",
+      "u_rel": 0.018433179723502304,
+      "x_mb": 217.0
+    },
+    {
+      "arm_n": {
+        "degenerate": null,
+        "dz_span": [
+          1,
+          6
+        ],
+        "interval_mb": {
+          "B": [
+            902.5231685610121,
+            909.8038075556954
+          ],
+          "K": [
+            866.3780427249508,
+            873.6605921603467
+          ],
+          "N": [
+            830.2329168888895,
+            837.5154663242854
+          ]
+        },
+        "retained_mb": {
+          "B": 902.5231685610121,
+          "K": 866.3780427249508,
+          "N": 830.2329168888895
+        },
+        "scale": 0.9582801917251078,
+        "scaled_rows": [
+          "C"
+        ],
+        "scaled_sum_k_mb": 866.3780427249505
+      },
+      "arms": {
+        "B": {
+          "a": 0.06,
+          "d": 0.1813130478547278,
+          "deviates": true,
+          "m": [
+            902.5231685610121,
+            909.8038075556954
+          ],
+          "u_rel": 0.006544502617801047,
+          "x": 764.0
+        },
+        "K": {
+          "a": 0.06,
+          "d": 0.13400267372375763,
+          "deviates": true,
+          "m": [
+            866.3780427249508,
+            873.6605921603467
+          ],
+          "u_rel": 0.006544502617801047,
+          "x": 764.0
+        },
+        "N": {
+          "a": 0.06,
+          "d": 0.08669229959278724,
+          "deviates": true,
+          "m": [
+            830.2329168888895,
+            837.5154663242854
+          ],
+          "u_rel": 0.006544502617801047,
+          "x": 764.0
+        }
+      },
+      "branch": "K1",
+      "dz0_share_of_sigma_eff": {
+        "B": {
+          "C": 0.03685239941924018,
+          "H": 0.025680686354185876,
+          "O": 0.013830804042685
+        },
+        "K": {
+          "C": 0.07542358648688197,
+          "H": 0.10554304108577758,
+          "O": 0.15665544205067677
+        }
+      },
+      "energy_mev_u": 928.0,
+      "in_domain": {
+        "K1": false,
+        "K2": false
+      },
+      "model_function": "a12_sigma_cc: D4 sigma_cc interval [retained, retained + dropped]",
+      "node": "N3",
+      "record": "S12 Table 1",
+      "same_experiment_as": "N2",
+      "target": "C",
+      "u_rel": 0.006544502617801047,
+      "x_mb": 764.0
+    },
+    {
+      "arm_n": {
+        "degenerate": null,
+        "dz_span": [
+          4,
+          6
+        ],
+        "interval_mb": {
+          "B": [
+            1444.2604164195568,
+            1463.0570625507298
+          ],
+          "K": [
+            1264.6369292692611,
+            1283.4515286529913
+          ],
+          "N": [
+            1085.0134421189655,
+            1103.8280415026957
+          ]
+        },
+        "retained_mb": {
+          "B": 1444.2604164195568,
+          "K": 1264.6369292692611,
+          "N": 1085.0134421189655
+        },
+        "scale": 0.7847048601892971,
+        "scaled_rows": [
+          "H",
+          "O"
+        ],
+        "scaled_sum_k_mb": 834.3127824818927
+      },
+      "arms": {
+        "B": {
+          "a": 0.06,
+          "d": 0.10841167798891549,
+          "deviates": true,
+          "m": [
+            1444.2604164195568,
+            1463.0570625507298
+          ],
+          "u_rel": 0.015349194167306216,
+          "x": 1303.0
+        },
+        "K": {
+          "a": 0.06,
+          "d": 0.015002664118962894,
+          "deviates": false,
+          "m": [
+            1264.6369292692611,
+            1283.4515286529913
+          ],
+          "u_rel": 0.015349194167306216,
+          "x": 1303.0
+        },
+        "N": {
+          "a": 0.06,
+          "d": 0.15285645318288898,
+          "deviates": true,
+          "m": [
+            1085.0134421189655,
+            1103.8280415026957
+          ],
+          "u_rel": 0.015349194167306216,
+          "x": 1303.0
+        }
+      },
+      "branch": "K2",
+      "dz0_share_of_sigma_eff": {
+        "B": {
+          "C": 0.03690005606030164,
+          "H": 0.025408179156626038,
+          "O": 0.013884683884849413
+        },
+        "K": {
+          "C": 0.07546933615425834,
+          "H": 0.10548825517837801,
+          "O": 0.15654678797975752
+        }
+      },
+      "energy_mev_u": 168.0,
+      "in_domain": {
+        "K1": true,
+        "K2": true
+      },
+      "model_function": "a12_sigma_cc: D4 sigma_cc interval [retained, retained + dropped]",
+      "node": "N4",
+      "record": "S14 (statistical only)",
+      "target": "water",
+      "u_rel": 0.015349194167306216,
+      "x_mb": 1303.0
+    }
+  ],
+  "not_a_clinical_claim": true,
+  "plan_sha256": "bfb27b4bbc782a354ab19d47acc46bdadc1885bac211971f40942e1e9941369d",
+  "report_only": {
+    "N2_N3_same_experiment": true,
+    "S11": {
+      "arm_n": {
+        "degenerate": null,
+        "dz_span": [
+          1,
+          6
+        ],
+        "interval_mb": {
+          "B": [
+            903.0519414498624,
+            910.332662881453
+          ],
+          "K": [
+            866.885638802754,
+            874.1682717943355
+          ],
+          "N": [
+            830.7193361556456,
+            838.0019691472271
+          ]
+        },
+        "retained_mb": {
+          "B": 903.0519414498624,
+          "K": 866.885638802754,
+          "N": 830.7193361556456
+        },
+        "scale": 0.9582801917251077,
+        "scaled_rows": [
+          "C"
+        ],
+        "scaled_sum_k_mb": 866.8856388027539
+      },
+      "arms": {
+        "B": {
+          "a": 0.06,
+          "d": 0.23199446309667437,
+          "deviates": true,
+          "m": [
+            903.0519414498624,
+            910.332662881453
+          ],
+          "u_rel": 0.009549795361527967,
+          "x": 733.0
+        },
+        "K": {
+          "a": 0.06,
+          "d": 0.18265435034482125,
+          "deviates": true,
+          "m": [
+            866.885638802754,
+            874.1682717943355
+          ],
+          "u_rel": 0.009549795361527967,
+          "x": 733.0
+        },
+        "N": {
+          "a": 0.06,
+          "d": 0.13331423759296812,
+          "deviates": true,
+          "m": [
+            830.7193361556456,
+            838.0019691472271
+          ],
+          "u_rel": 0.009549795361527967,
+          "x": 733.0
+        }
+      },
+      "branch": "K1",
+      "energy_mev_u": 937.0,
+      "in_domain": {
+        "K1": false,
+        "K2": false
+      },
+      "node": "S11",
+      "note": "same group and facility as S12, not an independent node",
+      "target": "C",
+      "u_rel": 0.009549795361527967,
+      "x_mb": 733.0
+    },
+    "energy_mean_water": {
+      "e_in_mev_u": 200.0,
+      "e_out_mev_u": 136.0,
+      "label": "uniform-in-energy mean over the table grid; NOT the path-length-weighted thick-target observable (which weights by 1/S(E)); information only",
+      "model_interval_mb": {
+        "B": [
+          1447.102321572358,
+          1465.9015731050815
+        ],
+        "K": [
+          1267.1164942932087,
+          1285.9337367774765
+        ]
+      }
+    },
+    "s14_partials": [
+      {
+        "delta_z": 1,
+        "err_mb": 21.0,
+        "fragment_Z": 5,
+        "model_mb": {
+          "B": 219.8558136792206,
+          "K": 219.8558136792206
+        },
+        "note": "information (statistical only)",
+        "x_mb": 232.0
+      },
+      {
+        "delta_z": 2,
+        "err_mb": 18.0,
+        "fragment_Z": 4,
+        "model_mb": {
+          "B": 86.2431286517307,
+          "K": 86.2431286517307
+        },
+        "note": "information (statistical only)",
+        "x_mb": 115.0
+      },
+      {
+        "delta_z": 3,
+        "err_mb": 19.0,
+        "fragment_Z": 3,
+        "model_mb": {
+          "B": 124.22520445641707,
+          "K": 124.22520445641707
+        },
+        "note": "information (statistical only)",
+        "x_mb": 182.0
+      }
+    ]
+  },
+  "rule_text_sha256": "ab70fcbaf97d4657aabbb37b99dd087770f402d48e7f6df5d6d25b845de0e464",
+  "schema": "ionmc-v3009-b2-diag-1",
+  "scripts_tree_sha256": "09018d3c8b26be49f62fb9cff59b9d2babc1dba06a031e1b9c71be28b41bbf28",
+  "seed_family": "b2diag",
+  "seeds": [],
+  "src_ionmc_tree": "8049053072146b70bff14eaddecfb9d55d6acbfc",
+  "status": "OK",
+  "subcommand": "a12",
+  "table_id": "d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095",
+  "table_ids": {
+    "candidate": "d89fb4213fd1bfdb78f5b6d662fa7b2a5877002ce60c2b75fca3202d95587f8a",
+    "default": "d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095"
+  }
+}

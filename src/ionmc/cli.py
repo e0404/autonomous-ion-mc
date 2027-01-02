@@ -42,13 +42,16 @@ def build_parser() -> argparse.ArgumentParser:
     imp.add_argument("--dataset", required=True, dest="dataset_id", help="registered dataset id")
     imp.add_argument("--cache-dir", default=None, help="cache directory")
     bld = data_sub.add_parser("build", help="build a derived table from cached datasets")
-    bld.add_argument("table", choices=["nuclear-proton"])
+    bld.add_argument("table", choices=["nuclear-proton", "nuclear-ion"])
     bld.add_argument("--cache-dir", default=None, help="cache directory")
-    bld.add_argument("--points-per-decade", type=int, default=50)
-    bld.add_argument("--diagnostic-events", type=int, default=20000)
+    bld.add_argument("--points-per-decade", type=int, default=None, help="nuclear-proton only (50)")
     bld.add_argument(
-        "--strict", action="store_true", help="fail when a lambda node does not converge to 1e-3"
+        "--diagnostic-events", type=int, default=None, help="nuclear-proton only (20000)"
     )
+    bld.add_argument(
+        "--strict", action="store_true",
+        help="nuclear-proton only: fail when a lambda node does not converge to 1e-3",
+    )  # fmt: skip
     run = sub.add_parser("run", help="run a TOML configuration and write a result bundle")
     run.add_argument("config", metavar="CONFIG.toml")
     run.add_argument("--out", default=None, help="bundle directory (default: [output].path)")
@@ -119,8 +122,8 @@ def _build_nuclear(args: argparse.Namespace) -> int:
     from ionmc.nuclear.tables import qualification_failures
 
     opts = BuildOptions(
-        points_per_decade=args.points_per_decade,
-        diagnostic_events=args.diagnostic_events,
+        points_per_decade=50 if args.points_per_decade is None else args.points_per_decade,
+        diagnostic_events=20000 if args.diagnostic_events is None else args.diagnostic_events,
         strict=args.strict,
     )
     try:
@@ -154,6 +157,24 @@ def _build_nuclear(args: argparse.Namespace) -> int:
     return 0
 
 
+def _build_nuclear_ion(args: argparse.Namespace) -> int:
+    """Execute ``ionmc data build nuclear-ion`` (decision 0047 section 12)."""
+    from ionmc.data import cache
+    from ionmc.nuclear.build import BuildError
+    from ionmc.nuclear.ion_build import build_nuclear_ion
+
+    try:
+        res = build_nuclear_ion(cache.resolve_cache_dir(args.cache_dir), log=print)
+    except (BuildError, FileNotFoundError, cache.IntegrityError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(f"table id {res.table_id}")
+    print(f"build seconds {res.info['timing_s']:.1f}")
+    print(f"qualification {res.info['qualification']}")
+    print(f"max dropped fraction {res.info['max_dropped_fraction']:.4f}")
+    return 0
+
+
 def _run_data(args: argparse.Namespace) -> int:
     """Execute ``ionmc data <action>``."""
     from ionmc.data import cache
@@ -164,7 +185,16 @@ def _run_data(args: argparse.Namespace) -> int:
     if action is None:
         return 2
     if action == "build":
-        return _build_nuclear(args)
+        if args.table == "nuclear-ion":
+            opts = (("--points-per-decade", args.points_per_decade),
+                    ("--diagnostic-events", args.diagnostic_events),
+                    ("--strict", args.strict or None))  # fmt: skip
+            given = [f for f, v in opts if v is not None]
+            if given:
+                print(f"error: {', '.join(given)} apply to nuclear-proton only; "
+                      "nuclear-ion takes --cache-dir only", file=sys.stderr)  # fmt: skip
+                return 2
+        return _build_nuclear_ion(args) if args.table == "nuclear-ion" else _build_nuclear(args)
     cdir = cache.resolve_cache_dir(args.cache_dir)
     if action == "list":
         for ds in DATASETS.values():

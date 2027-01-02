@@ -1,0 +1,240 @@
+{
+  "a13_rule_text_sha256": "12640639e116a4117afdf3b31129ff8751b940895786e8fc12385bc32e2d672d",
+  "arm": "B",
+  "backend": "python-vs-warp-cpu",
+  "bound_run_id": "RUN-20261223T032438Z-5f6de98a",
+  "candidate": "none",
+  "case": "he150",
+  "cmd": "par-hist",
+  "code_sha": "87b9f250d0360e9854c92b039a43b21fbc35ff80",
+  "compile_s": 0.05304029805120081,
+  "cpu_workers": 1,
+  "dirty": false,
+  "eff_digest": "4da069c3a0e262989fbc076cc26d8b64bfb9a30465fa228db210c13cdbf73f30",
+  "events": 76,
+  "footer": "Not a clinical claim.",
+  "gate": "A-13 clarification 4 (g); not a B1 attempt",
+  "hardware": {
+    "cpu_model": "13th Gen Intel(R) Core(TM) i9-13900K",
+    "libc": "glibc 2.39",
+    "logical_cpus": 32,
+    "machine": "x86_64",
+    "platform": "Linux-6.18.40.1-microsoft-standard-WSL2-x86_64-with-glibc2.39"
+  },
+  "hold_amendment_heading": "### Amendment A-15 \u2014 disposition of the A-14 FIRED row: H1-12C FIRED and uncorrected (2026-12-22)",
+  "hold_disposition_sha256": "3710f5adc94a8ea0a77b3490c2191192fc7a5bc81964ba2e6d72491af0c4d2b7",
+  "hold_marker_sha256": "a00dfc4bf1276d9223564d05993f51ef5eec59ff951629a66bf70fa75fc8a02f",
+  "hold_outcome": "answered",
+  "hold_response_sha256": "68364ca3c4b37b16f4ef4d2dbc4089c978a52b3e590e44a3bcf21ed08225a537",
+  "host_env": {
+    "IONMC_CACHE_DIR": ".ionmc-cache/ionmc-data",
+    "IONMC_REQUIRE_DATA": "1",
+    "IONMC_SINGLE_PROCESS": "1",
+    "MKL_NUM_THREADS": "1",
+    "NUMEXPR_NUM_THREADS": "1",
+    "OMP_NUM_THREADS": "1",
+    "OPENBLAS_NUM_THREADS": "1"
+  },
+  "host_env_before_numpy": true,
+  "host_record_sha256": "17257e3afea86ea1933cfe14284c5e2faa1671b4192e887724d50937a94f5aa2",
+  "ledger_entry": {
+    "arm": "B",
+    "candidate": "none",
+    "case": "he150",
+    "i": 1,
+    "k": 0,
+    "n": 200,
+    "purpose": "A-13 PAR-HIST at the evidence SHA",
+    "r": 45,
+    "record_sha256": null,
+    "run_id": null,
+    "seed": 20904500,
+    "status": "planned"
+  },
+  "ledger_sha256": "0c470112fab29f41f9135949caa2a21831a09ae2c1083ab7cde598f329569d2c",
+  "mode": "evidence",
+  "n": 200,
+  "n_batches": 10,
+  "not_a_clinical_claim": true,
+  "npz_sha256": "e09a069b29336f71cdd2922906be24ca3fd95532c9493b49f7939238f15e3ea0",
+  "parhist_ledger_sha256": "5276a4cec24a74987618942c3d7e202570604e3e6b54fc34aa831a23879aace6",
+  "pass": true,
+  "plan_sha256": "fc1ee50734ea9994941af30772c83fff1a5b71059f206b5554ea1574234b70fd",
+  "precision": "float64",
+  "predicates_sha256": "e77efa5c5c825aa29f7234501f9dad4a12fd7488c77552c17efed012cad9e05e",
+  "published_record_sha256": "33248726fbec2b6374efb95c7f520611752592f656e11186372d00d77d093d54",
+  "python_vs_warp_diag_off": {
+    "channel_acc": {
+      "bitwise": true,
+      "first": "",
+      "n_mismatch": 0,
+      "pass": true
+    },
+    "counter_rows": {
+      "bitwise": true,
+      "first": "",
+      "n_mismatch": 0,
+      "pass": true
+    },
+    "counter_sums": {
+      "bitwise": true,
+      "first": "",
+      "n_mismatch": 0,
+      "pass": true
+    },
+    "edep": {
+      "bitwise": true,
+      "first": "",
+      "n_mismatch": 0,
+      "pass": true
+    },
+    "edep_sp": {
+      "bitwise": true,
+      "first": "",
+      "n_mismatch": 0,
+      "pass": true
+    },
+    "events": {
+      "bitwise": true,
+      "first": "",
+      "n_mismatch": 0,
+      "pass": true
+    },
+    "max_rel_dev": 0.0,
+    "pass": true,
+    "tally_components": {
+      "bitwise": true,
+      "first": "",
+      "n_mismatch": 0,
+      "pass": true
+    },
+    "tally_rows": {
+      "bitwise": true,
+      "first": "",
+      "n_mismatch": 0,
+      "pass": true
+    },
+    "tally_rows_bitwise": true
+  },
+  "python_vs_warp_diag_on": {
+    "channel_acc": {
+      "bitwise": true,
+      "first": "",
+      "n_mismatch": 0,
+      "pass": true
+    },
+    "counter_rows": {
+      "bitwise": true,
+      "first": "",
+      "n_mismatch": 0,
+      "pass": true
+    },
+    "counter_sums": {
+      "bitwise": true,
+      "first": "",
+      "n_mismatch": 0,
+      "pass": true
+    },
+    "edep": {
+      "bitwise": true,
+      "first": "",
+      "n_mismatch": 0,
+      "pass": true
+    },
+    "edep_sp": {
+      "bitwise": true,
+      "first": "",
+      "n_mismatch": 0,
+      "pass": true
+    },
+    "end_code": {
+      "bitwise": true,
+      "first": "",
+      "n_mismatch": 0,
+      "pass": true
+    },
+    "end_direction": {
+      "bitwise": true,
+      "first": "",
+      "n_mismatch": 0,
+      "pass": true
+    },
+    "end_energy_mev": {
+      "bitwise": true,
+      "first": "",
+      "n_mismatch": 0,
+      "pass": true
+    },
+    "end_position_mm": {
+      "bitwise": true,
+      "first": "",
+      "n_mismatch": 0,
+      "pass": true
+    },
+    "events": {
+      "bitwise": true,
+      "first": "",
+      "n_mismatch": 0,
+      "pass": true
+    },
+    "max_rel_dev": 0.0,
+    "pass": true,
+    "tally_components": {
+      "bitwise": true,
+      "first": "",
+      "n_mismatch": 0,
+      "pass": true
+    },
+    "tally_rows": {
+      "bitwise": true,
+      "first": "",
+      "n_mismatch": 0,
+      "pass": true
+    },
+    "tally_rows_bitwise": true,
+    "trace_continuous": {
+      "bitwise": true,
+      "first": "",
+      "n_mismatch": 0,
+      "pass": true
+    },
+    "trace_discrete": {
+      "bitwise": true,
+      "first": "",
+      "n_mismatch": 0,
+      "pass": true
+    }
+  },
+  "rounds": 1,
+  "row": 14,
+  "schema": "ionmc-v3009-c3-par-hist-1",
+  "schema_copy": "ionmc-v3009-c3-par-hist-record-1",
+  "seed_row": 45,
+  "seeds": [
+    20904500
+  ],
+  "src_ionmc_tree": "f272f9f96a68b1c45bab835561b75fe80cb76a0c",
+  "table_id": "d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095",
+  "thread_probe": {
+    "blas_shape": [
+      512,
+      512
+    ],
+    "method": "proc-status-threads-after-blas-matmul-v1",
+    "threads": 1
+  },
+  "verdict": "PASS",
+  "versions": {
+    "numpy": "2.5.3",
+    "python": "3.12.0",
+    "warp": "1.17.0"
+  },
+  "wall_python_s": 67.130924305995,
+  "wall_s": 73.36534935096279,
+  "wall_warp_diag_off_s": 1.4428368480876088,
+  "wall_warp_diag_on_s": 1.624309660983272,
+  "warp_diag_on_vs_off_bitwise": {
+    "counter_rows": true,
+    "edep": true
+  }
+}

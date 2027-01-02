@@ -1,0 +1,41 @@
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+        exclude: ^(?:experiment/prompts/prepare-v2\.md$|validation/results/nuclear/v3-009/c3/parhist-ci-at-S/)
+      - id: end-of-file-fixer
+        exclude: ^(?:\.claude/(?:agents|hooks)/|\.claude/settings\.json$|\.mcp\.json$|validation/results/nuclear/v3-009/c3/parhist-ci-at-S/)
+      - id: check-yaml
+      - id: check-json
+      - id: check-toml
+      - id: check-merge-conflict
+      - id: check-added-large-files
+      - id: debug-statements
+      - id: check-ast
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.12.11
+    hooks:
+      - id: ruff
+        args: ["--fix"]
+        files: ^(src|tests/ionmc)/.*\.py$
+      - id: ruff-format
+        files: ^(src|tests/ionmc)/.*\.py$
+
+      - id: ruff
+        name: ruff-v3-infrastructure
+        args: ["--fix", "--config", "experiment/v3/ruff.toml"]
+        files: ^(?:infrastructure/experiment_v3/|tests/infrastructure/v3/).*\.py$|^infrastructure/mcp/(?:research|release)_mcp\.py$
+      - id: ruff-format
+        name: ruff-format-v3-infrastructure
+        args: ["--config", "experiment/v3/ruff.toml"]
+        files: ^(?:infrastructure/experiment_v3/|tests/infrastructure/v3/).*\.py$|^infrastructure/mcp/(?:research|release)_mcp\.py$
+
+  - repo: https://github.com/pre-commit/mirrors-mypy
+    rev: v1.17.1
+    hooks:
+      - id: mypy
+        additional_dependencies: ["numpy>=2"]
+        files: ^src/ionmc/
+        args: ["--config-file=pyproject.toml"]

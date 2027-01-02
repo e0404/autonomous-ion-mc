@@ -1,0 +1,234 @@
+{
+  "S2": "report-only (0-degree data)",
+  "code_sha": "c53e1fff790b8a4d89d74ed256897714b5e9cf08",
+  "data_acquisitions": [
+    {
+      "acquisition_id": "8d231400cb694a10b4f28c92d8069310",
+      "data_origin": "S1",
+      "file": "validation/results/nuclear/v3-009/b2/data/S1.json",
+      "role": "evaluation",
+      "sha256": "a35073d46fc75ad86625762d0a1f6295df6b5a5ec3d33df8dfa43748ecfcc629",
+      "transcription_sha256": "1aef448fb0c79b2d1b24afd2e9b77748f4e3eec3aa0f5c9815173ead69b83a31"
+    },
+    {
+      "acquisition_id": "721257626467499a8b126edde58de0aa",
+      "data_origin": "S2",
+      "file": "validation/results/nuclear/v3-009/b2/data/S2.json",
+      "role": "evaluation",
+      "sha256": "53fb966fdda9c1a08e9a9ab67918669e69a399aa8e8db9b0c66d7a591b547d70",
+      "transcription_sha256": "2999c64d2db57e7053f273972c471630d39a19886a6ea44ba1a9be0c8a25e171"
+    }
+  ],
+  "evaluability": "NOT_EVALUABLE for every projectile: both observables need the T_mid cut on the data side (A-11 review correction 2)",
+  "hypothesis": "H2",
+  "local_booking": [
+    {
+      "fraction_recoil_proton_ke_above_t_mid": 0.6746,
+      "mean_e_star_mev": 0.0,
+      "mean_q_mev": 23.03767874747161,
+      "mean_t_res_mev": 49.1284158479996,
+      "n_events": 20000,
+      "node": "C+H@94.6",
+      "target_side_abraded_nucleons": 0,
+      "target_side_note": "0 by construction (0047 sec. 4: the target stays the target nuclide)"
+    },
+    {
+      "mean_e_star_mev": 0.0,
+      "mean_q_mev": 24.204048385352753,
+      "mean_t_res_mev": 7.697303898237982,
+      "n_events": 20000,
+      "node": "C+C@94.6",
+      "target_side_abraded_nucleons": 0,
+      "target_side_note": "0 by construction (0047 sec. 4: the target stays the target nuclide)"
+    },
+    {
+      "mean_e_star_mev": 0.0,
+      "mean_q_mev": 69.2343893170111,
+      "mean_t_res_mev": 16.596491968613577,
+      "n_events": 20000,
+      "node": "C+O@94.6",
+      "target_side_abraded_nucleons": 0,
+      "target_side_note": "0 by construction (0047 sec. 4: the target stays the target nuclide)"
+    }
+  ],
+  "not_a_clinical_claim": true,
+  "outcomes": {
+    "H2": {
+      "C": {
+        "deviations": [],
+        "n_deviating": 0,
+        "n_evaluable": 0,
+        "outcome": "NOT_EVALUABLE"
+      },
+      "He": {
+        "deviations": [],
+        "n_deviating": 0,
+        "n_evaluable": 0,
+        "outcome": "NOT_EVALUABLE"
+      },
+      "O": {
+        "deviations": [],
+        "n_deviating": 0,
+        "n_evaluable": 0,
+        "outcome": "NOT_EVALUABLE"
+      }
+    }
+  },
+  "report_only_12C": [
+    {
+      "evaluable": false,
+      "fast_z1_data": "NOT_EVALUABLE: no energy-resolved data; S1 quotes no sigma_cc (per-reaction normalisation NOT_EVALUABLE)",
+      "fast_z1_per_reaction_all_angles": 0.84885,
+      "fast_z1_per_reaction_window": 0.74465,
+      "info_deviation_theta_rms": {
+        "a": 0.3,
+        "d": 0.10129549170146013,
+        "deviates": false,
+        "m": 13.82247004320788,
+        "one_sided_below": true,
+        "threshold": 0.3358497134939513,
+        "u_rel": 0.03584971349395133,
+        "x": 12.55110017916507
+      },
+      "label": "not like-for-like",
+      "node": "C+H@94.6",
+      "t_mid_mev_u": 23.357160252738137,
+      "theta_rms_data": {
+        "angles_deg": [
+          4.0,
+          7.0,
+          9.0,
+          11.0,
+          13.0,
+          15.0,
+          17.0,
+          19.0,
+          21.0
+        ],
+        "evaluable": true,
+        "n_angles": 9,
+        "theta_rms_deg": 12.55110017916507,
+        "u_rel": 0.03584971349395133
+      },
+      "theta_rms_model_above_t_mid": {
+        "n": 14893,
+        "theta_rms_deg": 13.751227417140557
+      },
+      "theta_rms_model_all": {
+        "n": 14985,
+        "theta_rms_deg": 13.82247004320788
+      }
+    },
+    {
+      "evaluable": false,
+      "fast_z1_data": "NOT_EVALUABLE: no energy-resolved data; S1 quotes no sigma_cc (per-reaction normalisation NOT_EVALUABLE)",
+      "fast_z1_per_reaction_all_angles": 0.9031,
+      "fast_z1_per_reaction_window": 0.8129000000000001,
+      "info_deviation_theta_rms": {
+        "a": 0.3,
+        "d": 0.1858230918454138,
+        "deviates": false,
+        "m": 17.04021346294186,
+        "one_sided_below": true,
+        "threshold": 0.30806611678548584,
+        "u_rel": 0.008066116785485853,
+        "x": 20.92937455271879
+      },
+      "label": "not like-for-like",
+      "node": "C+C@94.6",
+      "t_mid_mev_u": 23.357160252738137,
+      "theta_rms_data": {
+        "angles_deg": [
+          4.0,
+          7.0,
+          9.0,
+          11.0,
+          13.0,
+          15.0,
+          17.0,
+          19.0,
+          21.0,
+          23.0,
+          27.0,
+          31.0,
+          35.0,
+          39.0
+        ],
+        "evaluable": true,
+        "n_angles": 14,
+        "theta_rms_deg": 20.92937455271879,
+        "u_rel": 0.008066116785485853
+      },
+      "theta_rms_model_above_t_mid": {
+        "n": 16258,
+        "theta_rms_deg": 16.854161141649445
+      },
+      "theta_rms_model_all": {
+        "n": 16556,
+        "theta_rms_deg": 17.04021346294186
+      }
+    },
+    {
+      "evaluable": false,
+      "fast_z1_data": "NOT_EVALUABLE: no energy-resolved data; S1 quotes no sigma_cc (per-reaction normalisation NOT_EVALUABLE)",
+      "fast_z1_per_reaction_all_angles": 4.1852,
+      "fast_z1_per_reaction_window": 3.87775,
+      "info_deviation_theta_rms": {
+        "a": 0.3,
+        "d": 0.0805750807650486,
+        "deviates": false,
+        "m": 19.41060652090697,
+        "one_sided_below": true,
+        "threshold": 0.3171315347588009,
+        "u_rel": 0.017131534758800922,
+        "x": 21.111682003418434
+      },
+      "label": "not like-for-like",
+      "node": "C+O@94.6",
+      "t_mid_mev_u": 23.357160252738137,
+      "theta_rms_data": {
+        "angles_deg": [
+          4.0,
+          7.0,
+          9.0,
+          11.0,
+          13.0,
+          15.0,
+          17.0,
+          19.0,
+          21.0,
+          23.0,
+          27.0,
+          31.0,
+          35.0,
+          39.0
+        ],
+        "evaluable": true,
+        "n_angles": 14,
+        "theta_rms_deg": 21.111682003418434,
+        "u_rel": 0.017131534758800922
+      },
+      "theta_rms_model_above_t_mid": {
+        "n": 77555,
+        "theta_rms_deg": 19.325207140401005
+      },
+      "theta_rms_model_all": {
+        "n": 78901,
+        "theta_rms_deg": 19.41060652090697
+      }
+    }
+  ],
+  "rule_text_sha256": "9cafc6253498818653128e2db87727e8abc4e1e608685f8a002dd43941305cac",
+  "schema": "ionmc-v3009-b2-diag-1",
+  "scripts_tree_sha256": "c94c6029bf5f9a6560dac4cee3956c4bf37a99e564c997b1cb4d810147f30763",
+  "seed_family": "b2diag",
+  "seeds": [
+    30092200,
+    30092201,
+    30092202
+  ],
+  "src_ionmc_tree": "0124d919c045cddeded6bf9bcb99bdbac8fabb43",
+  "status": "OK",
+  "subcommand": "d2",
+  "table_id": "d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095"
+}

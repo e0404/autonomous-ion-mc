@@ -65,9 +65,10 @@ class TransportTables:
     ``ln_e_of_r`` has ``n_r`` columns. ``ln_e0``/``inv_dln_e`` and ``ln_r0``/``inv_dln_r``
     locate the uniform grids. ``identity`` lists the source and I-value per material and
     ``sha256`` hashes all numerical content. The hashed arrays are float64 results of ``exp``,
-    ``expm1`` and ``log`` whose last bits depend on the platform libm, so ``sha256`` is machine
-    specific: it is the provenance of a run on one machine (equal for equal inputs there), not
-    an identity across machines. The portable identity is the ``identity`` dict (source,
+    ``expm1`` and ``log`` evaluated with scalar libm (``math``): bitwise-invariant between the
+    vectorised and scalar paths on this host; cross-platform confirmation pending the exact-head
+    CI run; glibc libm versions may still differ, so ``sha256`` is the provenance of a run, not a
+    proven identity across machines. The portable identity is the ``identity`` dict (source,
     content and material hashes, grid limits, range construction).
     """
 
@@ -236,28 +237,28 @@ class TransportTables:
         for m, t in enumerate(tables):
             lo, hi = math.log(t.energy_per_u[0]), math.log(t.energy_per_u[-1])
             grid_u = np.linspace(lo, hi, n_e)
-            lns = np.interp(grid_u, np.log(t.energy_per_u), np.log(t.s_el_mass))
+            lns = np.interp(grid_u, _plog(t.energy_per_u), _plog(t.s_el_mass))
             grid = grid_u + ln_a  # ln of the total kinetic energy A e
-            e = np.exp(grid)
+            e = _pexp(grid)
             e[0], e[-1] = t.energy_per_u[0] * a_proj, t.energy_per_u[-1] * a_proj
             ln_f = grid - lns  # ln(E / S): dR/d ln E is f = E / S (E the total kinetic energy)
             inc = _stopping.exact_loglog_range_increments(grid, lns, 1.0)
             r = float(t.csda_range_g_cm2[0]) + np.concatenate(([0.0], np.cumsum(inc)))
             r_mass[m] = r
-            f_mass[m] = np.exp(ln_f)
+            f_mass[m] = _pexp(ln_f)
             d_f[m, :-1] = np.diff(ln_f)
             e_min[m], e_max[m] = e[0], e[-1]
             ln_e0[m] = grid[0]
             inv_dln_e[m] = (n_e - 1) / (hi - lo)
             ln_s[m] = lns
-            ln_r[m] = np.log(r)
+            ln_r[m] = _plog(r)
             r_min[m], r_max[m] = r[0], r[-1]
-            rlo, rhi = float(np.log(r[0])), float(np.log(r[-1]))
+            rlo, rhi = math.log(float(r[0])), math.log(float(r[-1]))
             rgrid = np.linspace(rlo, rhi, n_r)
             ln_r0[m] = rgrid[0]
             inv_dln_r[m] = (n_r - 1) / (rhi - rlo)
             ln_e_of_r[m] = _exact_inverse(
-                np.exp(rgrid), r, f_mass[m], d_f[m], 1.0 / inv_dln_e[m], grid
+                _pexp(rgrid), r, f_mass[m], d_f[m], 1.0 / inv_dln_e[m], grid
             )
             ln_e_of_r[m, 0], ln_e_of_r[m, -1] = grid[0], grid[-1]
         materials = tuple(t.material for t in tables)
@@ -310,7 +311,7 @@ class TransportTables:
             wlo, whi = math.log(water.energy_per_u[0]), math.log(water.energy_per_u[-1])
             wgrid_u = np.linspace(wlo, whi, n_w)
             wgrid = wgrid_u + ln_a
-            w_ln_s = np.interp(wgrid_u, np.log(water.energy_per_u), np.log(water.s_el_mass))
+            w_ln_s = np.interp(wgrid_u, _plog(water.energy_per_u), _plog(water.s_el_mass))
             w_identity = {
                 "material": water.material.name,
                 "projectile": projectile.name,
@@ -485,6 +486,30 @@ _ARRAY_FIELDS = (
 )
 
 
+# platform-deterministic: numpy's SIMD log/exp kernels differ by ULPs across CPU dispatch (AVX-512
+# SVML vs scalar), see CI run 47534624847. Every transcendental of the persisted table path is
+# evaluated element-wise with scalar libm (``math``), which is dispatch-independent.
+def _plog(x: Any) -> NDArray[np.float64]:
+    a = np.asarray(x, dtype=np.float64)
+    return np.fromiter(map(math.log, a.ravel().tolist()), dtype=np.float64, count=a.size).reshape(
+        a.shape
+    )
+
+
+def _pexp(x: Any) -> NDArray[np.float64]:
+    a = np.asarray(x, dtype=np.float64)
+    return np.fromiter(map(math.exp, a.ravel().tolist()), dtype=np.float64, count=a.size).reshape(
+        a.shape
+    )
+
+
+def _plog1p(x: Any) -> NDArray[np.float64]:
+    a = np.asarray(x, dtype=np.float64)
+    return np.fromiter(map(math.log1p, a.ravel().tolist()), dtype=np.float64, count=a.size).reshape(
+        a.shape
+    )
+
+
 def _exact_inverse(
     r: NDArray[np.float64],
     r_nodes: NDArray[np.float64],
@@ -500,7 +525,7 @@ def _exact_inverse(
     d = d_nodes[i]
     x = (r - r_nodes[i]) / (h * f_nodes[i])
     flat = np.abs(d) < 1.0e-12
-    phi = np.where(flat, x, np.log1p(d * x) / np.where(flat, 1.0, d))
+    phi = np.where(flat, x, _plog1p(d * x) / np.where(flat, 1.0, d))
     return grid[i] + np.clip(phi, 0.0, 1.0) * h
 
 

@@ -52,11 +52,16 @@ every MUST requirement to planned evidence is `validation/requirement-ledger.md`
 | V3-011 | Adversarial numerical falsification suite and uncertainty coverage tests | V3-007, V3-009 |
 | V3-012 | Performance measurement harness, calibration measurements of the three workload families, frozen release plan and targets (reviewed before merge) | V3-010, V3-011 |
 | V3-013 | Explicit selection of stopping-power models and tabulated sources: immutable registry, fail-closed domains and data roles, persisted model identity, configuration-specific validation (`icru90-water-v1`; decision 0044) — assigned on 2026-11-17 as the follow-up directed by the operator's V3-008 integration authorization (IR-20261116-204824-29B867); integrated 2026-11-23 | V3-008 |
+| V3-015 | Precomputed whole-event fragmentation library as an opt-in, lineage-labelled arm (decision 0048): feasibility gate FG-1 with OpenTOPAS phase-space capture, generator tooling outside the package, content-addressed banks outside Git, table-level grading on unconsumed independent data, python + warp-cpu sampler behind an explicit selector, fresh blind TOPAS cases | V3-009 |
 | V3-014+ | Optimisation within frozen targets; qualification runner producing the exact-SHA report; full qualification; promotion | V3-012 |
 
 Dated note (2026-11-23): the identifier V3-013 was taken by the stopping-selection follow-up (row above); the
 optimisation/qualification/promotion row that this table previously listed as "V3-013+" is now "V3-014+" with
 unchanged scope and dependencies.
+
+Dated note (2026-12-21): the identifier V3-015 is assigned to the fragmentation event library (decision 0048,
+operator response IR-20261220-163255-DFBCA9); the optimisation/qualification/promotion row keeps V3-014 and continues
+at V3-016+ with unchanged scope and dependencies. V3-015 is created from `v3/develop` after the V3-009 merge.
 
 Research supporting these tasks is delegated to scientific agents; their reports
 are preserved under `docs/research/` once used for a decision.
@@ -73,7 +78,66 @@ summary).
   recurring theme was that every quoted number must be reproducible from
   committed scripts and archived raw outputs at a clean SHA.
 
+- 2026-11-28, V3-007 merged as `7ecce78a` (PR #96; Codex REVIEW-01d32a15 at 09abacd2, VAL-20261128-223344-340E41,
+  CI run 46197283354): beamlet-resolved transport, sparse dose influence matrices (CSC, lossless at tau = 0, discarded
+  accounting), per-beamlet uncertainty, persisted influence bundles (result schema 1.1, written for every run until V3-009 S5, which writes schema 1.2), spot
+  files, `ionmc run` beamlet reports, LV evidence at dc6c8809 and HR evidence at 7b79878d (five signed host-runner
+  records); two driver failures preserved. M1 is NOT declared: proton nuclear transport runs on the python backend only
+  (V3-005B deferred by the operator) and heavy-ion nuclear physics is not implemented (V3-009). The develop commit subject
+  carries the S0 draft marker (integration tooling cannot retitle a PR; intervention IR-20261128-224507-47EB3C, answered
+  2026-11-30: accepted as a historical metadata artifact). Not a clinical claim.
+
 Dated note (2026-11-25): V3-007 started; its acceptance plan (`validation/plans/v3-007-acceptance.md`) and decision
 0046 are frozen at the S0 commit. M1 will not be declared reached by V3-007 alone: the M1 wording is end-to-end
 beamlet/influence runs on three backends with electromagnetic physics, with nuclear interactions on the python backend
 only (V3-005B deferred by the operator).
+
+Dated note (2026-11-30): V3-009 started; its acceptance plan (`validation/plans/v3-009-acceptance.md`) and decision
+0047 are frozen at the S0 commit; no implementation exists at that commit. Planned (in progress): ion nuclear
+interactions, fragmentation, transported secondaries and mixed-field LET on the python reference backend only
+(V3-005B owns warp nuclear); results will be described as agreement with the specified TOPAS configuration. Not a
+clinical claim.
+
+Dated note (2027-01-02): V3-009 (PR #97) is to be merged, after its remaining gates, as an explicitly non-validated
+nuclear interaction capability (operator decision IR-20261230-102001-108941, Option A; plan amendment A-17 in
+`validation/plans/v3-009-acceptance.md` with its eight dated corrections). Integration section F of the plan is not
+met: every recorded FAIL, NOT PROVEN, never-evaluated and unrecorded row stays as it is, the merge satisfies no
+requirement, M2 is not declared, and the release cannot claim ion nuclear capability. The default ion table stays
+d882c587 and the candidate K stays unadopted. The notices "Unvalidated capability (V3-009, amendment A-17)" were added
+to the documentation pages by the same commit. The next scientific task is V3-015 (decision 0048). The merge itself is
+recorded as a checkpoint by the first commit of V3-015.
+
+Separate task after the integration, working name "V3-INFRA-011 (candidate): evidence integrity of the V3-009 campaign
+scripts". Basis: seventh dated correction to A-17, item (6), as updated by the eighth, items (6) and (7), in the same
+plan, which list every site by id. The task gets its own plan, branch and reviews; it does not block the merge. 43
+audited sites are open. No committed record is known to be affected by one of them.
+
+- Demonstrated defects, 5 sites (a fixed set of files gives a wrong output, digest or verdict, or a historical record
+  is replaced, and nothing in the same command refuses it): G-7 in `v3009_grade.py` (a working-tree seal manifest
+  without `evidence_sha` opens the campaign-1 commands, and one with an empty digest map gives a CONS-5 PASS with 0
+  units); T-4 in `v3009_topas_records.py` (entries of `transfer-manifest.json` outside `work/` enter the run record
+  unchecked); B2-8 (`a12` replaces its committed record) and B2-11 (`triggers` reads `d1`, `d2`, `d3`, `d3a` and `d4`
+  without a recorded digest) in `v3009_b2.py`; D-1 in `v3009_driver.py` (the provenance chain is extended without a
+  comparison with its pin; read from the code, not tried; to be closed before any further link, whichever task writes
+  it). Also demonstrated, outside the audited sites: `d1`, `d2`, `d3`, `d3a`, `d3b`, `d3c`, `d4` and `triggers` of
+  `v3009_b2.py` replace their committed records like `a12` (tried for `d4`, `d3b` and `d3c`). Until the task is done,
+  none of these nine commands is run with the committed directory as `--out`.
+- Additional defensive hardening, 38 sites (a file would have to change between two reads of one command, or the
+  command by design cannot complete again, or a later check refuses, or the content never had a recorded digest and
+  gives no wrong output): `v3009_b1.py` 3, `v3009_c3.py` 7, `v3009_grade.py` 5, `v3009_topas_records.py` 3,
+  `v3009_b2.py` 9, `v3009_b2_a14.py` 5, `v3009_driver.py` 6.
+- For the same task, outside the counts: `b1_refs` in `benchmarks/transport/perf_calibration.py` takes a rate from two
+  records without their digests (projections only); `v3009_b2_a15.py` is not audited; no systematic search was made for
+  other commands that replace a committed file (known: `build`, `smoke` and `pfilt` of `v3009_topas_records.py` and
+  `report` of `v3009_grade.py`).
+- Limitation in a checkout of the squashed history: `main`, `heldout` and `blind` of campaign 2 in `v3009_grade.py`,
+  `check` and `pfilt` of `v3009_topas_records.py` and the campaign-3 seal check `verify_seal_c3_light` need commits of
+  the task branch and refuse without them; they are reproducible from the preserved task branch. `cons5` of campaign 2
+  needs neither history nor the reference-run cache.
+- Documentation finding, minor (Codex REVIEW-58737143212748f1b1e6e720df8cb0a7,
+  `validation/scripts/nuclear/v3009_grade.py:5`), verbatim: "The module docstring says every Campaign 2 command requires
+  the signed reference-run cache. Campaign 2 CONS-5 runs from the pinned seal note, manifest, and 33 summaries without
+  the cache or Git history. Narrow the cache requirement to main, heldout, and blind." It is correct and is left to this
+  task because the code freeze was open for the last correction commit only.
+
+Not a clinical claim.

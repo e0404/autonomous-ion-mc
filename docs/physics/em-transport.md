@@ -10,6 +10,8 @@ written for protons; the ion differences are summarised in "Ions" at the end. De
 [transport engine](../architecture/transport.md). Units: energy MeV, length mm, mass thickness and
 range g/cm2, density g/cm3, scattering power rad2/mm.
 
+> **Unvalidated capability (V3-009, amendment A-17).** The ion nuclear interaction and fragmentation model of decision 0047 (nuclear=True with a 4He, 12C or 16O source) is unvalidated. It failed required comparisons with the specified TOPAS configuration in three campaigns, it has no accepted validation against measured data, its 12C alpha/proton split and its 12C charge-changing cross sections on hydrogen, carbon and water deviate from held-out measured data and are uncorrected, and its 16O cross sections are uncalibrated and deviate from measured data on carbon. Do not rely on its attenuation, fragment yields, distal dose, lateral fragment spread or mixed-field LET. Agreement between backends is not physics evidence. Every failure and limitation is kept in decision 0047 and validation/plans/v3-009-acceptance.md. Not a clinical claim.
+
 ## Mean energy loss
 
 Condensed-history steps use the continuous-slowing-down (CSDA) relation. With `R(E)` the CSDA range
@@ -237,8 +239,9 @@ engine's stepped `T_dM` up to 1 mm; the worst U5 deviation is 1.5e-3.
   the table sizes, axes, domain, sha256, the contract, the solver tolerances, the bracket
   constants and widths, the interpolation estimate and the table coverage (overall and per
   material).
-* **Not included.** Nuclear interactions, fragmentation and secondary ions (`nuclear=True` fails
-  closed for z >= 2). No validation statement is made here beyond the CI rows of the test suite
+* **Not included in this electromagnetic model.** Nuclear interactions, fragmentation and secondary ions are the
+  separate ion + nuclear model of V3-009 (python backend or `warp-cpu` float64, `nuclear=True`, decision 0047), which this page does not
+  describe. No validation statement is made here beyond the CI rows of the test suite
   (`tests/ionmc/test_v3_008_rows_ci.py`).
 
 ## Sources and units

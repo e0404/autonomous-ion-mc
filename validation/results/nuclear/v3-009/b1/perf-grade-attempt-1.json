@@ -1,0 +1,44 @@
+{
+ "attempt": 1,
+ "cases": {
+  "c400": {
+   "median_python_hist_s": 1.291704373214866,
+   "median_warp_hist_s": 73.12097445361506,
+   "pass": true,
+   "ratio": 56.608134159697464,
+   "report_only": {
+    "campaign2_case7_seconds": 3016.0,
+    "seconds_per_3000_warp": 41.02789962000679
+   }
+  },
+  "he220": {
+   "median_python_hist_s": 2.2601307870849765,
+   "median_warp_hist_s": 123.2888316679314,
+   "pass": true,
+   "ratio": 54.549423587536836,
+   "report_only": {
+    "campaign2_case7_seconds": 3016.0,
+    "seconds_per_3000_warp": 24.333104299992556
+   }
+  },
+  "o400": {
+   "median_python_hist_s": 0.9700134398024658,
+   "median_warp_hist_s": 54.71810289747447,
+   "pass": true,
+   "ratio": 56.40963377643232,
+   "report_only": {
+    "campaign2_case7_seconds": 3016.0,
+    "seconds_per_3000_warp": 54.82646219700109
+   }
+  }
+ },
+ "code_sha": "8a9570d1fbc7f44b3e586c06894215d7f167fc47",
+ "footer": "Not a clinical claim.",
+ "ratio_min": 54.549423587536836,
+ "report_only": {
+  "campaign2_equivalent_h": 0.21191791296290008,
+  "campaign2_equivalent_h_n2e4": 1.4127860864193338,
+  "expected_ratio": "45-65x"
+ },
+ "verdict": "PASS"
+}

@@ -1,0 +1,1598 @@
+{
+ "campaign": 2,
+ "digest": "60e940fdec037137377da1b9ab14d839fb1e6543b7e972eca5f9b20ef315ac42",
+ "frozen_bounds": {
+  "exact_zero": [
+   "queue_overflow",
+   "genealogy_overflow"
+  ],
+  "fragment_above_domain": 0.0001,
+  "fragment_above_domain_energy_fraction": 0.0001,
+  "fragment_untabulated": 0.0001,
+  "generation_cap_overflow": 0.001,
+  "partition_failure": 0.0001
+ },
+ "input_digests": {
+  "summary-att-C.json": "178f5b38dd2163fc456b766fdb01f8005245baa48655fddb41672b820870fc3d",
+  "summary-att-He.json": "821898e03a5c521f3fda96942f7dac4eb5c13ab6ea9cab29af9a9cc0b900cd77",
+  "summary-att-O.json": "0e10c8465a9d2ed71c2b99ac299b101a0ef3d4f2108a17683f7ce0ef46766819",
+  "summary-buildz-C.json": "471749afad3b0e4d1f813419f575fd8d4acbe2b84a5c9bfce78bafde7d88261a",
+  "summary-buildz-He.json": "06d231e7a68ee00def82f4491a0959f12cb12be6f171269f2e76ae15ac91e577",
+  "summary-buildz-O.json": "bf48686c0981b2ec358912de97d7bee7521df5a9c3283eb662e1dcd89c808dcf",
+  "summary-case1.json": "8f672f85c4e8c1831267cf49c52eed1dca1df963698b1b462171cfc59a73bb8b",
+  "summary-case10.json": "1c770bbf4bf7ed6b350d8fa2638e1a57a67bec69a0f107d0d26f3026836b3b96",
+  "summary-case11.json": "7ad5283527ca840ef930d3496e4d5bdbdf4e223bc5d17f5aa9d4ed85ab107619",
+  "summary-case12.json": "d04a76c2c7f34f9192cc4682cfddd8ccf227e846610e2df6c3a439f3f89137e3",
+  "summary-case13.json": "86eb821475b7179b476dfbbef790c5d576de9c991bdacd10d217e547a429cce5",
+  "summary-case16.json": "5bcebfebb308208be82c40dc6f79a546d0bdb45c9312ae08fd603a17b0faf5e0",
+  "summary-case17.json": "a567e06ca41f63aef08f4221f4ab610a6ab87dfa1a9b334843dfd1ecbe4c4ecc",
+  "summary-case18.json": "ff08621a701499aea2633be1c72aebdf39b99674fa845e46efbdce7bf0684d60",
+  "summary-case19.json": "3e3ec79bc6c1be51dd14c768e29a2a7107a67d712d9fe13c2fcf1e31b9dd05ba",
+  "summary-case2.json": "20660d9b4940cc34401b644ff93d61212c30cc00d0916c6505d25f32a8056c66",
+  "summary-case20.json": "35e4bd7480ccf8647a94c840e7f04438d12ffafb5641d3adee563dd68f304458",
+  "summary-case21.json": "46f29b5b437848e802cce3abe16cb70b955584ce0b96756d4aefafe76bd2bd46",
+  "summary-case3.json": "5ca38a9ff1dc010e4e0e51961b7be60e3711d23c564d11a36b99b52eaa9e27bc",
+  "summary-case4.json": "49f6829e51bfb28e3c85810882b67dcc3b56ecab6f57f68465dc001d79e6c882",
+  "summary-case5.json": "0b96d88eefdd3cbf4435d444f6168459fbcae1a719b67ca62c39c407fd7b2a71",
+  "summary-case6.json": "401676755ad858170cb2c6166e1fbd9f61789dfd8f8286fd4de5979d5e4a886b",
+  "summary-case7.json": "2d2b042fb35846fe177a333b1f1300a0b73df233257fc7b4fa7d097faa87d2fd",
+  "summary-case8.json": "93092e3c83b78958fd85165942589dfb359ee6ead15b5e34dc12e50f90ab0356",
+  "summary-case9.json": "ccfae7301b6af6c8aa262c94485c9999b316b04b80292f5cc6dc8594c915b64f",
+  "summary-dist-C.json": "848a882fb91254aa67baf07f2f60791a5dec88d729c3ebe86657cc44398dde7a",
+  "summary-dist-O.json": "8d3259c4ce28dd1d4b8d6d928103a54c93c40efcbce57481c2a424c68055a720",
+  "summary-lat-O.json": "23c2623c38e6bb3e155f8b14e8333b00b3886c447b2498df8cb5c82f24700d1f",
+  "summary-tdfulln-C.json": "5e0d3c3776568f196b805fa3693173db74b5f1efe1f395c2c6421e766dcf613b",
+  "summary-tdfulln-O.json": "d993d603e78b5779e5999540d8ec5e6e1a78c9b82632a4894ded887b63310259",
+  "summary-thinctl-C.json": "fa9c382cdbd3d5c08482eb118539dc041ecfc659f7cef3eb6fe8a0bb7ee559f7",
+  "summary-thinctl-He.json": "869acc96afd6907579adf34aad27c3987c6cf4eedf39d0917ab48331a57feacf",
+  "summary-thinctl-O.json": "d2c5ec7b76c7b8c5f3b2e2960d66e014d6dcaaa98aa369663475a7504b94f6bd"
+ },
+ "max_fraction_by_counter": {
+  "fragment_above_domain": {
+   "bound": 0.0001,
+   "unit": "att-C",
+   "value": 0.0
+  },
+  "fragment_above_domain_energy_fraction": {
+   "bound": 0.0001,
+   "unit": "att-C",
+   "value": 0.0
+  },
+  "fragment_untabulated": {
+   "bound": 0.0001,
+   "unit": "att-C",
+   "value": 0.0
+  },
+  "generation_cap_overflow": {
+   "bound": 0.001,
+   "unit": "att-C",
+   "value": 0.0
+  },
+  "partition_failure": {
+   "bound": 0.0001,
+   "unit": "att-C",
+   "value": 0.0
+  },
+  "secondary_proton_above_250": {
+   "bound": null,
+   "unit": "att-C",
+   "value": 1.66375
+  }
+ },
+ "n_units": 33,
+ "n_units_violating": 0,
+ "schema": "ionmc-v3009-grading-c2-1",
+ "seal": {
+  "campaign": 2,
+  "evidence_sha": "7313726ea8cea75e37b55d1eebb72907d7729eaf",
+  "seal_manifest_commit": "59d46ffe5a6b59842d07849765f7dbfdbf12f6c7",
+  "seal_review_head": "e57e92ea0f9e1d7b452e30a80b3b1d8c5c0bb3f2",
+  "seal_review_id": "REVIEW-869174a5e5bc4d1c86324375bf7ee2af",
+  "sealing_head_sha": "5b07a40f94bfaa3645f6630f7437a3232f144da1",
+  "validation_id": "VAL-20261215-044820-7DB69A"
+ },
+ "set": "cons5",
+ "units": {
+  "att-C": {
+   "counts": {
+    "fragment_above_domain": 0,
+    "fragment_untabulated": 0,
+    "genealogy_overflow": 0,
+    "generation_cap_overflow": 0,
+    "partition_failure": 0,
+    "queue_overflow": 0,
+    "secondary_proton_above_250": 6655
+   },
+   "fractions": {
+    "fragment_above_domain": 0.0,
+    "fragment_above_domain_energy_fraction": 0.0,
+    "fragment_untabulated": 0.0,
+    "generation_cap_overflow": 0.0,
+    "partition_failure": 0.0,
+    "secondary_proton_above_250": 1.66375
+   },
+   "n_histories": 4000,
+   "per_shard": [
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 1.63
+     },
+     "n_histories": 2000,
+     "violations": [],
+     "within_bounds": true
+    },
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 1.6975
+     },
+     "n_histories": 2000,
+     "violations": [],
+     "within_bounds": true
+    }
+   ],
+   "stored_violations": [],
+   "stored_within_bounds": true,
+   "violations": [],
+   "within_bounds": true
+  },
+  "att-He": {
+   "counts": {
+    "fragment_above_domain": 0,
+    "fragment_untabulated": 0,
+    "genealogy_overflow": 0,
+    "generation_cap_overflow": 0,
+    "partition_failure": 0,
+    "queue_overflow": 0,
+    "secondary_proton_above_250": 168
+   },
+   "fractions": {
+    "fragment_above_domain": 0.0,
+    "fragment_above_domain_energy_fraction": 0.0,
+    "fragment_untabulated": 0.0,
+    "generation_cap_overflow": 0.0,
+    "partition_failure": 0.0,
+    "secondary_proton_above_250": 0.042
+   },
+   "n_histories": 4000,
+   "per_shard": [
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.043
+     },
+     "n_histories": 2000,
+     "violations": [],
+     "within_bounds": true
+    },
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.041
+     },
+     "n_histories": 2000,
+     "violations": [],
+     "within_bounds": true
+    }
+   ],
+   "stored_violations": [],
+   "stored_within_bounds": true,
+   "violations": [],
+   "within_bounds": true
+  },
+  "att-O": {
+   "counts": {
+    "fragment_above_domain": 0,
+    "fragment_untabulated": 0,
+    "genealogy_overflow": 0,
+    "generation_cap_overflow": 0,
+    "partition_failure": 0,
+    "queue_overflow": 0,
+    "secondary_proton_above_250": 4112
+   },
+   "fractions": {
+    "fragment_above_domain": 0.0,
+    "fragment_above_domain_energy_fraction": 0.0,
+    "fragment_untabulated": 0.0,
+    "generation_cap_overflow": 0.0,
+    "partition_failure": 0.0,
+    "secondary_proton_above_250": 1.028
+   },
+   "n_histories": 4000,
+   "per_shard": [
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 1.0105
+     },
+     "n_histories": 2000,
+     "violations": [],
+     "within_bounds": true
+    },
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 1.0455
+     },
+     "n_histories": 2000,
+     "violations": [],
+     "within_bounds": true
+    }
+   ],
+   "stored_violations": [],
+   "stored_within_bounds": true,
+   "violations": [],
+   "within_bounds": true
+  },
+  "buildz-C": {
+   "counts": {
+    "fragment_above_domain": 0,
+    "fragment_untabulated": 0,
+    "genealogy_overflow": 0,
+    "generation_cap_overflow": 0,
+    "partition_failure": 0,
+    "queue_overflow": 0,
+    "secondary_proton_above_250": 1483
+   },
+   "fractions": {
+    "fragment_above_domain": 0.0,
+    "fragment_above_domain_energy_fraction": 0.0,
+    "fragment_untabulated": 0.0,
+    "generation_cap_overflow": 0.0,
+    "partition_failure": 0.0,
+    "secondary_proton_above_250": 1.483
+   },
+   "n_histories": 1000,
+   "per_shard": [
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 1.483
+     },
+     "n_histories": 1000,
+     "violations": [],
+     "within_bounds": true
+    }
+   ],
+   "stored_violations": [],
+   "stored_within_bounds": true,
+   "violations": [],
+   "within_bounds": true
+  },
+  "buildz-He": {
+   "counts": {
+    "fragment_above_domain": 0,
+    "fragment_untabulated": 0,
+    "genealogy_overflow": 0,
+    "generation_cap_overflow": 0,
+    "partition_failure": 0,
+    "queue_overflow": 0,
+    "secondary_proton_above_250": 34
+   },
+   "fractions": {
+    "fragment_above_domain": 0.0,
+    "fragment_above_domain_energy_fraction": 0.0,
+    "fragment_untabulated": 0.0,
+    "generation_cap_overflow": 0.0,
+    "partition_failure": 0.0,
+    "secondary_proton_above_250": 0.034
+   },
+   "n_histories": 1000,
+   "per_shard": [
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.034
+     },
+     "n_histories": 1000,
+     "violations": [],
+     "within_bounds": true
+    }
+   ],
+   "stored_violations": [],
+   "stored_within_bounds": true,
+   "violations": [],
+   "within_bounds": true
+  },
+  "buildz-O": {
+   "counts": {
+    "fragment_above_domain": 0,
+    "fragment_untabulated": 0,
+    "genealogy_overflow": 0,
+    "generation_cap_overflow": 0,
+    "partition_failure": 0,
+    "queue_overflow": 0,
+    "secondary_proton_above_250": 879
+   },
+   "fractions": {
+    "fragment_above_domain": 0.0,
+    "fragment_above_domain_energy_fraction": 0.0,
+    "fragment_untabulated": 0.0,
+    "generation_cap_overflow": 0.0,
+    "partition_failure": 0.0,
+    "secondary_proton_above_250": 0.879
+   },
+   "n_histories": 1000,
+   "per_shard": [
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.879
+     },
+     "n_histories": 1000,
+     "violations": [],
+     "within_bounds": true
+    }
+   ],
+   "stored_violations": [],
+   "stored_within_bounds": true,
+   "violations": [],
+   "within_bounds": true
+  },
+  "case1": {
+   "counts": {
+    "fragment_above_domain": 0,
+    "fragment_untabulated": 0,
+    "genealogy_overflow": 0,
+    "generation_cap_overflow": 0,
+    "partition_failure": 0,
+    "queue_overflow": 0,
+    "secondary_proton_above_250": 0
+   },
+   "fractions": {
+    "fragment_above_domain": 0.0,
+    "fragment_above_domain_energy_fraction": 0.0,
+    "fragment_untabulated": 0.0,
+    "generation_cap_overflow": 0.0,
+    "partition_failure": 0.0,
+    "secondary_proton_above_250": 0.0
+   },
+   "n_histories": 3000,
+   "per_shard": [
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.0
+     },
+     "n_histories": 1500,
+     "violations": [],
+     "within_bounds": true
+    },
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.0
+     },
+     "n_histories": 1500,
+     "violations": [],
+     "within_bounds": true
+    }
+   ],
+   "stored_violations": [],
+   "stored_within_bounds": true,
+   "violations": [],
+   "within_bounds": true
+  },
+  "case10": {
+   "counts": {
+    "fragment_above_domain": 0,
+    "fragment_untabulated": 0,
+    "genealogy_overflow": 0,
+    "generation_cap_overflow": 0,
+    "partition_failure": 0,
+    "queue_overflow": 0,
+    "secondary_proton_above_250": 248
+   },
+   "fractions": {
+    "fragment_above_domain": 0.0,
+    "fragment_above_domain_energy_fraction": 0.0,
+    "fragment_untabulated": 0.0,
+    "generation_cap_overflow": 0.0,
+    "partition_failure": 0.0,
+    "secondary_proton_above_250": 0.08266666666666667
+   },
+   "n_histories": 3000,
+   "per_shard": [
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.08066666666666666
+     },
+     "n_histories": 1500,
+     "violations": [],
+     "within_bounds": true
+    },
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.08466666666666667
+     },
+     "n_histories": 1500,
+     "violations": [],
+     "within_bounds": true
+    }
+   ],
+   "stored_violations": [],
+   "stored_within_bounds": true,
+   "violations": [],
+   "within_bounds": true
+  },
+  "case11": {
+   "counts": {
+    "fragment_above_domain": 0,
+    "fragment_untabulated": 0,
+    "genealogy_overflow": 0,
+    "generation_cap_overflow": 0,
+    "partition_failure": 0,
+    "queue_overflow": 0,
+    "secondary_proton_above_250": 97
+   },
+   "fractions": {
+    "fragment_above_domain": 0.0,
+    "fragment_above_domain_energy_fraction": 0.0,
+    "fragment_untabulated": 0.0,
+    "generation_cap_overflow": 0.0,
+    "partition_failure": 0.0,
+    "secondary_proton_above_250": 0.0097
+   },
+   "n_histories": 10000,
+   "per_shard": [
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.0098
+     },
+     "n_histories": 5000,
+     "violations": [],
+     "within_bounds": true
+    },
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.0096
+     },
+     "n_histories": 5000,
+     "violations": [],
+     "within_bounds": true
+    }
+   ],
+   "stored_violations": [],
+   "stored_within_bounds": true,
+   "violations": [],
+   "within_bounds": true
+  },
+  "case12": {
+   "counts": {
+    "fragment_above_domain": 0,
+    "fragment_untabulated": 0,
+    "genealogy_overflow": 0,
+    "generation_cap_overflow": 0,
+    "partition_failure": 0,
+    "queue_overflow": 0,
+    "secondary_proton_above_250": 2568
+   },
+   "fractions": {
+    "fragment_above_domain": 0.0,
+    "fragment_above_domain_energy_fraction": 0.0,
+    "fragment_untabulated": 0.0,
+    "generation_cap_overflow": 0.0,
+    "partition_failure": 0.0,
+    "secondary_proton_above_250": 0.2568
+   },
+   "n_histories": 10000,
+   "per_shard": [
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.2462
+     },
+     "n_histories": 5000,
+     "violations": [],
+     "within_bounds": true
+    },
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.2674
+     },
+     "n_histories": 5000,
+     "violations": [],
+     "within_bounds": true
+    }
+   ],
+   "stored_violations": [],
+   "stored_within_bounds": true,
+   "violations": [],
+   "within_bounds": true
+  },
+  "case13": {
+   "counts": {
+    "fragment_above_domain": 0,
+    "fragment_untabulated": 0,
+    "genealogy_overflow": 0,
+    "generation_cap_overflow": 0,
+    "partition_failure": 0,
+    "queue_overflow": 0,
+    "secondary_proton_above_250": 888
+   },
+   "fractions": {
+    "fragment_above_domain": 0.0,
+    "fragment_above_domain_energy_fraction": 0.0,
+    "fragment_untabulated": 0.0,
+    "generation_cap_overflow": 0.0,
+    "partition_failure": 0.0,
+    "secondary_proton_above_250": 0.0888
+   },
+   "n_histories": 10000,
+   "per_shard": [
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.091
+     },
+     "n_histories": 5000,
+     "violations": [],
+     "within_bounds": true
+    },
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.0866
+     },
+     "n_histories": 5000,
+     "violations": [],
+     "within_bounds": true
+    }
+   ],
+   "stored_violations": [],
+   "stored_within_bounds": true,
+   "violations": [],
+   "within_bounds": true
+  },
+  "case16": {
+   "counts": {
+    "fragment_above_domain": 0,
+    "fragment_untabulated": 0,
+    "genealogy_overflow": 0,
+    "generation_cap_overflow": 0,
+    "partition_failure": 0,
+    "queue_overflow": 0,
+    "secondary_proton_above_250": 2
+   },
+   "fractions": {
+    "fragment_above_domain": 0.0,
+    "fragment_above_domain_energy_fraction": 0.0,
+    "fragment_untabulated": 0.0,
+    "generation_cap_overflow": 0.0,
+    "partition_failure": 0.0,
+    "secondary_proton_above_250": 0.0006666666666666666
+   },
+   "n_histories": 3000,
+   "per_shard": [
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.0
+     },
+     "n_histories": 1500,
+     "violations": [],
+     "within_bounds": true
+    },
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.0013333333333333333
+     },
+     "n_histories": 1500,
+     "violations": [],
+     "within_bounds": true
+    }
+   ],
+   "stored_violations": [],
+   "stored_within_bounds": true,
+   "violations": [],
+   "within_bounds": true
+  },
+  "case17": {
+   "counts": {
+    "fragment_above_domain": 0,
+    "fragment_untabulated": 0,
+    "genealogy_overflow": 0,
+    "generation_cap_overflow": 0,
+    "partition_failure": 0,
+    "queue_overflow": 0,
+    "secondary_proton_above_250": 629
+   },
+   "fractions": {
+    "fragment_above_domain": 0.0,
+    "fragment_above_domain_energy_fraction": 0.0,
+    "fragment_untabulated": 0.0,
+    "generation_cap_overflow": 0.0,
+    "partition_failure": 0.0,
+    "secondary_proton_above_250": 0.20966666666666667
+   },
+   "n_histories": 3000,
+   "per_shard": [
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.19733333333333333
+     },
+     "n_histories": 1500,
+     "violations": [],
+     "within_bounds": true
+    },
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.222
+     },
+     "n_histories": 1500,
+     "violations": [],
+     "within_bounds": true
+    }
+   ],
+   "stored_violations": [],
+   "stored_within_bounds": true,
+   "violations": [],
+   "within_bounds": true
+  },
+  "case18": {
+   "counts": {
+    "fragment_above_domain": 0,
+    "fragment_untabulated": 0,
+    "genealogy_overflow": 0,
+    "generation_cap_overflow": 0,
+    "partition_failure": 0,
+    "queue_overflow": 0,
+    "secondary_proton_above_250": 53
+   },
+   "fractions": {
+    "fragment_above_domain": 0.0,
+    "fragment_above_domain_energy_fraction": 0.0,
+    "fragment_untabulated": 0.0,
+    "generation_cap_overflow": 0.0,
+    "partition_failure": 0.0,
+    "secondary_proton_above_250": 0.017666666666666667
+   },
+   "n_histories": 3000,
+   "per_shard": [
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.018666666666666668
+     },
+     "n_histories": 1500,
+     "violations": [],
+     "within_bounds": true
+    },
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.016666666666666666
+     },
+     "n_histories": 1500,
+     "violations": [],
+     "within_bounds": true
+    }
+   ],
+   "stored_violations": [],
+   "stored_within_bounds": true,
+   "violations": [],
+   "within_bounds": true
+  },
+  "case19": {
+   "counts": {
+    "fragment_above_domain": 0,
+    "fragment_untabulated": 0,
+    "genealogy_overflow": 0,
+    "generation_cap_overflow": 0,
+    "partition_failure": 0,
+    "queue_overflow": 0,
+    "secondary_proton_above_250": 9
+   },
+   "fractions": {
+    "fragment_above_domain": 0.0,
+    "fragment_above_domain_energy_fraction": 0.0,
+    "fragment_untabulated": 0.0,
+    "generation_cap_overflow": 0.0,
+    "partition_failure": 0.0,
+    "secondary_proton_above_250": 0.0009
+   },
+   "n_histories": 10000,
+   "per_shard": [
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.0006
+     },
+     "n_histories": 5000,
+     "violations": [],
+     "within_bounds": true
+    },
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.0012
+     },
+     "n_histories": 5000,
+     "violations": [],
+     "within_bounds": true
+    }
+   ],
+   "stored_violations": [],
+   "stored_within_bounds": true,
+   "violations": [],
+   "within_bounds": true
+  },
+  "case2": {
+   "counts": {
+    "fragment_above_domain": 0,
+    "fragment_untabulated": 0,
+    "genealogy_overflow": 0,
+    "generation_cap_overflow": 0,
+    "partition_failure": 0,
+    "queue_overflow": 0,
+    "secondary_proton_above_250": 98
+   },
+   "fractions": {
+    "fragment_above_domain": 0.0,
+    "fragment_above_domain_energy_fraction": 0.0,
+    "fragment_untabulated": 0.0,
+    "generation_cap_overflow": 0.0,
+    "partition_failure": 0.0,
+    "secondary_proton_above_250": 0.03266666666666666
+   },
+   "n_histories": 3000,
+   "per_shard": [
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.03133333333333333
+     },
+     "n_histories": 1500,
+     "violations": [],
+     "within_bounds": true
+    },
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.034
+     },
+     "n_histories": 1500,
+     "violations": [],
+     "within_bounds": true
+    }
+   ],
+   "stored_violations": [],
+   "stored_within_bounds": true,
+   "violations": [],
+   "within_bounds": true
+  },
+  "case20": {
+   "counts": {
+    "fragment_above_domain": 0,
+    "fragment_untabulated": 0,
+    "genealogy_overflow": 0,
+    "generation_cap_overflow": 0,
+    "partition_failure": 0,
+    "queue_overflow": 0,
+    "secondary_proton_above_250": 918
+   },
+   "fractions": {
+    "fragment_above_domain": 0.0,
+    "fragment_above_domain_energy_fraction": 0.0,
+    "fragment_untabulated": 0.0,
+    "generation_cap_overflow": 0.0,
+    "partition_failure": 0.0,
+    "secondary_proton_above_250": 0.0918
+   },
+   "n_histories": 10000,
+   "per_shard": [
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.088
+     },
+     "n_histories": 5000,
+     "violations": [],
+     "within_bounds": true
+    },
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.0956
+     },
+     "n_histories": 5000,
+     "violations": [],
+     "within_bounds": true
+    }
+   ],
+   "stored_violations": [],
+   "stored_within_bounds": true,
+   "violations": [],
+   "within_bounds": true
+  },
+  "case21": {
+   "counts": {
+    "fragment_above_domain": 0,
+    "fragment_untabulated": 0,
+    "genealogy_overflow": 0,
+    "generation_cap_overflow": 0,
+    "partition_failure": 0,
+    "queue_overflow": 0,
+    "secondary_proton_above_250": 88
+   },
+   "fractions": {
+    "fragment_above_domain": 0.0,
+    "fragment_above_domain_energy_fraction": 0.0,
+    "fragment_untabulated": 0.0,
+    "generation_cap_overflow": 0.0,
+    "partition_failure": 0.0,
+    "secondary_proton_above_250": 0.0088
+   },
+   "n_histories": 10000,
+   "per_shard": [
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.0078
+     },
+     "n_histories": 5000,
+     "violations": [],
+     "within_bounds": true
+    },
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.0098
+     },
+     "n_histories": 5000,
+     "violations": [],
+     "within_bounds": true
+    }
+   ],
+   "stored_violations": [],
+   "stored_within_bounds": true,
+   "violations": [],
+   "within_bounds": true
+  },
+  "case3": {
+   "counts": {
+    "fragment_above_domain": 0,
+    "fragment_untabulated": 0,
+    "genealogy_overflow": 0,
+    "generation_cap_overflow": 0,
+    "partition_failure": 0,
+    "queue_overflow": 0,
+    "secondary_proton_above_250": 120
+   },
+   "fractions": {
+    "fragment_above_domain": 0.0,
+    "fragment_above_domain_energy_fraction": 0.0,
+    "fragment_untabulated": 0.0,
+    "generation_cap_overflow": 0.0,
+    "partition_failure": 0.0,
+    "secondary_proton_above_250": 0.04
+   },
+   "n_histories": 3000,
+   "per_shard": [
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.048
+     },
+     "n_histories": 1500,
+     "violations": [],
+     "within_bounds": true
+    },
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.032
+     },
+     "n_histories": 1500,
+     "violations": [],
+     "within_bounds": true
+    }
+   ],
+   "stored_violations": [],
+   "stored_within_bounds": true,
+   "violations": [],
+   "within_bounds": true
+  },
+  "case4": {
+   "counts": {
+    "fragment_above_domain": 0,
+    "fragment_untabulated": 0,
+    "genealogy_overflow": 0,
+    "generation_cap_overflow": 0,
+    "partition_failure": 0,
+    "queue_overflow": 0,
+    "secondary_proton_above_250": 4810
+   },
+   "fractions": {
+    "fragment_above_domain": 0.0,
+    "fragment_above_domain_energy_fraction": 0.0,
+    "fragment_untabulated": 0.0,
+    "generation_cap_overflow": 0.0,
+    "partition_failure": 0.0,
+    "secondary_proton_above_250": 1.6033333333333333
+   },
+   "n_histories": 3000,
+   "per_shard": [
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 1.6353333333333333
+     },
+     "n_histories": 1500,
+     "violations": [],
+     "within_bounds": true
+    },
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 1.5713333333333332
+     },
+     "n_histories": 1500,
+     "violations": [],
+     "within_bounds": true
+    }
+   ],
+   "stored_violations": [],
+   "stored_within_bounds": true,
+   "violations": [],
+   "within_bounds": true
+  },
+  "case5": {
+   "counts": {
+    "fragment_above_domain": 0,
+    "fragment_untabulated": 0,
+    "genealogy_overflow": 0,
+    "generation_cap_overflow": 0,
+    "partition_failure": 0,
+    "queue_overflow": 0,
+    "secondary_proton_above_250": 1
+   },
+   "fractions": {
+    "fragment_above_domain": 0.0,
+    "fragment_above_domain_energy_fraction": 0.0,
+    "fragment_untabulated": 0.0,
+    "generation_cap_overflow": 0.0,
+    "partition_failure": 0.0,
+    "secondary_proton_above_250": 0.0003333333333333333
+   },
+   "n_histories": 3000,
+   "per_shard": [
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.0006666666666666666
+     },
+     "n_histories": 1500,
+     "violations": [],
+     "within_bounds": true
+    },
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.0
+     },
+     "n_histories": 1500,
+     "violations": [],
+     "within_bounds": true
+    }
+   ],
+   "stored_violations": [],
+   "stored_within_bounds": true,
+   "violations": [],
+   "within_bounds": true
+  },
+  "case6": {
+   "counts": {
+    "fragment_above_domain": 0,
+    "fragment_untabulated": 0,
+    "genealogy_overflow": 0,
+    "generation_cap_overflow": 0,
+    "partition_failure": 0,
+    "queue_overflow": 0,
+    "secondary_proton_above_250": 724
+   },
+   "fractions": {
+    "fragment_above_domain": 0.0,
+    "fragment_above_domain_energy_fraction": 0.0,
+    "fragment_untabulated": 0.0,
+    "generation_cap_overflow": 0.0,
+    "partition_failure": 0.0,
+    "secondary_proton_above_250": 0.24133333333333334
+   },
+   "n_histories": 3000,
+   "per_shard": [
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.22133333333333333
+     },
+     "n_histories": 1500,
+     "violations": [],
+     "within_bounds": true
+    },
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.2613333333333333
+     },
+     "n_histories": 1500,
+     "violations": [],
+     "within_bounds": true
+    }
+   ],
+   "stored_violations": [],
+   "stored_within_bounds": true,
+   "violations": [],
+   "within_bounds": true
+  },
+  "case7": {
+   "counts": {
+    "fragment_above_domain": 0,
+    "fragment_untabulated": 0,
+    "genealogy_overflow": 0,
+    "generation_cap_overflow": 0,
+    "partition_failure": 0,
+    "queue_overflow": 0,
+    "secondary_proton_above_250": 2568
+   },
+   "fractions": {
+    "fragment_above_domain": 0.0,
+    "fragment_above_domain_energy_fraction": 0.0,
+    "fragment_untabulated": 0.0,
+    "generation_cap_overflow": 0.0,
+    "partition_failure": 0.0,
+    "secondary_proton_above_250": 0.856
+   },
+   "n_histories": 3000,
+   "per_shard": [
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.8453333333333334
+     },
+     "n_histories": 1500,
+     "violations": [],
+     "within_bounds": true
+    },
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.8666666666666667
+     },
+     "n_histories": 1500,
+     "violations": [],
+     "within_bounds": true
+    }
+   ],
+   "stored_violations": [],
+   "stored_within_bounds": true,
+   "violations": [],
+   "within_bounds": true
+  },
+  "case8": {
+   "counts": {
+    "fragment_above_domain": 0,
+    "fragment_untabulated": 0,
+    "genealogy_overflow": 0,
+    "generation_cap_overflow": 0,
+    "partition_failure": 0,
+    "queue_overflow": 0,
+    "secondary_proton_above_250": 29
+   },
+   "fractions": {
+    "fragment_above_domain": 0.0,
+    "fragment_above_domain_energy_fraction": 0.0,
+    "fragment_untabulated": 0.0,
+    "generation_cap_overflow": 0.0,
+    "partition_failure": 0.0,
+    "secondary_proton_above_250": 0.009666666666666667
+   },
+   "n_histories": 3000,
+   "per_shard": [
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.007333333333333333
+     },
+     "n_histories": 1500,
+     "violations": [],
+     "within_bounds": true
+    },
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.012
+     },
+     "n_histories": 1500,
+     "violations": [],
+     "within_bounds": true
+    }
+   ],
+   "stored_violations": [],
+   "stored_within_bounds": true,
+   "violations": [],
+   "within_bounds": true
+  },
+  "case9": {
+   "counts": {
+    "fragment_above_domain": 0,
+    "fragment_untabulated": 0,
+    "genealogy_overflow": 0,
+    "generation_cap_overflow": 0,
+    "partition_failure": 0,
+    "queue_overflow": 0,
+    "secondary_proton_above_250": 1608
+   },
+   "fractions": {
+    "fragment_above_domain": 0.0,
+    "fragment_above_domain_energy_fraction": 0.0,
+    "fragment_untabulated": 0.0,
+    "generation_cap_overflow": 0.0,
+    "partition_failure": 0.0,
+    "secondary_proton_above_250": 0.536
+   },
+   "n_histories": 3000,
+   "per_shard": [
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.5246666666666666
+     },
+     "n_histories": 1500,
+     "violations": [],
+     "within_bounds": true
+    },
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.5473333333333333
+     },
+     "n_histories": 1500,
+     "violations": [],
+     "within_bounds": true
+    }
+   ],
+   "stored_violations": [],
+   "stored_within_bounds": true,
+   "violations": [],
+   "within_bounds": true
+  },
+  "dist-C": {
+   "counts": {
+    "fragment_above_domain": 0,
+    "fragment_untabulated": 0,
+    "genealogy_overflow": 0,
+    "generation_cap_overflow": 0,
+    "partition_failure": 0,
+    "queue_overflow": 0,
+    "secondary_proton_above_250": 0
+   },
+   "fractions": {
+    "fragment_above_domain": 0.0,
+    "fragment_above_domain_energy_fraction": 0.0,
+    "fragment_untabulated": 0.0,
+    "generation_cap_overflow": 0.0,
+    "partition_failure": 0.0,
+    "secondary_proton_above_250": 0.0
+   },
+   "n_histories": 2000,
+   "per_shard": [
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.0
+     },
+     "n_histories": 2000,
+     "violations": [],
+     "within_bounds": true
+    }
+   ],
+   "stored_violations": [],
+   "stored_within_bounds": true,
+   "violations": [],
+   "within_bounds": true
+  },
+  "dist-O": {
+   "counts": {
+    "fragment_above_domain": 0,
+    "fragment_untabulated": 0,
+    "genealogy_overflow": 0,
+    "generation_cap_overflow": 0,
+    "partition_failure": 0,
+    "queue_overflow": 0,
+    "secondary_proton_above_250": 0
+   },
+   "fractions": {
+    "fragment_above_domain": 0.0,
+    "fragment_above_domain_energy_fraction": 0.0,
+    "fragment_untabulated": 0.0,
+    "generation_cap_overflow": 0.0,
+    "partition_failure": 0.0,
+    "secondary_proton_above_250": 0.0
+   },
+   "n_histories": 2000,
+   "per_shard": [
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.0
+     },
+     "n_histories": 2000,
+     "violations": [],
+     "within_bounds": true
+    }
+   ],
+   "stored_violations": [],
+   "stored_within_bounds": true,
+   "violations": [],
+   "within_bounds": true
+  },
+  "lat-O": {
+   "counts": {
+    "fragment_above_domain": 0,
+    "fragment_untabulated": 0,
+    "genealogy_overflow": 0,
+    "generation_cap_overflow": 0,
+    "partition_failure": 0,
+    "queue_overflow": 0,
+    "secondary_proton_above_250": 989
+   },
+   "fractions": {
+    "fragment_above_domain": 0.0,
+    "fragment_above_domain_energy_fraction": 0.0,
+    "fragment_untabulated": 0.0,
+    "generation_cap_overflow": 0.0,
+    "partition_failure": 0.0,
+    "secondary_proton_above_250": 0.989
+   },
+   "n_histories": 1000,
+   "per_shard": [
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.989
+     },
+     "n_histories": 1000,
+     "violations": [],
+     "within_bounds": true
+    }
+   ],
+   "stored_violations": [],
+   "stored_within_bounds": true,
+   "violations": [],
+   "within_bounds": true
+  },
+  "thinctl-C": {
+   "counts": {
+    "fragment_above_domain": 0,
+    "fragment_untabulated": 0,
+    "genealogy_overflow": 0,
+    "generation_cap_overflow": 0,
+    "partition_failure": 0,
+    "queue_overflow": 0,
+    "secondary_proton_above_250": 202
+   },
+   "fractions": {
+    "fragment_above_domain": 0.0,
+    "fragment_above_domain_energy_fraction": 0.0,
+    "fragment_untabulated": 0.0,
+    "generation_cap_overflow": 0.0,
+    "partition_failure": 0.0,
+    "secondary_proton_above_250": 0.202
+   },
+   "n_histories": 1000,
+   "per_shard": [
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.202
+     },
+     "n_histories": 1000,
+     "violations": [],
+     "within_bounds": true
+    }
+   ],
+   "stored_violations": [],
+   "stored_within_bounds": true,
+   "violations": [],
+   "within_bounds": true
+  },
+  "thinctl-He": {
+   "counts": {
+    "fragment_above_domain": 0,
+    "fragment_untabulated": 0,
+    "genealogy_overflow": 0,
+    "generation_cap_overflow": 0,
+    "partition_failure": 0,
+    "queue_overflow": 0,
+    "secondary_proton_above_250": 9
+   },
+   "fractions": {
+    "fragment_above_domain": 0.0,
+    "fragment_above_domain_energy_fraction": 0.0,
+    "fragment_untabulated": 0.0,
+    "generation_cap_overflow": 0.0,
+    "partition_failure": 0.0,
+    "secondary_proton_above_250": 0.009
+   },
+   "n_histories": 1000,
+   "per_shard": [
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.009
+     },
+     "n_histories": 1000,
+     "violations": [],
+     "within_bounds": true
+    }
+   ],
+   "stored_violations": [],
+   "stored_within_bounds": true,
+   "violations": [],
+   "within_bounds": true
+  },
+  "thinctl-O": {
+   "counts": {
+    "fragment_above_domain": 0,
+    "fragment_untabulated": 0,
+    "genealogy_overflow": 0,
+    "generation_cap_overflow": 0,
+    "partition_failure": 0,
+    "queue_overflow": 0,
+    "secondary_proton_above_250": 95
+   },
+   "fractions": {
+    "fragment_above_domain": 0.0,
+    "fragment_above_domain_energy_fraction": 0.0,
+    "fragment_untabulated": 0.0,
+    "generation_cap_overflow": 0.0,
+    "partition_failure": 0.0,
+    "secondary_proton_above_250": 0.095
+   },
+   "n_histories": 1000,
+   "per_shard": [
+    {
+     "fractions": {
+      "fragment_above_domain": 0.0,
+      "fragment_above_domain_energy_fraction": 0.0,
+      "fragment_untabulated": 0.0,
+      "generation_cap_overflow": 0.0,
+      "partition_failure": 0.0,
+      "secondary_proton_above_250": 0.095
+     },
+     "n_histories": 1000,
+     "violations": [],
+     "within_bounds": true
+    }
+   ],
+   "stored_violations": [],
+   "stored_within_bounds": true,
+   "violations": [],
+   "within_bounds": true
+  }
+ },
+ "units_violating": [],
+ "units_without_counters_nuclear_off": [
+  "tdfulln-C",
+  "tdfulln-O"
+ ],
+ "verdict": "PASS"
+}

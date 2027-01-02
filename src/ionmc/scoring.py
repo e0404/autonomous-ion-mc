@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 import numpy as np
 from numpy.typing import NDArray
@@ -318,3 +318,31 @@ class QuantityResult:
     rounding_bound: NDArray[np.float64]
     quantum_exponents: tuple[int, ...]
     lookup: dict[str, object] | None = None
+
+
+def z_slice_fluence_request(
+    name: str, grid: str, z: int, projectile: Any, generation: str = "all"
+) -> TallyRequest:
+    """Fluence request of the species of charge ``z`` (V3-009 S6a, decision DECIDED 2): the Z-slice
+    ``(z, generation class)`` is expanded here, before transport, to the species names of that Z
+    the engine produces (``ionmc.species.producible`` of an ion + nuclear run of ``projectile``
+    with that generation class); the persisted request carries the expanded names only.  Fails
+    closed if no species of that Z and class is producible."""
+    from ionmc.species import producible, species_by_name
+
+    if generation not in GENERATION_CHOICES:
+        raise fail(f"generation must be one of {GENERATION_CHOICES}, got {generation!r}")
+    gens = {"all": ("primary", "secondary"), "primary": ("primary",), "secondary": ("secondary",)}
+    names = sorted(
+        {
+            s
+            for s, g in producible(projectile, True)
+            if g in gens[generation]
+            and (p := species_by_name(s).projectile) is not None
+            and p.z == z
+        },
+        key=lambda s: species_by_name(s).id,
+    )
+    if not names:
+        raise fail(f"no producible species with Z = {z} and class {generation!r} for this run")
+    return TallyRequest(name, grid, "fluence", species=tuple(names), generation=generation)  # type: ignore[arg-type]

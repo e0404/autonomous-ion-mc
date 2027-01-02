@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "git_sha": "7ecce78abe746862706f0192d9978be5853af618",
+  "request_id": "IR-20261215-104439-4BBA08",
+  "created_at_utc": "2026-12-15T10:44:39.364076+00:00",
+  "task_id": "v3-009",
+  "category": "authorization",
+  "summary": "V3-009 (PR #97, ion nuclear reaction cross sections and projectile fragmentation, python reference backend only): campaign 2 has been graded once against TOPAS (OpenTOPAS 4.3 / Geant4 11.4.2) with the blind cases 16-21 sealed before any TOPAS bundle existed (head d76e0218, signed review REVIEW-deee36bf, VAL-20261215-104318-A8334B, pushed). CONS-5 PASS (31/31 units); all 17 negative controls FAIL (discriminating). Gating rows (main / held-out / blind): BUILD-Z FAIL for He, C, O in every set; DIST He FAIL / FAIL / PASS, C and O FAIL in every set; LAT-FRAG He PASS in every set, C and O FAIL in every set; TD-FULL-N He PASS and C PASS in every set, O FAIL / PASS / FAIL; THIN He, C, O FAIL; THIN-PA FAIL (bitwise identical to THIN, as pre-registered); THIN-PV (the held-out discriminator for the campaign-1 THIN-He FAIL) FAIL with readings He B (the He Z = 1 deficit is fast projectile-velocity Z = 1 that the model does not emit; decision 0047 limitation 21), C and O C (the Z_P-2 / Z_P-1 excess, about 2 x TOPAS, is a fragment-yield discrepancy consistent with, but not isolated to, the partial-cross-section model; limitation 22). ATT (report-only in campaign 2) is outside its 6 % at every case (8-23 %). Passing blind evidence: LAT-FRAG-He, TD-FULL-N-He, TD-FULL-N-C. Plan §F: the STOP condition \"a gating row FAIL without a reviewed prospective amendment\" is met and the integration criterion \"every gating row PASS\" is not met. No tolerance or row was relaxed; every FAIL is preserved; nothing is re-graded. Records: validation/results/nuclear/v3-009/grading/{cons5-c2,main-c2,heldout-c2,blind-c2}.json and report.md; decision 0047 \"Later validation outcome\" and limitations 21-22; plan Status entries of 2026-12-15; ledger rows V1-MUST-005 / V2-ION / V1-MUST-015. Not a clinical claim.",
+  "investigation": {
+    "blocked_claim": "V3-009 cannot be integrated into v3/develop under plan section F (every gating row must PASS) and EXPERIMENT.md (no merge unless validation passes): campaign 2, graded once and blind, leaves BUILD-Z (He, C, O), DIST (C, O; He on the main and held-out sets), LAT-FRAG (C, O), THIN / THIN-PA / THIN-PV (He, C, O) and TD-FULL-N-O as recorded FAILs; the choice between integration-with-limitations, a preserved unmerged failed task, or another scope is the operator's.",
+    "budget": "No further compute is needed for the decision. Spent for campaign 2: 58 signed ionmc host runs (about 15 h host time) plus 37 TOPAS runs (3272.8 s). A follow-up model task would need a new prospective plan, new blind discriminators, a fresh ionmc campaign (order 15-20 h host time) and a fresh TOPAS set (order 1 h); not started.",
+    "alternatives": "(A) integrate PR #97 with all FAILs retained and labelled, model opt-in, not TOPAS-validated, follow-up as a new task (recommended); (B) keep PR #97 unmerged as a preserved failed task and continue from the branch (V3-005C disposition-A pattern); (C) an operator-defined scope (e.g. helium-only integration, or a defined re-qualification plan). Not available to the orchestrator: relaxing or re-grading any row, re-running the sealed evidence, or merging without authorization.",
+    "attempts": [
+      {
+        "approach": "Campaign 1 (2026-12-08): ionmc evidence sealed at de0c2a15, 52 TOPAS runs; graded under the frozen plan",
+        "outcome": "CONS-5 FAIL (23 of 25 units exceed the frozen counter bounds); THIN-He FAIL (-57.7 % vs 35 %); every other row not evaluable; amendment A-7 (prospective) fixed the engineering causes and defined campaign 2",
+        "artifact": "validation/results/nuclear/v3-009/grading/cons5.json, grading/thin-he.json; plan Status 2026-12-08"
+      },
+      {
+        "approach": "Campaign 2 (2026-12-15): A-7 fixes, cap probe, rehearsal, 58 signed host runs sealed at 7313726e (U = 59d46ffe), A-7(iv) mechanics with the NEW held-out discriminator THIN-PV, 37 TOPAS runs, graded once (CONS-5 -> main -> held-out -> blind)",
+        "outcome": "CONS-5 PASS 31/31; 17/17 controls discriminating; gating rows FAIL as listed in the summary; THIN-PV reading B for He (fast Z = 1 emission missing), C for C and O; passing: LAT-FRAG-He, TD-FULL-N-He, TD-FULL-N-C",
+        "artifact": "validation/results/nuclear/v3-009/grading/{cons5-c2,main-c2,heldout-c2,blind-c2}.json, report.md (head d76e0218, REVIEW-deee36bf, VAL-20261215-104318-A8334B)"
+      },
+      {
+        "approach": "Attribution of the THIN-He FAIL by a pre-registered, parameter-free held-out discriminator (THIN-PV, projectile-velocity cut) instead of any re-grading",
+        "outcome": "Hypothesis of 2026-12-08 (slow target-rapidity protons) NOT supported: the cut removes only 11-15 % of the TOPAS Z = 1 fluence and TOPAS / ionmc stays 1.56; recorded as decision 0047 limitation 21",
+        "artifact": "decisions/0047-ion-nuclear-fragmentation.md (Later validation outcome; limitations 21-22); validation/plans/v3-009-acceptance.md (A-7(iv), Status 2026-12-15)"
+      }
+    ],
+    "head_sha": "d76e02183e72f717c48d5a07a27b4427532adafd",
+    "pull_request": "#97",
+    "codex_review": "REVIEW-deee36bf82de4b2187360a39ad1b6957",
+    "validation_id": "VAL-20261215-104318-A8334B",
+    "campaign2_seal": {
+      "evidence_sha": "7313726e",
+      "seal_commit": "59d46ffe",
+      "seal_review": "REVIEW-869174a5",
+      "validation_id": "VAL-20261215-044820-7DB69A"
+    },
+    "topas_runs": {
+      "count": 37,
+      "pa_smoke_code_sha": "314e6981",
+      "other_code_sha": "58c96901",
+      "records_commit": "d84e6e25"
+    },
+    "grading_records": {
+      "cons5_c2_main_c2": "e9adb001",
+      "heldout_c2": "864eef35",
+      "blind_c2": "8e87a764",
+      "report": "d76e0218"
+    },
+    "verdicts": {
+      "cons5": "PASS 31/31",
+      "controls": "17/17 FAIL (discriminating)",
+      "build_z": "FAIL He/C/O on main, held-out, blind",
+      "dist": "He FAIL/FAIL/PASS; C, O FAIL",
+      "lat_frag": "He PASS all sets; C, O FAIL",
+      "td_full_n": "He PASS, C PASS, O FAIL/PASS(seen-reference)/FAIL",
+      "thin": "FAIL He/C/O",
+      "thin_pa": "FAIL (bitwise == THIN)",
+      "thin_pv": "FAIL; readings He B, C C, O C",
+      "att": "report-only, 8-23 % vs 6 %"
+    },
+    "plan_F": {
+      "stop_condition_met": true,
+      "integration_criterion_met": false,
+      "rows_relaxed": 0,
+      "regraded": 0
+    },
+    "precedent": "IR-20261116-204824-29B867 (V3-008 option A)"
+  },
+  "reason_autonomous_resolution_not_possible": "Plan §F forbids integrating V3-009 with a gating FAIL; EXPERIMENT.md forbids merging a task branch unless validation passes; the frozen-criteria-after-FAIL rule forbids re-grading or relaxing the failed rows; and the operator holds the integration-scope authority (precedent: IR-20261116-204824-29B867 for V3-008, option A). The scientific content is settled: the FAILs are recorded with their patterns and the pre-registered consequences are applied (S8b theory-only downgrade of the distal fragment field at He 220 / C 400 / O 300 / O 400; A-2 oxygen rule). Only the disposition of the task is open, and every option changes the experiment's scope or the develop branch irreversibly, which is not pre-authorized.",
+  "requested_input": "Choose one. (A) Integrate V3-009 (PR #97) with every FAIL retained as a documented limitation: the ion nuclear model enters v3/develop as an explicit opt-in (`nuclear` has no default and must be requested; python backend only), labelled NOT TOPAS-validated in the ledger and decision 0047; the release cannot claim ion nuclear capability; the validated subset (LAT-FRAG-He, TD-FULL-N-He and TD-FULL-N-C, blind) is stated as such; the remaining lifecycle gates (signed Codex review, exact-SHA validation record, CI green, controlled merge) still apply; the follow-up model work (fast Z = 1 emission / full-disintegration channel, C and O fragment yields, Z = 1 lateral widths) becomes a new task with its own prospective plan and blind discriminators (decision 0047 A-8 route). (B) Keep PR #97 unmerged as a preserved failed task (as V3-005C disposition A): follow-up work continues from the unmerged branch state; v3/develop keeps no ion nuclear model; the infrastructure delivered by V3-009 (schema 1.2 species tallies, counters, mixed-field LET hooks, campaign tooling) stays off develop until a passing qualification. (C) Another disposition you define (for example a reduced integration scope such as helium only, or a defined re-qualification plan). Orchestrator recommendation: (A), because the failed rows are preserved and labelled, the model is opt-in and cannot be mistaken for validated capability, and the follow-up corrections need the merged tally and campaign infrastructure; (B) is the conservative alternative if v3/develop must stay free of any unvalidated ion nuclear code. No merge will happen before your decision; until then the orchestrator continues with work that does not depend on it (CI of d76e0218, a draft outline of the follow-up plan).",
+  "decisions_or_tasks_blocked": null,
+  "status": "resolved",
+  "notification": {
+    "status": "sent",
+    "http_status": 200
+  },
+  "resolved_at_utc": "2026-12-15T14:56:27.138013+00:00",
+  "response_file": "response.json"
+}

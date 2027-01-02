@@ -1,0 +1,2483 @@
+{
+  "acceptance": {
+    "correction_status_quote": "Tables 4 through 6 show the results for the 290 MeV/nucleon beam, and Tables 7 through 9 show the 400 MeV/nucleon results. All are uncorrected for acceptance effects. (p.13)",
+    "definition_quote": "By this we mean the half-angle of the forward cone subtended by a detector, as seen from a point on the beam centerline and midway through the target. For both 1997 and 1998 configurations, d3mm1 and 2 captured particles within an acceptance of 7.3°; d3mm3 and d3mm4 had an acceptance of 3.9°; and d3mm5 and d3mm6 had an acceptance of 2.5°. (We refer to the acceptance angle of the more-downstream detector in all cases.) (p.2)",
+    "large_deg": 7.3,
+    "sigma_cc_quote": "Because the data from detectors d3mm1-2 require the smallest corrections, we use those results for the charge-changing cross sections, σcc. (p.12)",
+    "small_deg": [
+      3.9,
+      2.5
+    ]
+  },
+  "acquisition_sha256": "043f598fc9ed50c367a30a9071779e6a97021fddf2013d326a1627e38805581f",
+  "citation": "C. Zeitlin, S. Guetersloh, L. Heilbronn, J. Miller, A. Fukumura, Y. Iwata, T. Murakami, 'Fragmentation Cross Sections of 290 and 400 MeV/nucleon 12C Beams on Elemental Targets' (preprint, Dated: May 8, 2007; page 1 of this LBNL copy prints no journal reference — Phys. Rev. C 76, 014911 (2007) per the transcription spec, not verified from the file)",
+  "energy_definition": "Only nominal beam energies '290 MeV/nucleon and 400 MeV/nucleon carbon beams' are printed (abstract, p.1; table headers '12C 290 MeV/nucleon', '12C 400 MeV/nucleon'). No extraction vs target-centre definition and no target-centre energy found in the text.",
+  "notes": [
+    "No CH2-target column is tabulated; the 'H target' columns are derived from CH2 and C ('obtained using a carbon/polyethylene subtraction as in the data', p.11). CH2 targets: polyethylene 2.0 and 2.8 g cm−2 (p.2).",
+    "Fragment categories are by effective charge of the leading fragment / event (Zeff), not pure Z_F: 'the labels refer to the leading fragment' and 'single He and proton categories also include contributions from multiple-fragment events' (p.14). Category labels copied as printed; multi-line labels in the PDF text layer joined (e.g. '≈ 3 (2 He' + 'or 1 Li').",
+    "Pedestals: 'events where all fragments are outside the acceptance' (p.14).",
+    "'All He (estimated)' (Table IV) / 'All He' (Table VII), 'σ(He)/σcc' and 'Li (estimated)' rows are derived multiplicity-weighted estimates: 'we add the cross sections for (Be + He), three He, Li/two He, and He, with weights of 1, 3, 1, and 1 ... The uncertainty is set equal to half the Li/two He cross section' (pp.14-15). Flagged as derived estimate.",
+    "Fragment cross sections 'are corrected for the effects of secondary and higher interactions in the target' (p.13) but NOT for acceptance.",
+    "Table VII 3.5 category label printed '3.5 (3xHe or' vs '3.5 (3 He or' in other tables — copied as printed.",
+    "Table III also lists 'Weber et al.' external data (290: H 158 ± 3, C 658 ± 7; 400: H 181 ± 4, C 672 ± 7) — not this work, not transcribed as data rows.",
+    "Table II (p.10): off-axis differential cross sections dσ/dΩ at 5° and 10°, 400 MeV/nucleon on 2.0 g cm−2 carbon — a different quantity (b sr−1), not transcribed per spec scope.",
+    "Table X (ratios 2.5°/7.3°) and Table XI (model/measurement ratios) not transcribed (derived/model).",
+    "PDF text layer read cleanly for Tables III-IX; '±' signs and column alignment intact; a few cells printed without spaces (e.g. '109 ±11', '159 ±10') in non-transcribed columns."
+  ],
+  "reader": "B",
+  "status": "OK",
+  "tables": [
+    {
+      "caption": "TABLE III: Charge-changing cross sections for the two beam energies and all targets.",
+      "columns": [
+        "Charge-changing cross sections (mb)",
+        "H target",
+        "C target"
+      ],
+      "columns_skipped": [
+        "NUCFRG2",
+        "Bradt-Peters(1)",
+        "Bradt-Peters(2)",
+        "PHITS",
+        "EPAX2",
+        "Weber et al. (external data)",
+        "σcc(400)/σcc(290) ratio rows",
+        "Al/Cu/Sn/Pb targets"
+      ],
+      "page": 14,
+      "rows": [
+        {
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "large acceptance 7.3° (d3mm1-2)",
+            "H target derived from CH2 and C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_cc",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 9,
+          "unc_kind": "total",
+          "value": 158
+        },
+        {
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "large acceptance 7.3° (d3mm1-2)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_cc",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 7,
+          "unc_kind": "total",
+          "value": 706
+        },
+        {
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "large acceptance 7.3° (d3mm1-2)",
+            "H target derived from CH2 and C"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_cc",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 11,
+          "unc_kind": "total",
+          "value": 160
+        },
+        {
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "large acceptance 7.3° (d3mm1-2)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_cc",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 11,
+          "unc_kind": "total",
+          "value": 713
+        }
+      ],
+      "table": "III",
+      "units": "mb"
+    },
+    {
+      "caption": "TABLE IV: Fragment cross sections for the 290 MeV/nucleon beam using the large-acceptance detectors (7.3◦ acceptance).",
+      "columns": [
+        "Zeff",
+        "H target (This work)",
+        "C target (This work)"
+      ],
+      "columns_skipped": [
+        "NUCFRG2",
+        "EPAX2",
+        "PHITS",
+        "NUCFRG",
+        "Al target",
+        "Cu target",
+        "Sn target",
+        "Pb target"
+      ],
+      "page": 16,
+      "rows": [
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 47,
+          "z_eff_category_as_printed": "Zeff 5"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 119,
+          "z_eff_category_as_printed": "Zeff 5"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 1,
+          "unc_kind": "total",
+          "value": 6,
+          "z_eff_category_as_printed": "4.4 (Be+He)"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 16,
+          "z_eff_category_as_printed": "4.4 (Be+He)"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 8,
+          "z_eff_category_as_printed": "4.0 (Be only)"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 33,
+          "z_eff_category_as_printed": "4.0 (Be only)"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 13,
+          "z_eff_category_as_printed": "Leading Be (sum)"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 49,
+          "z_eff_category_as_printed": "Leading Be (sum)"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 13,
+          "z_eff_category_as_printed": "3.5 (3 He or Li+He)"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 10,
+          "unc_kind": "total",
+          "value": 82,
+          "z_eff_category_as_printed": "3.5 (3 He or Li+He)"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 7,
+          "unc_kind": "total",
+          "value": 38,
+          "z_eff_category_as_printed": "≈ 3 (2 He or 1 Li)"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 179,
+          "z_eff_category_as_printed": "≈ 3 (2 He or 1 Li)"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 17,
+          "unc_kind": "total",
+          "value": 19,
+          "z_eff_category_as_printed": "≈ 2"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 178,
+          "z_eff_category_as_printed": "≈ 2"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 30,
+          "unc_kind": "total",
+          "value": 9,
+          "z_eff_category_as_printed": "1"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 81,
+          "z_eff_category_as_printed": "1"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 0,
+          "z_eff_category_as_printed": "Pedestals"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 1,
+          "unc_kind": "total",
+          "value": 34,
+          "z_eff_category_as_printed": "Pedestals"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected",
+            "derived estimate (not a direct measurement category)",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 19,
+          "unc_kind": "total",
+          "value": 102,
+          "z_eff_category_as_printed": "All He (estimated)"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected",
+            "derived estimate (not a direct measurement category)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 90,
+          "unc_kind": "total",
+          "value": 619,
+          "z_eff_category_as_printed": "All He (estimated)"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected",
+            "derived estimate (not a direct measurement category)",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag_ratio_to_sigma_cc",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 0.12,
+          "unc_kind": "total",
+          "value": 0.65,
+          "z_eff_category_as_printed": "σ(He)/σcc"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected",
+            "derived estimate (not a direct measurement category)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag_ratio_to_sigma_cc",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 0.13,
+          "unc_kind": "total",
+          "value": 0.88,
+          "z_eff_category_as_printed": "σ(He)/σcc"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected",
+            "derived estimate (not a direct measurement category)",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 12,
+          "z_eff_category_as_printed": "Li (estimated)"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected",
+            "derived estimate (not a direct measurement category)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 12,
+          "unc_kind": "total",
+          "value": 68,
+          "z_eff_category_as_printed": "Li (estimated)"
+        }
+      ],
+      "table": "IV",
+      "units": "mb (σ(He)/σcc rows dimensionless)"
+    },
+    {
+      "caption": "TABLE V: For the 290 MeV/nucleon beam, fragment cross sections as measured with an acceptance angle of 3.9◦.",
+      "columns": [
+        "Zeff",
+        "H target (This work)",
+        "C target (This work)"
+      ],
+      "columns_skipped": [
+        "NUCFRG2",
+        "EPAX2",
+        "PHITS",
+        "NUCFRG",
+        "Al target",
+        "Cu target",
+        "Sn target",
+        "Pb target"
+      ],
+      "page": 16,
+      "rows": [
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 3.9° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 44,
+          "z_eff_category_as_printed": "Zeff 5"
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 3.9° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 5,
+          "unc_kind": "total",
+          "value": 116,
+          "z_eff_category_as_printed": "Zeff 5"
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 3.9° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 5,
+          "z_eff_category_as_printed": "4.4 (Be+He)"
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 3.9° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 10,
+          "z_eff_category_as_printed": "4.4 (Be+He)"
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 3.9° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 7,
+          "z_eff_category_as_printed": "4.0 (Be only)"
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 3.9° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 30,
+          "z_eff_category_as_printed": "4.0 (Be only)"
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 3.9° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 11,
+          "z_eff_category_as_printed": "Leading Be (sum)"
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 3.9° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 41,
+          "z_eff_category_as_printed": "Leading Be (sum)"
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 3.9° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 12,
+          "z_eff_category_as_printed": "3.5 (3 He or Li+He)"
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 3.9° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 43,
+          "z_eff_category_as_printed": "3.5 (3 He or Li+He)"
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 3.9° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 17,
+          "z_eff_category_as_printed": "≈ 3 (2 He or 1 Li)"
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 3.9° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 124,
+          "z_eff_category_as_printed": "≈ 3 (2 He or 1 Li)"
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 3.9° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 29,
+          "z_eff_category_as_printed": "≈ 2"
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 3.9° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 152,
+          "z_eff_category_as_printed": "≈ 2"
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 3.9° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 12,
+          "z_eff_category_as_printed": "1"
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 3.9° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 5,
+          "unc_kind": "total",
+          "value": 91,
+          "z_eff_category_as_printed": "1"
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 3.9° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 6,
+          "unc_kind": "total",
+          "value": 12,
+          "z_eff_category_as_printed": "Pedestals"
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 3.9° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 16,
+          "unc_kind": "total",
+          "value": 155,
+          "z_eff_category_as_printed": "Pedestals"
+        }
+      ],
+      "table": "V",
+      "units": "mb (σ(He)/σcc rows dimensionless)"
+    },
+    {
+      "caption": "TABLE VI: For the 290 MeV/nucleon beam, fragment cross sections as measured with an acceptance angle of 2.5◦.",
+      "columns": [
+        "Zeff",
+        "H target (This work)",
+        "C target (This work)"
+      ],
+      "columns_skipped": [
+        "NUCFRG2",
+        "EPAX2",
+        "PHITS",
+        "NUCFRG",
+        "Al target",
+        "Cu target",
+        "Sn target",
+        "Pb target"
+      ],
+      "page": 17,
+      "rows": [
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 2.5° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 41,
+          "z_eff_category_as_printed": "Zeff 5"
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 2.5° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 5,
+          "unc_kind": "total",
+          "value": 109,
+          "z_eff_category_as_printed": "Zeff 5"
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 2.5° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 3,
+          "z_eff_category_as_printed": "4.4 (Be+He)"
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 2.5° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 8,
+          "z_eff_category_as_printed": "4.4 (Be+He)"
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 2.5° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 7,
+          "z_eff_category_as_printed": "4.0 (Be only)"
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 2.5° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 25,
+          "z_eff_category_as_printed": "4.0 (Be only)"
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 2.5° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 10,
+          "z_eff_category_as_printed": "Leading Be (sum)"
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 2.5° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 34,
+          "z_eff_category_as_printed": "Leading Be (sum)"
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 2.5° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 10,
+          "z_eff_category_as_printed": "3.5 (3 He or Li+He)"
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 2.5° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 1,
+          "unc_kind": "total",
+          "value": 23,
+          "z_eff_category_as_printed": "3.5 (3 He or Li+He)"
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 2.5° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 1,
+          "unc_kind": "total",
+          "value": 8,
+          "z_eff_category_as_printed": "≈ 3 (2 He or 1 Li)"
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 2.5° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 80,
+          "z_eff_category_as_printed": "≈ 3 (2 He or 1 Li)"
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 2.5° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 26,
+          "z_eff_category_as_printed": "≈ 2"
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 2.5° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 124,
+          "z_eff_category_as_printed": "≈ 2"
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 2.5° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 26,
+          "z_eff_category_as_printed": "1"
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 2.5° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 87,
+          "z_eff_category_as_printed": "1"
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 2.5° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 19,
+          "unc_kind": "total",
+          "value": 47,
+          "z_eff_category_as_printed": "Pedestals"
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 290.0,
+          "flags": [
+            "acceptance 2.5° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 26,
+          "unc_kind": "total",
+          "value": 261,
+          "z_eff_category_as_printed": "Pedestals"
+        }
+      ],
+      "table": "VI",
+      "units": "mb (σ(He)/σcc rows dimensionless)"
+    },
+    {
+      "caption": "TABLE VII: For the 400 MeV/nucleon beam, fragment cross sections as measured with an acceptance angle of 7.3◦.",
+      "columns": [
+        "Zeff",
+        "H target (This work)",
+        "C target (This work)"
+      ],
+      "columns_skipped": [
+        "NUCFRG2",
+        "EPAX2",
+        "PHITS",
+        "NUCFRG",
+        "Al target",
+        "Cu target",
+        "Sn target",
+        "Pb target"
+      ],
+      "page": 17,
+      "rows": [
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 40,
+          "z_eff_category_as_printed": "Zeff 5"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 111,
+          "z_eff_category_as_printed": "Zeff 5"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 4,
+          "z_eff_category_as_printed": "4.4 (Be+He)"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 12,
+          "z_eff_category_as_printed": "4.4 (Be+He)"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 11,
+          "z_eff_category_as_printed": "4.0 (Be only)"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 34,
+          "z_eff_category_as_printed": "4.0 (Be only)"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 15,
+          "z_eff_category_as_printed": "Leading Be (sum)"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 46,
+          "z_eff_category_as_printed": "Leading Be (sum)"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 16,
+          "z_eff_category_as_printed": "3.5 (3xHe or Li+He)"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 13,
+          "unc_kind": "total",
+          "value": 78,
+          "z_eff_category_as_printed": "3.5 (3xHe or Li+He)"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 10,
+          "unc_kind": "total",
+          "value": 29,
+          "z_eff_category_as_printed": "≈ 3 (2 He or 1 Li)"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 6,
+          "unc_kind": "total",
+          "value": 171,
+          "z_eff_category_as_printed": "≈ 3 (2 He or 1 Li)"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 10,
+          "unc_kind": "total",
+          "value": 45,
+          "z_eff_category_as_printed": "≈ 2"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 9,
+          "unc_kind": "total",
+          "value": 176,
+          "z_eff_category_as_printed": "≈ 2"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 14,
+          "unc_kind": "total",
+          "value": 19,
+          "z_eff_category_as_printed": "1"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 5,
+          "unc_kind": "total",
+          "value": 72,
+          "z_eff_category_as_printed": "1"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 0,
+          "z_eff_category_as_printed": "Pedestals"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 5,
+          "unc_kind": "total",
+          "value": 10,
+          "z_eff_category_as_printed": "Pedestals"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected",
+            "derived estimate (not a direct measurement category)",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 15,
+          "unc_kind": "total",
+          "value": 126,
+          "z_eff_category_as_printed": "All He"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected",
+            "derived estimate (not a direct measurement category)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 86,
+          "unc_kind": "total",
+          "value": 593,
+          "z_eff_category_as_printed": "All He"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected",
+            "derived estimate (not a direct measurement category)",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag_ratio_to_sigma_cc",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 0.09,
+          "unc_kind": "total",
+          "value": 0.79,
+          "z_eff_category_as_printed": "σ(He)/σcc"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected",
+            "derived estimate (not a direct measurement category)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag_ratio_to_sigma_cc",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 0.12,
+          "unc_kind": "total",
+          "value": 0.83,
+          "z_eff_category_as_printed": "σ(He)/σcc"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected",
+            "derived estimate (not a direct measurement category)",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 15,
+          "z_eff_category_as_printed": "Li (estimated)"
+        },
+        {
+          "acceptance_half_angle_deg": 7.3,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 7.3° (half-angle)",
+            "large acceptance",
+            "not acceptance-corrected",
+            "derived estimate (not a direct measurement category)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 12,
+          "unc_kind": "total",
+          "value": 71,
+          "z_eff_category_as_printed": "Li (estimated)"
+        }
+      ],
+      "table": "VII",
+      "units": "mb (σ(He)/σcc rows dimensionless)"
+    },
+    {
+      "caption": "TABLE VIII: For the 400 MeV/nucleon beam, fragment cross sections as measured with an acceptance angle of 3.9◦.",
+      "columns": [
+        "Zeff",
+        "H target (This work)",
+        "C target (This work)"
+      ],
+      "columns_skipped": [
+        "NUCFRG2",
+        "EPAX2",
+        "PHITS",
+        "NUCFRG",
+        "Al target",
+        "Cu target",
+        "Sn target",
+        "Pb target"
+      ],
+      "page": 18,
+      "rows": [
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 3.9° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 5,
+          "unc_kind": "total",
+          "value": 42,
+          "z_eff_category_as_printed": "Zeff 5"
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 3.9° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 111,
+          "z_eff_category_as_printed": "Zeff 5"
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 3.9° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 1,
+          "unc_kind": "total",
+          "value": 6,
+          "z_eff_category_as_printed": "4.4 (Be+He)"
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 3.9° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 1,
+          "unc_kind": "total",
+          "value": 10,
+          "z_eff_category_as_printed": "4.4 (Be+He)"
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 3.9° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 1,
+          "unc_kind": "total",
+          "value": 9,
+          "z_eff_category_as_printed": "4.0 (Be only)"
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 3.9° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 33,
+          "z_eff_category_as_printed": "4.0 (Be only)"
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 3.9° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 15,
+          "z_eff_category_as_printed": "Leading Be (sum)"
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 3.9° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 43,
+          "z_eff_category_as_printed": "Leading Be (sum)"
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 3.9° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 15,
+          "z_eff_category_as_printed": "3.5 (3 He or Li+He)"
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 3.9° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 5,
+          "unc_kind": "total",
+          "value": 47,
+          "z_eff_category_as_printed": "3.5 (3 He or Li+He)"
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 3.9° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 22,
+          "z_eff_category_as_printed": "≈ 3 (2 He or 1 Li)"
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 3.9° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 5,
+          "unc_kind": "total",
+          "value": 145,
+          "z_eff_category_as_printed": "≈ 3 (2 He or 1 Li)"
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 3.9° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 44,
+          "z_eff_category_as_printed": "≈ 2"
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 3.9° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 153,
+          "z_eff_category_as_printed": "≈ 2"
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 3.9° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 20,
+          "z_eff_category_as_printed": "1"
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 3.9° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 6,
+          "unc_kind": "total",
+          "value": 85,
+          "z_eff_category_as_printed": "1"
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 3.9° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 2,
+          "z_eff_category_as_printed": "Pedestals"
+        },
+        {
+          "acceptance_half_angle_deg": 3.9,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 3.9° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 11,
+          "unc_kind": "total",
+          "value": 110,
+          "z_eff_category_as_printed": "Pedestals"
+        }
+      ],
+      "table": "VIII",
+      "units": "mb (σ(He)/σcc rows dimensionless)"
+    },
+    {
+      "caption": "TABLE IX: For the 400 MeV/nucleon beam, fragment cross sections as measured with an acceptance angle of 2.5◦.",
+      "columns": [
+        "Zeff",
+        "H target (This work)",
+        "C target (This work)"
+      ],
+      "columns_skipped": [
+        "NUCFRG2",
+        "EPAX2",
+        "PHITS",
+        "NUCFRG",
+        "Al target",
+        "Cu target",
+        "Sn target",
+        "Pb target"
+      ],
+      "page": 18,
+      "rows": [
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 2.5° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 6,
+          "unc_kind": "total",
+          "value": 41,
+          "z_eff_category_as_printed": "Zeff 5"
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 2.5° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 107,
+          "z_eff_category_as_printed": "Zeff 5"
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 2.5° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 1,
+          "unc_kind": "total",
+          "value": 4,
+          "z_eff_category_as_printed": "4.4 (Be+He)"
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 2.5° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 1,
+          "unc_kind": "total",
+          "value": 6,
+          "z_eff_category_as_printed": "4.4 (Be+He)"
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 2.5° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 10,
+          "z_eff_category_as_printed": "4.0 (Be only)"
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 2.5° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 31,
+          "z_eff_category_as_printed": "4.0 (Be only)"
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 2.5° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 13,
+          "z_eff_category_as_printed": "Leading Be (sum)"
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 2.5° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 37,
+          "z_eff_category_as_printed": "Leading Be (sum)"
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 2.5° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 13,
+          "z_eff_category_as_printed": "3.5 (3 He or Li+He)"
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 2.5° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 29,
+          "z_eff_category_as_printed": "3.5 (3 He or Li+He)"
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 2.5° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 3,
+          "unc_kind": "total",
+          "value": 13,
+          "z_eff_category_as_printed": "≈ 3 (2 He or 1 Li)"
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 2.5° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 6,
+          "unc_kind": "total",
+          "value": 104,
+          "z_eff_category_as_printed": "≈ 3 (2 He or 1 Li)"
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 2.5° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 32,
+          "z_eff_category_as_printed": "≈ 2"
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 2.5° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 4,
+          "unc_kind": "total",
+          "value": 142,
+          "z_eff_category_as_printed": "≈ 2"
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 2.5° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 2,
+          "unc_kind": "total",
+          "value": 24,
+          "z_eff_category_as_printed": "1"
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 2.5° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 9,
+          "unc_kind": "total",
+          "value": 77,
+          "z_eff_category_as_printed": "1"
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 2.5° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected",
+            "H target derived from CH2 and C (carbon/polyethylene subtraction)"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "H",
+          "unc": 5,
+          "unc_kind": "total",
+          "value": 3,
+          "z_eff_category_as_printed": "Pedestals"
+        },
+        {
+          "acceptance_half_angle_deg": 2.5,
+          "energy_definition": "nominal beam energy as printed (MeV/nucleon); no target-centre energy given",
+          "energy_mev_u": 400.0,
+          "flags": [
+            "acceptance 2.5° (half-angle)",
+            "small acceptance",
+            "not acceptance-corrected"
+          ],
+          "projectile": "12C",
+          "quantity": "sigma_frag",
+          "row_label": "This work",
+          "target": "C",
+          "unc": 12,
+          "unc_kind": "total",
+          "value": 215,
+          "z_eff_category_as_printed": "Pedestals"
+        }
+      ],
+      "table": "IX",
+      "units": "mb (σ(He)/σcc rows dimensionless)"
+    }
+  ],
+  "uncertainty_form": "Single ± per value (no separate stat/syst columns printed). sigma_cc: 'For each material, the RMS deviation of the σcc's is calculated and divided by the weighted average cross section. This relative error is then added in quadrature to the statistical error for each run, and the weighted average and total error are re-calculated.' ... 'In the few cases where the RMS deviations of a set of σcc values are less than 1.5% of the average, we assign a 1.5% error' (p.13). Fragments: 'The uncertainties on the fragment cross sections, particularly at large acceptance where peaks are indistinct, are the propagated relative errors from the multiple-Gaussian fits' (p.12). Confidence level not stated; treated as total."
+}

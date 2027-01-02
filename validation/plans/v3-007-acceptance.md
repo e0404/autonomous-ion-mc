@@ -742,3 +742,13 @@ names these pointers explicitly; the first attempt's FAIL record is preserved in
   bug, no MEM-1 verdict produced; recorded failure, driver, preserved). Rows with no record (NOT EXECUTED): none. The
   V3-013 prediction file re-derived on the host differs from the committed one only in the `src/ionmc` tree pin (note
   of 2026-11-28 in the V3-013 plan). Tests of the records: `tests/ionmc/test_v3_007_evidence.py`. Not a clinical claim.
+
+- 2026-11-30 (orchestrator, integration note): V3-007 merged into `v3/develop` as 7ecce78a on 2026-11-28 (PR #96, branch
+  head 09abacd2; Codex REVIEW-01d32a15; VAL-20261128-223344-340E41 and the full-suite VAL-20261128-225532-D51715; CI run
+  46197283354 green). The squash-merge subject carries the S0 "DRAFT — ... not for merge" marker because the
+  integration tool uses the PR title as the subject and cannot retitle an existing PR (the same artefact as the V3-008
+  and V3-013 merges). Intervention IR-20261128-224507-47EB3C (filed 2026-11-28 before the merge; the merge went ahead
+  on the pre-authorized Git rules once CI was green, before any reply) was answered by the operator on 2026-11-30: the
+  subject is accepted as a historical metadata artifact, Git history is preserved, and the response was recorded
+  through the intervention tool (`reference_requests/interventions/IR-20261128-224507-47EB3C/response.json`); no prior
+  authorization is implied. Not a clinical claim.

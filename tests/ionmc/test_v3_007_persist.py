@@ -217,7 +217,9 @@ def test_out0_inf_clause_map_every_clause_resolves(made: dict[str, Case]) -> Non
             ],
         ),
     }
-    assert doc["kind"] == "influence" and doc["schema_version"] == "1.1"
+    assert (
+        doc["kind"] == "influence" and doc["schema_version"] == "1.2"
+    )  # [2026-12-01, V3-009 S5a: schema 1.2]
     for clause, (pointers, names) in clauses.items():
         for ptr in pointers:
             assert resolve(doc, ptr) is not None or ptr.endswith("label"), (clause, ptr)
@@ -234,7 +236,7 @@ def test_out0_inf_clause_map_every_clause_resolves(made: dict[str, Case]) -> Non
 def test_per1_round_trip_cases(made: dict[str, Case], key: str) -> None:
     c = made[key]  # the fixture already asserted bitwise arrays and equal JSON
     doc = c.loaded.doc
-    assert doc["schema_version"] == "1.1"
+    assert doc["schema_version"] == "1.2"  # [2026-12-01, V3-009 S5a: schema 1.2]
     assert doc["kind"] == ("transport" if key == "tinyc" else "influence")
     if key == "tinyc":  # a composite run: no influence block, no influence array, same beamlets
         assert "influence" not in doc and "beamlets" in doc
@@ -386,7 +388,9 @@ def test_per3_frozen_1_0_golden_still_loads_and_regenerates(tmp_path: Path) -> N
 @pytest.mark.parametrize(
     ("edit", "needle"),
     [
-        (lambda d: d.update(schema_version="1.2"), "unknown schema_version"),
+        # V3-009 S5a: "1.2" -> "1.3" (1.2 is the written version; plan v3-009 REG-3; dated note in
+        # plan v3-006/v3-007)
+        (lambda d: d.update(schema_version="1.3"), "unknown schema_version"),
         (lambda d: d.update(schema_version="2.0"), "unknown schema_version"),
         (lambda d: d.update(schema_version="1.0"), "requires schema_version 1.1"),  # influence kind
     ],
@@ -1234,7 +1238,7 @@ def test_s5fix5_common_scoring_pieces_cap_schema_1_0_and_float64_1_1(
         with pytest.raises(ResultFormatError, match="effective.scoring_pieces"):
             load(mutate(g10, tmp_path / f"g10bad{n}", _set_pieces(bad)))
     b11, loaded = made["tinyc"].bundle, made["tinyc"].loaded  # beamlets, influence=None
-    assert loaded.doc["schema_version"] == "1.1" and loaded.doc["run"]["precision"] == "float64"
+    assert loaded.doc["schema_version"] == "1.2" and loaded.doc["run"]["precision"] == "float64"
     assert loaded.doc["kind"] != "influence"
     with pytest.raises(ResultFormatError, match="effective.scoring_pieces"):
         load(mutate(b11, tmp_path / "b11bad", _set_pieces(4097)))
@@ -1388,7 +1392,9 @@ def test_s6afix1_schema_1_0_float32_keeps_the_frozen_1e_9(tmp_path: Path) -> Non
         run=dataclasses.replace(base.run, n_histories=16),  # a pencil source needs it explicit
     )  # fmt: skip
     roundtrip(Simulation(cfg).run(), tmp_path / "p11")
-    assert load(tmp_path / "p11").doc["schema_version"] == "1.1"  # what the writer emits
+    assert (
+        load(tmp_path / "p11").doc["schema_version"] == "1.2"
+    )  # what the writer emits [2026-12-01, V3-009 S5a: schema 1.2]
     mutate(tmp_path / "p11", tmp_path / "p10", lambda a, d: d.update(schema_version="1.0"))
     loaded = load(tmp_path / "p10")  # the rewritten 1.0 document loads at ~1e-10
     assert loaded.doc["schema_version"] == "1.0"
@@ -1418,7 +1424,9 @@ def test_s6afix2_float32_pencil_few_steps_round_trips_as_1_1(tmp_path: Path) -> 
     (save, load, verify_effective); the same bundle rewritten to 1.0 fails the frozen 1e-9."""
     loaded = roundtrip(Simulation(_pencil_f32_few_steps()).run(), tmp_path / "p")
     doc = loaded.doc
-    assert doc["schema_version"] == "1.1" and doc["kind"] == "transport"
+    assert (
+        doc["schema_version"] == "1.2" and doc["kind"] == "transport"
+    )  # [2026-12-01, V3-009 S5a: schema 1.2]
     assert "beamlets" not in doc and "influence" not in doc
     assert not [n for n in loaded.arrays if n.startswith(("beamlet__", "influence__"))]
     resid = _grid_resid(doc)
@@ -1505,6 +1513,7 @@ def test_s6afix2_writer_option_schema_1_0(tmp_path: Path) -> None:
         save(res32, tmp_path / "b", schema_version="1.0")
     with pytest.raises(UnsupportedCombinationError, match="beamlet"):
         save(Simulation(inf7.make_cfg((4, 4))).run(), tmp_path / "c", schema_version="1.0")
-    with pytest.raises(UnsupportedCombinationError, match="1.2"):
-        save(res32, tmp_path / "d", schema_version="1.2")
+    # V3-009 S5a: "1.2" -> "1.3" (plan v3-009 REG-3; dated note in plan v3-006/v3-007)
+    with pytest.raises(UnsupportedCombinationError, match="1.3"):
+        save(res32, tmp_path / "d", schema_version="1.3")
     assert not any((tmp_path / n).exists() for n in "bcd")

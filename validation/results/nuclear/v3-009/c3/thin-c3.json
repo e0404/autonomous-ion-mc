@@ -1,0 +1,1616 @@
+{
+ "U": "89fbfaae4535d44046e57f546557dcfa1442c768",
+ "a15_switch_support_excluded": [
+  [
+   "BUILD-Z",
+   "C",
+   1
+  ],
+  [
+   "BUILD-Z",
+   "C",
+   2
+  ]
+ ],
+ "campaign": 3,
+ "cases": {
+  "25": {
+   "B": {
+    "case": 25,
+    "ion": "He",
+    "thin": {
+     "pass": false,
+     "points": [
+      {
+       "ionmc": 0.054895656152629604,
+       "pass": false,
+       "rel": 0.5995411489580917,
+       "tol": 0.35,
+       "topas": 0.13708188996148507,
+       "z": 1
+      }
+     ]
+    },
+    "thin_pa": {
+     "pa_equals_thin_max_rel": 0.0,
+     "pass": false,
+     "points": [
+      {
+       "ionmc": 0.054895656152629604,
+       "pass": false,
+       "rel": 0.5995411489580917,
+       "tol": 0.35,
+       "topas": 0.13708188996148507,
+       "z": 1
+      }
+     ]
+    },
+    "thin_pv": {
+     "pass": false,
+     "points": [
+      {
+       "ionmc": 0.054895656152629604,
+       "pass": false,
+       "rel": 0.525483862528054,
+       "tol": 0.35,
+       "topas": 0.1156876485699606,
+       "topas_over_ionmc": 2.107409887738794,
+       "z": 1
+      }
+     ],
+     "pv_removed_fraction": {
+      "z1": 0.1560690576817657
+     }
+    }
+   }
+  },
+  "26": {
+   "B": {
+    "case": 26,
+    "ion": "C",
+    "thin": {
+     "pass": false,
+     "points": [
+      {
+       "ionmc": 0.013073681322763792,
+       "pass": true,
+       "rel": 0.14268332267281125,
+       "tol": 0.35,
+       "topas": 0.011441211281690533,
+       "z": 5
+      },
+      {
+       "ionmc": 0.004773102241647236,
+       "pass": false,
+       "rel": 0.6582135602803036,
+       "tol": 0.35,
+       "topas": 0.002878460504713514,
+       "z": 4
+      }
+     ]
+    },
+    "thin_pa": {
+     "pa_equals_thin_max_rel": 0.0,
+     "pass": false,
+     "points": [
+      {
+       "ionmc": 0.013073681322763792,
+       "pass": true,
+       "rel": 0.14268332267281125,
+       "tol": 0.35,
+       "topas": 0.011441211281690533,
+       "z": 5
+      },
+      {
+       "ionmc": 0.004773102241647236,
+       "pass": false,
+       "rel": 0.6582135602803036,
+       "tol": 0.35,
+       "topas": 0.002878460504713514,
+       "z": 4
+      }
+     ]
+    },
+    "thin_pv": {
+     "pass": false,
+     "points": [
+      {
+       "ionmc": 0.013073681322763792,
+       "pass": true,
+       "rel": 0.143451615791091,
+       "tol": 0.35,
+       "topas": 0.011433523852007358,
+       "topas_over_ionmc": 0.8745450932859589,
+       "z": 5
+      },
+      {
+       "ionmc": 0.004773102241647236,
+       "pass": false,
+       "rel": 0.6605241128002877,
+       "tol": 0.35,
+       "topas": 0.002874455242687162,
+       "topas_over_ionmc": 0.6022194994287751,
+       "z": 4
+      }
+     ],
+     "pv_removed_fraction": {
+      "z4": 0.0013914597819886616,
+      "z5": 0.0006719069767969173
+     }
+    }
+   },
+   "K": {
+    "case": 26,
+    "ion": "C",
+    "thin": {
+     "pass": false,
+     "points": [
+      {
+       "ionmc": 0.014057095807972457,
+       "pass": true,
+       "rel": 0.22863702643689,
+       "tol": 0.35,
+       "topas": 0.011441211281690533,
+       "z": 5
+      },
+      {
+       "ionmc": 0.004289073536965172,
+       "pass": false,
+       "rel": 0.49005815085590454,
+       "tol": 0.35,
+       "topas": 0.002878460504713514,
+       "z": 4
+      }
+     ]
+    },
+    "thin_pa": {
+     "pa_equals_thin_max_rel": 0.0,
+     "pass": false,
+     "points": [
+      {
+       "ionmc": 0.014057095807972457,
+       "pass": true,
+       "rel": 0.22863702643689,
+       "tol": 0.35,
+       "topas": 0.011441211281690533,
+       "z": 5
+      },
+      {
+       "ionmc": 0.004289073536965172,
+       "pass": false,
+       "rel": 0.49005815085590454,
+       "tol": 0.35,
+       "topas": 0.002878460504713514,
+       "z": 4
+      }
+     ]
+    },
+    "thin_pv": {
+     "pass": false,
+     "points": [
+      {
+       "ionmc": 0.014057095807972457,
+       "pass": true,
+       "rel": 0.22946311127907282,
+       "tol": 0.35,
+       "topas": 0.011433523852007358,
+       "topas_over_ionmc": 0.8133631589480137,
+       "z": 5
+      },
+      {
+       "ionmc": 0.004289073536965172,
+       "pass": false,
+       "rel": 0.49213439585706165,
+       "tol": 0.35,
+       "topas": 0.002874455242687162,
+       "topas_over_ionmc": 0.6701809185395888,
+       "z": 4
+      }
+     ],
+     "pv_removed_fraction": {
+      "z4": 0.0013914597819886616,
+      "z5": 0.0006719069767969173
+     }
+    }
+   }
+  },
+  "27": {
+   "B": {
+    "case": 27,
+    "ion": "O",
+    "thin": {
+     "pass": false,
+     "points": [
+      {
+       "ionmc": 0.023116256141035164,
+       "pass": false,
+       "rel": 0.8026906743515327,
+       "tol": 0.5,
+       "topas": 0.012823196164450447,
+       "z": 7
+      },
+      {
+       "ionmc": 0.01671396103371606,
+       "pass": true,
+       "rel": 0.0007026663188376414,
+       "tol": 0.5,
+       "topas": 0.016702224942799104,
+       "z": 6
+      }
+     ]
+    },
+    "thin_pa": {
+     "pa_equals_thin_max_rel": 0.0,
+     "pass": false,
+     "points": [
+      {
+       "ionmc": 0.023116256141035164,
+       "pass": false,
+       "rel": 0.8026906743515327,
+       "tol": 0.5,
+       "topas": 0.012823196164450447,
+       "z": 7
+      },
+      {
+       "ionmc": 0.01671396103371606,
+       "pass": true,
+       "rel": 0.0007026663188376414,
+       "tol": 0.5,
+       "topas": 0.016702224942799104,
+       "z": 6
+      }
+     ]
+    },
+    "thin_pv": {
+     "pass": false,
+     "points": [
+      {
+       "ionmc": 0.023116256141035164,
+       "pass": false,
+       "rel": 0.8031826496167478,
+       "tol": 0.5,
+       "topas": 0.012819697519798308,
+       "topas_over_ionmc": 0.554574990066892,
+       "z": 7
+      },
+      {
+       "ionmc": 0.01671396103371606,
+       "pass": true,
+       "rel": 0.00129261148360027,
+       "tol": 0.5,
+       "topas": 0.016692384266124998,
+       "topas_over_ionmc": 0.9987090572038826,
+       "z": 6
+      }
+     ],
+     "pv_removed_fraction": {
+      "z6": 0.0005891835793020396,
+      "z7": 0.0002728371778197974
+     }
+    }
+   },
+   "K": {
+    "case": 27,
+    "ion": "O",
+    "thin": {
+     "pass": false,
+     "points": [
+      {
+       "ionmc": 0.025649666614376117,
+       "pass": false,
+       "rel": 1.000255340824022,
+       "tol": 0.5,
+       "topas": 0.012823196164450447,
+       "z": 7
+      },
+      {
+       "ionmc": 0.01798868457638271,
+       "pass": true,
+       "rel": 0.07702324917724468,
+       "tol": 0.5,
+       "topas": 0.016702224942799104,
+       "z": 6
+      }
+     ]
+    },
+    "thin_pa": {
+     "pa_equals_thin_max_rel": 0.0,
+     "pass": false,
+     "points": [
+      {
+       "ionmc": 0.025649666614376117,
+       "pass": false,
+       "rel": 1.000255340824022,
+       "tol": 0.5,
+       "topas": 0.012823196164450447,
+       "z": 7
+      },
+      {
+       "ionmc": 0.01798868457638271,
+       "pass": true,
+       "rel": 0.07702324917724468,
+       "tol": 0.5,
+       "topas": 0.016702224942799104,
+       "z": 6
+      }
+     ]
+    },
+    "thin_pv": {
+     "pass": false,
+     "points": [
+      {
+       "ionmc": 0.025649666614376117,
+       "pass": false,
+       "rel": 1.0008012337860266,
+       "tol": 0.5,
+       "topas": 0.012819697519798308,
+       "topas_over_ionmc": 0.4997997717683055,
+       "z": 7
+      },
+      {
+       "ionmc": 0.01798868457638271,
+       "pass": true,
+       "rel": 0.07765818768552935,
+       "tol": 0.5,
+       "topas": 0.016692384266124998,
+       "topas_over_ionmc": 0.9279380154366806,
+       "z": 6
+      }
+     ],
+     "pv_removed_fraction": {
+      "z6": 0.0005891835793020396,
+      "z7": 0.0002728371778197974
+     }
+    }
+   }
+  }
+ },
+ "components": [
+  {
+   "B": "fail",
+   "K": null,
+   "a15_excluded": false,
+   "blocks_default_switch": false,
+   "can_contradict_K": false,
+   "case": 25,
+   "class": "non-discriminating (no K arm: no K evidence)",
+   "contradiction_rule": "item (2) (helium: no K arm)",
+   "control": "fail",
+   "counts_for_11ab": false,
+   "counts_for_11c": false,
+   "est_B": null,
+   "est_K": null,
+   "id": "THIN-He-z1",
+   "ion": "He",
+   "label": "non-discriminating for K (He: M_K = M_B, item (2))",
+   "plane_frac": null,
+   "point_B": {
+    "ionmc": 0.054895656152629604,
+    "pass": false,
+    "rel": 0.5995411489580917,
+    "tol": 0.35,
+    "topas": 0.13708188996148507,
+    "z": 1
+   },
+   "point_K": null,
+   "predicted_sign": 0,
+   "report_only": false,
+   "resolution": {
+    "applicable": false,
+    "est_B": null,
+    "est_K": null,
+    "estimator": null,
+    "resolved": false,
+    "se_B": null,
+    "se_K": null,
+    "sign_ok": false,
+    "text": "resolution not applicable (component not DISCRIMINATING)"
+   },
+   "resolved": false,
+   "row": "THIN",
+   "se_B": null,
+   "se_K": null,
+   "sign_ok": false,
+   "z": 1
+  },
+  {
+   "B": "fail",
+   "K": null,
+   "a15_excluded": false,
+   "blocks_default_switch": false,
+   "can_contradict_K": false,
+   "case": 25,
+   "class": "non-discriminating (no K arm: no K evidence)",
+   "contradiction_rule": "item (2) (helium: no K arm)",
+   "control": "fail",
+   "counts_for_11ab": false,
+   "counts_for_11c": false,
+   "est_B": null,
+   "est_K": null,
+   "id": "THIN-PA-He-z1",
+   "ion": "He",
+   "label": "non-discriminating for K (He: M_K = M_B, item (2))",
+   "plane_frac": null,
+   "point_B": {
+    "ionmc": 0.054895656152629604,
+    "pass": false,
+    "rel": 0.5995411489580917,
+    "tol": 0.35,
+    "topas": 0.13708188996148507,
+    "z": 1
+   },
+   "point_K": null,
+   "predicted_sign": 0,
+   "report_only": false,
+   "resolution": {
+    "applicable": false,
+    "est_B": null,
+    "est_K": null,
+    "estimator": null,
+    "resolved": false,
+    "se_B": null,
+    "se_K": null,
+    "sign_ok": false,
+    "text": "resolution not applicable (component not DISCRIMINATING)"
+   },
+   "resolved": false,
+   "row": "THIN-PA",
+   "se_B": null,
+   "se_K": null,
+   "sign_ok": false,
+   "z": 1
+  },
+  {
+   "B": "fail",
+   "K": null,
+   "a15_excluded": false,
+   "blocks_default_switch": false,
+   "can_contradict_K": false,
+   "case": 25,
+   "class": "non-discriminating (no K arm: no K evidence)",
+   "contradiction_rule": "item (2) (helium: no K arm)",
+   "control": "fail",
+   "counts_for_11ab": false,
+   "counts_for_11c": false,
+   "est_B": null,
+   "est_K": null,
+   "id": "THIN-PV-He-z1",
+   "ion": "He",
+   "label": "non-discriminating for K (He: M_K = M_B, item (2))",
+   "plane_frac": null,
+   "point_B": {
+    "ionmc": 0.054895656152629604,
+    "pass": false,
+    "rel": 0.525483862528054,
+    "tol": 0.35,
+    "topas": 0.1156876485699606,
+    "topas_over_ionmc": 2.107409887738794,
+    "z": 1
+   },
+   "point_K": null,
+   "predicted_sign": 0,
+   "report_only": false,
+   "resolution": {
+    "applicable": false,
+    "est_B": null,
+    "est_K": null,
+    "estimator": null,
+    "resolved": false,
+    "se_B": null,
+    "se_K": null,
+    "sign_ok": false,
+    "text": "resolution not applicable (component not DISCRIMINATING)"
+   },
+   "resolved": false,
+   "row": "THIN-PV",
+   "se_B": null,
+   "se_K": null,
+   "sign_ok": false,
+   "z": 1
+  },
+  {
+   "B": "pass",
+   "K": "pass",
+   "a15_excluded": false,
+   "blocks_default_switch": false,
+   "can_contradict_K": true,
+   "case": 26,
+   "class": "non-discriminating",
+   "contradiction_rule": "item (9)",
+   "control": "fail",
+   "counts_for_11ab": false,
+   "counts_for_11c": true,
+   "est_B": null,
+   "est_K": null,
+   "id": "THIN-C-z5",
+   "ion": "C",
+   "label": "non-discriminating (below threshold)",
+   "plane_frac": null,
+   "point_B": {
+    "ionmc": 0.013073681322763792,
+    "pass": true,
+    "rel": 0.14268332267281125,
+    "tol": 0.35,
+    "topas": 0.011441211281690533,
+    "z": 5
+   },
+   "point_K": {
+    "ionmc": 0.014057095807972457,
+    "pass": true,
+    "rel": 0.22863702643689,
+    "tol": 0.35,
+    "topas": 0.011441211281690533,
+    "z": 5
+   },
+   "predicted_sign": 1,
+   "report_only": false,
+   "resolution": {
+    "applicable": false,
+    "est_B": null,
+    "est_K": null,
+    "estimator": null,
+    "resolved": false,
+    "se_B": null,
+    "se_K": null,
+    "sign_ok": false,
+    "text": "resolution not applicable (component not DISCRIMINATING)"
+   },
+   "resolved": false,
+   "row": "THIN",
+   "se_B": null,
+   "se_K": null,
+   "sign_ok": false,
+   "z": 5
+  },
+  {
+   "B": "pass",
+   "K": "pass",
+   "a15_excluded": false,
+   "blocks_default_switch": false,
+   "can_contradict_K": true,
+   "case": 26,
+   "class": "non-discriminating",
+   "contradiction_rule": "item (9)",
+   "control": "fail",
+   "counts_for_11ab": false,
+   "counts_for_11c": true,
+   "est_B": null,
+   "est_K": null,
+   "id": "THIN-PA-C-z5",
+   "ion": "C",
+   "label": "non-discriminating (below threshold)",
+   "plane_frac": null,
+   "point_B": {
+    "ionmc": 0.013073681322763792,
+    "pass": true,
+    "rel": 0.14268332267281125,
+    "tol": 0.35,
+    "topas": 0.011441211281690533,
+    "z": 5
+   },
+   "point_K": {
+    "ionmc": 0.014057095807972457,
+    "pass": true,
+    "rel": 0.22863702643689,
+    "tol": 0.35,
+    "topas": 0.011441211281690533,
+    "z": 5
+   },
+   "predicted_sign": 1,
+   "report_only": false,
+   "resolution": {
+    "applicable": false,
+    "est_B": null,
+    "est_K": null,
+    "estimator": null,
+    "resolved": false,
+    "se_B": null,
+    "se_K": null,
+    "sign_ok": false,
+    "text": "resolution not applicable (component not DISCRIMINATING)"
+   },
+   "resolved": false,
+   "row": "THIN-PA",
+   "se_B": null,
+   "se_K": null,
+   "sign_ok": false,
+   "z": 5
+  },
+  {
+   "B": "pass",
+   "K": "pass",
+   "a15_excluded": false,
+   "blocks_default_switch": false,
+   "can_contradict_K": true,
+   "case": 26,
+   "class": "non-discriminating",
+   "contradiction_rule": "item (9)",
+   "control": "fail",
+   "counts_for_11ab": false,
+   "counts_for_11c": true,
+   "est_B": null,
+   "est_K": null,
+   "id": "THIN-PV-C-z5",
+   "ion": "C",
+   "label": "non-discriminating (below threshold)",
+   "plane_frac": null,
+   "point_B": {
+    "ionmc": 0.013073681322763792,
+    "pass": true,
+    "rel": 0.143451615791091,
+    "tol": 0.35,
+    "topas": 0.011433523852007358,
+    "topas_over_ionmc": 0.8745450932859589,
+    "z": 5
+   },
+   "point_K": {
+    "ionmc": 0.014057095807972457,
+    "pass": true,
+    "rel": 0.22946311127907282,
+    "tol": 0.35,
+    "topas": 0.011433523852007358,
+    "topas_over_ionmc": 0.8133631589480137,
+    "z": 5
+   },
+   "predicted_sign": 1,
+   "report_only": false,
+   "resolution": {
+    "applicable": false,
+    "est_B": null,
+    "est_K": null,
+    "estimator": null,
+    "resolved": false,
+    "se_B": null,
+    "se_K": null,
+    "sign_ok": false,
+    "text": "resolution not applicable (component not DISCRIMINATING)"
+   },
+   "resolved": false,
+   "row": "THIN-PV",
+   "se_B": null,
+   "se_K": null,
+   "sign_ok": false,
+   "z": 5
+  },
+  {
+   "B": "fail",
+   "K": "fail",
+   "a15_excluded": false,
+   "blocks_default_switch": false,
+   "can_contradict_K": true,
+   "case": 26,
+   "class": "non-discriminating",
+   "contradiction_rule": "item (9)",
+   "control": "fail",
+   "counts_for_11ab": false,
+   "counts_for_11c": true,
+   "est_B": null,
+   "est_K": null,
+   "id": "THIN-C-z4",
+   "ion": "C",
+   "label": "non-discriminating (below threshold)",
+   "plane_frac": null,
+   "point_B": {
+    "ionmc": 0.004773102241647236,
+    "pass": false,
+    "rel": 0.6582135602803036,
+    "tol": 0.35,
+    "topas": 0.002878460504713514,
+    "z": 4
+   },
+   "point_K": {
+    "ionmc": 0.004289073536965172,
+    "pass": false,
+    "rel": 0.49005815085590454,
+    "tol": 0.35,
+    "topas": 0.002878460504713514,
+    "z": 4
+   },
+   "predicted_sign": 1,
+   "report_only": false,
+   "resolution": {
+    "applicable": false,
+    "est_B": null,
+    "est_K": null,
+    "estimator": null,
+    "resolved": false,
+    "se_B": null,
+    "se_K": null,
+    "sign_ok": false,
+    "text": "resolution not applicable (component not DISCRIMINATING)"
+   },
+   "resolved": false,
+   "row": "THIN",
+   "se_B": null,
+   "se_K": null,
+   "sign_ok": false,
+   "z": 4
+  },
+  {
+   "B": "fail",
+   "K": "fail",
+   "a15_excluded": false,
+   "blocks_default_switch": false,
+   "can_contradict_K": true,
+   "case": 26,
+   "class": "non-discriminating",
+   "contradiction_rule": "item (9)",
+   "control": "fail",
+   "counts_for_11ab": false,
+   "counts_for_11c": true,
+   "est_B": null,
+   "est_K": null,
+   "id": "THIN-PA-C-z4",
+   "ion": "C",
+   "label": "non-discriminating (below threshold)",
+   "plane_frac": null,
+   "point_B": {
+    "ionmc": 0.004773102241647236,
+    "pass": false,
+    "rel": 0.6582135602803036,
+    "tol": 0.35,
+    "topas": 0.002878460504713514,
+    "z": 4
+   },
+   "point_K": {
+    "ionmc": 0.004289073536965172,
+    "pass": false,
+    "rel": 0.49005815085590454,
+    "tol": 0.35,
+    "topas": 0.002878460504713514,
+    "z": 4
+   },
+   "predicted_sign": 1,
+   "report_only": false,
+   "resolution": {
+    "applicable": false,
+    "est_B": null,
+    "est_K": null,
+    "estimator": null,
+    "resolved": false,
+    "se_B": null,
+    "se_K": null,
+    "sign_ok": false,
+    "text": "resolution not applicable (component not DISCRIMINATING)"
+   },
+   "resolved": false,
+   "row": "THIN-PA",
+   "se_B": null,
+   "se_K": null,
+   "sign_ok": false,
+   "z": 4
+  },
+  {
+   "B": "fail",
+   "K": "fail",
+   "a15_excluded": false,
+   "blocks_default_switch": false,
+   "can_contradict_K": true,
+   "case": 26,
+   "class": "non-discriminating",
+   "contradiction_rule": "item (9)",
+   "control": "fail",
+   "counts_for_11ab": false,
+   "counts_for_11c": true,
+   "est_B": null,
+   "est_K": null,
+   "id": "THIN-PV-C-z4",
+   "ion": "C",
+   "label": "non-discriminating (below threshold)",
+   "plane_frac": null,
+   "point_B": {
+    "ionmc": 0.004773102241647236,
+    "pass": false,
+    "rel": 0.6605241128002877,
+    "tol": 0.35,
+    "topas": 0.002874455242687162,
+    "topas_over_ionmc": 0.6022194994287751,
+    "z": 4
+   },
+   "point_K": {
+    "ionmc": 0.004289073536965172,
+    "pass": false,
+    "rel": 0.49213439585706165,
+    "tol": 0.35,
+    "topas": 0.002874455242687162,
+    "topas_over_ionmc": 0.6701809185395888,
+    "z": 4
+   },
+   "predicted_sign": 1,
+   "report_only": false,
+   "resolution": {
+    "applicable": false,
+    "est_B": null,
+    "est_K": null,
+    "estimator": null,
+    "resolved": false,
+    "se_B": null,
+    "se_K": null,
+    "sign_ok": false,
+    "text": "resolution not applicable (component not DISCRIMINATING)"
+   },
+   "resolved": false,
+   "row": "THIN-PV",
+   "se_B": null,
+   "se_K": null,
+   "sign_ok": false,
+   "z": 4
+  },
+  {
+   "B": "fail",
+   "K": "fail",
+   "a15_excluded": false,
+   "blocks_default_switch": false,
+   "can_contradict_K": true,
+   "case": 27,
+   "class": "non-discriminating",
+   "contradiction_rule": "clarification 1 (b) (oxygen)",
+   "control": "fail",
+   "counts_for_11ab": false,
+   "counts_for_11c": true,
+   "est_B": null,
+   "est_K": null,
+   "id": "THIN-O-z7",
+   "ion": "O",
+   "label": "cannot support K (O: first collision bitwise; second-generation 12C not predicted)",
+   "plane_frac": null,
+   "point_B": {
+    "ionmc": 0.023116256141035164,
+    "pass": false,
+    "rel": 0.8026906743515327,
+    "tol": 0.5,
+    "topas": 0.012823196164450447,
+    "z": 7
+   },
+   "point_K": {
+    "ionmc": 0.025649666614376117,
+    "pass": false,
+    "rel": 1.000255340824022,
+    "tol": 0.5,
+    "topas": 0.012823196164450447,
+    "z": 7
+   },
+   "predicted_sign": 0,
+   "report_only": false,
+   "resolution": {
+    "applicable": false,
+    "est_B": null,
+    "est_K": null,
+    "estimator": null,
+    "resolved": false,
+    "se_B": null,
+    "se_K": null,
+    "sign_ok": false,
+    "text": "resolution not applicable (component not DISCRIMINATING)"
+   },
+   "resolved": false,
+   "row": "THIN",
+   "se_B": null,
+   "se_K": null,
+   "sign_ok": false,
+   "z": 7
+  },
+  {
+   "B": "fail",
+   "K": "fail",
+   "a15_excluded": false,
+   "blocks_default_switch": false,
+   "can_contradict_K": true,
+   "case": 27,
+   "class": "non-discriminating",
+   "contradiction_rule": "clarification 1 (b) (oxygen)",
+   "control": "fail",
+   "counts_for_11ab": false,
+   "counts_for_11c": true,
+   "est_B": null,
+   "est_K": null,
+   "id": "THIN-PA-O-z7",
+   "ion": "O",
+   "label": "cannot support K (O: first collision bitwise; second-generation 12C not predicted)",
+   "plane_frac": null,
+   "point_B": {
+    "ionmc": 0.023116256141035164,
+    "pass": false,
+    "rel": 0.8026906743515327,
+    "tol": 0.5,
+    "topas": 0.012823196164450447,
+    "z": 7
+   },
+   "point_K": {
+    "ionmc": 0.025649666614376117,
+    "pass": false,
+    "rel": 1.000255340824022,
+    "tol": 0.5,
+    "topas": 0.012823196164450447,
+    "z": 7
+   },
+   "predicted_sign": 0,
+   "report_only": false,
+   "resolution": {
+    "applicable": false,
+    "est_B": null,
+    "est_K": null,
+    "estimator": null,
+    "resolved": false,
+    "se_B": null,
+    "se_K": null,
+    "sign_ok": false,
+    "text": "resolution not applicable (component not DISCRIMINATING)"
+   },
+   "resolved": false,
+   "row": "THIN-PA",
+   "se_B": null,
+   "se_K": null,
+   "sign_ok": false,
+   "z": 7
+  },
+  {
+   "B": "fail",
+   "K": "fail",
+   "a15_excluded": false,
+   "blocks_default_switch": false,
+   "can_contradict_K": true,
+   "case": 27,
+   "class": "non-discriminating",
+   "contradiction_rule": "clarification 1 (b) (oxygen)",
+   "control": "fail",
+   "counts_for_11ab": false,
+   "counts_for_11c": true,
+   "est_B": null,
+   "est_K": null,
+   "id": "THIN-PV-O-z7",
+   "ion": "O",
+   "label": "cannot support K (O: first collision bitwise; second-generation 12C not predicted)",
+   "plane_frac": null,
+   "point_B": {
+    "ionmc": 0.023116256141035164,
+    "pass": false,
+    "rel": 0.8031826496167478,
+    "tol": 0.5,
+    "topas": 0.012819697519798308,
+    "topas_over_ionmc": 0.554574990066892,
+    "z": 7
+   },
+   "point_K": {
+    "ionmc": 0.025649666614376117,
+    "pass": false,
+    "rel": 1.0008012337860266,
+    "tol": 0.5,
+    "topas": 0.012819697519798308,
+    "topas_over_ionmc": 0.4997997717683055,
+    "z": 7
+   },
+   "predicted_sign": 0,
+   "report_only": false,
+   "resolution": {
+    "applicable": false,
+    "est_B": null,
+    "est_K": null,
+    "estimator": null,
+    "resolved": false,
+    "se_B": null,
+    "se_K": null,
+    "sign_ok": false,
+    "text": "resolution not applicable (component not DISCRIMINATING)"
+   },
+   "resolved": false,
+   "row": "THIN-PV",
+   "se_B": null,
+   "se_K": null,
+   "sign_ok": false,
+   "z": 7
+  },
+  {
+   "B": "pass",
+   "K": "pass",
+   "a15_excluded": false,
+   "blocks_default_switch": false,
+   "can_contradict_K": true,
+   "case": 27,
+   "class": "non-discriminating",
+   "contradiction_rule": "clarification 1 (b) (oxygen)",
+   "control": "fail",
+   "counts_for_11ab": false,
+   "counts_for_11c": true,
+   "est_B": null,
+   "est_K": null,
+   "id": "THIN-O-z6",
+   "ion": "O",
+   "label": "cannot support K (O: first collision bitwise; second-generation 12C not predicted)",
+   "plane_frac": null,
+   "point_B": {
+    "ionmc": 0.01671396103371606,
+    "pass": true,
+    "rel": 0.0007026663188376414,
+    "tol": 0.5,
+    "topas": 0.016702224942799104,
+    "z": 6
+   },
+   "point_K": {
+    "ionmc": 0.01798868457638271,
+    "pass": true,
+    "rel": 0.07702324917724468,
+    "tol": 0.5,
+    "topas": 0.016702224942799104,
+    "z": 6
+   },
+   "predicted_sign": 0,
+   "report_only": false,
+   "resolution": {
+    "applicable": false,
+    "est_B": null,
+    "est_K": null,
+    "estimator": null,
+    "resolved": false,
+    "se_B": null,
+    "se_K": null,
+    "sign_ok": false,
+    "text": "resolution not applicable (component not DISCRIMINATING)"
+   },
+   "resolved": false,
+   "row": "THIN",
+   "se_B": null,
+   "se_K": null,
+   "sign_ok": false,
+   "z": 6
+  },
+  {
+   "B": "pass",
+   "K": "pass",
+   "a15_excluded": false,
+   "blocks_default_switch": false,
+   "can_contradict_K": true,
+   "case": 27,
+   "class": "non-discriminating",
+   "contradiction_rule": "clarification 1 (b) (oxygen)",
+   "control": "fail",
+   "counts_for_11ab": false,
+   "counts_for_11c": true,
+   "est_B": null,
+   "est_K": null,
+   "id": "THIN-PA-O-z6",
+   "ion": "O",
+   "label": "cannot support K (O: first collision bitwise; second-generation 12C not predicted)",
+   "plane_frac": null,
+   "point_B": {
+    "ionmc": 0.01671396103371606,
+    "pass": true,
+    "rel": 0.0007026663188376414,
+    "tol": 0.5,
+    "topas": 0.016702224942799104,
+    "z": 6
+   },
+   "point_K": {
+    "ionmc": 0.01798868457638271,
+    "pass": true,
+    "rel": 0.07702324917724468,
+    "tol": 0.5,
+    "topas": 0.016702224942799104,
+    "z": 6
+   },
+   "predicted_sign": 0,
+   "report_only": false,
+   "resolution": {
+    "applicable": false,
+    "est_B": null,
+    "est_K": null,
+    "estimator": null,
+    "resolved": false,
+    "se_B": null,
+    "se_K": null,
+    "sign_ok": false,
+    "text": "resolution not applicable (component not DISCRIMINATING)"
+   },
+   "resolved": false,
+   "row": "THIN-PA",
+   "se_B": null,
+   "se_K": null,
+   "sign_ok": false,
+   "z": 6
+  },
+  {
+   "B": "pass",
+   "K": "pass",
+   "a15_excluded": false,
+   "blocks_default_switch": false,
+   "can_contradict_K": true,
+   "case": 27,
+   "class": "non-discriminating",
+   "contradiction_rule": "clarification 1 (b) (oxygen)",
+   "control": "fail",
+   "counts_for_11ab": false,
+   "counts_for_11c": true,
+   "est_B": null,
+   "est_K": null,
+   "id": "THIN-PV-O-z6",
+   "ion": "O",
+   "label": "cannot support K (O: first collision bitwise; second-generation 12C not predicted)",
+   "plane_frac": null,
+   "point_B": {
+    "ionmc": 0.01671396103371606,
+    "pass": true,
+    "rel": 0.00129261148360027,
+    "tol": 0.5,
+    "topas": 0.016692384266124998,
+    "topas_over_ionmc": 0.9987090572038826,
+    "z": 6
+   },
+   "point_K": {
+    "ionmc": 0.01798868457638271,
+    "pass": true,
+    "rel": 0.07765818768552935,
+    "tol": 0.5,
+    "topas": 0.016692384266124998,
+    "topas_over_ionmc": 0.9279380154366806,
+    "z": 6
+   },
+   "predicted_sign": 0,
+   "report_only": false,
+   "resolution": {
+    "applicable": false,
+    "est_B": null,
+    "est_K": null,
+    "estimator": null,
+    "resolved": false,
+    "se_B": null,
+    "se_K": null,
+    "sign_ok": false,
+    "text": "resolution not applicable (component not DISCRIMINATING)"
+   },
+   "resolved": false,
+   "row": "THIN-PV",
+   "se_B": null,
+   "se_K": null,
+   "sign_ok": false,
+   "z": 6
+  }
+ ],
+ "cons5": {
+  "frozen_bounds": {
+   "exact_zero": [
+    "queue_overflow",
+    "genealogy_overflow"
+   ],
+   "fragment_above_domain": 0.0001,
+   "fragment_above_domain_energy_fraction": 0.0001,
+   "fragment_untabulated": 0.0001,
+   "generation_cap_overflow": 0.001,
+   "partition_failure": 0.0001
+  },
+  "units": {
+   "c3-case25-B": {
+    "has_counters": true,
+    "stored_violations": [],
+    "stored_within_bounds": true,
+    "violations": [],
+    "within_bounds": true
+   },
+   "c3-case26-B": {
+    "has_counters": true,
+    "stored_violations": [],
+    "stored_within_bounds": true,
+    "violations": [],
+    "within_bounds": true
+   },
+   "c3-case26-K": {
+    "has_counters": true,
+    "stored_violations": [],
+    "stored_within_bounds": true,
+    "violations": [],
+    "within_bounds": true
+   },
+   "c3-case27-B": {
+    "has_counters": true,
+    "stored_violations": [],
+    "stored_within_bounds": true,
+    "violations": [],
+    "within_bounds": true
+   },
+   "c3-case27-K": {
+    "has_counters": true,
+    "stored_violations": [],
+    "stored_within_bounds": true,
+    "violations": [],
+    "within_bounds": true
+   },
+   "c3-thin-C": {
+    "has_counters": true,
+    "stored_violations": [],
+    "stored_within_bounds": true,
+    "violations": [],
+    "within_bounds": true
+   },
+   "c3-thin-He": {
+    "has_counters": true,
+    "stored_violations": [],
+    "stored_within_bounds": true,
+    "violations": [],
+    "within_bounds": true
+   },
+   "c3-thin-O": {
+    "has_counters": true,
+    "stored_violations": [],
+    "stored_within_bounds": true,
+    "violations": [],
+    "within_bounds": true
+   }
+  },
+  "verdict": "PASS"
+ },
+ "controls": {
+  "c3-thin-C": {
+   "control": "c3-thin-C",
+   "failed": true,
+   "ion": "C",
+   "result": {
+    "pass": false,
+    "points": [
+     {
+      "ionmc": 0.02197516770882962,
+      "pass": false,
+      "rel": 0.9207029017982271,
+      "tol": 0.35,
+      "topas": 0.011441211281690533,
+      "z": 5
+     },
+     {
+      "ionmc": 0.004001587558231245,
+      "pass": false,
+      "rel": 0.390183242632163,
+      "tol": 0.35,
+      "topas": 0.002878460504713514,
+      "z": 4
+     }
+    ]
+   },
+   "row": "thin",
+   "topas_case": 26,
+   "unit": "c3-thin-C",
+   "valid": true
+  },
+  "c3-thin-He": {
+   "control": "c3-thin-He",
+   "failed": true,
+   "ion": "He",
+   "result": {
+    "pass": false,
+    "points": [
+     {
+      "ionmc": 0.0626441192301186,
+      "pass": false,
+      "rel": 0.5430168109899909,
+      "tol": 0.35,
+      "topas": 0.13708188996148507,
+      "z": 1
+     }
+    ]
+   },
+   "row": "thin",
+   "topas_case": 25,
+   "unit": "c3-thin-He",
+   "valid": true
+  },
+  "c3-thin-O": {
+   "control": "c3-thin-O",
+   "failed": true,
+   "ion": "O",
+   "result": {
+    "pass": false,
+    "points": [
+     {
+      "ionmc": 0.035252817906380615,
+      "pass": false,
+      "rel": 1.7491443985011688,
+      "tol": 0.5,
+      "topas": 0.012823196164450447,
+      "z": 7
+     },
+     {
+      "ionmc": 0.01566439712196373,
+      "pass": true,
+      "rel": 0.06213709996061434,
+      "tol": 0.5,
+      "topas": 0.016702224942799104,
+      "z": 6
+     }
+    ]
+   },
+   "row": "thin",
+   "topas_case": 27,
+   "unit": "c3-thin-O",
+   "valid": true
+  },
+  "c3-thinpa-C": {
+   "control": "c3-thinpa-C",
+   "failed": true,
+   "ion": "C",
+   "result": {
+    "pa_equals_thin_max_rel": 0.0,
+    "pass": false,
+    "points": [
+     {
+      "ionmc": 0.02197516770882962,
+      "pass": false,
+      "rel": 0.9207029017982271,
+      "tol": 0.35,
+      "topas": 0.011441211281690533,
+      "z": 5
+     },
+     {
+      "ionmc": 0.004001587558231245,
+      "pass": false,
+      "rel": 0.390183242632163,
+      "tol": 0.35,
+      "topas": 0.002878460504713514,
+      "z": 4
+     }
+    ]
+   },
+   "row": "thin_pa",
+   "topas_case": 26,
+   "unit": "c3-thin-C",
+   "valid": true
+  },
+  "c3-thinpa-He": {
+   "control": "c3-thinpa-He",
+   "failed": true,
+   "ion": "He",
+   "result": {
+    "pa_equals_thin_max_rel": 0.0,
+    "pass": false,
+    "points": [
+     {
+      "ionmc": 0.0626441192301186,
+      "pass": false,
+      "rel": 0.5430168109899909,
+      "tol": 0.35,
+      "topas": 0.13708188996148507,
+      "z": 1
+     }
+    ]
+   },
+   "row": "thin_pa",
+   "topas_case": 25,
+   "unit": "c3-thin-He",
+   "valid": true
+  },
+  "c3-thinpa-O": {
+   "control": "c3-thinpa-O",
+   "failed": true,
+   "ion": "O",
+   "result": {
+    "pa_equals_thin_max_rel": 0.0,
+    "pass": false,
+    "points": [
+     {
+      "ionmc": 0.035252817906380615,
+      "pass": false,
+      "rel": 1.7491443985011688,
+      "tol": 0.5,
+      "topas": 0.012823196164450447,
+      "z": 7
+     },
+     {
+      "ionmc": 0.01566439712196373,
+      "pass": true,
+      "rel": 0.06213709996061434,
+      "tol": 0.5,
+      "topas": 0.016702224942799104,
+      "z": 6
+     }
+    ]
+   },
+   "row": "thin_pa",
+   "topas_case": 27,
+   "unit": "c3-thin-O",
+   "valid": true
+  },
+  "c3-thinpv-C": {
+   "control": "c3-thinpv-C",
+   "failed": true,
+   "ion": "C",
+   "result": {
+    "pass": false,
+    "points": [
+     {
+      "ionmc": 0.02197516770882962,
+      "pass": false,
+      "rel": 0.9219943031798976,
+      "tol": 0.35,
+      "topas": 0.011433523852007358,
+      "topas_over_ionmc": 0.520292905314819,
+      "z": 5
+     },
+     {
+      "ionmc": 0.004001587558231245,
+      "pass": false,
+      "rel": 0.3921203220720153,
+      "tol": 0.35,
+      "topas": 0.002874455242687162,
+      "topas_over_ionmc": 0.7183287135063239,
+      "z": 4
+     }
+    ],
+    "pv_removed_fraction": {
+     "z4": 0.0013914597819886616,
+     "z5": 0.0006719069767969173
+    }
+   },
+   "row": "thin_pv",
+   "topas_case": 26,
+   "unit": "c3-thin-C",
+   "valid": true
+  },
+  "c3-thinpv-He": {
+   "control": "c3-thinpv-He",
+   "failed": true,
+   "ion": "He",
+   "result": {
+    "pass": false,
+    "points": [
+     {
+      "ionmc": 0.0626441192301186,
+      "pass": false,
+      "rel": 0.45850641788924085,
+      "tol": 0.35,
+      "topas": 0.1156876485699606,
+      "topas_over_ionmc": 1.8467439560446282,
+      "z": 1
+     }
+    ],
+    "pv_removed_fraction": {
+     "z1": 0.1560690576817657
+    }
+   },
+   "row": "thin_pv",
+   "topas_case": 25,
+   "unit": "c3-thin-He",
+   "valid": true
+  },
+  "c3-thinpv-O": {
+   "control": "c3-thinpv-O",
+   "failed": true,
+   "ion": "O",
+   "result": {
+    "pass": false,
+    "points": [
+     {
+      "ionmc": 0.035252817906380615,
+      "pass": false,
+      "rel": 1.7498946720027795,
+      "tol": 0.5,
+      "topas": 0.012819697519798308,
+      "topas_over_ionmc": 0.3636502918388829,
+      "z": 7
+     },
+     {
+      "ionmc": 0.01566439712196373,
+      "pass": true,
+      "rel": 0.061584200781157006,
+      "tol": 0.5,
+      "topas": 0.016692384266124998,
+      "topas_over_ionmc": 1.065625707530096,
+      "z": 6
+     }
+    ],
+    "pv_removed_fraction": {
+     "z6": 0.0005891835793020396,
+     "z7": 0.0002728371778197974
+    }
+   },
+   "row": "thin_pv",
+   "topas_case": 27,
+   "unit": "c3-thin-O",
+   "valid": true
+  }
+ },
+ "counts_11": {
+  "a_b_supported": 0,
+  "c_blocking": 0,
+  "c_examined": 12
+ },
+ "digest": "2acc4fd6e3733b0d2c264792c7375420dd1e0761e8f697358bf7791f8fd28e29",
+ "domain_disclosure": "K2 evidenced at 113-241 MeV/u only; the C 350 MeV/u entrance path is a K extrapolation (A-13 (6))",
+ "h1_caveat": "H1-12C FIRED and uncorrected (A-14, A-15; 12C only; 4He and 16O NOT_EVALUABLE): the ion model's alpha/proton split of 12C fragmentation deviates from held-out thin-target data (EXFOR O2170, 94.6 MeV/u; too alpha-rich on carbon, too proton-rich on oxygen), and campaign-3 verdicts apply to the uncorrected model. K-arm differences in BUILD-Z-C Z = 1, 2 components are not evidence on alpha/p and cannot support the A-13 (11) default switch (A-15 (5)).",
+ "item10_reading": "TOPAS agreement is not data validation",
+ "kind": "thin-c3",
+ "labels": [
+  "single-node",
+  "same-technique"
+ ],
+ "manifest_sha256": "02c4b55a2193ed8f8275f107b6ca9ed38622f94d0d977d163e614ca0c2f6f9ce",
+ "not_a_clinical_claim": true,
+ "plan_sentences": {
+  "addendum_3e": "After the seal witness W_T, the host runner refused every campaign-3 launch of task V3-009 (closure declared by W_T, probe W_P); runs launched while W_T executed are classified through W_P's signed inventory. Other argv spellings, other tasks, TOPAS reference runs and the seal-time CI, PAR-HIST-log and validation inputs are outside the host-run archive closure.",
+  "clarification_6c": "Limit: this proves each bound run was requested after the reviewed seal; the reference archive has no signed inventory, so runs on commits unreachable from U are not excluded, and the grade report says so beside the unchanged addendum 3 (e) sentence."
+ },
+ "report": "V3-009 campaign 3 grade report (thin-c3); not a clinical claim.\nseal outcome: OK at U 89fbfaae4535d44046e57f546557dcfa1442c768, manifest sha256 02c4b55a2193ed8f8275f107b6ca9ed38622f94d0d977d163e614ca0c2f6f9ce, builder log 20261229T211820Z-c3-topas-build-3; seal --verify log at U: 20261224T203933Z-c3-seal-verify-u.\nlabels: single-node, same-technique; reading: TOPAS agreement is not data validation.\nseen-adjacent references: {\n \"cases\": {\n  \"He 200 MeV/u\": [\n   \"TD-FULL-N\"\n  ],\n  \"O 350 MeV/u\": [\n   \"TD-FULL-N\",\n   \"DIST\",\n   \"LAT-FRAG\"\n  ]\n },\n \"label\": \"seen-adjacent reference (V3-008 r2 case 8 / V3-013 EM-only IDD)\"\n}\ndomain disclosure: K2 evidenced at 113-241 MeV/u only; the C 350 MeV/u entrance path is a K extrapolation (A-13 (6))\nH1 caveat (A-15 (4)(c)): H1-12C FIRED and uncorrected (A-14, A-15; 12C only; 4He and 16O NOT_EVALUABLE): the ion model's alpha/proton split of 12C fragmentation deviates from held-out thin-target data (EXFOR O2170, 94.6 MeV/u; too alpha-rich on carbon, too proton-rich on oxygen), and campaign-3 verdicts apply to the uncorrected model. K-arm differences in BUILD-Z-C Z = 1, 2 components are not evidence on alpha/p and cannot support the A-13 (11) default switch (A-15 (5)).\nLimit (clarification 6 (c)): Limit: this proves each bound run was requested after the reviewed seal; the reference archive has no signed inventory, so runs on commits unreachable from U are not excluded, and the grade report says so beside the unchanged addendum 3 (e) sentence.\nAddendum 3 (e): After the seal witness W_T, the host runner refused every campaign-3 launch of task V3-009 (closure declared by W_T, probe W_P); runs launched while W_T executed are classified through W_P's signed inventory. Other argv spellings, other tasks, TOPAS reference runs and the seal-time CI, PAR-HIST-log and validation inputs are outside the host-run archive closure.\nCONS-5: PASS\nTHIN-He-z1: B=fail K=None control=fail -> non-discriminating (no K arm: no K evidence)\nTHIN-PA-He-z1: B=fail K=None control=fail -> non-discriminating (no K arm: no K evidence)\nTHIN-PV-He-z1: B=fail K=None control=fail -> non-discriminating (no K arm: no K evidence)\nTHIN-C-z5: B=pass K=pass control=fail -> non-discriminating\nTHIN-PA-C-z5: B=pass K=pass control=fail -> non-discriminating\nTHIN-PV-C-z5: B=pass K=pass control=fail -> non-discriminating\nTHIN-C-z4: B=fail K=fail control=fail -> non-discriminating\nTHIN-PA-C-z4: B=fail K=fail control=fail -> non-discriminating\nTHIN-PV-C-z4: B=fail K=fail control=fail -> non-discriminating\nTHIN-O-z7: B=fail K=fail control=fail -> non-discriminating\nTHIN-PA-O-z7: B=fail K=fail control=fail -> non-discriminating\nTHIN-PV-O-z7: B=fail K=fail control=fail -> non-discriminating\nTHIN-O-z6: B=pass K=pass control=fail -> non-discriminating\nTHIN-PA-O-z6: B=pass K=pass control=fail -> non-discriminating\nTHIN-PV-O-z6: B=pass K=pass control=fail -> non-discriminating\n(11) counts: {'a_b_supported': 0, 'c_examined': 12, 'c_blocking': 0}\n",
+ "schema": "ionmc-v3009-grading-c3-1",
+ "seal": {
+  "campaign": 3,
+  "evidence_sha": "87b9f250d0360e9854c92b039a43b21fbc35ff80",
+  "seal_manifest_commit": "89fbfaae4535d44046e57f546557dcfa1442c768",
+  "seal_review_head": "fdd94b95a373b93f724ca7a3946a57c386616beb",
+  "seal_review_id": "REVIEW-18aee963aa9643a6ac6864b787f0e486",
+  "sealing_head_sha": "8e52a05ce418a301749670906c6b6f485d6e5a50",
+  "validation_id": "VAL-20261225-053651-77A645"
+ },
+ "seal_outcome": {
+  "build_head": "83f672e61804d18b427e7f5ad8e899756055309c",
+  "effective_cache_dir": ".ionmc-cache/ionmc-data",
+  "effective_require_data": "1",
+  "h1_caveat": "H1-12C FIRED and uncorrected (A-14, A-15; 12C only; 4He and 16O NOT_EVALUABLE): the ion model's alpha/proton split of 12C fragmentation deviates from held-out thin-target data (EXFOR O2170, 94.6 MeV/u; too alpha-rich on carbon, too proton-rich on oxygen), and campaign-3 verdicts apply to the uncorrected model. K-arm differences in BUILD-Z-C Z = 1, 2 components are not evidence on alpha/p and cannot support the A-13 (11) default switch (A-15 (5)).",
+  "head_arg": "89fbfaae4535d44046e57f546557dcfa1442c768",
+  "log_cache_rel": ".ionmc-cache/reference-runs",
+  "log_command_sha256": "b4aef62848417d691de13341f4e4bd1f52cdadd4e2d9eca9565a900e8332c014",
+  "log_commit": "83f672e61804d18b427e7f5ad8e899756055309c",
+  "log_dir": "20261229T211820Z-c3-topas-build-3",
+  "log_interpreter_in_worktree": true,
+  "log_interpreter_rel": ".venv/bin/python",
+  "log_out_rel": "validation/results/nuclear/v3-009/topas-c3",
+  "log_runs_rel": ".ionmc-cache/v3009-c3-topas/runs-c3.txt",
+  "log_runs_sha256": "65d23b22219f77e0bef5f5a064deaa97a8f414e5ed865b560a4b1fbc55d579ff",
+  "log_start_utc": "2026-12-29T21:18:20Z",
+  "manifest_sha256": "02c4b55a2193ed8f8275f107b6ca9ed38622f94d0d977d163e614ca0c2f6f9ce",
+  "not_a_clinical_claim": true,
+  "outputs_manifest_sha256": "ad6cc1be8b674a6c93db3667cd852099ebfa67455c621ad55b4a1314c55a66ca",
+  "outputs_sha256": {
+   "case-22.json": "9087daf260df9249904f20518ee94bfd9a44c9804fb6a9e92f7e1e91e1e5e00e",
+   "case-23.json": "8a0d43182d1bdd58529be3028a5781a96012c41223c39fb50cc3e66118538f2e",
+   "case-24.json": "d414f6ae61552a6838c1049cd21b889d1e840c42065784694e24f08f60671326",
+   "case-25.json": "17c947b8d8bb9c712bb14def827b4fc4e114342573bc6bd6ce8c306aabde5c19",
+   "case-26.json": "25d42c346609bc766ad6d30cb66f4eebf20fc73ab5fbec78e536c12741ab2509",
+   "case-27.json": "3bd8c8629e8258131b037c6fe77f577d86a48a0965c9615c99effe7d07aadd03",
+   "index.json": "1ac2b3246f06e5e7e5b65b49ea0339a6a1b06d75f58d9b1c955d1536d4089114",
+   "runs/REF-0d9c035526773ffccc38-c3dad909.json": "c0b1f1e59d57414e053e0853ef7bd0437cbe714d42078b1fb5aabfa3460f1f53",
+   "runs/REF-1529fdfd15aaf879d0af-b30c7c6a.json": "77f460fc78f190975e01814bd8a05f2f8912810bd2ac2f00763b71b7bc7ef3a4",
+   "runs/REF-1d35429998058212b036-7b8b6c0f.json": "2162065853b4aebcf34221d84bd1c2e04a77af6b13aa10a41efe2bc76647cb72",
+   "runs/REF-28dd114eba92dba72932-69584454.json": "5499090a02aa972c8418cd60041e0889c63e8a93b8601813065387842856ea62",
+   "runs/REF-2cc1aa3917d0c20479f2-a8d2c836.json": "81bc074d0d206b8567897c9ea6d8e75e2483f9ed70a53b0736fb5e3f4b99ee70",
+   "runs/REF-367a27c99fbbdca87a57-41150847.json": "0cd255256de61670fd5284b8951f27031f60f593d6bf9bcca1efc4161dd8e093",
+   "runs/REF-3f165f16cfd9f53e9b4c-3ae2b894.json": "c60788332b7d1f7cf653c163022050b5f4e7bb9638040e3316693ae182b5abc3",
+   "runs/REF-4984e2ceb111593c4b8e-2d74114e.json": "a8a93d599aad7e265f2558cee15070d3296bb5875eff880fb84ee62410819a61",
+   "runs/REF-61b2f9619475afc617ac-69f67870.json": "e26744126b4f8296875ffdd79e38787e5c045cfb58caa0271461c391de261900",
+   "runs/REF-622d2dd4805bff136162-462bdca1.json": "fb22d4c9927d663e190661ba635e54855d620c4f39209bdad0e3ea88f42fddc5",
+   "runs/REF-65e22ac68f413b8c835b-c6d57b37.json": "060ebe062d0d1b9b72ad8450722739cd113a927cd0e0a0615b6199b44a7ed730",
+   "runs/REF-7b50b1dd0fbd85ddd28c-0e3c60c8.json": "52e331a1a7bc71d68abf51b1ba96c900876ab4c3561ca416de467cd2158f3027",
+   "runs/REF-813537286009af67ae78-e617e1a2.json": "fbbc501c954081732109300a4cb65322b1b48302dceb0d2b0fa4429e2cdd43f2",
+   "runs/REF-87013f554d8e8630beec-1ffc4bd5.json": "e5f0d23bd0f6b458111df113ab7c1f5c03cabb13b0e2e3f6929dfa4dfe52e395",
+   "runs/REF-89ea93bab199080b5687-46102fe8.json": "fc6b78a920be2a57bea3386c04e382abbdf2002bb2496449a03adafe41759891",
+   "runs/REF-98bb7910287320562450-9e187be4.json": "4ac6d2e055b6b82909be32d7465c41385dbdcdb392ef35fe47ab9bc1aa78f82f",
+   "runs/REF-a03f1afd085c6259e470-d3943218.json": "a815373176726c7dca911f1b519ed1c0560c189b4e24edcbb2c704452cb11d8f",
+   "runs/REF-a3af1aaaad66e2d2bde6-dc90411a.json": "7e7cbae77b8a39126e3595e38e86fcc8002d0d7fe4c3e8f90354655674ff4e37",
+   "runs/REF-aa8d0e8d68cddb53ee4d-b4c6dff0.json": "d9b3f2edd82cd99c8e2529c62940baf33882ea94542c2b794b5b125ace5946cd",
+   "runs/REF-d12d4f57d03018e8ef0e-ee64aa15.json": "352435bf4c13633d50804156b6a05313cc3c6995a3d6611a008a220fd12be3b6",
+   "runs/REF-e84d38c25bf120eb7861-1691dc92.json": "e9ece23c7aed1fe4a92d3fa584737406c13d406513a508bd9c9500b4c7578b0e",
+   "runs/REF-f5f4e2dcb57b2336114f-828c2776.json": "9bc1eee20cd1f622ddffce737661e49e8b6c227d50a6cb44488ebda427c14154",
+   "runs/REF-f730cdd9f2e38c7034ed-eb68ee7b.json": "09598d0f3eb9289a60d3ebf21594bbe2f37305e82faf8c78def49596001cfece",
+   "runs/REF-f8a44a0828632fdb4bc0-3cd1c07e.json": "28a2567f782ea7afed74ac7b0c1411d22626471aac0454a890204420aaa3462f",
+   "seed-binding-topas-c3.json": "c07e674bd30c40d50b039e961ac8ccad9e22fcdc29cc03745edc1495d6115462",
+   "summary.json": "3dc300b90a7547fe198721c454a35ff7834f3c85afd9903e2b98ff6209b71f83"
+  },
+  "result": "OK",
+  "schema": "ionmc-v3009-topas-c3-seal-outcome-1",
+  "verify_runs": true
+ },
+ "seal_verify_log_at_U": "20261224T203933Z-c3-seal-verify-u",
+ "seen_adjacent": {
+  "cases": {
+   "He 200 MeV/u": [
+    "TD-FULL-N"
+   ],
+   "O 350 MeV/u": [
+    "TD-FULL-N",
+    "DIST",
+    "LAT-FRAG"
+   ]
+  },
+  "label": "seen-adjacent reference (V3-008 r2 case 8 / V3-013 EM-only IDD)"
+ },
+ "stop": null,
+ "stop_flags": {
+  "control_pass": [],
+  "lat_frag_report_only_ions": [],
+  "section_F_stop": false
+ }
+}

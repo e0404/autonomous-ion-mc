@@ -1,0 +1,211 @@
+{
+ "attempt": 1,
+ "backend_qualification": "b1-unqualified",
+ "case": "o300",
+ "cmd": "par-hist",
+ "code_sha": "8a9570d1fbc7f44b3e586c06894215d7f167fc47",
+ "compile_s": 0.05279385999892838,
+ "content_sha256": "57c8b4718b0028b281a0ae0fb56efc98bcfed39c94e48c0b15c28c1f4cbb5ee5",
+ "cpu_workers": 1,
+ "device": "cpu",
+ "dirty": false,
+ "eff_digest": "44a84b9ae16ec7a637de0ddceb4cc05d4893c73bf277e15c554db907df4852a6",
+ "events": 191,
+ "footer": "Not a clinical claim.",
+ "hardware": {
+  "cpu_model": "13th Gen Intel(R) Core(TM) i9-13900K",
+  "libc": "glibc 2.39",
+  "logical_cpus": 32,
+  "machine": "x86_64",
+  "platform": "Linux-6.18.40.1-microsoft-standard-WSL2-x86_64-with-glibc2.39"
+ },
+ "host_env": {
+  "IONMC_CACHE_DIR": ".ionmc-cache/ionmc-data",
+  "IONMC_REQUIRE_DATA": "1",
+  "IONMC_SINGLE_PROCESS": "1",
+  "MKL_NUM_THREADS": "1",
+  "NUMEXPR_NUM_THREADS": "1",
+  "OMP_NUM_THREADS": "1",
+  "OPENBLAS_NUM_THREADS": "1"
+ },
+ "host_env_before_numpy": true,
+ "host_record_sha256": "b233e7e94cb801dc26324ffab8a7270d5abb863a8c35602e890756d4b7ca5036",
+ "n": 200,
+ "n_batches": 10,
+ "pass": true,
+ "precision": "float64",
+ "published_sha256": "57c8b4718b0028b281a0ae0fb56efc98bcfed39c94e48c0b15c28c1f4cbb5ee5",
+ "python_vs_warp_diag_off": {
+  "channel_acc": {
+   "bitwise": true,
+   "first": "",
+   "n_mismatch": 0,
+   "pass": true
+  },
+  "counter_rows": {
+   "bitwise": true,
+   "first": "",
+   "n_mismatch": 0,
+   "pass": true
+  },
+  "counter_sums": {
+   "bitwise": true,
+   "first": "",
+   "n_mismatch": 0,
+   "pass": true
+  },
+  "edep": {
+   "bitwise": true,
+   "first": "",
+   "n_mismatch": 0,
+   "pass": true
+  },
+  "edep_sp": {
+   "bitwise": true,
+   "first": "",
+   "n_mismatch": 0,
+   "pass": true
+  },
+  "events": {
+   "bitwise": true,
+   "first": "",
+   "n_mismatch": 0,
+   "pass": true
+  },
+  "max_rel_dev": 0.0,
+  "pass": true,
+  "tally_components": {
+   "bitwise": true,
+   "first": "",
+   "n_mismatch": 0,
+   "pass": true
+  },
+  "tally_rows": {
+   "bitwise": true,
+   "first": "",
+   "n_mismatch": 0,
+   "pass": true
+  },
+  "tally_rows_bitwise": true
+ },
+ "python_vs_warp_diag_on": {
+  "channel_acc": {
+   "bitwise": true,
+   "first": "",
+   "n_mismatch": 0,
+   "pass": true
+  },
+  "counter_rows": {
+   "bitwise": true,
+   "first": "",
+   "n_mismatch": 0,
+   "pass": true
+  },
+  "counter_sums": {
+   "bitwise": true,
+   "first": "",
+   "n_mismatch": 0,
+   "pass": true
+  },
+  "edep": {
+   "bitwise": true,
+   "first": "",
+   "n_mismatch": 0,
+   "pass": true
+  },
+  "edep_sp": {
+   "bitwise": true,
+   "first": "",
+   "n_mismatch": 0,
+   "pass": true
+  },
+  "end_code": {
+   "bitwise": true,
+   "first": "",
+   "n_mismatch": 0,
+   "pass": true
+  },
+  "end_direction": {
+   "bitwise": true,
+   "first": "",
+   "n_mismatch": 0,
+   "pass": true
+  },
+  "end_energy_mev": {
+   "bitwise": true,
+   "first": "",
+   "n_mismatch": 0,
+   "pass": true
+  },
+  "end_position_mm": {
+   "bitwise": true,
+   "first": "",
+   "n_mismatch": 0,
+   "pass": true
+  },
+  "events": {
+   "bitwise": true,
+   "first": "",
+   "n_mismatch": 0,
+   "pass": true
+  },
+  "max_rel_dev": 0.0,
+  "pass": true,
+  "tally_components": {
+   "bitwise": true,
+   "first": "",
+   "n_mismatch": 0,
+   "pass": true
+  },
+  "tally_rows": {
+   "bitwise": true,
+   "first": "",
+   "n_mismatch": 0,
+   "pass": true
+  },
+  "tally_rows_bitwise": true,
+  "trace_continuous": {
+   "bitwise": true,
+   "first": "",
+   "n_mismatch": 0,
+   "pass": true
+  },
+  "trace_discrete": {
+   "bitwise": true,
+   "first": "",
+   "n_mismatch": 0,
+   "pass": true
+  }
+ },
+ "rounds": 1,
+ "row": 14,
+ "run_id": "RUN-20261216T082552Z-049a31ba",
+ "schema": "v3009-b1-1",
+ "seeds": [
+  20901421
+ ],
+ "src_ionmc_tree": "07a9beea7acdc2a4bfab0dc58ebdf961ef57128f",
+ "table_id": "d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095",
+ "thread_probe": {
+  "blas_shape": [
+   512,
+   512
+  ],
+  "method": "proc-status-threads-after-blas-matmul-v1",
+  "threads": 3
+ },
+ "verdict": "PASS",
+ "versions": {
+  "numpy": "2.5.3",
+  "python": "3.12.0",
+  "warp": "1.17.0"
+ },
+ "wall_python_s": 174.26692065800307,
+ "wall_s": 203.33886828098912,
+ "wall_warp_diag_off_s": 2.8098172059981152,
+ "wall_warp_diag_on_s": 19.868960280000465,
+ "warp_diag_on_vs_off_bitwise": {
+  "counter_rows": true,
+  "edep": true
+ }
+}

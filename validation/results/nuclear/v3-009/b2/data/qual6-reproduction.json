@@ -1,0 +1,15 @@
+{
+ "code_sha": "c53e1fff790b8a4d89d74ed256897714b5e9cf08",
+ "max_abs_deviation": 0.0,
+ "max_abs_deviation_field": "/n_pass",
+ "module_sha256_recorded": "f4033ae5481e9eaa49e11bc0139a5814dfbd419159dfa9fedfa49bb5e9e26e38",
+ "module_sha256_working_tree": "f4033ae5481e9eaa49e11bc0139a5814dfbd419159dfa9fedfa49bb5e9e26e38",
+ "not_a_clinical_claim": true,
+ "note": "reproducibility only; QUAL-6 is a recorded FAIL (A-2), never re-graded",
+ "reference_file": "validation/results/nuclear/v3-009/qual6-attempt-3.json",
+ "reference_sha256": "4003bd7920d7cb1b737ec80032e7973c4bfbd201f3e778bafb7456911f8fda3b",
+ "reproduced": true,
+ "schema": "ionmc-v3009-b2-qual6-reproduction-1",
+ "tolerance": 1e-09,
+ "verdict_recorded": "FAIL"
+}

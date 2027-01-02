@@ -1,0 +1,9 @@
+{
+  "attempts": [],
+  "created_utc": "2026-12-25T21:31:36+00:00",
+  "head": "bde514e5095f66ac31e9eadb9ec6011c0813c563",
+  "not_a_clinical_claim": true,
+  "reason": "log directory 20261225T213132Z-c3-topas-build does not exist under the test-logs root",
+  "schema": "ionmc-v3009-topas-c3-refusal-1",
+  "stop": "REF infrastructure failure"
+}

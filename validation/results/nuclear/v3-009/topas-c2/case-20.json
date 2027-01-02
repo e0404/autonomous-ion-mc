@@ -1,0 +1,158 @@
+{
+ "campaign": 2,
+ "case": 20,
+ "cuts": "CutForAllParticles = 0.05 mm; CutForElectron = 1 km (campaign 2: like the THIN kind, matched electron cut, delta electrons deposit locally); EMRangeMax = 10 GeV; Ts/MaxStepNumber = 1e7",
+ "e_per_u_mev": 250.0,
+ "histories_per_part": 5000,
+ "ion": "C",
+ "k_parts": 4,
+ "log_totals": {
+  "g4exception_blocks": 2,
+  "g4exception_by_id": {
+   "had012": 2
+  },
+  "histories_reported": 20000,
+  "killed_or_stuck_lines": 0
+ },
+ "n_total": 20000,
+ "per_part": [
+  {
+   "entrance_fluence_zp": 9.882508118947346e-05,
+   "pa_equals_thin_max_rel": 0.0,
+   "pv_removed_fraction": {
+    "z4": 0.0013199212869900152,
+    "z5": 0.00033754976311520734
+   },
+   "thin_partial": {
+    "z4": 0.0035075961248629186,
+    "z5": 0.010827110557071118
+   },
+   "thin_partial_pa": {
+    "z4": 0.0035075961248629186,
+    "z5": 0.010827110557071118
+   },
+   "thin_partial_pv": {
+    "z4": 0.003502966374071548,
+    "z5": 0.010823455868467356
+   }
+  },
+  {
+   "entrance_fluence_zp": 9.900356133778889e-05,
+   "pa_equals_thin_max_rel": 0.0,
+   "pv_removed_fraction": {
+    "z4": 0.0009049149742379473,
+    "z5": 0.000275173155717238
+   },
+   "thin_partial": {
+    "z4": 0.0020357132514861893,
+    "z5": 0.010340931333524277
+   },
+   "thin_partial_pa": {
+    "z4": 0.0020357132514861893,
+    "z5": 0.010340931333524277
+   },
+   "thin_partial_pv": {
+    "z4": 0.0020338711040816648,
+    "z5": 0.010338085786816177
+   }
+  },
+  {
+   "entrance_fluence_zp": 9.868730902671814e-05,
+   "pa_equals_thin_max_rel": 0.0,
+   "pv_removed_fraction": {
+    "z4": 0.0013536790402599386,
+    "z5": 0.00011694696098360106
+   },
+   "thin_partial": {
+    "z4": 0.002033441258214132,
+    "z5": 0.00791850842481387
+   },
+   "thin_partial_pa": {
+    "z4": 0.002033441258214132,
+    "z5": 0.00791850842481387
+   },
+   "thin_partial_pv": {
+    "z4": 0.002030688631403288,
+    "z5": 0.007917582379318064
+   }
+  },
+  {
+   "entrance_fluence_zp": 9.904699524243672e-05,
+   "pa_equals_thin_max_rel": 0.0,
+   "pv_removed_fraction": {
+    "z4": 3.494928081632723e-08,
+    "z5": 0.0003675448484784545
+   },
+   "thin_partial": {
+    "z4": 0.003363028855571147,
+    "z5": 0.009145379943245992
+   },
+   "thin_partial_pa": {
+    "z4": 0.003363028855571147,
+    "z5": 0.009145379943245992
+   },
+   "thin_partial_pv": {
+    "z4": 0.0033630287380357073,
+    "z5": 0.009142018605960475
+   }
+  }
+ ],
+ "point": {
+  "entrance_fluence_zp": 9.88907366991043e-05,
+  "pa_equals_thin_max_rel": 0.0,
+  "pv_removed_fraction": {
+   "z4": 0.000842527090951784,
+   "z5": 0.00028225261509585173
+  },
+  "thin_partial": {
+   "z4": 0.002735226065122215,
+   "z5": 0.00955867538079499
+  },
+  "thin_partial_pa": {
+   "z4": 0.002735226065122215,
+   "z5": 0.00955867538079499
+  },
+  "thin_partial_pv": {
+   "z4": 0.002732921563062472,
+   "z5": 0.009555977419671909
+  }
+ },
+ "run_ids": [
+  "REF-140ffd38cfc4a60ece37-44f94c64",
+  "REF-5463cbc5b81038e6f4e1-ed06d6f6",
+  "REF-3599c0bf265d1433197c-ae4a1048",
+  "REF-07d0a2ea234403844dea-197c82f0"
+ ],
+ "schema": "ionmc-v3009-topas-case-1",
+ "se_part_to_part": {
+  "entrance_fluence_zp": 8.308609756151273e-08,
+  "pa_equals_thin_max_rel": 0.0,
+  "pv_removed_fraction": {
+   "z4": 0.0003151725434042374,
+   "z5": 5.586880132378001e-05
+  },
+  "thin_partial": {
+   "z4": 0.0004054330635516218,
+   "z5": 0.0006507566758659671
+  },
+  "thin_partial_pa": {
+   "z4": 0.0004054330635516218,
+   "z5": 0.0006507566758659671
+  },
+  "thin_partial_pv": {
+   "z4": 0.00040536057790190125,
+   "z5": 0.0006502495296485831
+  }
+ },
+ "seal": {
+  "campaign": 2,
+  "evidence_sha": "7313726ea8cea75e37b55d1eebb72907d7729eaf",
+  "seal_manifest_commit": "59d46ffe5a6b59842d07849765f7dbfdbf12f6c7",
+  "seal_review_head": "e57e92ea0f9e1d7b452e30a80b3b1d8c5c0bb3f2",
+  "seal_review_id": "REVIEW-869174a5e5bc4d1c86324375bf7ee2af",
+  "sealing_head_sha": "5b07a40f94bfaa3645f6630f7437a3232f144da1",
+  "validation_id": "VAL-20261215-044820-7DB69A"
+ },
+ "thin": true,
+ "z_p": 6
+}

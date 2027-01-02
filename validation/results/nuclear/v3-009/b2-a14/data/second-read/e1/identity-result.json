@@ -1,0 +1,18 @@
+{
+  "metadata_mismatches": [],
+  "mismatches": [],
+  "n_mismatches": 0,
+  "n_only_in_a": 0,
+  "n_only_in_b": 0,
+  "not_a_clinical_claim": true,
+  "only_in_a": [],
+  "only_in_b": [],
+  "problems": [],
+  "reader_a_sha256": "ed5ada04b55d017d57756e517d20ea8ab020ea056979677d5ef3e36bfa42862d",
+  "reader_b_sha256": "6762db1f4ebb25470967ed2a81a5b2489451ed095035b9f4b8b054a0b5566dc4",
+  "rows_a": 10054,
+  "rows_b": 10054,
+  "schema": "ionmc-v3009-b2-e1-identity-1",
+  "utc": "2026-12-21T12:27:02+00:00",
+  "verdict": "AGREE"
+}

@@ -1,0 +1,445 @@
+{
+  "acceptance": {
+    "energy_thresholds_table_III_MeV_per_A": {
+      "4He": 13.1,
+      "6Li": 16.6,
+      "7Be": 21.0,
+      "7Li": 15.2
+    },
+    "second_telescope": "9° telescope (cross-check, Table IV)",
+    "threshold_definition": "p.6: 'the experimental energy thresholds in this experiment are determined as the required energy for a given isotope to pass through the two silicon detectors (1150 µm).' Units printed 'Eth (MeV/A)'.",
+    "z1_note": "p.7: 'a part of the high energy Z=1 particles were below the experimental energy thresholds of the thin silicon detectors. For this reason, the cross sections of Z=1 were not measured in this experiment.'",
+    "zero_degree_telescope": {
+      "detector_table_II": {
+        "CsI thickness": "12 cm",
+        "Thick Si thickness": "1 mm",
+        "Thin Si thickness": "146 µm",
+        "diameter": {
+          "CsI": "3 cm",
+          "Thick Si": "1.954 cm",
+          "Thin Si": "1.954 cm"
+        }
+      },
+      "distance_mm": "768(5) mm behind the targets",
+      "quote": "'integrated for theta values ranging from zero to a maximum theta value of θmax = 0.73◦, calculated from the solid angle of the detector. The mean angle of the detector, for a ∂σ/∂Ω distribution, is 0.36◦ in the case of a uniform distribution. ... the choice was made to represent these cross sections at 0◦, the error made on the angle being included in the error bars.'",
+      "solid_angle_msr": "0.51(3)",
+      "theta_max_deg": 0.73
+    }
+  },
+  "acquisition_sha256": "53fb966fdda9c1a08e9a9ab67918669e69a399aa8e8db9b0c66d7a591b547d70",
+  "citation": "J. Dudouet, M. Labalme, D. Cussol, C. Finck, R. Rescigno, M. Rousseau, S. Salvador, M. Vanstalle, 'Zero degree measurements of 12C fragmentation at 95 MeV/A on thin targets' (arXiv version dated October 8, 2018; journal/volume/article not printed on page 1; spec gives PRC 89 064615 (2014), arXiv:1407.0223)",
+  "energy_definition": "p.3: 'A carbon beam at 94.98(9) MeV/A was used to produce fragmentation processes on diﬀerent thin targets [C, CH2, Al, Ti].' Targets ~200 mg/cm2 (Table I); no target-centre energy given; Fig. 3 highlights 'the energy range of the 12C projectile when passing through the target'.",
+  "not_a_clinical_claim": true,
+  "notes": [
+    "No oxygen-bearing target in this experiment (targets C, CH2, Al, Ti); no O values tabulated.",
+    "CH2 values are not tabulated; the H row is tabulated directly. The paper text read does not state the H extraction formula explicitly here (it refers to the method of the previous work); 'derived-from-composite-targets' flag is reader inference.",
+    "No p/d/t/3He zero-degree values: Z=1 not measured; only most-produced isotopes (4He, 6Li, 7Li, 7Be) separated.",
+    "Not transcribed (outside spec 'zero-degree' scope): Table IV (9° cross-check, C/Al/Ti, Z=1-3; includes C 2013 Z=1 4.63(0.69), etc.) and Table VII (angle-integrated production cross sections for H, C, Al, Ti from Gaus+Exp+Exp fits including the 0° point, units b, e.g. C 4He 1.09(0.38)). These may be of interest but were excluded by the spec's 'NOTHING else' rule.",
+    "Paper states the 2011 data (S1, Dudouet 2013) were later corrected by about +5% in incident-ion number (beam-monitor recalibration), 'These corrected data have been updated on the website http://hadrontherapy-data.in2p3.fr' — so S1 published tables may be ~5% different from the corrected data (p.4; direction: 'an increase of about 5% of the estimation of the number of incident ions', i.e. cross sections decrease).",
+    "Header symbol printed as '∂σ/∂Ω (b sr−1)'."
+  ],
+  "reader": "A",
+  "schema": "ionmc-v3009-b2-transcription-1",
+  "second_read": {
+    "excluded_b_tables_outside_spec": [
+      "VII"
+    ],
+    "identity_rows_a": 16,
+    "identity_rows_b": 16,
+    "null_cells_not_compared": true,
+    "only_a": 0,
+    "only_b": 0,
+    "reader_a_file": "second-read/reader-A/S2.json",
+    "reader_a_file_sha256": "4afe16b2a8e199a618e48b9b2a5023b7a902410a0a473a06a53fa3927136adda",
+    "reader_b_file": "second-read/reader-B/S2.json",
+    "reader_b_file_sha256": "831a8e09fdb77695a8cbbd6a4e1ff3e399e43ee35f1d3d1bfa5a7f9526734161",
+    "result": "AGREE",
+    "rule": "independent second transcription by reader B from the same acquired bytes; every numeric row is matched by its FULL identity (table, projectile, target, energy, quantity, species or fragment or Z category, angle, acceptance) after the recorded label normalisation, and must hold the identical (value, unc); rows present in only one reading or differing in value fail the check",
+    "script": "second-read/compare_identity.py (re-runnable; writes second-read/identity-result.json)",
+    "value_mismatches": 0
+  },
+  "status": "OK",
+  "tables": [
+    {
+      "caption": "Diﬀerential cross sections at 0◦ per Z and for diﬀerent targets.",
+      "columns": [
+        "Target",
+        "Z=2",
+        "Z=3",
+        "Z=4",
+        "Z=5"
+      ],
+      "columns_skipped": [
+        "rows Al, Ti"
+      ],
+      "page": 11,
+      "rows": [
+        {
+          "angle_deg": 0.0,
+          "angle_window_deg": [
+            0.0,
+            0.73
+          ],
+          "energy_definition": "beam energy (incident)",
+          "energy_mev_u": 94.98,
+          "flags": [
+            "zero-degree",
+            "integrated over 0 to 0.73 deg, represented at 0 deg",
+            "derived-from-composite-targets (CH2, C) — reader inference"
+          ],
+          "projectile": "12C",
+          "quantity": "dsigma_dOmega",
+          "target": "H",
+          "unc": 2.7,
+          "unc_kind": "total",
+          "value": 9.4,
+          "value_text": "9.4(2.7)",
+          "z_frag": 2
+        },
+        {
+          "angle_deg": 0.0,
+          "angle_window_deg": [
+            0.0,
+            0.73
+          ],
+          "energy_definition": "beam energy (incident)",
+          "energy_mev_u": 94.98,
+          "flags": [
+            "zero-degree",
+            "integrated over 0 to 0.73 deg, represented at 0 deg",
+            "derived-from-composite-targets (CH2, C) — reader inference"
+          ],
+          "projectile": "12C",
+          "quantity": "dsigma_dOmega",
+          "target": "H",
+          "unc": 0.38,
+          "unc_kind": "total",
+          "value": 1.28,
+          "value_text": "1.28(0.38)",
+          "z_frag": 3
+        },
+        {
+          "angle_deg": 0.0,
+          "angle_window_deg": [
+            0.0,
+            0.73
+          ],
+          "energy_definition": "beam energy (incident)",
+          "energy_mev_u": 94.98,
+          "flags": [
+            "zero-degree",
+            "integrated over 0 to 0.73 deg, represented at 0 deg",
+            "derived-from-composite-targets (CH2, C) — reader inference"
+          ],
+          "projectile": "12C",
+          "quantity": "dsigma_dOmega",
+          "target": "H",
+          "unc": 0.42,
+          "unc_kind": "total",
+          "value": 1.31,
+          "value_text": "1.31(0.42)",
+          "z_frag": 4
+        },
+        {
+          "angle_deg": 0.0,
+          "angle_window_deg": [
+            0.0,
+            0.73
+          ],
+          "energy_definition": "beam energy (incident)",
+          "energy_mev_u": 94.98,
+          "flags": [
+            "zero-degree",
+            "integrated over 0 to 0.73 deg, represented at 0 deg",
+            "derived-from-composite-targets (CH2, C) — reader inference"
+          ],
+          "projectile": "12C",
+          "quantity": "dsigma_dOmega",
+          "target": "H",
+          "unc": 1.7,
+          "unc_kind": "total",
+          "value": 5.7,
+          "value_text": "5.7(1.7)",
+          "z_frag": 5
+        },
+        {
+          "angle_deg": 0.0,
+          "angle_window_deg": [
+            0.0,
+            0.73
+          ],
+          "energy_definition": "beam energy (incident)",
+          "energy_mev_u": 94.98,
+          "flags": [
+            "zero-degree",
+            "integrated over 0 to 0.73 deg, represented at 0 deg"
+          ],
+          "projectile": "12C",
+          "quantity": "dsigma_dOmega",
+          "target": "C",
+          "unc": 2.9,
+          "unc_kind": "total",
+          "value": 30.8,
+          "value_text": "30.8(2.9)",
+          "z_frag": 2
+        },
+        {
+          "angle_deg": 0.0,
+          "angle_window_deg": [
+            0.0,
+            0.73
+          ],
+          "energy_definition": "beam energy (incident)",
+          "energy_mev_u": 94.98,
+          "flags": [
+            "zero-degree",
+            "integrated over 0 to 0.73 deg, represented at 0 deg"
+          ],
+          "projectile": "12C",
+          "quantity": "dsigma_dOmega",
+          "target": "C",
+          "unc": 0.38,
+          "unc_kind": "total",
+          "value": 3.99,
+          "value_text": "3.99(0.38)",
+          "z_frag": 3
+        },
+        {
+          "angle_deg": 0.0,
+          "angle_window_deg": [
+            0.0,
+            0.73
+          ],
+          "energy_definition": "beam energy (incident)",
+          "energy_mev_u": 94.98,
+          "flags": [
+            "zero-degree",
+            "integrated over 0 to 0.73 deg, represented at 0 deg"
+          ],
+          "projectile": "12C",
+          "quantity": "dsigma_dOmega",
+          "target": "C",
+          "unc": 0.44,
+          "unc_kind": "total",
+          "value": 4.65,
+          "value_text": "4.65(0.44)",
+          "z_frag": 4
+        },
+        {
+          "angle_deg": 0.0,
+          "angle_window_deg": [
+            0.0,
+            0.73
+          ],
+          "energy_definition": "beam energy (incident)",
+          "energy_mev_u": 94.98,
+          "flags": [
+            "zero-degree",
+            "integrated over 0 to 0.73 deg, represented at 0 deg"
+          ],
+          "projectile": "12C",
+          "quantity": "dsigma_dOmega",
+          "target": "C",
+          "unc": 1.7,
+          "unc_kind": "total",
+          "value": 18.7,
+          "value_text": "18.7(1.7)",
+          "z_frag": 5
+        }
+      ],
+      "table": "V",
+      "units": "b/sr"
+    },
+    {
+      "caption": "Diﬀerential cross sections at 0◦ per isotope and for diﬀerent targets.",
+      "columns": [
+        "Target",
+        "4He",
+        "6Li",
+        "7Li",
+        "7Be"
+      ],
+      "columns_skipped": [
+        "rows Al, Ti"
+      ],
+      "page": 11,
+      "rows": [
+        {
+          "angle_deg": 0.0,
+          "angle_window_deg": [
+            0.0,
+            0.73
+          ],
+          "energy_definition": "beam energy (incident)",
+          "energy_mev_u": 94.98,
+          "flags": [
+            "zero-degree",
+            "integrated over 0 to 0.73 deg, represented at 0 deg",
+            "derived-from-composite-targets (CH2, C) — reader inference"
+          ],
+          "fragment": "4He",
+          "projectile": "12C",
+          "quantity": "dsigma_dOmega",
+          "target": "H",
+          "unc": 4.2,
+          "unc_kind": "total",
+          "value": 8.9,
+          "value_text": "8.9(4.2)"
+        },
+        {
+          "angle_deg": 0.0,
+          "angle_window_deg": [
+            0.0,
+            0.73
+          ],
+          "energy_definition": "beam energy (incident)",
+          "energy_mev_u": 94.98,
+          "flags": [
+            "zero-degree",
+            "integrated over 0 to 0.73 deg, represented at 0 deg",
+            "derived-from-composite-targets (CH2, C) — reader inference"
+          ],
+          "fragment": "6Li",
+          "projectile": "12C",
+          "quantity": "dsigma_dOmega",
+          "target": "H",
+          "unc": 0.32,
+          "unc_kind": "total",
+          "value": 0.75,
+          "value_text": "0.75(0.32)"
+        },
+        {
+          "angle_deg": 0.0,
+          "angle_window_deg": [
+            0.0,
+            0.73
+          ],
+          "energy_definition": "beam energy (incident)",
+          "energy_mev_u": 94.98,
+          "flags": [
+            "zero-degree",
+            "integrated over 0 to 0.73 deg, represented at 0 deg",
+            "derived-from-composite-targets (CH2, C) — reader inference"
+          ],
+          "fragment": "7Li",
+          "projectile": "12C",
+          "quantity": "dsigma_dOmega",
+          "target": "H",
+          "unc": 0.29,
+          "unc_kind": "total",
+          "value": 0.54,
+          "value_text": "0.54(0.29)"
+        },
+        {
+          "angle_deg": 0.0,
+          "angle_window_deg": [
+            0.0,
+            0.73
+          ],
+          "energy_definition": "beam energy (incident)",
+          "energy_mev_u": 94.98,
+          "flags": [
+            "zero-degree",
+            "integrated over 0 to 0.73 deg, represented at 0 deg",
+            "derived-from-composite-targets (CH2, C) — reader inference"
+          ],
+          "fragment": "7Be",
+          "projectile": "12C",
+          "quantity": "dsigma_dOmega",
+          "target": "H",
+          "unc": 0.32,
+          "unc_kind": "total",
+          "value": 0.82,
+          "value_text": "0.82(0.32)"
+        },
+        {
+          "angle_deg": 0.0,
+          "angle_window_deg": [
+            0.0,
+            0.73
+          ],
+          "energy_definition": "beam energy (incident)",
+          "energy_mev_u": 94.98,
+          "flags": [
+            "zero-degree",
+            "integrated over 0 to 0.73 deg, represented at 0 deg"
+          ],
+          "fragment": "4He",
+          "projectile": "12C",
+          "quantity": "dsigma_dOmega",
+          "target": "C",
+          "unc": 4.4,
+          "unc_kind": "total",
+          "value": 28.5,
+          "value_text": "28.5(4.4)"
+        },
+        {
+          "angle_deg": 0.0,
+          "angle_window_deg": [
+            0.0,
+            0.73
+          ],
+          "energy_definition": "beam energy (incident)",
+          "energy_mev_u": 94.98,
+          "flags": [
+            "zero-degree",
+            "integrated over 0 to 0.73 deg, represented at 0 deg"
+          ],
+          "fragment": "6Li",
+          "projectile": "12C",
+          "quantity": "dsigma_dOmega",
+          "target": "C",
+          "unc": 0.32,
+          "unc_kind": "total",
+          "value": 2.03,
+          "value_text": "2.03(0.32)"
+        },
+        {
+          "angle_deg": 0.0,
+          "angle_window_deg": [
+            0.0,
+            0.73
+          ],
+          "energy_definition": "beam energy (incident)",
+          "energy_mev_u": 94.98,
+          "flags": [
+            "zero-degree",
+            "integrated over 0 to 0.73 deg, represented at 0 deg"
+          ],
+          "fragment": "7Li",
+          "projectile": "12C",
+          "quantity": "dsigma_dOmega",
+          "target": "C",
+          "unc": 0.31,
+          "unc_kind": "total",
+          "value": 1.96,
+          "value_text": "1.96(0.31)"
+        },
+        {
+          "angle_deg": 0.0,
+          "angle_window_deg": [
+            0.0,
+            0.73
+          ],
+          "energy_definition": "beam energy (incident)",
+          "energy_mev_u": 94.98,
+          "flags": [
+            "zero-degree",
+            "integrated over 0 to 0.73 deg, represented at 0 deg"
+          ],
+          "fragment": "7Be",
+          "projectile": "12C",
+          "quantity": "dsigma_dOmega",
+          "target": "C",
+          "unc": 0.29,
+          "unc_kind": "total",
+          "value": 1.87,
+          "value_text": "1.87(0.29)"
+        }
+      ],
+      "table": "VI",
+      "units": "b/sr"
+    }
+  ],
+  "uncertainty_form": "p.10-11: 'The systematic errors have been estimated at 5-10% resulting in a total uncertainty on the zero degree cross sections of 10-15%.' Parenthesised values are uncertainties (notation as in Tables, e.g. 9.4(2.7)); 'the error made on the angle being included in the error bars'. Conclusion p.17: 'within a 10 to 15% accuracy, including statistical and systematic errors.' Confidence level not stated."
+}

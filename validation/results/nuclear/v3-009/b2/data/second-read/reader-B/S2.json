@@ -1,0 +1,554 @@
+{
+  "acceptance": {
+    "detector_TableII": {
+      "CsI": "12 cm, diameter 3 cm",
+      "thick_Si": "1 mm, diameter 1.954 cm",
+      "thin_Si": "146 µm, diameter 1.954 cm"
+    },
+    "distance_mm": "768(5)",
+    "energy_thresholds_MeV_per_A_TableIII": {
+      "4He": 13.1,
+      "6Li": 16.6,
+      "7Be": 21.0,
+      "7Li": 15.2
+    },
+    "mean_angle_uniform_deg": 0.36,
+    "nine_degree_telescope": "telescope at 9° in the chamber for cross-check (p.3)",
+    "solid_angle_msr": "0.51(3)",
+    "species_limits": "\"This analysis allowed to identify particles from Z=2 to Z=5 ... the cross sections of Z=1 were not measured in this experiment.\" (p.7)",
+    "theta_max_deg": 0.73,
+    "threshold_definition": "\"the experimental energy thresholds in this experiment are determined as the required energy for a given isotope to pass through the two silicon detectors (1150 µm)\" (p.6). Table III unit printed 'Eth (MeV/A)'.",
+    "zero_degree_cone": "\"integrated for theta values ranging from zero to a maximum theta value of θmax = 0.73°, calculated from the solid angle of the detector. The mean angle of the detector, for a ∂σ/∂Ω distribution, is 0.36° in the case of a uniform distribution ... the choice was made to represent these cross sections at 0°\" (p.10)"
+  },
+  "acquisition_sha256": "53fb966fdda9c1a08e9a9ab67918669e69a399aa8e8db9b0c66d7a591b547d70",
+  "citation": "J. Dudouet, M. Labalme, D. Cussol, C. Finck, R. Rescigno, M. Rousseau, S. Salvador, M. Vanstalle, 'Zero degree measurements of 12C fragmentation at 95 MeV/A on thin targets' (arXiv version, 'Dated: October 8, 2018' on p.1; page 1 prints no journal reference — Phys. Rev. C 89, 064615 (2014) per the transcription spec, not verified from the file)",
+  "energy_definition": "\"A carbon beam at 94.98(9) MeV/A was used to produce fragmentation processes on different thin targets [C, CH2, Al, Ti].\" (p.3). Targets ~200 mg cm−2 (Table I: C 176(2), CH2 179(2) mg cm−2). No target-centre energy tabulated; Fig. 3 highlights 'the energy range of the 12C projectile when passing through the target' (p.11).",
+  "notes": [
+    "No oxygen-bearing target in this experiment: targets were C, CH2, Al, Ti only (p.3, Table I). An 'H' row appears in Tables V-VII; this paper does not state how H is obtained (presumably the CH2/C combination of the companion paper, not stated here).",
+    "No zero-degree Z=1 (p, d, t) values: 'the cross sections of Z=1 were not measured in this experiment' (p.7).",
+    "Table IV (p.10) is a 9° cross-check (2013 vs 2011) for C, Al, Ti, Z=1..3 — not zero-degree, not transcribed. For reference only: C 2013 Z=1 4.63(0.69), Z=2 4.53(0.68), Z=3 0.34(0.05); C 2011 4.65(0.30), 4.68(0.47), 0.35(0.03) b sr−1.",
+    "Beam-monitor correction: 2011 data of Dudouet et al. [7] corrected upward by ~5% ('an increase of about 5% of the estimation of the number of incident ions'; p.4); corrected data on http://hadrontherapy-data.in2p3.fr.",
+    "Table VII Ti second fit label printed 'Exp+Gaus' (others 'Gaus+Exp'); Ti not transcribed.",
+    "Table VII values printed as e.g. '2.01(0.27)×10−1'; value/unc computed exactly by decimal scaling, value_text verbatim.",
+    "PDF text layer of Tables V-VII read cleanly."
+  ],
+  "reader": "B",
+  "status": "OK",
+  "tables": [
+    {
+      "caption": "TABLE V: Differential cross sections at 0◦ per Z and for different targets.",
+      "columns": [
+        "Target",
+        "Z=2",
+        "Z=3",
+        "Z=4",
+        "Z=5"
+      ],
+      "columns_skipped": [],
+      "page": 11,
+      "rows": [
+        {
+          "energy_definition": "incident beam energy (94.98(9) MeV/A)",
+          "energy_mev_u": 94.98,
+          "flags": [
+            "zero degree (θ from 0 to θmax = 0.73°), represented at 0°",
+            "H target (derivation not stated in this paper)"
+          ],
+          "fragment": "Z=2",
+          "projectile": "12C",
+          "quantity": "dsigma_dOmega_0deg",
+          "target": "H",
+          "unc": 2.7,
+          "unc_kind": "total",
+          "value": 9.4,
+          "value_text": "9.4(2.7)"
+        },
+        {
+          "energy_definition": "incident beam energy (94.98(9) MeV/A)",
+          "energy_mev_u": 94.98,
+          "flags": [
+            "zero degree (θ from 0 to θmax = 0.73°), represented at 0°",
+            "H target (derivation not stated in this paper)"
+          ],
+          "fragment": "Z=3",
+          "projectile": "12C",
+          "quantity": "dsigma_dOmega_0deg",
+          "target": "H",
+          "unc": 0.38,
+          "unc_kind": "total",
+          "value": 1.28,
+          "value_text": "1.28(0.38)"
+        },
+        {
+          "energy_definition": "incident beam energy (94.98(9) MeV/A)",
+          "energy_mev_u": 94.98,
+          "flags": [
+            "zero degree (θ from 0 to θmax = 0.73°), represented at 0°",
+            "H target (derivation not stated in this paper)"
+          ],
+          "fragment": "Z=4",
+          "projectile": "12C",
+          "quantity": "dsigma_dOmega_0deg",
+          "target": "H",
+          "unc": 0.42,
+          "unc_kind": "total",
+          "value": 1.31,
+          "value_text": "1.31(0.42)"
+        },
+        {
+          "energy_definition": "incident beam energy (94.98(9) MeV/A)",
+          "energy_mev_u": 94.98,
+          "flags": [
+            "zero degree (θ from 0 to θmax = 0.73°), represented at 0°",
+            "H target (derivation not stated in this paper)"
+          ],
+          "fragment": "Z=5",
+          "projectile": "12C",
+          "quantity": "dsigma_dOmega_0deg",
+          "target": "H",
+          "unc": 1.7,
+          "unc_kind": "total",
+          "value": 5.7,
+          "value_text": "5.7(1.7)"
+        },
+        {
+          "energy_definition": "incident beam energy (94.98(9) MeV/A)",
+          "energy_mev_u": 94.98,
+          "flags": [
+            "zero degree (θ from 0 to θmax = 0.73°), represented at 0°"
+          ],
+          "fragment": "Z=2",
+          "projectile": "12C",
+          "quantity": "dsigma_dOmega_0deg",
+          "target": "C",
+          "unc": 2.9,
+          "unc_kind": "total",
+          "value": 30.8,
+          "value_text": "30.8(2.9)"
+        },
+        {
+          "energy_definition": "incident beam energy (94.98(9) MeV/A)",
+          "energy_mev_u": 94.98,
+          "flags": [
+            "zero degree (θ from 0 to θmax = 0.73°), represented at 0°"
+          ],
+          "fragment": "Z=3",
+          "projectile": "12C",
+          "quantity": "dsigma_dOmega_0deg",
+          "target": "C",
+          "unc": 0.38,
+          "unc_kind": "total",
+          "value": 3.99,
+          "value_text": "3.99(0.38)"
+        },
+        {
+          "energy_definition": "incident beam energy (94.98(9) MeV/A)",
+          "energy_mev_u": 94.98,
+          "flags": [
+            "zero degree (θ from 0 to θmax = 0.73°), represented at 0°"
+          ],
+          "fragment": "Z=4",
+          "projectile": "12C",
+          "quantity": "dsigma_dOmega_0deg",
+          "target": "C",
+          "unc": 0.44,
+          "unc_kind": "total",
+          "value": 4.65,
+          "value_text": "4.65(0.44)"
+        },
+        {
+          "energy_definition": "incident beam energy (94.98(9) MeV/A)",
+          "energy_mev_u": 94.98,
+          "flags": [
+            "zero degree (θ from 0 to θmax = 0.73°), represented at 0°"
+          ],
+          "fragment": "Z=5",
+          "projectile": "12C",
+          "quantity": "dsigma_dOmega_0deg",
+          "target": "C",
+          "unc": 1.7,
+          "unc_kind": "total",
+          "value": 18.7,
+          "value_text": "18.7(1.7)"
+        }
+      ],
+      "rows_not_transcribed_by_spec": [
+        "Al",
+        "Ti"
+      ],
+      "table": "V",
+      "units": "b sr−1"
+    },
+    {
+      "caption": "TABLE VI: Differential cross sections at 0◦ per isotope and for different targets.",
+      "columns": [
+        "Target",
+        "4He",
+        "6Li",
+        "7Li",
+        "7Be"
+      ],
+      "columns_skipped": [],
+      "page": 11,
+      "rows": [
+        {
+          "energy_definition": "incident beam energy (94.98(9) MeV/A)",
+          "energy_mev_u": 94.98,
+          "flags": [
+            "zero degree (θ from 0 to θmax = 0.73°), represented at 0°",
+            "H target (derivation not stated in this paper)"
+          ],
+          "fragment": "4He",
+          "projectile": "12C",
+          "quantity": "dsigma_dOmega_0deg",
+          "target": "H",
+          "unc": 4.2,
+          "unc_kind": "total",
+          "value": 8.9,
+          "value_text": "8.9(4.2)"
+        },
+        {
+          "energy_definition": "incident beam energy (94.98(9) MeV/A)",
+          "energy_mev_u": 94.98,
+          "flags": [
+            "zero degree (θ from 0 to θmax = 0.73°), represented at 0°",
+            "H target (derivation not stated in this paper)"
+          ],
+          "fragment": "6Li",
+          "projectile": "12C",
+          "quantity": "dsigma_dOmega_0deg",
+          "target": "H",
+          "unc": 0.32,
+          "unc_kind": "total",
+          "value": 0.75,
+          "value_text": "0.75(0.32)"
+        },
+        {
+          "energy_definition": "incident beam energy (94.98(9) MeV/A)",
+          "energy_mev_u": 94.98,
+          "flags": [
+            "zero degree (θ from 0 to θmax = 0.73°), represented at 0°",
+            "H target (derivation not stated in this paper)"
+          ],
+          "fragment": "7Li",
+          "projectile": "12C",
+          "quantity": "dsigma_dOmega_0deg",
+          "target": "H",
+          "unc": 0.29,
+          "unc_kind": "total",
+          "value": 0.54,
+          "value_text": "0.54(0.29)"
+        },
+        {
+          "energy_definition": "incident beam energy (94.98(9) MeV/A)",
+          "energy_mev_u": 94.98,
+          "flags": [
+            "zero degree (θ from 0 to θmax = 0.73°), represented at 0°",
+            "H target (derivation not stated in this paper)"
+          ],
+          "fragment": "7Be",
+          "projectile": "12C",
+          "quantity": "dsigma_dOmega_0deg",
+          "target": "H",
+          "unc": 0.32,
+          "unc_kind": "total",
+          "value": 0.82,
+          "value_text": "0.82(0.32)"
+        },
+        {
+          "energy_definition": "incident beam energy (94.98(9) MeV/A)",
+          "energy_mev_u": 94.98,
+          "flags": [
+            "zero degree (θ from 0 to θmax = 0.73°), represented at 0°"
+          ],
+          "fragment": "4He",
+          "projectile": "12C",
+          "quantity": "dsigma_dOmega_0deg",
+          "target": "C",
+          "unc": 4.4,
+          "unc_kind": "total",
+          "value": 28.5,
+          "value_text": "28.5(4.4)"
+        },
+        {
+          "energy_definition": "incident beam energy (94.98(9) MeV/A)",
+          "energy_mev_u": 94.98,
+          "flags": [
+            "zero degree (θ from 0 to θmax = 0.73°), represented at 0°"
+          ],
+          "fragment": "6Li",
+          "projectile": "12C",
+          "quantity": "dsigma_dOmega_0deg",
+          "target": "C",
+          "unc": 0.32,
+          "unc_kind": "total",
+          "value": 2.03,
+          "value_text": "2.03(0.32)"
+        },
+        {
+          "energy_definition": "incident beam energy (94.98(9) MeV/A)",
+          "energy_mev_u": 94.98,
+          "flags": [
+            "zero degree (θ from 0 to θmax = 0.73°), represented at 0°"
+          ],
+          "fragment": "7Li",
+          "projectile": "12C",
+          "quantity": "dsigma_dOmega_0deg",
+          "target": "C",
+          "unc": 0.31,
+          "unc_kind": "total",
+          "value": 1.96,
+          "value_text": "1.96(0.31)"
+        },
+        {
+          "energy_definition": "incident beam energy (94.98(9) MeV/A)",
+          "energy_mev_u": 94.98,
+          "flags": [
+            "zero degree (θ from 0 to θmax = 0.73°), represented at 0°"
+          ],
+          "fragment": "7Be",
+          "projectile": "12C",
+          "quantity": "dsigma_dOmega_0deg",
+          "target": "C",
+          "unc": 0.29,
+          "unc_kind": "total",
+          "value": 1.87,
+          "value_text": "1.87(0.29)"
+        }
+      ],
+      "rows_not_transcribed_by_spec": [
+        "Al",
+        "Ti"
+      ],
+      "table": "VI",
+      "units": "b sr−1"
+    },
+    {
+      "caption": "TABLE VII: New production cross sections obtained by fitting the distributions with a gaussian and two exponential functions. They are compared to the previous ones obtained by fitting the distributions with a gaussian and an exponential function, without including the zero degree measurements, as published in Dudouet et al. [7] (but with data rectified from the beam monitor calibration correction).",
+      "columns": [
+        "Target (fit)",
+        "4He",
+        "7Li",
+        "7Be"
+      ],
+      "columns_skipped": [
+        "Rel err (in %) rows"
+      ],
+      "note": "Included because it is a tabulated per-species cross section whose Gaus+Exp+Exp fit incorporates the zero-degree points; it is angle-integrated, not a zero-degree value. Caller may drop it if out of scope.",
+      "page": 16,
+      "rows": [
+        {
+          "energy_definition": "incident beam energy (94.98(9) MeV/A)",
+          "energy_mev_u": 94.98,
+          "fit_function_as_printed": "Gaus+Exp+Exp",
+          "flags": [
+            "angle-integrated production cross section (not a zero-degree value)",
+            "fit includes zero-degree measurement"
+          ],
+          "fragment": "4He",
+          "projectile": "12C",
+          "quantity": "sigma_production_angle_integrated",
+          "target": "H",
+          "unc": 0.027,
+          "unc_kind": "total",
+          "value": 0.201,
+          "value_text": "2.01(0.27)×10−1"
+        },
+        {
+          "energy_definition": "incident beam energy (94.98(9) MeV/A)",
+          "energy_mev_u": 94.98,
+          "fit_function_as_printed": "Gaus+Exp+Exp",
+          "flags": [
+            "angle-integrated production cross section (not a zero-degree value)",
+            "fit includes zero-degree measurement"
+          ],
+          "fragment": "7Li",
+          "projectile": "12C",
+          "quantity": "sigma_production_angle_integrated",
+          "target": "H",
+          "unc": 0.0052,
+          "unc_kind": "total",
+          "value": 0.0079,
+          "value_text": "7.9(5.2)×10−3"
+        },
+        {
+          "energy_definition": "incident beam energy (94.98(9) MeV/A)",
+          "energy_mev_u": 94.98,
+          "fit_function_as_printed": "Gaus+Exp+Exp",
+          "flags": [
+            "angle-integrated production cross section (not a zero-degree value)",
+            "fit includes zero-degree measurement"
+          ],
+          "fragment": "7Be",
+          "projectile": "12C",
+          "quantity": "sigma_production_angle_integrated",
+          "target": "H",
+          "unc": 0.0075,
+          "unc_kind": "total",
+          "value": 0.0147,
+          "value_text": "1.47(0.75)×10−2"
+        },
+        {
+          "energy_definition": "incident beam energy (94.98(9) MeV/A)",
+          "energy_mev_u": 94.98,
+          "fit_function_as_printed": "Gaus+Exp",
+          "flags": [
+            "angle-integrated production cross section (not a zero-degree value)",
+            "previous fit without zero-degree points, 2011 data with beam-monitor correction"
+          ],
+          "fragment": "4He",
+          "projectile": "12C",
+          "quantity": "sigma_production_angle_integrated",
+          "target": "H",
+          "unc": 0.061,
+          "unc_kind": "total",
+          "value": 0.18,
+          "value_text": "1.80(0.61)×10−1"
+        },
+        {
+          "energy_definition": "incident beam energy (94.98(9) MeV/A)",
+          "energy_mev_u": 94.98,
+          "fit_function_as_printed": "Gaus+Exp",
+          "flags": [
+            "angle-integrated production cross section (not a zero-degree value)",
+            "previous fit without zero-degree points, 2011 data with beam-monitor correction"
+          ],
+          "fragment": "7Li",
+          "projectile": "12C",
+          "quantity": "sigma_production_angle_integrated",
+          "target": "H",
+          "unc": 0.0042,
+          "unc_kind": "total",
+          "value": 0.0073,
+          "value_text": "7.3(4.2)×10−3"
+        },
+        {
+          "energy_definition": "incident beam energy (94.98(9) MeV/A)",
+          "energy_mev_u": 94.98,
+          "fit_function_as_printed": "Gaus+Exp",
+          "flags": [
+            "angle-integrated production cross section (not a zero-degree value)",
+            "previous fit without zero-degree points, 2011 data with beam-monitor correction"
+          ],
+          "fragment": "7Be",
+          "projectile": "12C",
+          "quantity": "sigma_production_angle_integrated",
+          "target": "H",
+          "unc": 0.0034,
+          "unc_kind": "total",
+          "value": 0.0144,
+          "value_text": "1.44(0.34)×10−2"
+        },
+        {
+          "energy_definition": "incident beam energy (94.98(9) MeV/A)",
+          "energy_mev_u": 94.98,
+          "fit_function_as_printed": "Gaus+Exp+Exp",
+          "flags": [
+            "angle-integrated production cross section (not a zero-degree value)",
+            "fit includes zero-degree measurement"
+          ],
+          "fragment": "4He",
+          "projectile": "12C",
+          "quantity": "sigma_production_angle_integrated",
+          "target": "C",
+          "unc": 0.38,
+          "unc_kind": "total",
+          "value": 1.09,
+          "value_text": "1.09(0.38)"
+        },
+        {
+          "energy_definition": "incident beam energy (94.98(9) MeV/A)",
+          "energy_mev_u": 94.98,
+          "fit_function_as_printed": "Gaus+Exp+Exp",
+          "flags": [
+            "angle-integrated production cross section (not a zero-degree value)",
+            "fit includes zero-degree measurement"
+          ],
+          "fragment": "7Li",
+          "projectile": "12C",
+          "quantity": "sigma_production_angle_integrated",
+          "target": "C",
+          "unc": 0.0084,
+          "unc_kind": "total",
+          "value": 0.0545,
+          "value_text": "5.45(0.84)×10−2"
+        },
+        {
+          "energy_definition": "incident beam energy (94.98(9) MeV/A)",
+          "energy_mev_u": 94.98,
+          "fit_function_as_printed": "Gaus+Exp+Exp",
+          "flags": [
+            "angle-integrated production cross section (not a zero-degree value)",
+            "fit includes zero-degree measurement"
+          ],
+          "fragment": "7Be",
+          "projectile": "12C",
+          "quantity": "sigma_production_angle_integrated",
+          "target": "C",
+          "unc": 0.0072,
+          "unc_kind": "total",
+          "value": 0.0455,
+          "value_text": "4.55(0.72)×10−2"
+        },
+        {
+          "energy_definition": "incident beam energy (94.98(9) MeV/A)",
+          "energy_mev_u": 94.98,
+          "fit_function_as_printed": "Gaus+Exp",
+          "flags": [
+            "angle-integrated production cross section (not a zero-degree value)",
+            "previous fit without zero-degree points, 2011 data with beam-monitor correction"
+          ],
+          "fragment": "4He",
+          "projectile": "12C",
+          "quantity": "sigma_production_angle_integrated",
+          "target": "C",
+          "unc": 0.11,
+          "unc_kind": "total",
+          "value": 1.08,
+          "value_text": "1.08(0.11)"
+        },
+        {
+          "energy_definition": "incident beam energy (94.98(9) MeV/A)",
+          "energy_mev_u": 94.98,
+          "fit_function_as_printed": "Gaus+Exp",
+          "flags": [
+            "angle-integrated production cross section (not a zero-degree value)",
+            "previous fit without zero-degree points, 2011 data with beam-monitor correction"
+          ],
+          "fragment": "7Li",
+          "projectile": "12C",
+          "quantity": "sigma_production_angle_integrated",
+          "target": "C",
+          "unc": 0.0078,
+          "unc_kind": "total",
+          "value": 0.0539,
+          "value_text": "5.39(0.78)×10−2"
+        },
+        {
+          "energy_definition": "incident beam energy (94.98(9) MeV/A)",
+          "energy_mev_u": 94.98,
+          "fit_function_as_printed": "Gaus+Exp",
+          "flags": [
+            "angle-integrated production cross section (not a zero-degree value)",
+            "previous fit without zero-degree points, 2011 data with beam-monitor correction"
+          ],
+          "fragment": "7Be",
+          "projectile": "12C",
+          "quantity": "sigma_production_angle_integrated",
+          "target": "C",
+          "unc": 0.0065,
+          "unc_kind": "total",
+          "value": 0.0449,
+          "value_text": "4.49(0.65)×10−2"
+        }
+      ],
+      "rows_not_transcribed_by_spec": [
+        "Al",
+        "Ti"
+      ],
+      "table": "VII",
+      "units": "b"
+    }
+  ],
+  "uncertainty_form": "Values in parentheses are uncertainties (same notation as Tables). \"The systematic errors have been estimated at 5-10% resulting in a total uncertainty on the zero degree cross sections of 10-15%.\" (pp.10-11); \"the error made on the angle being included in the error bars\" (p.10). Confidence level not stated; treated as total."
+}

@@ -1,0 +1,143 @@
+{
+  "a13_rule_text_sha256": "12640639e116a4117afdf3b31129ff8751b940895786e8fc12385bc32e2d672d",
+  "base": 20900000,
+  "code_sha": "0ad414721a10fdcd0c899e442d42352552066893",
+  "entries": [
+    {
+      "arm": "B",
+      "candidate": "none",
+      "case": "he150",
+      "i": 1,
+      "k": 0,
+      "n": 200,
+      "purpose": "A-13 PAR-HIST at the evidence SHA",
+      "r": 45,
+      "record_sha256": null,
+      "run_id": null,
+      "seed": 20904500,
+      "status": "planned"
+    },
+    {
+      "arm": "K",
+      "candidate": "a12-k",
+      "case": "he150",
+      "i": 1,
+      "k": 1,
+      "n": 200,
+      "purpose": "A-13 PAR-HIST at the evidence SHA",
+      "r": 45,
+      "record_sha256": null,
+      "run_id": null,
+      "seed": 20904501,
+      "status": "planned"
+    },
+    {
+      "arm": "B",
+      "candidate": "none",
+      "case": "c250",
+      "i": 2,
+      "k": 10,
+      "n": 200,
+      "purpose": "A-13 PAR-HIST at the evidence SHA",
+      "r": 45,
+      "record_sha256": null,
+      "run_id": null,
+      "seed": 20904510,
+      "status": "planned"
+    },
+    {
+      "arm": "K",
+      "candidate": "a12-k",
+      "case": "c250",
+      "i": 2,
+      "k": 11,
+      "n": 200,
+      "purpose": "A-13 PAR-HIST at the evidence SHA",
+      "r": 45,
+      "record_sha256": null,
+      "run_id": null,
+      "seed": 20904511,
+      "status": "planned"
+    },
+    {
+      "arm": "B",
+      "candidate": "none",
+      "case": "o300",
+      "i": 3,
+      "k": 20,
+      "n": 200,
+      "purpose": "A-13 PAR-HIST at the evidence SHA",
+      "r": 45,
+      "record_sha256": null,
+      "run_id": null,
+      "seed": 20904520,
+      "status": "planned"
+    },
+    {
+      "arm": "K",
+      "candidate": "a12-k",
+      "case": "o300",
+      "i": 3,
+      "k": 21,
+      "n": 200,
+      "purpose": "A-13 PAR-HIST at the evidence SHA",
+      "r": 45,
+      "record_sha256": null,
+      "run_id": null,
+      "seed": 20904521,
+      "status": "planned"
+    }
+  ],
+  "family": "frag9",
+  "footer": "Not a clinical claim.",
+  "guard": {
+    "campaign2_rehearsal_max": 20905166,
+    "checked": true,
+    "sources": [
+      {
+        "n_seeds": 234,
+        "path": "validation/results/nuclear/v3-009/seed-ledger.json",
+        "sha256": "f0d221974cd312972165f624522830e57f8eed6cfba81ed32167415acd7feb82"
+      },
+      {
+        "n_seeds": 76,
+        "path": "validation/results/nuclear/v3-009/cap-probe-ledger.json",
+        "sha256": "7088598534152a8e5cf10b01e14462e1bc8bdf1dbd31ed27bb1b14ef5ced1e3c"
+      },
+      {
+        "n_seeds": 42,
+        "path": "validation/results/nuclear/v3-009/b1/seed-ledger-b1.json",
+        "sha256": "bef4deb31b80d9cc5c581290aeea8991fe559bcf68f4a2e162adcf66ce424132"
+      },
+      {
+        "n_seeds": 21,
+        "path": "validation/results/nuclear/v3-009/b2/seed-ledger.json",
+        "sha256": "637a49a912f3048524998076bc21fe2777ec30e02198b4cecc853dde7824a2f4"
+      },
+      {
+        "n_seeds": 132,
+        "path": "benchmarks/results/perf-calibration-1/seed-ledger.json",
+        "sha256": "bc2ef016c248e7a77e48de2bbab01ef6e42e7c3a13fa7bc573e0e81a49f78882"
+      }
+    ],
+    "topas_manifests": [
+      {
+        "n_bundles": 59,
+        "path": "validation/results/nuclear/v3-009/topas-frozen-bundles.json",
+        "sha256": "be9cc1fae16219e0fa3aefb4724e22e482093c77041b2c0a047924de3563c987"
+      },
+      {
+        "n_bundles": 37,
+        "path": "validation/results/nuclear/v3-009/topas-frozen-bundles-c2.json",
+        "sha256": "1999d07111b520f8307a86f79f966876370c1027263222542f8f7f8405a88785"
+      }
+    ]
+  },
+  "not_a_clinical_claim": true,
+  "plan_rel": "validation/plans/v3-009-acceptance.md",
+  "plan_sha256": "3f7824fd7cd571ca4ea30c404af2dc463f2e698c78c510c8240cd358fe0f1402",
+  "row": 45,
+  "rule": "seed = 20900000 + 100 * 45 + k; k = 10 (i - 1) + a; i = 1, 2, 3 for He 150, C 250, O 300; a = 0 (B), 1 (K) (A-13 clarification 4 (g), item (8))",
+  "schema": 1,
+  "src_ionmc_tree": "f272f9f96a68b1c45bab835561b75fe80cb76a0c"
+}

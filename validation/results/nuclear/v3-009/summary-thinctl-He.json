@@ -1,0 +1,273 @@
+{
+ "unit": "thinctl-He",
+ "ion": "He",
+ "e_per_u": 220.0,
+ "control": "partial_zpm1_x1p5",
+ "nuclear": true,
+ "n": 1000,
+ "seeds": [
+  20903200
+ ],
+ "table_id": "d882c587a07ef61e31aa60e1f979604066df15ab12256c363c3203a6b556d095",
+ "code_sha": "7313726ea8cea75e37b55d1eebb72907d7729eaf",
+ "dirty": false,
+ "eff_digest": "345d96a459c015f94bf77b99dbfa179240505a8ad4ae874edf43573637c5f0f4",
+ "run_ids": [
+  "RUN-20261215T034930Z-5f8def59"
+ ],
+ "combine_rule": "exact-int-concat-v1",
+ "input_partial_digests": {
+  "thinctl-He-s0.pkl": "d7be5e7f3d9a676190e24dbdd89562188f570f56cf115ca4316f79af3c35242c"
+ },
+ "effective_control": "partial_zpm1_x1p5",
+ "valid": true,
+ "path_terms_rule": "ion-nuclear-path-terms-v2",
+ "idd_mev_per_primary_1mm": [
+  1.6932593296105043,
+  1.683569906626828,
+  1.6918401915933934,
+  1.6979730886667965,
+  1.6976896948004139,
+  1.7102396480767055,
+  1.688772585347295,
+  1.6831574468621984,
+  1.7938728931220251,
+  1.7012286792779343,
+  1.6981645544962958,
+  1.7003614951437336,
+  1.6929606507364663,
+  1.701235958091915,
+  1.7096721479343244,
+  1.6956761203706268,
+  1.6841445593992248,
+  1.7071843422474338,
+  1.7262421360807498,
+  1.769213547340594
+ ],
+ "peak_mm": 8.5,
+ "r80_mm": NaN,
+ "r20_mm": NaN,
+ "r20_minus_r80_mm": NaN,
+ "r80_batch_se_mm": 1.5274509923801685,
+ "r80_n_valid_batches": 2,
+ "tail_fractions_r80_plus_1_to_10cm": null,
+ "throughput_hist_per_s": 30.93618200563554,
+ "wall_s": 32.32460941100726,
+ "let_t_depth_curve_kev_um": [
+  1.6798401849258424,
+  1.681859175765429,
+  1.6827904836530354,
+  1.6833444622001787,
+  1.68538888709586,
+  1.6841116136897967,
+  1.6819273418133815,
+  1.6834568915938846,
+  1.6782604265686896,
+  1.6725311336739634,
+  1.6678316017899992,
+  1.6678779871469493,
+  1.6679133525989502,
+  1.6677243791722798,
+  1.6695872484659953,
+  1.665919499130393,
+  1.6660383621988593,
+  1.6609591672858908,
+  1.6599426683416214,
+  1.6598664954864826
+ ],
+ "let_d_depth_curve_kev_um": [
+  1.6798569956213307,
+  1.6818762010024417,
+  1.6836245484486745,
+  1.685290054263432,
+  1.6873379715354002,
+  1.6885291040427797,
+  1.6895265357398699,
+  1.6914275231341644,
+  1.691371081119532,
+  1.6912457114290653,
+  1.6915644242796712,
+  1.6931172517767419,
+  1.694674112576772,
+  1.6961834057103602,
+  1.6982537202825403,
+  1.698904458040694,
+  1.7005056223670683,
+  1.7006364040036264,
+  1.7018479141268739,
+  1.7034028259537188
+ ],
+ "let_d_eps_depth_curve_kev_um": [
+  1.679869690997808,
+  1.6819009984666309,
+  1.6835262196290117,
+  1.6852127046643075,
+  1.6873930641270662,
+  1.6886279888828812,
+  1.689802118774282,
+  1.691176593525526,
+  1.6913051610447867,
+  1.6918134346163711,
+  1.691737618960334,
+  1.693385360022437,
+  1.6954255889369187,
+  1.6964898773963604,
+  1.698226685025889,
+  1.6985315865454045,
+  1.700407083914111,
+  1.7008794648139043,
+  1.7016827748135048,
+  1.7033359019241905
+ ],
+ "fluence_per_z_2mm": {
+  "1": [
+   0.0,
+   1.433977932698781e-07,
+   3.3516425637303656e-07,
+   8.272434815510222e-07,
+   1.8028076312711168e-06,
+   2.808259602075213e-06,
+   3.150379017815021e-06,
+   3.4975449216874957e-06,
+   4.1940909166355134e-06,
+   4.859275710931297e-06
+  ],
+  "2": [
+   0.00010000005611819058,
+   9.99289884405203e-05,
+   9.983426912286072e-05,
+   9.959155041402538e-05,
+   9.911324942983297e-05,
+   9.862369426052794e-05,
+   9.84585534883568e-05,
+   9.828765049484851e-05,
+   9.794302819802858e-05,
+   9.76157529298812e-05
+  ]
+ },
+ "survival_primary_zp": [
+  1.0007901389602725,
+  1.000078901049294,
+  0.9991309599904338,
+  0.996701856450167,
+  0.9919150700520774,
+  0.9870156529423666,
+  0.9853629413065468,
+  0.9836525619601619,
+  0.9802036179324146,
+  0.9769282811595995
+ ],
+ "planes_per_z": {
+  "1": [
+   0.0,
+   0.0,
+   0.0,
+   0.0
+  ],
+  "2": [
+   0.00010000005611819058,
+   0.00010000005611819058,
+   0.00010000005611819058,
+   0.00010000005611819058
+  ]
+ },
+ "lateral_second_moment_mm2_z1_z2_at_0p5_0p95_r80": {
+  "1": [
+   NaN,
+   NaN
+  ],
+  "2": [
+   21.715232424671886,
+   21.715232424671886
+  ]
+ },
+ "sr1": {
+  "kappa_z1": 1.3,
+  "M_p_estimate": 9.555804993385795e-05,
+  "M_d_estimate": 0.00010112136289904268,
+  "M_t_estimate": 6.271636921690956e-05,
+  "M_estimate": 0.00025939578204981016
+ },
+ "counters_summary": {
+  "combined": {
+   "n_histories": 1000,
+   "counts": {
+    "queue_overflow": 0,
+    "genealogy_overflow": 0,
+    "generation_cap_overflow": 0,
+    "fragment_above_domain": 0,
+    "secondary_proton_above_250": 9,
+    "partition_failure": 0,
+    "fragment_untabulated": 0
+   },
+   "fractions": {
+    "generation_cap_overflow": 0.0,
+    "fragment_above_domain": 0.0,
+    "secondary_proton_above_250": 0.009,
+    "partition_failure": 0.0,
+    "fragment_untabulated": 0.0,
+    "fragment_above_domain_energy_fraction": 0.0
+   },
+   "report_only": {
+    "partition_lambda_fallback": {
+     "count": 0,
+     "fraction": 0.0
+    }
+   },
+   "bounds": {
+    "generation_cap_overflow": 0.001,
+    "fragment_above_domain": 0.0001,
+    "fragment_untabulated": 0.0001,
+    "partition_failure": 0.0001,
+    "fragment_above_domain_energy_fraction": 0.0001,
+    "exact_zero": [
+     "queue_overflow",
+     "genealogy_overflow"
+    ]
+   },
+   "violations": [],
+   "within_bounds": true
+  },
+  "per_shard": [
+   {
+    "n_histories": 1000,
+    "counts": {
+     "queue_overflow": 0,
+     "genealogy_overflow": 0,
+     "generation_cap_overflow": 0,
+     "fragment_above_domain": 0,
+     "secondary_proton_above_250": 9,
+     "partition_failure": 0,
+     "fragment_untabulated": 0
+    },
+    "fractions": {
+     "generation_cap_overflow": 0.0,
+     "fragment_above_domain": 0.0,
+     "secondary_proton_above_250": 0.009,
+     "partition_failure": 0.0,
+     "fragment_untabulated": 0.0,
+     "fragment_above_domain_energy_fraction": 0.0
+    },
+    "report_only": {
+     "partition_lambda_fallback": {
+      "count": 0,
+      "fraction": 0.0
+     }
+    },
+    "bounds": {
+     "generation_cap_overflow": 0.001,
+     "fragment_above_domain": 0.0001,
+     "fragment_untabulated": 0.0001,
+     "partition_failure": 0.0001,
+     "fragment_above_domain_energy_fraction": 0.0001,
+     "exact_zero": [
+      "queue_overflow",
+      "genealogy_overflow"
+     ]
+    },
+    "violations": [],
+    "within_bounds": true
+   }
+  ]
+ }
+}

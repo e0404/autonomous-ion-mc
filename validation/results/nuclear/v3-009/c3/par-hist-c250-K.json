@@ -1,0 +1,250 @@
+{
+  "a13_rule_text_sha256": "12640639e116a4117afdf3b31129ff8751b940895786e8fc12385bc32e2d672d",
+  "arm": "K",
+  "backend": "python-vs-warp-cpu",
+  "bound_run_id": "RUN-20261223T033209Z-4463f852",
+  "candidate": "a12-k",
+  "case": "c250",
+  "cmd": "par-hist",
+  "code_sha": "87b9f250d0360e9854c92b039a43b21fbc35ff80",
+  "compile_s": 0.05388548399787396,
+  "cpu_workers": 1,
+  "dirty": false,
+  "eff_digest": "7bd9d50dd07daf54892b5a1b8f58b3c10bb5aba07941594d17533512aef09f58",
+  "events": 142,
+  "footer": "Not a clinical claim.",
+  "gate": "A-13 clarification 4 (g); not a B1 attempt",
+  "hardware": {
+    "cpu_model": "13th Gen Intel(R) Core(TM) i9-13900K",
+    "libc": "glibc 2.39",
+    "logical_cpus": 32,
+    "machine": "x86_64",
+    "platform": "Linux-6.18.40.1-microsoft-standard-WSL2-x86_64-with-glibc2.39"
+  },
+  "hold_amendment_heading": "### Amendment A-15 \u2014 disposition of the A-14 FIRED row: H1-12C FIRED and uncorrected (2026-12-22)",
+  "hold_disposition_sha256": "3710f5adc94a8ea0a77b3490c2191192fc7a5bc81964ba2e6d72491af0c4d2b7",
+  "hold_marker_sha256": "a00dfc4bf1276d9223564d05993f51ef5eec59ff951629a66bf70fa75fc8a02f",
+  "hold_outcome": "answered",
+  "hold_response_sha256": "68364ca3c4b37b16f4ef4d2dbc4089c978a52b3e590e44a3bcf21ed08225a537",
+  "host_env": {
+    "IONMC_CACHE_DIR": ".ionmc-cache/ionmc-data",
+    "IONMC_REQUIRE_DATA": "1",
+    "IONMC_SINGLE_PROCESS": "1",
+    "MKL_NUM_THREADS": "1",
+    "NUMEXPR_NUM_THREADS": "1",
+    "OMP_NUM_THREADS": "1",
+    "OPENBLAS_NUM_THREADS": "1"
+  },
+  "host_env_before_numpy": true,
+  "host_record_sha256": "d07f531aed21811e9e562a1ac6689b41e0b5c6d883dc6f2fdd4301dc99d5dcc6",
+  "ion_candidate": {
+    "evidence_class": "a13-candidate",
+    "k1_status": "UNVALIDATED",
+    "labels": [
+      "single-node",
+      "same-technique"
+    ],
+    "name": "a12-k",
+    "table_id": "d89fb4213fd1bfdb78f5b6d662fa7b2a5877002ce60c2b75fca3202d95587f8a"
+  },
+  "ledger_entry": {
+    "arm": "K",
+    "candidate": "a12-k",
+    "case": "c250",
+    "i": 2,
+    "k": 11,
+    "n": 200,
+    "purpose": "A-13 PAR-HIST at the evidence SHA",
+    "r": 45,
+    "record_sha256": null,
+    "run_id": null,
+    "seed": 20904511,
+    "status": "planned"
+  },
+  "ledger_sha256": "0c470112fab29f41f9135949caa2a21831a09ae2c1083ab7cde598f329569d2c",
+  "mode": "evidence",
+  "n": 200,
+  "n_batches": 10,
+  "not_a_clinical_claim": true,
+  "npz_sha256": "160def0dec458c58be67b67f95b64da0555aed5c44680b91c44c698915a7a815",
+  "parhist_ledger_sha256": "5276a4cec24a74987618942c3d7e202570604e3e6b54fc34aa831a23879aace6",
+  "pass": true,
+  "plan_sha256": "fc1ee50734ea9994941af30772c83fff1a5b71059f206b5554ea1574234b70fd",
+  "precision": "float64",
+  "predicates_sha256": "e77efa5c5c825aa29f7234501f9dad4a12fd7488c77552c17efed012cad9e05e",
+  "published_record_sha256": "2618692550a6ad44b2bb10dbf77f8870911d9c685801189420bace27ecb55319",
+  "python_vs_warp_diag_off": {
+    "channel_acc": {
+      "bitwise": true,
+      "first": "",
+      "n_mismatch": 0,
+      "pass": true
+    },
+    "counter_rows": {
+      "bitwise": true,
+      "first": "",
+      "n_mismatch": 0,
+      "pass": true
+    },
+    "counter_sums": {
+      "bitwise": true,
+      "first": "",
+      "n_mismatch": 0,
+      "pass": true
+    },
+    "edep": {
+      "bitwise": true,
+      "first": "",
+      "n_mismatch": 0,
+      "pass": true
+    },
+    "edep_sp": {
+      "bitwise": true,
+      "first": "",
+      "n_mismatch": 0,
+      "pass": true
+    },
+    "events": {
+      "bitwise": true,
+      "first": "",
+      "n_mismatch": 0,
+      "pass": true
+    },
+    "max_rel_dev": 0.0,
+    "pass": true,
+    "tally_components": {
+      "bitwise": true,
+      "first": "",
+      "n_mismatch": 0,
+      "pass": true
+    },
+    "tally_rows": {
+      "bitwise": true,
+      "first": "",
+      "n_mismatch": 0,
+      "pass": true
+    },
+    "tally_rows_bitwise": true
+  },
+  "python_vs_warp_diag_on": {
+    "channel_acc": {
+      "bitwise": true,
+      "first": "",
+      "n_mismatch": 0,
+      "pass": true
+    },
+    "counter_rows": {
+      "bitwise": true,
+      "first": "",
+      "n_mismatch": 0,
+      "pass": true
+    },
+    "counter_sums": {
+      "bitwise": true,
+      "first": "",
+      "n_mismatch": 0,
+      "pass": true
+    },
+    "edep": {
+      "bitwise": true,
+      "first": "",
+      "n_mismatch": 0,
+      "pass": true
+    },
+    "edep_sp": {
+      "bitwise": true,
+      "first": "",
+      "n_mismatch": 0,
+      "pass": true
+    },
+    "end_code": {
+      "bitwise": true,
+      "first": "",
+      "n_mismatch": 0,
+      "pass": true
+    },
+    "end_direction": {
+      "bitwise": true,
+      "first": "",
+      "n_mismatch": 0,
+      "pass": true
+    },
+    "end_energy_mev": {
+      "bitwise": true,
+      "first": "",
+      "n_mismatch": 0,
+      "pass": true
+    },
+    "end_position_mm": {
+      "bitwise": true,
+      "first": "",
+      "n_mismatch": 0,
+      "pass": true
+    },
+    "events": {
+      "bitwise": true,
+      "first": "",
+      "n_mismatch": 0,
+      "pass": true
+    },
+    "max_rel_dev": 0.0,
+    "pass": true,
+    "tally_components": {
+      "bitwise": true,
+      "first": "",
+      "n_mismatch": 0,
+      "pass": true
+    },
+    "tally_rows": {
+      "bitwise": true,
+      "first": "",
+      "n_mismatch": 0,
+      "pass": true
+    },
+    "tally_rows_bitwise": true,
+    "trace_continuous": {
+      "bitwise": true,
+      "first": "",
+      "n_mismatch": 0,
+      "pass": true
+    },
+    "trace_discrete": {
+      "bitwise": true,
+      "first": "",
+      "n_mismatch": 0,
+      "pass": true
+    }
+  },
+  "rounds": 1,
+  "row": 14,
+  "schema": "ionmc-v3009-c3-par-hist-1",
+  "schema_copy": "ionmc-v3009-c3-par-hist-record-1",
+  "seed_row": 45,
+  "seeds": [
+    20904511
+  ],
+  "src_ionmc_tree": "f272f9f96a68b1c45bab835561b75fe80cb76a0c",
+  "table_id": "d89fb4213fd1bfdb78f5b6d662fa7b2a5877002ce60c2b75fca3202d95587f8a",
+  "thread_probe": {
+    "blas_shape": [
+      512,
+      512
+    ],
+    "method": "proc-status-threads-after-blas-matmul-v1",
+    "threads": 1
+  },
+  "verdict": "PASS",
+  "versions": {
+    "numpy": "2.5.3",
+    "python": "3.12.0",
+    "warp": "1.17.0"
+  },
+  "wall_python_s": 116.40077020099852,
+  "wall_s": 133.4502177380491,
+  "wall_warp_diag_off_s": 1.9815880269743502,
+  "wall_warp_diag_on_s": 10.50773710408248,
+  "warp_diag_on_vs_off_bitwise": {
+    "counter_rows": true,
+    "edep": true
+  }
+}

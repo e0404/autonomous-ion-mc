@@ -46,6 +46,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
+from ionmc import nuclear_controls as _nuclear_controls
 from ionmc._wpfunc import python_twin
 from ionmc.config import (
     MAX_REJECTION_ATTEMPTS,
@@ -77,8 +78,26 @@ from ionmc.transport.channels import (
     MAX_PARTICLES,
 )
 from ionmc.transport.funcs import BIG_LENGTH_MM, make_transport_funcs
-from ionmc.transport.run import channel_columns
+from ionmc.transport.ion_event_host import (
+    ION_EVENT_ATTEMPTS as ION_EVENT_ATTEMPTS,
+)
+from ionmc.transport.ion_event_host import (
+    ION_EVENT_BLOCKS as ION_EVENT_BLOCKS,
+)
+from ionmc.transport.ion_event_host import (
+    ION_EVENT_BLOCKS_PER_ATTEMPT as ION_EVENT_BLOCKS_PER_ATTEMPT,
+)
+from ionmc.transport.ion_event_host import (
+    IonEventContext,
+    IonEventRequest,
+    apply_ion_event_outcome,
+    ion_element_index,
+    ion_event_outcome,
+    partition_failure_resume,
+)
+from ionmc.transport.run import channel_columns, checked_merge_partials
 from ionmc.transport.scoring_ref import ReferenceChannelScorer
+from ionmc.transport.species_raw import SpeciesBeamletRaw
 from ionmc.transport.tally import (
     COUNTER_NAMES,
     END_CUTOFF,
@@ -87,6 +106,8 @@ from ionmc.transport.tally import (
     END_SOURCE_REJECTED,
     END_TRUNCATED,
     ION_COUNTER_NAMES,
+    ION_NUCLEAR_COUNTER_NAMES,
+    ION_NUCLEAR_TALLY_NAMES,
     N_FIXED_TALLIES,
     NUCLEAR_COUNTER_NAMES,
     NUCLEAR_TALLY_NAMES,
@@ -102,7 +123,6 @@ from ionmc.transport.tally import (
     RawTransport,
     build_diagnostics,
     exact_components,
-    merge_partials,
     rows_to_partial,
 )
 
@@ -125,6 +145,14 @@ STACK_CAPACITY = MAX_PARTICLES
 """Capacity of the per-history LIFO particle stack (decision 0041 section 3)."""
 NUC_SPECIES_KEYS = ("n", "p", "d", "a", "g")
 """Light-product keys of the nuclear event diagnostics (``ionmc.nuclear.events.SPECIES``)."""
+ION_GENERATION_CAP = 6
+"""Z >= 2 fragments interact up to this generation; deeper interaction points are suppressed and
+counted in ``generation_cap_overflow`` (decision 0047 section 6).  Decision 0047 A-7(iii): the
+candidate cap of the generation-cap probe (confirmed or STOPped by the probe record); the sealed
+campaign-1 records were produced at cap 3 and are verified under the cap-3 override of the
+campaign-1 verification path."""
+SP_PITCH_MM = 2.0  # D5 depth-crossing plane pitch (A-11 clarification 3 (5))
+_PDT = "pdt"
 END_NUCLEAR = 5
 """History end code (diagnostics only, not part of ``tally``): the primary ended in a nuclear
 event."""
@@ -178,18 +206,23 @@ def sample_source(
     return energy, (px, py, pz)
 
 
+N_SPECIES_SLICES = 16
+"""Species slices of an ion + nuclear run: index 2 (Z - 1) + (0 primary | 1 secondary), Z = 1..8."""
+
+
 def run_reference(eff: EffectiveConfig) -> RawTransport:
     """Transport ``n_histories`` primaries with the Python reference loop (float64)."""
     n = eff.n_histories
     part = run_reference_range(eff, 0, n)
     diag = eff.requested.diagnostics
-    raw = merge_partials(
+    raw = checked_merge_partials(
         [part],
         n,
         len(eff.requested.scoring),
         channel_columns(eff),
-        eff.nuclear is not None,
+        eff.nuclear is not None or eff.ion_nuclear is not None,
         eff.is_ion,
+        eff.ion_nuclear is not None,
     )
     raw.diagnostics = build_diagnostics(
         [part], diag.track_end_positions, diag.escape_records, diag.trace_histories
@@ -207,6 +240,36 @@ def run_reference_range(eff: EffectiveConfig, h0: int, h1: int) -> PartialTransp
 def f_short_t(tt: float, r0: float, f_short: object) -> bool:
     """True for a step in the inverse-range branch (not the short linear one, not end of range)."""
     return float(f_short) * r0 <= tt < r0  # type: ignore[arg-type]
+
+
+class _RefSink:
+    """Side-effect sink of the Python reference for ``apply_ion_event_outcome``: counters and
+    tallies of the runner, the deposit of the interacting parent, the live particle stack."""
+
+    __slots__ = ("batch", "ref", "stack")
+
+    def __init__(self, ref: _Reference, batch: int, stack: list[tuple[float, ...]]) -> None:
+        self.ref, self.batch, self.stack = ref, batch, stack
+
+    def count(self, name: str, k: int) -> None:
+        self.ref.counters[name] += k
+
+    def ntally(self, name: str, x: float) -> None:
+        self.ref.ntallies[name] += x
+
+    def tally(self, name: str, x: float) -> None:
+        self.ref.tallies[name] += x
+
+    def deposit_point(
+        self, pos: tuple[float, float, float], e: float, species: int, gen: int
+    ) -> None:
+        self.ref._deposit_point(self.batch, pos, e, species, gen)
+
+    def push(self, entry: tuple[float, ...]) -> bool:
+        if len(self.stack) >= STACK_CAPACITY:
+            return False
+        self.stack.append(entry)
+        return True
 
 
 class _Reference:
@@ -249,6 +312,14 @@ class _Reference:
             self.map_eval = im.evaluation
             self.map_tab = None if im.table is None else im.table.tolist()
         self.trunc_diag = ph.truncated_hinge_diagnostic
+        self.frag_local = "fragments_local" in ph.nuclear_control.split("+")  # diagnostic control
+        # D5 secondary-proton diagnostic (A-11 clarification 3): None for every other control
+        self.sp_mode = _nuclear_controls.secondary_proton_mode(ph.nuclear_control)
+        self._sp_ctx = False  # per particle: a fragment proton (species p, generation >= 1)
+        self._sp_nuc: Any = None  # D5ProtonSetup (0041 table and rows)
+        self._sp_tau, self._sp_interacted = 0.0, False
+        self._sp_marked: set[int] = set()  # genealogy ids of products of a fragment-proton event
+        self._sp_d5: dict[str, Any] = {}
         self.straggle_attempt = (
             self.EM.straggle_attempt_gamma
             if ph.straggling_model == "bohr_gamma_v1"
@@ -274,6 +345,17 @@ class _Reference:
         self.edep: list[NDArray[np.int64]] = [
             alloc_zeros("grid", (self.n_batches, g.n_voxels), np.int64) for g in self.grids
         ]
+        # ion + nuclear runs (decision 0047 rule E): the same integer quanta again, per species
+        # slice 2 (Z - 1) + (0 primary | 1 secondary), summing to ``edep`` exactly; None otherwise
+        self.edep_sp: list[NDArray[np.int64]] | None = (
+            [
+                alloc_zeros("grid", (self.n_batches, N_SPECIES_SLICES, g.n_voxels), np.int64)
+                for g in self.grids
+            ]
+            if eff.ion_nuclear is not None
+            else None
+        )
+        self._slice_override = -1
         self.outside = [0.0] * len(self.grids)
         self.quant = [0.0] * len(self.grids)
         self.tallies = dict.fromkeys(TALLY_NAMES, 0.0)
@@ -285,6 +367,12 @@ class _Reference:
             ION_COUNTER_NAMES if self.is_ion else ()
         )
         self.ntallies: dict[str, float] = {}
+        self.ntally_names: tuple[str, ...] = ()
+        self.ion_nuc = eff.ion_nuclear
+        self.p_ion = self.is_ion  # per particle: Z >= 2 (EM-only Z = 1 secondaries of ion runs)
+        self.z_cur, self.a_cur = int(cfg.source.projectile.z), int(cfg.source.projectile.a)
+        self._ion_rows_sp: tuple[Any, ...] | None = None
+        self._m_on, self._m_tau, self._max_alive_charge = False, 0.0, 0
         self.nuc_diag: dict[str, dict[str, Any]] = {}  # nuclear event diagnostics (nuclear runs)
         if self.nuc is not None:  # conditional nuclear blocks (decision 0041 sections 2-5)
             self.counter_names = COUNTER_NAMES + NUCLEAR_COUNTER_NAMES
@@ -294,7 +382,28 @@ class _Reference:
             self.e_cut_p, self.e_cut_d = self.e_cut, float(self.nuc.e_cut_deuteron_mev)
             self._models: dict[int, tuple[object, dict[str, np.ndarray]]] = {}
             self.counters = dict.fromkeys(self.counter_names, 0)
+            self.ntally_names = NUCLEAR_TALLY_NAMES
             self.ntallies = dict.fromkeys(NUCLEAR_TALLY_NAMES, 0.0)
+        if self.ion_nuc is not None:  # ion + nuclear (decision 0047): counter/tally block order 9
+            self.NU = python_twin(make_nuclear)
+            self.primary_id = self.ion_nuc.primary_id
+            self.counter_names = (
+                COUNTER_NAMES
+                + ION_COUNTER_NAMES
+                + NUCLEAR_COUNTER_NAMES
+                + ION_NUCLEAR_COUNTER_NAMES
+            )
+            self.ntally_names = NUCLEAR_TALLY_NAMES + ION_NUCLEAR_TALLY_NAMES
+            self.counters = dict.fromkeys(self.counter_names, 0)
+            self.ntallies = dict.fromkeys(self.ntally_names, 0.0)
+            self.sp_mass = {i: r(p.mass_mev) for i, p in self.ion_nuc.species.items()}
+            self._sp_mapping: dict[int, Any] = {self.primary_id: eff.ion_mapping}
+            self._lng: dict[int, NDArray[np.float64]] = {}
+            self._ev_ctx = IonEventContext(
+                self.ion_nuc, self.frag_local, self.K, self.R, self.NU, self.sp_mass, self._lng
+            )
+            if self.sp_mode is not None:
+                self._sp_setup()
         self.e_table_max = float(self.tab.e_max_mev.min())
         # beamlet set (V3-007): the offsets s_j, the unit directions and the influence accumulators
         src0 = cfg.source
@@ -305,8 +414,10 @@ class _Reference:
             self.offsets_list = [int(x) for x in self.beamlet_set.offsets()]
             self.beamlet_dirs = [b.unit_direction() for b in self.beamlet_set.beamlets]
         self.infl_grid = -1  # index of the influence grid (-1: no influence)
-        self.infl: NDArray[np.int64] | None = None  # int64 [G B, V_inf], allocated by run_range
+        # int64 [G B, V_inf] (ion + nuclear: [N_SPECIES_SLICES, G B, V_inf]), allocated by run_range
+        self.infl: NDArray[np.int64] | None = None
         self.infl_row = 0  # row of the history being transported
+        self.infl_slices: list[tuple[BeamletAccumulation, ...]] = []  # per beamlet, ion + nuclear
         if cfg.influence is not None:
             self.infl_grid = [g.name for g in self.grids].index(cfg.influence.grid)
         # scoring channels (decision 0040): None without tallies, then the qualified path is
@@ -316,8 +427,94 @@ class _Reference:
             self.scorer = ReferenceChannelScorer(
                 eff.channels, self.grids, self.n_batches, tables=self.tab,
                 a_nucleon=cfg.source.projectile.a,
-            )  # fmt: skip
+                species_tables=None if eff.ion_nuclear is None else eff.ion_nuclear.tables,
+            )  # fmt: skip  # ion + nuclear: every species at its own water row (V3-009 S6b)
             self.species_id = species_of_projectile(cfg.source.projectile).id
+
+    # -- D5 secondary-proton diagnostic (V3-009 A-11 clarification 3) -------------------------
+    def _sp_setup(self) -> None:
+        """Bind the 0041 proton table and rows, the proton / deuteron masses and cutoffs of the
+        shared ``_event`` and the per-batch depth-crossing arrays (2 mm planes)."""
+        it = self.ion_nuc
+        assert it is not None and it.d5_proton is not None
+        self._sp_nuc = it.d5_proton
+        self.mass_p, self.mass_d = self.sp_mass[0], self.sp_mass[1]
+        self.e_cut_p, self.e_cut_d = float(it.e_cut_mev[0]), float(it.e_cut_mev[1])
+        self._models = {}
+        self._sp_reset()
+
+    def _sp_reset(self) -> None:
+        z_lo = float(self.geo.lower_mm[2])
+        z_hi = min(float(self.geo.world_upper_mm[2]), float(self.z_clip))
+        n_pl = max(int(math.ceil((z_hi - z_lo) / SP_PITCH_MM)), 1)
+        b = self.n_batches
+        self._sp_d5 = {
+            "z_lo": z_lo,
+            "n_planes": n_pl,
+            "sp_cross_total": np.zeros((b, n_pl), dtype=np.int64),
+            "sp_cross_unint": np.zeros((b, n_pl), dtype=np.int64),
+            "sp_cross_exptau": np.zeros((b, n_pl), dtype=np.float64),
+            "sp_tau_sum": np.zeros((b, n_pl), dtype=np.float64),
+            "sp_interactions": np.zeros(b, dtype=np.int64),
+            "sp_track_above_250_mm": np.zeros(b, dtype=np.float64),
+        }
+
+    def _sp_step(
+        self, batch: int, m: int, rho: float, s_act: float, e_pre: float, deposit: float,
+        z0: float, z1: float,
+    ) -> None:  # fmt: skip
+        """One step of a fragment proton: tau increment (pre-step energy <= 250 MeV, else the
+        length goes to ``sp_track_above_250_mm``; no step splitting) and the depth crossings
+        (a plane crossed in either direction counts once, weight 1; tau linear in z)."""
+        d5 = self._sp_d5
+        tau0 = self._sp_tau
+        if e_pre > NUCLEAR_MAX_ENERGY_MEV:
+            d5["sp_track_above_250_mm"][batch] += s_act
+        else:
+            self._sp_tau += (
+                rho * s_act / 10.0 * self._sigma(self._sp_nuc.rows[m], e_pre - 0.5 * deposit)
+            )
+        if z1 == z0:
+            return
+        a = (z0 - d5["z_lo"]) / SP_PITCH_MM
+        b = (z1 - d5["z_lo"]) / SP_PITCH_MM
+        if b > a:  # planes z_k in (z0, z1]
+            k_lo, k_hi = int(math.floor(a)) + 1, int(math.floor(b))
+        else:  # planes z_k in [z1, z0)
+            k_lo, k_hi = int(math.ceil(b)), int(math.ceil(a)) - 1
+        for k in range(max(k_lo, 0), min(k_hi, d5["n_planes"] - 1) + 1):
+            frac = (d5["z_lo"] + k * SP_PITCH_MM - z0) / (z1 - z0)
+            tau = tau0 + frac * (self._sp_tau - tau0)
+            d5["sp_cross_total"][batch, k] += 1
+            d5["sp_cross_unint"][batch, k] += 0 if self._sp_interacted else 1
+            d5["sp_cross_exptau"][batch, k] += math.exp(-tau)
+            d5["sp_tau_sum"][batch, k] += tau
+
+    def _sp_event(
+        self, h: int, batch: int, gid: int, nc: int, rows: object, u_target: float, t1: float,
+        pos: tuple[float, float, float], direction: tuple[float, float, float],
+        vox: tuple[int, int, int], stack: list[tuple[float, ...]],
+    ) -> None:  # fmt: skip
+        """A 0041 event of a fragment proton (``_event``); its event record goes to the D5 meta,
+        and the proton products are marked as descendants of a proton interaction (their
+        crossings are not 'non-interacted')."""
+        n0 = len(stack)
+        rej0 = self.counters["nuclear_rejection_limit"]
+        diag, self.nuc_diag = self.nuc_diag, self._sp_d5.setdefault("nuclear_diagnostics", {})
+        try:
+            self._event(h, batch, gid, nc, rows, u_target, t1, pos, direction, vox, stack)
+        finally:
+            self.nuc_diag = diag
+        if self.counters["nuclear_rejection_limit"] == rej0:
+            self._sp_d5["sp_interactions"][batch] += 1
+            self._sp_interacted = True
+            for e in stack[n0:]:
+                if int(e[7]) == 0:
+                    self._sp_marked.add(int(e[8]))
+
+    def _ev_table(self) -> Any:
+        """The 0041 nuclear table of the event code: the run's (proton primary) or the D5 one."""
+        return self._sp_nuc.table if self._sp_ctx else self.nuc.table  # type: ignore[union-attr]
 
     # -- table reads (shared bin location and interpolation, numpy memory access) -------------
     def _stopping_range(self, m: int, e: float) -> tuple[float, float]:
@@ -348,12 +545,24 @@ class _Reference:
             n = math.floor(de * QUANTUM_SCALE + 0.5)
             vox = (ix * ny + iy) * nz + iz
             self.edep[g][batch, vox] += n
+            if self.edep_sp is not None:
+                sl = self._slice_override
+                self.edep_sp[g][batch, sl if sl >= 0 else self._cur_slice(), vox] += n
             if g == self.infl_grid and self.infl is not None:
-                self.infl[self.infl_row, vox] += n
+                if self.edep_sp is not None:  # rule E (decision 0047 section 13), as ``edep_sp``
+                    sl = self._slice_override
+                    self.infl[sl if sl >= 0 else self._cur_slice(), self.infl_row, vox] += n
+                else:
+                    self.infl[self.infl_row, vox] += n
             self.quant[g] += de - n * QUANTUM_MEV
             return vox
         self.outside[g] += de
         return -1
+
+    def _cur_slice(self) -> int:
+        """Species slice of the particle being transported: the primary (generation 0) is class
+        "primary" at its own Z, every transported secondary class "secondary" at its own Z."""
+        return 2 * (self.z_cur - 1) + (1 if self.generation > 0 else 0)
 
     def _score_local(
         self, batch: int, g: int, vox: int, de: float, species: int = -1, gen: int = -1
@@ -376,8 +585,13 @@ class _Reference:
         species: int = -1,
         gen: int = -1,
     ) -> None:
-        """Point deposit (the energy left at the cutoff) in every grid."""
+        """Point deposit (the energy left at the cutoff) in every grid.  Ion + nuclear slice
+        (rule E): an explicit transported species deposits to its own (Z, class) slice (class from
+        ``gen``); the pseudo-species (nuclear_local) and the default go to the current particle,
+        the interacting parent."""
         r = self.R
+        if self.ion_nuc is not None and 0 <= species < PSEUDO_BASE:
+            self._slice_override = 2 * (self.ion_nuc.z_of[species] - 1) + (1 if gen > 0 else 0)
         p = self.V(r(pos[0]), r(pos[1]), r(pos[2]))
         for g, grid in enumerate(self.grids):
             nx, ny, nz = grid.shape
@@ -385,6 +599,7 @@ class _Reference:
             self._score_local(
                 batch, g, self._deposit_voxel(batch, g, ix, iy, iz, de), de, species, gen
             )
+        self._slice_override = -1
 
     def _deposit_leg(
         self,
@@ -483,6 +698,11 @@ class _Reference:
                 self._deposit_leg(batch, g, hinge, d1, leg2, deposit, s_act, leg1, s_start, s_end)
             else:
                 self._deposit_point_grid(batch, g, p0, deposit)
+
+    def _let_species(self) -> int:
+        """Species id of the scorer's step state: the current particle of an ion + nuclear run (its
+        own water row, V3-009 S6b); 0 elsewhere (the proton path is unchanged)."""
+        return self.species_id if self.ion_nuc is not None else 0
 
     def _residual_energy(self, m: int, r_g_cm2: float) -> float:
         """Energy at the remaining range ``r_g_cm2`` of the end-of-range segment: the table
@@ -603,10 +823,12 @@ class _Reference:
                     if self.scorer is not None:
                         e_lo = math.exp(float(t.ln_e0[m]))
                         if e_k < e_lo:  # below the table floor: the constant floor state
-                            self.scorer.begin_floor_step(e_lo)
+                            self.scorer.begin_floor_step(e_lo, self._let_species())
                             cls = CLASS_STEP | CLASS_RESIDUAL_FLOOR
                         else:
-                            self.scorer.begin_step(0.5 * (e_prev + e_k), de, l_sub)
+                            self.scorer.begin_step(
+                                0.5 * (e_prev + e_k), de, l_sub, self._let_species()
+                            )
                     for g in range(len(self.grids)):
                         self._deposit_leg(batch, g, pk, u, l_sub, de, l_sub, 0.0, 1.0, 1.0, cls)
                 e_prev = e_k
@@ -639,11 +861,13 @@ class _Reference:
         self.end_ctrl = np.zeros(n)
         self.end_ctrl_sum = np.zeros((n, 3))
         self.trace: list[list[float]] = []
+        if self.sp_mode is not None:
+            self._sp_reset()
         self.h_base = h0
         self.h_end = h1
         n_chan_cols = channel_columns(self.eff)
         counter_rows = alloc_zeros("counter_rows", (n, len(self.counter_names)), np.int32)
-        n_nuc_t = len(NUCLEAR_TALLY_NAMES) if self.nuc is not None else 0
+        n_nuc_t = len(self.ntally_names)
         tally_rows = alloc_zeros(
             "tally_rows", (n, N_FIXED_TALLIES + 2 * n_g + n_chan_cols + n_nuc_t), np.float64
         )
@@ -652,6 +876,7 @@ class _Reference:
         group = 0  # beamlet group being accumulated (influence)
         group_size = self.eff.influence_group_size or 1
         accs: list[BeamletAccumulation] = []
+        self.infl_slices = []
         if bs is not None and self.infl_grid >= 0:
             if h0 not in self.offsets_list or h1 not in self.offsets_list:
                 raise ValueError("an influence run transports whole beamlets (aligned range)")
@@ -662,7 +887,9 @@ class _Reference:
                 if self.infl_grid >= 0:
                     if self.infl is None:  # the one dense group accumulator of the run (plan B.3)
                         v_inf = self.grids[self.infl_grid].n_voxels
-                        shape = (group_size * self.n_batches, v_inf)
+                        shape: tuple[int, ...] = (group_size * self.n_batches, v_inf)
+                        if self.edep_sp is not None:  # MEM-9: one accumulator per species slice
+                            shape = (N_SPECIES_SLICES, *shape)
                         self.infl = alloc_zeros("influence", shape, np.int64)
                         group = j // group_size
                     elif j // group_size != group:
@@ -674,7 +901,7 @@ class _Reference:
             self.outside = [0.0] * n_g
             self.quant = [0.0] * n_g
             self.counters = dict.fromkeys(self.counter_names, 0)
-            self.ntallies = dict.fromkeys(NUCLEAR_TALLY_NAMES, 0.0) if self.nuc is not None else {}
+            self.ntallies = dict.fromkeys(self.ntally_names, 0.0)
             self.ctrl_res = 0.0
             self.ctrl_sum = [0.0, 0.0, 0.0]
             self.path_exceeded = 0
@@ -688,9 +915,11 @@ class _Reference:
             if self.scorer is not None:
                 tally_rows[row, c_chan : c_chan + n_chan_cols - 2] = self.scorer.residual
                 tally_rows[row, c_chan + n_chan_cols - 2] = self.scorer.lookup_ood
-                tally_rows[row, c_chan + n_chan_cols - 1] = self.path_exceeded
-            if self.nuc is not None:
-                tally_rows[row, -n_nuc_t:] = [self.ntallies[k] for k in NUCLEAR_TALLY_NAMES]
+                tally_rows[row, c_chan + n_chan_cols - 1] = (
+                    self.path_exceeded or self.scorer.sub_path_exceeded
+                )  # global B_L or any LS2 sub-accumulator bound (ls2-sub-path-guard)
+            if self.ntally_names:
+                tally_rows[row, -n_nuc_t:] = [self.ntallies[k] for k in self.ntally_names]
             counter_rows[row] = [self.counters[k] for k in self.counter_names]
         beamlets = None
         if bs is not None:
@@ -716,11 +945,23 @@ class _Reference:
             h0, h1, tally_rows, counter_rows, self.edep, diagnostics,
             channel_acc=None if self.scorer is None else self.scorer.acc,
         )  # fmt: skip
+        if self.edep_sp is not None:
+            part.meta["species_edep"] = self.edep_sp
         release("tally_rows", tally_rows)
         release("counter_rows", counter_rows)
         part.beamlets = beamlets
         if self.nuc is not None:
             part.meta["nuclear_diagnostics"] = self.nuc_diag
+        if self.sp_mode is not None:  # D5 only (absent under every other control)
+            part.meta["secondary_proton_d5"] = {
+                "mode": self.sp_mode,
+                "pitch_mm": SP_PITCH_MM,
+                "n_planes": self._sp_d5["n_planes"],
+                "n_batches": self.n_batches,
+                "z_lo_mm": self._sp_d5["z_lo"],
+                "table_id": self._sp_nuc.table.table_id,
+                **{k: v for k, v in self._sp_d5.items() if isinstance(v, np.ndarray | dict)},
+            }
         return part
 
     # -- beamlets (V3-007) --------------------------------------------------------------------
@@ -747,7 +988,24 @@ class _Reference:
         j_lo, j_hi = offs.index(self.h_base), offs.index(self.h_end)  # beamlets of the range
         for j in range(max(j0, j_lo), min(j0 + group_size, j_hi)):
             local = j - j0
-            accs.append(BeamletAccumulation.from_dense(j, self.infl[local * b : (local + 1) * b]))
+            rows = slice(local * b, (local + 1) * b)
+            if self.infl.ndim == 3:
+                # ion + nuclear (MEM-9): the composite is the EXACT int64 slice sum (the V3-007
+                # shape and quanta, so every composite consumer is unchanged); the 16 slices are
+                # kept beside it, per beamlet
+                # the slices are extracted first, then summed IN PLACE into slice 0 (this beamlet's
+                # rows are zeroed by ``fill`` below): no extra accumulator buffer (MEM-9)
+                self.infl_slices.append(
+                    tuple(
+                        BeamletAccumulation.from_dense(j, self.infl[k, rows])
+                        for k in range(self.infl.shape[0])
+                    )
+                )
+                for k in range(1, self.infl.shape[0]):
+                    self.infl[0, rows] += self.infl[k, rows]
+                accs.append(BeamletAccumulation.from_dense(j, self.infl[0, rows]))
+            else:
+                accs.append(BeamletAccumulation.from_dense(j, self.infl[rows]))
         self.infl.fill(0)
 
     def _beamlet_raw(
@@ -761,7 +1019,7 @@ class _Reference:
         """Exact per-beamlet balances from the per-history tally rows of ``[s_j, s_j + n_j)``
         (the existing exact reduction, so independent of any grouping) and the accumulations."""
         n_g = len(self.grids)
-        n_nuc_t = len(NUCLEAR_TALLY_NAMES) if self.nuc is not None else 0
+        n_nuc_t = len(self.ntally_names)
         offs = self.offsets_list
         in_grid = {
             a.beamlet_id: sum(int(x) for x in a.batch_quanta.sum(axis=1)) * QUANTUM_MEV
@@ -778,7 +1036,7 @@ class _Reference:
             ]
             tallies = dict(zip(TALLY_NAMES, tot[:N_FIXED_TALLIES], strict=True))
             if n_nuc_t:
-                tallies.update(zip(NUCLEAR_TALLY_NAMES, tot[len(tot) - n_nuc_t :], strict=True))
+                tallies.update(zip(self.ntally_names, tot[len(tot) - n_nuc_t :], strict=True))
             csum = counter_rows[blk].astype(np.int64).sum(axis=0)
             balances.append(
                 BeamletBalance(
@@ -792,6 +1050,17 @@ class _Reference:
                 )
             )
         inf = self.cfg.influence
+        if self.infl_slices:  # ion + nuclear influence: the 16 species slices beside the composite
+            return SpeciesBeamletRaw(
+                offsets=np.array(offs, dtype=np.int64),
+                group_size=self.eff.influence_group_size,
+                balances=tuple(balances),
+                accumulations=tuple(accs),
+                influence_grid=None if inf is None else inf.grid,
+                species_accumulations=tuple(
+                    tuple(per[k] for per in self.infl_slices) for k in range(N_SPECIES_SLICES)
+                ),
+            )
         return BeamletRaw(
             offsets=np.array(offs, dtype=np.int64),
             group_size=self.eff.influence_group_size,
@@ -827,11 +1096,31 @@ class _Reference:
     def _sigma(self, rows: object, e: float) -> float:
         """``Sigma_mass(E)`` [cm2/g] of a material's rows: step lookup of the cell by the shared
         ``grid_locate``, lin-lin in E (clamped), as ``MaterialNuclear.sigma_at``."""
+        if self.ion_nuc is not None and not self._sp_ctx:
+            return self._sigma_ion(rows, e)
         g = rows.grid_e_mev  # type: ignore[attr-defined]
         k = int(self.NU.grid_locate(e, g, g.size))
         t = min(max((e - g[k]) / (g[k + 1] - g[k]), 0.0), 1.0)
         row = rows.sigma_mass_cm2_g  # type: ignore[attr-defined]
         return float((1.0 - t) * row[k] + t * row[k + 1])
+
+    def _sigma_ion(self, rows: Any, e: float) -> float:
+        """``Sigma_mass(E)`` [cm2/g] of an ion species' rows: linear in ln(E/A) between the nodes
+        (the table's own interpolation); 0 below the table floor (declared, decision 0047)."""
+        eu = e / self.a_cur
+        g = rows.grid_e_per_u
+        if eu < g[0]:
+            return 0.0
+        lg = self._lng.get(id(rows))
+        if lg is None:
+            lg = self._lng[id(rows)] = np.log(g)
+        return float(np.interp(math.log(eu), lg, rows.sigma_mass_cm2_g))
+
+    def _ion_k0(self, rows: Any, e: float) -> int:
+        """Grid cell (step lookup) of the majorant at energy ``e``; -1 below the table floor."""
+        eu = e / self.a_cur
+        g = rows.grid_e_per_u
+        return -1 if eu < g[0] else int(self.NU.grid_locate(eu, g, g.size))
 
     def _target_model(self, tgt: int) -> tuple[object, dict[str, np.ndarray]]:
         """Event model (masses, separation energies, residual masses) and product rows of a table
@@ -844,7 +1133,7 @@ class _Reference:
             if not hasattr(self, "_ame"):
                 path = cache.verify("ame2020-mass", cache.resolve_cache_dir(None))
                 self._ame = load_ame2020(path.read_text(encoding="ascii"))
-            t = self.nuc.table  # type: ignore[union-attr]
+            t = self._ev_table()
             info = t.info["targets"][tgt]
             self._models[tgt] = (
                 build_event_model(self._ame, int(info["z"]), int(info["a"])),
@@ -882,6 +1171,25 @@ class _Reference:
             return nc, 0.0, True
         if not accepted:  # fictitious: resample the optical depth
             return nc, -math.log(u[1]), False
+        if self._sp_ctx:  # D5 fragment proton: the 0041 event of the proton model
+            if self.generation >= ION_GENERATION_CAP:  # suppressed interaction point, EM only
+                self.counters["generation_cap_overflow"] += 1
+                return nc, -math.log(u[1]), False
+            self._sp_event(h, batch, gid, nc, rows, u[2], energy, pos, direction, vox, stack)
+            self._end(h, END_NUCLEAR, pos, direction, energy)
+            return nc, 0.0, True
+        if self.ion_nuc is not None:
+            if self.generation >= ION_GENERATION_CAP:  # suppressed interaction point, EM only
+                self.counters["generation_cap_overflow"] += 1
+                return nc, -math.log(u[1]), False
+            ok = self._ion_event(h, batch, gid, nc, rows, u[2], energy, pos, direction, vox, stack)
+            if ok:
+                self._end(h, END_NUCLEAR, pos, direction, energy)
+                return nc, 0.0, True
+            # partition_failure: the parent continues, the optical depth is resampled from the
+            # unused slot of the draw block; the event blocks are skipped
+            nc2, lam = partition_failure_resume(nc, lambda b: self._nuc_u(h, gid, b))
+            return nc2, lam, False
         self._event(h, batch, gid, nc, rows, u[2], energy, pos, direction, vox, stack)
         self._end(h, END_NUCLEAR, pos, direction, energy)
         return nc, 0.0, True
@@ -916,7 +1224,7 @@ class _Reference:
                 )
             )  # fmt: skip
         model, prow = self._target_model(tgt_list[chosen])
-        grid = self.nuc.table.arrays["grid_e_mev"]  # type: ignore[union-attr]
+        grid = self._ev_table().arrays["grid_e_mev"]
         erows = interp_rows(
             grid, prow["lam"], prow["edges_mev"], prow["r_pre"], prow["recoil_t_cm_mev"], t1
         )
@@ -1006,6 +1314,82 @@ class _Reference:
             ctr["nuclear_conservation"] += 1
             self.tallies["unaccounted"] += miss
 
+    def _ion_event(
+        self,
+        h: int,
+        batch: int,
+        gid: int,
+        nc: int,
+        rows: Any,
+        u_target: float,
+        t1: float,
+        pos: tuple[float, float, float],
+        direction: tuple[float, float, float],
+        vox: tuple[int, int, int],
+        stack: list[tuple[float, ...]],
+    ) -> bool:
+        """An accepted ion nuclear event of a Z >= 2 particle at energy ``t1`` (decision 0047
+        sections 4-6, 9): element, exclusive event, products (neutrons escape, Z >= 1 products are
+        stacked or dropped above the v2 domain, below the cutoff deposited), the residual to
+        ``nuclear_local``, Q to ``nuclear_binding``.  Returns False on ``partition_failure``."""
+        req = IonEventRequest(
+            h, gid, self.generation, self.species_id, -1, nc, u_target, t1, pos, direction, vox,
+            self.z_cur, self.a_cur,
+        )  # fmt: skip
+        out = ion_event_outcome(self._ev_ctx, req, rows, lambda b: self._nuc_u(h, gid, b))
+        return apply_ion_event_outcome(out, _RefSink(self, batch, stack))
+
+    def _ion_element(self, rows: Any, t1: float, u_target: float) -> int:
+        """Index of the target element of an interaction at energy ``t1`` (see
+        ``ion_element_index``)."""
+        return ion_element_index(self._ev_ctx, rows, t1, self.a_cur, u_target)
+
+    def _frag_escape(self, e: float) -> None:
+        """Energy ``e`` carried out of the world by a generation >= 1 charged fragment (sub-term of
+        ``escaped``, 0047 section 9)."""
+        if self.ion_nuc is not None and self.generation >= 1:
+            self.ntallies[f"fragment_escaped_z{self.z_cur}"] += e
+
+    def _m_step(self, m: int, rho: float, s_act: float, e_mid: float) -> None:
+        """One step of a Z = 1 track: optical depth of the omitted-interaction estimate (decision
+        0047 section 6), ``rho s/10 sum_i (w_i/A_i) N_A 1e-27 kappa sigma_R,s,i(E_mid/A)``."""
+        it = self.ion_nuc
+        assert it is not None
+        g = it.table.arrays["z1_grid"]
+        eu = min(max(e_mid / self.a_cur, float(g[0])), float(g[-1]))
+        name = ("proton", "deuteron", "triton")[self.species_id]
+        rate = 0.0
+        for sym, w_over_a in it.mat_elements[m]:
+            rate += w_over_a * max(it.table.z1_sigma_r(name, sym, eu), 0.0)
+        self._m_tau += rho * s_act / 10.0 * 6.02214076e23 * 1.0e-27 * it.kappa_z1 * rate
+
+    def _load_mapping(self, species: int) -> None:
+        """The exact-Omega mapping packs of a Z >= 2 species (memoised; the primary's is the
+        validated one, the others are built on first use over the species' own domain)."""
+        it = self.ion_nuc
+        assert it is not None
+        im = self._sp_mapping.get(species)
+        if im is None:
+            from ionmc.config import _ion_mapping_data, _source_e_hi
+
+            tab = it.tables[species]
+            cut = it.e_cut_mev[species]
+            # fragments move at about the projectile's velocity: the mapping domain is the source's
+            # E/A band (+10 %) scaled to the species, bounded by the species' table
+            a_p = it.species[self.primary_id].a
+            e_hi = min(
+                1.1 * it.species[species].a * _source_e_hi(self.cfg.source) / a_p,
+                float(tab.e_max_mev.min()),
+            )
+            im = self._sp_mapping[species] = _ion_mapping_data(
+                tab, self.geo, self.cfg, cut, e_hi,
+                projectile=it.species[species], e_cut_mev=cut,
+            )  # fmt: skip
+        self.map_ion, self.map_pro = im.ion.tolist(), im.proton.tolist()
+        self.map_comp, self.map_quad = im.comp.tolist(), im.quad.tolist()
+        self.map_eval = im.evaluation
+        self.map_tab = None if im.table is None else im.table.tolist()
+
     # -- one history --------------------------------------------------------------------------
     def _source_parameters(
         self, j: int
@@ -1036,7 +1420,9 @@ class _Reference:
         nx, ny, nz = self.shape
 
         self.generation = 0
-        self._set_species(0)
+        self._sp_marked.clear()
+        sid0 = self.primary_id if self.ion_nuc is not None else 0
+        self._set_species(sid0)
         # source sampling (purpose 1) of the pencil of beamlet j (the pencil itself: j = 0)
         pos0, d, e_mean, e_sigma, l_sigma = self._source_parameters(j)
         energy, (px, py, pz) = sample_source(F, key, h, pos0, d, e_mean, e_sigma, l_sigma)
@@ -1076,15 +1462,36 @@ class _Reference:
 
         self._path_mm = 0.0
         stack: list[tuple[float, ...]] = [
-            (px, py, pz, ux, uy, uz, energy, 0.0, 0.0, 0.0, ix, iy, iz, p1v1)
+            (px, py, pz, ux, uy, uz, energy, float(sid0), 0.0, 0.0, ix, iy, iz, p1v1)
         ]
         # per-history LIFO stack (decision 0041 section 3): entries are (position, direction, T,
         # species id, genealogy id, generation, the parent's geometry voxel indices, p1v1)
         while stack:
-            self._particle(h, stack.pop(), stack)
+            cur = stack.pop()
+            if self.ion_nuc is not None:  # debug: the charge bound of the stack (decision 0047 s10)
+                z_of = self.ion_nuc.z_of
+                alive = z_of[int(cur[7])] + sum(z_of[int(e[7])] for e in stack)
+                self._max_alive_charge = max(self._max_alive_charge, alive)
+            self._particle(h, cur, stack)
 
     def _set_species(self, species: int) -> None:
-        """Switch the per-particle table, mass, cutoff and species id (nuclear runs: p or d)."""
+        """Switch the per-particle table, mass, cutoff and species id (nuclear runs: p or d; ion +
+        nuclear runs: any transported species of the registry)."""
+        if self.ion_nuc is not None:
+            it = self.ion_nuc
+            sp = it.species[species]
+            self.tab, self.mass, self.e_cut = (
+                it.tables[species],
+                self.sp_mass[species],
+                it.e_cut_mev[species],
+            )
+            self.charge = self.R(float(sp.z))
+            self.species_id, self.z_cur, self.a_cur = species, sp.z, sp.a
+            self.p_ion = sp.z >= 2
+            self._ion_rows_sp = it.rows.get(species)
+            if self.p_ion and self.cfg.physics.multiple_scattering:
+                self._load_mapping(species)
+            return
         if self.nuc is not None:
             if species == 0:
                 self.tab, self.mass, self.e_cut = self.tab_p, self.mass_p, self.e_cut_p
@@ -1093,6 +1500,24 @@ class _Reference:
             self.species_id = species  # without nuclear the species id is the source's
 
     def _particle(self, h: int, entry: tuple[float, ...], stack: list[tuple[float, ...]]) -> None:
+        """Transport one particle of the stack; in an ion + nuclear run a Z = 1 track also books
+        its omitted-interaction numerator ``T_birth (1 - exp(-tau))`` (decision 0047 section 6)."""
+        if self.ion_nuc is None:
+            self._particle_inner(h, entry, stack)
+            return
+        sid = int(entry[7])
+        self._m_on, self._m_tau = sid in (0, 1, 2), 0.0
+        if self.sp_mode is not None:  # D5: per-particle state of a fragment proton
+            self._sp_ctx = sid == 0 and int(entry[9]) >= 1
+            self._sp_tau = 0.0
+            self._sp_interacted = self._sp_ctx and int(entry[8]) in self._sp_marked
+        self._particle_inner(h, entry, stack)
+        if self._m_on:
+            self.ntallies["m_num_" + _PDT[sid]] += entry[6] * (1.0 - math.exp(-self._m_tau))
+
+    def _particle_inner(
+        self, h: int, entry: tuple[float, ...], stack: list[tuple[float, ...]]
+    ) -> None:
         """Transport one particle of the stack (the step loop of decision 0039)."""
         cfg, F, EM, K, V, r = self.cfg, self.F, self.EM, self.K, self.V, self.R
         ph = cfg.physics
@@ -1110,6 +1535,10 @@ class _Reference:
         # nuclear interactions of the PRIMARY proton only (decision 0041 section 3: secondaries
         # and deuterons have none in slice A)
         nuc_on = self.nuc is not None and gen == 0
+        ion_on = self.ion_nuc is not None and self.p_ion and self._ion_rows_sp is not None
+        nuc_on = nuc_on or ion_on
+        sp_nuc = self._sp_ctx and self.sp_mode == "nuclear"  # D5: fragment proton, 0041 model
+        nuc_on = nuc_on or sp_nuc
         nu_rows = None
         n_lam = 0.0
         nc = 0
@@ -1124,7 +1553,7 @@ class _Reference:
         max_steps = self.eff.max_steps
         while True:
             if energy <= self.e_cut:
-                if self.continuous_residual and species == 0:
+                if self.continuous_residual and (species == 0 or self.ion_nuc is not None):
                     _t_in, t_out = F.ray_box(V(r(px), r(py), r(pz)), V(r(ux), r(uy), r(uz)),
                                              self.lo, self.hi)  # fmt: skip
                     l_in = max(float(t_out), 0.0)
@@ -1135,6 +1564,7 @@ class _Reference:
                     )
                     self.tallies["cutoff"] += energy - e_esc
                     self.tallies["escaped"] += e_esc
+                    self._frag_escape(e_esc)
                     if self.scorer is not None:
                         self._path_mm += l_res  # the residual sub-steps are scored path
                         if self._path_mm > self.path_bound_mm:
@@ -1167,17 +1597,32 @@ class _Reference:
             )
             s_el = F.eloss_step_limit(r(energy), r(s_lin), self.c_frac)
             s_rg = F.range_step_limit(r(r_mm), self.c_alpha, self.c_rho_f)
-            if nuc_on:
+            # the D5 energy guard: no candidate on a step whose pre-step energy exceeds 250 MeV
+            nuc_step = nuc_on and (not sp_nuc or energy <= NUCLEAR_MAX_ENERGY_MEV)
+            if nuc_step:
                 # majorant of the step: window value at the grid cell of E0 (step lookup) or the
                 # end-of-range value for a range-limited step; d_nuc in mm (rate rho * S^ / cm)
-                assert self.nuc is not None
-                nu_rows = self.nuc.rows[m]
-                k0 = int(self.NU.grid_locate(energy, nu_rows.grid_e_mev, nu_rows.grid_e_mev.size))
+                if ion_on:
+                    assert self._ion_rows_sp is not None
+                    nu_rows = self._ion_rows_sp[m]
+                    k0 = self._ion_k0(nu_rows, energy)
+                else:
+                    if sp_nuc:
+                        nu_rows = self._sp_nuc.rows[m]
+                    else:
+                        assert self.nuc is not None
+                        nu_rows = self.nuc.rows[m]
+                    k0 = int(
+                        self.NU.grid_locate(energy, nu_rows.grid_e_mev, nu_rows.grid_e_mev.size)
+                    )
                 majorant_row = (
                     nu_rows.sigma_hat_end if float(s_rg) < float(s_el) else nu_rows.sigma_hat_window
                 )
-                s_hat = float(majorant_row[k0])
-                d_nuc = float(self.NU.nuclear_step_limit(r(n_lam), r(rho), r(s_hat)))
+                s_hat = 0.0 if k0 < 0 else float(majorant_row[k0])
+                if ion_on and s_hat <= 0.0:  # below the table floor: no interaction (declared)
+                    d_nuc = BIG_LENGTH_MM
+                else:
+                    d_nuc = float(self.NU.nuclear_step_limit(r(n_lam), r(rho), r(s_hat)))
                 s_w, reason = F.select_step_nuclear(d_geo, s_el, s_rg, self.c_smax, r(d_nuc))
             else:
                 s_w, reason = F.select_step(d_geo, s_el, s_rg, self.c_smax)
@@ -1195,7 +1640,7 @@ class _Reference:
                 e_mid = self._energy_from_range(m, r0 - rho * s / 20.0)
                 inv_xs = r(self.tab.inv_rho_xs_cm2_g[m])
                 pv_mid = K.pv_mev(r(e_mid), self.mass)
-                if self.is_ion:
+                if self.p_ion:
                     e_end = (
                         min(self._energy_from_range(m, r0 - rho * s / 10.0), energy)
                         if birth
@@ -1345,7 +1790,7 @@ class _Reference:
             walk = deposit > 0.0 or (self.scorer is not None and s_act > 0.0)
             if walk:
                 if self.scorer is not None and s_act > 0.0:
-                    if self.nuc is None:
+                    if self.nuc is None and self.ion_nuc is None:
                         self.scorer.begin_step(energy - 0.5 * mean_f, mean_f, s_act)
                     else:  # the species' water row and mass number
                         self.scorer.begin_step(energy - 0.5 * mean_f, mean_f, s_act, species)
@@ -1356,6 +1801,10 @@ class _Reference:
             if deposit > 0.0:
                 self.tallies["step_deposit"] += deposit
 
+            if self._m_on and s_act > 0.0:
+                self._m_step(m, rho, s_act, energy - 0.5 * deposit)
+            if self._sp_ctx:
+                self._sp_step(batch, m, rho, s_act, energy, deposit, pz, nzp)
             px, py, pz = nxp, nyp, nzp
             ux, uy, uz = d1x, d1y, d1z
             energy = e_new
@@ -1388,7 +1837,7 @@ class _Reference:
                         s_act,
                     ]
                 )
-            if nuc_on:
+            if nuc_step:
                 n_lam -= rho * s_hat * s_act / 10.0
                 # majorant check after EVERY step (decision 0041 section 2): the Gamma straggling
                 # tail is unbounded, so Sigma(E1) <= S^(E0) is not guaranteed by the window
@@ -1410,6 +1859,7 @@ class _Reference:
                         return
             if exited:
                 self.tallies["escaped"] += energy
+                self._frag_escape(energy)
                 self._end(h, END_ESCAPED, (px, py, pz), (ux, uy, uz), energy)
                 return
             zero_run = zero_run + 1 if s_act <= 0.0 else 0

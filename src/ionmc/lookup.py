@@ -26,7 +26,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
@@ -53,6 +53,48 @@ def is_uniform(axis: NDArray[np.float64], spacing: str) -> bool:
     return bool(np.all(np.abs(d - d.mean()) <= UNIFORM_RTOL * abs(float(d.mean()))))
 
 
+def lookup_capable(name: str) -> bool:
+    """True if ``name`` can carry a lookup row: a transported species or a registered ion species
+    (the appended fragment species of an ion + nuclear run, V3-009); a pseudo-species cannot."""
+    sp = species_by_name(name)
+    return bool(sp.transported or sp.projectile is not None)
+
+
+Z_KEY_PREFIX = "Z="
+
+
+def expand_z_keys(
+    values: Mapping[str, ArrayLike], producible_names: Iterable[str]
+) -> tuple[dict[str, ArrayLike], dict[str, list[str]]]:
+    """Expand Z-keyed entries (``"Z=6"``) to every name of ``producible_names`` with that charge
+    (V3-009, CAP-11).  Entries named by species stay; a species named both directly and through
+    its Z, an unparsable key and a Z without a producible species fail closed.  Returns the
+    expanded mapping (species names only) and the record ``{"Z=6": [names...]}``."""
+    names = [n for n in producible_names if lookup_capable(n)]
+    z_of = {n: p.z for n in names if (p := species_by_name(n).projectile) is not None}
+    out: dict[str, ArrayLike] = {}
+    record: dict[str, list[str]] = {}
+    for key, v in values.items():
+        if not key.startswith(Z_KEY_PREFIX):
+            if key in out:
+                raise fail(f"lookup species {key!r} is given twice")
+            out[key] = v
+            continue
+        try:
+            z = int(key[len(Z_KEY_PREFIX) :])
+        except ValueError as exc:
+            raise fail(f"lookup key {key!r}: expected 'Z=<integer>'") from exc
+        members = sorted(n for n, zz in z_of.items() if zz == z)
+        if not members:
+            raise fail(f"lookup key {key!r}: no producible species has Z = {z}")
+        record[key] = members
+        for n in members:
+            if n in out:
+                raise fail(f"lookup species {n!r} is given twice (directly and through {key!r})")
+            out[n] = v
+    return out, record
+
+
 @dataclass(frozen=True, eq=False)
 class LookupTable:
     """A validated lookup table (see the module docstring).
@@ -76,6 +118,10 @@ class LookupTable:
     synthetic: bool
     file_sha256: str | None = None
     resampling: Mapping[str, Any] | None = None
+    z_key_expansion: Mapping[str, Any] | None = None
+    """Record of the Z-key expansion (``{"Z=6": [species...]}``) or None; the table itself holds
+    the expanded per-species values only (V3-009 CAP-11).  Not part of ``provenance()`` (the
+    persisted lookup record is schema-frozen): the expanded species list and both hashes are."""
     content_sha256: str = field(init=False, default="")
 
     def __post_init__(self) -> None:
@@ -107,10 +153,10 @@ class LookupTable:
         frozen_values: dict[str, NDArray[np.float64]] = {}
         for sp, v in self.values.items():
             try:
-                transported = species_by_name(sp).transported
+                capable = lookup_capable(sp)
             except ValueError as exc:
                 raise fail(f"lookup table {self.name!r}: {exc}") from exc
-            if not transported:
+            if not capable:
                 raise fail(f"lookup table {self.name!r}: species {sp!r} is not transported")
             arr = np.asarray(v, dtype=np.float64)
             if arr.shape != axis.shape:
@@ -127,6 +173,12 @@ class LookupTable:
         if self.resampling is not None:
             object.__setattr__(
                 self, "resampling", freeze_json(json.loads(json.dumps(thaw_json(self.resampling))))
+            )
+        if self.z_key_expansion is not None:
+            object.__setattr__(
+                self,
+                "z_key_expansion",
+                freeze_json(json.loads(json.dumps(thaw_json(self.z_key_expansion)))),
             )
         object.__setattr__(self, "content_sha256", self._content_hash())
 
@@ -187,9 +239,16 @@ class LookupTable:
         }
 
     @classmethod
-    def from_file(cls, path: str | Path, expected_sha256: str | None = None) -> LookupTable:
+    def from_file(
+        cls,
+        path: str | Path,
+        expected_sha256: str | None = None,
+        producible_names: Iterable[str] | None = None,
+    ) -> LookupTable:
         """Read a JSON table; fail closed on a hash mismatch, a missing field, a non-uniform axis,
-        an unknown species or a negative or non-finite value."""
+        an unknown species or a negative or non-finite value.  Z-keyed entries (``"Z=6"``) are
+        expanded to the ``producible_names`` before the table is built (required when present);
+        ``file_sha256`` stays the hash of the file bytes."""
         raw = Path(path).read_bytes()
         sha = hashlib.sha256(raw).hexdigest()
         if expected_sha256 is not None and sha != expected_sha256.lower():
@@ -208,6 +267,14 @@ class LookupTable:
             raise fail(f"lookup file lacks required fields {missing}")
         if not isinstance(doc["species"], dict):
             raise fail("lookup file 'species' must be an object of value arrays")
+        vals: dict[str, Any] = {
+            k: np.asarray(v, dtype=np.float64) for k, v in doc["species"].items()
+        }
+        record: dict[str, list[str]] = {}
+        if any(k.startswith(Z_KEY_PREFIX) for k in vals):
+            if producible_names is None:
+                raise fail("lookup file has Z-keyed entries: pass producible_names to expand them")
+            vals, record = expand_z_keys(vals, producible_names)
         return cls(
             name=doc["name"],
             quantity=doc["quantity"],
@@ -215,12 +282,13 @@ class LookupTable:
             axis=doc["axis"],
             axis_spacing=doc["axis_spacing"],
             axis_values=np.asarray(doc["axis_values"], dtype=np.float64),
-            values={k: np.asarray(v, dtype=np.float64) for k, v in doc["species"].items()},
+            values=vals,
             citation=doc["citation"],
             license=doc["license"],
             source=doc["source"],
             synthetic=doc["synthetic"],
             file_sha256=sha,
+            z_key_expansion=record or None,
         )
 
 

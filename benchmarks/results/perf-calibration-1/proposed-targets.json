@@ -1,0 +1,769 @@
+{
+ "anchored": true,
+ "cells": [
+  {
+   "backend": "warp-cpu",
+   "code_sha": "7abb4695afa4051f15f3c15b8f5b85767c836d79",
+   "job": "J2",
+   "label": "N_max cell",
+   "n": 8544,
+   "null_reasons": {
+    "gpu_kernel_seconds": "no target proposed: no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+    "gpu_peak_mib": "no target proposed: no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)"
+   },
+   "p": 2,
+   "record_id": "J2-attempt-1",
+   "targets": {
+    "cold_start_seconds": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n": 1000,
+     "n_values": 1,
+     "rule": "ceil2(1.5 x value of a single-run cell)",
+     "rule_value": 90.0,
+     "value": 90.0
+    },
+    "compilation_seconds": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n": 1000,
+     "n_values": 1,
+     "rule": "ceil2(1.5 x value of a single-run cell)",
+     "rule_value": 6.6,
+     "value": 6.6
+    },
+    "gpu_kernel_seconds": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n_values": 0,
+     "reason": "no target proposed: no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+     "rule": null,
+     "rule_value": null,
+     "value": null
+    },
+    "gpu_peak_mib": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n_values": 0,
+     "reason": "no target proposed: no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+     "rule": null,
+     "rule_value": null,
+     "value": null
+    },
+    "histories_per_second": {
+     "cv": null,
+     "direction": "min",
+     "flags": [],
+     "max_voxel_rel_se": 0.05665405767296667,
+     "n": 8544,
+     "n_values": 1,
+     "rule": "floor2(0.70 x value of a single-run cell); max(rule, 20)",
+     "rule_value": 42.0,
+     "value": 42.0
+    },
+    "host_peak_mib": {
+     "cv": null,
+     "direction": "max",
+     "flags": [
+      "cap binding"
+     ],
+     "n": 8544,
+     "n_values": 1,
+     "rule": "ceil2(1.5 x value of a single-run cell)",
+     "rule_value": 30000.0,
+     "value": 16384.0
+    },
+    "host_seconds": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n": 1000,
+     "n_values": 1,
+     "rule": "ceil2(1.5 x value of a single-run cell)",
+     "rule_value": 22.0,
+     "value": 22.0
+    },
+    "wall_seconds": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n": 8544,
+     "n_values": 1,
+     "rule": "ceil2(1.5 x value of a single-run cell)",
+     "rule_value": 220.0,
+     "value": 220.0
+    }
+   },
+   "variant": "",
+   "workload": "CF-DL"
+  },
+  {
+   "backend": "warp-cpu",
+   "code_sha": "5dccebb62160bd327c7aaea11069d7cdcd41589f",
+   "job": "J9",
+   "label": "dose-only subset; not the performance.json carbon-fragments scorer set",
+   "n": 1000000,
+   "null_reasons": {
+    "cold_start_seconds": "no target proposed: no cold run of this workload in the job",
+    "compilation_seconds": "no target proposed: no cold run of this workload in the job",
+    "gpu_kernel_seconds": "no target proposed: no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+    "gpu_peak_mib": "no target proposed: no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+    "host_seconds": "no target proposed: no instrumented repeat of this workload in the job"
+   },
+   "p": 0,
+   "record_id": "J9-attempt-1",
+   "targets": {
+    "cold_start_seconds": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n_values": 0,
+     "reason": "no target proposed: no cold run of this workload in the job",
+     "rule": null,
+     "rule_value": null,
+     "value": null
+    },
+    "compilation_seconds": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n_values": 0,
+     "reason": "no target proposed: no cold run of this workload in the job",
+     "rule": null,
+     "rule_value": null,
+     "value": null
+    },
+    "gpu_kernel_seconds": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n_values": 0,
+     "reason": "no target proposed: no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+     "rule": null,
+     "rule_value": null,
+     "value": null
+    },
+    "gpu_peak_mib": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n_values": 0,
+     "reason": "no target proposed: no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+     "rule": null,
+     "rule_value": null,
+     "value": null
+    },
+    "histories_per_second": {
+     "cv": null,
+     "direction": "min",
+     "flags": [],
+     "max_voxel_rel_se": 0.007197686945354775,
+     "n": 1000000,
+     "n_values": 1,
+     "rule": "floor2(0.70 x value of a single-run cell); max(rule, 20)",
+     "rule_value": 78.0,
+     "value": 78.0
+    },
+    "host_peak_mib": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n": 1000000,
+     "n_values": 1,
+     "rule": "ceil2(1.5 x value of a single-run cell)",
+     "rule_value": 8700.0,
+     "value": 8700.0
+    },
+    "host_seconds": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n_values": 0,
+     "reason": "no target proposed: no instrumented repeat of this workload in the job",
+     "rule": null,
+     "rule_value": null,
+     "value": null
+    },
+    "wall_seconds": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n": 1000000,
+     "n_values": 1,
+     "rule": "ceil2(1.5 x value of a single-run cell)",
+     "rule_value": 14000.0,
+     "value": 14000.0
+    }
+   },
+   "variant": "",
+   "workload": "CF-D"
+  },
+  {
+   "backend": "python",
+   "code_sha": "98dac05c9436d0cc3d8b1c316e8f5ccc50bbbcb1",
+   "flags": [
+    "cold run is the only run of this cell"
+   ],
+   "job": "J3",
+   "label": "N = 1000",
+   "n": 1000,
+   "null_reasons": {
+    "compilation_seconds": "no target proposed: cold compilation_seconds is zero or absent",
+    "gpu_kernel_seconds": "no target proposed: no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+    "gpu_peak_mib": "no target proposed: no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)"
+   },
+   "p": 0,
+   "record_id": "J3-attempt-1",
+   "targets": {
+    "cold_start_seconds": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n": 1000,
+     "n_values": 1,
+     "rule": "ceil2(1.5 x value of a single-run cell)",
+     "rule_value": 830.0,
+     "value": 830.0
+    },
+    "compilation_seconds": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n_values": 0,
+     "reason": "no target proposed: cold compilation_seconds is zero or absent",
+     "rule": null,
+     "rule_value": null,
+     "value": null
+    },
+    "gpu_kernel_seconds": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n_values": 0,
+     "reason": "no target proposed: no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+     "rule": null,
+     "rule_value": null,
+     "value": null
+    },
+    "gpu_peak_mib": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n_values": 0,
+     "reason": "no target proposed: no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+     "rule": null,
+     "rule_value": null,
+     "value": null
+    },
+    "histories_per_second": {
+     "cv": null,
+     "direction": "min",
+     "flags": [],
+     "max_voxel_rel_se": 0.17174255512652975,
+     "n": 1000,
+     "n_values": 1,
+     "rule": "floor2(0.70 x value of a single-run cell)",
+     "rule_value": 1.2,
+     "value": 1.2
+    },
+    "host_peak_mib": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n": 1000,
+     "n_values": 1,
+     "rule": "ceil2(1.5 x value of a single-run cell)",
+     "rule_value": 8000.0,
+     "value": 8000.0
+    },
+    "host_seconds": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n": 1000,
+     "n_values": 1,
+     "note": "Python reference backend: all time is host time",
+     "rule": "ceil2(1.5 x value of a single-run cell)",
+     "rule_value": 830.0,
+     "value": 830.0
+    },
+    "wall_seconds": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n": 1000,
+     "n_values": 1,
+     "rule": "ceil2(1.5 x value of a single-run cell)",
+     "rule_value": 830.0,
+     "value": 830.0
+    }
+   },
+   "variant": "",
+   "workload": "CF-DL"
+  },
+  {
+   "backend": "warp-cpu",
+   "code_sha": "31f7d6dd5864067eb4c8e8beeac20a2d2a773f4b",
+   "job": "J4",
+   "label": "EM-only; proton nuclear on Warp pending V3-005B",
+   "n": 1000000,
+   "null_reasons": {
+    "gpu_kernel_seconds": "no target proposed: no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+    "gpu_peak_mib": "no target proposed: no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)"
+   },
+   "p": 2,
+   "record_id": "J4-attempt-1",
+   "targets": {
+    "cold_start_seconds": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n": 10000,
+     "n_values": 1,
+     "rule": "ceil2(1.5 x value of a single-run cell)",
+     "rule_value": 18.0,
+     "value": 18.0
+    },
+    "compilation_seconds": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n": 10000,
+     "n_values": 1,
+     "rule": "ceil2(1.5 x value of a single-run cell)",
+     "rule_value": 4.3,
+     "value": 4.3
+    },
+    "gpu_kernel_seconds": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n_values": 0,
+     "reason": "no target proposed: no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+     "rule": null,
+     "rule_value": null,
+     "value": null
+    },
+    "gpu_peak_mib": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n_values": 0,
+     "reason": "no target proposed: no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+     "rule": null,
+     "rule_value": null,
+     "value": null
+    },
+    "histories_per_second": {
+     "cv": null,
+     "direction": "min",
+     "flags": [],
+     "max_voxel_rel_se": 0.006185063320924368,
+     "n": 1000000,
+     "n_values": 1,
+     "rule": "floor2(0.70 x value of a single-run cell)",
+     "rule_value": 3300.0,
+     "value": 3300.0
+    },
+    "host_peak_mib": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n": 1000000,
+     "n_values": 1,
+     "rule": "ceil2(1.5 x value of a single-run cell)",
+     "rule_value": 4200.0,
+     "value": 4200.0
+    },
+    "host_seconds": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n": 100000,
+     "n_values": 1,
+     "rule": "ceil2(1.5 x value of a single-run cell)",
+     "rule_value": 5.6,
+     "value": 5.6
+    },
+    "wall_seconds": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n": 1000000,
+     "n_values": 1,
+     "rule": "ceil2(1.5 x value of a single-run cell)",
+     "rule_value": 310.0,
+     "value": 310.0
+    }
+   },
+   "variant": "WAT",
+   "workload": "P3"
+  },
+  {
+   "backend": "python",
+   "code_sha": "399719ae01e0ae6279ef3bd293c46d262b610aab",
+   "job": "J5",
+   "label": "full physics, N = 1e4",
+   "n": 10000,
+   "null_reasons": {
+    "compilation_seconds": "no target proposed: cold compilation_seconds is zero or absent",
+    "gpu_kernel_seconds": "no target proposed: no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+    "gpu_peak_mib": "no target proposed: no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)"
+   },
+   "p": 1,
+   "record_id": "J5-attempt-1",
+   "targets": {
+    "cold_start_seconds": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n": 1000,
+     "n_values": 1,
+     "rule": "ceil2(1.5 x value of a single-run cell)",
+     "rule_value": 49.0,
+     "value": 49.0
+    },
+    "compilation_seconds": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n_values": 0,
+     "reason": "no target proposed: cold compilation_seconds is zero or absent",
+     "rule": null,
+     "rule_value": null,
+     "value": null
+    },
+    "gpu_kernel_seconds": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n_values": 0,
+     "reason": "no target proposed: no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+     "rule": null,
+     "rule_value": null,
+     "value": null
+    },
+    "gpu_peak_mib": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n_values": 0,
+     "reason": "no target proposed: no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+     "rule": null,
+     "rule_value": null,
+     "value": null
+    },
+    "histories_per_second": {
+     "cv": null,
+     "direction": "min",
+     "flags": [],
+     "max_voxel_rel_se": 0.06895628364855616,
+     "n": 10000,
+     "n_values": 1,
+     "rule": "floor2(0.70 x value of a single-run cell)",
+     "rule_value": 23.0,
+     "value": 23.0
+    },
+    "host_peak_mib": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n": 10000,
+     "n_values": 1,
+     "rule": "ceil2(1.5 x value of a single-run cell)",
+     "rule_value": 3900.0,
+     "value": 3900.0
+    },
+    "host_seconds": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n": 10000,
+     "n_values": 1,
+     "note": "Python reference backend: all time is host time",
+     "rule": "ceil2(1.5 x value of a single-run cell)",
+     "rule_value": 450.0,
+     "value": 450.0
+    },
+    "wall_seconds": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n": 10000,
+     "n_values": 1,
+     "rule": "ceil2(1.5 x value of a single-run cell)",
+     "rule_value": 450.0,
+     "value": 450.0
+    }
+   },
+   "variant": "WAT",
+   "workload": "P3"
+  },
+  {
+   "backend": "warp-cpu",
+   "code_sha": "77a43118e5677c03ad227c24bb70c94da238d366",
+   "gpu_evidence_cited": "validation/results/results-format/v3-007/hr/perf-r9k*.json (V3-007 PERF-1/PERF-2, warp-cuda, EM-only)",
+   "job": "J7",
+   "label": "EM-only; influence output only",
+   "n": 1000000,
+   "null_reasons": {
+    "gpu_kernel_seconds": "no target proposed: no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+    "gpu_peak_mib": "no target proposed: no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)"
+   },
+   "p": 2,
+   "record_id": "J7-attempt-1",
+   "targets": {
+    "cold_start_seconds": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n": 10000,
+     "n_values": 1,
+     "rule": "ceil2(1.5 x value of a single-run cell)",
+     "rule_value": 13.0,
+     "value": 13.0
+    },
+    "compilation_seconds": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n": 10000,
+     "n_values": 1,
+     "rule": "ceil2(1.5 x value of a single-run cell)",
+     "rule_value": 4.2,
+     "value": 4.2
+    },
+    "gpu_kernel_seconds": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n_values": 0,
+     "reason": "no target proposed: no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+     "rule": null,
+     "rule_value": null,
+     "value": null
+    },
+    "gpu_peak_mib": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n_values": 0,
+     "reason": "no target proposed: no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+     "rule": null,
+     "rule_value": null,
+     "value": null
+    },
+    "histories_per_second": {
+     "cv": 0.0029848109428073522,
+     "direction": "min",
+     "flags": [],
+     "max_voxel_rel_se": null,
+     "n": 1000000,
+     "n_values": 3,
+     "rule": "floor2(0.80 x min over 3 timed repeats)",
+     "rule_value": 6600.0,
+     "value": 6600.0
+    },
+    "host_peak_mib": {
+     "cv": 0.0015182743278296799,
+     "direction": "max",
+     "flags": [],
+     "n": 1000000,
+     "n_values": 4,
+     "rule": "ceil2(1.25 x max over 4 repeats)",
+     "rule_value": 3000.0,
+     "value": 3000.0
+    },
+    "host_seconds": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n": 1000000,
+     "n_values": 1,
+     "rule": "ceil2(1.5 x value of a single-run cell)",
+     "rule_value": 9.6,
+     "value": 9.6
+    },
+    "wall_seconds": {
+     "cv": 0.0029808319855436443,
+     "direction": "max",
+     "flags": [],
+     "n": 1000000,
+     "n_values": 3,
+     "rule": "ceil2(1.25 x max over 3 repeats)",
+     "rule_value": 160.0,
+     "value": 160.0
+    }
+   },
+   "variant": "",
+   "workload": "INF"
+  },
+  {
+   "backend": "python",
+   "code_sha": "ede015bb58a66832ce2b85553677027573d98deb",
+   "job": "J8",
+   "label": "J = 1 full physics; influence output only",
+   "n": 1000,
+   "null_reasons": {
+    "cold_start_seconds": "no target proposed: no cold run of this workload in the job",
+    "compilation_seconds": "no target proposed: no cold run of this workload in the job",
+    "gpu_kernel_seconds": "no target proposed: no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+    "gpu_peak_mib": "no target proposed: no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)"
+   },
+   "p": 0,
+   "record_id": "J8-attempt-1",
+   "targets": {
+    "cold_start_seconds": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n_values": 0,
+     "reason": "no target proposed: no cold run of this workload in the job",
+     "rule": null,
+     "rule_value": null,
+     "value": null
+    },
+    "compilation_seconds": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n_values": 0,
+     "reason": "no target proposed: no cold run of this workload in the job",
+     "rule": null,
+     "rule_value": null,
+     "value": null
+    },
+    "gpu_kernel_seconds": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n_values": 0,
+     "reason": "no target proposed: no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+     "rule": null,
+     "rule_value": null,
+     "value": null
+    },
+    "gpu_peak_mib": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n_values": 0,
+     "reason": "no target proposed: no runnable GPU path for this workload (GPU nuclear deferred, operator disposition B)",
+     "rule": null,
+     "rule_value": null,
+     "value": null
+    },
+    "histories_per_second": {
+     "cv": null,
+     "direction": "min",
+     "flags": [],
+     "max_voxel_rel_se": null,
+     "n": 1000,
+     "n_values": 1,
+     "rule": "floor2(0.70 x value of a single-run cell)",
+     "rule_value": 47.0,
+     "value": 47.0
+    },
+    "host_peak_mib": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n": 1000,
+     "n_values": 1,
+     "rule": "ceil2(1.5 x value of a single-run cell)",
+     "rule_value": 660.0,
+     "value": 660.0
+    },
+    "host_seconds": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n": 1000,
+     "n_values": 1,
+     "note": "Python reference backend: all time is host time",
+     "rule": "ceil2(1.5 x value of a single-run cell)",
+     "rule_value": 23.0,
+     "value": 23.0
+    },
+    "wall_seconds": {
+     "cv": null,
+     "direction": "max",
+     "flags": [],
+     "n": 1000,
+     "n_values": 1,
+     "rule": "ceil2(1.5 x value of a single-run cell)",
+     "rule_value": 23.0,
+     "value": 23.0
+    }
+   },
+   "variant": "",
+   "workload": "INF"
+  }
+ ],
+ "code_shas": [
+  "31f7d6dd5864067eb4c8e8beeac20a2d2a773f4b",
+  "399719ae01e0ae6279ef3bd293c46d262b610aab",
+  "5dccebb62160bd327c7aaea11069d7cdcd41589f",
+  "77a43118e5677c03ad227c24bb70c94da238d366",
+  "7abb4695afa4051f15f3c15b8f5b85767c836d79",
+  "98dac05c9436d0cc3d8b1c316e8f5ccc50bbbcb1",
+  "ede015bb58a66832ce2b85553677027573d98deb"
+ ],
+ "complete": false,
+ "footer": "Not a clinical claim.",
+ "incomplete_reason": "3 workloads x 8 metrics not all measurable (GPU nuclear deferred; proton nuclear on Warp pending V3-005B)",
+ "measurement_sha": null,
+ "record_code_shas": [
+  "31f7d6dd5864067eb4c8e8beeac20a2d2a773f4b",
+  "399719ae01e0ae6279ef3bd293c46d262b610aab",
+  "5dccebb62160bd327c7aaea11069d7cdcd41589f",
+  "77a43118e5677c03ad227c24bb70c94da238d366",
+  "7abb4695afa4051f15f3c15b8f5b85767c836d79",
+  "958a5064482a1585dddfecc0126aedfe4a45e4a7",
+  "98dac05c9436d0cc3d8b1c316e8f5ccc50bbbcb1",
+  "a884c7622523e88eabd62a99e578d36efd08c432",
+  "b1d515b37a753b97609c492f7158eb3805ce9d2f",
+  "ede015bb58a66832ce2b85553677027573d98deb"
+ ],
+ "record_file_sha256": {
+  "J0-attempt-2": "dd54df065c24e591996befa385088720aa3260f90a13d6982bcdbe695ec5a585",
+  "J1-attempt-1": "21e7c3534add5b3ff9b02e60f3605dfdce8f007d43c050712a2fdae0b56b8367",
+  "J2-attempt-1": "4c1270406b3abca3aa0fae40f795cd9b694f30429170bdd1fef8e9a60584a45c",
+  "J3-attempt-1": "4c8a522776cdc8fc476848d41f6550619bf4e2f86864345d569ac195481e668c",
+  "J4-attempt-1": "c7d1545ec8eeed26232f4c07473a7559b5d74516fc6a96b8da9280611eb73560",
+  "J5-attempt-1": "91bf90b5a1e3cfd79e14d485fa32eb25367e747afac6be85cd2e946907ce64f0",
+  "J6-attempt-1": "37777e8a3f57876be249bdc5a0c9914a9b9a9538a2f97aa00bafe4b561ec9dca",
+  "J7-attempt-1": "05a15a67ce8dd7067b5a9c517098af73f943e58f1c3b85c0fc94af74c5e117e3",
+  "J8-attempt-1": "d8b6004df422161e2044efbb6da736de29d16bc8a3d5a6abbfc24d840c521ccf",
+  "J9-attempt-1": "6f96cc087f79f6e2b85c507af89b80d468ce547157735a90d4aef474382a6ba3"
+ },
+ "record_hashes": {
+  "J0-attempt-2": "dd54df065c24e591996befa385088720aa3260f90a13d6982bcdbe695ec5a585",
+  "J1-attempt-1": "21e7c3534add5b3ff9b02e60f3605dfdce8f007d43c050712a2fdae0b56b8367",
+  "J2-attempt-1": "4c1270406b3abca3aa0fae40f795cd9b694f30429170bdd1fef8e9a60584a45c",
+  "J3-attempt-1": "4c8a522776cdc8fc476848d41f6550619bf4e2f86864345d569ac195481e668c",
+  "J4-attempt-1": "c7d1545ec8eeed26232f4c07473a7559b5d74516fc6a96b8da9280611eb73560",
+  "J5-attempt-1": "91bf90b5a1e3cfd79e14d485fa32eb25367e747afac6be85cd2e946907ce64f0",
+  "J6-attempt-1": "37777e8a3f57876be249bdc5a0c9914a9b9a9538a2f97aa00bafe4b561ec9dca",
+  "J7-attempt-1": "05a15a67ce8dd7067b5a9c517098af73f943e58f1c3b85c0fc94af74c5e117e3",
+  "J8-attempt-1": "d8b6004df422161e2044efbb6da736de29d16bc8a3d5a6abbfc24d840c521ccf",
+  "J9-attempt-1": "6f96cc087f79f6e2b85c507af89b80d468ce547157735a90d4aef474382a6ba3"
+ },
+ "record_ids": [
+  "J2-attempt-1",
+  "J3-attempt-1",
+  "J4-attempt-1",
+  "J5-attempt-1",
+  "J7-attempt-1",
+  "J8-attempt-1",
+  "J9-attempt-1"
+ ],
+ "rule": "A-10 (5) of validation/plans/v3-009-acceptance.md",
+ "schema": "ionmc-perf-proposal-1",
+ "src_ionmc_tree": "0124d919c045cddeded6bf9bcb99bdbac8fabb43",
+ "status": "PROPOSED \u2014 unratified; not a release plan"
+}

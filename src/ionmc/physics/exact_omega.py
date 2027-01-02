@@ -252,12 +252,19 @@ class MappingPath:
 def pack_path(table: StoppingTable) -> MappingPath:
     """Pack ``table`` into the transport-table layout of one material, on the TOTAL kinetic energy
     axis ``E = A e`` (``ionmc.transport.tables.TransportTables.from_stopping_tables`` for a
-    proton gives bit-identical arrays, tested; that class is restricted to z = 1 projectiles)."""
+    proton gives bit-identical arrays, tested; that class is restricted to z = 1 projectiles).
+
+    Determinism scope: the packing is a persisted/hashed artifact, so every transcendental goes
+    through the scalar-libm helpers of ``ionmc.transport.tables`` (``_plog``/``_pexp``), never
+    numpy's SIMD log/exp, whose ULPs differ by CPU dispatch (decision 0047, limitation 17;
+    guarded structurally in ``tests/ionmc/test_tables_determinism.py``)."""
     from ionmc.transport.tables import (  # noqa: PLC0415
         DEFAULT_RANGE_POINTS_PER_DECADE,
         MIN_POINTS_PER_DECADE,
         _count,
         _exact_inverse,
+        _pexp,
+        _plog,
     )
 
     proj = table.projectile
@@ -269,19 +276,19 @@ def pack_path(table: StoppingTable) -> MappingPath:
     )
     lo, hi = math.log(table.energy_per_u[0]), math.log(table.energy_per_u[-1])
     grid_u = np.linspace(lo, hi, n_e)
-    lns = np.interp(grid_u, np.log(table.energy_per_u), np.log(table.s_el_mass))
+    lns = np.interp(grid_u, _plog(table.energy_per_u), _plog(table.s_el_mass))
     grid = grid_u + ln_a
     ln_f = grid - lns
     inc = exact_loglog_range_increments(grid, lns, 1.0)
     r = float(table.csda_range_g_cm2[0]) + np.concatenate(([0.0], np.cumsum(inc)))
-    f_mass = np.exp(ln_f)
+    f_mass = _pexp(ln_f)
     d_f = np.zeros(n_e)
     d_f[:-1] = np.diff(ln_f)
     inv_dln_e = (n_e - 1) / (hi - lo)
-    rlo, rhi = float(np.log(r[0])), float(np.log(r[-1]))
+    rlo, rhi = math.log(float(r[0])), math.log(float(r[-1]))
     rgrid = np.linspace(rlo, rhi, n_r)
     inv_dln_r = (n_r - 1) / (rhi - rlo)
-    ln_e_of_r = _exact_inverse(np.exp(rgrid), r, f_mass, d_f, 1.0 / inv_dln_e, grid)
+    ln_e_of_r = _exact_inverse(_pexp(rgrid), r, f_mass, d_f, 1.0 / inv_dln_e, grid)
     ln_e_of_r[0], ln_e_of_r[-1] = grid[0], grid[-1]
     e_min = float(table.energy_per_u[0] * a_proj)
     e_max = float(table.energy_per_u[-1] * a_proj)
@@ -1228,8 +1235,10 @@ def estimate_pv_eq_table(
     )
     n_ry = 2 * n_y - 1
     uniq, inv = np.unique((ri * n_ry + rj).reshape(-1), return_inverse=True)
-    pv_s = np.exp(xs[0] + (uniq // n_ry) * (0.5 * hx))
-    p1_s = pv_s * np.exp(ys[0] + (uniq % n_ry) * (0.5 * hy))
+    from ionmc.transport.tables import _pexp  # noqa: PLC0415  (scalar libm, determinism scope)
+
+    pv_s = _pexp(xs[0] + (uniq // n_ry) * (0.5 * hx))
+    p1_s = pv_s * _pexp(ys[0] + (uniq % n_ry) * (0.5 * hy))
     peq, st = root_pv_equivalent_batch(ion_pack, proton_pack, comp, quad, z, mass_mev, pv_s, p1_s)
     # a cell whose stencil has a failed root solve is excluded from the estimate
     keep = (st == 0)[inv].reshape(len(cells), 9).all(axis=1)
@@ -1353,6 +1362,8 @@ def _band_nodes(
     key = h.hexdigest()
     if key in _NODES:
         return _NODES[key]
+    from ionmc.transport.tables import _pexp  # noqa: PLC0415
+
     y0 = math.log1p(THIN_SLAB_R)
     x0 = math.log(pv_lo)
     x1 = math.log(p1v1_max) - y0
@@ -1360,8 +1371,8 @@ def _band_nodes(
     xs = np.linspace(x0, x1, n_pv)
     ys = np.linspace(y0, y1, n_r)
     gx, gy = np.meshgrid(xs, ys, indexing="ij")
-    pv = np.exp(gx).reshape(-1)
-    p1 = pv * np.exp(gy).reshape(-1)
+    pv = _pexp(gx).reshape(-1)  # scalar libm: the grid feeds the hashed q rows
+    p1 = pv * _pexp(gy).reshape(-1)
     q = np.full(pv.size, TABLE_INVALID_NODE)
     status = np.full(pv.size, -1, dtype=np.int64)
     band = _band_cells(xs, ys, p1v1_min, p1v1_max)

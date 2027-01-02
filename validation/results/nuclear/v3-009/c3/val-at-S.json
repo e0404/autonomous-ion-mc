@@ -1,0 +1,56 @@
+{
+ "attestation": {
+  "alg": "ed25519",
+  "key_id": "be42a5ebe42a750b",
+  "payload_sha256": "0c535ddca4317737177a8161816c60e8e9a9e4a2d55f5813c3eebbf3c4b31545",
+  "public_key": "1ce925c716d495f263e9d9edf5ed42d4779e781b286049fa4f584a98880d20ef",
+  "schema": "ionmc-attestation-1",
+  "signature": "04da04ef3954d866a86a9b0e291910ea49546a11969a1cf09127589f8064cbb8e7a32f1ef6e2994231ac0abf7d36a684996db398b304731d2f982ab5a1e5c203",
+  "signed_at_utc": "2026-12-23T05:58:08.720357+00:00",
+  "signer": "validation-manager"
+ },
+ "details": {
+  "ci_head_sha": "87b9f250d0360e9854c92b039a43b21fbc35ff80",
+  "ci_json_sha256": "2f3d536b68c56f65c8be3b69799dc5449a9fdabbd58c14885d87935222b5f824",
+  "ci_run_ids": [
+   51233271329
+  ],
+  "first_parhist_log_superseded": "20261223T055525Z-c3-parhist-ci-at-S (whole file, 16 passed; not the forced-path node set)",
+  "host_runs": [
+   {
+    "exit_code": 0,
+    "output_manifest_sha256": "c6ac4a10c13d7dd9737421b239e46f54eb3de4afbfee7338fb442543ecb98839",
+    "record_sha256": "fe3711cc4b53864e3457849551bda663fb99f7812347670ac699078fad5eab1a",
+    "role": "W_S witness at S",
+    "run_id": "RUN-20261223T055417Z-185a1301"
+   }
+  ],
+  "parhist_command_sha256": "f8f9e1004c1bf230e975235a0aaeb6dd9b50c83d603ea5c3ce6a578258d36aed",
+  "parhist_log_sha256": "3256641be9e0ab1facf67f93922bb39eda940c12a812a6ccba4836390c4476ea",
+  "parhist_logdir": "20261223T055702Z-c3-parhist-ci-at-S-b",
+  "parhist_meta_sha256": "81b9ad17b23165725d2a29ce4c2d19283aaa7ab068101906681bbdbe0e7cb055",
+  "parhist_nodes": [
+   "tests/ionmc/test_v3_009_b1_par_hist.py::test_par_hist[C250]",
+   "tests/ionmc/test_v3_009_b1_par_hist.py::test_par_hist[P4]",
+   "tests/ionmc/test_v3_009_b1_par_hist.py::test_par_hist[P5]",
+   "tests/ionmc/test_v3_009_b1_par_hist.py::test_par_hist[P6]",
+   "tests/ionmc/test_v3_009_b1_par_hist.py::test_par_hist[P7]",
+   "tests/ionmc/test_v3_009_b1_par_hist.py::test_par_hist[P8]",
+   "tests/ionmc/test_v3_009_b1_par_hist.py::test_par_hist[below_cutoff]",
+   "tests/ionmc/test_v3_009_b1_par_hist.py::test_par_hist[fragment_escape]",
+   "tests/ionmc/test_v3_009_b1_par_hist.py::test_par_hist[lambda_fallback]",
+   "tests/ionmc/test_v3_009_b1_par_hist.py::test_par_hist[sigma40]",
+   "tests/ionmc/test_v3_009_b1_par_hist.py::test_par_hist[untabulated]"
+  ]
+ },
+ "git_branch": "task/v3-009-nuclear-reaction-cross-sections-and-projectile-fragmentation",
+ "git_sha": "87b9f250d0360e9854c92b039a43b21fbc35ff80",
+ "recorded_at_utc": "2026-12-23T05:58:08.708506+00:00",
+ "schema_version": 1,
+ "status": "passed",
+ "suite": "v3-009-c3-forced-path",
+ "summary": "Campaign-3 forced-path evidence at the evidence commit S = 87b9f250 (A-13 clarification 4 (g) and 3 (e)): the CI run 51233271329 at S completed with every job success (pre-commit, tests (0)-(2), tests, docs; inspect_task_ci output saved verbatim as the seal's ci-at-S input, sha256 2f3d536b\u2026), and the logged local `-rA` run of the PAR-HIST test file at the clean commit S (log 20261223T055702Z-c3-parhist-ci-at-S-b, command `pytest tests/ionmc/test_v3_009_b1_par_hist.py -rA -p no:cacheprovider -k \"test_par_hist[\"`, exit 0) reports every one of the 11 collected test_par_hist nodes PASSED (11 passed, 5 deselected non-forced-path tests). Both inputs were validated with the seal's own ci_block / parhist_block checks. The 34 campaign host runs at S (6 PAR-HIST, all PASS; 28 units, all exit 0) and the witness W_S (RUN-20261223T055417Z-185a1301, inventory lists all 34) precede this record; they are bound by `seal --bind` next. Not a clinical claim.",
+ "task_id": "V3-009",
+ "validation_id": "VAL-20261223-055808-D5BE57",
+ "worktree": "/home/wahln/aiprojects/ion-mc-worktrees/v3-009"
+}
