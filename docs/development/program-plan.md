@@ -141,3 +141,34 @@ audited sites are open. No committed record is known to be affected by one of th
   task because the code freeze was open for the last correction commit only.
 
 Not a clinical claim.
+
+- 2027-01-02, V3-009 merged as an explicitly non-validated capability (PR #97, operator decision
+  IR-20261230-102001-108941, Option A; plan amendment A-17 with its nine dated corrections in
+  `validation/plans/v3-009-acceptance.md`). Checkpoint of A-17 (7)(vii).
+    - Squash commit `bd73f8d77a2dcb27e4942a816feda24faa784a2e` on `v3/develop`, parent `dd00c149`. Head L (= L2, ninth
+      dated correction, item (4)(e)): `bfb9f3c21a35b0b3bca0b415ceacf047eeaabab2`, the last commit of the preserved
+      branch `task/v3-009-nuclear-reaction-cross-sections-and-projectile-fragmentation`. Both commits have the tree
+      `b166fc3405ba94df25ca67db55250d0037e9aafa`.
+    - Gates of L2: Codex REVIEW-5289f63ca53440b6bc74ec0ee313c7fb PASS with one minor finding; delta review by an
+      independent reviewer agent (section E item 2), PASS; full CI-equivalent suite with exactly the 17 known failure
+      and error ids; VAL-20270102-071524-760B07; CI run 53264987110 fully green. Details, and the full suite at the
+      merged state, are in the Status entry of 2027-01-02 in `validation/plans/v3-015-acceptance.md`.
+    - Not verified: A-17 (7)(vi) requires a green CI run of the squash commit on `v3/develop`. No controlled tool
+      shows that run, so its result is not recorded here, and the condition is not declared met (same Status entry,
+      item (4)).
+    - Content: ion nuclear interactions, projectile fragmentation, transported secondary ions and mixed-field LET for
+      He, C and O (decision 0047), labelled unvalidated on the documentation pages and in new results. Integration
+      section F is not met. Every recorded FAIL, NOT PROVEN, never-evaluated and unrecorded row and every fired
+      trigger (H4-12C included) stays as it is. The merge satisfies no requirement and is no qualification evidence,
+      M2 is not declared, and the release cannot claim ion nuclear capability. The default ion table stays d882c587; K
+      stays unadopted.
+    - Open after the merge: "V3-INFRA-011 (candidate)" as described above, which also keeps the minor finding of
+      REVIEW-5289f63ca53440b6bc74ec0ee313c7fb (docstring, `validation/scripts/nuclear/v3009_grade.py:5`, not fixed). A
+      separate V3-INFRA follow-up on the CI time, which is not part of V3-INFRA-011: the CI budget of the V3-009 plan
+      (line 212) was not kept (test-step times of 29, 12 and 18 min in run 53264987110; job limit 45 min); needed are
+      per-file durations, the V3-009 share, new shard weights and a decision on the budget. V3-013: a new derivation
+      of its predictions (note of 2027-01-02 in `validation/plans/v3-013-acceptance.md`). The nuclear attenuation
+      discrepancy (ATT) is investigated separately where necessary, never by re-grading.
+    - Next: V3-015 starts with the commit that adds this checkpoint (documentation only). Decision 0048 stays Proposed
+      / OPEN until the FG-1 outcome amendment, and no library arm inherits evidence from this merge. Not a clinical
+      claim.
