@@ -10,6 +10,8 @@ written for protons; the ion differences are summarised in "Ions" at the end. De
 [transport engine](../architecture/transport.md). Units: energy MeV, length mm, mass thickness and
 range g/cm2, density g/cm3, scattering power rad2/mm.
 
+> **Unvalidated capability (V3-009, amendment A-17).** The ion nuclear interaction and fragmentation model of decision 0047 (nuclear=True with a 4He, 12C or 16O source) is unvalidated. It failed required comparisons with the specified TOPAS configuration in three campaigns, it has no accepted validation against measured data, its 12C alpha/proton split deviates from held-out measured data and is uncorrected, and its 16O cross sections are uncalibrated and deviate from measured data on carbon. Do not rely on its attenuation, fragment yields, distal dose, lateral fragment spread or mixed-field LET. Agreement between backends is not physics evidence. Every failure and limitation is kept in decision 0047 and validation/plans/v3-009-acceptance.md. Not a clinical claim.
+
 ## Mean energy loss
 
 Condensed-history steps use the continuous-slowing-down (CSDA) relation. With `R(E)` the CSDA range

@@ -6,6 +6,10 @@ reported without the program that wrote it. The exact format is in the
 [results format reference](format.md); the commands are in the [CLI](../cli.md); the steps from a
 configuration file to a checked bundle are in the [workflow](../workflow.md).
 
+> **Unvalidated capability (V3-009, amendment A-17).** The ion nuclear interaction and fragmentation model of decision 0047 (nuclear=True with a 4He, 12C or 16O source) is unvalidated. It failed required comparisons with the specified TOPAS configuration in three campaigns, it has no accepted validation against measured data, its 12C alpha/proton split deviates from held-out measured data and is uncorrected, and its 16O cross sections are uncalibrated and deviate from measured data on carbon. Do not rely on its attenuation, fragment yields, distal dose, lateral fragment spread or mixed-field LET. Agreement between backends is not physics evidence. Every failure and limitation is kept in decision 0047 and validation/plans/v3-009-acceptance.md. Not a clinical claim.
+
+> The result file, report.md and the capability report of a new ion + nuclear run carry the status "unvalidated"; the command-line help, the output of `ionmc check` and bundles written before this status existed do not. Where they call the ion + nuclear backend "qualified", this refers to backend parity and performance rows; a table called "qualified" has passed its build and integrity checks; evidence_class "evidence" means only that every material and every voxel of the geometry has the composition, density and mean excitation energy of the built-in water, whatever the material is called. None of these is a statement of physics accuracy. Not a clinical claim.
+
 ## Files of a bundle
 
 | File | Content | Role |

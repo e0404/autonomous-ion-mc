@@ -97,3 +97,47 @@ Dated note (2026-11-30): V3-009 started; its acceptance plan (`validation/plans/
 interactions, fragmentation, transported secondaries and mixed-field LET on the python reference backend only
 (V3-005B owns warp nuclear); results will be described as agreement with the specified TOPAS configuration. Not a
 clinical claim.
+
+Dated note (2027-01-02): V3-009 (PR #97) is to be merged, after its remaining gates, as an explicitly non-validated
+nuclear interaction capability (operator decision IR-20261230-102001-108941, Option A; plan amendment A-17 in
+`validation/plans/v3-009-acceptance.md` with its eight dated corrections). Integration section F of the plan is not
+met: every recorded FAIL, NOT PROVEN, never-evaluated and unrecorded row stays as it is, the merge satisfies no
+requirement, M2 is not declared, and the release cannot claim ion nuclear capability. The default ion table stays
+d882c587 and the candidate K stays unadopted. The notices "Unvalidated capability (V3-009, amendment A-17)" were added
+to the documentation pages by the same commit. The next scientific task is V3-015 (decision 0048). The merge itself is
+recorded as a checkpoint by the first commit of V3-015.
+
+Separate task after the integration, working name "V3-INFRA-011 (candidate): evidence integrity of the V3-009 campaign
+scripts". Basis: seventh dated correction to A-17, item (6), as updated by the eighth, items (6) and (7), in the same
+plan, which list every site by id. The task gets its own plan, branch and reviews; it does not block the merge. 43
+audited sites are open. No committed record is known to be affected by one of them.
+
+- Demonstrated defects, 5 sites (a fixed set of files gives a wrong output, digest or verdict, or a historical record
+  is replaced, and nothing in the same command refuses it): G-7 in `v3009_grade.py` (a working-tree seal manifest
+  without `evidence_sha` opens the campaign-1 commands, and one with an empty digest map gives a CONS-5 PASS with 0
+  units); T-4 in `v3009_topas_records.py` (entries of `transfer-manifest.json` outside `work/` enter the run record
+  unchecked); B2-8 (`a12` replaces its committed record) and B2-11 (`triggers` reads `d1`, `d2`, `d3`, `d3a` and `d4`
+  without a recorded digest) in `v3009_b2.py`; D-1 in `v3009_driver.py` (the provenance chain is extended without a
+  comparison with its pin; read from the code, not tried; to be closed before any further link, whichever task writes
+  it). Also demonstrated, outside the audited sites: `d1`, `d2`, `d3`, `d3a`, `d3b`, `d3c`, `d4` and `triggers` of
+  `v3009_b2.py` replace their committed records like `a12` (tried for `d4`, `d3b` and `d3c`). Until the task is done,
+  none of these nine commands is run with the committed directory as `--out`.
+- Additional defensive hardening, 38 sites (a file would have to change between two reads of one command, or the
+  command by design cannot complete again, or a later check refuses, or the content never had a recorded digest and
+  gives no wrong output): `v3009_b1.py` 3, `v3009_c3.py` 7, `v3009_grade.py` 5, `v3009_topas_records.py` 3,
+  `v3009_b2.py` 9, `v3009_b2_a14.py` 5, `v3009_driver.py` 6.
+- For the same task, outside the counts: `b1_refs` in `benchmarks/transport/perf_calibration.py` takes a rate from two
+  records without their digests (projections only); `v3009_b2_a15.py` is not audited; no systematic search was made for
+  other commands that replace a committed file (known: `build`, `smoke` and `pfilt` of `v3009_topas_records.py` and
+  `report` of `v3009_grade.py`).
+- Limitation in a checkout of the squashed history: `main`, `heldout` and `blind` of campaign 2 in `v3009_grade.py`,
+  `check` and `pfilt` of `v3009_topas_records.py` and the campaign-3 seal check `verify_seal_c3_light` need commits of
+  the task branch and refuse without them; they are reproducible from the preserved task branch. `cons5` of campaign 2
+  needs neither history nor the reference-run cache.
+- Documentation finding, minor (Codex REVIEW-58737143212748f1b1e6e720df8cb0a7,
+  `validation/scripts/nuclear/v3009_grade.py:5`), verbatim: "The module docstring says every Campaign 2 command requires
+  the signed reference-run cache. Campaign 2 CONS-5 runs from the pinned seal note, manifest, and 33 summaries without
+  the cache or Git history. Narrow the cache requirement to main, heldout, and blind." It is correct and is left to this
+  task because the code freeze was open for the last correction commit only.
+
+Not a clinical claim.

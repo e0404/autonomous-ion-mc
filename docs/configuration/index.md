@@ -259,6 +259,8 @@ runs (derived, rule "ion-nuclear-v3-default"); the LS variants, `icru90-water-v1
 `nist-pstar-astar-water-2005` are refused with ion + nuclear.
 A user stopping object exists only in the API.
 
+> **Unvalidated capability (V3-009, amendment A-17).** The ion nuclear interaction and fragmentation model of decision 0047 (nuclear=True with a 4He, 12C or 16O source) is unvalidated. It failed required comparisons with the specified TOPAS configuration in three campaigns, it has no accepted validation against measured data, its 12C alpha/proton split deviates from held-out measured data and is uncorrected, and its 16O cross sections are uncalibrated and deviate from measured data on carbon. Do not rely on its attenuation, fragment yields, distal dose, lateral fragment spread or mixed-field LET. Agreement between backends is not physics evidence. Every failure and limitation is kept in decision 0047 and validation/plans/v3-009-acceptance.md. Not a clinical claim.
+
 | Key | Type | Required | Default | Meaning |
 |---|---|---|---|---|
 | `nuclear` | bool | yes | | nuclear interactions (python backend; ion pencil sources also on `warp-cpu` float64; ion sources need `bethe-ionmc-v3` or the default id, which resolves to it) |
